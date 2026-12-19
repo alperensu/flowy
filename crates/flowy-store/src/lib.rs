@@ -11,6 +11,7 @@ mod images;
 mod library;
 mod list_tools;
 mod listening;
+mod local_library;
 mod peaks;
 mod personal;
 mod schema;
@@ -48,6 +49,11 @@ pub use listening::{
     COUNTED_LISTEN_MS, COUNTER_ASKED_KEY, COUNTER_ENABLED_KEY, EndedReason, ImportStats,
     ListenArtist, ListenEvent, MIN_LISTEN_MS, RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET,
     local_utc_offset_min, unix_now_ms,
+};
+pub use local_library::{
+    LOCAL_COVER_MAX_PX, LOCAL_COVER_URL_PREFIX, LOCAL_PROVIDER, LocalArtwork, LocalRoot,
+    LocalTrackIndex, LocalTrackLocation, LocalTrackRecord, ROOT_ACTIVE, local_paths_overlap,
+    normalize_search_text,
 };
 pub use personal::{
     MAX_NOTE_CHARS, MAX_PERSONAL_TRACKS, MAX_RATING, MAX_TAG_CHARS, MAX_TAGS_PER_TRACK,

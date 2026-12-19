@@ -365,6 +365,47 @@ const ENSURED_TABLES: &[&str] = &[
         created_at INTEGER NOT NULL,
         PRIMARY KEY (provider, track_id)
     ) WITHOUT ROWID;",
+    // Local music library (`local_library.rs`): registered folders, indexed files and the
+    // thumbnails extracted from them. Files stay where they are; rows go with their folder.
+    "CREATE TABLE IF NOT EXISTS local_roots (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'active',
+        added_at INTEGER NOT NULL,
+        last_complete_scan_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS local_tracks (
+        id TEXT PRIMARY KEY,
+        root_id TEXT NOT NULL REFERENCES local_roots(id) ON DELETE CASCADE,
+        rel_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        mtime_ms INTEGER NOT NULL,
+        container TEXT NOT NULL,
+        duration_ms INTEGER,
+        title TEXT NOT NULL,
+        artists_json TEXT NOT NULL,
+        album TEXT,
+        album_artist TEXT,
+        disc_no INTEGER,
+        track_no INTEGER,
+        year INTEGER,
+        search_text TEXT NOT NULL,
+        tag_sig TEXT NOT NULL,
+        cover_key TEXT,
+        availability TEXT NOT NULL DEFAULT 'available',
+        first_seen_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(root_id, rel_path)
+    );
+    CREATE INDEX IF NOT EXISTS local_tracks_root ON local_tracks(root_id, availability);
+    CREATE TABLE IF NOT EXISTS local_artwork (
+        cover_key TEXT PRIMARY KEY,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        mime TEXT NOT NULL,
+        byte_count INTEGER NOT NULL
+    ) WITHOUT ROWID;",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
@@ -664,5 +705,75 @@ mod tests {
             )
             .unwrap();
         assert_eq!(plays_index, 1);
+    }
+
+    #[test]
+    fn a_0_3_4_database_gains_local_tables_without_a_version_bump() {
+        // The database as 0.3.4 leaves it: every numbered migration and ensured statement
+        // except the local library tables.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            for sql in MIGRATIONS {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", MIGRATIONS.len())
+                .unwrap();
+            ensure_columns(&tx).unwrap();
+            for sql in ENSURED_TABLES.iter().filter(|s| !s.contains("local_")) {
+                tx.execute_batch(sql).unwrap();
+            }
+            for sql in ENSURED_INDEXES {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.commit().unwrap();
+            conn.execute(
+                "INSERT INTO liked (provider, id, json, liked_at) VALUES ('youtube', 'v1', '{}', 5)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'Yol', 1, 1)",
+                [],
+            )
+            .unwrap();
+            let none: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = 'local_tracks'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(none, 0);
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        migrate(&mut conn).unwrap();
+        let v: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let liked: i64 = conn
+            .query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(liked, 1);
+        let name: String = conn
+            .query_row("SELECT name FROM playlists WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "Yol");
+        for table in ["local_roots", "local_tracks", "local_artwork"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "{table}");
+        }
+        // Idempotent.
+        migrate(&mut conn).unwrap();
     }
 }

@@ -1,0 +1,288 @@
+mod common;
+
+use std::sync::atomic::Ordering;
+
+use common::*;
+use flowy_local::{LocalError, ScanProgress};
+
+fn scan(e: &Env, root_id: &str) -> flowy_local::ScanReport {
+    let opts = e.lib.scan_options();
+    e.lib
+        .scan(root_id, &opts, &mut |_: &ScanProgress| {})
+        .unwrap()
+}
+
+fn meta<'a>(title: &'a str, artist: &'a str) -> Meta<'a> {
+    Meta {
+        title,
+        artist,
+        album: "Albüm",
+        track: 1,
+        cover: None,
+    }
+}
+
+#[test]
+fn scan_reads_tags_and_falls_back_to_the_filename() {
+    let e = env();
+    tagged_mp3(
+        &e.root,
+        "Rock/Gece.mp3",
+        &meta("Gece Yarısı", "Sanatçı Bir"),
+    );
+    tagged_flac(
+        &e.root,
+        "Rock/Gün.flac",
+        &meta("Gün Doğarken", "Sanatçı İki"),
+    );
+    put(&e.root, "etiketsiz parça.wav", &wav_bytes());
+    put(&e.root, "notlar.txt", b"ses degil");
+    put(&e.root, "bozuk.mp3", b"bu bir mp3 degil");
+
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    assert_eq!(root.display_name, "müzik");
+    let mut seen = Vec::new();
+    let opts = e.lib.scan_options();
+    let report = e
+        .lib
+        .scan(&root.id, &opts, &mut |p: &ScanProgress| seen.push(*p))
+        .unwrap();
+    assert!(report.complete && !report.cancelled);
+    assert_eq!(report.files_seen, 4);
+    assert_eq!(report.added, 3);
+    assert_eq!(report.errors, 1, "bozuk.mp3");
+    assert!(seen.last().unwrap().parsed >= 4);
+
+    let all = e.lib.store().local_tracks_page(None, 0, 50).unwrap();
+    assert_eq!(all.len(), 3);
+    let mp3 = all.iter().find(|t| t.container == "mp3").unwrap();
+    assert_eq!(mp3.title, "Gece Yarısı");
+    assert_eq!(mp3.artists, vec!["Sanatçı Bir".to_string()]);
+    assert_eq!(mp3.album.as_deref(), Some("Albüm"));
+    assert_eq!(mp3.track_no, Some(1));
+    assert!(mp3.duration_ms.unwrap() > 0);
+    let flac = all.iter().find(|t| t.container == "flac").unwrap();
+    assert_eq!(flac.title, "Gün Doğarken");
+    let wav = all.iter().find(|t| t.container == "wav").unwrap();
+    assert_eq!(wav.title, "etiketsiz parça");
+    assert!(wav.artists.is_empty());
+
+    let track = e.lib.track(&mp3.id).unwrap().unwrap();
+    assert_eq!(track.provider, "local");
+    assert_eq!(e.lib.search("gece yarisi", 10).unwrap().len(), 1);
+    assert_eq!(e.lib.search("sanatci", 10).unwrap().len(), 2);
+}
+
+#[test]
+fn embedded_cover_becomes_a_bounded_thumbnail() {
+    let e = env();
+    let m = Meta {
+        cover: Some(png(1400, 700)),
+        ..meta("Kapaklı", "A")
+    };
+    tagged_mp3(&e.root, "a.mp3", &m);
+    tagged_flac(
+        &e.root,
+        "b.flac",
+        &Meta {
+            cover: Some(png(1400, 700)),
+            ..meta("Kapaklı 2", "A")
+        },
+    );
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let rows = e.lib.store().local_tracks_page(None, 0, 10).unwrap();
+    let key = rows[0].cover_key.clone().expect("cover key");
+    assert_eq!(
+        rows[0].cover_key, rows[1].cover_key,
+        "same picture, one file"
+    );
+    let path = e.lib.cover_file(&key).unwrap();
+    let (w, h) = image::ImageReader::open(path)
+        .unwrap()
+        .with_guessed_format()
+        .unwrap()
+        .into_dimensions()
+        .unwrap();
+    assert_eq!((w, h), (512, 256));
+    let art = e.lib.store().local_artwork(&key).unwrap().unwrap();
+    assert_eq!((art.width, art.height), (512, 256));
+    assert!(
+        e.lib.track(&rows[0].id).unwrap().unwrap().thumbnails[0]
+            .url
+            .starts_with("local-cover:")
+    );
+}
+
+#[test]
+fn oversized_cover_is_dropped_but_the_track_stays() {
+    let e = env();
+    let mut big = png(8, 8);
+    big.extend(vec![0u8; 5 * 1024 * 1024]);
+    tagged_mp3(
+        &e.root,
+        "a.mp3",
+        &Meta {
+            cover: Some(big),
+            ..meta("Büyük Kapak", "A")
+        },
+    );
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    let r = scan(&e, &root.id);
+    assert!(r.complete);
+    let rows = e.lib.store().local_tracks_page(None, 0, 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].cover_key, None);
+}
+
+#[test]
+fn rescan_marks_deleted_files_missing_and_keeps_rows() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Bir", "A"));
+    tagged_mp3(&e.root, "b.mp3", &meta("İki", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let b = e.lib.store().local_search("iki", 5).unwrap().remove(0);
+
+    std::fs::remove_file(e.root.join("b.mp3")).unwrap();
+    let r = scan(&e, &root.id);
+    assert!(r.complete);
+    assert_eq!(r.missing, 1);
+    assert_eq!(r.unchanged, 1);
+    let row = e.lib.store().local_track(&b.id).unwrap().unwrap();
+    assert!(!row.available);
+    assert!(matches!(
+        e.lib.open_track(&b.id),
+        Err(LocalError::Unavailable)
+    ));
+    assert!(e.lib.search("iki", 5).unwrap().is_empty());
+
+    // The file comes back unchanged: same row, available again.
+    tagged_mp3(&e.root, "b.mp3", &meta("İki", "A"));
+    let r = scan(&e, &root.id);
+    assert!(r.complete);
+    let again = e.lib.store().local_search("iki", 5).unwrap();
+    assert_eq!(again.len(), 1, "one row, not two: {r:?}");
+}
+
+#[test]
+fn cancelled_scan_changes_nothing() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Bir", "A"));
+    tagged_mp3(&e.root, "b.mp3", &meta("İki", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    std::fs::remove_file(e.root.join("b.mp3")).unwrap();
+
+    let opts = e.lib.scan_options();
+    opts.cancel.store(true, Ordering::Relaxed);
+    let r = e
+        .lib
+        .scan(&root.id, &opts, &mut |_: &ScanProgress| {})
+        .unwrap();
+    assert!(r.cancelled && !r.complete);
+    assert_eq!(e.lib.store().local_root_counts(&root.id).unwrap(), (2, 0));
+}
+
+#[test]
+fn unreachable_root_fails_without_touching_the_catalog() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Bir", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    std::fs::remove_dir_all(&e.root).unwrap();
+    let opts = e.lib.scan_options();
+    assert!(
+        e.lib
+            .scan(&root.id, &opts, &mut |_: &ScanProgress| {})
+            .is_err()
+    );
+    assert_eq!(e.lib.store().local_root_counts(&root.id).unwrap(), (1, 0));
+}
+
+#[test]
+fn moved_file_keeps_its_uuid_and_a_different_file_does_not() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Taşınan", "A"));
+    tagged_mp3(&e.root, "b.mp3", &meta("Değişen", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let moved = e.lib.store().local_search("tasinan", 5).unwrap().remove(0);
+    let replaced = e.lib.store().local_search("degisen", 5).unwrap().remove(0);
+
+    std::fs::create_dir_all(e.root.join("Yeni")).unwrap();
+    std::fs::rename(e.root.join("a.mp3"), e.root.join("Yeni/a yeni ad.mp3")).unwrap();
+    // b is replaced by a file with other tags and another name.
+    std::fs::remove_file(e.root.join("b.mp3")).unwrap();
+    tagged_mp3(&e.root, "c.mp3", &meta("Başka Şarkı", "B"));
+
+    let r = scan(&e, &root.id);
+    assert!(r.complete);
+    assert_eq!(r.moved, 1);
+    assert_eq!(r.added, 1);
+    assert_eq!(r.missing, 1);
+
+    let now = e.lib.store().local_track(&moved.id).unwrap().unwrap();
+    assert!(now.available);
+    assert_eq!(now.rel_path, "Yeni/a yeni ad.mp3");
+    assert!(e.lib.open_track(&moved.id).is_ok());
+    let old = e.lib.store().local_track(&replaced.id).unwrap().unwrap();
+    assert!(!old.available);
+    let fresh = e.lib.store().local_search("baska", 5).unwrap().remove(0);
+    assert_ne!(fresh.id, replaced.id);
+}
+
+#[test]
+fn open_track_returns_the_file_and_its_length() {
+    let e = env();
+    put(&e.root, "x.wav", &wav_bytes());
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let t = e
+        .lib
+        .store()
+        .local_tracks_page(None, 0, 5)
+        .unwrap()
+        .remove(0);
+    let opened = e.lib.open_track(&t.id).unwrap();
+    assert_eq!(opened.len, wav_bytes().len() as u64);
+    assert_eq!(opened.container, "wav");
+    assert!(matches!(
+        e.lib.open_track("yok"),
+        Err(LocalError::UnknownTrack)
+    ));
+}
+
+#[test]
+fn roots_cannot_overlap_or_be_devices() {
+    let e = env();
+    std::fs::create_dir_all(e.root.join("alt")).unwrap();
+    e.lib.add_root(&e.root, None).unwrap();
+    assert!(e.lib.add_root(&e.root.join("alt"), None).is_err());
+    assert!(e.lib.add_root(e.root.parent().unwrap(), None).is_err());
+    assert!(e.lib.add_root(&e.root.join("yok"), None).is_err());
+    assert!(
+        e.lib
+            .add_root(std::path::Path::new(r"\\.\C:\"), None)
+            .is_err()
+    );
+    put(&e.root, "dosya.txt", b"x");
+    assert!(e.lib.add_root(&e.root.join("dosya.txt"), None).is_err());
+}
+
+#[test]
+fn removing_a_root_drops_rows_but_not_files() {
+    let e = env();
+    put(&e.root, "x.wav", &wav_bytes());
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    assert!(e.lib.remove_root(&root.id).unwrap());
+    assert!(
+        e.lib
+            .store()
+            .local_tracks_page(None, 0, 5)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(e.root.join("x.wav").exists());
+}

@@ -1,0 +1,138 @@
+//! The handle the rest of the app uses: root management, scanning, safe track opening.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use flowy_plugin_api::Track;
+use flowy_store::{LocalRoot, Store};
+
+use crate::access;
+use crate::cover;
+use crate::error::LocalError;
+use crate::scanner::{self, ScanOptions, ScanProgress, ScanReport};
+
+/// An opened local file: the handle plus facts the player needs.
+#[derive(Debug)]
+pub struct OpenedTrack {
+    pub file: File,
+    /// Length in bytes of the opened file.
+    pub len: u64,
+    /// `mp3`, `flac`, `m4a`, `ogg`, `opus` or `wav`.
+    pub container: String,
+    pub root_id: String,
+}
+
+#[derive(Clone)]
+pub struct LocalLibrary {
+    store: Store,
+    cache_dir: PathBuf,
+}
+
+impl LocalLibrary {
+    /// `cache_dir` holds the cover thumbnails (created on demand).
+    pub fn new(store: Store, cache_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            store,
+            cache_dir: cache_dir.into(),
+        }
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
+    /// Registers a folder after canonicalising it. Refused when it is a device path, not a
+    /// folder, or the same as / inside / above an existing root.
+    pub fn add_root(&self, path: &Path, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
+        let canon = access::canonical_root(path)?;
+        let canon_str = canon.to_string_lossy().into_owned();
+        let name = display_name
+            .map(str::to_owned)
+            .filter(|n| !n.trim().is_empty())
+            .or_else(|| canon.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| canon_str.clone());
+        let id = uuid::Uuid::new_v4().to_string();
+        self.store.add_local_root(&id, &canon_str, &name)
+    }
+
+    pub fn roots(&self) -> anyhow::Result<Vec<LocalRoot>> {
+        self.store.local_roots()
+    }
+
+    /// Removes the root and its catalog rows; files on disk are untouched.
+    pub fn remove_root(&self, root_id: &str) -> anyhow::Result<bool> {
+        self.store.remove_local_root(root_id)
+    }
+
+    /// Scans one root on the calling thread. Run it from a worker; set `opts.cancel` to stop it.
+    pub fn scan(
+        &self,
+        root_id: &str,
+        opts: &ScanOptions,
+        progress: &mut dyn FnMut(&ScanProgress),
+    ) -> anyhow::Result<ScanReport> {
+        let root = self
+            .store
+            .local_root(root_id)?
+            .ok_or_else(|| anyhow::anyhow!("kitaplık klasörü bulunamadı"))?;
+        scanner::scan_root(&self.store, &root, opts, progress)
+    }
+
+    /// Default scan options with this library's cover cache.
+    pub fn scan_options(&self) -> ScanOptions {
+        ScanOptions::new(self.cache_dir.clone())
+    }
+
+    /// Opens a track's file through the safe path. Fails for unknown or missing tracks.
+    pub fn open_track(&self, track_id: &str) -> Result<OpenedTrack, LocalError> {
+        let loc = self
+            .store
+            .local_track_location(track_id)
+            .map_err(|e| LocalError::Io(std::io::Error::other(e.to_string())))?
+            .ok_or(LocalError::UnknownTrack)?;
+        if !loc.available {
+            return Err(LocalError::Unavailable);
+        }
+        let (file, len) = match access::open_under_root(Path::new(&loc.root_path), &loc.rel_path) {
+            Ok(v) => v,
+            Err(LocalError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(LocalError::Unavailable);
+            }
+            Err(e) => return Err(e),
+        };
+        let container = Path::new(&loc.rel_path)
+            .extension()
+            .and_then(crate::tags::container_for_ext)
+            .unwrap_or("")
+            .to_string();
+        Ok(OpenedTrack {
+            file,
+            len,
+            container,
+            root_id: loc.root_id,
+        })
+    }
+
+    pub fn track(&self, track_id: &str) -> anyhow::Result<Option<Track>> {
+        Ok(self.store.local_track(track_id)?.map(|r| r.to_track()))
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<Track>> {
+        Ok(self
+            .store
+            .local_search(query, limit)?
+            .iter()
+            .map(|r| r.to_track())
+            .collect())
+    }
+
+    /// Path of a cover thumbnail (`Thumbnail::url` without the `local-cover:` prefix), when the
+    /// key is well-formed and the file exists.
+    pub fn cover_file(&self, cover_key: &str) -> Option<PathBuf> {
+        cover::cover_path(&self.cache_dir, cover_key).filter(|p| p.is_file())
+    }
+}

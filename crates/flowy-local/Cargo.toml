@@ -1,0 +1,29 @@
+[package]
+name = "flowy-local"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Yerel müzik kitaplığı: tarayıcı, etiket okuyucu ve güvenli dosya erişimi (platformdan bağımsız)"
+
+[features]
+default = ["watch"]
+# Klasör izleyici (notify); Android'de kapatılır.
+watch = ["dep:notify"]
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+flowy-plugin-api = { path = "../flowy-plugin-api" }
+flowy-store = { path = "../flowy-store" }
+image.workspace = true
+lofty.workspace = true
+notify = { workspace = true, optional = true }
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+image.workspace = true
+lofty.workspace = true

@@ -29,3 +29,7 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-skia-opengl", "renderer-skia-software", "unstable-winit-030", "compat-1-2"] }
 slint-build = "1.19.1"
 window-vibrancy = "0.8"
+lofty = "0.26"
+notify = "8.2"
+walkdir = "2.5"
+uuid = { version = "1", features = ["v4"] }
