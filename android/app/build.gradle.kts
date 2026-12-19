@@ -24,7 +24,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.4.0-android-iskelet"
+        versionName = "0.4.1-android.1"
         // Hata ayiklama: yalniz emulator ABI'si. Surumde ABI bolmeleri (asagida) kullanilir.
         if (!isReleaseBuild) ndk { abiFilters += listOf("x86_64") }
     }
