@@ -23,6 +23,7 @@ fn split(name: &str) -> (&str, &str) {
     name.split_once('-').unwrap_or((name, ""))
 }
 
+#[cfg(not(target_os = "android"))]
 fn selector(name: &str, backdrop: Backdrop) -> slint::BackendSelector {
     let (backend, renderer) = split(name);
     slint::BackendSelector::new()
@@ -52,7 +53,7 @@ fn creation_backdrop(
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 fn creation_backdrop(
     attrs: slint::winit_030::winit::window::WindowAttributes,
     _backdrop: Backdrop,
@@ -60,8 +61,15 @@ fn creation_backdrop(
     attrs
 }
 
+/// Android: arka ucu `slint::android::init` kurar; burada seçilecek bir şey yok.
+#[cfg(target_os = "android")]
+pub fn apply(_light_mode: bool, _backdrop: Backdrop) -> Result<bool, slint::PlatformError> {
+    Ok(false)
+}
+
 /// Seçilen arka ucu etkinleştirir. Başarısız olursa yazılım çizimine düşer;
 /// dönen `bool` geri düşüş olduysa `true`. Yazılım çiziminde zemin efekti uygulanmaz.
+#[cfg(not(target_os = "android"))]
 pub fn apply(light_mode: bool, backdrop: Backdrop) -> Result<bool, slint::PlatformError> {
     let backdrop = if light_mode { Backdrop::None } else { backdrop };
     match selector(select_backend(light_mode), backdrop).select() {

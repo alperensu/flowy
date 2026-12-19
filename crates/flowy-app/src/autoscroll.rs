@@ -13,9 +13,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::EventResult;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::dpi::PhysicalPosition;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::keyboard::{Key, NamedKey};
 use slint::{ComponentHandle, Timer, TimerMode};
 
@@ -225,6 +229,7 @@ impl Machine {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct Inner {
     machine: Machine,
     weak: slint::Weak<AppWindow>,
@@ -235,11 +240,13 @@ struct Inner {
     shown_dir: i32,
 }
 
+#[cfg(not(target_os = "android"))]
 /// winit olaylarını [`Machine`]'e bağlar. Slint'te tek `on_winit_window_event` kaydı olur;
 /// bu yüzden sahip kod olayları buradan geçirir.
 #[derive(Clone)]
 pub struct Driver(Rc<RefCell<Inner>>);
 
+#[cfg(not(target_os = "android"))]
 fn btn(b: MouseButton) -> Btn {
     match b {
         MouseButton::Left => Btn::Left,
@@ -249,6 +256,7 @@ fn btn(b: MouseButton) -> Btn {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Driver {
     pub fn new(ui: &AppWindow) -> Self {
         let driver = Driver(Rc::new(RefCell::new(Inner {
@@ -430,6 +438,7 @@ impl Driver {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[cfg(test)]
 mod tests {
     use super::*;

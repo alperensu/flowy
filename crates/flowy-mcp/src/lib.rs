@@ -6,6 +6,8 @@
 //! tarafındadır (anahtar, sınırlar, izin listesi); bu kütüphane yalnız ortak parçaları taşır:
 //! araç kataloğu, argüman doğrulaması, ayar izin listesi, tel biçimi ve sınırlar.
 
+// İstemci Windows adlandırılmış borusuna bağlıdır; Android derlemesinde yok.
+#[cfg(windows)]
 pub mod client;
 pub mod config;
 pub mod framing;

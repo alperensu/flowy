@@ -18,9 +18,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::EventResult;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::dpi::PhysicalPosition;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::keyboard::{Key, NamedKey};
 use slint::{ComponentHandle, Timer, TimerMode};
 
@@ -238,10 +242,12 @@ pub fn added_text(count: usize, name: &str) -> String {
 
 // --- Sürücü ---
 
+#[cfg(not(target_os = "android"))]
 /// Art arda kaç karede sol tuş fiziksel olarak kalkık görülürse sürükleme düşer. Bırakma
 /// olayı kuyrukta beklerken tek bir kare yanlış alarm verebilir; ikincisi güvenilirdir.
 const LOST_FRAMES: u8 = 2;
 
+#[cfg(not(target_os = "android"))]
 struct Inner {
     machine: Machine,
     weak: slint::Weak<AppWindow>,
@@ -258,6 +264,7 @@ struct Inner {
     up_frames: u8,
 }
 
+#[cfg(not(target_os = "android"))]
 /// Asıl fare tuşunun fiziksel durumu (tuşlar değiştirilmişse sağ fiziksel tuş).
 #[cfg(windows)]
 fn primary_button_down() -> bool {
@@ -276,16 +283,19 @@ fn primary_button_down() -> bool {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[cfg(not(windows))]
 fn primary_button_down() -> bool {
     true
 }
 
+#[cfg(not(target_os = "android"))]
 /// winit olaylarını [`Machine`]'e bağlar ve `Drag` global'ını sürer. Pencere başına tek
 /// `on_winit_window_event` olduğundan main.rs olayları önce buradan geçirir.
 #[derive(Clone)]
 pub struct Driver(Rc<RefCell<Inner>>);
 
+#[cfg(not(target_os = "android"))]
 impl Driver {
     pub fn new(ui: &AppWindow) -> Self {
         let driver = Driver(Rc::new(RefCell::new(Inner {
@@ -648,6 +658,7 @@ impl Driver {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[cfg(test)]
 mod tests {
     use super::*;

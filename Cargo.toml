@@ -26,10 +26,16 @@ tempfile = "3"
 rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "os_rng"] }
 crossbeam-channel = "0.5"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-skia-opengl", "renderer-skia-software", "unstable-winit-030", "compat-1-2"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2"] }
 slint-build = "1.19.1"
 window-vibrancy = "0.8"
 lofty = { version = "0.26", default-features = false }
 notify = "8.2"
 walkdir = "2.5"
 uuid = { version = "1", features = ["v4"] }
+
+# Android: rquickjs-sys, x86_64/aarch64-linux-android için hazır bağlama (binding) dosyası göndermez
+# ve bindgen/libclang gerektirir. Linux-gnu ile aynı bellek düzenine sahip dosyalar eklendi.
+# Bkz. vendor/rquickjs-sys/ANDROID.md
+[patch.crates-io]
+rquickjs-sys = { path = "vendor/rquickjs-sys" }

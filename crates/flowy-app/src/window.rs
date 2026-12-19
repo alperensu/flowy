@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use slint::ComponentHandle;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::WinitWindowAccessor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,6 +79,13 @@ pub fn show_main(window: &slint::Window) {
 
 /// Zemin efektini uygular. Pencere arka planı (Slint `Settings.backdrop-active`) gösterimden
 /// önce saydam yapılmış olmalıdır.
+#[cfg(target_os = "android")]
+pub fn apply_backdrop(_window: &slint::Window, _kind: Backdrop) -> BackdropResult {
+    // Android'de pencere zemini efekti yok.
+    BackdropResult::Applied
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult {
     if !window.has_winit_window() {
         return BackdropResult::NotReady;

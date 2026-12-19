@@ -39,10 +39,16 @@ rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-slint.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tempfile.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { workspace = true, features = ["backend-winit", "renderer-skia-opengl", "renderer-skia-software", "unstable-winit-030"] }
 window-vibrancy.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg"] }
+log = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 sha2.workspace = true

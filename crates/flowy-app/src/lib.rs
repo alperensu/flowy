@@ -2,6 +2,8 @@
 
 slint::include_modules!();
 
+#[cfg(target_os = "android")]
+pub mod android_entry;
 pub mod accent_tween;
 pub mod audio_ui;
 pub mod autoscroll;
@@ -18,6 +20,7 @@ pub mod launch;
 pub mod listen_together;
 pub mod mcp;
 pub mod meta;
+#[cfg(not(target_os = "android"))]
 pub mod mini_player;
 pub mod motion;
 pub mod pages;
