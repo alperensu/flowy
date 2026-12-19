@@ -191,6 +191,7 @@ fn enabled_skips_the_segment_once_and_shows_a_toast() {
     r.player
         .send(PlayerEvent::PositionAfterSeek {
             id,
+            load: r.sink.last_load_id(),
             ms: 50_000,
             duration_ms: Some(100_000),
             seek_gen: 1,
@@ -220,6 +221,7 @@ fn a_manual_seek_into_the_segment_is_not_skipped() {
     r.player
         .send(PlayerEvent::PositionAfterSeek {
             id,
+            load: r.sink.last_load_id(),
             ms: 40_000,
             duration_ms: Some(100_000),
             seek_gen: 1,

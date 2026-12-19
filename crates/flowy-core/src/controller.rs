@@ -12,8 +12,8 @@ use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::cache::{CacheKey, format_of};
 use flowy_audio::decoder::IO_ERROR_PREFIX;
 use flowy_audio::{
-    AudioHandle, DEVICE_ERROR_PREFIX, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand,
-    PlayerEvent, UrlRewriter,
+    AudioHandle, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand, PlayerEvent,
+    UrlRewriter,
 };
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
@@ -300,6 +300,10 @@ pub struct Controller {
     /// The preload the engine reported as having taken over at the end that is being reported
     /// (`TakeOver`, right before its `TrackEnded`): the successor, whatever the slot holds now.
     heard_successor: Option<u64>,
+    /// A seek the engine could not apply because the mixer had already moved on to the
+    /// successor: `(seek ms, key of the track it was aimed at)`. Re-applied after the take-over
+    /// if the track the user sought in is still what is shown.
+    deferred_seek: Option<(u64, String)>,
     skips: u32,
     /// Expiry re-resolves used for the current track.
     expiries: usize,
@@ -726,6 +730,7 @@ impl Controller {
             preload_slot: None,
             incoming: None,
             heard_successor: None,
+            deferred_seek: None,
             skips: 0,
             expiries: 0,
             played_since_expiry: 0,
@@ -2954,9 +2959,10 @@ impl Controller {
         self.cur_load = 0;
     }
 
-    /// Whether an engine event tagged `id` is about the current track's stream (0: untagged).
+    /// Whether an engine event tagged `id` is about the current track's stream. Nothing is
+    /// current while the stream is still pending (`cur_load` 0), and an id of 0 matches nothing.
     fn is_current_stream(&self, id: u64) -> bool {
-        id == 0 || id == self.cur_load
+        id != 0 && id == self.cur_load
     }
 
     /// A failure of stream `id`, which is not the current track's: a preload that already took
@@ -2969,8 +2975,16 @@ impl Controller {
         self.forget_preload(id);
         self.preloads.retain(|p| p.0 != id);
         self.preload_targets[0] = None;
+        // Its resolved URL may be the dead one: the transition resolves it afresh.
+        let key = track_key(&track);
+        for slot in self.resolved_ahead.iter_mut() {
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = None;
+            }
+        }
+        self.memo.remove(&key);
         if is_local(&track) {
-            self.failed_local.insert(track_key(&track));
+            self.failed_local.insert(key);
         }
         // The engine stopped on the failure; the heard track's tail is still queued.
         if self.last_active == PlaybackState::Playing {
@@ -3076,6 +3090,7 @@ impl Controller {
         self.engine_ready = !load;
         // No stream of the new current track exists yet (a take-over sets its id right after).
         self.cur_load = 0;
+        self.deferred_seek = None;
         self.expiries = 0;
         self.played_since_expiry = 0;
         self.ttfa = Some((Instant::now(), "önyüklü"));
@@ -3394,7 +3409,7 @@ impl Controller {
             return false;
         };
         let mut probe = self.queue.clone();
-        let limit = probe.upcoming().len() + probe.cycle_len() + 1;
+        let limit = probe.manual_len() + probe.cycle_len();
         let mut found = false;
         for _ in 0..limit {
             match probe.skip() {
@@ -3846,12 +3861,14 @@ impl Controller {
     /// Repeat All queue must not come back to the same missing file). `None` at the end of the
     /// queue or when only failed entries are left.
     fn skip_past_failed(&mut self) -> Option<Track> {
-        // Every entry once: what is left of the pass, then (Repeat All) the whole context again,
-        // so a playable item after a run of failed ones is found after the wrap.
-        let limit = self.queue.upcoming().len() + self.queue.cycle_len() + 1;
+        // Every entry of the queue exactly once, on a copy: with nothing playable the real
+        // queue (and its history) is left untouched.
+        let limit = self.queue.manual_len() + self.queue.cycle_len();
+        let mut probe = self.queue.clone();
         for _ in 0..limit {
-            let t = self.queue.skip()?;
+            let t = probe.skip()?;
             if !self.failed_local.contains(&track_key(&t)) {
+                self.queue = probe;
                 return Some(t);
             }
         }
@@ -3907,11 +3924,14 @@ impl Controller {
             } => self.on_position(ms, duration_ms, seek_gen),
             PlayerEvent::PositionAfterSeek {
                 id,
+                load,
                 ms,
                 duration_ms,
                 seek_gen,
             } => {
-                if self.pending_seek.is_some_and(|(pending, _)| pending == id) {
+                if load == self.cur_load
+                    && self.pending_seek.is_some_and(|(pending, _)| pending == id)
+                {
                     self.pending_seek = None;
                 }
                 self.on_position(ms, duration_ms, seek_gen);
@@ -3920,7 +3940,34 @@ impl Controller {
                 self.near_end_seen = true;
                 self.request_preload();
             }
-            PlayerEvent::TakeOver { id } => self.heard_successor = Some(id),
+            // Only a preload this core still holds counts; any other id (forgotten, replaced)
+            // is recorded as "something unknown took over", never as the engine's next slot.
+            PlayerEvent::TakeOver { id } => {
+                self.heard_successor = Some(if self.preload_track(id).is_some() {
+                    id
+                } else {
+                    0
+                })
+            }
+            PlayerEvent::Loaded { id } => {
+                // The file really opened: it is no longer a failed entry.
+                if self.is_current_stream(id)
+                    && let Some(c) = self.queue.current().filter(|t| is_local(t))
+                {
+                    self.failed_local.remove(&track_key(c));
+                }
+            }
+            PlayerEvent::SeekDeferred { id, load } => {
+                if self.is_current_stream(load)
+                    && let Some((pending, ms)) = self.pending_seek
+                    && pending == id
+                    && let Some(c) = self.queue.current()
+                {
+                    self.deferred_seek = Some((ms, track_key(c)));
+                }
+            }
+            // The device is the engine's own business (it retries); no track is at fault.
+            PlayerEvent::DeviceError { .. } => {}
             PlayerEvent::TrackEnded => self.on_track_ended(),
             PlayerEvent::StreamExpired { at_ms, .. } => {
                 let Some(track) = self.queue.current().cloned() else {
@@ -3959,9 +4006,7 @@ impl Controller {
                 // A complete cache file that fails to open or decode is corrupt: drop it and
                 // fetch the track again instead of skipping it on every play. A device error
                 // says nothing about the file.
-                let device = msg.starts_with(DEVICE_ERROR_PREFIX);
-                if !device
-                    && let Some((k, key)) = self.disk_load.take()
+                if let Some((k, key)) = self.disk_load.take()
                     && let Some(track) = self.queue.current().cloned()
                     && track_key(&track) == k
                     && let Some(m) = self.media.clone()
@@ -3977,8 +4022,7 @@ impl Controller {
                 }
                 // A chosen other recording that resolved but will not play is dropped for
                 // good, so the track cannot fail the same way on every play.
-                if !device
-                    && let Some(track) = self.queue.current().cloned()
+                if let Some(track) = self.queue.current().cloned()
                     && self.store.alternative(&track.provider, &track.id).is_some()
                 {
                     let _ = self.store.clear_alternative(&track.provider, &track.id);
@@ -4061,12 +4105,6 @@ impl Controller {
     }
 
     fn on_position(&mut self, ms: u64, duration_ms: Option<u64>, seek_gen: u64) {
-        // Real playback of a local file: it opened, so it is no longer a failed entry.
-        if !self.failed_local.is_empty()
-            && let Some(c) = self.queue.current().filter(|t| is_local(t))
-        {
-            self.failed_local.remove(&track_key(c));
-        }
         let prev = self.position_ms;
         let jumped = seek_gen != self.seek_gen;
         self.seek_gen = seek_gen;
@@ -4384,6 +4422,16 @@ impl Controller {
         }
     }
 
+    /// A seek that arrived while the take-over was pending is applied to the new current
+    /// track only when it is the track the user sought in (otherwise it is dropped).
+    fn reapply_deferred_seek(&mut self, deferred: Option<(u64, String)>) {
+        if let Some((ms, key)) = deferred
+            && self.queue.current().is_some_and(|c| track_key(c) == key)
+        {
+            self.seek_engine(ms);
+        }
+    }
+
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
         // What the engine moved on to (gapless or crossfade), whatever the queue says now.
@@ -4397,6 +4445,7 @@ impl Controller {
             .and_then(|id| self.preload_track(id))
             .filter(|t| !self.is_blocked(t))
             .cloned();
+        let deferred = self.deferred_seek.take();
         if self.sleep.is_end_of_track() {
             let next = self.queue.peek_next();
             if let Some(t) = moved_on {
@@ -4405,6 +4454,7 @@ impl Controller {
                 self.advance_to(t);
                 self.enter_current(false);
                 self.cur_load = successor.unwrap_or(0);
+                self.reapply_deferred_seek(deferred);
                 self.drop_stale_slot(stale_slot);
                 let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
                 self.emit(CoreEvent::SleepTimerChanged(Some(left)));
@@ -4433,6 +4483,7 @@ impl Controller {
             self.advance_to(t);
             self.enter_current(false);
             self.cur_load = successor.unwrap_or(0);
+            self.reapply_deferred_seek(deferred);
             self.drop_stale_slot(stale_slot);
             return;
         }
@@ -4457,6 +4508,17 @@ impl Controller {
         // Repeat One replays the same track (it ended fine); otherwise failed local entries
         // are passed over.
         if self.queue.repeat() == RepeatMode::One {
+            // A failed local file is not reopened in a loop.
+            if let Some(c) = self.queue.current()
+                && self.failed_local.contains(&track_key(c))
+            {
+                self.toast("Yerel dosya çalınamadı; tekrar durduruldu");
+                self.sink.send(PlayerCommand::Stop);
+                self.reset_preload();
+                self.state = PlaybackState::Stopped;
+                self.emit_now_playing();
+                return;
+            }
             self.queue.next();
         } else if self.skip_past_failed().is_none() {
             self.sink.send(PlayerCommand::Stop);
@@ -4494,9 +4556,6 @@ impl Controller {
                     // A missing or unreadable file is skipped once (no retry, no re-resolve).
                     self.unplayable_reason = Some(e.message.clone());
                     self.failed_local.insert(track_key(&track));
-                }
-                if local && result.is_ok() {
-                    self.failed_local.remove(&track_key(&track));
                 }
                 // A Play pressed while this paused load was resolving starts it now. After the
                 // sleep timer stopped playback nothing starts by itself.

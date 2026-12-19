@@ -97,8 +97,13 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
-fn expired(tx: &crossbeam_channel::Sender<flowy_audio::PlayerEvent>, at_ms: u64) {
-    tx.send(flowy_audio::PlayerEvent::StreamExpired { id: 0, at_ms })
+fn expired(
+    sink: &RecordingSink,
+    tx: &crossbeam_channel::Sender<flowy_audio::PlayerEvent>,
+    at_ms: u64,
+) {
+    let id = sink.last_load_id();
+    tx.send(flowy_audio::PlayerEvent::StreamExpired { id, at_ms })
         .unwrap();
 }
 
@@ -111,7 +116,7 @@ async fn persistent_expiry_backs_off_then_skips() {
     assert_eq!(sink.loads().len(), 1);
     // 1 s, 3 s, 9 s backoff; nothing happens before the delay is over.
     for (n, delay_ms) in [(2usize, 1000u64), (3, 3000), (4, 9000)] {
-        expired(&tx, 1000);
+        expired(&sink, &tx, 1000);
         settle().await;
         tokio::time::sleep(Duration::from_millis(delay_ms - 200)).await;
         assert_eq!(sink.loads().len(), n - 1, "loaded too early (attempt {n})");
@@ -120,7 +125,7 @@ async fn persistent_expiry_backs_off_then_skips() {
         assert_eq!(sink.loads().len(), n, "no reload (attempt {n})");
     }
     // The fourth expiry exceeds the limit: toast and move on to the next track.
-    expired(&tx, 1000);
+    expired(&sink, &tx, 1000);
     settle().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(sink.loads().last().unwrap(), "https://fake/b.m4a");
@@ -135,7 +140,7 @@ async fn track_change_cancels_a_pending_expiry_retry() {
     sink.set_auto_ack(Some(tx.clone()));
     h.send(ctx(&["a", "b"]));
     settle().await;
-    expired(&tx, 1000);
+    expired(&sink, &tx, 1000);
     settle().await;
     h.send(AppCommand::Next);
     tokio::time::sleep(Duration::from_secs(30)).await;
@@ -149,7 +154,7 @@ async fn thirty_seconds_of_playback_resets_the_expiry_counter() {
     h.send(ctx(&["a"]));
     settle().await;
     // First expiry uses the 1 s step.
-    expired(&tx, 1000);
+    expired(&sink, &tx, 1000);
     settle().await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     settle().await;
@@ -164,7 +169,7 @@ async fn thirty_seconds_of_playback_resets_the_expiry_counter() {
     }
     settle().await;
     // Counter is back at zero: the next retry again waits only 1 s.
-    expired(&tx, 31_000);
+    expired(&sink, &tx, 31_000);
     settle().await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     settle().await;

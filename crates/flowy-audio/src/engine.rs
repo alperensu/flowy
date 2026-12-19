@@ -190,6 +190,8 @@ pub enum PlayerEvent {
     /// The first position after the engine applied a tracked seek.
     PositionAfterSeek {
         id: u64,
+        /// The load the seek was aimed at (and was applied to).
+        load: u64,
         ms: u64,
         duration_ms: Option<u64>,
         /// As in `Position` (the tracked seek bumped it).
@@ -220,6 +222,22 @@ pub enum PlayerEvent {
     DeviceChanged,
     /// The chosen output device could not be opened; the system default plays instead.
     DeviceFallback,
+    /// Stream `id` opened (decoder ready): its source is readable. Sent for the current
+    /// load only, after `LoadStarted`.
+    Loaded {
+        id: u64,
+    },
+    /// A tracked seek aimed at `load` (the heard stream) could not be applied: the mixer
+    /// already switched to its successor, whose take-over is not heard yet. Nothing was
+    /// seeked; the caller decides what to do with the request `id` once the take-over came.
+    SeekDeferred {
+        id: u64,
+        load: u64,
+    },
+    /// The output device failed or could not be (re)opened. Says nothing about any stream.
+    DeviceError {
+        message: String,
+    },
     /// Playback of stream `id` failed; the engine is stopped. `id` is the load (or preload)
     /// id of the stream that failed, which after a gapless or crossfade switch may be the
     /// successor of the track the listener still hears.
@@ -367,6 +385,8 @@ enum Slot {
 
 struct Loaded {
     token: u64,
+    /// Generation id of the stream that was being opened (load or preload id).
+    id: u64,
     slot: Slot,
     result: Result<TrackSource, DecodeError>,
 }
@@ -444,6 +464,9 @@ struct Engine {
     /// Id of the stream in the mixer's current slot (the load id, or the preload id that
     /// took over there); 0 when none. Failures of that stream carry it.
     stream_id: u64,
+    /// Id of the stream the listener hears (differs from `stream_id` between the mixer's
+    /// switch to a successor and its take-over being heard); 0 when none.
+    heard_id: u64,
     loading_current: bool,
     load_autoplay: bool,
     load_start_ms: u64,
@@ -532,6 +555,7 @@ impl Engine {
             next_token: 0,
             next_id: 0,
             stream_id: 0,
+            heard_id: 0,
             loading_current: false,
             load_autoplay: false,
             load_start_ms: 0,
@@ -689,6 +713,7 @@ impl Engine {
     /// left to play the engine is stopped (Play then needs a new Load).
     fn end_heard(&mut self, successor: u64) {
         if successor != 0 {
+            self.heard_id = successor;
             self.emit(PlayerEvent::TakeOver { id: successor });
         }
         self.emit(PlayerEvent::TrackEnded);
@@ -727,6 +752,7 @@ impl Engine {
         start_ms: u64,
         slot: Slot,
         reader: Option<RangeReader>,
+        id: u64,
     ) -> u64 {
         self.token_counter += 1;
         let token = self.token_counter;
@@ -751,6 +777,7 @@ impl Engine {
             );
             let _ = tx.send(Loaded {
                 token,
+                id,
                 slot,
                 result,
             });
@@ -775,6 +802,7 @@ impl Engine {
             self.set_loop(None);
         }
         self.stream_id = id;
+        self.heard_id = id;
         self.emit(PlayerEvent::LoadStarted { id });
         let reader = self.take_prime(&stream, &key).and_then(|p| p.reader);
         self.mixer.set_current(None);
@@ -789,7 +817,7 @@ impl Engine {
         self.load_autoplay = autoplay;
         self.load_start_ms = start_ms;
         self.set_buffering(true);
-        self.current_token = self.spawn_load(stream, key, start_ms, Slot::Current, reader);
+        self.current_token = self.spawn_load(stream, key, start_ms, Slot::Current, reader, id);
     }
 
     /// A primed reader of `stream` built on the same cache entry (`key`), if any.
@@ -852,7 +880,14 @@ impl Engine {
                 .is_none_or(|d| d.saturating_sub(current.position_ms()) <= transition_ms)
             && let Some(prime) = self.primes[0].take()
         {
-            self.next_token = self.spawn_load(prime.stream, prime.key, 0, Slot::Next, prime.reader);
+            self.next_token = self.spawn_load(
+                prime.stream,
+                prime.key,
+                0,
+                Slot::Next,
+                prime.reader,
+                self.next_id,
+            );
         }
     }
 
@@ -988,6 +1023,9 @@ impl Engine {
                 // otherwise clear the pending position of the stream that is).
                 if load == self.stream_id {
                     self.seek(ms, Some(id));
+                } else if load == self.heard_id && load != 0 {
+                    // The mixer moved on to the successor; the heard stream cannot be seeked.
+                    self.emit(PlayerEvent::SeekDeferred { id, load });
                 }
             }
             PlayerCommand::SetVolume(v) => {
@@ -1074,6 +1112,7 @@ impl Engine {
                 self.clear_preload();
                 self.current_token = 0;
                 self.stream_id = 0;
+                self.heard_id = 0;
                 self.pending_seek = None;
                 self.loading_current = false;
                 self.flush_output();
@@ -1172,7 +1211,7 @@ impl Engine {
 
     fn on_loaded(&mut self, l: Loaded) {
         let is_current = l.slot == Slot::Current;
-        if (is_current && l.token != self.current_token)
+        if (is_current && (l.token != self.current_token || l.id != self.stream_id))
             || (!is_current && l.token != self.next_token)
         {
             return; // superseded
@@ -1199,6 +1238,7 @@ impl Engine {
                         src.seek_ms(self.load_start_ms);
                     }
                     self.mixer.set_current(Some(src));
+                    self.emit(PlayerEvent::Loaded { id: l.id });
                     self.near_end_sent = false;
                     self.set_state(if self.load_autoplay {
                         PlaybackState::Playing
@@ -1221,7 +1261,7 @@ impl Engine {
             Err(e) => {
                 let id = std::mem::take(&mut self.next_id);
                 self.emit(PlayerEvent::PreloadFailed {
-                    id,
+                    id: if id != 0 { id } else { l.id },
                     reason: e.to_string(),
                 });
             }
@@ -1297,8 +1337,7 @@ impl Engine {
                 self.apply_lookahead();
             }
             Err(e) => {
-                self.emit(PlayerEvent::Error {
-                    id: self.stream_id,
+                self.emit(PlayerEvent::DeviceError {
                     message: format!("{DEVICE_ERROR_PREFIX}: {e}"),
                 });
                 if self.out.is_none() {
@@ -1564,6 +1603,7 @@ impl Engine {
             let event = match self.pending_seek.take() {
                 Some(id) => PlayerEvent::PositionAfterSeek {
                     id,
+                    load: self.stream_id,
                     ms,
                     duration_ms,
                     seek_gen: self.seek_gen,
@@ -2072,6 +2112,30 @@ mod tests {
     }
 
     #[test]
+    fn a_seek_at_the_boundary_is_deferred_not_applied_to_the_successor() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        // The mixer is already on stream 6; the listener still hears stream 5.
+        e.stream_id = 6;
+        e.heard_id = 5;
+        e.handle(PlayerCommand::SeekTracked {
+            ms: 900,
+            id: 3,
+            load: 5,
+        });
+        assert_eq!(e.pending_seek, None);
+        e.handle(PlayerCommand::SeekTracked {
+            ms: 900,
+            id: 4,
+            load: 9,
+        });
+        let evs: Vec<PlayerEvent> = ev_rx.try_iter().collect();
+        assert_eq!(evs, [PlayerEvent::SeekDeferred { id: 3, load: 5 }]);
+    }
+
+    #[test]
     fn a_seek_aimed_at_an_earlier_load_is_dropped() {
         let _serial = LOCAL_OPENER.lock().unwrap_or_else(|p| p.into_inner());
         let dir = tempfile::tempdir().unwrap();
@@ -2117,9 +2181,16 @@ mod tests {
         });
         assert_eq!(e.mixer.current().unwrap().position_ms(), 900);
         let evs: Vec<PlayerEvent> = ev_rx.try_iter().collect();
+        assert!(evs.contains(&PlayerEvent::Loaded { id: 11 }), "{evs:?}");
         assert!(
-            evs.iter()
-                .any(|ev| matches!(ev, PlayerEvent::PositionAfterSeek { id: 78, .. })),
+            evs.iter().any(|ev| matches!(
+                ev,
+                PlayerEvent::PositionAfterSeek {
+                    id: 78,
+                    load: 11,
+                    ..
+                }
+            )),
             "{evs:?}"
         );
         assert!(

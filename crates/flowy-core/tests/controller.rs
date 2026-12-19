@@ -278,7 +278,11 @@ fn take_over_of_a_replaced_track_is_not_remembered_for_the_next_end() {
     r.play(&["a", "b", "c", "d"]);
     r.sink
         .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
-    r.player.send(PlayerEvent::LoadStarted { id: 0 }).unwrap();
+    r.player
+        .send(PlayerEvent::LoadStarted {
+            id: r.sink.last_load_id(),
+        })
+        .unwrap();
     r.player
         .send(PlayerEvent::NearEnd { remaining_ms: 1 })
         .unwrap();
@@ -295,7 +299,11 @@ fn take_over_of_a_replaced_track_is_not_remembered_for_the_next_end() {
     );
     r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
     r.player.send(PlayerEvent::TrackEnded).unwrap();
-    r.player.send(PlayerEvent::LoadStarted { id: 0 }).unwrap();
+    r.player
+        .send(PlayerEvent::LoadStarted {
+            id: r.sink.last_load_id(),
+        })
+        .unwrap();
     r.player
         .send(PlayerEvent::NearEnd { remaining_ms: 1 })
         .unwrap();
@@ -337,7 +345,7 @@ fn stream_expired_resolves_again_and_resumes_at_position() {
         .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
     r.player
         .send(PlayerEvent::StreamExpired {
-            id: 0,
+            id: r.sink.last_load_id(),
             at_ms: 61_000,
         })
         .unwrap();
@@ -946,7 +954,7 @@ fn engine_error_skips_to_the_next_track() {
         .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();
@@ -970,7 +978,7 @@ fn engine_errors_count_toward_the_skip_limit() {
         r.sink.wait_for("load", |_| r.sink.loads().len() >= n);
         r.player
             .send(PlayerEvent::Error {
-                id: 0,
+                id: r.sink.last_load_id(),
                 message: "boom".into(),
             })
             .unwrap();
@@ -1034,11 +1042,15 @@ fn stale_stream_expired_is_ignored_until_the_engine_confirms_the_new_load() {
     // Emitted by the engine before it processed the Load of b: belongs to track a.
     r.player
         .send(PlayerEvent::StreamExpired {
-            id: 0,
+            id: r.sink.last_load_id(),
             at_ms: 61_000,
         })
         .unwrap();
-    r.player.send(PlayerEvent::LoadStarted { id: 0 }).unwrap();
+    r.player
+        .send(PlayerEvent::LoadStarted {
+            id: r.sink.last_load_id(),
+        })
+        .unwrap();
     r.player
         .send(PlayerEvent::Position {
             ms: 0,
@@ -1128,7 +1140,7 @@ fn stream_expired_while_paused_reloads_without_autoplay() {
         .unwrap();
     r.player
         .send(PlayerEvent::StreamExpired {
-            id: 0,
+            id: r.sink.last_load_id(),
             at_ms: 5_000,
         })
         .unwrap();
@@ -1163,7 +1175,7 @@ fn expiry_reload_drops_an_in_flight_preload() {
         .unwrap();
     r.player
         .send(PlayerEvent::StreamExpired {
-            id: 0,
+            id: r.sink.last_load_id(),
             at_ms: 10_000,
         })
         .unwrap();
@@ -1829,7 +1841,7 @@ fn restored_queue_stays_paused_after_decoder_error_and_skips_until_play() {
     ));
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();
@@ -1907,7 +1919,7 @@ fn ending_a_preview_rearms_the_restore_latch() {
     ));
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();
@@ -2004,6 +2016,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
     r.player
         .send(PlayerEvent::PositionAfterSeek {
             id: first,
+            load: r.sink.last_load_id(),
             ms: 34_050,
             duration_ms: Some(100_000),
             seek_gen: 0,
@@ -2016,6 +2029,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
     r.player
         .send(PlayerEvent::PositionAfterSeek {
             id: latest,
+            load: r.sink.last_load_id(),
             ms: 40_050,
             duration_ms: Some(100_000),
             seek_gen: 0,
@@ -3341,7 +3355,7 @@ fn a_chosen_recording_that_will_not_play_is_dropped_and_the_default_loads() {
     );
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decoder: bozuk akış".into(),
         })
         .unwrap();

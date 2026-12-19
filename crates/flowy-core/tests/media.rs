@@ -717,7 +717,7 @@ fn decoder_error_on_a_cached_file_refetches_instead_of_skipping() {
     std::thread::sleep(Duration::from_millis(100));
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();
@@ -777,8 +777,7 @@ fn device_error_leaves_a_cached_file_alone() {
         .wait_for("disk load of a", |c| is_cached_load(c, "a"));
     std::thread::sleep(Duration::from_millis(100));
     r.player
-        .send(PlayerEvent::Error {
-            id: 0,
+        .send(PlayerEvent::DeviceError {
             message: format!("{}: no output", flowy_audio::DEVICE_ERROR_PREFIX),
         })
         .unwrap();
@@ -960,7 +959,7 @@ fn playback_error_on_an_unreadable_file_keeps_it_and_plays_from_network() {
     let lock = lock_file(&path);
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "read failed".into(),
         })
         .unwrap();
@@ -1009,7 +1008,7 @@ fn io_error_during_playback_keeps_the_file() {
     // Even if the file is unreadable only for a moment (it checks fine again now).
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: format!(
                 "{} read failed (at 5000 ms)",
                 flowy_audio::decoder::IO_ERROR_PREFIX
@@ -1034,7 +1033,7 @@ fn decode_error_drops_an_unpinned_file_only_when_it_checks_corrupt() {
     std::fs::write(cached_path(&r, "a"), [0u8; 2000]).unwrap(); // corrupted meanwhile
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();
@@ -1067,7 +1066,7 @@ fn pinned_file_with_a_decode_error_is_kept_until_a_checked_copy_replaces_it() {
     std::thread::sleep(Duration::from_millis(100));
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();
@@ -1137,7 +1136,7 @@ fn a_repair_in_flight_is_held_and_restarts_on_release() {
     std::thread::sleep(Duration::from_millis(100));
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "decode failed".into(),
         })
         .unwrap();

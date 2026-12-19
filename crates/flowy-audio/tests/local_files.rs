@@ -626,3 +626,19 @@ fn opus_first_samples_are_the_same_whether_opened_at_zero_or_sought_to_zero() {
     );
     assert_eq!(best_lag(&a[..9_600], &b[..9_600], 200), 0);
 }
+
+#[test]
+fn opus_fresh_open_at_a_position_and_a_seek_to_it_land_on_the_same_sample() {
+    let files = Arc::new(DirFiles::new());
+    files.add("o", "tone.opus", &real_fixture("tone.opus"));
+    let mut fresh = open(&files, "o", 48_000, 2, 1_000).unwrap();
+    let a = read_all(&mut fresh, 2);
+    let mut sought = open(&files, "o", 48_000, 2, 0).unwrap();
+    sought.seek_ms(1_000);
+    let b = read_all(&mut sought, 2);
+    let la: Vec<f32> = a.iter().step_by(2).copied().collect();
+    let lb: Vec<f32> = b.iter().step_by(2).copied().collect();
+    assert!(la.len() > 5_000 && lb.len() > 5_000);
+    let lag = best_lag(&la[400..], &lb[400..], 200);
+    assert!(lag.abs() <= 3, "taze açılış ile seek farkı {lag} örnek");
+}

@@ -217,8 +217,11 @@ pub struct TrackDecoder {
     codec: &'static str,
     pub duration_ms: Option<u64>,
     skip_frames: usize,
-    /// Opus: the header's pre-skip (output frames); timestamps include it, so every seek skips it.
+    /// Opus: the header's pre-skip (output frames), trimmed once at the stream start.
     opus_pre_skip: usize,
+    /// Opus: frames to skip after a seek. The pre-skip where the container's timestamps count
+    /// it (Ogg); 0 where the demuxer already moved the timeline by the codec delay (Matroska).
+    opus_seek_skip: usize,
     expired: Arc<AtomicBool>,
     reached_end: bool,
 }
@@ -340,6 +343,7 @@ impl TrackDecoder {
             duration_ms,
             skip_frames: 0,
             opus_pre_skip: 0,
+            opus_seek_skip: 0,
             expired,
             reached_end: false,
         };
@@ -347,6 +351,11 @@ impl TrackDecoder {
             // The stream starts here: its first `pre_skip` frames are not audio.
             dec.opus_pre_skip = pre_skip * sample_rate as usize / 48_000;
             dec.skip_frames = dec.opus_pre_skip;
+            dec.opus_seek_skip = if dec.format.format_info().short_name == "ogg" {
+                dec.opus_pre_skip
+            } else {
+                0
+            };
         }
         Ok(dec)
     }
@@ -432,7 +441,7 @@ impl TrackDecoder {
         // Opus timestamps count the pre-skip frames as part of the stream: the audio at `ms`
         // sits `pre_skip` frames after the landing point, wherever the seek lands. This is the
         // same single trim as at the stream start, not a second one (the adapter trims nothing).
-        self.skip_frames += self.opus_pre_skip;
+        self.skip_frames += self.opus_seek_skip;
         Ok(())
     }
 }

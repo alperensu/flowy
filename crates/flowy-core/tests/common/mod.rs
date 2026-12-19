@@ -71,8 +71,8 @@ impl AudioSink for RecordingSink {
         }
         if let Some(tx) = self.ack.lock().unwrap().as_ref() {
             match cmd {
-                PlayerCommand::Load { .. } | PlayerCommand::LoadCached { .. } => {
-                    let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted { id: 0 });
+                PlayerCommand::Load { id, .. } | PlayerCommand::LoadCached { id, .. } => {
+                    let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted { id });
                 }
                 PlayerCommand::SetStopAfterCurrent(true) if !self.crossfading.load(Relaxed) => {
                     let id = self.next_id.swap(0, Relaxed);
@@ -99,6 +99,27 @@ impl RecordingSink {
 
     pub fn snapshot(&self) -> Vec<PlayerCommand> {
         self.cmds.lock().unwrap().clone()
+    }
+
+    /// Generation id of the `n`th `Load`/`LoadCached` sent so far.
+    pub fn load_id(&self, n: usize) -> u64 {
+        self.load_ids()[n]
+    }
+
+    /// Generation ids of every load sent so far, in order.
+    pub fn load_ids(&self) -> Vec<u64> {
+        self.snapshot()
+            .into_iter()
+            .filter_map(|c| match c {
+                PlayerCommand::Load { id, .. } | PlayerCommand::LoadCached { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Generation id of the most recent load (the current stream, once acknowledged).
+    pub fn last_load_id(&self) -> u64 {
+        *self.load_ids().last().expect("a load was sent")
     }
 
     /// Stream URLs of all `Load` commands so far.

@@ -268,7 +268,7 @@ fn engine_failure_on_a_local_file_skips_once_without_resolving_again() {
     r.wait_loads(1);
     r.player
         .send(PlayerEvent::Error {
-            id: 0,
+            id: r.sink.last_load_id(),
             message: "kaynak çözülemedi".into(),
         })
         .unwrap();
@@ -684,4 +684,181 @@ fn failed_files_are_forgotten_when_a_new_context_starts_or_the_file_plays_again(
     r.wait_loads(2);
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     assert_eq!(r.wait_loads(3)[2], format!("flowy-local:{}", t[0].id));
+}
+
+fn preload_id(r: &Rig) -> u64 {
+    match r
+        .sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }))
+    {
+        PlayerCommand::Preload { id, .. } => id,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_device_error_never_marks_a_local_track_failed_or_skips_it() {
+    let (lib, t) = Lib::new(&["l"]);
+    let r = rig(lib.store.clone());
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::One));
+    r.play(vec![t[0].clone(), yt("y")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::DeviceError {
+            message: "audio device unavailable: yok".into(),
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    // Repeat One replays the same (never failed) file.
+    assert_eq!(r.wait_loads(2)[1], format!("flowy-local:{}", t[0].id));
+}
+
+#[test]
+fn an_untagged_or_foreign_engine_event_is_never_taken_for_the_current_track() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "etiketsiz".into(),
+        })
+        .unwrap();
+    r.player
+        .send(PlayerEvent::StreamExpired {
+            id: 0,
+            at_ms: 1_000,
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.sink.loads().len(), 1);
+    assert_eq!(r.audio.calls_for("b"), 0);
+}
+
+#[test]
+fn a_seek_deferred_at_the_boundary_is_dropped_for_a_different_successor() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.play(vec![yt("a"), yt("c")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 5_000,
+        })
+        .unwrap();
+    let c_id = preload_id(&r);
+    r.handle.send(AppCommand::Seek(5_000));
+    let PlayerCommand::SeekTracked { id: seek, load, .. } = r.sink.wait_for("seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 5_000, .. })
+    }) else {
+        unreachable!()
+    };
+    // The mixer had already switched to C: the engine could not seek the heard A.
+    r.player
+        .send(PlayerEvent::SeekDeferred { id: seek, load })
+        .unwrap();
+    r.player.send(PlayerEvent::TakeOver { id: c_id }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let seeks = seek_targets(&r);
+    assert_eq!(seeks.len(), 1, "C'ye eski seek uygulanmadı: {seeks:?}");
+}
+
+#[test]
+fn a_seek_deferred_at_the_boundary_is_reapplied_when_the_same_track_is_still_shown() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(vec![yt("a")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 5_000,
+        })
+        .unwrap();
+    let next = preload_id(&r);
+    r.handle.send(AppCommand::Seek(5_000));
+    let PlayerCommand::SeekTracked { id: seek, load, .. } = r.sink.wait_for("seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 5_000, .. })
+    }) else {
+        unreachable!()
+    };
+    r.player
+        .send(PlayerEvent::SeekDeferred { id: seek, load })
+        .unwrap();
+    r.player.send(PlayerEvent::TakeOver { id: next }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for(
+        "seek again on the new stream",
+        |c| matches!(c, PlayerCommand::SeekTracked { ms: 5_000, load, .. } if *load == next),
+    );
+}
+
+#[test]
+fn an_expired_successor_is_resolved_again_at_the_transition() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.play(vec![yt("a"), yt("c")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 5_000,
+        })
+        .unwrap();
+    let c_id = preload_id(&r);
+    assert_eq!(r.audio.calls_for("c"), 1, "önyükleme için çözüldü");
+    r.player
+        .send(PlayerEvent::StreamExpired { id: c_id, at_ms: 0 })
+        .unwrap();
+    r.player.send(PlayerEvent::TakeOver { id: c_id }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    assert_eq!(r.wait_loads(2)[1], "https://fake/c.m4a");
+    assert_eq!(
+        r.audio.calls_for("c"),
+        2,
+        "ölü URL yeniden yüklenmedi, yeniden çözüldü"
+    );
+}
+
+#[test]
+fn repeat_one_does_not_reopen_a_failed_local_file_in_a_loop() {
+    let (lib, t) = Lib::new(&["gone"]);
+    lib.delete("gone");
+    let r = rig(lib.store.clone());
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::One));
+    r.play(vec![t[0].clone()]);
+    let n = now_playing_count(&r, &t[0].id, 700);
+    assert!(n <= 2, "tek parça tekrarı döngüye girdi: {n}");
+    assert!(r.sink.loads().is_empty());
+}
+
+#[test]
+fn a_failed_entry_is_cleared_only_by_the_engine_opening_it() {
+    let (lib, t) = Lib::new(&["l"]);
+    let r = rig(lib.store.clone());
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(vec![t[0].clone(), yt("y")]);
+    r.wait_loads(1);
+    let l_load = r.sink.load_id(0);
+    r.player
+        .send(PlayerEvent::Error {
+            id: l_load,
+            message: "açılamadı".into(),
+        })
+        .unwrap();
+    assert_eq!(r.wait_loads(2)[1], "https://fake/y.m4a");
+    // Back to the file; it opens this time: the engine says so with its load id.
+    r.handle.send(AppCommand::Prev);
+    r.wait_loads(3);
+    r.player
+        .send(PlayerEvent::Loaded {
+            id: r.sink.load_id(2),
+        })
+        .unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap(); // L -> y
+    r.wait_loads(4);
+    r.player.send(PlayerEvent::TrackEnded).unwrap(); // y -> wraps to L, no longer failed
+    assert_eq!(r.wait_loads(5)[4], format!("flowy-local:{}", t[0].id));
 }
