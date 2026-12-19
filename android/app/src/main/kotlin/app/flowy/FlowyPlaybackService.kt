@@ -248,7 +248,7 @@ class FlowyPlaybackService : MediaSessionService() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val content = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(androidx.media3.session.R.drawable.media3_notification_small_icon)
+            .setSmallIcon(R.drawable.ic_stat_flowy)
             .setContentTitle(s.title.ifEmpty { "Flowy" })
             .setContentText(s.artist)
             .setSubText(s.album.ifEmpty { null })
