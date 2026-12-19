@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 flowy-app = { path = "../flowy-app" }
+flowy-local = { path = "../flowy-local" }
 slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg"] }
 log = "0.4"
 android_logger = "0.15"

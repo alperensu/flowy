@@ -23,6 +23,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Klasör seçici (SAF) için şeffaf yardımcı etkinlik. -->
+        <activity
+            android:name=".PickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Medya oturumu: ön plan hizmeti (mediaPlayback). Çalma motoru Rust'ta, bu yalnız platform köprüsü. -->
         <service
             android:name=".FlowyPlaybackService"

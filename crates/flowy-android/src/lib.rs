@@ -2,6 +2,7 @@
 #![cfg(target_os = "android")]
 
 mod media;
+mod saf;
 
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {

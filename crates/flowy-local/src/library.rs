@@ -67,6 +67,9 @@ impl LocalLibrary {
     /// Registers a folder after canonicalising it. Refused when it is a device path, not a
     /// folder, or the same as / inside / above an existing root.
     pub fn add_root(&self, path: &Path, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
+        if let Some(uri) = path.to_str().filter(|p| crate::saf::is_saf(p)) {
+            return self.add_saf_root(uri, display_name);
+        }
         let canon = access::canonical_root(path)?;
         let canon_str = canon.to_string_lossy().into_owned();
         let name = display_name
@@ -78,6 +81,31 @@ impl LocalLibrary {
         let id = uuid::Uuid::new_v4().to_string();
         self.store
             .add_local_root(&id, &canon_str, &name, Some(&identity))
+    }
+
+    /// SAF klasörü: izin sürmeli. Aynı klasör yeniden seçilirse (izin yenilendi) mevcut kök döner,
+    /// böylece katalog ve parça kimlikleri korunur.
+    fn add_saf_root(&self, uri: &str, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
+        let provider = crate::saf::provider()
+            .ok_or_else(|| anyhow::anyhow!("bu cihazda klasör erişimi (SAF) kurulu değil"))?;
+        provider
+            .root_status(uri)
+            .map_err(|_| anyhow::anyhow!("klasöre erişim izni yok"))?;
+        if let Some(r) = self
+            .store
+            .local_roots()?
+            .into_iter()
+            .find(|r| r.path == uri)
+        {
+            return Ok(r);
+        }
+        let name = display_name
+            .map(str::to_owned)
+            .filter(|n| !n.trim().is_empty())
+            .or_else(|| provider.root_name(uri))
+            .unwrap_or_else(|| "Müzik".to_string());
+        let id = uuid::Uuid::new_v4().to_string();
+        self.store.add_local_root(&id, uri, &name, None)
     }
 
     pub fn roots(&self) -> anyhow::Result<Vec<LocalRoot>> {

@@ -12,6 +12,11 @@ class DebugFocusReceiver : BroadcastReceiver() {
     companion object { private var req: AudioFocusRequest? = null }
 
     override fun onReceive(c: Context, i: Intent) {
+        if (i.getStringExtra("kind") == "saf_release") {
+            // Kurtarma durumunu denemek için kalıcı klasör izinlerini bırakır.
+            SafBridge.releaseGrants()
+            return
+        }
         if (i.getStringExtra("kind") == "noisy") {
             // Sistem yayını kabuktan gönderilemez: aynı işleyiciyi doğrudan çağır.
             MediaBridge.service?.onBecomingNoisy()

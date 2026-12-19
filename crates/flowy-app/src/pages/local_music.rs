@@ -232,7 +232,7 @@ fn scanned_text(last: Option<i64>) -> String {
 fn read_info(store: &Store, root: LocalRoot) -> RootInfo {
     let (available, missing) = store.local_root_counts(&root.id).unwrap_or((0, 0));
     RootInfo {
-        reachable: Path::new(&root.path).is_dir(),
+        reachable: flowy_local::saf::root_reachable(&root.path),
         id: root.id,
         name: root.display_name,
         path: root.path,
@@ -659,7 +659,9 @@ impl LocalCtl {
             return;
         }
         for r in &self.roots {
+            // SAF kökleri (content://) izlenemez; tarama elle yapılır.
             if !r.reachable
+                || flowy_local::saf::is_saf(&r.path)
                 || self.watchers.contains_key(&r.id)
                 || !self.watch_starting.insert(r.id.clone())
             {

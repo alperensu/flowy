@@ -49,6 +49,9 @@ object MediaBridge {
         activity = (ctx as? android.app.Activity)?.let { java.lang.ref.WeakReference(it) }
     }
 
+    internal fun context(): Context? = appContext
+    internal fun currentActivity(): android.app.Activity? = activity?.get()
+
     /**
      * Android 13+: bildirim izni ilk çalmada bir kez istenir. Çalma izne bağlı değildir; reddedilirse
      * ses ve oturum çalışır, yalnız bildirim/kilit ekranı kartı görünmez.

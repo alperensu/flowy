@@ -139,6 +139,9 @@ fn walk(
     progress: &mut dyn FnMut(&ScanProgress),
     counters: &mut ScanProgress,
 ) -> Walked {
+    if root.is_saf() {
+        return walk_saf(root, opts, progress, counters);
+    }
     let mut found = Vec::new();
     let mut clean = true;
     let mut it = WalkDir::new(root.path())
@@ -210,6 +213,82 @@ fn walk(
             progress(counters);
         }
     }
+    Walked {
+        found,
+        clean,
+        cancelled: false,
+    }
+}
+
+/// SAF kökünü sağlayıcı üzerinden gezer (klasör listeleme; bağlantı kavramı yoktur).
+fn walk_saf(
+    root: &RootHandle,
+    opts: &ScanOptions,
+    progress: &mut dyn FnMut(&ScanProgress),
+    counters: &mut ScanProgress,
+) -> Walked {
+    let uri = root.path().to_string_lossy().into_owned();
+    let mut found = Vec::new();
+    let mut clean = true;
+    let Some(provider) = crate::saf::provider() else {
+        return Walked {
+            found,
+            clean: false,
+            cancelled: false,
+        };
+    };
+    let mut stack: Vec<(String, usize)> = vec![(String::new(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if opts.cancel.load(Ordering::Relaxed) {
+            return Walked {
+                found,
+                clean,
+                cancelled: true,
+            };
+        }
+        let mut entries = match provider.list(&uri, &dir) {
+            Ok(e) => e,
+            Err(_) => {
+                clean = false;
+                counters.errors += 1;
+                continue;
+            }
+        };
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for e in entries {
+            let rel = if dir.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{dir}/{}", e.name)
+            };
+            if access::validate_rel(&rel).is_err() {
+                counters.errors += 1;
+                continue;
+            }
+            if e.is_dir {
+                if depth + 1 >= MAX_DEPTH {
+                    clean = false;
+                } else {
+                    stack.push((rel, depth + 1));
+                }
+                continue;
+            }
+            if tags::container_for_ext(Path::new(&e.name).extension().unwrap_or_default()).is_none()
+            {
+                continue;
+            }
+            found.push(Candidate {
+                rel,
+                size: e.size,
+                mtime_ms: e.mtime_ms,
+            });
+            counters.files_seen += 1;
+            if counters.files_seen.is_multiple_of(200) {
+                progress(counters);
+            }
+        }
+    }
+    found.sort_by(|a, b| a.rel.cmp(&b.rel));
     Walked {
         found,
         clean,

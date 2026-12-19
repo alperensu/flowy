@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Surum imzasi yalniz ortam degiskenlerinden okunur; anahtar ve parola depoda tutulmaz.
+val releaseSigningVars = listOf(
+    "FLOWY_ANDROID_KEYSTORE",
+    "FLOWY_ANDROID_KEYSTORE_PASSWORD",
+    "FLOWY_ANDROID_KEY_ALIAS",
+    "FLOWY_ANDROID_KEY_PASSWORD",
+)
+val missingSigningVars = releaseSigningVars.filter { System.getenv(it).isNullOrBlank() }
+// Surum derlemesi (assembleRelease/bundleRelease) istendi mi: ABI bolmeleri yalniz onda acilir.
+val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+
 android {
     namespace = "app.flowy"
     compileSdk = 35
@@ -14,13 +25,39 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.4.0-android-iskelet"
-        // Yalnız emülatör ABI'si; arm64-v8a sonraki görevde eklenir.
-        ndk { abiFilters += listOf("x86_64") }
+        // Hata ayiklama: yalniz emulator ABI'si. Surumde ABI bolmeleri (asagida) kullanilir.
+        if (!isReleaseBuild) ndk { abiFilters += listOf("x86_64") }
+    }
+
+    // Surum: arm64-v8a ve x86_64 icin ayri APK (kutuphaneler jniLibs'te hazir olmali).
+    splits {
+        abi {
+            isEnable = isReleaseBuild
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            if (missingSigningVars.isEmpty()) {
+                storeFile = file(System.getenv("FLOWY_ANDROID_KEYSTORE"))
+                storePassword = System.getenv("FLOWY_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FLOWY_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("FLOWY_ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
-        // Bu görevde yalnız hata ayıklama anahtarıyla imzalı APK; sürüm imzası sonraki görev.
+        // Hata ayiklama derlemesi etkilenmez: Android'in kendi hata ayiklama anahtariyla imzalanir.
         debug { isDebuggable = true }
+        release {
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {
@@ -38,4 +75,22 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-datasource:1.5.1")
     implementation("androidx.core:core-ktx:1.15.0")
+}
+
+// Surum derlemesi imza degiskenleri olmadan baslamaz (sessizce imzasiz APK uretilmez).
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    doLast {
+        if (missingSigningVars.isNotEmpty()) {
+            throw GradleException(
+                "Surum imzasi icin su ortam degiskenleri tanimli olmali: " +
+                    missingSigningVars.joinToString(", ")
+            )
+        }
+        if (!file(System.getenv("FLOWY_ANDROID_KEYSTORE")).isFile) {
+            throw GradleException("FLOWY_ANDROID_KEYSTORE ile belirtilen anahtar dosyasi bulunamadi.")
+        }
+    }
+}
+tasks.configureEach {
+    if (name == "preReleaseBuild") dependsOn(checkReleaseSigning)
 }

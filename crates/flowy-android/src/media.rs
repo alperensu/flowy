@@ -57,6 +57,35 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
             .and_then(|v| v.l())
             .map_err(|e| e.to_string())?;
         let global = env.new_global_ref(&cls).map_err(|e| e.to_string())?;
+        // Yerel müzik (SAF) köprüsü: aynı sınıf yükleyiciden, yerel yöntemi açıkça kaydederek.
+        let saf_name = env
+            .new_string("app.flowy.SafBridge")
+            .map_err(|e| e.to_string())?;
+        let saf_cls = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[(&saf_name).into()],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        let saf_global = env.new_global_ref(&saf_cls).map_err(|e| e.to_string())?;
+        let saf_reg = env.new_local_ref(&saf_cls).map_err(|e| e.to_string())?;
+        env.register_native_methods(
+            JClass::from(saf_reg),
+            &[jni::NativeMethod {
+                name: "nativeFolderPicked".into(),
+                sig: "(Ljava/lang/String;)V".into(),
+                fn_ptr: crate::saf::Java_app_flowy_SafBridge_nativeFolderPicked
+                    as *mut std::ffi::c_void,
+            }],
+        )
+        .map_err(|e| e.to_string())?;
+        // SAFETY: aynı süreçteki geçerli JavaVM işaretçisi.
+        let saf_vm =
+            unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }.map_err(|e| e.to_string())?;
+        crate::saf::install(saf_vm, saf_global);
         // NativeActivity kitaplığı bu sınıf yükleyicisine System.loadLibrary ile kaydedilmediği
         // için ada göre arama başarısız olur; yerel yöntemi açıkça kaydet.
         let reg_cls = env.new_local_ref(&cls).map_err(|e| e.to_string())?;

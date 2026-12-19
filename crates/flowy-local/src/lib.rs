@@ -6,6 +6,7 @@ mod access;
 mod cover;
 mod error;
 mod library;
+pub mod saf;
 mod scanner;
 mod tags;
 #[cfg(feature = "watch")]

@@ -270,12 +270,23 @@ pub(crate) struct VerifiedFile {
 pub(crate) struct RootHandle {
     path: PathBuf,
     final_path: PathBuf,
+    /// SAF kökü (`content://…`): erişim enjekte edilen sağlayıcıdan geçer.
+    saf: bool,
 }
 
 impl RootHandle {
     /// Opens the root without following links. When `expected_identity` is known the folder
     /// must still be the same one (a root replaced by a junction or another folder is refused).
     pub fn open(path: &Path, expected_identity: Option<&str>) -> Result<Self, LocalError> {
+        if let Some(uri) = path.to_str().filter(|p| crate::saf::is_saf(p)) {
+            let provider = crate::saf::provider().ok_or(LocalError::BadRoot)?;
+            provider.root_status(uri).map_err(|_| LocalError::BadRoot)?;
+            return Ok(Self {
+                path: path.to_path_buf(),
+                final_path: path.to_path_buf(),
+                saf: true,
+            });
+        }
         let dir = open_dir_no_follow(path).map_err(|_| LocalError::BadRoot)?;
         let meta = dir.metadata()?;
         if !meta.is_dir() || is_link_like(&meta) {
@@ -290,6 +301,40 @@ impl RootHandle {
         Ok(Self {
             path: path.to_path_buf(),
             final_path,
+            saf: false,
+        })
+    }
+
+    pub fn is_saf(&self) -> bool {
+        self.saf
+    }
+
+    /// SAF belgesi: göreli yol doğrulanır, dosya sağlayıcıdan ayrı bir tanıtıcıyla açılır.
+    fn open_saf_file(&self, rel: &str) -> Result<VerifiedFile, LocalError> {
+        use crate::saf::DocError;
+        validate_rel(rel)?;
+        let uri = self.path.to_string_lossy();
+        let provider = crate::saf::provider().ok_or(LocalError::BadRoot)?;
+        let file = provider.open(&uri, rel).map_err(|e| match e {
+            DocError::NotFound => LocalError::Io(io::Error::from(io::ErrorKind::NotFound)),
+            DocError::PermissionLost => LocalError::BadRoot,
+            DocError::Other(m) => LocalError::Io(io::Error::other(m)),
+        })?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(LocalError::UnsafePath("normal dosya değil"));
+        }
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        Ok(VerifiedFile {
+            len: meta.len(),
+            mtime_ms,
+            file_key: file_key_of(&file),
+            file,
         })
     }
 
@@ -301,6 +346,9 @@ impl RootHandle {
     /// level, device paths, alternate streams and anything that is not a regular file; the
     /// opened handle is checked again, including where it really lives.
     pub fn open_file(&self, rel: &str) -> Result<VerifiedFile, LocalError> {
+        if self.saf {
+            return self.open_saf_file(rel);
+        }
         let parts = validate_rel(rel)?;
         let mut current = self.path.clone();
         for (i, part) in parts.iter().enumerate() {

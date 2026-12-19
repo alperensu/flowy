@@ -482,7 +482,15 @@ pub fn pick_folder(
             .spawn(move || done(pick_folder_blocking(owner, &title)))
             .is_ok()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    {
+        // Sistem belge ağacı seçicisi (SAF); sonuç `content://` adresidir.
+        let _ = (window, title);
+        flowy_local::saf::provider().is_some_and(|p| {
+            p.pick_folder(Box::new(move |uri| done(uri.map(std::path::PathBuf::from))))
+        })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = (window, title, done);
         false
