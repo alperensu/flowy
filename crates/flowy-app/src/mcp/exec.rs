@@ -97,15 +97,21 @@ fn artists_line(t: &Track) -> Vec<&str> {
     t.artists.iter().map(|a| a.name.as_str()).collect()
 }
 
+/// Ajana giden şarkı özeti. Yerel dosyalar için yalnız kimlik (UUID), başlık, sanatçı ve albüm
+/// gider; dosya yolu, klasör ve kapak anahtarı hiçbir zaman eklenmez.
 pub fn track_json(t: &Track) -> Value {
-    json!({
+    let mut v = json!({
         "video_id": t.id,
         "title": t.title,
         "artists": artists_line(t),
         "album": t.album.as_ref().map(|a| a.name.as_str()),
         "duration_seconds": t.duration_ms.map(|m| m / 1000),
         "explicit": t.explicit,
-    })
+    });
+    if flowy_core::is_local(t) {
+        v["local_file"] = json!(true);
+    }
+    v
 }
 
 fn state_name(s: flowy_audio::PlaybackState) -> &'static str {
@@ -513,6 +519,31 @@ mod tests {
             explicit: false,
             view_count: None,
         }
+    }
+
+    #[test]
+    fn local_tracks_are_described_without_any_file_path() {
+        let mut t = track("0b0c9c3e-6f64-4f2c-9d62-2d1d2f9c7a11");
+        t.provider = flowy_core::LOCAL_PROVIDER.into();
+        t.thumbnails = vec![flowy_plugin_api::Thumbnail {
+            url: "local-cover:0123456789abcdef0123456789abcdef".into(),
+            width: 512,
+            height: 512,
+        }];
+        let json = track_json(&t).to_string();
+        assert!(json.contains("\"local_file\":true"));
+        assert!(
+            !json.contains("local-cover"),
+            "kapak anahtarı sızmaz: {json}"
+        );
+        for needle in [":\\\\", "\\\\", ".mp3", ".flac", "Users"] {
+            assert!(!json.contains(needle), "{needle}: {json}");
+        }
+        assert!(
+            track_json(&track("dQw4w9WgXcQ"))
+                .get("local_file")
+                .is_none()
+        );
     }
 
     #[derive(Default)]

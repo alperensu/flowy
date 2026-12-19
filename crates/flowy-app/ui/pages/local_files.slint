@@ -1,0 +1,264 @@
+import { Theme, Motion } from "../theme.slint";
+import { SettingsState } from "../state.slint";
+import { PillButton } from "../components/buttons.slint";
+import { Toggle, Row } from "settings_parts.slint";
+
+// Ayarlar → Kitaplık → Yerel dosyalar (kategori 13): müzik klasörleri, tarama durumu ve
+// "Klasörleri izle". Rust tarafı: src/pages/local_music.rs. Hiçbir şey kullanıcı klasör
+// eklemeden taranmaz; tarama, kapak çözme ve dosya okuma arayüz iş parçacığında yapılmaz.
+
+// Bir klasör satırı. `state`: 0 hazır, 1 taranıyor, 2 klasöre ulaşılamıyor, 3 tarama hatası.
+export struct LocalRootRow {
+    id: string,
+    name: string,
+    path: string,
+    // "128 şarkı" (kayıp dosya varsa ", 3 bulunamadı").
+    count: string,
+    // "Son tarama: 19.12.2026 14:05" ya da "Henüz taranmadı".
+    scanned: string,
+    state: int,
+    state-text: string,
+    // Tarama ilerlemesi 0..1; negatif: belirsiz (klasör geziliyor).
+    progress: float,
+    progress-text: string,
+    // Kaldırma onayı bekleniyor.
+    confirm: bool,
+}
+
+export global LocalFilesState {
+    in-out property <[LocalRootRow]> roots;
+    // Klasörleri izle (varsayılan açık).
+    in-out property <bool> watch: true;
+    // Klasör seçici açık.
+    in-out property <bool> picking;
+    // Kısa durum satırı (örn. "Klasör eklendi", hata metni); boşsa görünmez.
+    in-out property <string> notice;
+    in-out property <bool> notice-error;
+    // Kitaplıkta çalınabilir yerel şarkı sayısı.
+    in-out property <int> track-count;
+    callback add-folder();
+    callback rescan(int);
+    callback rescan-all();
+    callback cancel-scan(int);
+    callback ask-remove(int);
+    callback confirm-remove(int);
+    callback cancel-remove(int);
+    callback set-watch(bool);
+}
+
+// Taramanın çubuğu: belirsizken bir parça kayar, belirliyken dolar.
+component ScanBar inherits Rectangle {
+    in property <float> progress;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.text.with-alpha(0.09);
+    clip: true;
+    accessible-role: none;
+    property <bool> indeterminate: root.progress < 0;
+    property <float> phase;
+    Timer {
+        interval: 33ms;
+        running: root.indeterminate && Motion.level > 0;
+        triggered => { root.phase = Math.mod(root.phase + 0.03, 1.0); }
+    }
+    Rectangle {
+        height: 100%;
+        border-radius: 2px;
+        background: Theme.accent;
+        x: root.indeterminate ? (root.width + 0.35 * root.width) * root.phase - 0.35 * root.width : 0px;
+        width: root.indeterminate ? 0.35 * root.width : root.width * max(0.02, min(1.0, root.progress));
+        animate width { duration: Motion.fast; easing: Motion.ease; }
+    }
+}
+
+component RootCard inherits Rectangle {
+    in property <LocalRootRow> r;
+    in property <int> index;
+    height: col.preferred-height + 24px;
+    border-radius: 10px;
+    background: Theme.text.with-alpha(0.031);
+    border-width: 1px;
+    border-color: Theme.text.with-alpha(0.051);
+    accessible-role: groupbox;
+    accessible-label: root.r.name + ", " + root.r.path;
+
+    col := VerticalLayout {
+        x: 12px;
+        y: 12px;
+        width: root.width - 24px;
+        height: self.preferred-height;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: Theme.sp-12;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                Text {
+                    text: root.r.name;
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.r.path;
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+            }
+            if root.r.state == 1: Text {
+                text: root.r.state-text;
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.accent;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+        }
+        // Erişilemeyen klasör ya da tarama hatası: uzun metin kesilmez, satır sarar.
+        if root.r.state >= 2: Text {
+            text: root.r.state-text;
+            font-size: Theme.fs-12;
+            font-weight: 600;
+            color: Theme.danger;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.r.count + " · " + root.r.scanned;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if root.r.state == 1: VerticalLayout {
+            spacing: 4px;
+            ScanBar { progress: root.r.progress; }
+            Text {
+                text: root.r.progress-text;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        if root.r.confirm: Text {
+            text: @tr("Bu klasör kitaplıktan kaldırılsın mı? Dosyaların silinmez; listelerindeki ve beğenilerindeki şarkılar listede kalır, ama bu klasör geri eklenene kadar çalmaz.");
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            height: 32px;
+            spacing: Theme.sp-8;
+            alignment: start;
+            if !root.r.confirm && root.r.state != 1: PillButton {
+                text: @tr("Yeniden tara");
+                clicked => { LocalFilesState.rescan(root.index); }
+            }
+            if !root.r.confirm && root.r.state == 1: PillButton {
+                text: @tr("Taramayı durdur");
+                clicked => { LocalFilesState.cancel-scan(root.index); }
+            }
+            if !root.r.confirm: PillButton {
+                text: @tr("Kaldır");
+                clicked => { LocalFilesState.ask-remove(root.index); }
+            }
+            if root.r.confirm: PillButton {
+                text: @tr("Evet, kaldır");
+                primary: true;
+                clicked => { LocalFilesState.confirm-remove(root.index); }
+            }
+            if root.r.confirm: PillButton {
+                text: @tr("Vazgeç");
+                clicked => { LocalFilesState.cancel-remove(root.index); }
+            }
+        }
+    }
+}
+
+// Ayarlar sayfasına gömülen bölüm: arama açıkken yalnız eşleşen satır görünür.
+export component LocalFilesSection inherits VerticalLayout {
+    spacing: 6px;
+
+    if SettingsState.shown("local-files", 13): Rectangle {
+        height: body.preferred-height + 28px;
+        border-radius: 10px;
+        background: Theme.text.with-alpha(0.031);
+        border-width: 1px;
+        border-color: SettingsState.searching && SettingsState.first-hit == "local-files" ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
+        accessible-role: groupbox;
+        accessible-label: @tr("Yerel dosyalar");
+
+        body := VerticalLayout {
+            x: 16px;
+            y: 14px;
+            width: parent.width - 32px;
+            height: self.preferred-height;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                if SettingsState.searching: Text {
+                    text: @tr("Kitaplık");
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: Theme.accent;
+                }
+                Text {
+                    text: @tr("Yerel dosyalar");
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz.");
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+            }
+            for r[i] in LocalFilesState.roots: RootCard {
+                r: r;
+                index: i;
+            }
+            if LocalFilesState.roots.length == 0: Text {
+                text: @tr("Henüz klasör eklenmedi.");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+            }
+            if LocalFilesState.notice != "": Text {
+                text: LocalFilesState.notice;
+                font-size: Theme.fs-12;
+                color: LocalFilesState.notice-error ? Theme.danger : Theme.text-2;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                height: 32px;
+                spacing: Theme.sp-8;
+                alignment: start;
+                PillButton {
+                    text: @tr("Klasör ekle");
+                    primary: true;
+                    enabled: !LocalFilesState.picking;
+                    clicked => { LocalFilesState.add-folder(); }
+                }
+                if LocalFilesState.roots.length > 1: PillButton {
+                    text: @tr("Hepsini yeniden tara");
+                    clicked => { LocalFilesState.rescan-all(); }
+                }
+            }
+        }
+    }
+
+    if SettingsState.shown("local-watch", 13): Row {
+        sid: "local-watch";
+        eyebrow: SettingsState.searching ? @tr("Kitaplık") : "";
+        label: @tr("Klasörleri izle");
+        hint: @tr("Açıkken eklediğin klasörlerde dosya eklenince, silinince ya da taşınınca kitaplık kendiliğinden güncellenir. Kapalıyken yalnız “Yeniden tara” ile güncellenir.");
+        Toggle {
+            label: @tr("Klasörleri izle");
+            on: LocalFilesState.watch;
+            toggled(v) => { LocalFilesState.set-watch(v); }
+        }
+    }
+}

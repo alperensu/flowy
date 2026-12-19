@@ -282,6 +282,10 @@ impl Host for AppHost {
     }
 
     fn fetch_track(&self, video_id: String) -> HostFuture<Track> {
+        // Yerel dosya kimlikleri (UUID) YouTube'a sorulmaz.
+        if !flowy_core::is_video_id(&video_id) {
+            return Box::pin(async { Err("that track could not be found".to_string()) });
+        }
         on_net(move |yt| {
             Box::pin(async move {
                 yt.track_by_video_id(&video_id)

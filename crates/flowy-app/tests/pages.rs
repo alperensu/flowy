@@ -712,6 +712,7 @@ fn library_filters() {
             &[]
         },
         covers: &covers,
+        local_count: None,
     };
     let lists = library_cards(&input(LibraryFilter::Lists, None, false));
     let kinds: Vec<_> = lists.iter().map(|c| c.kind.to_string()).collect();
@@ -1054,6 +1055,7 @@ fn nested_folders_show_under_their_parent_with_a_path_title() {
         folder,
         smart: &[],
         covers: &covers,
+        local_count: None,
     };
     let titles = |folder| -> Vec<(String, String)> {
         library_cards(&input(folder))
@@ -1086,4 +1088,101 @@ fn nested_folders_show_under_their_parent_with_a_path_title() {
         Some("Müzik › Rock › 90lar")
     );
     assert_eq!(folder_title(&folders, 99), None);
+}
+
+fn local_track() -> Track {
+    Track {
+        provider: flowy_core::LOCAL_PROVIDER.into(),
+        id: "0b0c9c3e-6f64-4f2c-9d62-2d1d2f9c7a11".into(),
+        title: "Çalıntı Şarkı".into(),
+        artists: vec![ArtistRef {
+            id: None,
+            name: "Yerel Sanatçı".into(),
+        }],
+        album: Some(AlbumRef {
+            id: String::new(),
+            name: "Yerel Albüm".into(),
+        }),
+        duration_ms: Some(200_000),
+        thumbnails: vec![Thumbnail {
+            url: "local-cover:0123456789abcdef0123456789abcdef".into(),
+            width: 512,
+            height: 512,
+        }],
+        explicit: false,
+        view_count: None,
+    }
+}
+
+#[test]
+fn local_track_menu_offers_only_what_works_for_a_file() {
+    let t = local_track();
+    let (entries, _) = menu_entries_with_share(&t, false, false, 0, None, true);
+    let has = |a: MenuAction| entries.iter().any(|e| e.action == a.index());
+    for gone in [
+        MenuAction::Radio,
+        MenuAction::Download,
+        MenuAction::RemoveDownload,
+        MenuAction::OtherRecording,
+        MenuAction::ShareFile,
+    ] {
+        assert!(!has(gone), "{gone:?} yerel dosyada olmamalı");
+    }
+    for kept in [
+        MenuAction::AddNext,
+        MenuAction::AddLast,
+        MenuAction::AddToPlaylist,
+        MenuAction::Like,
+    ] {
+        assert!(has(kept), "{kept:?} yerel dosyada olmalı");
+    }
+    // Sanatçı ve albüm sayfası yok: giriş devre dışı, tıklansa da gezinme üretmez.
+    for a in [MenuAction::GoArtist, MenuAction::GoAlbum] {
+        assert!(
+            entries
+                .iter()
+                .filter(|e| e.action == a.index())
+                .all(|e| !e.enabled)
+        );
+        assert!(menu_effect(a, &t).is_none());
+    }
+    // Eylem numaraları benzersiz kalır.
+    let mut actions: Vec<i32> = entries.iter().map(|e| e.action).collect();
+    actions.sort_unstable();
+    actions.dedup();
+    assert_eq!(actions.len(), entries.len());
+}
+
+#[test]
+fn local_library_route_is_its_own_page_and_card() {
+    use flowy_app::pages::{LOCAL_LIBRARY_ROUTE, library};
+    assert_eq!(
+        PlaylistRoute::parse(LOCAL_LIBRARY_ROUTE),
+        Some(PlaylistRoute::LocalLibrary)
+    );
+    assert_eq!(
+        card_route("locallib", LOCAL_LIBRARY_ROUTE),
+        Some((Page::Playlist, LOCAL_LIBRARY_ROUTE.to_string()))
+    );
+    assert_eq!(
+        PlaylistRoute::LocalLibrary.source(),
+        flowy_core::QueueSource::Playlist(LOCAL_LIBRARY_ROUTE.into())
+    );
+    // Hiç klasör yokken de kart görünür: boş durum ve "Klasör ekle" oradan bulunur.
+    let empty = library::local_library_card(0);
+    assert_eq!(empty.title.as_str(), "Yerel müzik");
+    assert_eq!(empty.kind.as_str(), "locallib");
+    assert_eq!(library::local_library_card(3).subtitle.as_str(), "3 şarkı");
+}
+
+#[test]
+fn local_rows_carry_their_cover_and_no_artist_link() {
+    let row = track_row(&local_track(), 1, false);
+    assert!(row.art_url.starts_with("local-cover:"));
+    assert_eq!(row.artists.row_count(), 1);
+    assert!(
+        row.artists.iter().all(|a| a.id.is_empty()),
+        "yerel sanatçının sayfası yok"
+    );
+    assert!(!row.unavailable);
 }

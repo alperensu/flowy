@@ -121,6 +121,13 @@ pub struct LocalTrackIndex {
     pub native_file_key: Option<String>,
 }
 
+/// A row of the whole library listing: the record and when it was first seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalListRow {
+    pub record: LocalTrackRecord,
+    pub added_at: i64,
+}
+
 /// Where a track's file lives, for the safe opener.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalTrackLocation {
@@ -658,6 +665,44 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Every indexed file of the library, available or missing, with the time it was first
+    /// seen (unix seconds). The library page lists them all and dims the missing ones.
+    pub fn local_all_tracks(&self) -> anyhow::Result<Vec<LocalListRow>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TRACK_COLUMNS}, first_seen_at FROM local_tracks \
+             ORDER BY first_seen_at DESC, rowid DESC"
+        ))?;
+        Ok(stmt
+            .query_map([], |r| {
+                Ok(LocalListRow {
+                    record: track_from_row(r)?,
+                    added_at: r.get(18)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Number of available files over all roots.
+    pub fn local_available_count(&self) -> anyhow::Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "SELECT count(*) FROM local_tracks WHERE availability = 'available'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u64)
+    }
+
+    /// Ids of the files a complete scan no longer found (the UI dims and explains them).
+    pub fn local_unavailable_ids(&self) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT id FROM local_tracks WHERE availability <> 'available'")?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
     }
 
     /// (available, missing) counts of one root.

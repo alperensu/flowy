@@ -96,6 +96,8 @@ export struct TrackRow {
     dl-progress: float,
     // Çevrimdışı ve indirilmemiş: soluk gösterilir (Rust hesaplar).
     dimmed: bool,
+    // Yerel dosya bulunamadı (taşınmış, silinmiş ya da sürücü takılı değil): soluk ve etiketli.
+    unavailable: bool,
     // Kişisel puan 0..5 (0: puansız); satırda yalnız Ayarlar > Kitaplık > puan açıkken görünür.
     rating: int,
     // Kişisel notun ilk satırı (kısaltılmış); boşsa nottan söz edilmez, doluysa satırda not simgesi çıkar.
@@ -406,6 +408,9 @@ export global SearchState {
     in-out property <[CardItem]> artists;
     in-out property <[CardItem]> albums;
     in-out property <[CardItem]> playlists;
+    // Yerel kitaplıktan eşleşen şarkılar ("Yerel" sekmesi; boşsa sekme görünmez).
+    in-out property <[TrackRow]> local-tracks;
+    in-out property <int> local-count;
     // Şarkılar sekmesinin sonundaki "Daha fazla göster": 0 yok, 1 hazır, 2 yükleniyor, 3 hata.
     in-out property <int> more-status: 0;
     callback more();

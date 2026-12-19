@@ -199,7 +199,13 @@ impl PagesCtl {
                 id: super::super::LIKED_ROUTE.to_string(),
                 title: title.to_string(),
             }),
-            (Page::Playlist, Some(super::super::PlaylistRoute::Smart(_))) => None,
+            (
+                Page::Playlist,
+                Some(
+                    super::super::PlaylistRoute::Smart(_)
+                    | super::super::PlaylistRoute::LocalLibrary,
+                ),
+            ) => None,
             (Page::Playlist, Some(_)) => Some(DlTarget {
                 kind: CollectionKind::Playlist,
                 id: id.to_string(),

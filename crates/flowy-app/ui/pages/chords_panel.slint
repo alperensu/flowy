@@ -284,6 +284,10 @@ export component ChordsView inherits Rectangle {
     if NowState.chords-state == 0: Notice {
         text: @tr("Çalan şarkı yok");
     }
+    if NowState.chords-state == 7: Notice {
+        text: @tr("Yerel dosyalar için akor analizi yok");
+        hint: @tr("Akorlar yalnız YouTube Music şarkılarının sesinden çıkarılır.");
+    }
 
     if NowState.chords-state == 2: AutoFlickable {
         content-height: col.preferred-height;

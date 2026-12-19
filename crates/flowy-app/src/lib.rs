@@ -80,6 +80,8 @@ pub mod keys {
     pub const SIDEBAR_ARTISTS: &str = crate::pages::sidebar_artists::SHOW_KEY;
     /// `bool`, varsayılan açık: sanatçı sayfasında Spotify aylık dinleyici sayısı aranır.
     pub const SPOTIFY_LISTENERS: &str = "integrations.spotify_listeners";
+    /// `bool`, varsayılan açık: yerel müzik klasörleri izlenir, değişince yeniden taranır.
+    pub const LOCAL_WATCH: &str = "local.watch_folders";
     /// `bool`, varsayılan kapalı: akıllı listeler kitaplıkta görünür.
     pub const SHOW_SMART_PLAYLISTS: &str = "library.show_smart_playlists";
     /// `bool`, varsayılan kapalı: kişisel şarkı puanı satırlarda ve çalan şarkıda görünür.
@@ -146,6 +148,7 @@ pub mod keys {
         COVER_ROUND,
         SIDEBAR_ARTISTS,
         SHOW_SMART_PLAYLISTS,
+        LOCAL_WATCH,
         SPOTIFY_LISTENERS,
         TRACK_RATINGS,
         TITLEBAR,

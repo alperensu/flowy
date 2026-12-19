@@ -46,7 +46,9 @@ pub fn context_title(
             .into_iter()
             .find(|p| p.route_id() == key)
             .map(|p| t(p.title()).to_string());
-            let name = smart.or_else(|| library_title(key));
+            let local_library =
+                (key == crate::pages::LOCAL_LIBRARY_ROUTE).then(|| t("Yerel müzik").to_string());
+            let name = smart.or(local_library).or_else(|| library_title(key));
             named(&name.unwrap_or_else(|| t("Çalma listesi").to_string()))
         }
     }

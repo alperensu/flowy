@@ -457,6 +457,79 @@ pub fn pick_file(
     }
 }
 
+/// Klasör seçtirir (Windows klasör seçici). Pencere ayrı bir iş parçacığında açılır, arayüz
+/// döngüsü beklemez; sonuç (iptalde `None`) `done` ile o iş parçacığından bildirilir.
+/// İş parçacığı başlatılamazsa `false`.
+pub fn pick_folder(
+    window: &slint::Window,
+    title: &str,
+    done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
+) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let owner = win32_hwnd(window).map_or(0, |h| h.0 as isize);
+        let title = title.to_string();
+        std::thread::Builder::new()
+            .name("flowy-folder-dialog".into())
+            .spawn(move || done(pick_folder_blocking(owner, &title)))
+            .is_ok()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, title, done);
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn pick_folder_blocking(owner: isize, title: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+        IFileOpenDialog, SIGDN_FILESYSPATH,
+    };
+    use windows::core::HSTRING;
+
+    // SAFETY: `pick_file_blocking` ile aynı kurallar: COM bu iş parçacığında tek iş
+    // parçacıklı daire olarak açılıp kapanır; dönen yol CoTaskMemFree ile bir kez bırakılır.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let result = (|| -> windows::core::Result<Option<std::path::PathBuf>> {
+            let dlg: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dlg.SetTitle(&HSTRING::from(title))?;
+            let opts = dlg.GetOptions()?;
+            dlg.SetOptions(
+                opts | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR,
+            )?;
+            let owner = (owner != 0).then_some(HWND(owner as _));
+            if dlg.Show(owner).is_err() {
+                // İptal (ERROR_CANCELLED) ya da açılamadı.
+                return Ok(None);
+            }
+            let item = dlg.GetResult()?;
+            let raw = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = raw.to_string();
+            CoTaskMemFree(Some(raw.0 as *const _));
+            Ok(path.ok().map(std::path::PathBuf::from))
+        })();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        match result {
+            Ok(p) => p,
+            Err(e) => {
+                crate::warn(format!("klasör seçici açılamadı: {e}"));
+                None
+            }
+        }
+    }
+}
+
 pub fn save_png(
     window: &slint::Window,
     done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,

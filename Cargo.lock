@@ -1576,6 +1576,7 @@ dependencies = [
  "flowy-core",
  "flowy-import",
  "flowy-integrations",
+ "flowy-local",
  "flowy-lrclib",
  "flowy-mcp",
  "flowy-plugin-api",

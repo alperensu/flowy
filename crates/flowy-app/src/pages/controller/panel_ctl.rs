@@ -300,8 +300,8 @@ impl PagesCtl {
             self.show_related(list);
             return;
         }
-        // Yalnız YouTube video kimlikleri için radyo vardır.
-        if !flowy_core::is_video_id(&track.id) {
+        // Yalnız YouTube video kimlikleri için radyo vardır (yerel dosyanın kimliği UUID'dir).
+        if flowy_core::is_local(&track) || !flowy_core::is_video_id(&track.id) {
             n.set_related_loading(false);
             return;
         }
@@ -422,7 +422,8 @@ impl PagesCtl {
             && !self.chords_battery_saver()
             && !crate::game::ui_quiet();
         match (&self.now_track, wanted) {
-            (Some(t), true) => {
+            // Dalga biçimi önbellekteki YouTube sesinden çıkarılır; yerel dosyada gösterilmez.
+            (Some(t), true) if !flowy_core::is_local(t) => {
                 self.panel.peaks_key = track_key(t);
                 self.send_quiet(AppCommand::ComputePeaks(Some(t.clone())));
             }
