@@ -183,11 +183,13 @@ fn shutdown_core() {
 
 /// Eski çekirdeğin olay iş parçacığı bitti: bekleyen başlatma varsa şimdi başlar, yoksa `Idle`.
 fn core_stopped() {
+    // Kilit sırası: önce CORE, sonra PENDING (start_core da böyle). Bekleyen isteğin okunması ile
+    // durumun `Idle` yapılması tek CORE kilidi altındadır: arada gelen istek kaybolmaz.
+    let mut g = core_lock();
     let pending = PENDING_START
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take();
-    let mut g = core_lock();
     match pending {
         Some(args) => {
             *g = CoreState::Starting;
@@ -374,6 +376,10 @@ fn restore_queue(store: &Store, handle: &ControllerHandle) {
 /// Kuyruğu depoya yazar (Android'de pencere kapanış olayı yok: zamanlayıcıyla ve arka plana
 /// geçerken çağrılır).
 fn save_queue(store: &Store, handle: &ControllerHandle) {
+    // Periyodik, etkinlik kapanışı ve çekirdek kapanışı kayıtları tek sırada çalışır: anlık
+    // görüntü de yazma da kilit altındadır, eski bir görüntü yenisinin üstüne yazılmaz.
+    static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVE.lock().unwrap_or_else(|e| e.into_inner());
     if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
         return;
     }

@@ -17,6 +17,15 @@ class DebugFocusReceiver : BroadcastReceiver() {
             SafBridge.releaseGrants()
             return
         }
+        if (i.getStringExtra("kind") == "pipe_stall") {
+            // Hiç veri yazmayan pipe: kopya süre sınırında iptal edilmeli, çağıran takılmamalı.
+            val pipe = android.os.ParcelFileDescriptor.createPipe()
+            val t0 = android.os.SystemClock.uptimeMillis()
+            val fd = SafBridge.seekableFd(pipe[0], 2000)
+            android.util.Log.i("flowy", "pipe_stall: kod $fd, ${android.os.SystemClock.uptimeMillis() - t0} ms")
+            try { pipe[1].close() } catch (_: Exception) {}
+            return
+        }
         if (i.getStringExtra("kind") == "pipe_test") {
             // Aranamayan (pipe) kaynak: SafBridge.seekableFd kopyalayıp aranabilir dosya vermeli.
             val path = i.getStringExtra("path") ?: return

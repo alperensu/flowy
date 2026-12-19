@@ -36,9 +36,16 @@ object MediaBridge {
 
     @Volatile var snapshot = MediaSnapshot()
         private set
+
+    /** Rust'ın bildirdiği son çalma durumu (iyimser yerel güncellemelerden bağımsız). */
+    @Volatile var rustPlaying = false
+        private set
     @Volatile private var appContext: Context? = null
     @Volatile var service: FlowyPlaybackService? = null
     @Volatile private var starting = false
+
+    /** Her hizmet başlatma girişimine kimlik: eski girişimin zaman aşımı yenisini iptal edemez. */
+    private var startAttempt = 0
 
     /** Bildirim düğmeleri için süreç başına rastgele belirteç (dışarıdan özel eylem gönderilemesin). */
     val token: String = java.util.UUID.randomUUID().toString()
@@ -91,6 +98,7 @@ object MediaBridge {
         durationMs: Long, positionMs: Long, playing: Boolean, hasNext: Boolean, hasPrev: Boolean,
     ) {
         snapshot = MediaSnapshot(hasTrack, key, title, artist, album, artUri, durationMs, positionMs, playing, hasNext, hasPrev)
+        rustPlaying = playing && hasTrack
         main.post { onSnapshot() }
     }
 
@@ -102,38 +110,52 @@ object MediaBridge {
             return
         }
         // Hizmet yalnız çalma başladığında (kullanıcının çal eylemi) başlatılır.
-        if (snapshot.playing && snapshot.hasTrack && !starting) {
-            val ctx = appContext ?: return
-            starting = true
-            // Bekleyen başlangıç de yaşam döngüsüne sayılır: onCreate'ten önce Activity yok edilse de
-            // Rust çekirdeği (çalar) kapatmaz.
-            command0Service(true)
-            try {
-                ContextCompat.startForegroundService(ctx, Intent(ctx, FlowyPlaybackService::class.java))
-                main.postDelayed({
-                    if (starting && service == null) {
-                        starting = false
-                        command0Service(false)
-                    }
-                }, 15_000)
-            } catch (e: Exception) {
-                starting = false
-                command0Service(false)
-                android.util.Log.w("flowy", "medya hizmeti başlatılamadı: $e")
-            }
+        if (snapshot.playing && snapshot.hasTrack) requestServiceStart()
+    }
+
+    /**
+     * Ön plan hizmetini başlatır (yoksa oluşturur, durdurulmuşsa yeniden başlatır). Bekleyen
+     * başlangıç de yaşam döngüsüne sayılır: onCreate/onStartCommand'dan önce Activity yok edilse de
+     * Rust çekirdeği (çalar) kapatmaz. Her girişimin kimliği vardır: eski girişimin zaman aşımı
+     * yenisini iptal edemez.
+     */
+    internal fun requestServiceStart() {
+        if (starting) return
+        val ctx = appContext ?: return
+        starting = true
+        val attempt = ++startAttempt
+        command0Service(true)
+        try {
+            ContextCompat.startForegroundService(ctx, Intent(ctx, FlowyPlaybackService::class.java))
+            main.postDelayed({
+                if (attempt == startAttempt && starting) {
+                    starting = false
+                    if (service == null) command0Service(false)
+                }
+            }, 15_000)
+        } catch (e: Exception) {
+            starting = false
+            if (service == null) command0Service(false)
+            android.util.Log.w("flowy", "medya hizmeti başlatılamadı: $e")
         }
+    }
+
+    /** Hizmet bir başlatma isteğini aldı (onCreate ya da onStartCommand): bekleyen girişim biter. */
+    internal fun serviceStarted() {
+        starting = false
+        startAttempt++
     }
 
     internal fun serviceCreated(s: FlowyPlaybackService) {
         service = s
-        starting = false
+        serviceStarted()
         command0Service(true)
     }
 
     internal fun serviceDestroyed(s: FlowyPlaybackService) {
         if (service === s) service = null
-        starting = false
-        command0Service(false)
+        // Yeni bir başlangıç beklerken eski örneğin yok oluşu "hizmet yok" diye bildirilmez.
+        if (!starting) command0Service(false)
     }
 
     private fun command0Service(alive: Boolean) {

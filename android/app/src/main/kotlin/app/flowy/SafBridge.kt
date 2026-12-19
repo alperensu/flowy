@@ -24,8 +24,8 @@ object SafBridge {
     /** Aranamayan (pipe/soket) kaynağın aranabilir geçici kopyası için üst sınır. */
     private const val MAX_COPY_BYTES = 512L * 1024 * 1024
 
-    /** "kök|göreli yol" → belge kimliği (listelemelerde dolar, bayatlarsa yeniden çözülür). */
-    private val ids = ConcurrentHashMap<String, String>()
+    /** Aranamayan kaynağın kopyası için üst süre. */
+    private const val COPY_TIMEOUT_MS = 60_000L
 
     private fun ctx(): Context? = MediaBridge.context()
     private fun resolver(): ContentResolver? = ctx()?.contentResolver
@@ -114,68 +114,27 @@ object SafBridge {
                 )
             }
         } ?: return null
-        return uniqueNames(raw)
+        return raw
     }
 
     /**
-     * Aynı klasörde aynı görünen ada sahip belgeler aynı göreli yola düşmesin: belge kimliğine göre
-     * sıralanır, ilki adını korur, diğerlerine "ad (2).uzantı" verilir. Çözümleme de bu adları
-     * kullanır; kimlikler böylece her belgeyi ayrı adresler.
-     */
-    private fun uniqueNames(kids: List<Child>): List<Child> {
-        val seen = HashSet<String>()
-        val out = ArrayList<Child>(kids.size)
-        for (k in kids.sortedBy { it.id }) {
-            var name = k.name
-            var n = 2
-            while (!seen.add(name)) {
-                val dot = k.name.lastIndexOf('.')
-                name = if (dot > 0) "${k.name.substring(0, dot)} ($n)${k.name.substring(dot)}"
-                else "${k.name} ($n)"
-                n++
-            }
-            out.add(if (name == k.name) k else Child(k.id, name, k.isDir, k.size, k.mtime))
-        }
-        return out
-    }
-
-    /** `rel` belgesinin kimliği; önbellekte yoksa üst klasörleri listeleyerek çözer. */
-    private fun resolve(root: String, rel: String, fresh: Boolean): String? {
-        val tree = treeUri(root)
-        if (rel.isEmpty()) return DocumentsContract.getTreeDocumentId(tree)
-        val key = "$root|$rel"
-        if (!fresh) ids[key]?.let { return it }
-        val slash = rel.lastIndexOf('/')
-        val parentRel = if (slash < 0) "" else rel.substring(0, slash)
-        val name = rel.substring(slash + 1)
-        val parent = resolve(root, parentRel, fresh) ?: return null
-        val kids = children(root, parent) ?: return null
-        var found: String? = null
-        for (k in kids) {
-            val kr = if (parentRel.isEmpty()) k.name else "$parentRel/${k.name}"
-            ids["$root|$kr"] = k.id
-            if (k.name == name) found = k.id
-        }
-        return found
-    }
-
-    /**
-     * `relDir` altındaki girdiler: "OK" satırı, sonra "d|f \t ad \t boyut \t değişme(ms)" satırları.
+     * `dirId` belge kimlikli klasörün altındaki girdiler (`""` = ağaç kökü): "OK" satırı, sonra
+     * "d|f \t kimlik \t ad \t boyut \t değişme(ms)" satırları. Adresleme yalnız sağlayıcının
+     * kalıcı belge kimliğiyledir; görünen ad değişse ya da çakışsa kimlik aynı kalır.
      * Hata: "PERM", "NOTFOUND" ya da "ERR".
      */
     @JvmStatic
-    fun list(root: String, relDir: String): String {
+    fun list(root: String, dirId: String): String {
         return try {
             if (!hasGrant(root)) return "PERM"
-            val parent = resolve(root, relDir, false) ?: return "NOTFOUND"
+            val parent = if (dirId.isEmpty()) DocumentsContract.getTreeDocumentId(treeUri(root)) else dirId
             val kids = children(root, parent) ?: return "ERR"
             val sb = StringBuilder("OK\n")
             for (k in kids) {
                 if (k.name.any { it == '\t' || it == '\n' || it == '\r' }) continue
-                val kr = if (relDir.isEmpty()) k.name else "$relDir/${k.name}"
-                ids["$root|$kr"] = k.id
-                sb.append(if (k.isDir) 'd' else 'f').append('\t').append(k.name).append('\t')
-                    .append(k.size).append('\t').append(k.mtime).append('\n')
+                if (k.id.any { it == '\t' || it == '\n' || it == '\r' }) continue
+                sb.append(if (k.isDir) 'd' else 'f').append('\t').append(k.id).append('\t')
+                    .append(k.name).append('\t').append(k.size).append('\t').append(k.mtime).append('\n')
             }
             sb.toString()
         } catch (e: SecurityException) {
@@ -188,27 +147,24 @@ object SafBridge {
         }
     }
 
-    /** Dosyayı okumak için ayrı sahipli tanıtıcıyla açar; hata: -1 yok, -2 izin yok, -3 diğer. */
+    /** Belgeyi kimliğiyle, okumak için ayrı sahipli tanıtıcıyla açar; hata: -1 yok, -2 izin yok, -3 diğer. */
     @JvmStatic
-    fun open(root: String, rel: String): Int {
+    fun open(root: String, docId: String): Int {
         val r = resolver() ?: return ERR_OTHER
         if (!hasGrant(root)) return ERR_PERMISSION
-        for (fresh in booleanArrayOf(false, true)) {
-            try {
-                val id = resolve(root, rel, fresh) ?: continue
-                val doc = DocumentsContract.buildDocumentUriUsingTree(treeUri(root), id)
-                val pfd = r.openFileDescriptor(doc, "r") ?: continue
-                return seekableFd(pfd)
-            } catch (e: SecurityException) {
-                return ERR_PERMISSION
-            } catch (e: java.io.FileNotFoundException) {
-                ids.remove("$root|$rel")
-            } catch (e: Exception) {
-                android.util.Log.w("flowy", "SAF açma hatası: $e")
-                return ERR_OTHER
-            }
+        return try {
+            // Ağacın dışındaki bir kimlik sistem tarafından SecurityException ile reddedilir.
+            val doc = DocumentsContract.buildDocumentUriUsingTree(treeUri(root), docId)
+            val pfd = r.openFileDescriptor(doc, "r") ?: return ERR_NOT_FOUND
+            seekableFd(pfd)
+        } catch (e: SecurityException) {
+            ERR_PERMISSION
+        } catch (e: java.io.FileNotFoundException) {
+            ERR_NOT_FOUND
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "SAF açma hatası: $e")
+            ERR_OTHER
         }
-        return ERR_NOT_FOUND
     }
 
     private fun isSeekable(pfd: ParcelFileDescriptor): Boolean = try {
@@ -218,39 +174,65 @@ object SafBridge {
         false
     }
 
+    private val copier: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "flowy-saf-copy").apply { isDaemon = true }
+        }
+
     /**
-     * Rust arama (seek) ister. Sağlayıcı pipe/soket verdiyse içerik, boyutu sınırlı geçici bir
-     * dosyaya aktarılır ve onun tanıtıcısı verilir (dosya açıldıktan hemen sonra silinir). Sınır
-     * aşılır ya da okuma başarısız olursa hata kodu döner; çalma/tarama bu dosyayı temiz hatayla atlar.
+     * Rust arama (seek) ister. Sağlayıcı pipe/soket verdiyse içerik, boyutu ve süresi sınırlı geçici
+     * bir dosyaya aktarılır ve onun tanıtıcısı verilir (dosya açıldıktan hemen sonra silinir).
+     * Kopya ayrı bir iş parçacığında çalışır; süre dolarsa iptal edilir ve kaynak tanıtıcı kapatılır
+     * (okuma takılı kalsa da çağıran bekletilmez). Her hata yolunda tüm tanıtıcılar kapanır.
      */
-    internal fun seekableFd(pfd: ParcelFileDescriptor): Int {
+    internal fun seekableFd(pfd: ParcelFileDescriptor, timeoutMs: Long = COPY_TIMEOUT_MS): Int {
         if (isSeekable(pfd)) return pfd.detachFd()
         val dir = ctx()?.cacheDir
         if (dir == null) {
             pfd.close()
             return ERR_OTHER
         }
-        val tmp = java.io.File.createTempFile("saf-", ".tmp", dir)
-        try {
+        val tmp = try {
+            java.io.File.createTempFile("saf-", ".tmp", dir)
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "geçici dosya açılamadı: $e")
+            try { pfd.close() } catch (_: Exception) {}
+            return ERR_OTHER
+        }
+        val task = copier.submit<Boolean> {
             var total = 0L
             ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
-                    while (true) {
+                    while (!Thread.currentThread().isInterrupted) {
                         val n = input.read(buf)
-                        if (n < 0) break
+                        if (n < 0) return@submit true
                         total += n
                         if (total > MAX_COPY_BYTES) {
                             android.util.Log.w("flowy", "aranamayan SAF kaynağı çok büyük, atlandı")
-                            return ERR_OTHER
+                            return@submit false
                         }
                         out.write(buf, 0, n)
                     }
+                    false
                 }
             }
+        }
+        try {
+            val ok = try {
+                task.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                android.util.Log.w("flowy", "aranamayan SAF kaynağı zamanında okunamadı, iptal edildi")
+                task.cancel(true)
+                try { pfd.close() } catch (_: Exception) {}
+                false
+            }
+            if (!ok) return ERR_OTHER
             return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
         } catch (e: Exception) {
             android.util.Log.w("flowy", "aranamayan SAF kaynağı kopyalanamadı: $e")
+            task.cancel(true)
+            try { pfd.close() } catch (_: Exception) {}
             return ERR_OTHER
         } finally {
             tmp.delete()
@@ -266,7 +248,6 @@ object SafBridge {
         } catch (e: Exception) {
             android.util.Log.w("flowy", "klasör izni bırakılamadı: $e")
         }
-        ids.keys.removeIf { it.startsWith("$root|") }
     }
 
     /** Hata ayıklama: kalıcı izni geri bırakır (kurtarma durumunu denemek için). */

@@ -101,12 +101,12 @@ impl DocProvider for Saf {
         }
     }
 
-    fn list(&self, root: &str, rel_dir: &str) -> Result<Vec<DocEntry>, DocError> {
+    fn list(&self, root: &str, dir_id: &str) -> Result<Vec<DocEntry>, DocError> {
         let text = self
             .string_call(
                 "list",
                 "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                &[root, rel_dir],
+                &[root, dir_id],
             )?
             .ok_or(DocError::NotFound)?;
         let mut lines = text.lines();
@@ -119,12 +119,13 @@ impl DocProvider for Saf {
         let mut out = Vec::new();
         for line in lines {
             let mut f = line.split('\t');
-            let (Some(kind), Some(name), Some(size), Some(mtime)) =
-                (f.next(), f.next(), f.next(), f.next())
+            let (Some(kind), Some(id), Some(name), Some(size), Some(mtime)) =
+                (f.next(), f.next(), f.next(), f.next(), f.next())
             else {
                 continue;
             };
             out.push(DocEntry {
+                id: id.to_string(),
                 name: name.to_string(),
                 is_dir: kind == "d",
                 size: size.parse().unwrap_or(0),
@@ -134,10 +135,10 @@ impl DocProvider for Saf {
         Ok(out)
     }
 
-    fn open(&self, root: &str, rel: &str) -> Result<File, DocError> {
+    fn open(&self, root: &str, doc_id: &str) -> Result<File, DocError> {
         let fd = self.call(|env, cls| {
             let r = env.new_string(root)?;
-            let p = env.new_string(rel)?;
+            let p = env.new_string(doc_id)?;
             env.call_static_method(
                 cls,
                 "open",

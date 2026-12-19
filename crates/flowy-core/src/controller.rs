@@ -361,6 +361,14 @@ pub struct Controller {
     paused_resolve: bool,
     pending_play: bool,
     restored_awaiting_play: bool,
+    /// Latest idempotent `Play`/`Pause` request (media sessions): while commands are still in
+    /// flight (`play_inflight > 0`: engine confirmations not yet seen) the *intent* decides what
+    /// the next request means, not the engine's lagging state. Desktop `TogglePlay` ignores it.
+    play_intent: bool,
+    /// Ducking multiplier applied on top of `volume` (1.0 = none).
+    duck: f32,
+    play_inflight: u32,
+    play_intent_until: Option<Instant>,
     /// Why the current track cannot play (shown once when it is skipped).
     unplayable_reason: Option<String>,
     /// Generation id of the engine stream that belongs to the current track: the id of the
@@ -761,6 +769,10 @@ impl Controller {
             paused_resolve: false,
             pending_play: false,
             restored_awaiting_play: false,
+            play_intent: false,
+            duck: 1.0,
+            play_inflight: 0,
+            play_intent_until: None,
             unplayable_reason: None,
             cur_load: 0,
             failed_local: HashSet::new(),
@@ -1298,9 +1310,8 @@ impl Controller {
                     self.seek(0);
                 }
             }
-            AppCommand::Play if self.state == PlaybackState::Playing => {}
-            AppCommand::Pause if self.state != PlaybackState::Playing => {}
-            AppCommand::Play | AppCommand::Pause => self.on_command(AppCommand::TogglePlay),
+            AppCommand::Play => self.request_playing(true),
+            AppCommand::Pause => self.request_playing(false),
             AppCommand::TogglePlay => match self.state {
                 PlaybackState::Playing if self.paused_resolve => {
                     self.pending_play = false;
@@ -1328,11 +1339,17 @@ impl Controller {
                 }
             },
             AppCommand::Seek(ms) => self.seek(ms),
+            AppCommand::SetDuck(f) => {
+                self.duck = f.clamp(0.0, 1.0);
+                self.sink
+                    .send(PlayerCommand::SetVolume(self.volume * self.duck));
+            }
             AppCommand::AnalyzeChords(t) => self.analyze_chords(t),
             AppCommand::ComputePeaks(t) => self.compute_peaks(t),
             AppCommand::SetVolume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
-                self.sink.send(PlayerCommand::SetVolume(self.volume));
+                self.sink
+                    .send(PlayerCommand::SetVolume(self.volume * self.duck));
                 self.emit_now_playing();
             }
             AppCommand::SetRepeat(r) => {
@@ -3007,6 +3024,57 @@ impl Controller {
         self.enter_current_with(load, true);
     }
 
+    /// Whether playback is (or is about to be) on, counting requests the engine has not
+    /// confirmed yet. Unconfirmed requests expire so a lost confirmation cannot stick.
+    fn effective_playing(&mut self) -> bool {
+        if self.play_inflight > 0 && self.play_intent_until.is_some_and(|t| Instant::now() > t) {
+            self.play_inflight = 0;
+        }
+        if self.play_inflight > 0 {
+            self.play_intent
+        } else {
+            self.state == PlaybackState::Playing
+        }
+    }
+
+    /// Idempotent Play (`want`) / Pause: acts only when the *intended* state changes, and sends
+    /// the explicit engine command, so Play, Pause, Play in quick succession ends playing even
+    /// while the engine's confirmations are delayed. A repeated Play while a stopped track is
+    /// still resolving does not start a second load.
+    fn request_playing(&mut self, want: bool) {
+        if self.effective_playing() == want {
+            return;
+        }
+        if self.paused_resolve {
+            // No Load has reached the engine yet: the local toggle path remembers the request.
+            self.on_command(AppCommand::TogglePlay);
+            return;
+        }
+        match self.state {
+            PlaybackState::Stopped => {
+                if want && self.queue.current().is_some() {
+                    self.restored_awaiting_play = false;
+                    self.skips = 0;
+                    self.enter_current(true);
+                    self.play_intent = true;
+                    self.play_inflight = 1;
+                    self.play_intent_until = Some(Instant::now() + Duration::from_secs(10));
+                }
+            }
+            PlaybackState::Playing | PlaybackState::Paused => {
+                if want {
+                    self.restored_awaiting_play = false;
+                    self.sink.send(PlayerCommand::Play);
+                } else {
+                    self.sink.send(PlayerCommand::Pause);
+                }
+                self.play_intent = want;
+                self.play_inflight += 1;
+                self.play_intent_until = Some(Instant::now() + Duration::from_secs(3));
+            }
+        }
+    }
+
     fn enter_current_with(&mut self, load: bool, autoplay: bool) {
         self.enter_current_at(load, autoplay, 0);
     }
@@ -3920,6 +3988,7 @@ impl Controller {
         }
         match ev {
             PlayerEvent::State(s) => {
+                self.play_inflight = self.play_inflight.saturating_sub(1);
                 self.state = s;
                 if s != PlaybackState::Stopped {
                     self.last_active = s;

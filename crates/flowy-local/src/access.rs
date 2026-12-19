@@ -312,10 +312,15 @@ impl RootHandle {
     /// SAF belgesi: göreli yol doğrulanır, dosya sağlayıcıdan ayrı bir tanıtıcıyla açılır.
     fn open_saf_file(&self, rel: &str) -> Result<VerifiedFile, LocalError> {
         use crate::saf::DocError;
-        validate_rel(rel)?;
+        // Adres, sağlayıcının kalıcı belge kimliğidir (görünen ad değil).
+        if rel.chars().count() > MAX_REL_CHARS {
+            return Err(LocalError::UnsafePath("çok uzun yol"));
+        }
+        let doc_id =
+            crate::saf::id_of_rel(rel).ok_or(LocalError::UnsafePath("geçersiz belge adresi"))?;
         let uri = self.path.to_string_lossy();
         let provider = crate::saf::provider().ok_or(LocalError::BadRoot)?;
-        let file = provider.open(&uri, rel).map_err(|e| match e {
+        let file = provider.open(&uri, &doc_id).map_err(|e| match e {
             DocError::NotFound => LocalError::Io(io::Error::from(io::ErrorKind::NotFound)),
             DocError::PermissionLost => LocalError::BadRoot,
             DocError::Other(m) => LocalError::Io(io::Error::other(m)),

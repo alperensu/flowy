@@ -94,6 +94,8 @@ pub struct ScanReport {
 
 struct Candidate {
     rel: String,
+    /// Görünen ad (uzantı ve başlık yedeği için); masaüstünde göreli yolun kendisi.
+    name: String,
     size: u64,
     mtime_ms: i64,
 }
@@ -204,6 +206,7 @@ fn walk(
             continue;
         };
         found.push(Candidate {
+            name: rel.clone(),
             rel,
             size: meta.len(),
             mtime_ms: mtime_ms(&meta),
@@ -237,6 +240,7 @@ fn walk_saf(
             cancelled: false,
         };
     };
+    // Klasörler de belge kimliğiyle gezilir (`""` = kök).
     let mut stack: Vec<(String, usize)> = vec![(String::new(), 0)];
     while let Some((dir, depth)) = stack.pop() {
         if opts.cancel.load(Ordering::Relaxed) {
@@ -254,14 +258,9 @@ fn walk_saf(
                 continue;
             }
         };
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.sort_by(|a, b| a.id.cmp(&b.id));
         for e in entries {
-            let rel = if dir.is_empty() {
-                e.name.clone()
-            } else {
-                format!("{dir}/{}", e.name)
-            };
-            if access::validate_rel(&rel).is_err() {
+            if e.id.is_empty() {
                 counters.errors += 1;
                 continue;
             }
@@ -269,16 +268,18 @@ fn walk_saf(
                 if depth + 1 >= MAX_DEPTH {
                     clean = false;
                 } else {
-                    stack.push((rel, depth + 1));
+                    stack.push((e.id.clone(), depth + 1));
                 }
                 continue;
             }
+            let rel = crate::saf::rel_for(&e.id, &e.name);
             if tags::container_for_ext(Path::new(&e.name).extension().unwrap_or_default()).is_none()
             {
                 continue;
             }
             found.push(Candidate {
                 rel,
+                name: e.name.clone(),
                 size: e.size,
                 mtime_ms: e.mtime_ms,
             });
@@ -323,7 +324,7 @@ fn record_from(root: &LocalRoot, id: String, rel: &str, p: Parsed) -> LocalTrack
 fn parse_one(root: &RootHandle, cand: &Candidate, cache_dir: &Path) -> anyhow::Result<Parsed> {
     let verified = root.open_file(&cand.rel)?;
     let (len, mtime_ms, file_key) = (verified.len, verified.mtime_ms, verified.file_key);
-    let mut tags = tags::read_tags(verified.file, &cand.rel)?;
+    let mut tags = tags::read_tags(verified.file, &cand.name)?;
     // A bad cover never costs the track.
     let cover = tags
         .cover

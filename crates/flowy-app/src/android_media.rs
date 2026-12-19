@@ -56,11 +56,6 @@ struct Hub {
     /// Sink'e son bildirilen konum ve anı (çalarken ileri sararak tahmin edilir).
     pushed_pos: i64,
     pushed_at: Instant,
-    /// Kullanıcının seçtiği ses düzeyi (kısma çarpanı hariç).
-    volume: f32,
-    ducked: bool,
-    /// Kısma sırasında uygulanan düzey (kullanıcı değişikliğini kendi komutumuzdan ayırmak için).
-    duck_level: f32,
     /// Bir sonraki konum olayı (kullanıcı araması) eşiğe bakılmadan bildirilsin.
     force_position: bool,
 }
@@ -79,9 +74,6 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
         },
         pushed_pos: 0,
         pushed_at: Instant::now(),
-        volume: 0.6,
-        ducked: false,
-        duck_level: 0.0,
         force_position: false,
     });
     f(hub)
@@ -157,7 +149,6 @@ pub fn teardown() {
             duration_ms: -1,
             ..Default::default()
         };
-        h.ducked = false;
         h.force_position = false;
         (handle, push(h))
     });
@@ -188,14 +179,6 @@ pub fn on_event(ev: &CoreEvent) {
 fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
     match ev {
         CoreEvent::NowPlaying(np) => {
-            // Kısılmışken gelen düzey ya bizim kıstığımız düzeydir ya da eski düzeyin gecikmiş
-            // yankısıdır; ikisinden farklıysa kullanıcı sesi değiştirmiştir ve yeni seçim korunur.
-            if !h.ducked
-                || ((np.volume - h.duck_level).abs() > 0.001
-                    && (np.volume - h.volume).abs() > 0.001)
-            {
-                h.volume = np.volume;
-            }
             let before = h.snap.clone();
             let playing = np.state == PlaybackState::Playing;
             match np.track.as_ref() {
@@ -287,7 +270,7 @@ fn art_for_session(url: &str) -> String {
 /// Oturumdan gelen komut: aynı denetleyiciye gider. Oynat/duraklat/durdur denetleyicinin güncel
 /// durumuna göre karar veren (idempotent) komutlardır; gecikmiş bir anlık görüntü onları ters çevirmez.
 pub fn command(cmd: MediaCommand) {
-    let (handle, volume, ducked) = with(|h| (h.handle.clone(), h.volume, h.ducked));
+    let handle = with(|h| h.handle.clone());
     let Some(handle) = handle else { return };
     match cmd {
         MediaCommand::Play => handle.send(AppCommand::Play),
@@ -298,18 +281,10 @@ pub fn command(cmd: MediaCommand) {
             with(|h| h.force_position = true);
             handle.send(AppCommand::Seek(ms));
         }
+        // Kısma çarpanı kullanıcının ses düzeyinden ayrı tutulur (denetleyicide); geri alma ve
+        // kullanıcı değişiklikleri birbirini ezmez.
         MediaCommand::Duck(on) => {
-            if on && !ducked {
-                let level = volume * DUCK_FACTOR;
-                with(|h| {
-                    h.ducked = true;
-                    h.duck_level = level;
-                });
-                handle.send(AppCommand::SetVolume(level));
-            } else if !on && ducked {
-                with(|h| h.ducked = false);
-                handle.send(AppCommand::SetVolume(volume));
-            }
+            handle.send(AppCommand::SetDuck(if on { DUCK_FACTOR } else { 1.0 }))
         }
     }
 }
@@ -328,9 +303,6 @@ mod tests {
             },
             pushed_pos: 0,
             pushed_at: Instant::now(),
-            volume: 0.6,
-            ducked: false,
-            duck_level: 0.0,
             force_position: false,
         }
     }
@@ -428,36 +400,6 @@ mod tests {
         );
         assert!(s.is_some());
         assert!(!h.force_position);
-    }
-
-    #[test]
-    fn user_volume_change_while_ducked_is_kept() {
-        let np = |v: f32| {
-            CoreEvent::NowPlaying(flowy_core::NowPlaying {
-                track: None,
-                state: PlaybackState::Stopped,
-                repeat: flowy_core::RepeatMode::Off,
-                shuffle: false,
-                volume: v,
-                liked: false,
-                private_session: false,
-                source: None,
-                recommended: false,
-                smart: false,
-                smart_status: Default::default(),
-            })
-        };
-        let mut h = hub();
-        h.volume = 0.6;
-        h.ducked = true;
-        h.duck_level = 0.15;
-        // Kıstığımız düzey ve eski düzeyin gecikmiş yankısı seçim sayılmaz.
-        apply(&mut h, &np(0.15));
-        apply(&mut h, &np(0.6));
-        assert!((h.volume - 0.6).abs() < 1e-6);
-        // Kullanıcı kısılmışken sesi 0.9 yaptı: odak dönünce 0.9'a dönülmeli.
-        apply(&mut h, &np(0.9));
-        assert!((h.volume - 0.9).abs() < 1e-6);
     }
 
     #[test]

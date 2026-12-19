@@ -36,8 +36,8 @@ class FlowyPlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE = "app.flowy.TOGGLE"
         const val ACTION_STOP = "app.flowy.STOP"
         const val EXTRA_TOKEN = "tok"
-        /** Durdurmadan sonra bu süre içinde gelen (gecikmiş) "çalıyor" anlık görüntüleri yok sayılır. */
-        private const val STOP_QUIET_MS = 1500L
+        /** Durdurma onayı hiç gelmezse (Rust ek durum bildirmezse) yok sayma en geç bu sürede biter. */
+        private const val STOP_ACK_MAX_MS = 5000L
     }
 
     private var player: BridgePlayer? = null
@@ -49,6 +49,10 @@ class FlowyPlaybackService : MediaSessionService() {
     /** Durdur istendi: hizmet kapanıyor, bildirim yeniden ön plana alınmaz. */
     private var stopping = false
     private var stoppedAt = 0L
+    /** Durdurma anında Rust hâlâ "çalıyor" diyordu: "çalmıyor" onayı gelene kadar eski durum yok sayılır. */
+    private var stopAckPending = false
+    /** Bu örnek, uygulamanın kendi (belirteçli ya da eylemsiz) başlatma isteğini aldı mı. */
+    private var legit = false
     private val main = Handler(Looper.getMainLooper())
     private var largeIcon: Bitmap? = null
     private var largeIconUri = ""
@@ -77,7 +81,7 @@ class FlowyPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val p = BridgePlayer(Looper.getMainLooper()) { requestFocus() }
+        val p = BridgePlayer(Looper.getMainLooper()) { wantPlay() }
         player = p
         session = MediaSession.Builder(this, p).setId("flowy").build()
         createChannel()
@@ -100,21 +104,41 @@ class FlowyPlaybackService : MediaSessionService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val act = intent?.action
+        MediaBridge.serviceStarted()
         if (act != null && act.startsWith("app.flowy.") &&
             intent.getStringExtra(EXTRA_TOKEN) != MediaBridge.token
         ) {
-            // Başka bir uygulamanın gönderdiği özel eylem: yok say (yalnız ön plan yükümlülüğü).
+            // Başka bir uygulamanın gönderdiği özel eylem: yok say. Durdurulmuş/boş hizmetin
+            // bildirimi yeniden oluşmaz: ön plan yükümlülüğü geçici bildirimle karşılanıp hemen kapanır.
             android.util.Log.w("flowy", "güvenilmeyen hizmet eylemi yok sayıldı")
-            stopping = false
-            settleForeground()
+            if (!legit || stopping || !MediaBridge.snapshot.hasTrack) {
+                // Yetkisiz istekle (yeniden) oluşan hizmet bildirim bırakmaz: geçici bildirim + hemen kapan.
+                postNotification(force = true)
+                stopPlayback()
+            } else {
+                postNotification()
+            }
             return START_NOT_STICKY
         }
+        if (act == ACTION_STOP) {
+            MediaBridge.optimisticPlaying(false)
+            MediaBridge.command(MediaBridge.CMD_STOP)
+            // Bu çağrı startForegroundService ile geldiyse önce startForeground gerekir.
+            postNotification(force = true)
+            stopPlayback()
+            return START_NOT_STICKY
+        }
+        legit = true
+        // Önce ön plana geç, sonra ses odağını iste, sonra çal (Android 15: ön plan hizmeti
+        // olmadan arka plandaki uygulamanın odak isteği reddedilebilir).
         stopping = false
+        stopAckPending = false
+        postNotification()
         when (act) {
             ACTION_PREV -> MediaBridge.command(MediaBridge.CMD_PREV)
             ACTION_NEXT -> MediaBridge.command(MediaBridge.CMD_NEXT)
             ACTION_TOGGLE -> {
-                // Karar Rust'ta verilir (Oynat/Duraklat idempotenttir): gecikmiş durum ters çevirmez.
+                // Karar Rust'ta verilir (Oynat/Duraklat son isteği izler): gecikmiş durum ters çevirmez.
                 if (MediaBridge.snapshot.playing) {
                     MediaBridge.optimisticPlaying(false)
                     MediaBridge.command(MediaBridge.CMD_PAUSE)
@@ -124,17 +148,9 @@ class FlowyPlaybackService : MediaSessionService() {
                 }
                 player?.refresh()
             }
-            ACTION_STOP -> {
-                MediaBridge.optimisticPlaying(false)
-                MediaBridge.command(MediaBridge.CMD_STOP)
-                // Bu çağrı startForegroundService ile geldiyse önce startForeground gerekir.
-                postNotification()
-                stopPlayback()
-                return START_NOT_STICKY
-            }
         }
         val r = super.onStartCommand(intent, flags, startId)
-        // Hizmet, çalma başladıktan sonra açılır: ses odağı burada da alınmalı; alınamazsa duraklat.
+        // Hizmet, çalma başladıktan sonra açılır: odak burada (ön plandan sonra) alınır; alınamazsa duraklat.
         if (MediaBridge.snapshot.playing && !requestFocus()) {
             resumeOnGain = false
             pauseForFocus()
@@ -156,6 +172,9 @@ class FlowyPlaybackService : MediaSessionService() {
     fun stopPlayback() {
         stopping = true
         stoppedAt = android.os.SystemClock.uptimeMillis()
+        // Rust durdurma komutunu henüz işlemediyse (hâlâ "çalıyor"), onayı bekle: gecikmiş durum
+        // hizmeti geri getirmez; onaydan sonra gelen gerçek bir çal isteği getirir.
+        stopAckPending = MediaBridge.rustPlaying
         resumeOnGain = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         abandonFocus()
@@ -177,11 +196,11 @@ class FlowyPlaybackService : MediaSessionService() {
         return NotificationCompat.Action.Builder(icon, title, pi).build()
     }
 
-    /** Kapak yalnız https ya da uygulamanın kendi dosya klasöründeki (yerel kapak önbelleği) dosyadır. */
+    /** Kapak yalnız https ya da uygulamanın kendi yerel kapak önbelleği klasöründeki (`local-covers`) dosyadır. */
     private fun artAllowed(u: Uri): Boolean = when (u.scheme) {
         "https" -> true
         "file" -> try {
-            val base = filesDir.canonicalFile.path + java.io.File.separator
+            val base = java.io.File(filesDir, "local-covers").canonicalFile.path + java.io.File.separator
             java.io.File(u.path ?: "").canonicalFile.path.startsWith(base)
         } catch (_: Exception) {
             false
@@ -214,9 +233,9 @@ class FlowyPlaybackService : MediaSessionService() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun postNotification() {
+    private fun postNotification(force: Boolean = false) {
         val sess = session ?: return
-        if (stopping) return
+        if (stopping && !force) return
         val s = MediaBridge.snapshot
         loadArtwork(s.artUri)
         val launch = packageManager.getLaunchIntentForPackage(packageName)
@@ -255,13 +274,17 @@ class FlowyPlaybackService : MediaSessionService() {
     fun refresh() {
         val s = MediaBridge.snapshot
         if (stopping) {
-            // Durdurulduktan hemen sonra gelen gecikmiş "çalıyor" durumu hizmeti geri getirmez; yeni
-            // bir çalma isteği ise hizmeti yeniden ön plana alır.
-            if (!s.playing || !s.hasTrack ||
-                android.os.SystemClock.uptimeMillis() - stoppedAt < STOP_QUIET_MS
-            ) return
-            stopping = false
-            ContextCompat.startForegroundService(this, Intent(this, FlowyPlaybackService::class.java))
+            // Durdurma sonrası: Rust'ın "çalmıyor" onayı (nesil) görülene kadar gecikmiş "çalıyor"
+            // durumu yok sayılır; onaydan sonra gelen "çalıyor" gerçek bir çal isteğidir ve hizmeti
+            // yeniden ön plana alır.
+            if (stopAckPending) {
+                if (!MediaBridge.rustPlaying ||
+                    android.os.SystemClock.uptimeMillis() - stoppedAt > STOP_ACK_MAX_MS
+                ) stopAckPending = false
+                return
+            }
+            if (!MediaBridge.rustPlaying) return
+            MediaBridge.requestServiceStart()
             return
         }
         if (s.playing) {
@@ -281,6 +304,15 @@ class FlowyPlaybackService : MediaSessionService() {
             return
         }
         postNotification()
+    }
+
+    /** Oturumdan gelen çal isteği: durdurulmuş hizmet yeniden başlatılır, sonra odak istenir. */
+    private fun wantPlay(): Boolean {
+        if (stopping) {
+            stopAckPending = false
+            MediaBridge.requestServiceStart()
+        }
+        return requestFocus()
     }
 
     private fun requestFocus(): Boolean {

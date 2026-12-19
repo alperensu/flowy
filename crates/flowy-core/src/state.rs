@@ -83,6 +83,10 @@ pub enum AppCommand {
     /// Idempotent: pauses; does nothing unless playing.
     Pause,
     Seek(u64),
+    /// Temporary output multiplier (audio-focus ducking), kept apart from the user's volume:
+    /// the engine plays at `volume * factor`, `NowPlaying::volume` stays the user's value.
+    /// `1.0` restores.
+    SetDuck(f32),
     /// Analyses the chords of the track from its cached audio file (`None` cancels a running
     /// analysis). Answered with `CoreEvent::Chords`; never downloads anything.
     AnalyzeChords(Option<Track>),

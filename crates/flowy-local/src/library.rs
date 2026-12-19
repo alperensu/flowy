@@ -56,7 +56,24 @@ impl Drop for ScanGuard {
     }
 }
 
+/// Kök ekleme/kaldırma ile kalıcı klasör izninin bırakılması tek kilit altında yürür: eşzamanlı iki
+/// "aynı klasörü ekle" ya da "ekle + kaldır" birbirinin izni bırakmasına yol açamaz.
+static ROOTS_LOCK: Mutex<()> = Mutex::new(());
+
 impl LocalLibrary {
+    /// Aynı ağaç adresini kullanan kök kalmadıysa izni bırakır (`ROOTS_LOCK` altında çağrılır).
+    fn release_grant_if_unused(&self, uri: &str) {
+        let in_use = self
+            .store
+            .local_roots()
+            .map(|roots| roots.iter().any(|r| r.path == uri))
+            // Okunamıyorsa izni koru: yanlışlıkla bırakmak veri kaybettirir, tutmak zarar vermez.
+            .unwrap_or(true);
+        if !in_use && let Some(provider) = crate::saf::provider() {
+            provider.release(uri);
+        }
+    }
+
     /// `cache_dir` holds the cover thumbnails (created on demand).
     pub fn new(store: Store, cache_dir: impl Into<PathBuf>) -> Self {
         Self {
@@ -78,12 +95,12 @@ impl LocalLibrary {
     /// folder, or the same as / inside / above an existing root.
     pub fn add_root(&self, path: &Path, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
         if let Some(uri) = path.to_str().filter(|p| crate::saf::is_saf(p)) {
+            let _guard = ROOTS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let res = self.add_saf_root(uri, display_name);
-            if res.is_err()
-                && let Some(provider) = crate::saf::provider()
-            {
-                // Reddedilen klasör (iç içe, izin yok): seçicinin aldığı kalıcı izin tutulmaz.
-                provider.release(uri);
+            if res.is_err() {
+                // Reddedilen klasör (iç içe, izin yok): seçicinin aldığı kalıcı izin tutulmaz,
+                // ama başka bir kök aynı ağacı kullanıyorsa (eşzamanlı ekleme) dokunulmaz.
+                self.release_grant_if_unused(uri);
             }
             return res;
         }
@@ -131,6 +148,7 @@ impl LocalLibrary {
 
     /// Removes the root and its catalog rows; files on disk are untouched.
     pub fn remove_root(&self, root_id: &str) -> anyhow::Result<bool> {
+        let _guard = ROOTS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saf_uri = self
             .store
             .local_roots()?
@@ -139,12 +157,9 @@ impl LocalLibrary {
             .map(|r| r.path)
             .filter(|p| crate::saf::is_saf(p));
         let removed = self.store.remove_local_root(root_id)?;
-        if removed
-            && let Some(uri) = saf_uri
-            && let Some(provider) = crate::saf::provider()
-        {
-            // Kalıcı klasör izni de bırakılır (aynı ağaç başka bir kök olarak kayıtlı olamaz).
-            provider.release(&uri);
+        if removed && let Some(uri) = saf_uri {
+            // Kalıcı klasör izni de bırakılır; başka bir kök hâlâ kullanıyorsa bırakılmaz.
+            self.release_grant_if_unused(&uri);
         }
         Ok(removed)
     }

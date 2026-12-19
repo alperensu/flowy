@@ -963,6 +963,127 @@ fn play_and_pause_commands_are_idempotent() {
 }
 
 #[test]
+fn rapid_play_pause_sequences_end_in_the_last_request_with_delayed_acks() {
+    let r = rig();
+    r.play(&["a"]);
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.wait_event(
+        "playing",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Playing),
+    );
+    // Pause, Play, Pause, Play with no engine confirmation in between.
+    for cmd in [
+        AppCommand::Pause,
+        AppCommand::Play,
+        AppCommand::Pause,
+        AppCommand::Play,
+    ] {
+        r.handle.send(cmd);
+    }
+    r.sink.wait_for("last play", |_| {
+        r.sink
+            .snapshot()
+            .iter()
+            .filter(|c| matches!(c, PlayerCommand::Pause | PlayerCommand::Play))
+            .count()
+            >= 4
+    });
+    let seq: Vec<bool> = r
+        .sink
+        .snapshot()
+        .iter()
+        .filter_map(|c| match c {
+            PlayerCommand::Pause => Some(false),
+            PlayerCommand::Play => Some(true),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        seq,
+        [false, true, false, true],
+        "her istek sırayla motora gider"
+    );
+    // Late confirmations in order; the final state is playing and a new Pause acts.
+    for s in [
+        PlaybackState::Paused,
+        PlaybackState::Playing,
+        PlaybackState::Paused,
+        PlaybackState::Playing,
+    ] {
+        r.player.send(PlayerEvent::State(s)).unwrap();
+    }
+    r.handle.send(AppCommand::Pause);
+    r.sink.wait_for("pause again", |_| {
+        r.sink
+            .snapshot()
+            .iter()
+            .filter(|c| matches!(c, PlayerCommand::Pause))
+            .count()
+            >= 3
+    });
+}
+
+#[test]
+fn repeated_play_while_stopped_resolving_loads_once() {
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::Network);
+    let r = rig_with(audio);
+    r.play(&["a"]);
+    r.wait_event(
+        "stopped",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped),
+    );
+    r.audio.results.lock().unwrap().remove("a");
+    for _ in 0..3 {
+        r.handle.send(AppCommand::Play);
+    }
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a.m4a")),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        r.audio.calls_for("a"),
+        2,
+        "tekrarlanan Oynat ikinci kez çözümleme başlatmamalı"
+    );
+}
+
+#[test]
+fn duck_multiplier_stays_apart_from_the_user_volume() {
+    let r = rig();
+    let volumes = |r: &Rig| -> Vec<f32> {
+        r.sink
+            .snapshot()
+            .iter()
+            .filter_map(|c| match c {
+                PlayerCommand::SetVolume(v) => Some(*v),
+                _ => None,
+            })
+            .collect()
+    };
+    r.handle.send(AppCommand::SetVolume(0.8));
+    r.handle.send(AppCommand::SetDuck(0.25));
+    // The user raises the volume while ducked: the engine gets 0.5 * 0.25, not 0.5.
+    r.handle.send(AppCommand::SetVolume(0.5));
+    r.handle.send(AppCommand::SetDuck(1.0));
+    r.sink.wait_for("restored", |_| volumes(&r).len() >= 4);
+    let v = volumes(&r);
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    assert!(
+        close(v[0], 0.8) && close(v[1], 0.2) && close(v[2], 0.125) && close(v[3], 0.5),
+        "{v:?}"
+    );
+    // The announced (user) volume never took the ducked value.
+    r.wait_event(
+        "user volume",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if (n.volume - 0.5).abs() < 1e-6),
+    );
+}
+
+#[test]
 fn network_error_stops_the_old_track_and_play_retries() {
     let audio = FakeAudio::new();
     audio.fail("a", ErrorKind::Network);
