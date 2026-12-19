@@ -33,6 +33,9 @@ pub struct LocalRoot {
     pub added_at: i64,
     /// Unix seconds of the last scan that finished without error or cancellation.
     pub last_complete_scan_at: Option<i64>,
+    /// Identity of the folder at registration (volume + file id); a root that no longer has it
+    /// (replaced by a junction, say) is refused.
+    pub identity: Option<String>,
 }
 
 /// One indexed file.
@@ -59,6 +62,9 @@ pub struct LocalTrackRecord {
     pub tag_sig: String,
     /// Key of the thumbnail in `local_artwork` and the cover cache.
     pub cover_key: Option<String>,
+    /// The file system's own id of the file (volume + file id), when it gives a usable one.
+    /// The same id at another path is the same file, moved.
+    pub native_file_key: Option<String>,
     /// False once a complete scan no longer found the file.
     pub available: bool,
 }
@@ -108,6 +114,11 @@ pub struct LocalTrackIndex {
     pub mtime_ms: i64,
     pub tag_sig: String,
     pub available: bool,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub native_file_key: Option<String>,
 }
 
 /// Where a track's file lives, for the safe opener.
@@ -115,6 +126,7 @@ pub struct LocalTrackIndex {
 pub struct LocalTrackLocation {
     pub root_id: String,
     pub root_path: String,
+    pub root_identity: Option<String>,
     pub rel_path: String,
     pub available: bool,
     pub size_bytes: u64,
@@ -185,12 +197,13 @@ fn root_from_row(r: &Row) -> rusqlite::Result<LocalRoot> {
         state: r.get(3)?,
         added_at: r.get(4)?,
         last_complete_scan_at: r.get(5)?,
+        identity: r.get(6)?,
     })
 }
 
 const TRACK_COLUMNS: &str = "id, root_id, rel_path, size_bytes, mtime_ms, container, duration_ms, \
      title, artists_json, album, album_artist, disc_no, track_no, year, tag_sig, cover_key, \
-     availability";
+     availability, native_file_key";
 
 fn track_from_row(r: &Row) -> rusqlite::Result<LocalTrackRecord> {
     let artists_json: String = r.get(8)?;
@@ -213,6 +226,7 @@ fn track_from_row(r: &Row) -> rusqlite::Result<LocalTrackRecord> {
         year: r.get::<_, Option<i64>>(13)?.map(|v| v as u32),
         tag_sig: r.get(14)?,
         cover_key: r.get(15)?,
+        native_file_key: r.get(17)?,
         available: availability == "available",
     })
 }
@@ -229,6 +243,77 @@ fn like_escape(token: &str) -> String {
     out
 }
 
+fn check_gen(tx: &rusqlite::Transaction, root_id: &str, generation: i64) -> anyhow::Result<()> {
+    let current: Option<i64> = tx
+        .query_row(
+            "SELECT scan_gen FROM local_roots WHERE id = ?1",
+            [root_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if current != Some(generation) {
+        bail!("tarama geçersiz: klasör kaldırıldı ya da başka bir tarama başladı");
+    }
+    Ok(())
+}
+
+fn upsert_in(
+    tx: &rusqlite::Transaction,
+    records: &[LocalTrackRecord],
+    now: i64,
+) -> anyhow::Result<()> {
+    for rec in records {
+        tx.execute(
+            "UPDATE local_tracks SET rel_path = char(1) || 'aside:' || id, availability = 'missing'
+             WHERE root_id = ?1 AND rel_path = ?2 AND id <> ?3",
+            params![rec.root_id, rec.rel_path, rec.id],
+        )?;
+        let artists_json = serde_json::to_string(&rec.artists)?;
+        tx.execute(
+            "INSERT INTO local_tracks (id, root_id, rel_path, size_bytes, mtime_ms, container,
+                 duration_ms, title, artists_json, album, album_artist, disc_no, track_no, year,
+                 search_text, tag_sig, cover_key, availability, first_seen_at, updated_at,
+                 native_file_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?17, 'available', ?18, ?18, ?19)
+             ON CONFLICT(id) DO UPDATE SET
+                 rel_path = excluded.rel_path, size_bytes = excluded.size_bytes,
+                 mtime_ms = excluded.mtime_ms, container = excluded.container,
+                 duration_ms = excluded.duration_ms, title = excluded.title,
+                 artists_json = excluded.artists_json, album = excluded.album,
+                 album_artist = excluded.album_artist, disc_no = excluded.disc_no,
+                 track_no = excluded.track_no, year = excluded.year,
+                 search_text = excluded.search_text, tag_sig = excluded.tag_sig,
+                 cover_key = excluded.cover_key, availability = 'available',
+                 native_file_key = excluded.native_file_key,
+                 updated_at = excluded.updated_at",
+            params![
+                rec.id,
+                rec.root_id,
+                rec.rel_path,
+                rec.size_bytes as i64,
+                rec.mtime_ms,
+                rec.container,
+                rec.duration_ms.map(|v| v as i64),
+                rec.title,
+                artists_json,
+                rec.album,
+                rec.album_artist,
+                rec.disc_no.map(i64::from),
+                rec.track_no.map(i64::from),
+                rec.year.map(i64::from),
+                search_text(rec),
+                rec.tag_sig,
+                rec.cover_key,
+                now,
+                rec.native_file_key,
+            ],
+        )
+        .with_context(|| format!("yerel parça yazılamadı: {}", rec.rel_path))?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Registers a folder. `path` must already be canonical; a folder that is the same as, inside
     /// or above an existing root is refused so no file is indexed twice.
@@ -237,6 +322,7 @@ impl Store {
         id: &str,
         path: &str,
         display_name: &str,
+        identity: Option<&str>,
     ) -> anyhow::Result<LocalRoot> {
         let now = self.now();
         let mut conn = self.conn();
@@ -249,9 +335,9 @@ impl Store {
             bail!("bu klasör zaten kitaplıkta ya da başka bir kitaplık klasörüyle iç içe");
         }
         tx.execute(
-            "INSERT INTO local_roots (id, path, display_name, state, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, path, display_name, ROOT_ACTIVE, now],
+            "INSERT INTO local_roots (id, path, display_name, state, added_at, identity)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, path, display_name, ROOT_ACTIVE, now, identity],
         )?;
         tx.commit()?;
         Ok(LocalRoot {
@@ -261,13 +347,14 @@ impl Store {
             state: ROOT_ACTIVE.to_string(),
             added_at: now,
             last_complete_scan_at: None,
+            identity: identity.map(str::to_string),
         })
     }
 
     pub fn local_roots(&self) -> anyhow::Result<Vec<LocalRoot>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, path, display_name, state, added_at, last_complete_scan_at
+            "SELECT id, path, display_name, state, added_at, last_complete_scan_at, identity
              FROM local_roots ORDER BY added_at, id",
         )?;
         Ok(stmt
@@ -279,7 +366,7 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT id, path, display_name, state, added_at, last_complete_scan_at
+                "SELECT id, path, display_name, state, added_at, last_complete_scan_at, identity
                  FROM local_roots WHERE id = ?1",
                 [id],
                 root_from_row,
@@ -300,12 +387,18 @@ impl Store {
     pub fn local_track_index(&self, root_id: &str) -> anyhow::Result<Vec<LocalTrackIndex>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, rel_path, size_bytes, mtime_ms, tag_sig, availability
+            "SELECT id, rel_path, size_bytes, mtime_ms, tag_sig, availability, title,
+                    artists_json, album, duration_ms, native_file_key
              FROM local_tracks WHERE root_id = ?1",
         )?;
         Ok(stmt
             .query_map([root_id], |r| {
                 Ok(LocalTrackIndex {
+                    title: r.get(6)?,
+                    artists: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
+                    album: r.get(8)?,
+                    duration_ms: r.get::<_, Option<i64>>(9)?.map(|v| v.max(0) as u64),
+                    native_file_key: r.get(10)?,
                     id: r.get(0)?,
                     rel_path: r.get(1)?,
                     size_bytes: r.get::<_, i64>(2)?.max(0) as u64,
@@ -319,7 +412,7 @@ impl Store {
 
     /// Inserts or updates rows by id in one transaction; the file counts as present. A row that
     /// moves onto the path of another row (same root) pushes that row aside so the unique path
-    /// stays unique; the scanner marks such a leftover missing.
+    /// stays unique; that row becomes `missing`.
     pub fn local_upsert_tracks(&self, records: &[LocalTrackRecord]) -> anyhow::Result<()> {
         if records.is_empty() {
             return Ok(());
@@ -327,54 +420,84 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        for rec in records {
-            tx.execute(
-                "UPDATE local_tracks SET rel_path = char(1) || 'aside:' || id, availability = 'missing'
-                 WHERE root_id = ?1 AND rel_path = ?2 AND id <> ?3",
-                params![rec.root_id, rec.rel_path, rec.id],
-            )?;
-            let artists_json = serde_json::to_string(&rec.artists)?;
-            tx.execute(
-                "INSERT INTO local_tracks (id, root_id, rel_path, size_bytes, mtime_ms, container,
-                     duration_ms, title, artists_json, album, album_artist, disc_no, track_no, year,
-                     search_text, tag_sig, cover_key, availability, first_seen_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, 'available', ?18, ?18)
-                 ON CONFLICT(id) DO UPDATE SET
-                     rel_path = excluded.rel_path, size_bytes = excluded.size_bytes,
-                     mtime_ms = excluded.mtime_ms, container = excluded.container,
-                     duration_ms = excluded.duration_ms, title = excluded.title,
-                     artists_json = excluded.artists_json, album = excluded.album,
-                     album_artist = excluded.album_artist, disc_no = excluded.disc_no,
-                     track_no = excluded.track_no, year = excluded.year,
-                     search_text = excluded.search_text, tag_sig = excluded.tag_sig,
-                     cover_key = excluded.cover_key, availability = 'available',
-                     updated_at = excluded.updated_at",
-                params![
-                    rec.id,
-                    rec.root_id,
-                    rec.rel_path,
-                    rec.size_bytes as i64,
-                    rec.mtime_ms,
-                    rec.container,
-                    rec.duration_ms.map(|v| v as i64),
-                    rec.title,
-                    artists_json,
-                    rec.album,
-                    rec.album_artist,
-                    rec.disc_no.map(i64::from),
-                    rec.track_no.map(i64::from),
-                    rec.year.map(i64::from),
-                    search_text(rec),
-                    rec.tag_sig,
-                    rec.cover_key,
-                    now,
-                ],
-            )
-            .with_context(|| format!("yerel parça yazılamadı: {}", rec.rel_path))?;
-        }
+        upsert_in(&tx, records, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Starts a scan of a root: bumps and returns its scan generation. Writes of an older scan
+    /// (another process or connection) fail the generation check afterwards.
+    pub fn local_begin_scan(&self, root_id: &str) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        let generation: Option<i64> = conn
+            .query_row(
+                "UPDATE local_roots SET scan_gen = scan_gen + 1 WHERE id = ?1 RETURNING scan_gen",
+                [root_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        generation.ok_or_else(|| anyhow::anyhow!("kitaplık klasörü bulunamadı"))
+    }
+
+    /// Like [`Store::local_upsert_tracks`] for one scan: refused when another scan of the root
+    /// started meanwhile.
+    pub fn local_write_scan_batch(
+        &self,
+        root_id: &str,
+        generation: i64,
+        records: &[LocalTrackRecord],
+    ) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        check_gen(&tx, root_id, generation)?;
+        upsert_in(&tx, records, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The single final step of a complete, successful, uncancelled scan, in one transaction:
+    /// writes the rows whose identity was decided at the end (`records`, moves included), marks
+    /// `reappeared` files available, marks `missing_ids` missing (kept, so playlists still show
+    /// them) and records the scan time. Nothing else may change missing state.
+    /// `should_abort` is asked inside the transaction, as the last step before any change; when
+    /// it says yes nothing is written and `Ok(false)` is returned.
+    pub fn local_commit_scan(
+        &self,
+        root_id: &str,
+        generation: i64,
+        records: &[LocalTrackRecord],
+        reappeared: &[String],
+        missing_ids: &[String],
+        should_abort: &dyn Fn() -> bool,
+    ) -> anyhow::Result<bool> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        check_gen(&tx, root_id, generation)?;
+        if should_abort() {
+            return Ok(false);
+        }
+        // Missing first: a moved row's old state must not hide the new path's owner.
+        for id in missing_ids {
+            tx.execute(
+                "UPDATE local_tracks SET availability = 'missing' WHERE id = ?1 AND root_id = ?2",
+                params![id, root_id],
+            )?;
+        }
+        upsert_in(&tx, records, now)?;
+        for id in reappeared {
+            tx.execute(
+                "UPDATE local_tracks SET availability = 'available' WHERE id = ?1 AND root_id = ?2",
+                params![id, root_id],
+            )?;
+        }
+        tx.execute(
+            "UPDATE local_roots SET last_complete_scan_at = ?2 WHERE id = ?1",
+            params![root_id, now],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Marks rows present again (an unchanged file seen by the scan).
@@ -398,29 +521,6 @@ impl Store {
         Ok(())
     }
 
-    /// Ends a complete, successful scan: the rows the scan did not find become `missing` (they
-    /// are kept so playlists still show them) and the scan time is recorded. A failed or
-    /// cancelled scan must not call this.
-    pub fn local_complete_scan(&self, root_id: &str, missing_ids: &[String]) -> anyhow::Result<()> {
-        let now = self.now();
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "UPDATE local_tracks SET availability = 'missing' WHERE id = ?1 AND root_id = ?2",
-            )?;
-            for id in missing_ids {
-                stmt.execute(params![id, root_id])?;
-            }
-        }
-        tx.execute(
-            "UPDATE local_roots SET last_complete_scan_at = ?2 WHERE id = ?1",
-            params![root_id, now],
-        )?;
-        tx.commit()?;
-        Ok(())
-    }
-
     pub fn local_track(&self, id: &str) -> anyhow::Result<Option<LocalTrackRecord>> {
         Ok(self
             .conn()
@@ -437,7 +537,7 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT t.root_id, r.path, t.rel_path, t.availability, t.size_bytes
+                "SELECT t.root_id, r.path, t.rel_path, t.availability, t.size_bytes, r.identity
                  FROM local_tracks t JOIN local_roots r ON r.id = t.root_id WHERE t.id = ?1",
                 [id],
                 |r| {
@@ -447,6 +547,7 @@ impl Store {
                         rel_path: r.get(2)?,
                         available: r.get::<_, String>(3)? == "available",
                         size_bytes: r.get::<_, i64>(4)?.max(0) as u64,
+                        root_identity: r.get(5)?,
                     })
                 },
             )
@@ -476,29 +577,62 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Available tracks whose title, artist or album contain every word of `query`.
+    /// Available tracks whose title, artist or album start a word with every word of `query`
+    /// (FTS5 prefix match on the normalised text).
     pub fn local_search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<LocalTrackRecord>> {
         let normalized = normalize_search_text(query);
-        let tokens: Vec<&str> = normalized.split_whitespace().take(8).collect();
-        if tokens.is_empty() {
+        let terms: Vec<String> = normalized
+            .split_whitespace()
+            .filter(|t| t.chars().any(char::is_alphanumeric))
+            .take(8)
+            .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
+            .collect();
+        if normalized.split_whitespace().next().is_none() {
             return Ok(Vec::new());
         }
-        let clause = (0..tokens.len())
-            .map(|i| format!("search_text LIKE ?{} ESCAPE '\\'", i + 1))
-            .collect::<Vec<_>>()
-            .join(" AND ");
         let sql = format!(
             "SELECT {TRACK_COLUMNS} FROM local_tracks
-             WHERE availability = 'available' AND {clause}
+             WHERE rowid IN (SELECT rowid FROM local_search WHERE local_search MATCH ?1)
+               AND availability = 'available'
              ORDER BY lower(title), id LIMIT {}",
             limit.min(500)
         );
-        let patterns: Vec<String> = tokens.iter().map(|t| like_escape(t)).collect();
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
-        Ok(stmt
-            .query_map(rusqlite::params_from_iter(patterns.iter()), track_from_row)?
-            .collect::<Result<_, _>>()?)
+        let mut out: Vec<LocalTrackRecord> = if terms.is_empty() {
+            Vec::new()
+        } else {
+            stmt.query_map([terms.join(" ")], track_from_row)?
+                .collect::<Result<_, _>>()?
+        };
+        let limit = limit.min(500);
+        if out.len() < limit {
+            // Substring fallback (the index matches word starts only).
+            let tokens: Vec<&str> = normalized.split_whitespace().take(8).collect();
+            let clause = (0..tokens.len())
+                .map(|i| format!("search_text LIKE ?{} ESCAPE '\\'", i + 1))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let sql = format!(
+                "SELECT {TRACK_COLUMNS} FROM local_tracks
+                 WHERE availability = 'available' AND {clause}
+                 ORDER BY lower(title), id LIMIT {limit}"
+            );
+            let patterns: Vec<String> = tokens.iter().map(|t| like_escape(t)).collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let extra: Vec<LocalTrackRecord> = stmt
+                .query_map(rusqlite::params_from_iter(patterns.iter()), track_from_row)?
+                .collect::<Result<_, _>>()?;
+            for rec in extra {
+                if out.len() >= limit {
+                    break;
+                }
+                if !out.iter().any(|r| r.id == rec.id) {
+                    out.push(rec);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// (available, missing) counts of one root.
@@ -574,6 +708,7 @@ mod tests {
             year: Some(2020),
             tag_sig: "sig".into(),
             cover_key: None,
+            native_file_key: None,
             available: true,
         }
     }
@@ -590,10 +725,18 @@ mod tests {
     #[test]
     fn roots_reject_overlap_and_cascade_tracks() {
         let store = Store::open_in_memory().unwrap();
-        store.add_local_root("r1", "C:/Müzik", "Müzik").unwrap();
-        assert!(store.add_local_root("r2", "C:/Müzik/Rock", "x").is_err());
-        assert!(store.add_local_root("r3", "C:/Müzik", "x").is_err());
-        store.add_local_root("r4", "D:/Diğer", "Diğer").unwrap();
+        store
+            .add_local_root("r1", "C:/Müzik", "Müzik", None)
+            .unwrap();
+        assert!(
+            store
+                .add_local_root("r2", "C:/Müzik/Rock", "x", None)
+                .is_err()
+        );
+        assert!(store.add_local_root("r3", "C:/Müzik", "x", None).is_err());
+        store
+            .add_local_root("r4", "D:/Diğer", "Diğer", None)
+            .unwrap();
         store
             .local_upsert_tracks(&[record("t1", "r1", "a.mp3", "Şarkı")])
             .unwrap();
@@ -605,7 +748,7 @@ mod tests {
     #[test]
     fn upsert_search_and_missing() {
         let store = Store::open_in_memory().unwrap();
-        store.add_local_root("r1", "C:/M", "M").unwrap();
+        store.add_local_root("r1", "C:/M", "M", None).unwrap();
         store
             .local_upsert_tracks(&[
                 record("t1", "r1", "a.mp3", "Güneş Doğarken"),
@@ -617,11 +760,22 @@ mod tests {
         assert_eq!(hit[0].id, "t1");
         // LIKE wildcards in the query are literal.
         assert_eq!(store.local_search("100%", 10).unwrap().len(), 1);
+        // Substring fallback: a literal `%` or `_` matches only where it really occurs.
         assert_eq!(store.local_search("%", 10).unwrap().len(), 1);
+        assert_eq!(store.local_search("_", 10).unwrap().len(), 1);
+        assert_eq!(store.local_search("gunes", 10).unwrap().len(), 1);
+        assert_eq!(
+            store.local_search("nes dog", 10).unwrap().len(),
+            1,
+            "middle of words"
+        );
+        assert!(store.local_search("\"", 10).unwrap().is_empty());
+        assert_eq!(store.local_search("yag", 10).unwrap().len(), 1, "prefix");
         assert!(store.local_search("   ", 10).unwrap().is_empty());
 
+        let generation = store.local_begin_scan("r1").unwrap();
         store
-            .local_complete_scan("r1", &["t2".to_string()])
+            .local_commit_scan("r1", generation, &[], &[], &["t2".to_string()], &|| false)
             .unwrap();
         assert!(!store.local_track("t2").unwrap().unwrap().available);
         assert!(store.local_search("yagmur", 10).unwrap().is_empty());
@@ -638,9 +792,69 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_scan_generation_cannot_write() {
+        let store = Store::open_in_memory().unwrap();
+        store.add_local_root("r1", "C:/M", "M", None).unwrap();
+        let old = store.local_begin_scan("r1").unwrap();
+        let new = store.local_begin_scan("r1").unwrap();
+        let rec = record("t1", "r1", "a.mp3", "Bir");
+        assert!(
+            store
+                .local_write_scan_batch("r1", old, std::slice::from_ref(&rec))
+                .is_err()
+        );
+        assert!(
+            store
+                .local_commit_scan("r1", old, &[], &[], &[], &|| false)
+                .is_err()
+        );
+        store.local_write_scan_batch("r1", new, &[rec]).unwrap();
+        assert!(store.local_track("t1").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_aborted_commit_writes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        store.add_local_root("r1", "C:/M", "M", None).unwrap();
+        store
+            .local_upsert_tracks(&[record("t1", "r1", "a.mp3", "Bir")])
+            .unwrap();
+        let generation = store.local_begin_scan("r1").unwrap();
+        let done = store
+            .local_commit_scan("r1", generation, &[], &[], &["t1".to_string()], &|| true)
+            .unwrap();
+        assert!(!done);
+        assert!(store.local_track("t1").unwrap().unwrap().available);
+        assert!(
+            store
+                .local_root("r1")
+                .unwrap()
+                .unwrap()
+                .last_complete_scan_at
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_search_index_follows_updates_and_deletes() {
+        let store = Store::open_in_memory().unwrap();
+        store.add_local_root("r1", "C:/M", "M", None).unwrap();
+        store
+            .local_upsert_tracks(&[record("t1", "r1", "a.mp3", "Eski Ad")])
+            .unwrap();
+        store
+            .local_upsert_tracks(&[record("t1", "r1", "a.mp3", "Yeni Ad")])
+            .unwrap();
+        assert!(store.local_search("eski", 5).unwrap().is_empty());
+        assert_eq!(store.local_search("yeni", 5).unwrap().len(), 1);
+        store.remove_local_root("r1").unwrap();
+        assert!(store.local_search("yeni", 5).unwrap().is_empty());
+    }
+
+    #[test]
     fn move_keeps_id_and_displaces_path_owner() {
         let store = Store::open_in_memory().unwrap();
-        store.add_local_root("r1", "C:/M", "M").unwrap();
+        store.add_local_root("r1", "C:/M", "M", None).unwrap();
         store
             .local_upsert_tracks(&[
                 record("t1", "r1", "a.mp3", "Bir"),

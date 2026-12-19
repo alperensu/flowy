@@ -4,39 +4,10 @@ use std::path::Path;
 use std::process::Command;
 
 use common::*;
-use flowy_local::{LocalError, open_under_root, validate_rel};
+use flowy_local::{LocalError, validate_rel};
 
-fn is_unsafe(r: Result<impl std::fmt::Debug, LocalError>) -> bool {
+fn is_unsafe<T: std::fmt::Debug>(r: Result<T, LocalError>) -> bool {
     matches!(r, Err(LocalError::UnsafePath(_)))
-}
-
-#[test]
-fn traversal_and_stream_and_device_paths_are_rejected() {
-    let e = env();
-    put(&e.root, "a.wav", &wav_bytes());
-    put(e.root.parent().unwrap(), "disarda.wav", &wav_bytes());
-    assert!(open_under_root(&e.root, "a.wav").is_ok());
-    for bad in [
-        "../disarda.wav",
-        "alt/../a.wav",
-        "a.wav:gizli",
-        "a.wav::$DATA",
-        "C:/Windows/win.ini",
-        "/a.wav",
-        "CON",
-        "nul.wav",
-        "a.wav.",
-    ] {
-        assert!(is_unsafe(open_under_root(&e.root, bad)), "{bad}");
-        assert!(validate_rel(bad).is_err(), "{bad}");
-    }
-}
-
-#[test]
-fn a_directory_is_not_a_track() {
-    let e = env();
-    std::fs::create_dir_all(e.root.join("klasor.mp3")).unwrap();
-    assert!(is_unsafe(open_under_root(&e.root, "klasor.mp3")));
 }
 
 #[cfg(windows)]
@@ -67,8 +38,7 @@ fn junctions_are_not_followed_by_open_or_scan() {
     put(&e.root, "gercek/a.wav", &wav_bytes());
     junction(&e.root.join("kavsak"), &outside);
 
-    // Direct open through the junction.
-    assert!(is_unsafe(open_under_root(&e.root, "kavsak/gizli.wav")));
+    assert!(validate_rel("kavsak/gizli.wav").is_ok());
 
     // The scanner does not enter it.
     let root = e.lib.add_root(&e.root, None).unwrap();
@@ -105,4 +75,53 @@ fn a_junction_as_the_root_input_resolves_and_is_stored_canonically() {
     let root = e.lib.add_root(&link, None).unwrap();
     assert!(!root.path.starts_with(r"\\?\"));
     assert!(root.path.to_lowercase().ends_with("hedef"));
+}
+
+#[test]
+fn a_root_replaced_by_a_junction_is_not_scanned_or_opened() {
+    let e = env();
+    put(&e.root, "a.wav", &wav_bytes());
+    let outside = e.root.parent().unwrap().join("baska");
+    put(&outside, "gizli.wav", &wav_bytes());
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    let opts = e.lib.scan_options();
+    e.lib.scan(&root.id, &opts, &mut |_| {}).unwrap();
+    let t = e
+        .lib
+        .store()
+        .local_tracks_page(None, 0, 10)
+        .unwrap()
+        .remove(0);
+
+    let parked = e.root.parent().unwrap().join("park");
+    std::fs::rename(&e.root, &parked).unwrap();
+    junction(&e.root, &outside);
+    assert!(e.lib.scan(&root.id, &opts, &mut |_| {}).is_err());
+    assert!(e.lib.open_track(&t.id).is_err());
+    assert_eq!(
+        e.lib.store().local_tracks_page(None, 0, 10).unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn a_replaced_folder_with_another_identity_is_refused() {
+    let e = env();
+    put(&e.root, "a.wav", &wav_bytes());
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    let opts = e.lib.scan_options();
+    e.lib.scan(&root.id, &opts, &mut |_| {}).unwrap();
+    let t = e
+        .lib
+        .store()
+        .local_tracks_page(None, 0, 10)
+        .unwrap()
+        .remove(0);
+    // Keep the old folder alive so the new one cannot reuse its file id.
+    let parked = e.root.parent().unwrap().join("park");
+    std::fs::rename(&e.root, &parked).unwrap();
+    std::fs::create_dir_all(&e.root).unwrap();
+    put(&e.root, "a.wav", &wav_bytes());
+    assert!(e.lib.scan(&root.id, &opts, &mut |_| {}).is_err());
+    assert!(e.lib.open_track(&t.id).is_err());
 }

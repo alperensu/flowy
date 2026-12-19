@@ -1,12 +1,14 @@
 //! The handle the rest of the app uses: root management, scanning, safe track opening.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use flowy_plugin_api::Track;
 use flowy_store::{LocalRoot, Store};
 
-use crate::access;
+use crate::access::{self, RootHandle};
 use crate::cover;
 use crate::error::LocalError;
 use crate::scanner::{self, ScanOptions, ScanProgress, ScanReport};
@@ -26,6 +28,22 @@ pub struct OpenedTrack {
 pub struct LocalLibrary {
     store: Store,
     cache_dir: PathBuf,
+    /// Roots being scanned right now: one scan per root at a time.
+    scanning: Arc<Mutex<HashSet<String>>>,
+}
+
+struct ScanGuard {
+    set: Arc<Mutex<HashSet<String>>>,
+    root_id: String,
+}
+
+impl Drop for ScanGuard {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.root_id);
+    }
 }
 
 impl LocalLibrary {
@@ -34,6 +52,7 @@ impl LocalLibrary {
         Self {
             store,
             cache_dir: cache_dir.into(),
+            scanning: Arc::default(),
         }
     }
 
@@ -55,8 +74,10 @@ impl LocalLibrary {
             .filter(|n| !n.trim().is_empty())
             .or_else(|| canon.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_else(|| canon_str.clone());
+        let identity = access::dir_identity(&canon)?;
         let id = uuid::Uuid::new_v4().to_string();
-        self.store.add_local_root(&id, &canon_str, &name)
+        self.store
+            .add_local_root(&id, &canon_str, &name, Some(&identity))
     }
 
     pub fn roots(&self) -> anyhow::Result<Vec<LocalRoot>> {
@@ -68,7 +89,9 @@ impl LocalLibrary {
         self.store.remove_local_root(root_id)
     }
 
-    /// Scans one root on the calling thread. Run it from a worker; set `opts.cancel` to stop it.
+    /// Scans one registered root on the calling thread (the path always comes from the store).
+    /// Run it from a worker; set `opts.cancel` to stop it. Fails at once when the root is
+    /// already being scanned.
     pub fn scan(
         &self,
         root_id: &str,
@@ -79,6 +102,16 @@ impl LocalLibrary {
             .store
             .local_root(root_id)?
             .ok_or_else(|| anyhow::anyhow!("kitaplık klasörü bulunamadı"))?;
+        {
+            let mut set = self.scanning.lock().unwrap_or_else(|e| e.into_inner());
+            if !set.insert(root.id.clone()) {
+                anyhow::bail!("bu klasör zaten taranıyor");
+            }
+        }
+        let _guard = ScanGuard {
+            set: self.scanning.clone(),
+            root_id: root.id.clone(),
+        };
         scanner::scan_root(&self.store, &root, opts, progress)
     }
 
@@ -97,8 +130,10 @@ impl LocalLibrary {
         if !loc.available {
             return Err(LocalError::Unavailable);
         }
-        let (file, len) = match access::open_under_root(Path::new(&loc.root_path), &loc.rel_path) {
-            Ok(v) => v,
+        let opened = RootHandle::open(Path::new(&loc.root_path), loc.root_identity.as_deref())
+            .and_then(|root| root.open_file(&loc.rel_path));
+        let (file, len) = match opened {
+            Ok(v) => (v.file, v.len),
             Err(LocalError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(LocalError::Unavailable);
             }

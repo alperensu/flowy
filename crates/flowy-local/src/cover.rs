@@ -16,7 +16,7 @@ pub const THUMB_MAX_PX: u32 = flowy_store::LOCAL_COVER_MAX_PX;
 /// Largest input picture (pixels).
 pub const MAX_INPUT_PIXELS: u64 = 16_000_000;
 const JPEG_QUALITY: u8 = 85;
-const DECODE_ALLOC_LIMIT: u64 = 160 * 1024 * 1024;
+const DECODE_ALLOC_LIMIT: u64 = 96 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredCover {
@@ -40,17 +40,46 @@ fn key_of(data: &[u8]) -> String {
         .collect()
 }
 
-fn reader(data: &[u8]) -> anyhow::Result<ImageReader<Cursor<&[u8]>>> {
-    Ok(ImageReader::new(Cursor::new(data)).with_guessed_format()?)
+/// Dimensions straight from a PNG header, before any decoder (and its metadata chunks) runs.
+fn png_header_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if data.len() < 24 || &data[..8] != SIG || &data[12..16] != b"IHDR" {
+        return None;
+    }
+    Some((
+        u32::from_be_bytes(data[16..20].try_into().ok()?),
+        u32::from_be_bytes(data[20..24].try_into().ok()?),
+    ))
+}
+
+fn limits_for(w: u32, h: u32) -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(w);
+    limits.max_image_height = Some(h);
+    limits.max_alloc = Some(DECODE_ALLOC_LIMIT);
+    limits
+}
+
+/// A reader with the memory budget applied from the very first read.
+fn reader(data: &[u8], w: u32, h: u32) -> anyhow::Result<ImageReader<Cursor<&[u8]>>> {
+    let mut rd = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+    rd.limits(limits_for(w, h));
+    Ok(rd)
 }
 
 /// Decodes `data` within the limits and writes `<cache_dir>/<key>.jpg` (skipped when it already
 /// exists). The same picture on many tracks yields one file.
-pub fn store_cover(data: &[u8], cache_dir: &Path) -> anyhow::Result<StoredCover> {
+pub(crate) fn store_cover(data: &[u8], cache_dir: &Path) -> anyhow::Result<StoredCover> {
     if data.is_empty() || data.len() > MAX_COVER_BYTES {
         bail!("kapak boyutu sınır dışı");
     }
-    let (w, h) = reader(data)?.into_dimensions().context("kapak okunamadı")?;
+    // Pixel budget from the header alone where we can read it ourselves.
+    let (w, h) = match png_header_dimensions(data) {
+        Some(d) => d,
+        None => reader(data, 16_384, 16_384)?
+            .into_dimensions()
+            .context("kapak okunamadı")?,
+    };
     if u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS {
         bail!("kapak çözünürlüğü sınır dışı");
     }
@@ -68,13 +97,7 @@ pub fn store_cover(data: &[u8], cache_dir: &Path) -> anyhow::Result<StoredCover>
             byte_count,
         });
     }
-    let mut rd = reader(data)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(w);
-    limits.max_image_height = Some(h);
-    limits.max_alloc = Some(DECODE_ALLOC_LIMIT);
-    rd.limits(limits);
-    let img = rd.decode().context("kapak çözülemedi")?;
+    let img = reader(data, w, h)?.decode().context("kapak çözülemedi")?;
     let img = if img.width() > THUMB_MAX_PX || img.height() > THUMB_MAX_PX {
         img.thumbnail(THUMB_MAX_PX, THUMB_MAX_PX)
     } else {
@@ -134,6 +157,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let c = store_cover(&png(64, 48), dir.path()).unwrap();
         assert_eq!((c.width, c.height), (64, 48));
+    }
+
+    #[test]
+    fn a_png_header_claiming_huge_dimensions_is_refused_before_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = png(8, 8);
+        data[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        data[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        let err = store_cover(&data, dir.path()).unwrap_err().to_string();
+        assert!(err.contains("çözünürlüğü"), "{err}");
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 
     #[test]
