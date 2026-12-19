@@ -1643,6 +1643,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "keyring",
+ "qrcode",
  "rand 0.9.5",
  "reqwest",
  "rspolib",
@@ -1757,7 +1758,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-lan"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1769,6 +1770,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "if-addrs",
  "rand 0.9.5",
  "rcgen",
  "reqwest",
@@ -3032,6 +3034,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4802,6 +4814,12 @@ name = "pxfm"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5688da11ccf90d77535f99e6ea6db13c1c8930cfd0f48a28e00127750724006d"
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quick-error"

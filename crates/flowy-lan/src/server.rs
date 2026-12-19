@@ -327,7 +327,9 @@ impl LanHost {
     /// checked against the old scope are cut before their first byte.
     pub fn set_root_published(&self, root_id: &str, published: bool) -> anyhow::Result<()> {
         let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
-        self.shared.store.lan_set_root_published(root_id, published)?;
+        self.shared
+            .store
+            .lan_set_root_published(root_id, published)?;
         self.shared.scope_epoch.fetch_add(1, Ordering::SeqCst);
         drop(_gate);
         self.invalidate_revision();
@@ -503,7 +505,8 @@ async fn connection(
     };
     let conn = http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(Duration::from_secs(10))
+        // Also the idle limit of a keep-alive connection (its stream permit goes with it).
+        .header_read_timeout(Duration::from_secs(10).min(shared_stall.max(Duration::from_secs(1))))
         .max_buf_size(MAX_HEADER_BYTES)
         .keep_alive(true)
         .serve_connection(TokioIo::new(TimedIo::new(tls, shared_stall)), service);
@@ -512,30 +515,14 @@ async fn connection(
         _ = &mut conn => {}
         _ = shutdown.changed() => {}
     }
-    slot.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    slot.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
-/// The stream permits of one connection. A permit is released when the response that holds it
-/// has finished (its body was dropped by hyper) and the peer has moved on (a later request on
-/// the connection), or when the connection closes. A later request never releases the permit
-/// of a response that is still being sent.
-type ConnSlot = Arc<Mutex<Vec<(Box<dyn Send>, Arc<AtomicBool>)>>>;
-
-/// Releases the permits of the responses on a connection that are finished.
-fn release_finished(slot: &ConnSlot) {
-    slot.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|(_, done)| !done.load(Ordering::SeqCst));
-}
-
-/// Dropped together with a response body: marks that response as finished.
-struct Finished(Arc<AtomicBool>);
-
-impl Drop for Finished {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-}
+/// The stream permit of one connection: taken by its first audio response and held until the
+/// connection closes. Later audio responses on the same connection reuse it; no other request
+/// (catalog, cover, HEAD) releases it, and it is never released while a response is still being
+/// sent. An idle connection is closed by the header-read timeout, which frees the permit.
+type ConnSlot = Arc<Mutex<Option<(String, StreamGuard)>>>;
 
 // ---------------------------------------------------------------------------------------------
 // Routing
@@ -546,9 +533,6 @@ async fn route(
     req: Request<Incoming>,
     slot: ConnSlot,
 ) -> Resp {
-    // A new request on this connection releases the permits of responses that are finished,
-    // and only those.
-    release_finished(&slot);
     // A browser page must not be able to reach the host.
     if req.headers().contains_key(header::ORIGIN) {
         return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "forbidden"));
@@ -1254,7 +1238,8 @@ fn admit(
     device: &str,
     track_id: &str,
     stream: bool,
-) -> Result<Option<(StreamGuard, Arc<AtomicBool>)>, ApiErr> {
+    reuse: bool,
+) -> Result<Option<(Option<StreamGuard>, Arc<AtomicBool>)>, ApiErr> {
     let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
     if !shared.store.lan_device_active(device).unwrap_or(false) {
         return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
@@ -1270,7 +1255,12 @@ fn admit(
     if !stream {
         return Ok(None);
     }
-    let guard = admit_stream(shared, device)?;
+    // A connection that already holds this device's permit keeps using it.
+    let guard = if reuse {
+        None
+    } else {
+        Some(admit_stream(shared, device)?)
+    };
     Ok(Some((guard, device_flag(shared, device))))
 }
 
@@ -1282,6 +1272,14 @@ async fn audio_route(
     slot: ConnSlot,
 ) -> Resp {
     let head = req.method() == Method::HEAD;
+    // A permit held for another device on this connection goes back first.
+    let reuse = {
+        let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_ref().is_some_and(|(d, _)| *d != device) {
+            held.take();
+        }
+        held.is_some()
+    };
     let work = {
         let (sh, dev) = (shared.clone(), device.clone());
         tokio::task::spawn_blocking(move || {
@@ -1289,14 +1287,20 @@ async fn audio_route(
             if !sh.cfg.admit_delay.is_zero() {
                 std::thread::sleep(sh.cfg.admit_delay);
             }
-            let admitted = admit(&sh, &dev, &id, !head)?;
+            let admitted = admit(&sh, &dev, &id, !head, reuse)?;
             Ok::<_, ApiErr>((opened, admitted))
         })
         .await
     };
     let (opened, admitted) = match work {
         Ok(Ok(o)) => o,
-        Ok(Err(e)) => return err_resp(e),
+        Ok(Err(e)) => {
+            if e.status == StatusCode::UNAUTHORIZED {
+                // A revoked device keeps nothing on this connection.
+                slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            }
+            return err_resp(e);
+        }
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     };
     let OpenedAudio {
@@ -1368,14 +1372,12 @@ async fn audio_route(
         }
         pump_reader(file, count, &tx, &cancel, stall);
     });
-    // The permit follows its response; it is released once that response is finished and the
-    // peer sent another request, or when the connection closes.
-    let done = Arc::new(AtomicBool::new(false));
-    slot.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((Box::new(guard), done.clone()));
+    // The first audio response of the connection takes the permit and keeps it until close.
+    if let Some(g) = guard {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((device, g));
+    }
     builder
-        .body(HostBody::stream(rx, Some(Box::new(Finished(done)))))
+        .body(HostBody::stream(rx, None))
         .expect("static response")
 }
 
@@ -1437,37 +1439,6 @@ async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_later_request_releases_only_finished_responses() {
-        struct Permit(Arc<AtomicBool>);
-        impl Drop for Permit {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
-        let slot: ConnSlot = Arc::default();
-        let mut released = Vec::new();
-        let mut done = Vec::new();
-        for _ in 0..2 {
-            let (r, d) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-            slot.lock()
-                .unwrap()
-                .push((Box::new(Permit(r.clone())), d.clone()));
-            released.push(r);
-            done.push(d);
-        }
-        // Response 0 is still being sent, response 1 finished.
-        done[1].store(true, Ordering::SeqCst);
-        release_finished(&slot);
-        assert!(!released[0].load(Ordering::SeqCst), "in-flight permit kept");
-        assert!(released[1].load(Ordering::SeqCst), "finished permit released");
-        // Another request while response 0 is still in flight changes nothing.
-        release_finished(&slot);
-        assert!(!released[0].load(Ordering::SeqCst));
-        // Closing the connection releases the rest.
-        slot.lock().unwrap().clear();
-        assert!(released[0].load(Ordering::SeqCst));
-    }
 
     use super::*;
 

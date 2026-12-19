@@ -5,6 +5,7 @@
 mod audio;
 mod client;
 mod gateway;
+mod interfaces;
 mod pairing;
 mod receiver;
 mod server;
@@ -16,6 +17,7 @@ pub mod wire;
 pub use audio::LanAudio;
 pub use client::{Endpoint, LanClient, LanError};
 pub use gateway::{GATEWAY_HEADER, LanGateway, upstream_readers};
+pub use interfaces::{LanInterface, private_interfaces};
 pub use pairing::{
     ApprovalRequest, Attempt, ChannelApprover, FixedApprover, PairApproval, PairApprover,
     PairingOffer,

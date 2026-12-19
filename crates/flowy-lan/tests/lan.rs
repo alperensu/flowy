@@ -1729,3 +1729,74 @@ fn a_scope_change_that_lands_before_the_check_is_seen_by_it() {
     fx.host.set_root_published(&fx.pub_root_id, true).unwrap();
     assert_eq!(client.catalog(None, None, 10).unwrap().rows.len(), 1);
 }
+
+/// Reads a small range to its end and then asks for the catalog on the same client (so, on the
+/// same keep-alive connection).
+fn read_range_then_catalog(client: &LanClient, id: &str) {
+    let resp = client.audio(id, Some("bytes=0-99"), None).unwrap();
+    assert_eq!(resp.bytes().unwrap().len(), 100);
+    assert_eq!(client.catalog(None, None, 10).unwrap().rows.len(), 1);
+}
+
+#[test]
+fn a_following_request_does_not_release_the_stream_permit() {
+    let fx = fixture_with(5000, 0, &[300 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    let id = fx.published[0].0.clone();
+    let a = fx.receiver.stream_client(&hid).unwrap();
+    let b = fx.receiver.stream_client(&hid).unwrap();
+    let c = fx.receiver.stream_client(&hid).unwrap();
+    read_range_then_catalog(&a, &id);
+    read_range_then_catalog(&b, &id);
+    // Both connections finished their stream and sent another request: they still hold their
+    // permits, so a third stream of the same device is refused.
+    assert_eq!(
+        c.audio(&id, None, None).map(|_| ()).unwrap_err(),
+        LanError::Refused("too_many_streams".into())
+    );
+    // A second audio response on a held connection reuses its permit instead of taking one.
+    read_range_then_catalog(&a, &id);
+    assert_eq!(
+        c.audio(&id, None, None).map(|_| ()).unwrap_err(),
+        LanError::Refused("too_many_streams".into())
+    );
+    // Closing one connection frees its permit.
+    drop(a);
+    let mut ok = false;
+    for _ in 0..40 {
+        if c.audio(&id, Some("bytes=0-0"), None).is_ok() {
+            ok = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(ok, "permit not returned after the connection closed");
+    drop(b);
+}
+
+#[test]
+fn an_idle_keep_alive_connection_gives_its_permit_back() {
+    // The idle limit follows the stall timeout (1 s here).
+    let fx = fixture_with(1000, 0, &[300 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    let id = fx.published[0].0.clone();
+    let a = fx.receiver.stream_client(&hid).unwrap();
+    let b = fx.receiver.stream_client(&hid).unwrap();
+    let c = fx.receiver.stream_client(&hid).unwrap();
+    read_range_then_catalog(&a, &id);
+    read_range_then_catalog(&b, &id);
+    let mut ok = false;
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(250));
+        if c.audio(&id, Some("bytes=0-0"), None).is_ok() {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "an idle pooled connection pinned its stream permit");
+    drop((a, b));
+}
