@@ -47,6 +47,10 @@ android {
                 keyAlias = System.getenv("FLOWY_ANDROID_KEY_ALIAS")
                 keyPassword = System.getenv("FLOWY_ANDROID_KEY_PASSWORD")
             }
+            // Xiaomi gibi bazi yukleyiciler yalniz v1 (JAR) imzasini kabul eder: v1+v2+v3 birlikte.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
