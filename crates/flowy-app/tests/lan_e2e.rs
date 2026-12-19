@@ -184,7 +184,13 @@ fn two_instances_share_pair_stream_download_and_revoke() {
         .unwrap();
     assert!(path.exists());
     assert_eq!(last.0, last.1);
-    assert!(guest.service.receiver().offline_file(&hid, target_id).is_some());
+    assert!(
+        guest
+            .service
+            .receiver()
+            .offline_file(&hid, target_id)
+            .is_some()
+    );
 
     // Erişimi kaldır: sunucu cihazı iptal eder; yenileme ve akış durur, indirilen kopya kalır.
     let device = host.service.host().devices().unwrap()[0].device_id.clone();
@@ -200,7 +206,13 @@ fn two_instances_share_pair_stream_download_and_revoke() {
         !matches!(denied, Ok(Ok(()))),
         "iptal edilen cihaz hâlâ akıtabiliyor"
     );
-    assert!(guest.service.receiver().offline_file(&hid, target_id).is_some());
+    assert!(
+        guest
+            .service
+            .receiver()
+            .offline_file(&hid, target_id)
+            .is_some()
+    );
 
     // Kapatınca dinleyici kalmaz.
     host.service.disable();
@@ -233,7 +245,10 @@ fn a_refused_pairing_creates_no_device() {
         .receiver()
         .pair(&pairing.text, "Salon bilgisayarı")
         .unwrap_err();
-    assert!(matches!(err, LanError::Refused(_) | LanError::Unauthorized), "{err:?}");
+    assert!(
+        matches!(err, LanError::Refused(_) | LanError::Unauthorized),
+        "{err:?}"
+    );
     assert!(host.service.host().devices().unwrap().is_empty());
     assert!(guest.service.receiver().hosts().unwrap().is_empty());
 }

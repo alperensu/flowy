@@ -1233,13 +1233,16 @@ fn open_audio(shared: &Shared, id: &str) -> Result<OpenedAudio, ApiErr> {
 /// Everything that must hold at the moment a response starts, checked under the gate: the
 /// device is still active, the track is still published, and (for a body) a stream slot is
 /// registered in the device's cancellation set. A revoke is serialized with this.
+/// An admitted request: the permit it takes (if any) and its cancellation flag.
+type Admitted = (Option<StreamGuard>, Arc<AtomicBool>);
+
 fn admit(
     shared: &Arc<Shared>,
     device: &str,
     track_id: &str,
     stream: bool,
     reuse: bool,
-) -> Result<Option<(Option<StreamGuard>, Arc<AtomicBool>)>, ApiErr> {
+) -> Result<Option<Admitted>, ApiErr> {
     let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
     if !shared.store.lan_device_active(device).unwrap_or(false) {
         return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));

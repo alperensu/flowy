@@ -626,6 +626,8 @@ impl LocalCtl {
                     Err(why) => c.notice(tf("Klasör kaldırılamadı: {why}", &[("why", &why)]), true),
                 }
                 c.refresh_roots();
+                // Yayınlanan klasörse paylaşılan katalog ve akışlar hemen güncellenir.
+                crate::pages::devices::library_scope_changed();
                 crate::pages::controller::post_pages(|p| p.local_library_changed());
             });
         }));

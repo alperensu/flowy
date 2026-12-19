@@ -161,11 +161,7 @@ pub fn lan_list_card(h: &flowy_store::LanHostRecord, l: &flowy_store::MirrorPlay
         "lanlist",
         super::LanView::Playlist(l.playlist_id.clone()).route_id(&h.host_id),
         l.name.clone(),
-        format!(
-            "{} · {}",
-            h.label,
-            tn("{n} şarkı", l.track_count as usize)
-        ),
+        format!("{} · {}", h.label, tn("{n} şarkı", l.track_count as usize)),
         false,
         String::new(),
     )

@@ -9,9 +9,13 @@ import { EmptyState } from "components/page_parts.slint";
 import { NowPanel } from "shell/now_panel.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { SearchPage } from "pages/search.slint";
+import { DevicesSection, DeviceApprovalDialog, DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
+import { LibraryPage } from "pages/library.slint";
 import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
 export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem, SearchState, SettingsState } from "state.slint";
 export { LocalFilesState, LocalRootRow }
+export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
+export { LibraryState, CardItem } from "state.slint";
 export { ImportCandidate, ImportRow, ImportState } from "pages/import.slint";
 export { Settings }
 
@@ -78,4 +82,23 @@ export component VisualHarness inherits Window {
         }
     }
     if root.scene == 11: SearchPage { }
+    // 12 Ayarlar > Cihazlar, 13 aynısı + onay kutusu, 14 Kitaplık > Cihazlarımdan kartları.
+    if root.scene == 12 || root.scene == 13: Rectangle {
+        HorizontalLayout {
+            padding: 32px;
+            alignment: start;
+            VerticalLayout {
+                width: min(root.width - 64px, 728px);
+                alignment: start;
+                DevicesSection { }
+            }
+        }
+        if root.scene == 13: DeviceApprovalDialog {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+        }
+    }
+    if root.scene == 14: LibraryPage { }
 }

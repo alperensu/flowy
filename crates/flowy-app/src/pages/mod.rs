@@ -443,7 +443,9 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
         "liked" => return Some((Page::Playlist, LIKED_ROUTE.into())),
         "locallib" => return Some((Page::Playlist, LOCAL_LIBRARY_ROUTE.into())),
         // Kitaplık → Cihazlarımdan: kartın kimliği doğrudan rota.
-        "lanhost" | "lanlist" | "lanlikes" if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Lan { .. })) => {
+        "lanhost" | "lanlist" | "lanlikes"
+            if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Lan { .. })) =>
+        {
             return Some((Page::Playlist, id.to_string()));
         }
         "smart" if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => {
@@ -621,7 +623,10 @@ pub enum PlaylistRoute {
     Smart(SmartPlaylist),
     Local(i64),
     /// Bağlı bir bilgisayarın şarkıları, listesi ya da beğenileri (salt okunur).
-    Lan { host: String, view: LanView },
+    Lan {
+        host: String,
+        view: LanView,
+    },
     Remote(String),
 }
 
@@ -946,11 +951,7 @@ pub fn menu_entries_with_share(
         v.retain(|e| {
             !matches!(
                 MenuAction::from_index(e.action),
-                Some(
-                    MenuAction::Radio
-                        | MenuAction::OtherRecording
-                        | MenuAction::ShareFile
-                )
+                Some(MenuAction::Radio | MenuAction::OtherRecording | MenuAction::ShareFile)
             ) && (lan
                 || !matches!(
                     MenuAction::from_index(e.action),

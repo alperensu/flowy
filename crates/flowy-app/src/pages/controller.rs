@@ -8,8 +8,8 @@
 mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
-mod list_tools_ctl;
 mod lan_ctl;
+mod list_tools_ctl;
 mod local_ctl;
 mod menu_ctl;
 mod panel_ctl;
@@ -4945,7 +4945,12 @@ impl PagesCtl {
                     .create_folder(&name, None)
                     .and_then(|folder| st.move_playlist(n, Some(folder))),
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
-                DialogCtx::Delete(n) => st.delete_playlist(n),
+                DialogCtx::Delete(n) => {
+                    let r = st.delete_playlist(n);
+                    // Yayınlanan bir listeyse paylaşılan katalog ve akışlar hemen güncellenir.
+                    let _ = slint::invoke_from_event_loop(super::devices::library_scope_changed);
+                    r
+                }
                 DialogCtx::ClearStats
                 | DialogCtx::ClearAudioCache
                 | DialogCtx::CounterConsent

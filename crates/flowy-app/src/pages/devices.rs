@@ -21,8 +21,8 @@ use flowy_local::LocalLibrary;
 use flowy_plugin_api::Track;
 use flowy_store::{LanHostRecord, Store};
 use slint::{
-    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
-    TimerMode, VecModel, Weak,
+    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode,
+    VecModel, Weak,
 };
 
 use crate::i18n::{t, tf, tn};
@@ -157,13 +157,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
         // Sahibin onayı: istekler arayüze iletilir, kullanıcı "İzin ver" / "Reddet" der.
         let (approver, requests) = ChannelApprover::new(APPROVE_FOR);
         let lib = LocalLibrary::new(st.clone(), crate::pages::local_music::cover_dir(&data));
-        let service = LanService::new(
-            st,
-            lib,
-            &data,
-            Arc::new(approver),
-            ServiceConfig::default(),
-        );
+        let service = LanService::new(st, lib, &data, Arc::new(approver), ServiceConfig::default());
         let service = match service {
             Ok(s) => s,
             Err(e) => {
@@ -274,7 +268,12 @@ pub fn connect_error_text(e: &LanError) -> String {
 }
 
 /// Bir bağlı bilgisayarın durumu: (düzey, kısa metin). Düzey `HostRow.level`.
-pub fn host_status(stale: bool, refreshed: bool, busy: bool, failed: Option<HostFailKind>) -> (i32, String) {
+pub fn host_status(
+    stale: bool,
+    refreshed: bool,
+    busy: bool,
+    failed: Option<HostFailKind>,
+) -> (i32, String) {
     if busy {
         return (1, t("Yenileniyor…").to_string());
     }
@@ -502,7 +501,9 @@ impl DevCtl {
         match self.running {
             Some(addr) => {
                 s.set_share_status(
-                    tf("Paylaşılıyor: {addr}", &[("addr", &addr)]).as_str().into(),
+                    tf("Paylaşılıyor: {addr}", &[("addr", &addr)])
+                        .as_str()
+                        .into(),
                 );
                 s.set_share_level(2);
             }
@@ -515,7 +516,10 @@ impl DevCtl {
     }
 
     fn set_adapters(&mut self, adapters: Vec<LanInterface>) {
-        if self.selected.is_none_or(|a| !adapters.iter().any(|x| x.address == a)) {
+        if self
+            .selected
+            .is_none_or(|a| !adapters.iter().any(|x| x.address == a))
+        {
             // Kayıtlı adres yoksa ilk uygun adres önerilir (yalnız seçili görünür, paylaşım
             // başlamaz).
             self.selected = adapters.first().map(|a| a.address);
@@ -785,7 +789,10 @@ impl DevCtl {
         });
     }
 
-    fn pairing_opened(&mut self, res: Result<(PairingView, Option<SharedPixelBuffer<Rgba8Pixel>>), String>) {
+    fn pairing_opened(
+        &mut self,
+        res: Result<(PairingView, Option<SharedPixelBuffer<Rgba8Pixel>>), String>,
+    ) {
         let Some(ui) = self.ui() else { return };
         match res {
             Ok((view, qr)) => {
@@ -884,7 +891,10 @@ impl DevCtl {
         if allow {
             self.close_pairing_ui();
             self.notice(
-                tf("“{name}” eşleşti.", &[("name", &crate::pages::safe_text(&label, 60))]),
+                tf(
+                    "“{name}” eşleşti.",
+                    &[("name", &crate::pages::safe_text(&label, 60))],
+                ),
                 false,
             );
             // Cihaz kaydı birkaç yüz ms içinde yazılır.
@@ -1215,12 +1225,14 @@ impl DevCtl {
 
     /// Geri sayım, onay zaman aşımı ve "Kopyalandı" için; iş yoksa durur.
     fn sync_ticker(&mut self) {
-        let need = self.pairing.is_some() || !self.approvals.is_empty() || self.copied_until.is_some();
+        let need =
+            self.pairing.is_some() || !self.approvals.is_empty() || self.copied_until.is_some();
         if need && !self.tick.running() {
             self.ticks = 0;
-            self.tick.start(TimerMode::Repeated, Duration::from_secs(1), || {
-                with_ctl(|c| c.on_tick())
-            });
+            self.tick
+                .start(TimerMode::Repeated, Duration::from_secs(1), || {
+                    with_ctl(|c| c.on_tick())
+                });
         } else if !need {
             self.tick.stop();
         }
@@ -1334,16 +1346,25 @@ pub fn download_offline(track: &Track) -> bool {
     let _ = download_queue().send(Box::new(move || {
         let mut last = Instant::now() - Duration::from_secs(1);
         let key2 = key.clone();
-        let res = service.receiver().download(&host, &tid, &cancel, &mut |done, total| {
-            if last.elapsed() < Duration::from_millis(250) {
-                return;
-            }
-            last = Instant::now();
-            let frac = if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) };
-            let k = key2.clone();
-            crate::pages::controller::post_pages(move |p| p.lan_dl_set(&k, DL_ACTIVE, frac));
-        });
-        active().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        let res = service
+            .receiver()
+            .download(&host, &tid, &cancel, &mut |done, total| {
+                if last.elapsed() < Duration::from_millis(250) {
+                    return;
+                }
+                last = Instant::now();
+                let frac = if total == 0 {
+                    0.0
+                } else {
+                    (done as f32 / total as f32).clamp(0.0, 1.0)
+                };
+                let k = key2.clone();
+                crate::pages::controller::post_pages(move |p| p.lan_dl_set(&k, DL_ACTIVE, frac));
+            });
+        active()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
         let (code, frac) = match res {
             Ok(_) => (DL_DONE, 1.0),
             Err(LanError::Cancelled) => (DL_NONE, 0.0),
@@ -1420,10 +1441,7 @@ mod tests {
     fn failures_map_to_distinct_states() {
         assert_eq!(fail_of(&LanError::Unauthorized), HostFail::Revoked);
         assert_eq!(fail_of(&LanError::FingerprintMismatch), HostFail::Identity);
-        assert_eq!(
-            fail_of(&LanError::Network("x".into())),
-            HostFail::Offline
-        );
+        assert_eq!(fail_of(&LanError::Network("x".into())), HostFail::Offline);
     }
 
     #[test]

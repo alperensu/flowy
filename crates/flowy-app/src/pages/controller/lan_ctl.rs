@@ -103,7 +103,10 @@ impl PagesCtl {
                         loop {
                             let page = rx.tracks(&host, after.as_deref(), PAGE_ROWS)?;
                             let n = page.len();
-                            after = page.last().and_then(|t| split_lan_track_id(&t.id)).map(|(_, t)| t.to_string());
+                            after = page
+                                .last()
+                                .and_then(|t| split_lan_track_id(&t.id))
+                                .map(|(_, t)| t.to_string());
                             all.extend(page);
                             if n < PAGE_ROWS || all.len() >= MAX_ROWS || after.is_none() {
                                 break;
@@ -187,19 +190,18 @@ impl PagesCtl {
                 )],
             ));
         }
-        if !status.is_empty() {
-            meta.push(status.to_string());
-        }
+        // Eski liste uyarısı kısaltılmasın diye başlığın altındaki satırda gösterilir.
         let title = match view {
             LanView::All => rec.label.clone(),
             _ => name,
         };
         let vm = DetailVm {
             eyebrow: t("Cihazlarımdan").to_string(),
-            subtitle: if matches!(view, LanView::All) {
-                String::new()
-            } else {
-                rec.label.clone()
+            subtitle: match (&view, status.is_empty()) {
+                (LanView::All, true) => String::new(),
+                (LanView::All, false) => status.to_string(),
+                (_, true) => rec.label.clone(),
+                (_, false) => format!("{} · {status}", rec.label),
             },
             title,
             meta: meta.join(" · "),
