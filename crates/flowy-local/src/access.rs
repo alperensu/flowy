@@ -247,12 +247,22 @@ pub(crate) fn dir_identity(path: &Path) -> Result<String, LocalError> {
     Ok(identity_of(&dir)?)
 }
 
+/// The file system's id of an opened file (volume + file id), when it is usable. An all-zero
+/// file id (file systems without stable ids) counts as none.
+fn file_key_of(file: &File) -> Option<String> {
+    let key = identity_of(file).ok()?;
+    let id = key.split(':').nth(1)?;
+    (!id.is_empty() && id.bytes().any(|b| b != b'0')).then_some(key)
+}
+
 /// A verified file: the handle plus facts read from that same handle.
 #[derive(Debug)]
 pub(crate) struct VerifiedFile {
     pub file: File,
     pub len: u64,
     pub mtime_ms: i64,
+    /// Same file at another path (rename) has the same key; hard links share it too.
+    pub file_key: Option<String>,
 }
 
 /// A registered root checked just now: not a link, still the folder registered.
@@ -333,6 +343,7 @@ impl RootHandle {
         Ok(VerifiedFile {
             len: meta.len(),
             mtime_ms,
+            file_key: file_key_of(&file),
             file,
         })
     }

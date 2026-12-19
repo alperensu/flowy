@@ -62,6 +62,9 @@ pub struct LocalTrackRecord {
     pub tag_sig: String,
     /// Key of the thumbnail in `local_artwork` and the cover cache.
     pub cover_key: Option<String>,
+    /// The file system's own id of the file (volume + file id), when it gives a usable one.
+    /// The same id at another path is the same file, moved.
+    pub native_file_key: Option<String>,
     /// False once a complete scan no longer found the file.
     pub available: bool,
 }
@@ -115,6 +118,7 @@ pub struct LocalTrackIndex {
     pub artists: Vec<String>,
     pub album: Option<String>,
     pub duration_ms: Option<u64>,
+    pub native_file_key: Option<String>,
 }
 
 /// Where a track's file lives, for the safe opener.
@@ -199,7 +203,7 @@ fn root_from_row(r: &Row) -> rusqlite::Result<LocalRoot> {
 
 const TRACK_COLUMNS: &str = "id, root_id, rel_path, size_bytes, mtime_ms, container, duration_ms, \
      title, artists_json, album, album_artist, disc_no, track_no, year, tag_sig, cover_key, \
-     availability";
+     availability, native_file_key";
 
 fn track_from_row(r: &Row) -> rusqlite::Result<LocalTrackRecord> {
     let artists_json: String = r.get(8)?;
@@ -222,8 +226,21 @@ fn track_from_row(r: &Row) -> rusqlite::Result<LocalTrackRecord> {
         year: r.get::<_, Option<i64>>(13)?.map(|v| v as u32),
         tag_sig: r.get(14)?,
         cover_key: r.get(15)?,
+        native_file_key: r.get(17)?,
         available: availability == "available",
     })
+}
+
+fn like_escape(token: &str) -> String {
+    let mut out = String::from("%");
+    for ch in token.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
 }
 
 fn check_gen(tx: &rusqlite::Transaction, root_id: &str, generation: i64) -> anyhow::Result<()> {
@@ -255,9 +272,10 @@ fn upsert_in(
         tx.execute(
             "INSERT INTO local_tracks (id, root_id, rel_path, size_bytes, mtime_ms, container,
                  duration_ms, title, artists_json, album, album_artist, disc_no, track_no, year,
-                 search_text, tag_sig, cover_key, availability, first_seen_at, updated_at)
+                 search_text, tag_sig, cover_key, availability, first_seen_at, updated_at,
+                 native_file_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, 'available', ?18, ?18)
+                 ?17, 'available', ?18, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET
                  rel_path = excluded.rel_path, size_bytes = excluded.size_bytes,
                  mtime_ms = excluded.mtime_ms, container = excluded.container,
@@ -267,6 +285,7 @@ fn upsert_in(
                  track_no = excluded.track_no, year = excluded.year,
                  search_text = excluded.search_text, tag_sig = excluded.tag_sig,
                  cover_key = excluded.cover_key, availability = 'available',
+                 native_file_key = excluded.native_file_key,
                  updated_at = excluded.updated_at",
             params![
                 rec.id,
@@ -287,6 +306,7 @@ fn upsert_in(
                 rec.tag_sig,
                 rec.cover_key,
                 now,
+                rec.native_file_key,
             ],
         )
         .with_context(|| format!("yerel parça yazılamadı: {}", rec.rel_path))?;
@@ -368,7 +388,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, rel_path, size_bytes, mtime_ms, tag_sig, availability, title,
-                    artists_json, album, duration_ms
+                    artists_json, album, duration_ms, native_file_key
              FROM local_tracks WHERE root_id = ?1",
         )?;
         Ok(stmt
@@ -378,6 +398,7 @@ impl Store {
                     artists: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
                     album: r.get(8)?,
                     duration_ms: r.get::<_, Option<i64>>(9)?.map(|v| v.max(0) as u64),
+                    native_file_key: r.get(10)?,
                     id: r.get(0)?,
                     rel_path: r.get(1)?,
                     size_bytes: r.get::<_, i64>(2)?.max(0) as u64,
@@ -439,6 +460,8 @@ impl Store {
     /// writes the rows whose identity was decided at the end (`records`, moves included), marks
     /// `reappeared` files available, marks `missing_ids` missing (kept, so playlists still show
     /// them) and records the scan time. Nothing else may change missing state.
+    /// `should_abort` is asked inside the transaction, as the last step before any change; when
+    /// it says yes nothing is written and `Ok(false)` is returned.
     pub fn local_commit_scan(
         &self,
         root_id: &str,
@@ -446,11 +469,15 @@ impl Store {
         records: &[LocalTrackRecord],
         reappeared: &[String],
         missing_ids: &[String],
-    ) -> anyhow::Result<()> {
+        should_abort: &dyn Fn() -> bool,
+    ) -> anyhow::Result<bool> {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         check_gen(&tx, root_id, generation)?;
+        if should_abort() {
+            return Ok(false);
+        }
         // Missing first: a moved row's old state must not hide the new path's owner.
         for id in missing_ids {
             tx.execute(
@@ -470,7 +497,7 @@ impl Store {
             params![root_id, now],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     /// Marks rows present again (an unchanged file seen by the scan).
@@ -560,7 +587,7 @@ impl Store {
             .take(8)
             .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
             .collect();
-        if terms.is_empty() {
+        if normalized.split_whitespace().next().is_none() {
             return Ok(Vec::new());
         }
         let sql = format!(
@@ -572,9 +599,40 @@ impl Store {
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
-        Ok(stmt
-            .query_map([terms.join(" ")], track_from_row)?
-            .collect::<Result<_, _>>()?)
+        let mut out: Vec<LocalTrackRecord> = if terms.is_empty() {
+            Vec::new()
+        } else {
+            stmt.query_map([terms.join(" ")], track_from_row)?
+                .collect::<Result<_, _>>()?
+        };
+        let limit = limit.min(500);
+        if out.len() < limit {
+            // Substring fallback (the index matches word starts only).
+            let tokens: Vec<&str> = normalized.split_whitespace().take(8).collect();
+            let clause = (0..tokens.len())
+                .map(|i| format!("search_text LIKE ?{} ESCAPE '\\'", i + 1))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let sql = format!(
+                "SELECT {TRACK_COLUMNS} FROM local_tracks
+                 WHERE availability = 'available' AND {clause}
+                 ORDER BY lower(title), id LIMIT {limit}"
+            );
+            let patterns: Vec<String> = tokens.iter().map(|t| like_escape(t)).collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let extra: Vec<LocalTrackRecord> = stmt
+                .query_map(rusqlite::params_from_iter(patterns.iter()), track_from_row)?
+                .collect::<Result<_, _>>()?;
+            for rec in extra {
+                if out.len() >= limit {
+                    break;
+                }
+                if !out.iter().any(|r| r.id == rec.id) {
+                    out.push(rec);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// (available, missing) counts of one root.
@@ -650,6 +708,7 @@ mod tests {
             year: Some(2020),
             tag_sig: "sig".into(),
             cover_key: None,
+            native_file_key: None,
             available: true,
         }
     }
@@ -701,14 +760,22 @@ mod tests {
         assert_eq!(hit[0].id, "t1");
         // LIKE wildcards in the query are literal.
         assert_eq!(store.local_search("100%", 10).unwrap().len(), 1);
-        assert!(store.local_search("%", 10).unwrap().is_empty());
+        // Substring fallback: a literal `%` or `_` matches only where it really occurs.
+        assert_eq!(store.local_search("%", 10).unwrap().len(), 1);
+        assert_eq!(store.local_search("_", 10).unwrap().len(), 1);
+        assert_eq!(store.local_search("gunes", 10).unwrap().len(), 1);
+        assert_eq!(
+            store.local_search("nes dog", 10).unwrap().len(),
+            1,
+            "middle of words"
+        );
         assert!(store.local_search("\"", 10).unwrap().is_empty());
         assert_eq!(store.local_search("yag", 10).unwrap().len(), 1, "prefix");
         assert!(store.local_search("   ", 10).unwrap().is_empty());
 
         let generation = store.local_begin_scan("r1").unwrap();
         store
-            .local_commit_scan("r1", generation, &[], &[], &["t2".to_string()])
+            .local_commit_scan("r1", generation, &[], &[], &["t2".to_string()], &|| false)
             .unwrap();
         assert!(!store.local_track("t2").unwrap().unwrap().available);
         assert!(store.local_search("yagmur", 10).unwrap().is_empty());
@@ -736,9 +803,36 @@ mod tests {
                 .local_write_scan_batch("r1", old, std::slice::from_ref(&rec))
                 .is_err()
         );
-        assert!(store.local_commit_scan("r1", old, &[], &[], &[]).is_err());
+        assert!(
+            store
+                .local_commit_scan("r1", old, &[], &[], &[], &|| false)
+                .is_err()
+        );
         store.local_write_scan_batch("r1", new, &[rec]).unwrap();
         assert!(store.local_track("t1").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_aborted_commit_writes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        store.add_local_root("r1", "C:/M", "M", None).unwrap();
+        store
+            .local_upsert_tracks(&[record("t1", "r1", "a.mp3", "Bir")])
+            .unwrap();
+        let generation = store.local_begin_scan("r1").unwrap();
+        let done = store
+            .local_commit_scan("r1", generation, &[], &[], &["t1".to_string()], &|| true)
+            .unwrap();
+        assert!(!done);
+        assert!(store.local_track("t1").unwrap().unwrap().available);
+        assert!(
+            store
+                .local_root("r1")
+                .unwrap()
+                .unwrap()
+                .last_complete_scan_at
+                .is_none()
+        );
     }
 
     #[test]

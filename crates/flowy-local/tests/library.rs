@@ -463,3 +463,170 @@ fn oversized_or_compressed_id3_tags_are_refused_without_blowing_memory() {
     );
     assert!(rows.iter().all(|t| t.cover_key.is_none()));
 }
+
+fn only_row(e: &Env, title_word: &str) -> flowy_store::LocalTrackRecord {
+    e.lib.store().local_search(title_word, 5).unwrap().remove(0)
+}
+
+#[test]
+fn same_path_same_file_keeps_the_uuid_even_when_everything_changed() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Eski Başlık", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = only_row(&e, "eski");
+    // Rewritten in place (same file): other title, artist and size.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let mut f = mp3_bytes();
+    f.extend(mp3_bytes());
+    put(&e.root, "a.mp3", &f);
+    write_tags(
+        &e.root.join("a.mp3"),
+        lofty::tag::TagType::Id3v2,
+        &meta("Yepyeni", "Z"),
+    );
+    let r = scan(&e, &root.id);
+    assert_eq!(r.updated, 1, "{r:?}");
+    let now = only_row(&e, "yepyeni");
+    assert_eq!(now.id, old.id);
+    assert!(e.lib.store().local_search("eski", 5).unwrap().is_empty());
+}
+
+#[test]
+fn same_path_different_file_gets_a_new_uuid_and_the_old_row_goes_missing() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Aynı Ad", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = only_row(&e, "ayni");
+    std::fs::remove_file(e.root.join("a.mp3")).unwrap();
+    // Identical tags, but a different file (new file id).
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    tagged_mp3(&e.root, "a.mp3", &meta("Aynı Ad", "A"));
+    scan(&e, &root.id);
+    let now = only_row(&e, "ayni");
+    assert_ne!(now.id, old.id);
+    assert!(
+        !e.lib
+            .store()
+            .local_track(&old.id)
+            .unwrap()
+            .unwrap()
+            .available
+    );
+}
+
+#[test]
+fn a_renamed_file_keeps_its_uuid_even_with_new_tags() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Önce", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = only_row(&e, "once");
+    std::fs::rename(e.root.join("a.mp3"), e.root.join("b.mp3")).unwrap();
+    write_tags(
+        &e.root.join("b.mp3"),
+        lofty::tag::TagType::Id3v2,
+        &meta("Sonra", "B"),
+    );
+    let r = scan(&e, &root.id);
+    assert_eq!(r.moved, 1, "{r:?}");
+    let now = only_row(&e, "sonra");
+    assert_eq!(now.id, old.id);
+    assert_eq!(now.rel_path, "b.mp3");
+}
+
+#[test]
+fn a_moved_file_still_moves_when_another_file_takes_its_old_path() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Gezgin", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = only_row(&e, "gezgin");
+    std::fs::rename(e.root.join("a.mp3"), e.root.join("c.mp3")).unwrap();
+    tagged_mp3(&e.root, "a.mp3", &meta("Yabancı", "B"));
+    let r = scan(&e, &root.id);
+    assert_eq!(r.moved, 1, "{r:?}");
+    assert_eq!(only_row(&e, "gezgin").id, old.id);
+    assert_eq!(only_row(&e, "gezgin").rel_path, "c.mp3");
+    assert_ne!(only_row(&e, "yabanci").id, old.id);
+}
+
+#[test]
+fn a_replaced_file_in_an_interim_batch_is_not_marked_missing_by_a_cancelled_scan() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Bir", "A"));
+    tagged_mp3(&e.root, "b.mp3", &meta("İki", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let b = only_row(&e, "iki");
+    std::fs::remove_file(e.root.join("b.mp3")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    tagged_mp3(&e.root, "b.mp3", &meta("Başka", "B"));
+    for i in 0..6 {
+        tagged_mp3(
+            &e.root,
+            &format!("yeni{i}.mp3"),
+            &meta(&format!("Yeni {i}"), "C"),
+        );
+    }
+    let mut opts = e.lib.scan_options();
+    opts.batch_size = 1;
+    let cancel = opts.cancel.clone();
+    let r = e
+        .lib
+        .scan(&root.id, &opts, &mut |p: &ScanProgress| {
+            if p.parsed >= 3 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+    assert!(r.cancelled && !r.complete);
+    let row = e.lib.store().local_track(&b.id).unwrap().unwrap();
+    assert!(row.available, "old row untouched");
+    assert_eq!(row.rel_path, "b.mp3");
+    assert_eq!(e.lib.store().local_root_counts(&root.id).unwrap().1, 0);
+}
+
+#[test]
+fn thousands_of_identical_files_match_quickly() {
+    let e = env();
+    let bytes = wav_bytes();
+    let n = 2000;
+    for i in 0..n {
+        put(&e.root, &format!("k{i}.wav"), &bytes);
+    }
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    let mut opts = e.lib.scan_options();
+    opts.workers = 2;
+    e.lib
+        .scan(&root.id, &opts, &mut |_: &ScanProgress| {})
+        .unwrap();
+    // Rename every file: identical size, tags and (nearly) time; only the file ids tell.
+    for i in 0..n {
+        std::fs::rename(
+            e.root.join(format!("k{i}.wav")),
+            e.root.join(format!("z{i}.wav")),
+        )
+        .unwrap();
+    }
+    let started = std::time::Instant::now();
+    let r = e
+        .lib
+        .scan(&root.id, &opts, &mut |_: &ScanProgress| {})
+        .unwrap();
+    assert!(r.complete, "{r:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "{:?}",
+        started.elapsed()
+    );
+    if r.moved == 0 {
+        // No usable file ids on this file system: identical files are ambiguous and must not
+        // be paired at random.
+        assert_eq!(r.missing, n as u64);
+    } else {
+        assert_eq!(r.moved, n as u64);
+        assert_eq!(r.missing, 0);
+    }
+}

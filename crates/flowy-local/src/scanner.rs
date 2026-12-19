@@ -1,10 +1,16 @@
 //! Folder scanner: walks a root, reads tags on two worker threads and writes the catalog in
-//! batches. Only a scan that walked every directory, read the root's identity and was not
-//! cancelled reaches the single final commit, which alone moves UUIDs between paths and marks
-//! files `missing`.
+//! batches. Interim batches only insert or update rows for files that are certain (new paths,
+//! or the same file still at its path). Everything that reassigns a UUID or marks a row
+//! `missing` happens in the single final commit of a scan that walked every directory and was
+//! not cancelled.
+//!
+//! UUID continuity: the same path and the same native file id keeps the UUID (tags may have
+//! changed); a different file id at the path is a new file. The same file id at a new path
+//! (same volume) is a move. Where the file system gives no id, a unique match of size, mtime
+//! and tag signature is the fallback.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
@@ -23,8 +29,7 @@ pub const MAX_DEPTH: usize = 32;
 pub const DEFAULT_WORKERS: usize = 2;
 /// Rows per database transaction.
 pub const BATCH_SIZE: usize = 100;
-/// Two durations this close (ms) count as the same recording when a file at a known path
-/// changes.
+/// Two durations this close (ms) count as the same recording when no file id can tell.
 const SAME_DURATION_MS: u64 = 1000;
 
 #[derive(Clone)]
@@ -104,6 +109,7 @@ struct Parsed {
     /// Read from the opened handle, not from the directory walk.
     len: u64,
     mtime_ms: i64,
+    file_key: Option<String>,
 }
 
 struct Done {
@@ -230,17 +236,14 @@ fn record_from(root: &LocalRoot, id: String, rel: &str, p: Parsed) -> LocalTrack
         track_no: tags.track_no,
         year: tags.year,
         cover_key: p.cover.map(|c| c.key),
+        native_file_key: p.file_key,
         available: true,
     }
 }
 
-fn parse_one(
-    root: &RootHandle,
-    cand: &Candidate,
-    cache_dir: &std::path::Path,
-) -> anyhow::Result<Parsed> {
+fn parse_one(root: &RootHandle, cand: &Candidate, cache_dir: &Path) -> anyhow::Result<Parsed> {
     let verified = root.open_file(&cand.rel)?;
-    let (len, mtime_ms) = (verified.len, verified.mtime_ms);
+    let (len, mtime_ms, file_key) = (verified.len, verified.mtime_ms, verified.file_key);
     let mut tags = tags::read_tags(verified.file, &cand.rel)?;
     // A bad cover never costs the track.
     let cover = tags
@@ -252,10 +255,11 @@ fn parse_one(
         cover,
         len,
         mtime_ms,
+        file_key,
     })
 }
 
-/// A changed file at a known path keeps its UUID only when it is still the same recording.
+/// Fallback when no file id can tell: still the same recording?
 fn same_recording(old: &LocalTrackIndex, new: &ParsedTags) -> bool {
     let duration_ok = match (old.duration_ms, new.duration_ms) {
         (Some(a), Some(b)) => a.abs_diff(b) <= SAME_DURATION_MS,
@@ -265,79 +269,15 @@ fn same_recording(old: &LocalTrackIndex, new: &ParsedTags) -> bool {
     duration_ok && old.title == new.title && old.artists == new.artists && old.album == new.album
 }
 
-/// Scans one registered root (the caller holds the per-root scan lock). Errors leave the
-/// catalog's missing state untouched; per-file problems only count in `errors`.
-pub(crate) fn scan_root(
-    store: &Store,
-    root: &LocalRoot,
-    opts: &ScanOptions,
-    progress: &mut dyn FnMut(&ScanProgress),
-) -> anyhow::Result<ScanReport> {
-    let rh = RootHandle::open(std::path::Path::new(&root.path), root.identity.as_deref())
-        .context("kitaplık klasörü doğrulanamadı")?;
-    let generation = store.local_begin_scan(&root.id)?;
-    let mut counters = ScanProgress::default();
-    let mut report = ScanReport::default();
-
-    let walked = walk(&rh, opts, progress, &mut counters);
-    report.files_seen = counters.files_seen;
-    report.errors = counters.errors;
-    if walked.cancelled {
-        report.cancelled = true;
-        return Ok(report);
+/// Runs `jobs` on `workers` threads and hands every result to `on_done` on this thread.
+fn run_jobs(root: &RootHandle, jobs: Vec<Job>, opts: &ScanOptions, mut on_done: impl FnMut(Done)) {
+    if jobs.is_empty() {
+        return;
     }
-    let walk_clean = walked.clean;
-    report.incomplete_walk = !walk_clean;
-
-    let index = store.local_track_index(&root.id)?;
-    let by_rel: HashMap<&str, &LocalTrackIndex> =
-        index.iter().map(|i| (i.rel_path.as_str(), i)).collect();
-    let seen_paths: HashSet<&str> = walked.found.iter().map(|c| c.rel.as_str()).collect();
-
-    // Rows whose file is not at its path any more: missing, unless a new file proves to be
-    // them (move), decided only at the final commit.
-    let mut gone: Vec<&LocalTrackIndex> = index
-        .iter()
-        .filter(|i| !seen_paths.contains(i.rel_path.as_str()))
-        .collect();
-    gone.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    let gone_keys: HashSet<(u64, i64)> = gone.iter().map(|g| (g.size_bytes, g.mtime_ms)).collect();
-
-    let mut jobs = Vec::new();
-    let mut reappeared = Vec::new();
-    for cand in walked.found {
-        match by_rel.get(cand.rel.as_str()) {
-            Some(row) if row.size_bytes == cand.size && row.mtime_ms == cand.mtime_ms => {
-                report.unchanged += 1;
-                if !row.available {
-                    reappeared.push(row.id.clone());
-                }
-            }
-            Some(row) => jobs.push(Job {
-                existing: Some((*row).clone()),
-                cand,
-            }),
-            None => jobs.push(Job {
-                existing: None,
-                cand,
-            }),
-        }
-    }
-    counters.phase = ScanPhase::Reading;
-    counters.to_parse = jobs.len() as u64;
-    progress(&counters);
-
     let workers = opts.workers.clamp(1, 8);
     let (job_tx, job_rx) = crossbeam_channel::bounded::<Job>(workers * 4);
     let (done_tx, done_rx) = crossbeam_channel::bounded::<Done>(workers * 4);
-    let mut batch: Vec<LocalTrackRecord> = Vec::new();
-    // Records whose UUID depends on a possible move; decided at the final commit.
-    let mut pending: Vec<LocalTrackRecord> = Vec::new();
-    let mut put_art: HashSet<String> = HashSet::new();
-    let mut write_err: Option<anyhow::Error> = None;
     let cancel = &opts.cancel;
-    let rh_ref = &rh;
-
     std::thread::scope(|scope| {
         for _ in 0..workers {
             let job_rx = job_rx.clone();
@@ -348,7 +288,7 @@ pub(crate) fn scan_root(
                     let result = if cancel.load(Ordering::Relaxed) {
                         Err(anyhow::anyhow!("iptal edildi"))
                     } else {
-                        parse_one(rh_ref, &job.cand, &cache)
+                        parse_one(root, &job.cand, &cache)
                     };
                     if done_tx.send(Done { job, result }).is_err() {
                         break;
@@ -365,111 +305,346 @@ pub(crate) fn scan_root(
                 }
             }
         });
-
         for done in done_rx {
-            counters.parsed += 1;
-            match done.result {
-                Err(_) => counters.errors += 1,
-                Ok(parsed) => {
-                    let Done { job, .. } = done;
-                    if let Some(c) = &parsed.cover
-                        && put_art.insert(c.key.clone())
-                    {
-                        let art = LocalArtwork {
-                            cover_key: c.key.clone(),
-                            width: c.width,
-                            height: c.height,
-                            mime: "image/jpeg".into(),
-                            byte_count: c.byte_count,
-                        };
-                        if let Err(e) = store.local_put_artwork(&art) {
-                            write_err.get_or_insert(e);
-                        }
-                    }
-                    let key = (parsed.len, parsed.mtime_ms);
-                    let keep_own = job
-                        .existing
-                        .as_ref()
-                        .filter(|old| same_recording(old, &parsed.tags))
-                        .map(|old| old.id.clone());
-                    if let Some(id) = keep_own {
-                        report.updated += 1;
-                        batch.push(record_from(root, id, &job.cand.rel, parsed));
-                    } else if walk_clean && gone_keys.contains(&key) {
-                        pending.push(record_from(root, String::new(), &job.cand.rel, parsed));
-                    } else {
-                        report.added += 1;
-                        let id = uuid::Uuid::new_v4().to_string();
-                        batch.push(record_from(root, id, &job.cand.rel, parsed));
-                    }
-                    if batch.len() >= opts.batch_size.max(1) {
-                        if let Err(e) = store.local_write_scan_batch(&root.id, generation, &batch) {
-                            write_err.get_or_insert(e);
-                            cancel.store(true, Ordering::Relaxed);
-                        }
-                        batch.clear();
-                    }
-                }
-            }
-            progress(&counters);
+            on_done(done);
         }
     });
+}
 
-    if let Some(e) = write_err {
+/// A row whose UUID may continue at another path.
+struct Cand {
+    id: String,
+    key: Option<String>,
+    size: u64,
+    mtime_ms: i64,
+    sig: String,
+}
+
+impl Cand {
+    fn of(row: &LocalTrackIndex) -> Self {
+        Self {
+            id: row.id.clone(),
+            key: row.native_file_key.clone(),
+            size: row.size_bytes,
+            mtime_ms: row.mtime_ms,
+            sig: row.tag_sig.clone(),
+        }
+    }
+}
+
+/// Groups of `(count, index)`: only the count and the single member are kept, so memory stays
+/// linear however many identical files there are.
+fn group<K: std::hash::Hash + Eq>(
+    items: impl Iterator<Item = (usize, K)>,
+) -> HashMap<K, (u32, usize)> {
+    let mut map: HashMap<K, (u32, usize)> = HashMap::new();
+    for (i, k) in items {
+        let e = map.entry(k).or_insert((0, i));
+        e.0 += 1;
+    }
+    map
+}
+
+/// Pairs pending records with vanished rows: `pending index -> candidate index`. A pair needs
+/// exactly one member on each side of its group.
+fn match_moves(cands: &[Cand], pending: &[LocalTrackRecord]) -> HashMap<usize, usize> {
+    let mut pairs = HashMap::new();
+    // Primary: the same native file id.
+    let cg = group(
+        cands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.key.as_deref().map(|k| (i, k))),
+    );
+    let pg = group(
+        pending
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.native_file_key.as_deref().map(|k| (i, k))),
+    );
+    for (key, (pn, pi)) in &pg {
+        if let Some((cn, ci)) = cg.get(key)
+            && *pn == 1
+            && *cn == 1
+        {
+            pairs.insert(*pi, *ci);
+        }
+    }
+    // Fallback: no file id on the vanished row; size, mtime and tags must agree uniquely.
+    let used_c: HashSet<usize> = pairs.values().copied().collect();
+    let cg = group(
+        cands
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| c.key.is_none() && !used_c.contains(i))
+            .map(|(i, c)| (i, (c.size, c.mtime_ms, c.sig.as_str()))),
+    );
+    let pg = group(
+        pending
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !pairs.contains_key(i))
+            .map(|(i, p)| (i, (p.size_bytes, p.mtime_ms, p.tag_sig.as_str()))),
+    );
+    for (key, (pn, pi)) in &pg {
+        if let Some((cn, ci)) = cg.get(key)
+            && *pn == 1
+            && *cn == 1
+        {
+            pairs.insert(*pi, *ci);
+        }
+    }
+    pairs
+}
+
+struct State<'a> {
+    store: &'a Store,
+    root: &'a LocalRoot,
+    opts: &'a ScanOptions,
+    generation: i64,
+    walk_clean: bool,
+    report: ScanReport,
+    counters: ScanProgress,
+    batch: Vec<LocalTrackRecord>,
+    /// Records whose UUID is decided at the final commit.
+    pending: Vec<LocalTrackRecord>,
+    /// Rows that stopped being the file at their path (replaced), candidates for a move.
+    displaced: Vec<Cand>,
+    cand_keys: HashSet<String>,
+    cand_nokey_sm: HashSet<(u64, i64)>,
+    live_keys: HashSet<String>,
+    put_art: HashSet<String>,
+    write_err: Option<anyhow::Error>,
+}
+
+impl State<'_> {
+    fn flush(&mut self) {
+        if self.batch.is_empty() {
+            return;
+        }
+        if let Err(e) =
+            self.store
+                .local_write_scan_batch(&self.root.id, self.generation, &self.batch)
+        {
+            self.write_err.get_or_insert(e);
+            self.opts.cancel.store(true, Ordering::Relaxed);
+        }
+        self.batch.clear();
+    }
+
+    fn add_candidate(&mut self, c: &Cand) {
+        match &c.key {
+            Some(k) => {
+                self.cand_keys.insert(k.clone());
+            }
+            None => {
+                self.cand_nokey_sm.insert((c.size, c.mtime_ms));
+            }
+        }
+    }
+
+    fn handle(&mut self, done: Done, progress: &mut dyn FnMut(&ScanProgress)) {
+        self.counters.parsed += 1;
+        match done.result {
+            Err(_) => self.counters.errors += 1,
+            Ok(parsed) => self.decide(done.job, parsed),
+        }
+        progress(&self.counters);
+    }
+
+    fn decide(&mut self, job: Job, parsed: Parsed) {
+        if let Some(c) = &parsed.cover
+            && self.put_art.insert(c.key.clone())
+        {
+            let art = LocalArtwork {
+                cover_key: c.key.clone(),
+                width: c.width,
+                height: c.height,
+                mime: "image/jpeg".into(),
+                byte_count: c.byte_count,
+            };
+            if let Err(e) = self.store.local_put_artwork(&art) {
+                self.write_err.get_or_insert(e);
+            }
+        }
+        let rel = job.cand.rel.clone();
+        match job.existing {
+            Some(old) => {
+                let same = match (&old.native_file_key, &parsed.file_key) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => same_recording(&old, &parsed.tags),
+                };
+                if same {
+                    self.report.updated += 1;
+                    self.batch
+                        .push(record_from(self.root, old.id, &rel, parsed));
+                } else if self.walk_clean {
+                    // A different file took the path: the old row may still turn up elsewhere,
+                    // so nothing is written before the final commit.
+                    let c = Cand::of(&old);
+                    if let Some(k) = &c.key {
+                        // No longer the file at a live path: not a hard-link twin any more.
+                        self.live_keys.remove(k);
+                    }
+                    self.add_candidate(&c);
+                    self.displaced.push(c);
+                    self.pending
+                        .push(record_from(self.root, String::new(), &rel, parsed));
+                }
+            }
+            None => {
+                let by_key = parsed
+                    .file_key
+                    .as_ref()
+                    .is_some_and(|k| self.cand_keys.contains(k) && !self.live_keys.contains(k));
+                let by_tags = self.cand_nokey_sm.contains(&(parsed.len, parsed.mtime_ms));
+                let hit = self.walk_clean && (by_key || by_tags);
+                if hit {
+                    self.pending
+                        .push(record_from(self.root, String::new(), &rel, parsed));
+                } else {
+                    self.report.added += 1;
+                    let id = uuid::Uuid::new_v4().to_string();
+                    self.batch.push(record_from(self.root, id, &rel, parsed));
+                }
+            }
+        }
+        if self.batch.len() >= self.opts.batch_size.max(1) {
+            self.flush();
+        }
+    }
+}
+
+/// Scans one registered root (the caller holds the per-root scan lock). Errors leave the
+/// catalog's missing state untouched; per-file problems only count in `errors`.
+pub(crate) fn scan_root(
+    store: &Store,
+    root: &LocalRoot,
+    opts: &ScanOptions,
+    progress: &mut dyn FnMut(&ScanProgress),
+) -> anyhow::Result<ScanReport> {
+    let rh = RootHandle::open(Path::new(&root.path), root.identity.as_deref())
+        .context("kitaplık klasörü doğrulanamadı")?;
+    let generation = store.local_begin_scan(&root.id)?;
+    let mut counters = ScanProgress::default();
+
+    let walked = walk(&rh, opts, progress, &mut counters);
+    let mut report = ScanReport {
+        files_seen: counters.files_seen,
+        errors: counters.errors,
+        ..ScanReport::default()
+    };
+    if walked.cancelled {
+        report.cancelled = true;
+        return Ok(report);
+    }
+    let walk_clean = walked.clean;
+    report.incomplete_walk = !walk_clean;
+
+    let index = store.local_track_index(&root.id)?;
+    let by_rel: HashMap<&str, &LocalTrackIndex> =
+        index.iter().map(|i| (i.rel_path.as_str(), i)).collect();
+    let seen_paths: HashSet<&str> = walked.found.iter().map(|c| c.rel.as_str()).collect();
+
+    // Rows whose file is no longer at its path.
+    let mut gone: Vec<Cand> = index
+        .iter()
+        .filter(|i| !seen_paths.contains(i.rel_path.as_str()))
+        .map(Cand::of)
+        .collect();
+    gone.sort_by(|a, b| a.id.cmp(&b.id));
+    let live_keys: HashSet<String> = index
+        .iter()
+        .filter(|i| seen_paths.contains(i.rel_path.as_str()))
+        .filter_map(|i| i.native_file_key.clone())
+        .collect();
+
+    let mut changed = Vec::new();
+    let mut fresh = Vec::new();
+    let mut reappeared = Vec::new();
+    for cand in walked.found {
+        match by_rel.get(cand.rel.as_str()) {
+            Some(row) if row.size_bytes == cand.size && row.mtime_ms == cand.mtime_ms => {
+                report.unchanged += 1;
+                if !row.available {
+                    reappeared.push(row.id.clone());
+                }
+            }
+            Some(row) => changed.push(Job {
+                existing: Some((*row).clone()),
+                cand,
+            }),
+            None => fresh.push(Job {
+                existing: None,
+                cand,
+            }),
+        }
+    }
+    counters.phase = ScanPhase::Reading;
+    counters.to_parse = (changed.len() + fresh.len()) as u64;
+    progress(&counters);
+
+    let mut state = State {
+        store,
+        root,
+        opts,
+        generation,
+        walk_clean,
+        report,
+        counters,
+        batch: Vec::new(),
+        pending: Vec::new(),
+        displaced: Vec::new(),
+        cand_keys: HashSet::new(),
+        cand_nokey_sm: HashSet::new(),
+        live_keys,
+        put_art: HashSet::new(),
+        write_err: None,
+    };
+    for g in &gone {
+        let c = Cand {
+            id: g.id.clone(),
+            key: g.key.clone(),
+            size: g.size,
+            mtime_ms: g.mtime_ms,
+            sig: g.sig.clone(),
+        };
+        state.add_candidate(&c);
+    }
+    // Replaced files first: they decide which rows are move candidates for the new paths.
+    run_jobs(&rh, changed, opts, |d| state.handle(d, progress));
+    run_jobs(&rh, fresh, opts, |d| state.handle(d, progress));
+    state.flush();
+
+    if let Some(e) = state.write_err.take() {
         return Err(e.context("kitaplık veritabanına yazılamadı"));
     }
+    let mut report = state.report;
+    let mut counters = state.counters;
     report.parsed = counters.parsed;
     report.errors = counters.errors;
-    if cancel.load(Ordering::Relaxed) {
+    if opts.cancel.load(Ordering::Relaxed) {
         report.cancelled = true;
         return Ok(report);
     }
 
     counters.phase = ScanPhase::Finishing;
     progress(&counters);
-    // The last cancellation point: past this check the commit is one atomic transaction.
-    if cancel.load(Ordering::Relaxed) {
-        report.cancelled = true;
+    if !walk_clean {
+        // Incomplete walk: what was found is indexed; no move or missing state changes.
         return Ok(report);
     }
 
-    // Decide the pending identities: a move only when exactly one vanished row and exactly one
-    // new file share size, mtime and tags.
-    let mut claimed: HashMap<usize, usize> = HashMap::new(); // pending index -> gone index
-    let mut candidates_of: Vec<Vec<usize>> = Vec::with_capacity(pending.len());
-    for p in &pending {
-        candidates_of.push(
-            gone.iter()
-                .enumerate()
-                .filter(|(_, g)| {
-                    g.size_bytes == p.size_bytes
-                        && g.mtime_ms == p.mtime_ms
-                        && g.tag_sig == p.tag_sig
-                })
-                .map(|(i, _)| i)
-                .collect(),
-        );
-    }
-    let mut gone_hits: HashMap<usize, usize> = HashMap::new();
-    for c in &candidates_of {
-        for g in c {
-            *gone_hits.entry(*g).or_default() += 1;
-        }
-    }
-    for (pi, c) in candidates_of.iter().enumerate() {
-        if let [g] = c[..]
-            && gone_hits.get(&g) == Some(&1)
-        {
-            claimed.insert(pi, g);
-        }
-    }
-    let mut tail = Vec::with_capacity(pending.len());
-    let mut claimed_gone: HashSet<usize> = HashSet::new();
-    for (pi, mut rec) in pending.into_iter().enumerate() {
-        match claimed.get(&pi) {
-            Some(g) => {
-                rec.id = gone[*g].id.clone();
-                claimed_gone.insert(*g);
+    let mut cands = gone;
+    cands.extend(state.displaced);
+    let mut pending = state.pending;
+    let pairs = match_moves(&cands, &pending);
+    let mut claimed: HashSet<usize> = HashSet::new();
+    for (pi, rec) in pending.iter_mut().enumerate() {
+        match pairs.get(&pi) {
+            Some(ci) => {
+                rec.id = cands[*ci].id.clone();
+                claimed.insert(*ci);
                 report.moved += 1;
             }
             None => {
@@ -477,23 +652,29 @@ pub(crate) fn scan_root(
                 report.added += 1;
             }
         }
-        tail.push(rec);
     }
-    batch.extend(tail);
-
-    if walk_clean {
-        let missing: Vec<String> = gone
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !claimed_gone.contains(i))
-            .map(|(_, g)| g.id.clone())
-            .collect();
-        report.missing = missing.len() as u64;
-        store.local_commit_scan(&root.id, generation, &batch, &reappeared, &missing)?;
+    let missing: Vec<String> = cands
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !claimed.contains(i))
+        .map(|(_, c)| c.id.clone())
+        .collect();
+    report.missing = missing.len() as u64;
+    // The cancellation flag is read inside the commit transaction, as its last check.
+    let committed = store.local_commit_scan(
+        &root.id,
+        generation,
+        &pending,
+        &reappeared,
+        &missing,
+        &|| opts.cancel.load(Ordering::Relaxed),
+    )?;
+    if committed {
         report.complete = true;
-    } else if !batch.is_empty() {
-        // Incomplete walk: index what was found, change no missing or moved state.
-        store.local_write_scan_batch(&root.id, generation, &batch)?;
+    } else {
+        report.cancelled = true;
+        report.moved = 0;
+        report.missing = 0;
     }
     Ok(report)
 }

@@ -268,6 +268,11 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // zevkimi etkilemesin"): history and statistics keep the row, taste and home seeds skip it.
     ("plays", "taste_off", "INTEGER NOT NULL DEFAULT 0"),
     ("listen_events", "taste_off", "INTEGER NOT NULL DEFAULT 0"),
+    // Local library (`local_library.rs`): columns the first draft of the tables lacked. They are
+    // in the CREATE statements too; this adds them to a database whose tables already exist.
+    ("local_roots", "identity", "TEXT"),
+    ("local_roots", "scan_gen", "INTEGER NOT NULL DEFAULT 0"),
+    ("local_tracks", "native_file_key", "TEXT"),
 ];
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
@@ -275,6 +280,7 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
 const ENSURED_INDEXES: &[&str] = &[
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
+    "CREATE INDEX IF NOT EXISTS local_tracks_file_key ON local_tracks(root_id, native_file_key);",
     // Sources (album, playlist, artist) the user started playback from, for the sidebar's
     // recent order (see library.rs `touch_played_source`). A new table changes no existing
     // data, so it does not claim a `user_version` either.
@@ -394,6 +400,7 @@ const ENSURED_TABLES: &[&str] = &[
         year INTEGER,
         search_text TEXT NOT NULL,
         tag_sig TEXT NOT NULL,
+        native_file_key TEXT,
         cover_key TEXT,
         availability TEXT NOT NULL DEFAULT 'available',
         first_seen_at INTEGER NOT NULL,
@@ -430,6 +437,15 @@ const ENSURED_TABLES: &[&str] = &[
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
 /// second process opening the same database waits for the write lock instead of racing.
+fn table_exists(tx: &rusqlite::Transaction, name: &str) -> anyhow::Result<bool> {
+    let n: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1 AND type = 'table'",
+        [name],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     for (table, column, ty) in ENSURED_COLUMNS {
         let present = tx
@@ -438,6 +454,10 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
             .collect::<Result<Vec<_>, _>>()?
             .iter()
             .any(|name| name == column);
+        if !present && !table_exists(tx, table)? {
+            // Created later in `migrate` with the column already in its CREATE statement.
+            continue;
+        }
         if !present {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty};"))?;
         }
@@ -458,8 +478,13 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.pragma_update(None, "user_version", i + 1)?;
     }
     ensure_columns(&tx)?;
+    let had_fts = table_exists(&tx, "local_search")?;
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
+    }
+    if !had_fts {
+        // The index was just created: index rows that were already there.
+        tx.execute_batch("INSERT INTO local_search(local_search) VALUES ('rebuild');")?;
     }
     for sql in ENSURED_INDEXES {
         tx.execute_batch(sql)?;
@@ -745,7 +770,7 @@ mod tests {
             for sql in ENSURED_TABLES.iter().filter(|s| !s.contains("local_")) {
                 tx.execute_batch(sql).unwrap();
             }
-            for sql in ENSURED_INDEXES {
+            for sql in ENSURED_INDEXES.iter().filter(|s| !s.contains("local_")) {
                 tx.execute_batch(sql).unwrap();
             }
             tx.commit().unwrap();
@@ -799,6 +824,71 @@ mod tests {
             assert_eq!(n, 1, "{table}");
         }
         // Idempotent.
+        migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn a_database_with_the_first_draft_local_tables_is_upgraded() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let tx = conn.transaction().unwrap();
+        for sql in MIGRATIONS {
+            tx.execute_batch(sql).unwrap();
+        }
+        tx.pragma_update(None, "user_version", MIGRATIONS.len())
+            .unwrap();
+        // The tables exactly as the first draft created them: no identity, scan_gen,
+        // native_file_key and no search index.
+        tx.execute_batch(
+            "CREATE TABLE local_roots (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+                 display_name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active',
+                 added_at INTEGER NOT NULL, last_complete_scan_at INTEGER);
+             CREATE TABLE local_tracks (id TEXT PRIMARY KEY,
+                 root_id TEXT NOT NULL REFERENCES local_roots(id) ON DELETE CASCADE,
+                 rel_path TEXT NOT NULL, size_bytes INTEGER NOT NULL, mtime_ms INTEGER NOT NULL,
+                 container TEXT NOT NULL, duration_ms INTEGER, title TEXT NOT NULL,
+                 artists_json TEXT NOT NULL, album TEXT, album_artist TEXT, disc_no INTEGER,
+                 track_no INTEGER, year INTEGER, search_text TEXT NOT NULL,
+                 tag_sig TEXT NOT NULL, cover_key TEXT,
+                 availability TEXT NOT NULL DEFAULT 'available',
+                 first_seen_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                 UNIQUE(root_id, rel_path));
+             CREATE TABLE local_artwork (cover_key TEXT PRIMARY KEY, width INTEGER NOT NULL,
+                 height INTEGER NOT NULL, mime TEXT NOT NULL,
+                 byte_count INTEGER NOT NULL) WITHOUT ROWID;
+             INSERT INTO local_roots (id, path, display_name, added_at) VALUES ('r', 'C:/M', 'M', 1);
+             INSERT INTO local_tracks (id, root_id, rel_path, size_bytes, mtime_ms, container,
+                 title, artists_json, search_text, tag_sig, first_seen_at, updated_at)
+             VALUES ('t', 'r', 'a.mp3', 1, 1, 'mp3', 'Eski Şarkı', '[]', 'eski sarki', 's', 1, 1);",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        migrate(&mut conn).unwrap();
+        for (table, column) in [
+            ("local_roots", "identity"),
+            ("local_roots", "scan_gen"),
+            ("local_tracks", "native_file_key"),
+        ] {
+            let n: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+                    [column],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "{table}.{column}");
+        }
+        // Existing rows were indexed by the rebuild.
+        let hits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM local_search WHERE local_search MATCH 'eski'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hits, 1);
+        conn.execute("UPDATE local_roots SET scan_gen = scan_gen + 1", [])
+            .unwrap();
         migrate(&mut conn).unwrap();
     }
 }
