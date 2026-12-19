@@ -60,6 +60,9 @@ pub struct LanService {
     receiver: Arc<LanReceiver>,
     gateway: Mutex<Option<Arc<LanGateway>>>,
     store: Store,
+    /// Serializes restore, enable, disable, shutdown and `remember_address`: the persisted
+    /// setting and the running host never disagree because two of them interleaved.
+    lifecycle: Mutex<()>,
 }
 
 /// Uygulama veri klasörü altındaki LAN klasörleri.
@@ -98,6 +101,7 @@ impl LanService {
             receiver: Arc::new(receiver),
             gateway: Mutex::new(None),
             store,
+            lifecycle: Mutex::new(()),
         }))
     }
 
@@ -131,6 +135,12 @@ impl LanService {
     /// Paylaşım açıksa kayıtlı adreste yeniden başlatır. `available`: bu bilgisayarın şu anki
     /// özel IPv4 adresleri; kayıtlı adres bunların içinde değilse paylaşım kapalı kalır.
     pub fn restore(&self, available: &[Ipv4Addr]) -> Restore {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        // The user got there first: the host already runs. That is success; nothing is
+        // written (a failed second start must never turn the saved setting off).
+        if let Some(addr) = self.running_addr() {
+            return Restore::Running(addr);
+        }
         let Ok(state) = self.store.lan_host_state(self.host.host_id()) else {
             return Restore::Off;
         };
@@ -157,6 +167,7 @@ impl LanService {
 
     /// Paylaşımı seçilen adreste başlatır ve açık olarak kaydeder.
     pub fn enable(&self, address: Ipv4Addr) -> anyhow::Result<SocketAddr> {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         if self.host.is_running() {
             self.host.stop();
         }
@@ -165,11 +176,18 @@ impl LanService {
 
     /// Kullanıcı kapattı: dinleyici kapanır, canlı akışlar kesilir, ayar kapalı kaydedilir.
     pub fn disable(&self) {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         self.host.stop();
     }
 
     /// Paylaşım kapalıyken seçilen ağ adresini kaydeder (bir sonraki açılışta önerilir).
+    /// Does nothing while the host runs: the address it actually bound was saved by `start`
+    /// and must not be replaced by a choice the host is not using.
     pub fn remember_address(&self, address: Ipv4Addr) -> anyhow::Result<()> {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if self.host.is_running() {
+            return Ok(());
+        }
         let state = self.store.lan_host_state(self.host.host_id())?;
         self.store
             .lan_set_host_endpoint(&address.to_string(), state.port)
@@ -194,6 +212,7 @@ impl LanService {
 
     /// Uygulama çıkışı: dinleyici ve geçit kapanır, ayar (açık/kapalı) korunur.
     pub fn shutdown(&self) {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         self.host.shutdown();
         if let Some(g) = self
             .gateway

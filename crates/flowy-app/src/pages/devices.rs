@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use flowy_lan::{ApprovalRequest, ChannelApprover, LanError, LanInterface, private_interfaces};
+use flowy_lan::{
+    ApprovalRequest, ChannelApprover, LanError, LanInterface, PairCancel, private_interfaces,
+};
 use flowy_local::LocalLibrary;
 use flowy_plugin_api::Track;
 use flowy_store::{LanHostRecord, Store};
@@ -59,7 +61,7 @@ struct DevCtl {
     approvals: VecDeque<(ApprovalRequest, Instant)>,
     connect_gen: u64,
     /// "Vazgeç": süren eşleşme isteğinin iptal bayrağı.
-    connect_cancel: Option<Arc<AtomicBool>>,
+    connect_cancel: Option<PairCancel>,
     visible: bool,
     tick: Timer,
     ticks: u32,
@@ -427,6 +429,10 @@ impl DevCtl {
 
     fn service_ready(&mut self, service: Arc<LanService>) {
         self.service = Some(service.clone());
+        // Startup restore runs in the same "busy" state as a manual start/stop: the switch
+        // and the network picker are locked until it reports back.
+        self.busy = true;
+        self.publish_share_state();
         // Ağ ve dosya işleri arayüz iş parçacığında yapılmaz.
         std::thread::spawn(move || {
             if let Err(e) = service.install_audio() {
@@ -443,6 +449,7 @@ impl DevCtl {
     }
 
     fn restored(&mut self, outcome: Restore, adapters: Vec<LanInterface>) {
+        self.busy = false;
         self.set_adapters(adapters);
         match outcome {
             Restore::Off => {}
@@ -1029,9 +1036,9 @@ impl DevCtl {
         }
         // Süren önceki istek bırakılır (geç onayı atılır).
         if let Some(old) = self.connect_cancel.take() {
-            old.store(true, Ordering::SeqCst);
+            old.cancel();
         }
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = PairCancel::default();
         self.connect_cancel = Some(cancel.clone());
         self.connect_gen += 1;
         let gen_id = self.connect_gen;
@@ -1052,7 +1059,7 @@ impl DevCtl {
         // Süren istek iptal edilir: geç gelen onay atılır, belirteç ve bilgisayar kaydı
         // saklanmaz.
         if let Some(c) = self.connect_cancel.take() {
-            c.store(true, Ordering::SeqCst);
+            c.cancel();
         }
         self.connect_gen += 1;
         self.set_connect(0, "");

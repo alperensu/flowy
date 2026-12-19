@@ -675,7 +675,7 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let slot = Arc::new(PairSlot::default());
-    let mut guard = PairGuard {
+    let guard = PairGuard {
         shared: shared.clone(),
         device_id: device_id.clone(),
         slot: slot.clone(),
@@ -702,16 +702,23 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
             _ => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
         }
     };
-    guard.armed = false;
-    json_resp(
-        StatusCode::OK,
-        &PairResponse {
-            host_id: shared.host_id.clone(),
-            host_label: clean_label(&host_label, "Flowy"),
-            device_id,
-            token,
-        },
-    )
+    // The guard stays armed until the response carrying the token is handed to the
+    // connection: a stop or a dropped connection before that removes the device again.
+    let body = serde_json::to_vec(&PairResponse {
+        host_id: shared.host_id.clone(),
+        host_label: clean_label(&host_label, "Flowy"),
+        device_id,
+        token,
+    })
+    .unwrap_or_default();
+    base_builder(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(HostBody::Held {
+            bytes: Some(Bytes::from(body)),
+            hold: Some(Box::new(guard)),
+        })
+        .expect("static response")
 }
 
 /// Shared between a pairing request and its cleanup guard.
@@ -728,6 +735,12 @@ struct PairGuard {
     device_id: String,
     slot: Arc<PairSlot>,
     armed: bool,
+}
+
+impl crate::stream::Hold for PairGuard {
+    fn handed_over(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl Drop for PairGuard {
@@ -1617,5 +1630,49 @@ mod tests {
         assert!(parse_query(Some("limit=abc")).is_err());
         assert!(parse_query(Some("cursor=a/b")).is_err());
         assert!(parse_query(None).is_ok_and(|q| q.limit == DEFAULT_PAGE));
+    }
+
+    /// The device a pairing registered stays only if the response carrying its token was
+    /// handed to the connection; a body dropped before that removes the device again.
+    #[test]
+    fn the_pair_guard_removes_the_device_unless_the_token_was_handed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let lib = LocalLibrary::new(store.clone(), dir.path().join("covers"));
+        let host = LanHost::new(
+            store.clone(),
+            lib,
+            dir.path().join("h"),
+            Arc::new(crate::FixedApprover(true)),
+            HostConfig::default(),
+        )
+        .unwrap();
+        let make = |id: &str| {
+            store.lan_add_device(id, "T", &[7u8; 32]).unwrap();
+            HostBody::Held {
+                bytes: Some(Bytes::from_static(b"{}")),
+                hold: Some(Box::new(PairGuard {
+                    shared: host.shared.clone(),
+                    device_id: id.to_string(),
+                    slot: Arc::new(PairSlot::default()),
+                    armed: true,
+                })),
+            }
+        };
+        // Dropped before anything was sent (stop / connection closed).
+        drop(make("d-dropped"));
+        assert!(!store.lan_device_active("d-dropped").unwrap());
+        assert!(store.lan_devices().unwrap().is_empty());
+        // The frame was taken by the connection: the device stays.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut body = make("d-sent");
+            let frame = body.frame().await.unwrap().unwrap();
+            assert_eq!(frame.into_data().unwrap().as_ref(), b"{}");
+            drop(body);
+        });
+        assert!(store.lan_device_active("d-sent").unwrap());
     }
 }

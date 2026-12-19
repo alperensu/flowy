@@ -31,6 +31,18 @@ pub(crate) enum HostBody {
         rx: mpsc::Receiver<io::Result<Bytes>>,
         _hold: Option<Box<dyn Send>>,
     },
+    /// Complete bytes whose `hold` learns the moment they are handed to the connection
+    /// (`handed_over`); dropped before that (connection closed, host stopped) it can undo what
+    /// the response was about.
+    Held {
+        bytes: Option<Bytes>,
+        hold: Option<Box<dyn Hold>>,
+    },
+}
+
+/// Something kept alive until a response body is handed to the connection.
+pub(crate) trait Hold: Send {
+    fn handed_over(&mut self);
 }
 
 impl HostBody {
@@ -65,6 +77,15 @@ impl Body for HostBody {
                 Poll::Ready(bytes.take().map(|b| Ok(Frame::data(b))))
             }
             HostBody::Stream { rx, .. } => rx.poll_recv(cx).map(|o| o.map(|r| r.map(Frame::data))),
+            HostBody::Held { bytes, hold } => {
+                let frame = bytes.take().map(|b| Ok(Frame::data(b)));
+                if frame.is_some()
+                    && let Some(mut h) = hold.take()
+                {
+                    h.handed_over();
+                }
+                Poll::Ready(frame)
+            }
         }
     }
 
@@ -74,6 +95,7 @@ impl Body for HostBody {
             HostBody::Full(b) => b.is_none(),
             HostBody::Guarded { bytes, .. } => bytes.is_none(),
             HostBody::Stream { .. } => false,
+            HostBody::Held { bytes, .. } => bytes.is_none(),
         }
     }
 
@@ -82,6 +104,8 @@ impl Body for HostBody {
             HostBody::Full(Some(b)) => SizeHint::with_exact(b.len() as u64),
             HostBody::Guarded { bytes: Some(b), .. } => SizeHint::with_exact(b.len() as u64),
             HostBody::Guarded { bytes: None, .. } => SizeHint::with_exact(0),
+            HostBody::Held { bytes: Some(b), .. } => SizeHint::with_exact(b.len() as u64),
+            HostBody::Held { bytes: None, .. } => SizeHint::with_exact(0),
             HostBody::Empty | HostBody::Full(None) => SizeHint::with_exact(0),
             HostBody::Stream { .. } => SizeHint::default(),
         }

@@ -53,6 +53,21 @@ impl Default for ReceiverConfig {
     }
 }
 
+/// "Vazgeç" for a running [`LanReceiver::pair_cancellable`]. Cancelling waits for a commit that
+/// is already writing, so the pairing is then either complete or not stored at all.
+#[derive(Debug, Clone, Default)]
+pub struct PairCancel(Arc<Mutex<bool>>);
+
+impl PairCancel {
+    pub fn cancel(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// What a refresh did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefreshReport {
@@ -140,7 +155,7 @@ impl LanReceiver {
     /// Pairs with the host described by a `flowy-pair:v1:...` string. The connection is made
     /// only to the fingerprint in the string; the host then waits for its owner's approval.
     pub fn pair(&self, pairing: &str, device_label: &str) -> Result<LanHostRecord, LanError> {
-        self.pair_cancellable(pairing, device_label, &AtomicBool::new(false))
+        self.pair_cancellable(pairing, device_label, &PairCancel::default())
     }
 
     /// Only private LAN IPv4 addresses are contacted (loopback only when configured for tests).
@@ -161,13 +176,14 @@ impl LanReceiver {
     }
 
     /// [`LanReceiver::pair`] that can be given up: when `cancel` is set (the user pressed
-    /// "Vazgeç") a late approval is discarded: no token and no host row are stored, and a
-    /// token that was already stored is deleted. The check and the writes share the host lock.
+    /// "Vazgeç") a late approval is discarded. The cancel check and the token + host row
+    /// writes happen under one lock (the one `PairCancel::cancel` takes), so a pairing either
+    /// stores both or neither; a cancel never deletes the token of an existing connection.
     pub fn pair_cancellable(
         &self,
         pairing: &str,
         device_label: &str,
-        cancel: &AtomicBool,
+        cancel: &PairCancel,
     ) -> Result<LanHostRecord, LanError> {
         let p = PairingString::parse(pairing)
             .ok_or_else(|| LanError::Other("eşleşme kodu okunamadı".into()))?;
@@ -189,14 +205,6 @@ impl LanReceiver {
         }
         if !is_uuid_like(&resp.host_id) || resp.token.is_empty() || resp.token.len() > 128 {
             return Err(LanError::Protocol("geçersiz eşleşme yanıtı".into()));
-        }
-        if cancel.load(Ordering::SeqCst) {
-            return Err(LanError::Cancelled);
-        }
-        self.tokens.set(&resp.host_id, &resp.token).map_err(other)?;
-        if cancel.load(Ordering::SeqCst) {
-            let _ = self.tokens.delete(&resp.host_id);
-            return Err(LanError::Cancelled);
         }
         let label: String = resp
             .host_label
@@ -221,11 +229,27 @@ impl LanReceiver {
             refreshed_at: None,
             stale: false,
         };
-        if cancel.load(Ordering::SeqCst) {
-            let _ = self.tokens.delete(&record.host_id);
+        // Commit: check, token and host row under the cancel lock.
+        let gate = cancel.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *gate {
             return Err(LanError::Cancelled);
         }
-        self.store.lan_host_put(&record).map_err(other)?;
+        let previous = self.tokens.get(&record.host_id).ok().flatten();
+        let token = resp.token.clone();
+        self.tokens.set(&record.host_id, &token).map_err(other)?;
+        if let Err(e) = self.store.lan_host_put(&record) {
+            // Put the old token back (or remove the new one if there was none).
+            match previous {
+                Some(old) => {
+                    let _ = self.tokens.set(&record.host_id, &old);
+                }
+                None => {
+                    let _ = self.tokens.delete(&record.host_id);
+                }
+            }
+            return Err(other(e));
+        }
+        drop(gate);
         self.store
             .lan_host(&record.host_id)
             .map_err(other)?

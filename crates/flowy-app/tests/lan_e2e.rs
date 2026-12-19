@@ -296,3 +296,26 @@ fn restore_follows_the_saved_state_and_revalidates_the_address() {
     let _: Option<&LanHost> = None;
     let _ = &a.store;
 }
+
+#[test]
+fn restore_after_a_manual_start_is_success_and_never_turns_the_setting_off() {
+    let a = instance(true);
+    let addr = a.service.enable(LOCALHOST).unwrap();
+    // The startup restore arrives after the user already turned sharing on (even with a
+    // list that no longer names the address): the host runs, nothing is written.
+    assert_eq!(a.service.restore(&[LOCALHOST]), Restore::Running(addr));
+    assert_eq!(
+        a.service.restore(&[Ipv4Addr::new(10, 9, 9, 9)]),
+        Restore::Running(addr)
+    );
+    let state = a.store.lan_host_state(a.service.host().host_id()).unwrap();
+    assert!(state.enabled);
+    assert_eq!(state.bind_addr.as_deref(), Some("127.0.0.1"));
+    // A network picked while the host runs is not remembered over the bound one.
+    a.service
+        .remember_address(Ipv4Addr::new(10, 9, 9, 9))
+        .unwrap();
+    let state = a.store.lan_host_state(a.service.host().host_id()).unwrap();
+    assert_eq!(state.bind_addr.as_deref(), Some("127.0.0.1"));
+    assert!(a.service.running_addr().is_some());
+}

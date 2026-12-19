@@ -1785,10 +1785,17 @@ fn a_finished_media_response_releases_its_permit_and_an_open_one_holds_it() {
 struct GatedApprover {
     waiting: std::sync::mpsc::Sender<()>,
     release: std::sync::Mutex<std::sync::mpsc::Receiver<bool>>,
+    /// Approvals that go through without waiting.
+    auto: std::sync::atomic::AtomicUsize,
 }
 
 impl PairApprover for GatedApprover {
     fn approve(&self, _r: &flowy_lan::PairApproval) -> bool {
+        let left = self.auto.load(Ordering::SeqCst);
+        if left > 0 {
+            self.auto.store(left - 1, Ordering::SeqCst);
+            return true;
+        }
         let _ = self.waiting.send(());
         self.release
             .lock()
@@ -1799,6 +1806,28 @@ impl PairApprover for GatedApprover {
 }
 
 fn gated_fixture() -> (
+    Fixture,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<bool>,
+) {
+    gated_fixture_with(0)
+}
+
+/// Started and already paired once; the next pairing waits for release.
+fn gated_fixture_pre_paired() -> (
+    Fixture,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<bool>,
+) {
+    let (fx, w, r) = gated_fixture_with(1);
+    fx.start();
+    fx.pair();
+    (fx, w, r)
+}
+
+fn gated_fixture_with(
+    auto: usize,
+) -> (
     Fixture,
     std::sync::mpsc::Receiver<()>,
     std::sync::mpsc::Sender<bool>,
@@ -1814,6 +1843,7 @@ fn gated_fixture() -> (
         Arc::new(GatedApprover {
             waiting: wtx,
             release: std::sync::Mutex::new(rrx),
+            auto: std::sync::atomic::AtomicUsize::new(auto),
         }),
         &[10],
     );
@@ -1844,12 +1874,12 @@ fn a_pairing_the_client_gave_up_leaves_no_token_or_host_row() {
     fx.start();
     let (_o, s) = fx.host.open_pairing().unwrap();
     let receiver = fx.receiver.clone();
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = flowy_lan::PairCancel::default();
     let c2 = cancel.clone();
     let t = std::thread::spawn(move || receiver.pair_cancellable(&s, "Telefon", &c2));
     waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     // "Vazgeç", then the other side approves late.
-    cancel.store(true, Ordering::SeqCst);
+    cancel.cancel();
     release.send(true).unwrap();
     assert_eq!(t.join().unwrap().unwrap_err(), LanError::Cancelled);
     assert!(fx.tokens.get(&fx.host_id()).unwrap().is_none());
@@ -2031,4 +2061,27 @@ fn a_newer_version_that_fits_replaces_the_old_copy() {
         "the old copy goes once the new one is reserved"
     );
     assert_eq!(std::fs::read(&new).unwrap(), payload(1500, 77));
+}
+
+#[test]
+fn cancelling_a_re_pairing_keeps_the_existing_connection() {
+    let (fx, waiting, release) = gated_fixture_pre_paired();
+    let hid = fx.host_id();
+    let before = fx.tokens.get(&hid).unwrap().unwrap();
+    // A second pairing with the same host is started and given up before it is approved.
+    let (_o, s) = fx.host.open_pairing().unwrap();
+    let receiver = fx.receiver.clone();
+    let cancel = flowy_lan::PairCancel::default();
+    let c2 = cancel.clone();
+    let t = std::thread::spawn(move || receiver.pair_cancellable(&s, "Telefon", &c2));
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    cancel.cancel();
+    release.send(true).unwrap();
+    assert_eq!(t.join().unwrap().unwrap_err(), LanError::Cancelled);
+    assert_eq!(fx.tokens.get(&hid).unwrap().unwrap(), before);
+    assert_eq!(fx.recv_store.lan_hosts().unwrap().len(), 1);
+    assert!(
+        fx.receiver.refresh(&hid).is_ok(),
+        "the old token still works"
+    );
 }
