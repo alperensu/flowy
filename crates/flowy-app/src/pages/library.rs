@@ -127,7 +127,11 @@ pub fn local_library_card(count: usize) -> CardItem {
         super::LOCAL_LIBRARY_ROUTE.into(),
         t("Yerel müzik").into(),
         if count == 0 {
-            t("Bilgisayarındaki müzikler").into()
+            if cfg!(target_os = "android") {
+                t("Telefonundaki müzikler").into()
+            } else {
+                t("Bilgisayarındaki müzikler").into()
+            }
         } else {
             tn("{n} şarkı", count)
         },

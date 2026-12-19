@@ -393,7 +393,7 @@ export component StatFlow inherits Rectangle {
     property <length> gap: Theme.sp-8;
     property <int> cols: max(1, min(3, floor((self.width + root.gap) / (190px + root.gap))));
     property <int> rows: ceil(root.chips.length / root.cols);
-    property <length> cell-w: min(260px, (self.width - (root.cols - 1) * root.gap) / root.cols);
+    property <length> cell-w: Phone.active ? (self.width - (root.cols - 1) * root.gap) / root.cols : min(260px, (self.width - (root.cols - 1) * root.gap) / root.cols);
     height: root.rows * 56px + max(0, root.rows - 1) * root.gap;
 
     for c[i] in root.chips: StatPill {

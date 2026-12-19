@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { SettingsState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle, Row } from "settings_parts.slint";
@@ -211,7 +211,7 @@ export component LocalFilesSection inherits VerticalLayout {
                     wrap: word-wrap;
                 }
                 Text {
-                    text: @tr("Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz.");
+                    text: Phone.enabled ? @tr("Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz.") : @tr("Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz.");
                     font-size: Theme.fs-12;
                     color: Theme.text-2;
                     wrap: word-wrap;

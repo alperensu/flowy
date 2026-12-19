@@ -4793,6 +4793,18 @@ msgstr "重複を探す"
 msgid "Tekrarı kapat"
 msgstr "リピートを解除"
 
+#: crates/flowy-app/ui/pages/local_files.slint
+msgid "Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
+msgstr "スマートフォン内の音楽フォルダーを追加します。Flowy はファイルをコピーせず、読み取るだけです。タグとカバーはこのスマートフォンに残り、どこにも送信されません。フォルダーを追加するまで何もスキャンされません。"
+
+#: crates/flowy-app/ui/pages/playlist.slint
+msgid "Telefonundaki müzik klasörünü ekle; MP3, FLAC, M4A, OGG, Opus ve WAV dosyaların burada çalınır. Dosyalar kopyalanmaz, yalnız okunur ve hiçbir yere gönderilmez."
+msgstr "スマートフォン内の音楽フォルダーを追加すると、MP3、FLAC、M4A、OGG、Opus、WAV ファイルがここで再生されます。ファイルはコピーされず、読み取られるだけで、どこにも送信されません。"
+
+#: crates/flowy-app/src/pages/library.rs
+msgid "Telefonundaki müzikler"
+msgstr "スマートフォンの音楽"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema"
 msgstr "テーマ"
