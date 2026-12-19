@@ -2093,7 +2093,7 @@ msgstr "Обзор"
 msgid "Genel medya kısayolları"
 msgstr "Глобальные клавиши медиа"
 
-#: crates/flowy-app/ui/shell/titlebar.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Geri"
 msgstr "Назад"
 
@@ -3878,6 +3878,10 @@ msgstr "Экономия заряда"
 msgid "Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı."
 msgstr "Экономия заряда предзагружает только адрес трека. Плавный переход отключён."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Pil dostu, Dengeli ve Akıcı hazır ayarlar."
+msgstr "Пресеты: Экономия заряда, Сбалансированный и Плавный."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Pil tasarrufu ön ayarında akor analizi yapılmaz"
 msgstr "Анализ аккордов недоступен в режиме экономии заряда"
@@ -5348,6 +5352,10 @@ msgstr "Не удалось запустить YouTube Music"
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "YouTube Music henüz hazır değil. Biraz sonra tekrar dene."
 msgstr "YouTube Music ещё не готов. Попробуйте чуть позже."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "YouTube Music hesabın ve kitaplık aktarımı."
+msgstr "Аккаунт YouTube Music и импорт библиотеки."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "YouTube Music listelerini Flowy’ye kopyala."

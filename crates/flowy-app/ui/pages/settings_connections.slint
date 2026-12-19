@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { SettingsState, AppState, Page } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle, Row } from "settings_parts.slint";
@@ -301,29 +301,41 @@ export component ConnectionsSection inherits VerticalLayout {
         eyebrow: SettingsState.searching ? @tr("Bağlantılar") : "";
         label: @tr("Last.fm API anahtarların");
         hint: ConnectionsState.lf-error != "" ? ConnectionsState.lf-error : @tr("last.fm/api/account/create ile oluşturduğun uygulamanın API anahtarı ve gizli anahtarı. Gizli anahtar anahtar deposuna yazılır, bir daha gösterilmez.");
-        lf-key := SecretField {
-            placeholder: @tr("API anahtarı");
-            label: @tr("Last.fm API anahtarı");
-        }
-        lf-secret := SecretField {
-            secret: true;
-            placeholder: @tr("Gizli anahtar");
-            label: @tr("Last.fm gizli anahtarı");
-            accepted(t) => { ConnectionsState.save-lf-keys(lf-key.text, t); self.clear(); }
-        }
-        PillButton {
-            text: ConnectionsState.lf-busy ? @tr("Kaydediliyor…") : @tr("Kaydet");
-            primary: true;
-            clicked => {
-                if !ConnectionsState.lf-busy {
-                    ConnectionsState.save-lf-keys(lf-key.text, lf-secret.text);
-                    lf-secret.clear();
+        // Telefonda alanlar ve düğmeler alt alta dizilir (tek satır ekrana sığmaz); masaüstünde tek satır.
+        GridLayout {
+            spacing: Phone.active ? Theme.sp-8 : Theme.sp-4;
+            lf-key := SecretField {
+                row: 0;
+                col: 0;
+                placeholder: @tr("API anahtarı");
+                label: @tr("Last.fm API anahtarı");
+            }
+            lf-secret := SecretField {
+                row: Phone.active ? 1 : 0;
+                col: Phone.active ? 0 : 1;
+                secret: true;
+                placeholder: @tr("Gizli anahtar");
+                label: @tr("Last.fm gizli anahtarı");
+                accepted(t) => { ConnectionsState.save-lf-keys(lf-key.text, t); self.clear(); }
+            }
+            PillButton {
+                row: Phone.active ? 2 : 0;
+                col: Phone.active ? 0 : 2;
+                text: ConnectionsState.lf-busy ? @tr("Kaydediliyor…") : @tr("Kaydet");
+                primary: true;
+                clicked => {
+                    if !ConnectionsState.lf-busy {
+                        ConnectionsState.save-lf-keys(lf-key.text, lf-secret.text);
+                        lf-secret.clear();
+                    }
                 }
             }
-        }
-        if ConnectionsState.lf-has-keys: PillButton {
-            text: @tr("Vazgeç");
-            clicked => { ConnectionsState.lf-edit-keys = false; }
+            if ConnectionsState.lf-has-keys: PillButton {
+                row: Phone.active ? 3 : 0;
+                col: Phone.active ? 0 : 3;
+                text: @tr("Vazgeç");
+                clicked => { ConnectionsState.lf-edit-keys = false; }
+            }
         }
     }
     if SettingsState.shown("conn-lf-account", 10) && ConnectionsState.lf-has-keys && !ConnectionsState.lf-edit-keys: Row {

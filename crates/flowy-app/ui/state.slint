@@ -919,6 +919,8 @@ export global SettingsState {
     in-out property <string> dl-folder;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
     in-out property <int> category: 0;
+    // Telefon: açık ayar bölümü (-1 liste, 100 Hesap, 101 Performans, 0.. kategori).
+    in-out property <int> phone-section: -1;
     // Arama kutusunun metni (iki yönlü) ve boşluk dışında bir şey yazılmış mı (Rust).
     in-out property <string> query;
     in-out property <bool> searching;
@@ -928,7 +930,7 @@ export global SettingsState {
     in-out property <string> first-hit;
     // Kimliği verilen ayar satırı görünsün mü: arama varsa eşleşenler, yoksa seçili kategori.
     public pure function shown(id: string, cat: int) -> bool {
-        return !Phone.hidden(id, cat) && (!self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits);
+        return !Phone.hidden(id, cat) && !(Phone.active && !self.searching && (self.phone-section == -1 || self.phone-section >= 100)) && (!self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits);
     }
     callback set-preset(int);
     callback set-motion-level(int);

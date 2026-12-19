@@ -2085,7 +2085,7 @@ msgstr "Visão geral"
 msgid "Genel medya kısayolları"
 msgstr "Atalhos globais de mídia"
 
-#: crates/flowy-app/ui/shell/titlebar.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Geri"
 msgstr "Voltar"
 
@@ -3867,6 +3867,10 @@ msgstr "Economia de bateria"
 msgid "Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı."
 msgstr "Economia de bateria pré-carrega apenas o endereço da música. Transições suaves desativadas."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Pil dostu, Dengeli ve Akıcı hazır ayarlar."
+msgstr "Predefinições: Economia de bateria, Equilibrado e Fluido."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Pil tasarrufu ön ayarında akor analizi yapılmaz"
 msgstr "Análise de acordes indisponível na predefinição Economia de bateria"
@@ -5336,6 +5340,10 @@ msgstr "Não foi possível iniciar o YouTube Music"
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "YouTube Music henüz hazır değil. Biraz sonra tekrar dene."
 msgstr "O YouTube Music ainda não está pronto. Tente novamente em instantes."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "YouTube Music hesabın ve kitaplık aktarımı."
+msgstr "Sua conta do YouTube Music e a importação da biblioteca."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "YouTube Music listelerini Flowy’ye kopyala."

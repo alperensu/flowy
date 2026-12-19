@@ -2077,7 +2077,7 @@ msgstr "概要"
 msgid "Genel medya kısayolları"
 msgstr "グローバルメディアショートカット"
 
-#: crates/flowy-app/ui/shell/titlebar.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Geri"
 msgstr "戻る"
 
@@ -3856,6 +3856,10 @@ msgstr "省電力"
 msgid "Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı."
 msgstr "省電力では曲の URL のみ先読みします。スムーズな切り替えは無効になります。"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Pil dostu, Dengeli ve Akıcı hazır ayarlar."
+msgstr "プリセット: バッテリー節約、バランス、スムーズ。"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Pil tasarrufu ön ayarında akor analizi yapılmaz"
 msgstr "省電力プリセットではコード解析を行いません"
@@ -5324,6 +5328,10 @@ msgstr "YouTube Music を起動できませんでした"
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "YouTube Music henüz hazır değil. Biraz sonra tekrar dene."
 msgstr "YouTube Music の準備がまだできていません。しばらくしてから再試行してください。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "YouTube Music hesabın ve kitaplık aktarımı."
+msgstr "YouTube Music アカウントとライブラリの取り込み。"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "YouTube Music listelerini Flowy’ye kopyala."

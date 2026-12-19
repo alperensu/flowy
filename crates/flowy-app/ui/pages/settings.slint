@@ -430,15 +430,119 @@ component EqBand inherits Rectangle {
     }
 }
 
-export component SettingsPage inherits Rectangle {
-    property <bool> narrow: root.width < 720px;
-    property <bool> account-library-open: AccountLibraryState.open;
-    changed account-library-open => {
-        if !self.account-library-open {
+// Hesap bölümü (YouTube Music girişi ve kitaplık aktarımı). Kendi bileşeni: telefonda yalnız
+// bölüm açıkken kurulur; aktarma penceresi kapanınca odağı kendi düğmesine geri verir.
+component AccountBlock inherits VerticalLayout {
+    spacing: 6px;
+    property <bool> library-open: AccountLibraryState.open;
+    changed library-open => {
+        if !self.library-open {
             if AccountState.signed-in { library-opener.take-focus(); }
             else { login-button.take-focus(); }
         }
     }
+    if !Phone.active: Text {
+        text: @tr("Hesap");
+        font-family: Theme.font-display;
+        font-size: Theme.fs-20;
+        font-weight: 600;
+        color: Theme.text;
+    }
+    Row {
+        label: @tr("YouTube Music");
+        hint: AccountState.signing-out ? @tr("Oturum kapatılıyor…") :
+            AccountState.signed-in ? @tr("Giriş yapıldı") :
+            AccountState.cancelling ? @tr("Giriş iptal ediliyor…") :
+            AccountState.signing-in ? AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") :
+            @tr("YouTube hesabını Flowy’ye bağla.");
+        login-button := AccountButton {
+            visible: !AccountState.signed-in && !AccountState.signing-in;
+            enabled: self.visible;
+            text: @tr("YouTube ile giriş yap");
+            primary: true;
+            clicked => { AccountState.sign-in(); }
+        }
+        if AccountState.signed-in && !AccountState.signing-out: PillButton {
+            text: @tr("Çıkış yap");
+            clicked => { AccountState.sign-out(); }
+        }
+        if AccountState.signing-in: AccountButton {
+            enabled: !AccountState.cancelling;
+            text: @tr("İptal");
+            clicked => { AccountState.cancel-login(); }
+        }
+    }
+    if AccountState.code != "": VerticalLayout {
+        spacing: Theme.sp-8;
+        padding-bottom: Theme.sp-12;
+        HorizontalLayout {
+            spacing: Theme.sp-12;
+            alignment: start;
+            Rectangle {
+                width: code-input.preferred-width;
+                height: code-input.preferred-height;
+                code-input := TextInput {
+                    text: AccountState.code;
+                    read-only: true;
+                    color: Theme.text;
+                    font-size: Theme.fs-28;
+                    font-weight: 700;
+                    single-line: true;
+                    accessible-role: text;
+                    accessible-label: @tr("Giriş kodu ") + AccountState.code;
+                    changed text => { AccountState.code-copied = false; }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        code-input.select-all();
+                        code-input.copy();
+                        AccountState.code-copied = true;
+                    }
+                }
+            }
+            AccountButton {
+                text: AccountState.code-copied ? @tr("Kopyalandı") : @tr("Kopyala");
+                label: @tr("Giriş kodunu panoya kopyala");
+                clicked => {
+                    code-input.select-all();
+                    code-input.copy();
+                    AccountState.code-copied = true;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            AccountButton {
+                text: AccountState.verification-url;
+                label: @tr("Doğrulama sayfasını tarayıcıda aç");
+                primary: true;
+                selected: true;
+                clicked => { AccountState.open-verification(); }
+            }
+        }
+    }
+    Row {
+        visible: AccountState.signed-in && !AccountState.signing-out;
+        label: @tr("Kitaplıktan aktar");
+        hint: @tr("YouTube Music listelerini Flowy’ye kopyala.");
+        library-opener := AccountButton {
+            text: @tr("Hesabımdaki listeler");
+            clicked => { AccountState.show-library(); }
+        }
+    }
+    if AccountState.message != "": Text {
+        text: AccountState.message;
+        color: Theme.text-2;
+        font-size: Theme.fs-13;
+        wrap: word-wrap;
+        min-height: self.preferred-height + Theme.sp-8;
+        vertical-alignment: center;
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    property <bool> narrow: root.width < 720px;
     property <bool> searching: SettingsState.searching;
     property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), @tr("Sistem"), @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Kitaplık"), @tr("Cihazlar"), @tr("Hakkında")];
     property <[string]> cat-desc: [
@@ -467,6 +571,50 @@ export component SettingsPage inherits Rectangle {
         SettingsState.category = max(0, min(root.cats.length - 1, i));
     }
 
+    // Telefon: ayarlar önce kategori listesi olarak açılır; bir satıra dokunmak bölümü tam sayfa açar.
+    // Bölüm kimlikleri: 100 Hesap, 101 Performans hazır ayarları, 0.. kategori dizini (telefonda
+    // gizli olan 7, 9 ve 11 listede yok). Listedeyken `SettingsState.phone-section == -1`.
+    property <bool> p-sec: Phone.active && SettingsState.phone-section != -1 && !root.searching;
+    property <bool> p-list: Phone.active && !root.p-sec;
+    property <bool> p-content: !Phone.active || (root.p-sec && SettingsState.phone-section < 100) || (root.p-list && root.searching);
+    property <[int]> p-ids: [100, 101, 0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 13, 14, 15];
+    pure function p-title(id: int) -> string {
+        return id == 100 ? @tr("Hesap") : id == 101 ? @tr("Performans") : root.cats[max(0, min(root.cats.length - 1, id))];
+    }
+    pure function p-desc(id: int) -> string {
+        return id == 100 ? @tr("YouTube Music hesabın ve kitaplık aktarımı.") : id == 101 ? @tr("Pil dostu, Dengeli ve Akıcı hazır ayarlar.") : root.cat-desc[max(0, min(root.cat-desc.length - 1, id))];
+    }
+    pure function p-icon(id: int) -> image {
+        return id == 100 ? @image-url("../icons/user-round.svg")
+            : id == 101 ? @image-url("../icons/gauge.svg")
+            : id == 0 ? @image-url("../icons/moon.svg")
+            : id == 1 ? @image-url("../icons/sparkles.svg")
+            : id == 2 ? @image-url("../icons/play.svg")
+            : id == 3 ? @image-url("../icons/volume-2.svg")
+            : id == 4 ? @image-url("../icons/folder.svg")
+            : id == 5 ? @image-url("../icons/download.svg")
+            : id == 6 ? @image-url("../icons/history.svg")
+            : id == 8 ? @image-url("../icons/settings.svg")
+            : id == 10 ? @image-url("../icons/link.svg")
+            : id == 12 ? @image-url("../icons/mic-vocal.svg")
+            : id == 13 ? @image-url("../icons/library-big.svg")
+            : id == 14 ? @image-url("../icons/monitor.svg")
+            : @image-url("../icons/circle-alert.svg");
+    }
+    // Listeden bölüme geçerken liste konumu saklanır; Geri'de aynı yere dönülür.
+    property <length> list-y: 0px;
+    property <int> phone-section: SettingsState.phone-section;
+    function open-section(id: int) {
+        root.list-y = fl.content-y;
+        if id < 100 { SettingsState.category = id; }
+        SettingsState.phone-section = id;
+        fl.content-y = 0px;
+    }
+    changed phone-section => {
+        fl.content-y = root.phone-section == -1 ? root.list-y : 0px;
+    }
+    init => { SettingsState.phone-section = -1; }
+
     // Arama sonucu görünür alanın dışında kaldıysa sonuçların başına kaydırılır.
     property <string> first-hit: SettingsState.first-hit;
     changed first-hit => {
@@ -480,6 +628,8 @@ export component SettingsPage inherits Rectangle {
     }
 
     fl := AutoFlickable {
+        y: root.p-sec ? 56px : 0px;
+        height: root.height - self.y;
         content-height: col.preferred-height;
 
         col := VerticalLayout {
@@ -489,115 +639,15 @@ export component SettingsPage inherits Rectangle {
             padding-bottom: Theme.sp-32;
             spacing: Theme.sp-16;
 
-            PageTitle {
+            if !Phone.active || root.p-list: PageTitle {
                 text: @tr("Ayarlar");
             }
 
             // --- Hesap ---
-            VerticalLayout {
-                spacing: 6px;
-                Text {
-                    text: @tr("Hesap");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
-                    color: Theme.text;
-                }
-                Row {
-                    label: @tr("YouTube Music");
-                    hint: AccountState.signing-out ? @tr("Oturum kapatılıyor…") :
-                        AccountState.signed-in ? @tr("Giriş yapıldı") :
-                        AccountState.cancelling ? @tr("Giriş iptal ediliyor…") :
-                        AccountState.signing-in ? AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") :
-                        @tr("YouTube hesabını Flowy’ye bağla.");
-                    login-button := AccountButton {
-                        visible: !AccountState.signed-in && !AccountState.signing-in;
-                        enabled: self.visible;
-                        text: @tr("YouTube ile giriş yap");
-                        primary: true;
-                        clicked => { AccountState.sign-in(); }
-                    }
-                    if AccountState.signed-in && !AccountState.signing-out: PillButton {
-                        text: @tr("Çıkış yap");
-                        clicked => { AccountState.sign-out(); }
-                    }
-                    if AccountState.signing-in: AccountButton {
-                        enabled: !AccountState.cancelling;
-                        text: @tr("İptal");
-                        clicked => { AccountState.cancel-login(); }
-                    }
-                }
-                if AccountState.code != "": VerticalLayout {
-                    spacing: Theme.sp-8;
-                    padding-bottom: Theme.sp-12;
-                    HorizontalLayout {
-                        spacing: Theme.sp-12;
-                        alignment: start;
-                        Rectangle {
-                            width: code-input.preferred-width;
-                            height: code-input.preferred-height;
-                            code-input := TextInput {
-                                text: AccountState.code;
-                                read-only: true;
-                                color: Theme.text;
-                                font-size: Theme.fs-28;
-                                font-weight: 700;
-                                single-line: true;
-                                accessible-role: text;
-                                accessible-label: @tr("Giriş kodu ") + AccountState.code;
-                                changed text => { AccountState.code-copied = false; }
-                            }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    code-input.select-all();
-                                    code-input.copy();
-                                    AccountState.code-copied = true;
-                                }
-                            }
-                        }
-                        AccountButton {
-                            text: AccountState.code-copied ? @tr("Kopyalandı") : @tr("Kopyala");
-                            label: @tr("Giriş kodunu panoya kopyala");
-                            clicked => {
-                                code-input.select-all();
-                                code-input.copy();
-                                AccountState.code-copied = true;
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        AccountButton {
-                            text: AccountState.verification-url;
-                            label: @tr("Doğrulama sayfasını tarayıcıda aç");
-                            primary: true;
-                            selected: true;
-                            clicked => { AccountState.open-verification(); }
-                        }
-                    }
-                }
-                Row {
-                    visible: AccountState.signed-in && !AccountState.signing-out;
-                    label: @tr("Kitaplıktan aktar");
-                    hint: @tr("YouTube Music listelerini Flowy’ye kopyala.");
-                    library-opener := AccountButton {
-                        text: @tr("Hesabımdaki listeler");
-                        clicked => { AccountState.show-library(); }
-                    }
-                }
-                if AccountState.message != "": Text {
-                    text: AccountState.message;
-                    color: Theme.text-2;
-                    font-size: Theme.fs-13;
-                    wrap: word-wrap;
-                    min-height: self.preferred-height + Theme.sp-8;
-                    vertical-alignment: center;
-                }
-            }
+            if !Phone.active || (root.p-sec && SettingsState.phone-section == 100): AccountBlock { }
 
             // --- Performans hazır ayarları ---
-            VerticalLayout {
+            if !Phone.active || (root.p-sec && SettingsState.phone-section == 101): VerticalLayout {
                 spacing: 2px;
                 Text {
                     text: @tr("Performans");
@@ -614,7 +664,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            presets := GridLayout {
+            if !Phone.active || (root.p-sec && SettingsState.phone-section == 101): presets := GridLayout {
                 spacing: Theme.sp-12;
                 PresetCard {
                     row: 0;
@@ -670,10 +720,10 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Rectangle { height: Theme.sp-8; }
+            if !Phone.active: Rectangle { height: Theme.sp-8; }
 
             // --- Ayrıntılı ayarlar ---
-            HorizontalLayout {
+            if !Phone.active: HorizontalLayout {
                 spacing: Theme.sp-16;
                 Text {
                     text: @tr("Ayrıntılı ayarlar");
@@ -707,34 +757,80 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            // Telefon: kategoriler yatay kayan çipler (yan liste yok).
-            if Phone.active: Flickable {
-                height: 44px;
-                content-width: phone-cats.preferred-width;
-                phone-cats := HorizontalLayout {
-                    spacing: Theme.sp-8;
-                    for c[i] in root.cats: Rectangle {
-                        visible: !Phone.hidden("", i);
-                        width: Phone.hidden("", i) ? 0px : chip-text.preferred-width + 32px;
-                        height: 40px;
-                        border-radius: 20px;
-                        background: !root.searching && SettingsState.category == i ? Theme.accent.with-alpha(0.25) : Theme.text.with-alpha(0.063);
-                        chip-text := Text {
-                            text: c;
-                            font-size: Theme.fs-13;
-                            color: Theme.text;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        TouchArea {
-                            clicked => {
-                                if SettingsState.query != "" {
-                                    SettingsState.query = "";
-                                    SettingsState.search("");
+            // Telefon: üstte ayar araması, altında dikey kategori listesi (yatay çip satırı yok).
+            if root.p-list: FocusScope {
+                height: phone-search.height;
+                capture-key-pressed(e) => {
+                    if e.text == Key.Escape && SettingsState.query != "" {
+                        SettingsState.query = "";
+                        SettingsState.search("");
+                        return accept;
+                    }
+                    reject
+                }
+                phone-search := TextField {
+                    width: parent.width;
+                    height: 48px;
+                    icon: @image-url("../icons/search.svg");
+                    placeholder: @tr("Ayar ara");
+                    text <=> SettingsState.query;
+                    edited(t) => { SettingsState.search(t); }
+                }
+            }
+
+            if root.p-list && !root.searching: VerticalLayout {
+                spacing: 4px;
+                for id in root.p-ids: Rectangle {
+                    height: 72px;
+                    border-radius: 14px;
+                    background: row-ta.pressed ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.047);
+                    accessible-role: button;
+                    accessible-label: root.p-title(id) + ". " + root.p-desc(id);
+                    accessible-action-default => { root.open-section(id); }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        spacing: 16px;
+                        Rectangle {
+                            width: 40px;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 12px;
+                                background: Theme.accent.with-alpha(0.16);
+                                Image {
+                                    source: root.p-icon(id);
+                                    width: 22px;
+                                    height: 22px;
+                                    colorize: Theme.accent;
                                 }
-                                root.go-category(i);
                             }
                         }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: root.p-title(id);
+                                font-size: Theme.fs-15;
+                                font-weight: 600;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.p-desc(id);
+                                font-size: Theme.fs-12;
+                                color: Theme.text-2;
+                                overflow: elide;
+                            }
+                        }
+                        Image {
+                            source: @image-url("../icons/chevron-right.svg");
+                            width: 20px;
+                            colorize: Theme.text-3;
+                        }
+                    }
+                    row-ta := TouchArea {
+                        clicked => { root.open-section(id); }
                     }
                 }
             }
@@ -747,7 +843,7 @@ export component SettingsPage inherits Rectangle {
                     visible: !Phone.active;
                     width: Phone.active ? 0px : root.narrow ? 150px : 196px;
                     horizontal-stretch: 0;
-                    height: navcol.preferred-height;
+                    height: Phone.active ? 0px : navcol.preferred-height;
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     navcol := VerticalLayout {
@@ -780,13 +876,15 @@ export component SettingsPage inherits Rectangle {
                 }
 
                 content := VerticalLayout {
+                    visible: root.p-content;
+                    max-height: root.p-content ? 1000000px : 0px;
                     horizontal-stretch: 1;
                     min-width: 0px;
                     preferred-width: 0px;
                     alignment: start;
                     spacing: 6px;
 
-                    VerticalLayout {
+                    if !Phone.active || root.searching: VerticalLayout {
                         spacing: 2px;
                         padding-bottom: Theme.sp-8;
                         Text {
@@ -1505,15 +1603,39 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(2);
                         label: @tr("Uyku zamanlayıcısı");
                         hint: AppState.sleep-active ? (AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Şarkı bitince duracak.")) : @tr("Süre dolunca çalma duraklar.");
-                        Chip {
+                        if !Phone.active: Chip {
                             text: @tr("Kapalı");
                             selected: !AppState.sleep-active;
                             clicked => { SettingsState.set-sleep(0); }
                         }
-                        for p[i] in [@tr("15 dk"), @tr("30 dk"), @tr("45 dk"), @tr("60 dk"), @tr("Şarkı bitince")]: Chip {
-                            text: p;
+                        for i in (Phone.active ? 0 : 5): Chip {
+                            text: [@tr("15 dk"), @tr("30 dk"), @tr("45 dk"), @tr("60 dk"), @tr("Şarkı bitince")][i];
                             selected: AppState.sleep-active && SettingsState.sleep == i + 1;
                             clicked => { SettingsState.set-sleep(i + 1); }
+                        }
+                        // Telefon: seçenekler dar satıra sığmaz; iki satıra bölünür (yatay kaydırma yok).
+                        if Phone.active: VerticalLayout {
+                            spacing: Theme.sp-8;
+                            HorizontalLayout {
+                                spacing: Theme.sp-4;
+                                Chip {
+                                    text: @tr("Kapalı");
+                                    selected: !AppState.sleep-active;
+                                    clicked => { SettingsState.set-sleep(0); }
+                                }
+                                for i in 4: Chip {
+                                    text: [@tr("15 dk"), @tr("30 dk"), @tr("45 dk"), @tr("60 dk")][i];
+                                    selected: AppState.sleep-active && SettingsState.sleep == i + 1;
+                                    clicked => { SettingsState.set-sleep(i + 1); }
+                                }
+                            }
+                            HorizontalLayout {
+                                Chip {
+                                    text: @tr("Şarkı bitince");
+                                    selected: AppState.sleep-active && SettingsState.sleep == 5;
+                                    clicked => { SettingsState.set-sleep(5); }
+                                }
+                            }
                         }
                     }
 
@@ -2389,6 +2511,41 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Telefon bölüm sayfası: sabit üst çubuk (geri oku + bölüm adı); kaydırma alanı tek.
+    if root.p-sec: Rectangle {
+        y: 0px;
+        height: 56px;
+        background: Theme.bg;
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 16px;
+            spacing: 4px;
+            Rectangle {
+                width: 52px;
+                accessible-role: button;
+                accessible-label: @tr("Geri");
+                accessible-action-default => { SettingsState.phone-section = -1; }
+                Image {
+                    source: @image-url("../icons/chevron-left.svg");
+                    width: 26px;
+                    colorize: Theme.text;
+                }
+                TouchArea {
+                    clicked => { SettingsState.phone-section = -1; }
+                }
+            }
+            Text {
+                text: root.p-title(SettingsState.phone-section);
+                font-family: Theme.font-display;
+                font-size: Theme.fs-20;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }
