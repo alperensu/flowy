@@ -366,6 +366,9 @@ pub struct Controller {
     /// Cleared when an engine `State` matches it, on track load, Stop, resolve failure and error.
     /// `desired_at` bounds a desire the engine never answers (e.g. paused loads emit no State).
     desired_playing: Option<bool>,
+    /// A toggle while a stopped track was still resolving cancelled its autoplay: the load
+    /// arrives paused. Reset by the next `enter_current_at`.
+    autoplay_cancelled: bool,
     desired_at: Option<Instant>,
     /// Ducking multiplier applied on top of `volume` (1.0 = none).
     duck: f32,
@@ -770,6 +773,7 @@ impl Controller {
             pending_play: false,
             restored_awaiting_play: false,
             desired_playing: None,
+            autoplay_cancelled: false,
             desired_at: None,
             duck: 1.0,
             unplayable_reason: None,
@@ -3044,6 +3048,12 @@ impl Controller {
                     self.skips = 0;
                     self.enter_current(true);
                     self.set_desired(true);
+                } else if !want && self.desired_playing == Some(true) {
+                    // Autoplay is still resolving: the tap cancels it (the load arrives paused);
+                    // the next toggle plays again.
+                    self.autoplay_cancelled = true;
+                    self.set_desired(false);
+                    self.emit_now_playing();
                 }
             }
             PlaybackState::Playing | PlaybackState::Paused => {
@@ -3179,6 +3189,11 @@ impl Controller {
         self.preload_epoch += 1;
         self.preload_targets = Default::default();
         let autoplay = autoplay && !self.restored_awaiting_play;
+        self.autoplay_cancelled = false;
+        if autoplay {
+            // Autoplay is a pending play request: a later toggle while it resolves cancels it.
+            self.set_desired(true);
+        }
         self.last_active = if autoplay {
             PlaybackState::Playing
         } else {
@@ -4679,10 +4694,18 @@ impl Controller {
                 }
                 // A Play pressed while this paused load was resolving starts it now. After the
                 // sleep timer stopped playback nothing starts by itself.
-                let autoplay = (autoplay || std::mem::take(&mut self.pending_play))
+                let autoplay = ((autoplay && !self.autoplay_cancelled)
+                    || std::mem::take(&mut self.pending_play))
                     && !self.restored_awaiting_play
                     && !self.sleep_stopped;
                 self.paused_resolve = false;
+                if self.autoplay_cancelled && !autoplay && self.state == PlaybackState::Stopped {
+                    // The cancelled autoplay loads paused: show it as paused so the next
+                    // toggle sends Play to the engine.
+                    self.state = PlaybackState::Paused;
+                    self.last_active = PlaybackState::Paused;
+                    self.emit_now_playing();
+                }
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {

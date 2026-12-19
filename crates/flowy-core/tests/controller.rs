@@ -1035,6 +1035,8 @@ fn repeated_play_while_stopped_resolving_loads_once() {
         "stopped",
         |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped),
     );
+    // The failure itself (not just the initial Stopped state) must have been processed.
+    std::thread::sleep(Duration::from_millis(300));
     r.audio.results.lock().unwrap().remove("a");
     for _ in 0..3 {
         r.handle.send(AppCommand::Play);
@@ -1137,6 +1139,61 @@ fn resolve_failure_does_not_block_a_new_play() {
         "load a",
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a.m4a")),
     );
+}
+
+#[test]
+fn two_pause_requests_before_the_ack_stay_paused_and_two_plays_stay_playing() {
+    let r = rig();
+    start_playing(&r);
+    r.handle.send(AppCommand::Pause);
+    r.handle.send(AppCommand::Pause);
+    r.sink
+        .wait_for("one pause", |_| count_play_cmds(&r) == (0, 1));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        count_play_cmds(&r),
+        (0, 1),
+        "ikinci Duraklat Oynat'a dönmemeli"
+    );
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Paused))
+        .unwrap();
+    r.wait_event(
+        "paused",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused),
+    );
+    r.handle.send(AppCommand::Play);
+    r.handle.send(AppCommand::Play);
+    r.sink
+        .wait_for("one play", |_| count_play_cmds(&r) == (1, 1));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(count_play_cmds(&r), (1, 1));
+}
+
+#[test]
+fn toggle_while_autoplay_resolves_cancels_it_and_the_next_toggle_plays() {
+    let audio = FakeAudio::new();
+    audio.delay("a", Duration::from_millis(700));
+    let r = rig_with(audio);
+    r.play(&["a"]);
+    // First tap while the selected track is still resolving: cancels the autoplay.
+    r.handle.send(AppCommand::TogglePlay);
+    r.sink.wait_for("paused load", |c| {
+        matches!(
+            c,
+            PlayerCommand::Load {
+                autoplay: false,
+                ..
+            }
+        )
+    });
+    // The load arrived paused (shown as paused); the next tap plays (every tap has an effect).
+    r.wait_event(
+        "paused",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused),
+    );
+    r.handle.send(AppCommand::TogglePlay);
+    r.sink.wait_for("play", |_| count_play_cmds(&r).0 == 1);
 }
 
 #[test]

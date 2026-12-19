@@ -283,7 +283,7 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
                 None => Err("nothing is loaded; use play_track or play_playlist first".into()),
                 Some(flowy_audio::PlaybackState::Playing) => Ok(json!({ "state": "playing" })),
                 Some(_) => {
-                    send(host, AppCommand::TogglePlay)?;
+                    send(host, AppCommand::Play)?;
                     Ok(json!({ "state": "playing" }))
                 }
             }
@@ -292,7 +292,7 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
             let np = state::snapshot().now.filter(|n| n.track.is_some());
             match np.map(|n| n.state) {
                 Some(flowy_audio::PlaybackState::Playing) => {
-                    send(host, AppCommand::TogglePlay)?;
+                    send(host, AppCommand::Pause)?;
                     Ok(json!({ "state": "paused" }))
                 }
                 Some(_) => Ok(json!({ "state": "paused" })),
@@ -637,13 +637,13 @@ mod tests {
         run(&h, &st, Call::Play).await.unwrap();
         assert!(h.sent.lock().unwrap().is_empty());
         run(&h, &st, Call::Pause).await.unwrap();
-        assert!(matches!(h.sent.lock().unwrap()[0], AppCommand::TogglePlay));
+        assert!(matches!(h.sent.lock().unwrap()[0], AppCommand::Pause));
         playing(PlaybackState::Paused);
         h.sent.lock().unwrap().clear();
         run(&h, &st, Call::Pause).await.unwrap();
         assert!(h.sent.lock().unwrap().is_empty());
         run(&h, &st, Call::Play).await.unwrap();
-        assert!(matches!(h.sent.lock().unwrap()[0], AppCommand::TogglePlay));
+        assert!(matches!(h.sent.lock().unwrap()[0], AppCommand::Play));
         run(&h, &st, Call::Next).await.unwrap();
         run(&h, &st, Call::Previous).await.unwrap();
         run(&h, &st, Call::Seek { seconds: 30 }).await.unwrap();

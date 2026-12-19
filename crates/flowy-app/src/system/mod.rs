@@ -351,9 +351,9 @@ impl Integration {
             return;
         }
         let command = match action {
-            Action::Play if buttons == Buttons::Play => AppCommand::TogglePlay,
-            Action::Pause if buttons == Buttons::Pause => AppCommand::TogglePlay,
-            Action::Play | Action::Pause => return,
+            // Explicit requests are idempotent commands, not toggles of the last published state.
+            Action::Play => AppCommand::Play,
+            Action::Pause => AppCommand::Pause,
             Action::Toggle => AppCommand::TogglePlay,
             Action::Previous => AppCommand::Prev,
             Action::Next => AppCommand::Next,
