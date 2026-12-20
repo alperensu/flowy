@@ -25,23 +25,27 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UpdateError, short};
-use crate::net::{Endpoints, build_client, map_reqwest};
+use crate::net::{Endpoints, build_async_client, build_client, map_reqwest};
 use crate::release::{
-    GithubRelease, ReleaseAsset, parse_sha256, release_page, sanitize_notes, to_asset,
+    GithubAsset, GithubRelease, ReleaseAsset, parse_sha256, release_page, sanitize_notes, to_asset,
 };
 use crate::verify::CancelToken;
 
 /// Releases list (Android builds are pre-releases, so `/latest` never sees them).
+/// Only this first page (100 newest releases) is read: Android releases are newest-first
+/// and the project publishes far fewer than 100 releases between two Android builds.
 pub const RELEASES_API: &str = "https://api.github.com/repos/alperensu/flowy/releases?per_page=100";
 /// APK size cap in bytes (same cap as the Windows installer).
 pub const MAX_APK_BYTES: u64 = 200 * 1024 * 1024;
+/// Every asset must be served from exactly this repository path (`<prefix><tag>/<name>`);
+/// the CDN hosts only appear as redirect hops.
+pub const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/alperensu/flowy/releases/download/";
 /// File that lists the SHA-256 of every APK of a release.
 pub const SUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
 
 const MAX_SUMS_BYTES: u64 = 64 * 1024;
 const MAX_RELEASES_BYTES: u64 = 8 * 1024 * 1024;
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const ATTEMPTS: u32 = 3;
 const CHUNK: usize = 64 * 1024;
 
@@ -177,16 +181,68 @@ pub(crate) fn evaluate_android(
         let (Some(apk), Some(sums)) = (apk, sums) else {
             continue;
         };
+        // Defence in depth: the API must point into this very repository and tag.
+        let pinned = |a: &GithubAsset| {
+            a.browser_download_url
+                == format!(
+                    "{RELEASE_DOWNLOAD_PREFIX}{}/{}",
+                    release.tag_name.trim(),
+                    a.name
+                )
+        };
+        if !pinned(apk) || !pinned(sums) {
+            continue;
+        }
         return Ok(AndroidCheck::Available(Box::new(AndroidUpdate {
             version: version.clone(),
             tag: short(&release.tag_name),
-            notes: sanitize_notes(release.body.as_deref().unwrap_or_default()),
+            notes: strip_format_chars(&sanitize_notes(release.body.as_deref().unwrap_or_default())),
             html_url: release_page(release.html_url.as_deref()),
             apk: to_asset(apk)?,
             sums: to_asset(sums)?,
         })));
     }
     Ok(AndroidCheck::NotYetAvailable(latest.clone()))
+}
+
+/// Removes invisible Unicode format characters (category Cf: bidi overrides, zero-width marks, …)
+/// from notes, except U+200D (ZWJ), which emoji need.
+pub(crate) fn strip_format_chars(text: &str) -> String {
+    text.chars()
+        .filter(|&c| {
+            c == '\u{200D}'
+                || !matches!(c as u32,
+                    0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E
+                    | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF
+                    | 0xFFF9..=0xFFFB | 0x110BD | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
+                    | 0xE0001 | 0xE0020..=0xE007F)
+        })
+        .collect()
+}
+
+/// Transient failures are retried (and a partial download resumed).
+fn is_transient(e: &UpdateError) -> bool {
+    matches!(e, UpdateError::Network(_) | UpdateError::Io(_))
+        || matches!(e, UpdateError::HttpStatus(c) if (500..=599).contains(c))
+}
+
+/// GitHub rate limiting: 429, or 403 with an exhausted quota / `Retry-After`.
+fn rate_limit(status: StatusCode, h: &reqwest::header::HeaderMap) -> Option<UpdateError> {
+    let limited = status == StatusCode::TOO_MANY_REQUESTS
+        || (status == StatusCode::FORBIDDEN
+            && (h
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v.as_bytes() == b"0")
+                || h.contains_key("retry-after")));
+    let num = |n: &str| {
+        h.get(n)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+    };
+    limited.then(|| UpdateError::RateLimited {
+        reset_unix: num("x-ratelimit-reset"),
+        retry_after_secs: num("retry-after"),
+    })
 }
 
 /// Parses `SHA256SUMS.txt` (`<64 hex>  <name>` or `<64 hex> *<name>`); lines
@@ -249,6 +305,8 @@ fn sha256_file(path: &Path, cancel: &CancelToken) -> Result<[u8; 32]> {
 /// Update client for Android. Blocking: call from a worker thread.
 pub struct AndroidUpdater {
     client: reqwest::blocking::Client,
+    /// Used for the APK body: a per-read idle timeout instead of a whole-download timeout.
+    async_client: reqwest::Client,
     endpoints: Endpoints,
     releases_url: String,
 }
@@ -259,6 +317,7 @@ impl AndroidUpdater {
         let endpoints = Endpoints::github();
         Ok(Self {
             client: build_client(&endpoints)?,
+            async_client: build_async_client(&endpoints)?,
             endpoints,
             releases_url: RELEASES_API.to_owned(),
         })
@@ -268,12 +327,27 @@ impl AndroidUpdater {
     pub(crate) fn with_endpoints(endpoints: Endpoints, releases_url: String) -> Result<Self> {
         Ok(Self {
             client: build_client(&endpoints)?,
+            async_client: build_async_client(&endpoints)?,
             endpoints,
             releases_url,
         })
     }
 
+    /// GET with a size cap; network errors and 5xx are retried with backoff.
     fn get_limited(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
+        let mut attempt = 0;
+        loop {
+            match self.get_once(url, limit) {
+                Err(e) if is_transient(&e) && attempt + 1 < ATTEMPTS => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(1500 * u64::from(attempt)));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn get_once(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
         let url = self.endpoints.parse_checked(url)?;
         let resp = self
             .client
@@ -286,11 +360,8 @@ impl AndroidUpdater {
             .send()
             .map_err(map_reqwest)?;
         let status = resp.status();
-        if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
-            return Err(UpdateError::RateLimited {
-                reset_unix: None,
-                retry_after_secs: None,
-            });
+        if let Some(e) = rate_limit(status, resp.headers()) {
+            return Err(e);
         }
         if !status.is_success() {
             return Err(UpdateError::HttpStatus(status.as_u16()));
@@ -337,15 +408,7 @@ impl AndroidUpdater {
             });
         }
         // Checksums first: nothing is downloaded for a release we would refuse.
-        let mut sums = self.get_limited(&update.sums.url, MAX_SUMS_BYTES);
-        for retry in 1..ATTEMPTS {
-            if !matches!(sums, Err(UpdateError::Network(_))) || cancel.is_cancelled() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1500 * u64::from(retry)));
-            sums = self.get_limited(&update.sums.url, MAX_SUMS_BYTES);
-        }
-        let sums = sums?;
+        let sums = self.get_limited(&update.sums.url, MAX_SUMS_BYTES)?;
         let sums = String::from_utf8_lossy(&sums);
         let expected = expected_hash(&sums, &update.apk)?;
 
@@ -373,7 +436,7 @@ impl AndroidUpdater {
                     break;
                 }
                 // Transient: keep the partial file, retry/resume.
-                Err(e @ (UpdateError::Network(_) | UpdateError::Io(_))) => last = Some(e),
+                Err(e) if is_transient(&e) => last = Some(e),
                 Err(e) => {
                     let _ = fs::remove_file(&part);
                     return Err(e);
@@ -419,13 +482,35 @@ impl AndroidUpdater {
             progress(total, total);
             return Ok(());
         }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(self.stream_part(asset, part, have, cancel, progress))
+    }
+
+    async fn stream_part(
+        &self,
+        asset: &ReleaseAsset,
+        part: &Path,
+        mut have: u64,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<()> {
+        let total = asset.size;
+        let idle = crate::verify::IDLE_TIMEOUT;
         let url = self.endpoints.parse_checked(&asset.url)?;
-        let mut req = self.client.get(url).timeout(DOWNLOAD_TIMEOUT);
+        let mut req = self.async_client.get(url);
         if have > 0 {
             req = req.header(RANGE, format!("bytes={have}-"));
         }
-        let mut resp = req.send().map_err(map_reqwest)?;
+        let mut resp = tokio::time::timeout(idle, req.send())
+            .await
+            .map_err(|_| UpdateError::Network("zaman aşımı".to_owned()))?
+            .map_err(map_reqwest)?;
         let status = resp.status();
+        if let Some(e) = rate_limit(status, resp.headers()) {
+            return Err(e);
+        }
         let append = match status {
             StatusCode::OK => false,
             StatusCode::PARTIAL_CONTENT => {
@@ -463,22 +548,21 @@ impl AndroidUpdater {
             have = 0;
             File::create(part)?
         };
-        let mut buf = vec![0u8; CHUNK];
+        // Per-read idle timeout: a slow but moving download never times out as a whole.
         loop {
             if cancel.is_cancelled() {
                 return Err(UpdateError::Cancelled);
             }
-            let n = resp
-                .read(&mut buf)
-                .map_err(|e| UpdateError::Network(short(e.to_string())))?;
-            if n == 0 {
-                break;
-            }
-            have += n as u64;
+            let chunk = tokio::time::timeout(idle, resp.chunk())
+                .await
+                .map_err(|_| UpdateError::Network("zaman aşımı".to_owned()))?
+                .map_err(map_reqwest)?;
+            let Some(chunk) = chunk else { break };
+            have += chunk.len() as u64;
             if have > total {
                 return Err(UpdateError::TooLarge { limit: total });
             }
-            out.write_all(&buf[..n])?;
+            out.write_all(&chunk)?;
             progress(have, total);
         }
         out.flush()?;
@@ -534,7 +618,14 @@ mod tests {
                 "https://github.com/alperensu/flowy/releases/tag/{tag}"
             )),
             published_at: None,
-            assets,
+            // Real releases serve every asset from `<prefix><tag>/<name>`.
+            assets: assets
+                .into_iter()
+                .map(|mut a| {
+                    a.browser_download_url = format!("{RELEASE_DOWNLOAD_PREFIX}{tag}/{}", a.name);
+                    a
+                })
+                .collect(),
         }
     }
 
@@ -679,6 +770,59 @@ mod tests {
         ];
         let out = evaluate_android(&mixed, &cur("0.4.1-android.1"), AndroidAbi::X86_64).unwrap();
         assert!(matches!(out, AndroidCheck::Available(u) if u.version == v));
+    }
+
+    #[test]
+    fn foreign_asset_urls_are_not_offered() {
+        let mut r = full("v0.4.1-android.2");
+        for a in &mut r.assets {
+            a.browser_download_url = format!(
+                "https://github.com/evil/repo/releases/download/v0.4.1-android.2/{}",
+                a.name
+            );
+        }
+        let out = evaluate_android(&[r], &cur("0.4.1-android.1"), AndroidAbi::X86_64).unwrap();
+        assert_eq!(out, AndroidCheck::NotYetAvailable(cur("0.4.1-android.2")));
+        let mut other_tag = full("v0.4.1-android.2");
+        for a in &mut other_tag.assets {
+            a.browser_download_url =
+                format!("{RELEASE_DOWNLOAD_PREFIX}v0.4.0-android.9/{}", a.name);
+        }
+        let out =
+            evaluate_android(&[other_tag], &cur("0.4.1-android.1"), AndroidAbi::X86_64).unwrap();
+        assert!(matches!(out, AndroidCheck::NotYetAvailable(_)));
+    }
+
+    #[test]
+    fn notes_lose_invisible_format_characters_but_keep_emoji_joiners() {
+        let raw = "a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}e👨\u{200D}👩";
+        assert_eq!(strip_format_chars(raw), "abcde👨\u{200D}👩");
+    }
+
+    #[test]
+    fn rate_limit_and_transient_classification() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let none = HeaderMap::new();
+        assert!(rate_limit(StatusCode::TOO_MANY_REQUESTS, &none).is_some());
+        assert!(rate_limit(StatusCode::FORBIDDEN, &none).is_none());
+        let mut h = HeaderMap::new();
+        h.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+        h.insert("x-ratelimit-reset", HeaderValue::from_static("1700000000"));
+        assert!(matches!(
+            rate_limit(StatusCode::FORBIDDEN, &h),
+            Some(UpdateError::RateLimited {
+                reset_unix: Some(1_700_000_000),
+                ..
+            })
+        ));
+        assert!(is_transient(&UpdateError::HttpStatus(503)));
+        assert!(is_transient(&UpdateError::Network("x".into())));
+        assert!(!is_transient(&UpdateError::HttpStatus(404)));
+        assert!(!is_transient(&UpdateError::HashMismatch));
+        assert!(!is_transient(&UpdateError::RateLimited {
+            reset_unix: None,
+            retry_after_secs: None
+        }));
     }
 
     #[test]

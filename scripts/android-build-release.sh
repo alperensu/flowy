@@ -18,6 +18,9 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 [ -f "$FLOWY_ANDROID_KEYSTORE" ] || { echo "HATA: FLOWY_ANDROID_KEYSTORE dosyası bulunamadı." >&2; exit 1; }
 
+# versionName ve versionCode birlikte artırılmış mı (derlemeden önce, çevrimdışı).
+bash scripts/android-version-guard.sh
+
 source scripts/android-env.sh
 export JAVA_HOME="${FLOWY_JDK17:-C:/Program Files/Eclipse Adoptium/jdk-17.0.21.10002-hotspot}"
 export PATH="$JAVA_HOME/bin:$PATH"
