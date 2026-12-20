@@ -55,7 +55,11 @@ object UpdateBridge {
 
     /** Cihazın ABI'leri, öncelik sırasıyla, virgülle ayrılmış (`arm64-v8a,armeabi-v7a`). */
     @JvmStatic
-    fun abi(): String = Build.SUPPORTED_ABIS.joinToString(",")
+    fun abi(): String {
+        // Ön plana dönüşü Rust'a bildirmek için yaşam döngüsü ilk denetimde bağlanır.
+        ctx()?.let { hookLifecycle(it) }
+        return Build.SUPPORTED_ABIS.joinToString(",")
+    }
 
     /** Çalışan uygulamanın `versionName` değeri. */
     @JvmStatic
@@ -183,13 +187,18 @@ object UpdateBridge {
         return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
+    @Synchronized
     private fun hookLifecycle(c: Context) {
         if (lifecycleHooked) return
         val app = c.applicationContext as? Application ?: return
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 // Arka plandayken açılamayan onay penceresi Flowy öne gelince bir kez açılır.
-                if (activity is android.app.NativeActivity) launchPendingConfirm(activity)
+                if (activity is android.app.NativeActivity) {
+                    launchPendingConfirm(activity)
+                    // Arka planda ağı kesilen indirme öne gelince kaldığı yerden sürsün (kod 10).
+                    deliver(10)
+                }
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
             override fun onActivityStarted(a: Activity) {}

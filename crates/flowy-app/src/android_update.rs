@@ -38,6 +38,7 @@ pub const KEY_RESUME: &str = "android.update.resume";
 const PERMISSION_WAIT_SECS: u32 = 180;
 /// Arayüzde gösterilen sürüm notu uzunluğu (karakter).
 const NOTES_MAX_CHARS: usize = 240;
+const NOTES_MAX_LINES: usize = 3;
 /// İşçinin kendiliğinden uyanma aralığı (24 saat dolduysa yeniden denetler).
 const TICK: Duration = Duration::from_secs(60 * 60);
 
@@ -102,6 +103,8 @@ pub mod status {
     pub const OTHER: i32 = 8;
     /// Onay penceresi arka planda açılamadı: bildirime dokunulunca ya da Flowy öne gelince açılır.
     pub const PENDING_BACKGROUND: i32 = 9;
+    /// Flowy ön plana döndü (kesilen indirme kaldığı yerden sürer).
+    pub const FOREGROUND: i32 = 10;
 }
 
 /// Evreler; `PhoneUpdate.phase` ile aynı sayılar.
@@ -193,24 +196,71 @@ pub fn offer_status(version: &str) -> String {
     tf("Yeni sürüm var: {v}", &[("v", &version)])
 }
 
-/// Sürüm notları: düz metin (`flowy-update` bağlantıları zaten siler), Markdown imleri (`#`,
-/// `*`, `` ` ``, tablo satırları) atılır, satırlar tek boşlukla birleşir, kısa tutulur.
+/// Sürüm notları: düz metin (`flowy-update` bağlantıları zaten siler). Başlık (`#`), liste
+/// (`-`, `*`, `1.`), alıntı (`>`) ve vurgu (`**`, `__`, `` ` ``) imleri atılır, tablo satırları
+/// düşer. Satır ve paragraf sonları korunur (her dolu satır ayrı satır olur, başlık sonraki
+/// cümleye yapışmaz); en çok [`NOTES_MAX_LINES`] satır ve [`NOTES_MAX_CHARS`] karakter kalır.
 pub fn notes_text(notes: &str) -> String {
-    let joined = notes
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('|'))
-        .map(|l| {
-            l.trim_start_matches(['#', '-', '>', ' '])
-                .replace(['*', '`'], "")
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let t = joined.trim();
-    match t.char_indices().nth(NOTES_MAX_CHARS) {
-        Some((i, _)) => format!("{}…", t[..i].trim_end()),
-        None => t.to_owned(),
+    let mut lines: Vec<String> = Vec::new();
+    let mut cut = false;
+    for raw in notes.lines() {
+        let l = raw.trim();
+        if l.is_empty()
+            || l.starts_with('|')
+            || l.chars().all(|c| matches!(c, '-' | '=' | '_' | '*' | ' '))
+        {
+            continue;
+        }
+        let l = l.trim_start_matches(['#', '>', ' ']);
+        let l = strip_list_marker(l)
+            .replace('`', "")
+            .replace("**", "")
+            .replace("__", "");
+        let l = l.trim_matches(['*', ' ']).to_owned();
+        if l.is_empty() {
+            continue;
+        }
+        if lines.len() == NOTES_MAX_LINES {
+            cut = true;
+            break;
+        }
+        lines.push(l);
     }
+    let mut text = lines.join("\n");
+    if text.chars().count() > NOTES_MAX_CHARS {
+        let i = text
+            .char_indices()
+            .nth(NOTES_MAX_CHARS)
+            .map_or(text.len(), |(i, _)| i);
+        text = text[..i].trim_end().to_owned();
+        cut = true;
+    }
+    if cut {
+        text.push('…');
+    }
+    text
+}
+
+/// `- madde`, `* madde`, `+ madde`, `1. madde` başındaki imi atar.
+fn strip_list_marker(l: &str) -> &str {
+    let t = l.trim_start();
+    if let Some(r) = t
+        .strip_prefix("- ")
+        .or_else(|| t.strip_prefix("* "))
+        .or_else(|| t.strip_prefix("+ "))
+    {
+        return r.trim_start();
+    }
+    let digits = t.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0
+        && digits <= 3
+        && let Some(r) = t[digits..]
+            .strip_prefix(". ")
+            .or_else(|| t[digits..].strip_prefix(") "))
+    {
+        return r.trim_start();
+    }
+    t
 }
 
 /// Güncel olma durumu.
@@ -298,6 +348,7 @@ enum Cmd {
     Later,
     Dismiss,
     Installed(i32),
+    Foreground,
 }
 
 struct Shared {
@@ -306,6 +357,8 @@ struct Shared {
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
+/// Yarım kalan indirme için ön plana dönüşte tek seferlik otomatik devam.
+static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Güncelle'ye art arda dokunma: kuyrukta en çok bir `Update` bulunur.
 static UPDATE_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_PROGRESS: AtomicU64 = AtomicU64::new(0);
@@ -356,7 +409,11 @@ fn send(c: Cmd) {
 
 /// Kotlin `UpdateBridge`'in kurulum sonucu bildirimi (herhangi bir iş parçacığı).
 pub fn on_install_status(code: i32) {
-    send(Cmd::Installed(code));
+    if code == status::FOREGROUND {
+        send(Cmd::Foreground);
+    } else {
+        send(Cmd::Installed(code));
+    }
 }
 
 /// Arayüzü bağlar; ilk çağrıda işçiyi de başlatır. Etkinlik yeniden yaratılırsa yeniden çağrılır:
@@ -445,8 +502,9 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
         return;
     };
     let dir = cache_dir.join("apk-update");
-    // Önceki oturumdan kalan APK'lar (kurulumdan sonra, çökme ya da iptal).
-    clear_dir(&dir);
+    // Önceki oturumdan kalan tamamlanmış APK'lar silinir; yarım (`.part`) dosyalar, aynı sürüm
+    // yeniden indirilirse kaldığı yerden sürsün diye kalır (bütünlük sonda SHA-256 ile denetlenir).
+    prune_complete(&dir);
     let current = platform.version_name();
     let updater = match AndroidUpdater::new() {
         Ok(u) => Some(u),
@@ -490,6 +548,7 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
             Ok(Cmd::Later) => later(&mut cx),
             Ok(Cmd::Dismiss) => dismiss(&mut cx, &current),
             Ok(Cmd::Installed(code)) => on_installed(&mut cx, code),
+            Ok(Cmd::Foreground) => resume_interrupted(&mut cx, &rx),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -568,6 +627,7 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
                     if manual {
                         let _ = cx.store.set(KEY_SNOOZE, &String::new());
                     }
+                    prune_dir(&cx.dir, Some(&u.apk.name));
                     cx.offer = Some(*u);
                     publish(view);
                 }
@@ -652,6 +712,45 @@ fn on_installed(cx: &mut Ctx, code: i32) {
     }
 }
 
+/// Açılışta yalnız tamamlanmış (`.part` olmayan) dosyaları siler; yarım indirmeler kalır.
+fn prune_complete(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        if !e.file_name().to_string_lossy().ends_with(".part") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Dizindeki her şeyi siler; yalnız `keep` adlı yarım indirme (`<ad>.part`) kalır.
+fn prune_dir(dir: &std::path::Path, keep: Option<&str>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let keep_part = keep.map(|k| format!("{k}.part"));
+    for e in rd.flatten() {
+        if keep_part.as_deref() == e.file_name().to_str() {
+            continue;
+        }
+        let _ = std::fs::remove_file(e.path());
+    }
+}
+
+/// Kesilen indirme: ağ/disk/5xx hataları (yarım dosya kalır, devam edilir).
+fn is_interruption(e: &UpdateError) -> bool {
+    matches!(e, UpdateError::Network(_) | UpdateError::Io(_))
+        || matches!(e, UpdateError::HttpStatus(c) if (500..=599).contains(c))
+}
+
+/// Flowy ön plana döndü: ağ kesintisiyle yarım kalan indirme bir kez kendiliğinden sürer.
+fn resume_interrupted(cx: &mut Ctx, rx: &Receiver<Cmd>) {
+    if INTERRUPTED.swap(false, Ordering::SeqCst) && cx_phase() == Phase::Failed {
+        run_update(cx, rx, false);
+    }
+}
+
 fn fail(cx: &Ctx, ver: &str, message: String) {
     clear_dir(&cx.dir);
     publish(View::banner(Phase::Failed, ver, message));
@@ -693,6 +792,17 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
             clear_dir(&cx.dir);
             publish(View::idle(t("İndirme iptal edildi").into()));
             return;
+        }
+        Err(e) if is_interruption(&e) => {
+            // Uygulama arka plana alınınca Android önbellekteki sürecin ağını keser; yarım dosya
+            // kalır, Flowy öne gelince ya da "Yeniden dene" ile Range isteğiyle sürer.
+            warn(format!("android indirme yarıda kaldı: {e}"));
+            INTERRUPTED.store(true, Ordering::SeqCst);
+            return publish(View::banner(
+                Phase::Failed,
+                &ver,
+                t("İndirme yarıda kaldı. Flowy'ye dönünce kaldığı yerden devam eder.").into(),
+            ));
         }
         Err(e) => {
             warn(format!("android güncelleme indirilemedi: {e}"));
@@ -898,10 +1008,20 @@ mod tests {
     }
 
     #[test]
-    fn notes_lose_markdown_noise() {
-        let n =
-            notes_text("**Önizleme.** Deneme.\n\n## İndir\n\n| a | b |\n|---|---|\n- madde `kod`");
-        assert_eq!(n, "Önizleme. Deneme. İndir madde kod");
+    fn notes_keep_line_breaks_and_lose_markdown_markers() {
+        // Başlık sonraki cümleye yapışmaz; imler gider; en çok 3 satır.
+        let n = notes_text(
+            "**Önizleme.** Deneme.\n\n## İndir\n\n| a | b |\n|---|---|\n- madde `kod`\n1. bir\n* fazla",
+        );
+        assert_eq!(n, "Önizleme. Deneme.\nİndir\nmadde kod…");
+        assert_eq!(
+            notes_text("# Download\nRequires Android 8.0"),
+            "Download\nRequires Android 8.0"
+        );
+        assert_eq!(notes_text("---\n  \n"), "");
+        let long = format!("{}\nikinci", "ş".repeat(500));
+        let n = notes_text(&long);
+        assert!(n.chars().count() <= NOTES_MAX_CHARS + 1 && n.ends_with('…'));
     }
 
     #[test]

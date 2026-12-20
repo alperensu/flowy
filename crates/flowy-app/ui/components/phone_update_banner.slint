@@ -33,13 +33,20 @@ export component PhoneUpdateBanner inherits Rectangle {
                 color: PhoneUpdate.phase == 7 ? Theme.accent : Theme.text;
                 wrap: word-wrap;
             }
-            if PhoneUpdate.phase == 2 && PhoneUpdate.notes != "": Text {
-                text: PhoneUpdate.notes;
-                font-size: Theme.fs-12;
-                color: Theme.text-2;
-                wrap: word-wrap;
-                overflow: elide;
-                max-height: 72px;
+            // Notlar en çok 3 satır görünür (satır sonları korunur, fazlası "…" ile kesilir).
+            if PhoneUpdate.phase == 2 && PhoneUpdate.notes != "": Rectangle {
+                height: min(notes-text.preferred-height, Theme.fs-12 * 3.6);
+                clip: true;
+                notes-text := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: PhoneUpdate.notes;
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    vertical-alignment: top;
+                }
             }
             if PhoneUpdate.phase == 4: Rectangle {
                 height: 6px;

@@ -588,7 +588,7 @@ pub fn clear_dir(dir: &Path) {
 mod tests {
     use super::*;
     use crate::release::GithubAsset;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use tiny_http::{Header, Response, Server};
 
@@ -997,6 +997,103 @@ mod tests {
             })
             .unwrap();
         assert!(first.is_some_and(|d| d > 100_000 && d <= 100_000 + CHUNK as u64));
+        assert_eq!(fs::read(&path).unwrap(), apk);
+        assert!(!part.exists());
+    }
+
+    /// Raw TCP server for interrupted transfers: while `healthy` is false it sends only the first
+    /// `cut` bytes of a full response and drops the connection; once healthy it honours `Range`.
+    fn serve_flaky(
+        apk: Vec<u8>,
+        sums: String,
+        cut: usize,
+        healthy: Arc<std::sync::atomic::AtomicBool>,
+        ranges: Arc<Mutex<Vec<u64>>>,
+    ) -> String {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        use std::sync::atomic::Ordering;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut range = None;
+                loop {
+                    let mut l = String::new();
+                    if reader.read_line(&mut l).unwrap() == 0 || l == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = l.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        range = v.trim().trim_end_matches('-').parse::<usize>().ok();
+                    }
+                }
+                if first.contains("SHA256SUMS.txt") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sums}",
+                        sums.len()
+                    );
+                } else if let Some(start) = range.filter(|_| healthy.load(Ordering::SeqCst)) {
+                    ranges.lock().unwrap().push(start as u64);
+                    let body = &apk[start..];
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",
+                        body.len(),
+                        apk.len() - 1,
+                        apk.len()
+                    );
+                    let _ = stream.write_all(body);
+                } else {
+                    // Full response header, but the body stops early (network dropped).
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        apk.len()
+                    );
+                    let _ = stream.write_all(&apk[..cut]);
+                }
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[test]
+    fn interrupted_download_keeps_the_partial_file_and_resumes_with_range() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let apk = payload();
+        let h = sha(&apk);
+        let healthy = Arc::new(AtomicBool::new(false));
+        let ranges = Arc::new(Mutex::new(Vec::new()));
+        let base = serve_flaky(
+            apk.clone(),
+            format!("{} *flowy-0.4.1-android.2-x86_64.apk\n", hex(&h)),
+            120_000,
+            healthy.clone(),
+            ranges.clone(),
+        );
+        let (upd, up) = local_update(&base, &apk, h);
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join(format!("{}.part", upd.apk.name));
+
+        // Network keeps failing: the call errors out but the partial bytes stay on disk.
+        let err = up
+            .download_verified(&upd, dir.path(), &CancelToken::new(), &mut |_, _| {})
+            .unwrap_err();
+        assert!(matches!(err, UpdateError::Network(_)), "{err:?}");
+        let kept = fs::metadata(&part).unwrap().len();
+        assert!(kept > 0 && kept < apk.len() as u64, "kept {kept}");
+
+        // Back online: the next call asks only for the rest and verifies the whole file.
+        healthy.store(true, Ordering::SeqCst);
+        let path = up
+            .download_verified(&upd, dir.path(), &CancelToken::new(), &mut |_, _| {})
+            .unwrap();
+        assert_eq!(ranges.lock().unwrap().as_slice(), &[kept]);
         assert_eq!(fs::read(&path).unwrap(), apk);
         assert!(!part.exists());
     }

@@ -2527,7 +2527,7 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("about", 15): Row {
                         sid: "about";
                         eyebrow: root.eyebrow(14);
-                        label: @tr("Flowy ") + SettingsState.version;
+                        label: @tr("Flowy") + " " + SettingsState.version;
                         hint: @tr("GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.");
                         // Marka işareti (vurgu rengi).
                         Image {

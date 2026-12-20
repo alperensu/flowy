@@ -1986,10 +1986,6 @@ msgid "Flowy"
 msgstr "Flowy"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Flowy "
-msgstr "Flowy "
-
-#: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy arayüzünün dili."
 msgstr "Flowy arayüzünün dili."
 
@@ -6395,6 +6391,10 @@ msgstr "İndirme klasörü açılamadı"
 #: crates/flowy-core/src/downloads.rs
 msgid "İndirme kuyruğa eklenemedi"
 msgstr "İndirme kuyruğa eklenemedi"
+
+#: crates/flowy-app/src/android_update.rs
+msgid "İndirme yarıda kaldı. Flowy'ye dönünce kaldığı yerden devam eder."
+msgstr "İndirme yarıda kaldı. Flowy'ye dönünce kaldığı yerden devam eder."
 
 #: crates/flowy-core/src/controller.rs
 msgid "İndirme şu an kullanılamıyor"
