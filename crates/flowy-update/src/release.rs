@@ -211,7 +211,7 @@ fn cap_bytes(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
-fn release_page(url: Option<&str>) -> Option<String> {
+pub(crate) fn release_page(url: Option<&str>) -> Option<String> {
     url.filter(|u| {
         u.starts_with(RELEASE_PAGE_PREFIX)
             && u.len() <= 200
@@ -235,7 +235,7 @@ pub(crate) fn parse_tag(tag: &str) -> Result<Version> {
     Ok(v)
 }
 
-fn parse_sha256(digest: Option<&str>) -> Result<Option<[u8; 32]>> {
+pub(crate) fn parse_sha256(digest: Option<&str>) -> Result<Option<[u8; 32]>> {
     let Some(d) = digest else { return Ok(None) };
     let Some(hex) = d.strip_prefix("sha256:") else {
         // Unknown algorithm: ignore, the signature is the real gate.
@@ -252,7 +252,7 @@ fn parse_sha256(digest: Option<&str>) -> Result<Option<[u8; 32]>> {
     Ok(Some(out))
 }
 
-fn to_asset(a: &GithubAsset) -> Result<ReleaseAsset> {
+pub(crate) fn to_asset(a: &GithubAsset) -> Result<ReleaseAsset> {
     Ok(ReleaseAsset {
         name: a.name.clone(),
         url: a.browser_download_url.clone(),

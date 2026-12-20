@@ -16,6 +16,7 @@
 
 #![deny(missing_docs)]
 
+pub mod android;
 mod error;
 mod install;
 mod keys;
