@@ -1253,6 +1253,10 @@ msgstr "Esta sugestão não será exibida nesta sessão privada"
 msgid "Bu öneriyi kaldır"
 msgstr "Remover esta sugestão"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu şarkı indirilemez"
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar"
 msgstr "Esta música foi baixada: a nova gravação toca depois que o download for removido"

@@ -703,6 +703,17 @@ pub(super) fn is_downloadable(t: &Track) -> bool {
     t.provider == flowy_ytmusic::PROVIDER_ID && flowy_ytmusic::is_valid_video_id(&t.id)
 }
 
+/// Tek şarkı indirmesi engellenir mi: yalnız Android'de ve çekirdeğin indirebileceği türden
+/// değilse (yerel/bilgisayar dosyaları kendi yolunu izler; diğeri YouTube Music + geçerli
+/// kimlik olmalı). Masaüstü aynen.
+pub(super) fn track_download_blocked(t: &Track) -> bool {
+    track_download_blocked_for(t, cfg!(target_os = "android"))
+}
+
+fn track_download_blocked_for(t: &Track, android: bool) -> bool {
+    android && !flowy_core::is_local(t) && !is_downloadable(t)
+}
+
 /// İndirme düğmesinin ilgilendiği şarkılar. Android'de her hedefte (birleşik Beğenilenler
 /// dahil) ve bağlı bilgisayarın listelerinde yalnız indirilebilir olanlar (`is_downloadable`)
 /// sayılır ve `(sağlayıcı, kimlik)` ile tekrarsızlaştırılır: bilgisayarın yerel dosyaları
@@ -830,6 +841,22 @@ mod lan_dl_tests {
         // Bağlı bilgisayar listesi her platformda süzülür.
         let lan = dl_target_for(Page::Playlist, &route(LanView::Likes), "x");
         assert_eq!(dl_scope_for(lan.as_ref(), &list, false).len(), 2);
+    }
+
+    #[test]
+    fn single_download_is_blocked_for_invalid_mirror_entries_on_android_only() {
+        let ok = track("ytmusic", "dQw4w9WgXcQ");
+        let other = track("spotify", "abc");
+        let bad = track("ytmusic", "dQw4w9WgXcQ ");
+        let file = track(flowy_store::LAN_PROVIDER, "h_t");
+        assert!(!track_download_blocked_for(&ok, true));
+        assert!(track_download_blocked_for(&other, true));
+        assert!(track_download_blocked_for(&bad, true));
+        // Bilgisayarın dosyası kendi çevrimdışı yolunu izler; engellenmez.
+        assert!(!track_download_blocked_for(&file, true));
+        // Masaüstü değişmez.
+        assert!(!track_download_blocked_for(&other, false));
+        assert!(!track_download_blocked_for(&bad, false));
     }
 
     #[test]

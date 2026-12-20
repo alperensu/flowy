@@ -1251,6 +1251,10 @@ msgstr ""
 msgid "Bu öneriyi kaldır"
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu şarkı indirilemez"
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar"
 msgstr ""

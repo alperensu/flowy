@@ -1245,6 +1245,10 @@ msgstr "このおすすめはこのプライベートセッションでは表示
 msgid "Bu öneriyi kaldır"
 msgstr "このおすすめを削除"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu şarkı indirilemez"
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar"
 msgstr "この曲はダウンロード済みです。ダウンロードを削除すると新しい録音が再生されます"

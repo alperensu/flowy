@@ -1261,6 +1261,10 @@ msgstr "Эта рекомендация не будет показана в эт
 msgid "Bu öneriyi kaldır"
 msgstr "Убрать эту рекомендацию"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu şarkı indirilemez"
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar"
 msgstr "Трек скачан: новая запись зазвучит после удаления загрузки"

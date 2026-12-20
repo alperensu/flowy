@@ -1245,6 +1245,10 @@ msgstr "Bu öneri bu gizli oturumda gösterilmeyecek"
 msgid "Bu öneriyi kaldır"
 msgstr "Bu öneriyi kaldır"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu şarkı indirilemez"
+msgstr "Bu şarkı indirilemez"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar"
 msgstr "Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar"

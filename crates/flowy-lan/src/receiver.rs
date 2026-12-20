@@ -1150,28 +1150,6 @@ fn ref_is_acceptable(provider: &str, id: &str) -> bool {
     provider != flowy_ytmusic::PROVIDER_ID || flowy_ytmusic::is_valid_video_id(id)
 }
 
-/// Aynadaki girdilerin şarkı anahtarları (`sağlayıcı:kimlik`), şarkıyı kurmadan ve Store'a
-/// gitmeden; en çok `limit` anahtar. Kurallar `mirror_entries_to_tracks` ile aynıdır.
-pub fn mirror_entry_keys(host_id: &str, jsons: &[String], limit: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for j in jsons {
-        if out.len() >= limit {
-            break;
-        }
-        match serde_json::from_str::<LanEntry>(j) {
-            Ok(LanEntry::Local { track_id }) => out.push(format!(
-                "{LAN_PROVIDER}:{}",
-                flowy_store::lan_track_id(host_id, &track_id)
-            )),
-            Ok(LanEntry::Ref { provider, id, .. }) if ref_is_acceptable(&provider, &id) => {
-                out.push(format!("{provider}:{id}"));
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 /// Bir başvuru girdisinin kapağı: yalnız YouTube Music ve geçerli video kimliği için
 /// (kimlikten türetilir, ağ yok); diğer her durumda boş.
 pub fn ref_thumbnails(provider: &str, id: &str) -> Vec<flowy_plugin_api::Thumbnail> {
@@ -1244,7 +1222,7 @@ mod tests {
     }
 
     #[test]
-    fn mirror_refs_need_valid_youtube_ids_and_keys_match_tracks() {
+    fn mirror_refs_need_valid_youtube_ids() {
         let store = flowy_store::Store::open_in_memory().unwrap();
         let r = |provider: &str, id: &str| {
             serde_json::json!({
@@ -1266,25 +1244,13 @@ mod tests {
             r("local", "dQw4w9WgXcQ"),
             local,
         ];
-        let keys = mirror_entry_keys(host, &jsons, usize::MAX);
-        assert_eq!(
-            keys,
-            [
-                "ytmusic:dQw4w9WgXcQ".to_string(),
-                "spotify:abc".to_string(),
-                format!("lan:{host}_{local_id}"),
-            ]
-        );
-        // Anahtar kümesi ile şarkı kurma aynı ref kurallarını izler (yerel parça aynada yok).
         let tracks = mirror_entries_to_tracks(&store, host, &jsons, usize::MAX).unwrap();
-        let ref_keys: Vec<String> = tracks.iter().map(flowy_core_key).collect();
-        assert_eq!(ref_keys, ["ytmusic:dQw4w9WgXcQ", "spotify:abc"]);
-        // Sınır: en çok `limit` anahtar.
-        assert_eq!(mirror_entry_keys(host, &jsons, 1).len(), 1);
-    }
-
-    fn flowy_core_key(t: &Track) -> String {
-        format!("{}:{}", t.provider, t.id)
+        // Yerel parça aynada olmadığından düşer; geçersiz kimlikli ytmusic girdileri de.
+        let keys: Vec<String> = tracks
+            .iter()
+            .map(|t| format!("{}:{}", t.provider, t.id))
+            .collect();
+        assert_eq!(keys, ["ytmusic:dQw4w9WgXcQ", "spotify:abc"]);
     }
 
     #[test]

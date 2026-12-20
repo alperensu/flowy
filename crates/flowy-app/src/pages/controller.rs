@@ -4130,6 +4130,14 @@ impl PagesCtl {
                         if self.pc_only_like_blocked(&cmd) {
                             return;
                         }
+                        // Android: ayna girdisi YouTube Music dışındaysa ya da kimliği geçersizse
+                        // tek şarkı indirmesi de başlatılmaz.
+                        if let AppCommand::DownloadTrack(tr) = &cmd
+                            && dl_ctl::track_download_blocked(tr)
+                        {
+                            toast(t("Bu şarkı indirilemez"));
+                            return;
+                        }
                         let msg = match &cmd {
                             AppCommand::AddLast(_) => Some(t("Sıraya eklendi")),
                             AppCommand::AddNext(_) => Some(t("Sıradaki şarkı olarak eklendi")),

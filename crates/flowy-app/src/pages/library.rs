@@ -116,8 +116,29 @@ pub fn merge_liked(local: Vec<Track>, mirror: Vec<Track>) -> Vec<Track> {
 }
 
 /// Bilgisayar beğenilerinin okunabileceği toplam satır sayısı (tüm bilgisayarlar birlikte);
-/// alıcının kabul tavanıyla aynıdır.
-pub const MAX_MIRROR_LIKES: usize = flowy_lan::MAX_MIRROR_LIKES;
+/// alıcının kabul tavanıyla (`flowy_lan` `MAX_MIRROR_LIKES`) ve `lan_ctl` `MAX_ROWS` ile aynı.
+pub const MAX_MIRROR_LIKES: usize = 50_000;
+
+/// Aynadaki bir girdinin şarkı anahtarı (`sağlayıcı:kimlik`), şarkıyı kurmadan.
+/// `flowy_lan::mirror_entries_to_tracks` ile aynı kurallar: başvuru `lan`/`local` olamaz ve
+/// YouTube Music kimliği geçerli 11 karakterlik video kimliği olmalıdır (testle sınanır).
+pub fn mirror_entry_key(host_id: &str, json: &str) -> Option<String> {
+    use flowy_store::LanEntry;
+    match serde_json::from_str::<LanEntry>(json).ok()? {
+        LanEntry::Local { track_id } => Some(format!(
+            "{}:{}",
+            flowy_store::LAN_PROVIDER,
+            flowy_store::lan_track_id(host_id, &track_id)
+        )),
+        LanEntry::Ref { provider, id, .. } => {
+            let ok = provider != flowy_store::LAN_PROVIDER
+                && provider != flowy_store::LOCAL_PROVIDER
+                && (provider != flowy_ytmusic::PROVIDER_ID
+                    || flowy_ytmusic::is_valid_video_id(&id));
+            ok.then(|| format!("{provider}:{id}"))
+        }
+    }
+}
 
 /// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), bilgisayar sırasıyla; toplam
 /// en çok `MAX_MIRROR_LIKES` satır okunur.
@@ -153,7 +174,7 @@ pub fn mirror_like_keys(st: &flowy_store::Store) -> HashSet<String> {
             .lan_mirror_likes_head(&h.host_id, budget)
             .unwrap_or_default();
         budget = budget.saturating_sub(jsons.len());
-        out.extend(flowy_lan::mirror_entry_keys(&h.host_id, &jsons, usize::MAX));
+        out.extend(jsons.iter().filter_map(|j| mirror_entry_key(&h.host_id, j)));
     }
     out
 }
