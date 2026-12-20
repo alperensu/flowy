@@ -1012,6 +1012,44 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Only the first `limit` entry JSONs of a mirrored playlist (cover generation): memory
+    /// stays constant however large the mirrored list is.
+    pub fn lan_mirror_playlist_entries_head(
+        &self,
+        host_id: &str,
+        playlist_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT entry_json FROM lan_mirror_entries
+             WHERE host_id = ?1 AND playlist_id = ?2
+               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
+             ORDER BY position LIMIT ?3",
+        )?;
+        Ok(stmt
+            .query_map(params![host_id, playlist_id, limit as i64], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Only the first `limit` mirrored like JSONs (cover generation).
+    pub fn lan_mirror_likes_head(
+        &self,
+        host_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT entry_json FROM lan_mirror_likes
+             WHERE host_id = ?1
+               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
+             ORDER BY position LIMIT ?2",
+        )?;
+        Ok(stmt
+            .query_map(params![host_id, limit as i64], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
     pub fn lan_mirror_likes(&self, host_id: &str) -> anyhow::Result<Vec<String>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -1023,6 +1061,18 @@ impl Store {
         Ok(stmt
             .query_map([host_id], |r| r.get(0))?
             .collect::<Result<_, _>>()?)
+    }
+
+    /// Number of mirrored likes without loading their JSON.
+    pub fn lan_mirror_likes_count(&self, host_id: &str) -> anyhow::Result<usize> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM lan_mirror_likes
+             WHERE host_id = ?1
+               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)",
+            [host_id],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
     }
 
     pub fn lan_mirror_track_count(&self, host_id: &str) -> anyhow::Result<u64> {
@@ -1250,6 +1300,37 @@ mod tests {
             .query_row("SELECT token_digest FROM lan_devices", [], |r| r.get(0))
             .unwrap();
         assert!(digest.is_none());
+    }
+
+    #[test]
+    fn cover_reads_are_bounded_on_a_large_mirror() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        let n = 20_000i64;
+        for i in 0..n {
+            let j = format!(r#"{{"k":"ref","id":"{i}"}}"#);
+            s.lan_mirror_put_entry(HOST, a, "P1", i, &j).unwrap();
+            s.lan_mirror_put_like(HOST, a, i, &j).unwrap();
+        }
+        s.lan_mirror_activate(HOST, a, 1, "dev").unwrap();
+        let head = s.lan_mirror_playlist_entries_head(HOST, "P1", 200).unwrap();
+        assert_eq!(head.len(), 200);
+        assert!(head[0].contains(r#""id":"0""#) && head[199].contains(r#""id":"199""#));
+        let likes = s.lan_mirror_likes_head(HOST, 200).unwrap();
+        assert_eq!(likes.len(), 200);
+        assert_eq!(s.lan_mirror_likes_count(HOST).unwrap(), n as usize);
+        // The unbounded readers still return everything (list pages).
+        assert_eq!(
+            s.lan_mirror_playlist_entries(HOST, "P1").unwrap().len(),
+            n as usize
+        );
+        assert_eq!(
+            s.lan_mirror_playlist_entries_head(HOST, "P1", 0)
+                .unwrap()
+                .len(),
+            0
+        );
     }
 
     #[test]

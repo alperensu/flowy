@@ -56,7 +56,7 @@ impl PagesCtl {
                 .map(|h| {
                     let count = st.lan_mirror_track_count(&h.host_id).unwrap_or(0);
                     let lists = st.lan_mirror_playlists(&h.host_id).unwrap_or_default();
-                    let likes = st.lan_mirror_likes(&h.host_id).map_or(0, |v| v.len());
+                    let likes = st.lan_mirror_likes_count(&h.host_id).unwrap_or(0);
                     let (covers, likes_cover) =
                         crate::pages::library::lan_covers(&st, &h.host_id, &lists);
                     (h, count, lists, likes, covers, likes_cover)

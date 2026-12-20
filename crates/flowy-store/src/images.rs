@@ -276,7 +276,8 @@ impl ImageCache {
         Ok(fit_within(img, size_px))
     }
 
-    fn load_disk(&self, path: &Path) -> Option<RgbaImage> {
+    /// `url` verilirse eski (bantlı) önbellek girdileri yüklenirken de şerit kırpılır.
+    fn load_disk(&self, path: &Path, url: Option<&str>) -> Option<RgbaImage> {
         let bytes = std::fs::read(path).ok()?;
         let _permit = self.gate.acquire();
         match decode(&bytes) {
@@ -285,7 +286,10 @@ impl ImageCache {
                 if let Ok(f) = std::fs::File::options().write(true).open(path) {
                     let _ = f.set_modified(SystemTime::now());
                 }
-                Some(img.to_rgba8())
+                Some(match url {
+                    Some(u) => crop_ytimg_letterbox(u, img).to_rgba8(),
+                    None => img.to_rgba8(),
+                })
             }
             Err(_) => {
                 // Corrupt cache file: delete it so it gets downloaded again.
@@ -338,8 +342,8 @@ impl ImageCache {
         }
         let path = self.dir.join(format!("{stem}.webp"));
         if let Some(img) = self
-            .load_disk(&path)
-            .or_else(|| self.load_disk(&self.pinned_path(&stem)))
+            .load_disk(&path, Some(url))
+            .or_else(|| self.load_disk(&self.pinned_path(&stem), Some(url)))
         {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
@@ -381,8 +385,8 @@ impl ImageCache {
         }
         let path = self.dir.join(format!("{stem}.webp"));
         if let Some(img) = self
-            .load_disk(&path)
-            .or_else(|| self.load_disk(&self.pinned_path(&stem)))
+            .load_disk(&path, None)
+            .or_else(|| self.load_disk(&self.pinned_path(&stem), None))
         {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
@@ -581,10 +585,11 @@ fn crop_ytimg_letterbox(url: &str, img: DynamicImage) -> DynamicImage {
         return img;
     }
     let (w, h) = (img.width(), img.height());
-    if w < 4 || w % 4 != 0 || h * 4 != w * 3 {
+    // Tam 4:3 (480x360) ya da önbellekte küçültülmüş hâli (yuvarlama payı en çok 4).
+    if w < 4 || (4 * h as i64 - 3 * w as i64).abs() > 4 {
         return img;
     }
-    let content_h = w / 16 * 9;
+    let content_h = ((w as u64 * 9 + 8) / 16) as u32;
     if content_h == 0 || content_h >= h {
         return img;
     }
@@ -721,17 +726,48 @@ mod letterbox_tests {
             (480, 480),
             (1280, 720),
             (480, 270),
-            (640, 480),
-            (479, 359),
+            (480, 300),
             (3, 2),
+            (2, 1),
         ] {
             let out = crop_ytimg_letterbox(HQ, img(w, h));
-            let expect = if (w, h) == (640, 480) {
-                (640, 360)
-            } else {
-                (w, h)
-            };
-            assert_eq!((out.width(), out.height()), expect, "{w}x{h}");
+            assert_eq!((out.width(), out.height()), (w, h), "{w}x{h}");
         }
+    }
+
+    #[test]
+    fn crop_height_is_rounded_not_truncated() {
+        // (genişlik, yükseklik) -> beklenen kırpılmış yükseklik: w*9/16 yuvarlanmış.
+        for (w, h, want) in [
+            (20, 15, 11),
+            (480, 360, 270),
+            (640, 480, 360),
+            (300, 225, 169),
+            (479, 359, 269), // 4:3'ün küçültülmüş, yuvarlanmış hâli
+            (120, 90, 68),
+        ] {
+            let out = crop_ytimg_letterbox(HQ, img(w, h));
+            assert_eq!((out.width(), out.height()), (w, want), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn old_bar_cached_and_pinned_thumbnails_are_cropped_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), 1 << 20);
+        let old = RgbaImage::from_pixel(300, 225, image::Rgba([0, 0, 0, 255]));
+        let stem = ImageCache::file_stem(HQ, "300");
+        // Eski önbellek girdisi (bantlı, 4:3) diskte.
+        cache.store_disk(&dir.path().join(format!("{stem}.webp")), &old);
+        let got = cache.get_or_fetch(HQ, 300).unwrap();
+        assert_eq!(got.dimensions(), (300, 169));
+        // Sabitlenmiş (çevrimdışı) kopya da aynı şekilde kırpılır.
+        let dir2 = tempfile::tempdir().unwrap();
+        let cache2 = ImageCache::new(dir2.path().to_path_buf(), 1 << 20);
+        let pinned = cache2.pinned_path(&stem);
+        std::fs::create_dir_all(pinned.parent().unwrap()).unwrap();
+        cache2.store_disk(&pinned, &old);
+        let got = cache2.get_or_fetch(HQ, 300).unwrap();
+        assert_eq!(got.dimensions(), (300, 169));
     }
 }
