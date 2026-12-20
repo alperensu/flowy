@@ -13,6 +13,11 @@ import android.os.Build
  */
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Oturum denetimi ve durum değişimi tek kilit altında: install() ile yarışmaz.
+        synchronized(UpdateBridge.SESSION_LOCK) { handle(context, intent) }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         // Yalnız etkin oturumun sonucu işlenir: terk edilmiş eski oturumdan gecikmiş bir bildirim
         // yeni oturumun onay bildirimini silemez ya da durumunu ezemez.
         val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)

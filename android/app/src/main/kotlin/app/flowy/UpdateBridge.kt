@@ -43,6 +43,9 @@ object UpdateBridge {
     @Volatile private var pendingConfirm: Intent? = null
     @Volatile private var confirmLaunched = false
     /** Etkin kurulum oturumu; başka oturumdan gelen sonuçlar yok sayılır (-1: yok). */
+    /** `activeSession` ve onay bekleyen durumun tek kilidi (UpdateReceiver de bunu kullanır). */
+    internal val SESSION_LOCK = Any()
+
     @Volatile internal var activeSession = -1
     private var lifecycleHooked = false
     private var notifTitle = ""
@@ -307,8 +310,10 @@ object UpdateBridge {
         notifTitle = title
         notifText = text
         hookLifecycle(c)
-        clearPending(c)
-        activeSession = -1
+        synchronized(SESSION_LOCK) {
+            clearPending(c)
+            activeSession = -1
+        }
         val installer = c.packageManager.packageInstaller
         try {
             for (s in installer.mySessions) {
@@ -324,6 +329,8 @@ object UpdateBridge {
         var sessionId = -1
         try {
             sessionId = installer.createSession(params)
+            // commit() sonucu hemen gelebilir: oturum, commit'ten ÖNCE etkin olarak kaydedilir.
+            synchronized(SESSION_LOCK) { activeSession = sessionId }
             installer.openSession(sessionId).use { session ->
                 session.openWrite("flowy.apk", 0, file.length()).use { out ->
                     file.inputStream().use { it.copyTo(out) }
@@ -335,11 +342,14 @@ object UpdateBridge {
                 val pending = PendingIntent.getBroadcast(c, sessionId, intent, flags)
                 session.commit(pending.intentSender)
             }
-            activeSession = sessionId
             return "ok:$sessionId"
         } catch (e: Exception) {
             android.util.Log.w("flowy", "kurulum oturumu başarısız: $e")
             if (sessionId >= 0) {
+                // Geri al: yalnız hâlâ bu oturum etkinse.
+                synchronized(SESSION_LOCK) {
+                    if (activeSession == sessionId) activeSession = -1
+                }
                 try {
                     installer.abandonSession(sessionId)
                 } catch (_: Exception) {

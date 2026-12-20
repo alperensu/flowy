@@ -365,16 +365,24 @@ struct Shared {
 static SHARED: OnceLock<Shared> = OnceLock::new();
 /// Yarım kalan indirme için ön plana dönüşte tek seferlik otomatik devam.
 static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Tek uçuş: "Güncelle" dokunuşundan işlemin (izin, indirme, doğrulama, oturum açma) sonuna kadar
-/// açık kalır; bu sürede gelen ikinci istek hiç kuyruğa girmez, kuyruktakiler atılsa da takılmaz.
+/// Tek uçuş: her güncelleme girişi (kullanıcı dokunuşu, ön plana dönüşte otomatik devam, izin
+/// sonrası sürdürme, "Ayarları aç") aynı rezervasyonu alır ve işlemin sonuna kadar tutar. Bayrak
+/// doluyken gelen her istek (kuyruktaki ya da otomatik) temiz biçimde atılır.
 static UPDATE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-struct ActiveGuard;
+/// Rezervasyon: düşünce bayrak bırakılır.
+struct ActiveGuard<'a>(&'a std::sync::atomic::AtomicBool);
 
-impl Drop for ActiveGuard {
+impl Drop for ActiveGuard<'_> {
     fn drop(&mut self) {
-        UPDATE_ACTIVE.store(false, Ordering::SeqCst);
+        self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// Bayrak boştaysa alır (`false`: zaten bir işlem var).
+fn try_reserve(flag: &std::sync::atomic::AtomicBool) -> bool {
+    flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
 }
 static LAST_PROGRESS: AtomicU64 = AtomicU64::new(0);
 
@@ -454,7 +462,8 @@ pub fn start(ui: &AppWindow, store: Store, cache_dir: PathBuf) {
     let s = ui.global::<PhoneUpdate>();
     s.on_check(|| send(Cmd::Check { manual: true }));
     s.on_update(|| {
-        if !UPDATE_ACTIVE.swap(true, Ordering::SeqCst) {
+        // Rezervasyon arayüz tarafında alınır ve `Cmd::Update` ile işçiye devredilir.
+        if try_reserve(&UPDATE_ACTIVE) {
             send(Cmd::Update);
         }
     });
@@ -577,9 +586,9 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
                     maybe_resume(&mut cx, &rx);
                 }
             }
-            Ok(Cmd::Update) => run_update(&mut cx, &rx, false),
+            Ok(Cmd::Update) => run_update(&mut cx, &rx, false, true),
             // Zaman aşımından sonra kalan izin şeridinin düğmeleri.
-            Ok(Cmd::OpenSettings) => run_update(&mut cx, &rx, true),
+            Ok(Cmd::OpenSettings) => run_update(&mut cx, &rx, true, false),
             Ok(Cmd::Cancel) => {
                 cx.cancel.reset();
                 later(&mut cx);
@@ -609,7 +618,7 @@ fn maybe_resume(cx: &mut Ctx, rx: &Receiver<Cmd>) {
     if cx.rec.should_resume(&ver, cx.platform.can_install())
         && matches!(cx_phase(), Phase::Offer | Phase::Idle)
     {
-        run_update(cx, rx, false);
+        run_update(cx, rx, false, false);
     }
 }
 
@@ -821,7 +830,7 @@ fn is_interruption(e: &UpdateError) -> bool {
 /// Flowy ön plana döndü: ağ kesintisiyle yarım kalan indirme bir kez kendiliğinden sürer.
 fn resume_interrupted(cx: &mut Ctx, rx: &Receiver<Cmd>) {
     if INTERRUPTED.swap(false, Ordering::SeqCst) && cx_phase() == Phase::Failed {
-        run_update(cx, rx, false);
+        run_update(cx, rx, false, false);
     }
 }
 
@@ -831,10 +840,13 @@ fn fail(cx: &Ctx, ver: &str, message: String) {
 }
 
 /// Güncelle: izin → indirme → doğrulama → kurulum oturumu.
-fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
-    // Tek uçuş bayrağı işlemin tamamı boyunca tutulur (her çıkışta bırakılır).
-    UPDATE_ACTIVE.store(true, Ordering::SeqCst);
-    let _active = ActiveGuard;
+/// `reserved`: rezervasyon çağıran tarafından zaten alınmıştı (arayüzdeki `Cmd::Update`); aksi
+/// hâlde burada alınır ve başka bir işlem sürüyorsa istek atılır. Rezervasyon her çıkışta bırakılır.
+fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool, reserved: bool) {
+    if !reserved && !try_reserve(&UPDATE_ACTIVE) {
+        return;
+    }
+    let _active = ActiveGuard(&UPDATE_ACTIVE);
     // Denetim/indirme/doğrulama sürerken gelen ikinci istek yok sayılır. Kurulum onayı
     // beklenirken "Yeniden dene" yeni bir oturum açar; eski oturumun bildirimleri kimlikle atılır.
     if matches!(
@@ -1136,6 +1148,26 @@ mod tests {
         );
         assert_eq!(pick_abi("armeabi-v7a,x86"), None);
         assert_eq!(pick_abi(""), None);
+    }
+
+    #[test]
+    fn every_update_entry_shares_one_reservation() {
+        use std::sync::atomic::AtomicBool;
+        let flag = AtomicBool::new(false);
+        // Kullanıcı dokunuşu rezervasyonu alır ve işçiye devreder.
+        assert!(try_reserve(&flag));
+        // Otomatik devam / izin sonrası sürdürme aynı bayrağı alamaz: temiz biçimde atılır.
+        assert!(!try_reserve(&flag));
+        // Devralan işlem (reserved=true) bayrağı tutar, çıkışta bırakır.
+        {
+            let _g = ActiveGuard(&flag);
+            assert!(!try_reserve(&flag));
+        }
+        assert!(try_reserve(&flag));
+        let g = ActiveGuard(&flag);
+        drop(g);
+        // Bırakıldıktan sonra yeni giriş alabilir.
+        assert!(try_reserve(&flag));
     }
 
     #[test]
