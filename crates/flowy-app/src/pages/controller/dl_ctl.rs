@@ -14,6 +14,7 @@ use flowy_plugin_api::Track;
 use flowy_store::DOWNLOADS_QUALITY_KEY;
 use slint::{ComponentHandle, Image, Model, ModelRc, TimerMode};
 
+use super::drag_ctl::Add;
 use super::{DialogCtx, MenuCtx, PagesCtl, post_pages, toast, vec_model, with_pages};
 use crate::pages::downloads::{
     self, Bulk, ButtonClick, DL_ACTIVE, DlInfo, DlTracker, LibEntry, LibKind, UiBatch,
@@ -248,15 +249,9 @@ impl PagesCtl {
         let keys: Vec<String> = tracks.iter().map(track_key).collect();
         let vm = self.dl.tracker.button(keys.iter().map(String::as_str));
         match click_action(vm.state) {
-            ButtonClick::Download => {
-                self.send(AppCommand::DownloadCollection {
-                    kind: target.kind,
-                    id: target.id,
-                    title: target.title,
-                    tracks,
-                });
-                toast(t("İndirme başladı"));
-            }
+            // Büyük bağlı-bilgisayar listeleri ve birleşik Beğenilenler önce onay ister
+            // (`apply_add`); kabul edilirse aynı komut gider.
+            ButtonClick::Download => self.apply_add(Add::Download(target), tracks),
             ButtonClick::Resume | ButtonClick::Retry => {
                 for t in &tracks {
                     if matches!(
@@ -702,16 +697,45 @@ pub(super) fn dl_target_for(page: Page, id: &str, title: &str) -> Option<DlTarge
     }
 }
 
-/// İndirme düğmesinin ilgilendiği şarkılar: bağlı bilgisayarın listesinde yalnız indirilebilir
-/// (YouTube Music kimlikli) olanlar; bilgisayarın yerel dosyaları düğmeyi "indirildi"ye
-/// ulaştırmaz ve indirilecek şarkısı olmayan liste düğme göstermez. Diğer hedeflerde hepsi.
+/// Koleksiyon indirmesine girebilen şarkı: yalnız YouTube Music ve geçerli 11 karakterlik
+/// video kimliği (boşluklu, yol ya da URL benzeri kimlikler ve başka sağlayıcılar değil).
+pub(super) fn is_downloadable(t: &Track) -> bool {
+    t.provider == flowy_ytmusic::PROVIDER_ID && flowy_ytmusic::is_valid_video_id(&t.id)
+}
+
+/// İndirme düğmesinin ilgilendiği şarkılar. Android'de her hedefte (birleşik Beğenilenler
+/// dahil) ve bağlı bilgisayarın listelerinde yalnız indirilebilir olanlar (`is_downloadable`)
+/// sayılır ve `(sağlayıcı, kimlik)` ile tekrarsızlaştırılır: bilgisayarın yerel dosyaları
+/// düğmeyi "indirildi"ye ulaştırmaz, indirilecek şarkısı olmayan liste düğme göstermez.
+/// Masaüstünde diğer hedefler aynen kalır.
 pub(super) fn dl_scope_tracks(target: Option<&DlTarget>, tracks: &[Track]) -> Vec<Track> {
+    dl_scope_for(target, tracks, cfg!(target_os = "android"))
+}
+
+fn dl_scope_for(target: Option<&DlTarget>, tracks: &[Track], android: bool) -> Vec<Track> {
     let lan = target.is_some_and(|t| t.id.starts_with(super::super::LAN_PREFIX));
+    if !android && !lan {
+        return tracks.to_vec();
+    }
+    let mut seen: HashSet<(String, String)> = HashSet::new();
     tracks
         .iter()
-        .filter(|t| !lan || !flowy_core::is_local(t))
+        .filter(|t| is_downloadable(t) && seen.insert((t.provider.clone(), t.id.clone())))
         .cloned()
         .collect()
+}
+
+/// Tek tıkla indirilecek şarkı sayısı `PagesCtl::BIG_ADD`'i aşıyorsa onay istenir: bağlı
+/// bilgisayarın listeleri ve (Android'de) birleşik Beğenilenler. Çekirdek koleksiyon
+/// indirmesinin kota/üst sınırı bu işin dışındadır.
+pub(super) fn big_download_needs_confirm(target: &DlTarget, n: usize) -> bool {
+    big_download_for(target, n, cfg!(target_os = "android"))
+}
+
+fn big_download_for(target: &DlTarget, n: usize, android: bool) -> bool {
+    n > PagesCtl::BIG_ADD
+        && (target.id.starts_with(super::super::LAN_PREFIX)
+            || (android && target.kind == CollectionKind::Liked))
 }
 
 #[cfg(test)]
@@ -776,8 +800,50 @@ mod lan_dl_tests {
         // Yalnız bilgisayar dosyaları olan liste düğme göstermez (boş kapsam).
         let only_files = vec![track(flowy_store::LAN_PROVIDER, "h_t")];
         assert!(dl_scope_tracks(target.as_ref(), &only_files).is_empty());
-        // Diğer hedefler aynen: kapsam daraltılmaz.
+        // Masaüstünde diğer hedefler aynen: kapsam daraltılmaz.
         let own = dl_target_for(Page::Playlist, "local:3", "x");
-        assert_eq!(dl_scope_tracks(own.as_ref(), &mixed).len(), 2);
+        assert_eq!(dl_scope_for(own.as_ref(), &mixed, false).len(), 2);
+    }
+
+    #[test]
+    fn android_scope_filters_every_target_including_merged_liked() {
+        let liked = dl_target_for(Page::Playlist, "liked", "x");
+        let list = vec![
+            track("ytmusic", "dQw4w9WgXcQ"),
+            track("ytmusic", "dQw4w9WgXcQ"),  // tekrar
+            track("ytmusic", "dQw4w9WgXcQ "), // boşluklu kimlik
+            track("ytmusic", "../../x"),
+            track("spotify", "dQw4w9WgXcQ"),
+            track(flowy_store::LAN_PROVIDER, "h_t"),
+            track("ytmusic", "9bZkp7q19f0"),
+        ];
+        let scoped = dl_scope_for(liked.as_ref(), &list, true);
+        let ids: Vec<&str> = scoped.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["dQw4w9WgXcQ", "9bZkp7q19f0"]);
+        // Yalnız bilgisayar dosyaları olan birleşik Beğenilenler: düğme çıkmaz (boş kapsam).
+        let only_files = vec![track(flowy_store::LAN_PROVIDER, "h_t")];
+        assert!(dl_scope_for(liked.as_ref(), &only_files, true).is_empty());
+        // Yerel liste de Android'de aynı kuralı izler; masaüstünde değişmez.
+        let own = dl_target_for(Page::Playlist, "local:3", "x");
+        assert_eq!(dl_scope_for(own.as_ref(), &list, true).len(), 2);
+        assert_eq!(dl_scope_for(own.as_ref(), &list, false).len(), list.len());
+        // Bağlı bilgisayar listesi her platformda süzülür.
+        let lan = dl_target_for(Page::Playlist, &route(LanView::Likes), "x");
+        assert_eq!(dl_scope_for(lan.as_ref(), &list, false).len(), 2);
+    }
+
+    #[test]
+    fn big_collection_download_asks_to_confirm_only_for_mirrored_lists_and_android_liked() {
+        let big = PagesCtl::BIG_ADD + 1;
+        let lan =
+            dl_target_for(Page::Playlist, &route(LanView::Playlist(LIST.into())), "x").unwrap();
+        let liked = dl_target_for(Page::Playlist, "liked", "x").unwrap();
+        let own = dl_target_for(Page::Playlist, "local:3", "x").unwrap();
+        assert!(big_download_for(&lan, big, false));
+        assert!(!big_download_for(&lan, PagesCtl::BIG_ADD, false));
+        assert!(big_download_for(&liked, big, true));
+        assert!(!big_download_for(&liked, big, false)); // masaüstü aynen
+        assert!(!big_download_for(&own, big, true));
+        assert!(!big_download_for(&own, big, false));
     }
 }

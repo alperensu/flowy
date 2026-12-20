@@ -23,6 +23,9 @@ use crate::wire::{CatalogRow, MAX_PAGE, PairingString, is_private_lan_ipv4};
 /// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
 pub const MAX_MIRROR_TRACKS: u64 = 500_000;
 pub const MAX_MIRROR_ROWS: u64 = 2_000_000;
+/// Most liked entries kept per host (rows past it are dropped while staging, so the app's
+/// bounded reads and a hostile host agree on the same ceiling).
+pub const MAX_MIRROR_LIKES: usize = 50_000;
 /// Most playlists a mirror may hold.
 const MAX_PLAYLISTS: usize = 10_000;
 pub const MAX_OFFLINE_TRACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -505,10 +508,18 @@ impl LanReceiver {
                             .map_err(other)?;
                     }
                     CatalogRow::Like { pos: _, entry } => {
-                        self.store
-                            .lan_mirror_put_like(host_id, snapshot, like_pos, &entry_json(&entry)?)
-                            .map_err(other)?;
-                        like_pos += 1;
+                        // Fazla beğeni satırları sessizce atılır (anlık görüntü yine geçerli).
+                        if like_has_room(like_pos) {
+                            self.store
+                                .lan_mirror_put_like(
+                                    host_id,
+                                    snapshot,
+                                    like_pos,
+                                    &entry_json(&entry)?,
+                                )
+                                .map_err(other)?;
+                            like_pos += 1;
+                        }
                     }
                 }
             }
@@ -1098,8 +1109,7 @@ pub fn mirror_entries_to_tracks(
                 album,
                 duration_ms,
             } => {
-                // A reference never becomes a `lan` or `local` track.
-                if provider == LAN_PROVIDER || provider == flowy_store::LOCAL_PROVIDER {
+                if !ref_is_acceptable(&provider, &id) {
                     continue;
                 }
                 out.push(Track {
@@ -1123,6 +1133,43 @@ pub fn mirror_entries_to_tracks(
         }
     }
     Ok(out)
+}
+
+/// Sıradaki beğeni (0 tabanlı sıra) tavan içinde mi.
+fn like_has_room(next_pos: i64) -> bool {
+    usize::try_from(next_pos).is_ok_and(|p| p < MAX_MIRROR_LIKES)
+}
+
+/// Aynadaki bir başvuru girdisi şarkıya dönüşebilir mi: `lan`/`local` hiçbir zaman olmaz
+/// (başvuru yerel dosya gibi davranamaz) ve YouTube Music kimliği 11 karakterlik geçerli
+/// video kimliği olmalıdır (boşluklu/yol benzeri kimlikler ne çalınır ne indirilir).
+fn ref_is_acceptable(provider: &str, id: &str) -> bool {
+    if provider == LAN_PROVIDER || provider == flowy_store::LOCAL_PROVIDER {
+        return false;
+    }
+    provider != flowy_ytmusic::PROVIDER_ID || flowy_ytmusic::is_valid_video_id(id)
+}
+
+/// Aynadaki girdilerin şarkı anahtarları (`sağlayıcı:kimlik`), şarkıyı kurmadan ve Store'a
+/// gitmeden; en çok `limit` anahtar. Kurallar `mirror_entries_to_tracks` ile aynıdır.
+pub fn mirror_entry_keys(host_id: &str, jsons: &[String], limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for j in jsons {
+        if out.len() >= limit {
+            break;
+        }
+        match serde_json::from_str::<LanEntry>(j) {
+            Ok(LanEntry::Local { track_id }) => out.push(format!(
+                "{LAN_PROVIDER}:{}",
+                flowy_store::lan_track_id(host_id, &track_id)
+            )),
+            Ok(LanEntry::Ref { provider, id, .. }) if ref_is_acceptable(&provider, &id) => {
+                out.push(format!("{provider}:{id}"));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Bir başvuru girdisinin kapağı: yalnız YouTube Music ve geçerli video kimliği için
@@ -1189,10 +1236,65 @@ mod tests {
             r("ytmusic", "9bZkp7q19f0"),
         ];
         let all = mirror_entries_to_tracks(&store, "h", &jsons, usize::MAX).unwrap();
+        // Geçersiz YouTube Music kimliği ("../../evil") şarkıya dönüşmez.
         let covers: Vec<usize> = all.iter().map(|t| t.thumbnails.len()).collect();
-        assert_eq!(covers, [1, 0, 0, 1]);
+        assert_eq!(covers, [1, 0, 1]);
         let two = mirror_entries_to_tracks(&store, "h", &jsons, 2).unwrap();
         assert_eq!(two.len(), 2);
+    }
+
+    #[test]
+    fn mirror_refs_need_valid_youtube_ids_and_keys_match_tracks() {
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        let r = |provider: &str, id: &str| {
+            serde_json::json!({
+                "kind": "ref", "provider": provider, "id": id, "title": "T",
+                "artists": [], "album": null, "duration_ms": null
+            })
+            .to_string()
+        };
+        let host = "11111111-1111-4111-8111-111111111111";
+        let local_id = "22222222-2222-4222-8222-222222222222";
+        let local = serde_json::json!({"kind": "local", "track_id": local_id}).to_string();
+        let jsons = vec![
+            r("ytmusic", "dQw4w9WgXcQ"),
+            r("ytmusic", "dQw4w9WgXcQ "),
+            r("ytmusic", " dQw4w9WgXcQ"),
+            r("ytmusic", "https://evil.example/x"),
+            r("spotify", "abc"),
+            r("lan", "dQw4w9WgXcQ"),
+            r("local", "dQw4w9WgXcQ"),
+            local,
+        ];
+        let keys = mirror_entry_keys(host, &jsons, usize::MAX);
+        assert_eq!(
+            keys,
+            [
+                "ytmusic:dQw4w9WgXcQ".to_string(),
+                "spotify:abc".to_string(),
+                format!("lan:{host}_{local_id}"),
+            ]
+        );
+        // Anahtar kümesi ile şarkı kurma aynı ref kurallarını izler (yerel parça aynada yok).
+        let tracks = mirror_entries_to_tracks(&store, host, &jsons, usize::MAX).unwrap();
+        let ref_keys: Vec<String> = tracks.iter().map(flowy_core_key).collect();
+        assert_eq!(ref_keys, ["ytmusic:dQw4w9WgXcQ", "spotify:abc"]);
+        // Sınır: en çok `limit` anahtar.
+        assert_eq!(mirror_entry_keys(host, &jsons, 1).len(), 1);
+    }
+
+    fn flowy_core_key(t: &Track) -> String {
+        format!("{}:{}", t.provider, t.id)
+    }
+
+    #[test]
+    fn staging_keeps_at_most_max_mirror_likes() {
+        // Tavan 50 bin (uygulamadaki sınırlı okumayla aynı); sonuncu yer 49 999.
+        assert_eq!(MAX_MIRROR_LIKES, 50_000);
+        assert!(like_has_room(0));
+        assert!(like_has_room(49_999));
+        assert!(!like_has_room(50_000));
+        assert!(!like_has_room(-1));
     }
 
     #[test]

@@ -961,6 +961,10 @@ impl Shell {
                 post(move |sh| sh.show_toast(&msg));
                 return;
             }
+            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi gönderilmez.
+            if !crate::pages::library::like_begin(&track_key(tr)) {
+                return;
+            }
             self.send(AppCommand::ToggleLike(tr.clone()));
         }
     }
@@ -1574,13 +1578,8 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         kind: "liked".into(),
         id: crate::pages::LIKED_ROUTE.into(),
         title: t("Beğenilen şarkılar").into(),
-        subtitle: liked_subtitle(if cfg!(target_os = "android") {
-            crate::pages::library::liked_for_ui(store)
-                .ok()
-                .map(|v| v.len())
-        } else {
-            store.liked_count().ok()
-        }),
+        // Android'da birleşik sayı, yalnız anahtarlarla (şarkılar kurulmaz); başka yerde yerel.
+        subtitle: liked_subtitle(crate::pages::library::liked_count_ui(store)),
         pinned: true,
         ..Default::default()
     };

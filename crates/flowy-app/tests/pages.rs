@@ -699,6 +699,7 @@ fn library_filters() {
     let smart_all = smart_entries_for(SMART_MIN_TRACKS);
     let input = |filter, folder, show_smart_playlists: bool| LibraryInput {
         liked: &liked,
+        liked_count: liked.len(),
         playlists: &playlists,
         folders: &folders,
         pins: &pins,
@@ -1047,6 +1048,7 @@ fn nested_folders_show_under_their_parent_with_a_path_title() {
     let meta = HashMap::new();
     let input = |folder| LibraryInput {
         liked: &[],
+        liked_count: 0,
         playlists: &playlists,
         folders: &folders,
         pins: &[],
@@ -1240,6 +1242,7 @@ fn computer_lists_appear_in_all_and_lists_after_own_ones_and_computer_likes_get_
     let run = |filter, lan: &[LanLibEntry]| {
         library_cards(&LibraryInput {
             liked: &liked,
+            liked_count: liked.len(),
             playlists: &playlists,
             folders: &folders,
             pins: &pins,
@@ -1356,22 +1359,28 @@ fn mirror_host_with_likes(st: &flowy_store::Store, host: &str, ids: &[&str]) {
     st.lan_mirror_activate(host, snap, 1, "dev").unwrap();
 }
 
+// Geçerli (11 karakterlik) YouTube video kimlikleri.
+const OWN: &str = "own_only_01";
+const BOTH: &str = "both_both_1";
+const PC1: &str = "pc_only_001";
+const PC2: &str = "pc_only_002";
+
 #[test]
 fn computer_likes_merge_into_own_liked_without_duplicates_local_first() {
     use flowy_app::pages::library::{liked_merged, merge_liked};
     let st = flowy_store::Store::open_in_memory().unwrap();
-    st.like(&track("ortak", "Ortak")).unwrap();
-    st.like(&track("sadece-telefon", "Telefon")).unwrap();
+    st.like(&track(BOTH, "Ortak")).unwrap();
+    st.like(&track(OWN, "Telefon")).unwrap();
     // Bilgisayar: aynı şarkı + iki yeni; bir ikinci bilgisayar ilkini tekrar beğenmiş.
-    mirror_host_with_likes(&st, "h1", &["ortak", "pc-1", "pc-2"]);
-    mirror_host_with_likes(&st, "h2", &["pc-1"]);
+    mirror_host_with_likes(&st, "h1", &[BOTH, PC1, PC2]);
+    mirror_host_with_likes(&st, "h2", &[PC1]);
     let ids: Vec<String> = liked_merged(&st)
         .unwrap()
         .into_iter()
         .map(|t| t.id)
         .collect();
     // Telefonun beğenileri yeniden eskiye önde; ardından bilgisayarlarınki, tekrarsız.
-    assert_eq!(ids, ["sadece-telefon", "ortak", "pc-1", "pc-2"]);
+    assert_eq!(ids, [OWN, BOTH, PC1, PC2]);
     // Telefonun kendi kaydı kazanır (başlığı bilgisayarınkine dönmez).
     let merged = liked_merged(&st).unwrap();
     assert_eq!(merged[1].title, "Ortak");
@@ -1385,11 +1394,73 @@ fn computer_likes_merge_into_own_liked_without_duplicates_local_first() {
 fn computer_likes_never_touch_own_liked_table_or_mirror_when_merged() {
     use flowy_app::pages::library::liked_merged;
     let st = flowy_store::Store::open_in_memory().unwrap();
-    mirror_host_with_likes(&st, "h1", &["pc-1", "pc-2"]);
+    mirror_host_with_likes(&st, "h1", &[PC1, PC2]);
     assert_eq!(liked_merged(&st).unwrap().len(), 2);
     // Birleştirme yalnız okur: telefonun beğeni tablosu boş, ayna aynı kalır.
     assert!(st.liked().unwrap().is_empty());
     assert_eq!(st.lan_mirror_likes_count("h1").unwrap(), 2);
+}
+
+#[test]
+fn mirror_like_keys_match_tracks_and_skip_invalid_youtube_ids() {
+    use flowy_app::pages::library::{merged_like_count, mirror_like_keys, mirror_liked_tracks};
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    // Geçersiz kimlikler (boşluklu, yol benzeri) ne anahtar ne şarkı olur.
+    mirror_host_with_likes(&st, "h1", &[BOTH, PC1, "pc_only_003 ", "../../evil", "x"]);
+    let keys = mirror_like_keys(&st);
+    let from_tracks: std::collections::HashSet<String> = mirror_liked_tracks(&st)
+        .iter()
+        .map(flowy_core::track_key)
+        .collect();
+    assert_eq!(keys, from_tracks);
+    assert_eq!(keys.len(), 2);
+    // Sayaç yalnız anahtarlardan: yerel BOTH ile ortak olan bir kez sayılır.
+    let local: std::collections::HashSet<String> = [format!("ytmusic:{BOTH}")].into();
+    assert_eq!(merged_like_count(&local, &keys), 2);
+}
+
+#[test]
+fn mirror_like_reads_are_capped_across_hosts() {
+    use flowy_app::pages::library::{MAX_MIRROR_LIKES, mirror_like_keys, mirror_liked_tracks};
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    let put_host = |host: &str| {
+        st.lan_host_put(&flowy_store::LanHostRecord {
+            host_id: host.into(),
+            label: "PC".into(),
+            address: "10.0.0.2".into(),
+            port: 1,
+            fingerprint: String::new(),
+            device_id: "dev".into(),
+            paired_at: 0,
+            active_snapshot: None,
+            catalog_revision: 0,
+            refreshed_at: None,
+            stale: false,
+        })
+        .unwrap();
+        st.lan_mirror_begin(host).unwrap()
+    };
+    let like = |host: &str, snap, i: usize| {
+        let json = serde_json::json!({
+            "kind": "ref", "provider": "ytmusic", "id": format!("{i:011}"), "title": "T",
+            "artists": [], "album": null, "duration_ms": null
+        })
+        .to_string();
+        st.lan_mirror_put_like(host, snap, i as i64, &json).unwrap();
+    };
+    let s1 = put_host("h1");
+    for i in 0..MAX_MIRROR_LIKES + 5 {
+        like("h1", s1, i);
+    }
+    st.lan_mirror_activate("h1", s1, 1, "dev").unwrap();
+    // İkinci bilgisayarın beğenileri tavan dolu olduğu için hiç okunmaz.
+    let s2 = put_host("h2");
+    for i in 0..10 {
+        like("h2", s2, MAX_MIRROR_LIKES + 100 + i);
+    }
+    st.lan_mirror_activate("h2", s2, 1, "dev").unwrap();
+    assert_eq!(mirror_like_keys(&st).len(), MAX_MIRROR_LIKES);
+    assert_eq!(mirror_liked_tracks(&st).len(), MAX_MIRROR_LIKES);
 }
 
 #[test]

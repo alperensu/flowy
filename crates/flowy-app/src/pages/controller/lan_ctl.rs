@@ -226,8 +226,12 @@ impl PagesCtl {
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.
     pub fn lan_changed(&mut self) {
-        // Bilgisayarın beğenileri telefonun Beğenilenler'ine karışır: kalpler ve açık liste.
+        // Bilgisayarın beğenileri telefonun Beğenilenler'ine karışır: kalpler (satırlar ve Şimdi
+        // Çalıyor dahil), açık liste, kitaplık sayacı ve kenar çubuğu.
         self.load_liked();
+        if cfg!(target_os = "android") {
+            self.reload_library_and_sidebar();
+        }
         if self.route == (Page::Playlist, crate::pages::LIKED_ROUTE.to_string()) {
             self.reload_detail();
         }

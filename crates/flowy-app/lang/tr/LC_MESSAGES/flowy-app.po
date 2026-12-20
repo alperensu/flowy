@@ -5860,6 +5860,11 @@ msgid "{n} şarkı eşleşti"
 msgid_plural "{n} şarkı eşleşti"
 msgstr[0] "{n} şarkı eşleşti"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+msgid_plural "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+msgstr[0] "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "{n} şarkı kaldırılacak. Her grupta işaretli olan kalır. Kaldırma geri alınabilir."
 msgid_plural "{n} şarkı kaldırılacak. Her grupta işaretli olan kalır. Kaldırma geri alınabilir."
@@ -6300,7 +6305,7 @@ msgstr "İmleç üstündeyken yükselme ve eğilme."
 msgid "İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi"
 msgstr "İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi"
 
-#: crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
 msgid "İndir"
 msgstr "İndir"
 
@@ -6372,7 +6377,7 @@ msgstr "İndiriliyor… %{pct}"
 msgid "İndirilmiş"
 msgstr "İndirilmiş"
 
-#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirme başladı"
 msgstr "İndirme başladı"
 

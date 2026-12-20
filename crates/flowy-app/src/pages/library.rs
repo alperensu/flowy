@@ -5,6 +5,7 @@
 
 use crate::i18n::{t, tf, tn};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use flowy_plugin_api::{Track, best_thumbnail};
 use flowy_store::{Folder, LibrarySort, LocalPlaylist, PinKind};
@@ -66,7 +67,11 @@ pub fn pin_meta_key(kind: PinKind, id: &str) -> String {
 }
 
 pub struct LibraryInput<'a> {
+    /// Sanatçı/albüm türetmek için beğenilen şarkılar.
     pub liked: &'a [Track],
+    /// "Beğenilen şarkılar" kartının sayısı (Android'de birleşik sayı; `liked` listesinden
+    /// bağımsızdır, çünkü bilgisayar beğenileri yalnız anahtar olarak sayılır).
+    pub liked_count: usize,
     pub playlists: &'a [LocalPlaylist],
     pub folders: &'a [Folder],
     pub pins: &'a [(PinKind, String)],
@@ -110,17 +115,63 @@ pub fn merge_liked(local: Vec<Track>, mirror: Vec<Track>) -> Vec<Track> {
         .collect()
 }
 
-/// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), bilgisayar sırasıyla.
+/// Bilgisayar beğenilerinin okunabileceği toplam satır sayısı (tüm bilgisayarlar birlikte);
+/// alıcının kabul tavanıyla aynıdır.
+pub const MAX_MIRROR_LIKES: usize = flowy_lan::MAX_MIRROR_LIKES;
+
+/// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), bilgisayar sırasıyla; toplam
+/// en çok `MAX_MIRROR_LIKES` satır okunur.
 pub fn mirror_liked_tracks(st: &flowy_store::Store) -> Vec<Track> {
     let mut out = Vec::new();
+    let mut budget = MAX_MIRROR_LIKES;
     for h in st.lan_hosts().unwrap_or_default() {
-        let jsons = st.lan_mirror_likes(&h.host_id).unwrap_or_default();
+        if budget == 0 {
+            break;
+        }
+        let jsons = st
+            .lan_mirror_likes_head(&h.host_id, budget)
+            .unwrap_or_default();
+        budget = budget.saturating_sub(jsons.len());
         out.extend(
             flowy_lan::mirror_entries_to_tracks(st, &h.host_id, &jsons, usize::MAX)
                 .unwrap_or_default(),
         );
     }
     out
+}
+
+/// Bilgisayar beğenilerinin şarkı anahtarları (`sağlayıcı:kimlik`): şarkı kurmadan, aynı
+/// sınırla (`MAX_MIRROR_LIKES`). Kalp kümesi ve sayaçlar bunu kullanır.
+pub fn mirror_like_keys(st: &flowy_store::Store) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut budget = MAX_MIRROR_LIKES;
+    for h in st.lan_hosts().unwrap_or_default() {
+        if budget == 0 {
+            break;
+        }
+        let jsons = st
+            .lan_mirror_likes_head(&h.host_id, budget)
+            .unwrap_or_default();
+        budget = budget.saturating_sub(jsons.len());
+        out.extend(flowy_lan::mirror_entry_keys(&h.host_id, &jsons, usize::MAX));
+    }
+    out
+}
+
+/// Birleşik Beğenilenler sayısı: yerel anahtarlara bilgisayarın yerelde olmayan anahtarları
+/// eklenir (`merge_liked` ile aynı tekrar kuralı).
+pub fn merged_like_count(local: &HashSet<String>, mirror: &HashSet<String>) -> usize {
+    local.len() + mirror.iter().filter(|k| !local.contains(*k)).count()
+}
+
+/// Kenar çubuğu ve kitaplık için Beğenilenler sayısı: Android'de birleşik (yalnız anahtarlar),
+/// başka yerde yerel sayı.
+pub fn liked_count_ui(st: &flowy_store::Store) -> Option<usize> {
+    if !cfg!(target_os = "android") {
+        return st.liked_count().ok();
+    }
+    let local: HashSet<String> = st.liked().ok()?.iter().map(flowy_core::track_key).collect();
+    Some(merged_like_count(&local, &mirror_like_keys(st)))
 }
 
 /// Telefonun Beğenilenler listesi: Android'de bilgisayarların beğenileriyle birleşik, başka
@@ -456,7 +507,7 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
         return v;
     }
     let lists = || {
-        let mut v = vec![liked_card(inp.liked.len())];
+        let mut v = vec![liked_card(inp.liked_count)];
         v.extend(inp.local_count.map(local_library_card));
         v.extend(smart_playlist_cards(inp.smart));
         let mut folders = folder_cards(inp, None);
@@ -550,17 +601,19 @@ pub fn clean_name(s: &str) -> Option<String> {
 }
 
 /// Kalp kümeleri, sayfalar dışındaki (Şimdi Çalıyor) arayüz için de okunur: telefonun kendi
-/// beğenileri ile bağlı bilgisayarların beğenileri (yalnız Android'de dolu).
-static HEARTS: std::sync::LazyLock<std::sync::Mutex<(HashSet<String>, HashSet<String>)>> =
+/// beğenileri ile bağlı bilgisayarların beğenileri (yalnız Android'de dolu). Bilgisayar
+/// kümesi `Arc` ile paylaşılır; bellekte ikinci bir kopyası tutulmaz.
+type Hearts = (HashSet<String>, Arc<HashSet<String>>);
+static HEARTS: std::sync::LazyLock<std::sync::Mutex<Hearts>> =
     std::sync::LazyLock::new(Default::default);
 
-fn hearts() -> std::sync::MutexGuard<'static, (HashSet<String>, HashSet<String>)> {
+fn hearts() -> std::sync::MutexGuard<'static, Hearts> {
     HEARTS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Kümeleri tümden yeniler (`yerel`, `bilgisayar`).
-pub fn hearts_set(local: &HashSet<String>, mirror: &HashSet<String>) {
-    *hearts() = (local.clone(), mirror.clone());
+pub fn hearts_set(local: &HashSet<String>, mirror: Arc<HashSet<String>>) {
+    *hearts() = (local.clone(), mirror);
 }
 
 /// Bir beğeni olayını yerel kümeye işler.
@@ -582,4 +635,116 @@ pub fn heart_filled(key: &str, core_liked: bool) -> bool {
 pub fn pc_only_liked(key: &str) -> bool {
     let h = hearts();
     h.1.contains(key) && !h.0.contains(key)
+}
+
+/// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi (çekirdeğin
+/// önceki arayüz değerine bakmadan, yalnız kümelerden).
+pub fn hearted(key: &str) -> bool {
+    let h = hearts();
+    h.0.contains(key) || h.1.contains(key)
+}
+
+/// Sonucu (`LikedChanged`) henüz gelmemiş beğeni komutları: aynı şarkıya ikinci hızlı dokunuş
+/// eski kümelere bakıp "yalnız bilgisayar" engelini aşmasın. Sonuç gelmezse kayıt `TTL` sonra
+/// kendiliğinden düşer.
+#[derive(Default)]
+pub struct PendingLikes(HashMap<String, std::time::Instant>);
+
+impl PendingLikes {
+    pub const TTL: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// Komut gönderilebilir mi? Aynı anahtar için bekleyen varsa `false`; yoksa kaydeder.
+    pub fn begin(&mut self, key: &str, now: std::time::Instant) -> bool {
+        if let Some(at) = self.0.get(key)
+            && now.saturating_duration_since(*at) < Self::TTL
+        {
+            return false;
+        }
+        self.0.insert(key.to_string(), now);
+        true
+    }
+
+    /// Sonuç geldi: anahtar yeniden kullanılabilir.
+    pub fn done(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+}
+
+static PENDING_LIKES: std::sync::LazyLock<std::sync::Mutex<PendingLikes>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Yalnız Android: `key` için bir beğeni komutu göndermeden önce çağrılır; `false` ise aynı
+/// şarkının bir komutu hâlâ bekliyor, yenisi gönderilmez. Masaüstünde her zaman `true`.
+pub fn like_begin(key: &str) -> bool {
+    if !cfg!(target_os = "android") {
+        return true;
+    }
+    PENDING_LIKES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .begin(key, std::time::Instant::now())
+}
+
+/// `LikedChanged` geldi: `key` için bekleyen komut tamamlandı.
+pub fn like_done(key: &str) {
+    PENDING_LIKES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .done(key);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn set(keys: &[&str]) -> HashSet<String> {
+        keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    #[test]
+    fn merged_count_dedupes_by_key() {
+        let local = set(&["ytmusic:a", "ytmusic:b"]);
+        let mirror = set(&["ytmusic:b", "ytmusic:c", "lan:h_t"]);
+        assert_eq!(merged_like_count(&local, &mirror), 4);
+        assert_eq!(merged_like_count(&local, &HashSet::new()), 2);
+        assert_eq!(merged_like_count(&HashSet::new(), &mirror), 3);
+    }
+
+    #[test]
+    fn pending_like_blocks_second_toggle_until_done_or_ttl() {
+        let mut p = PendingLikes::default();
+        let t0 = Instant::now();
+        assert!(p.begin("ytmusic:a", t0));
+        assert!(!p.begin("ytmusic:a", t0 + Duration::from_millis(100)));
+        // Başka şarkı etkilenmez.
+        assert!(p.begin("ytmusic:b", t0));
+        p.done("ytmusic:a");
+        assert!(p.begin("ytmusic:a", t0 + Duration::from_millis(200)));
+        // Sonuç hiç gelmezse süre dolunca yeniden denenebilir.
+        assert!(!p.begin("ytmusic:a", t0 + Duration::from_millis(300)));
+        assert!(p.begin(
+            "ytmusic:a",
+            t0 + Duration::from_millis(200) + PendingLikes::TTL
+        ));
+    }
+
+    #[test]
+    fn hearts_share_one_mirror_set_and_report_state_from_sets_only() {
+        // Süreç geneli statik: yalnız bu test yazar (benzersiz anahtarlar).
+        let mirror = Arc::new(set(&["ytmusic:onlypc00001", "ytmusic:both0000001"]));
+        hearts_set(
+            &set(&["ytmusic:both0000001", "ytmusic:onlyme00001"]),
+            mirror.clone(),
+        );
+        assert!(Arc::ptr_eq(&mirror, &hearts().1));
+        assert!(hearted("ytmusic:onlypc00001"));
+        assert!(pc_only_liked("ytmusic:onlypc00001"));
+        assert!(hearted("ytmusic:onlyme00001"));
+        assert!(!pc_only_liked("ytmusic:both0000001"));
+        assert!(!hearted("ytmusic:nobody00001"));
+        // PC beğenisi kalkınca (küme yenilenince) kalp önceki değere bakmadan boşalır.
+        hearts_set(&HashSet::new(), Arc::new(HashSet::new()));
+        assert!(!hearted("ytmusic:onlypc00001"));
+    }
 }

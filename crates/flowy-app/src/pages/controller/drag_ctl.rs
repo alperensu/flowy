@@ -467,7 +467,31 @@ impl PagesCtl {
     /// bırakılan koleksiyon kuyruğu, listeyi ya da arayüzü şişirmesin).
     pub(super) const BIG_ADD: usize = 500;
 
-    fn apply_add(&mut self, add: Add, tracks: Vec<Track>) {
+    pub(super) fn apply_add(&mut self, add: Add, tracks: Vec<Track>) {
+        // İndirmede kapsam (Android/bağlı bilgisayar): yalnız geçerli YouTube Music şarkıları,
+        // tekrarsız; onay sayısı da bu süzülmüş sayıdır.
+        let tracks = match &add {
+            Add::Download(target) => super::dl_ctl::dl_scope_tracks(Some(target), &tracks),
+            _ => tracks,
+        };
+        if let Add::Download(target) = &add
+            && super::dl_ctl::big_download_needs_confirm(target, tracks.len())
+        {
+            let body = tn(
+                "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?",
+                tracks.len(),
+            );
+            self.open_dialog(
+                DialogCtx::BigAdd { add, tracks },
+                t("Çok sayıda şarkı"),
+                &body,
+                false,
+                "",
+                t("İndir"),
+                false,
+            );
+            return;
+        }
         if tracks.len() > Self::BIG_ADD && add.confirms_big() {
             let n = tracks.len();
             let body = match &add {
@@ -519,14 +543,14 @@ impl PagesCtl {
                     post_pages(move |p| p.play_collection(tracks, shuffle, source));
                 });
             }
-            Add::Download(t) => {
+            Add::Download(target) => {
                 self.send(AppCommand::DownloadCollection {
-                    kind: t.kind,
-                    id: t.id,
-                    title: t.title,
+                    kind: target.kind,
+                    id: target.id,
+                    title: target.title,
                     tracks,
                 });
-                toast("İndirme başladı");
+                toast(t("İndirme başladı"));
             }
             Add::DlRemove(t) => self.remove_download_of(t, tracks),
             Add::DlResume => self.resume_downloads_of(&tracks),

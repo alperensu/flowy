@@ -345,8 +345,12 @@ impl AudioProvider for YtMusic {
                 "bu şarkı YouTube Music'ten değil",
             ));
         }
-        if track.id.trim().is_empty() {
-            return Err(ProviderError::new(ErrorKind::NotFound, "şarkı kimliği boş"));
+        // Geçersiz kimlik (boş, boşluklu, yol/URL benzeri) ağa hiç gitmez.
+        if !is_valid_video_id(&track.id) {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "geçersiz YouTube video kimliği",
+            ));
         }
         let first = with_timeout(RESOLVE_TIMEOUT, self.resolve_visionos(&track.id)).await;
         let err = match first {
@@ -523,5 +527,37 @@ mod tv_tests {
         assert_eq!(out[0].expires_at, Some(1));
         assert!(out.iter().all(|a| is_stream_url(&a.url)));
         assert!(tv_audio(&s[3..]).is_err());
+    }
+    #[test]
+    fn invalid_video_ids_are_rejected_before_any_request() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let entry = keyring::Entry::new(crate::auth::KEYRING_SERVICE, crate::auth::KEYRING_ACCOUNT)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
+        let track = |id: &str| Track {
+            provider: crate::PROVIDER_ID.into(),
+            id: id.into(),
+            title: "x".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        for bad in [
+            "",
+            " ",
+            "dQw4w9WgXcQ ",
+            " dQw4w9WgXcQ",
+            "../../foo",
+            "https://evil.example/x",
+            "dQw4w9WgXcQ?x=1",
+        ] {
+            let e = block(yt.resolve_streams(&track(bad))).expect_err(bad);
+            assert_eq!(e.kind, ErrorKind::NotFound, "{bad:?}");
+            assert!(e.to_string().contains("geçersiz"), "{bad:?}: {e}");
+        }
     }
 }

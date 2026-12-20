@@ -5895,6 +5895,12 @@ msgid_plural "{n} şarkı eşleşti"
 msgstr[0] "{n} canción coincide"
 msgstr[1] "{n} canciones coinciden"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+msgid_plural "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "{n} şarkı kaldırılacak. Her grupta işaretli olan kalır. Kaldırma geri alınabilir."
 msgid_plural "{n} şarkı kaldırılacak. Her grupta işaretli olan kalır. Kaldırma geri alınabilir."
@@ -6347,7 +6353,7 @@ msgstr "Se eleva e inclina cuando el cursor está encima."
 msgid "İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi"
 msgstr "La firma no corresponde al instalador de esta versión; el archivo descargado se eliminó"
 
-#: crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
 msgid "İndir"
 msgstr "Descargar"
 
@@ -6419,7 +6425,7 @@ msgstr "Descargando… %{pct}"
 msgid "İndirilmiş"
 msgstr "Descargada"
 
-#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirme başladı"
 msgstr "Descarga iniciada"
 

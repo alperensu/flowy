@@ -70,6 +70,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
@@ -341,7 +342,7 @@ pub struct PagesCtl {
     liked: HashSet<String>,
     /// Bağlı bilgisayarların beğenileri (`sağlayıcı:kimlik`; yalnız Android): telefonun kendi
     /// beğenilerine eklenmez, yalnız kalp ve Beğenilenler görünümünde sayılır.
-    liked_mirror: HashSet<String>,
+    liked_mirror: Arc<HashSet<String>>,
     route: (Page, String),
     route_gen: u64,
     /// Ziyareti yazılan son sayfa açılışı (`route_gen`).
@@ -909,7 +910,7 @@ impl PagesCtl {
             card_tracks: HashMap::new(),
             palette_targets: Vec::new(),
             liked: HashSet::new(),
-            liked_mirror: HashSet::new(),
+            liked_mirror: Arc::default(),
             route: (Page::Home, String::new()),
             route_gen: 0,
             visit_gen: u64::MAX,
@@ -2823,7 +2824,14 @@ impl PagesCtl {
             l.set_status(0);
         }
         self.store(move |st| {
-            let liked = super::library::liked_for_ui(st).unwrap_or_default();
+            // Sayaç anahtarlardan; şarkılar yalnız sanatçı/albüm türetmek için (o süzgeçlerde
+            // Android'de birleşik ve sınırlı, aksi hâlde yalnız yerel).
+            let liked_count = super::library::liked_count_ui(st).unwrap_or(0);
+            let liked = if matches!(filter, LibraryFilter::Artists | LibraryFilter::Albums) {
+                super::library::liked_for_ui(st).unwrap_or_default()
+            } else {
+                st.liked().unwrap_or_default()
+            };
             let playlists = st.playlists_sorted(sort).unwrap_or_default();
             let folders = st.folders().unwrap_or_default();
             let pins = st.pinned().unwrap_or_default();
@@ -2871,6 +2879,7 @@ impl PagesCtl {
                 let Some(ui) = p.ui() else { return };
                 let cards = library_cards(&LibraryInput {
                     liked: &liked,
+                    liked_count,
                     playlists: &playlists,
                     folders: &folders,
                     pins: &pins,
@@ -2891,7 +2900,7 @@ impl PagesCtl {
                 l.set_can_add_subfolder(
                     folder.is_some() && folder_depth < flowy_store::MAX_FOLDER_DEPTH,
                 );
-                l.set_liked_count(liked.len() as i32);
+                l.set_liked_count(liked_count as i32);
                 l.set_status(if cards.is_empty() { 3 } else { 1 });
                 l.set_items(vec_model(cards));
             });
@@ -5023,36 +5032,55 @@ impl PagesCtl {
                 .map(track_key)
                 .collect();
             // Yalnız Android: bilgisayarların beğenileri de kalbi dolu gösterir.
-            let mirror: HashSet<String> = if cfg!(target_os = "android") {
-                super::library::mirror_liked_tracks(st)
-                    .iter()
-                    .map(track_key)
-                    .collect()
+            // Şarkı kurmadan, sınırlı okuma (`MAX_MIRROR_LIKES`); küme tek kopya olarak
+            // paylaşılır.
+            let mirror: Arc<HashSet<String>> = Arc::new(if cfg!(target_os = "android") {
+                super::library::mirror_like_keys(st)
             } else {
                 HashSet::new()
-            };
+            });
             post_pages(move |p| {
-                super::library::hearts_set(&keys, &mirror);
+                super::library::hearts_set(&keys, Arc::clone(&mirror));
                 p.liked = keys;
                 p.liked_mirror = mirror;
+                p.refresh_row_hearts();
                 p.refresh_now_heart();
             });
         });
     }
 
-    /// Şimdi Çalıyor kalbini bilgisayar beğenilerine göre tazeler (çalan şarkı yalnız
-    /// bilgisayarda beğenilmişse dolu görünür).
+    /// Şimdi Çalıyor kalbini yerel beğeni kümesi ile bilgisayar beğeni kümesinden yeniden
+    /// hesaplar (önceki arayüz değeri geri beslenmez; PC beğenisi kalkınca kalp boşalır).
     fn refresh_now_heart(&self) {
         let Some(ui) = self.ui() else { return };
         let st = ui.global::<crate::AppState>();
         let mut now = st.get_now();
         if now.has_track {
-            let filled = super::library::heart_filled(now.track_key.as_str(), now.liked);
+            let filled = self.is_hearted(now.track_key.as_str());
             if filled != now.liked {
                 now.liked = filled;
                 st.set_now(now);
             }
         }
+    }
+
+    /// Görünen arama ve detay satırlarının kalplerini kümelere göre yeniden hesaplar
+    /// (bilgisayar eşitlemesi beğenileri ekleyip kaldırınca).
+    fn refresh_row_hearts(&self) {
+        let Some(ui) = self.ui() else { return };
+        let upd = |m: ModelRc<TrackRow>| {
+            for i in 0..m.row_count() {
+                if let Some(mut r) = m.row_data(i) {
+                    let filled = self.is_hearted(r.key.as_str());
+                    if r.liked != filled {
+                        r.liked = filled;
+                        m.set_row_data(i, r);
+                    }
+                }
+            }
+        };
+        upd(ui.global::<SearchState>().get_tracks());
+        upd(ui.global::<DetailState>().get_tracks());
     }
 
     /// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi.
@@ -5074,7 +5102,8 @@ impl PagesCtl {
             ));
             return true;
         }
-        false
+        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi gitmez.
+        !super::library::like_begin(&key)
     }
 
     fn set_liked_rows(&self, key: &str, liked: bool) {
@@ -5464,14 +5493,17 @@ impl PagesCtl {
                     self.liked.remove(key);
                 }
                 super::library::hearts_local_changed(key, *liked);
+                super::library::like_done(key);
                 // Bilgisayar da beğeniyorsa telefondaki beğeni kalksa da kalp dolu kalır ve
                 // satır Beğenilenler'de durur.
                 let hearted = *liked || self.liked_mirror.contains(key);
                 self.set_liked_rows(key, hearted);
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
-                    if *liked {
+                    if *liked || hearted {
+                        // Eklenen ya da yalnız yerel kaydı kalkıp bilgisayar beğenisi süren
+                        // şarkı: birleşik liste yeniden kurulur (sıra ve üstveri doğru olsun).
                         self.reload_detail();
-                    } else if !hearted {
+                    } else {
                         // Beğeni kaldırılınca satır yerinde düşer; liste yeniden kurulmaz
                         // (kaydırma konumu korunur).
                         self.remove_detail_row(key);
