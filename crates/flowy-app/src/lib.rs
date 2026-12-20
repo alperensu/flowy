@@ -7,6 +7,7 @@ pub mod accent_tween;
 pub mod android_entry;
 pub mod android_media;
 pub mod android_update;
+pub mod android_update_record;
 pub mod audio_ui;
 pub mod autoscroll;
 pub mod backend;

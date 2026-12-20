@@ -13,6 +13,13 @@ import android.os.Build
  */
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Yalnız etkin oturumun sonucu işlenir: terk edilmiş eski oturumdan gecikmiş bir bildirim
+        // yeni oturumun onay bildirimini silemez ya da durumunu ezemez.
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (session < 0 || session != UpdateBridge.activeSession) {
+            android.util.Log.i("flowy", "eski kurulum oturumu sonucu yok sayıldı: $session")
+            return
+        }
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
@@ -22,12 +29,13 @@ class UpdateReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirm == null) {
-                    UpdateBridge.deliver(8)
+                    UpdateBridge.deliver(8, session)
                     return
                 }
-                UpdateBridge.deliver(if (UpdateBridge.onPendingUserAction(context, confirm)) 1 else 9)
+                UpdateBridge.deliver(if (UpdateBridge.onPendingUserAction(context, confirm)) 1 else 9, session)
             }
             else -> {
+                UpdateBridge.activeSession = -1
                 UpdateBridge.clearPending(context)
                 UpdateBridge.deliver(
                     when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
@@ -38,7 +46,8 @@ class UpdateReceiver : BroadcastReceiver() {
                         PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> 5
                         PackageInstaller.STATUS_FAILURE_STORAGE -> 6
                         else -> 8
-                    }
+                    },
+                    session
                 )
             }
         }

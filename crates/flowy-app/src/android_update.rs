@@ -21,6 +21,7 @@ use flowy_update::android::{
 use flowy_update::{CancelToken, UpdateError};
 use slint::ComponentHandle;
 
+use crate::android_update_record::{KEY_RECORD, Record, Restored, Verdict};
 use crate::i18n::{t, tf};
 use crate::{AppWindow, PhoneUpdate, warn};
 
@@ -32,8 +33,6 @@ pub const SNOOZE_SECS: u64 = 24 * 60 * 60;
 pub const KEY_LAST_CHECK: &str = "android.update.last_check";
 /// Susturulan sürüm: `"<sürüm>|<bitiş unix>"`.
 pub const KEY_SNOOZE: &str = "android.update.snooze";
-/// "Ayarları aç"a dokunulduğunda yazılan sürüm: süreç yeniden başlasa da izin verilince akış sürer.
-pub const KEY_RESUME: &str = "android.update.resume";
 /// Bu kadar saniye "bilinmeyen kaynak" izninin verilmesi beklenir.
 const PERMISSION_WAIT_SECS: u32 = 180;
 /// Arayüzde gösterilen sürüm notu uzunluğu (karakter).
@@ -73,7 +72,8 @@ pub trait Platform: Send + Sync {
     fn verify_apk(&self, path: &Path) -> ApkCheck;
     /// PackageInstaller oturumu açıp kurulumu başlatır; sonuç [`on_install_status`] ile gelir.
     /// `title`/`text`: onay arka plandayken gösterilen bildirimin (çevrilmiş) metni.
-    fn install(&self, path: &Path, title: &str, text: &str) -> Result<(), String>;
+    /// Başarıda açılan oturumun kimliği; sonuç bildirimleri bu kimliği taşır.
+    fn install(&self, path: &Path, title: &str, text: &str) -> Result<i32, String>;
     /// İndirme ön plan hizmeti (Android, arka planda ağı korur): `percent` 0..=100 ilerleme
     /// bildirimini açar/günceller, `< 0` hizmeti durdurur. `text`: çevrilmiş bildirim başlığı.
     fn download_notice(&self, _percent: i32, _text: &str) {}
@@ -344,13 +344,16 @@ pub fn check_due(last_check: Option<u64>, now: u64) -> bool {
 // --- Paylaşılan durum ---
 
 enum Cmd {
-    Check { manual: bool },
+    Check {
+        manual: bool,
+    },
     Update,
     OpenSettings,
     Cancel,
     Later,
     Dismiss,
-    Installed(i32),
+    /// Kurulum oturumu sonucu: (kod, oturum kimliği).
+    Installed(i32, i32),
     Foreground,
 }
 
@@ -362,8 +365,17 @@ struct Shared {
 static SHARED: OnceLock<Shared> = OnceLock::new();
 /// Yarım kalan indirme için ön plana dönüşte tek seferlik otomatik devam.
 static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Güncelle'ye art arda dokunma: kuyrukta en çok bir `Update` bulunur.
-static UPDATE_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Tek uçuş: "Güncelle" dokunuşundan işlemin (izin, indirme, doğrulama, oturum açma) sonuna kadar
+/// açık kalır; bu sürede gelen ikinci istek hiç kuyruğa girmez, kuyruktakiler atılsa da takılmaz.
+static UPDATE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct ActiveGuard;
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        UPDATE_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
 static LAST_PROGRESS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
@@ -411,11 +423,11 @@ fn send(c: Cmd) {
 }
 
 /// Kotlin `UpdateBridge`'in kurulum sonucu bildirimi (herhangi bir iş parçacığı).
-pub fn on_install_status(code: i32) {
+pub fn on_install_status(code: i32, session: i32) {
     if code == status::FOREGROUND {
         send(Cmd::Foreground);
     } else {
-        send(Cmd::Installed(code));
+        send(Cmd::Installed(code, session));
     }
 }
 
@@ -442,7 +454,7 @@ pub fn start(ui: &AppWindow, store: Store, cache_dir: PathBuf) {
     let s = ui.global::<PhoneUpdate>();
     s.on_check(|| send(Cmd::Check { manual: true }));
     s.on_update(|| {
-        if !UPDATE_QUEUED.swap(true, Ordering::SeqCst) {
+        if !UPDATE_ACTIVE.swap(true, Ordering::SeqCst) {
             send(Cmd::Update);
         }
     });
@@ -498,6 +510,14 @@ struct Ctx {
     updater: Option<AndroidUpdater>,
     cancel: CancelToken,
     offer: Option<AndroidUpdate>,
+    /// Kalıcı kayıt: süreç ölse de akışın tek gerçek kaynağı.
+    rec: Record,
+}
+
+impl Ctx {
+    fn save(&self) {
+        let _ = self.store.set(KEY_RECORD, &self.rec.to_json());
+    }
 }
 
 fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
@@ -509,6 +529,8 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
     // yeniden indirilirse kaldığı yerden sürsün diye kalır (bütünlük sonda SHA-256 ile denetlenir).
     prune_complete(&dir);
     let current = platform.version_name();
+    let mut rec = Record::parse(store.get::<String>(KEY_RECORD).as_deref());
+    let restored = rec.restore(&current, now_unix());
     let updater = match AndroidUpdater::new() {
         Ok(u) => Some(u),
         Err(e) => {
@@ -523,16 +545,30 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
         updater,
         cancel: cancel_token().clone(),
         offer: None,
+        rec,
     };
-    publish(View::idle(String::new()));
+    if restored != Restored::Nothing {
+        cx.save();
+    }
+    publish(View::idle(if restored == Restored::Installed {
+        install_status_text(status::SUCCESS).into()
+    } else {
+        String::new()
+    }));
     loop {
-        // Anahtar canlı okunur; teklif beklerken de (24 saat dolmadığı için damga yazılmadığından)
-        // saatlik uyanma yeniden denetler: susturma bitince şerit geri gelir, yeni sürüm görülür.
+        // Ağ denetimi günde en çok bir kez (anahtar canlı okunur). Kayıtlı ama henüz ağdan
+        // doğrulanmamış bir teklif (açılış, süreç ölümü) ise aralığa bakılmadan, otomatik
+        // denetim kapalı olsa da bir kez denetlenir; çevrimdışıysa saatlik uyanma yeniden dener.
+        // Teklif ya da hata şeridi açıkken de yeni sürüm aranır.
         let auto = crate::update::load_auto(&cx.store);
         let due = check_due(cx.store.get::<u64>(KEY_LAST_CHECK), now_unix());
-        if auto && due && cx_phase() == Phase::Idle {
+        let restoring = cx.rec.has_offer() && cx.offer.is_none();
+        let quiet = matches!(cx_phase(), Phase::Idle | Phase::Offer | Phase::Failed);
+        if quiet && ((auto && due) || restoring) {
             do_check(&mut cx, &current, false);
             maybe_resume(&mut cx, &rx);
+        } else {
+            resurface(&cx);
         }
         match rx.recv_timeout(TICK) {
             Ok(Cmd::Check { manual }) => {
@@ -550,7 +586,7 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
             }
             Ok(Cmd::Later) => later(&mut cx),
             Ok(Cmd::Dismiss) => dismiss(&mut cx, &current),
-            Ok(Cmd::Installed(code)) => on_installed(&mut cx, code),
+            Ok(Cmd::Installed(code, sid)) => on_installed(&mut cx, code, sid),
             Ok(Cmd::Foreground) => resume_interrupted(&mut cx, &rx),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -565,18 +601,28 @@ fn cx_phase() -> Phase {
         .unwrap_or(Phase::Idle)
 }
 
-/// Kullanıcı izin ekranına gitmişti ve süreç yeniden başlamış olabilir: teklif aynıysa ve izin
-/// artık verilmişse akışı kaldığı yerden sürdür.
+/// Kullanıcı izin ekranına gitmişti (süreç ölmüş olabilir): kayıt hâlâ "sürdür" diyor, teklif
+/// aynı sürüm ve izin artık verilmişse akışı kaldığı yerden sürdür.
 fn maybe_resume(cx: &mut Ctx, rx: &Receiver<Cmd>) {
     let Some(o) = &cx.offer else { return };
     let ver = o.version.to_string();
-    let marked = cx.store.get::<String>(KEY_RESUME);
-    if marked.as_deref() == Some(ver.as_str())
-        && cx_phase() == Phase::Offer
-        && cx.platform.can_install()
+    if cx.rec.should_resume(&ver, cx.platform.can_install())
+        && matches!(cx_phase(), Phase::Offer | Phase::Idle)
     {
-        let _ = cx.store.set(KEY_RESUME, &String::new());
         run_update(cx, rx, false);
+    }
+}
+
+/// "Sonra" süresi dolunca (ağa gitmeden) şerit geri gelir.
+fn resurface(cx: &Ctx) {
+    let Some(o) = &cx.offer else { return };
+    if cx_phase() != Phase::Idle {
+        return;
+    }
+    let ver = o.version.to_string();
+    let record = cx.store.get::<String>(KEY_SNOOZE);
+    if !is_snoozed(record.as_deref(), &ver, now_unix()) {
+        publish(offer_view(&ver, &o.notes));
     }
 }
 
@@ -601,17 +647,19 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
     }
     match updater.check(current, abi) {
         Ok(out) => {
-            // Teklif varken damga yazılmaz: süreç ölse bile bir sonraki açılış teklifi yeniden bulur.
-            if !matches!(out, AndroidCheck::Available(_)) {
-                let _ = cx.store.set(KEY_LAST_CHECK, &now_unix());
-            }
+            // Ağ denetimi aralığı teklifin kalıcılığından ayrıdır: teklif kayıtta durur.
+            let _ = cx.store.set(KEY_LAST_CHECK, &now_unix());
             match out {
                 AndroidCheck::UpToDate { .. } => {
                     cx.offer = None;
+                    cx.rec.clear(now_unix());
+                    cx.save();
                     publish(View::idle(up_to_date_status(current)));
                 }
                 AndroidCheck::NotYetAvailable(v) => {
                     cx.offer = None;
+                    cx.rec.clear(now_unix());
+                    cx.save();
                     let msg = tf(
                         "{v} yayımlanıyor; APK henüz hazır değil. Sonra yeniden denenecek.",
                         &[("v", &v)],
@@ -620,6 +668,12 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
                 }
                 AndroidCheck::Available(u) => {
                     let ver = u.version.to_string();
+                    let prev = cx.offer.as_ref().map(|o| o.version.to_string());
+                    // Açık teklif/hata şeridi aynı sürümse olduğu gibi kalır; yeni sürüm gelirse
+                    // şerit onunla yer değiştirir.
+                    let keep = !manual
+                        && matches!(cx_phase(), Phase::Offer | Phase::Failed)
+                        && prev.as_deref() == Some(ver.as_str());
                     let record = cx.store.get::<String>(KEY_SNOOZE);
                     let snoozed = !manual && is_snoozed(record.as_deref(), &ver, now_unix());
                     let view = if snoozed {
@@ -631,8 +685,12 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
                         let _ = cx.store.set(KEY_SNOOZE, &String::new());
                     }
                     prune_dir(&cx.dir, Some(&u.apk.name));
+                    cx.rec.offer(&ver, &u.tag, now_unix());
+                    cx.save();
                     cx.offer = Some(*u);
-                    publish(view);
+                    if !keep {
+                        publish(view);
+                    }
                 }
             }
         }
@@ -641,7 +699,7 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
             // Otomatik denetimde sessiz kal; elle denetimde nedeni durum satırında göster.
             if manual {
                 publish(View::idle(error_text(&e)));
-            } else {
+            } else if cx_phase() == Phase::Idle {
                 publish(View::idle(String::new()));
             }
         }
@@ -664,6 +722,9 @@ impl View {
 }
 
 fn later(cx: &mut Ctx) {
+    // İptal, "Sonra" ve kapatma "izin verilince sürdür" bayrağını her zaman siler.
+    cx.rec.abandon(now_unix());
+    cx.save();
     if let Some(o) = &cx.offer {
         let ver = o.version.to_string();
         let _ = cx
@@ -686,22 +747,32 @@ fn dismiss(cx: &mut Ctx, current: &str) {
     publish(View::idle(status));
 }
 
-fn on_installed(cx: &mut Ctx, code: i32) {
+fn on_installed(cx: &mut Ctx, code: i32, session: i32) {
+    let pending = matches!(code, status::PENDING_USER | status::PENDING_BACKGROUND);
+    let verdict = cx
+        .rec
+        .on_result(session, pending, code == status::SUCCESS, now_unix());
+    if verdict == Verdict::Stale {
+        // Önceki (yeniden denemeyle terk edilmiş) oturumdan gecikmiş bildirim: durum ezilmez.
+        return;
+    }
+    cx.save();
     let ver = cx
         .offer
         .as_ref()
         .map(|o| o.version.to_string())
         .unwrap_or_default();
-    match code {
-        status::PENDING_USER | status::PENDING_BACKGROUND => {
+    match verdict {
+        Verdict::Pending => {
             publish(View::banner(
                 Phase::Installing,
                 &ver,
                 install_status_text(code).into(),
             ));
         }
-        status::SUCCESS => {
+        Verdict::Success => {
             clear_dir(&cx.dir);
+            cx.offer = None;
             publish(View::idle(install_status_text(code).into()));
         }
         _ => {
@@ -761,8 +832,11 @@ fn fail(cx: &Ctx, ver: &str, message: String) {
 
 /// Güncelle: izin → indirme → doğrulama → kurulum oturumu.
 fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
-    UPDATE_QUEUED.store(false, Ordering::SeqCst);
-    // Tek uçuş: denetim/indirme/doğrulama sürerken gelen ikinci istek yok sayılır.
+    // Tek uçuş bayrağı işlemin tamamı boyunca tutulur (her çıkışta bırakılır).
+    UPDATE_ACTIVE.store(true, Ordering::SeqCst);
+    let _active = ActiveGuard;
+    // Denetim/indirme/doğrulama sürerken gelen ikinci istek yok sayılır. Kurulum onayı
+    // beklenirken "Yeniden dene" yeni bir oturum açar; eski oturumun bildirimleri kimlikle atılır.
     if matches!(
         cx_phase(),
         Phase::Checking | Phase::Downloading | Phase::Verifying
@@ -777,7 +851,8 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
     if !cx.platform.can_install() && !wait_permission(cx, rx, &ver, open_now) {
         return;
     }
-    let _ = cx.store.set(KEY_RESUME, &String::new());
+    cx.rec.begin_download(now_unix());
+    cx.save();
     let Some(updater) = cx.updater.as_ref() else {
         return;
     };
@@ -799,6 +874,8 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
         Ok(p) => p,
         Err(UpdateError::Cancelled) => {
             clear_dir(&cx.dir);
+            cx.rec.abandon(now_unix());
+            cx.save();
             publish(View::idle(t("İndirme iptal edildi").into()));
             return;
         }
@@ -836,9 +913,11 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
     let title = t("Güncelleme hazır");
     let text = t("Yüklemek için dokun");
     match cx.platform.install(&path, title, text) {
-        Ok(()) => {
+        Ok(session) => {
             // Oturum APK'nın kendi kopyasını tutar; dosya artık gerekmez.
             let _ = std::fs::remove_file(&path);
+            cx.rec.start_install(session, now_unix());
+            cx.save();
             publish(View::banner(
                 Phase::Installing,
                 &ver,
@@ -875,6 +954,8 @@ fn downloading_view(ver: &str, pct: i32) -> View {
 /// İzin açıklamasını gösterir; kullanıcı "Ayarları aç"a dokununca sistem ekranını açar ve izin
 /// verilene kadar bekler. `true`: izin verildi, devam et.
 fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str, open_now: bool) -> bool {
+    cx.rec.await_permission(now_unix());
+    cx.save();
     publish(View::banner(
         Phase::Permission,
         ver,
@@ -892,7 +973,7 @@ fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str, open_now: bool) 
                 later(cx);
                 return false;
             }
-            Ok(Cmd::Installed(c)) => on_installed(cx, c),
+            Ok(Cmd::Installed(c, sid)) => on_installed(cx, c, sid),
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => {
                 if cx.platform.can_install() {
@@ -902,20 +983,22 @@ fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str, open_now: bool) 
             Err(RecvTimeoutError::Disconnected) => return false,
         }
     }
-    let _ = cx.store.set(KEY_RESUME, &ver.to_owned());
+    cx.rec.open_settings(now_unix());
+    cx.save();
     if !cx.platform.open_install_settings() {
         fail(
             cx,
             ver,
             t("Ayarlar ekranı açılamadı; Android ayarlarından Flowy için “Bu kaynaktan izin ver” iznini elle aç.").into(),
         );
+        cx.rec.abandon(now_unix());
+        cx.save();
         return false;
     }
     for _ in 0..PERMISSION_WAIT_SECS {
         match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(Cmd::Cancel) | Ok(Cmd::Dismiss) | Ok(Cmd::Later) => {
                 cx.cancel.reset();
-                let _ = cx.store.set(KEY_RESUME, &String::new());
                 later(cx);
                 return false;
             }

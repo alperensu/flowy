@@ -42,6 +42,8 @@ object UpdateBridge {
     /** Sistem onay penceresinin intent'i: arka plandayken açılamadıysa öne gelince açılır. */
     @Volatile private var pendingConfirm: Intent? = null
     @Volatile private var confirmLaunched = false
+    /** Etkin kurulum oturumu; başka oturumdan gelen sonuçlar yok sayılır (-1: yok). */
+    @Volatile internal var activeSession = -1
     private var lifecycleHooked = false
     private var notifTitle = ""
     private var notifText = ""
@@ -57,8 +59,20 @@ object UpdateBridge {
     @JvmStatic
     fun abi(): String {
         // Ön plana dönüşü Rust'a bildirmek için yaşam döngüsü ilk denetimde bağlanır.
-        ctx()?.let { hookLifecycle(it) }
-        return Build.SUPPORTED_ABIS.joinToString(",")
+        val c = ctx()
+        c?.let { hookLifecycle(it) }
+        // Kurulu APK'nın ABI'si ilk sıraya alınır: güncelleme aynı ABI'yle gelsin (bazı cihazlarda
+        // 64 bit çalışan sürümün yanında 32 bit de desteklenir).
+        val installed = try {
+            c?.applicationInfo?.let {
+                android.content.pm.ApplicationInfo::class.java.getField("primaryCpuAbi").get(it) as? String
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val all = Build.SUPPORTED_ABIS.toList()
+        val ordered = if (installed != null && installed in all) listOf(installed) + (all - installed) else all
+        return ordered.joinToString(",")
     }
 
     /** Çalışan uygulamanın `versionName` değeri. */
@@ -126,25 +140,26 @@ object UpdateBridge {
      */
     @Suppress("DEPRECATION")
     private fun archiveCerts(pm: PackageManager, path: String): Pair<PackageInfo, Certs?>? {
-        val first = try {
-            pm.getPackageArchiveInfo(path, sigFlags)
-        } catch (e: Exception) {
-            null
-        } ?: return null
-        certs(first)?.let { return Pair(first, it) }
-        for (flags in intArrayOf(PackageManager.GET_SIGNATURES, sigFlags)) {
+        // Her okuma yolu bağımsız denenir: biri null dönse ya da istisna atsa da sıradakine geçilir.
+        // Hiçbiri imza vermezse ilk okunabilen bilgiyle `null` imza döner (asla "geçti" sayılmaz).
+        var firstInfo: PackageInfo? = null
+        for ((n, flags) in intArrayOf(sigFlags, PackageManager.GET_SIGNATURES, sigFlags).withIndex()) {
             try {
                 val info = pm.getPackageArchiveInfo(path, flags) ?: continue
-                info.applicationInfo?.let {
-                    it.sourceDir = path
-                    it.publicSourceDir = path
+                if (firstInfo == null) firstInfo = info
+                if (n > 0) {
+                    // Bilinen çözüm: kaynak yolunu dosyaya ayarlayıp yeniden oku.
+                    info.applicationInfo?.let {
+                        it.sourceDir = path
+                        it.publicSourceDir = path
+                    }
                 }
-                certs(info)?.let { return Pair(first, it) }
+                certs(info)?.let { return Pair(firstInfo ?: info, it) }
             } catch (e: Exception) {
-                android.util.Log.w("flowy", "arşiv imzası okunamadı: $e")
+                android.util.Log.w("flowy", "arşiv imzası okunamadı (yol $n): $e")
             }
         }
-        return Pair(first, null)
+        return firstInfo?.let { Pair(it, null) }
     }
 
     /**
@@ -197,7 +212,7 @@ object UpdateBridge {
                 if (activity is android.app.NativeActivity) {
                     launchPendingConfirm(activity)
                     // Arka planda ağı kesilen indirme öne gelince kaldığı yerden sürsün (kod 10).
-                    deliver(10)
+                    deliver(10, 0)
                 }
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
@@ -282,10 +297,10 @@ object UpdateBridge {
     /**
      * PackageInstaller oturumu açar, APK'yı yazar ve işler. Önce Flowy'nin eski (artık gereksiz)
      * oturumları bırakılır. Sistem onay penceresini açma ve sonuç [UpdateReceiver] üzerinden gelir.
-     * `null`: oturum işlendi; aksi hâlde hata iletisi. `title`/`text`: bildirim metni (Rust çevirir).
+     * Başarıda `ok:<oturum kimliği>`; aksi hâlde hata iletisi. `title`/`text`: bildirim metni (Rust çevirir).
      */
     @JvmStatic
-    fun install(path: String, title: String, text: String): String? {
+    fun install(path: String, title: String, text: String): String {
         val c = ctx() ?: return "bağlam yok"
         val file = File(path)
         if (!file.isFile) return "dosya yok"
@@ -293,6 +308,7 @@ object UpdateBridge {
         notifText = text
         hookLifecycle(c)
         clearPending(c)
+        activeSession = -1
         val installer = c.packageManager.packageInstaller
         try {
             for (s in installer.mySessions) {
@@ -319,7 +335,8 @@ object UpdateBridge {
                 val pending = PendingIntent.getBroadcast(c, sessionId, intent, flags)
                 session.commit(pending.intentSender)
             }
-            return null
+            activeSession = sessionId
+            return "ok:$sessionId"
         } catch (e: Exception) {
             android.util.Log.w("flowy", "kurulum oturumu başarısız: $e")
             if (sessionId >= 0) {
@@ -333,14 +350,14 @@ object UpdateBridge {
     }
 
     /** [UpdateReceiver]: oturum sonucu Rust'a (süreç yeniden başladıysa sessizce yutulur). */
-    internal fun deliver(code: Int) {
+    internal fun deliver(code: Int, session: Int) {
         try {
-            nativeInstallStatus(code)
+            nativeInstallStatus(code, session)
         } catch (e: UnsatisfiedLinkError) {
             android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
         }
     }
 
     @JvmStatic
-    private external fun nativeInstallStatus(code: Int)
+    private external fun nativeInstallStatus(code: Int, session: Int)
 }

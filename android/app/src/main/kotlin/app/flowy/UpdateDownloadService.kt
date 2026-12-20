@@ -17,45 +17,82 @@ import android.os.IBinder
  * (`blocked=APP_BACKGROUND`), ön plan hizmeti bunu önler. İndirme Rust'ta yapılır; bu yalnız
  * bildirimi gösterir. Bildirim izni reddedilse de hizmet çalışır (yalnız bildirim görünmez).
  * Medya (Media3) hizmetiyle ilgisi yoktur.
+ *
+ * Yaşam döngüsü tek kilitle ([LOCK]) sıralanır; her `onStartCommand` ne olursa olsun önce
+ * `startForeground` çağırır (Android, `startForegroundService` sonrası bunu şart koşar), sonra
+ * gerekiyorsa kendini durdurur.
  */
 class UpdateDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!wanted) {
-            // Başlatma ile durdurma yarıştı: indirme zaten bitti.
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        instance = this
-        val n = build(this, percent, text)
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIFICATION_ID, n)
+        synchronized(LOCK) {
+            // Her başlatmada ön plana çık; bildirim kurulamazsa en yalın bildirimle bile olsa.
+            val n = try {
+                build(this, percent, text)
+            } catch (e: Exception) {
+                android.util.Log.w("flowy", "güncelleme bildirimi kurulamadı: $e")
+                fallbackNotification(this)
             }
-        } catch (e: Exception) {
-            android.util.Log.w("flowy", "güncelleme ön plan hizmeti başlatılamadı: $e")
-            wanted = false
-            stopSelf()
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIFICATION_ID, n)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("flowy", "güncelleme ön plan hizmeti başlatılamadı: $e")
+                wanted = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (!wanted) {
+                // Başlatma ile durdurma yarıştı (indirme zaten bitti ya da iptal edildi).
+                stopForeground(true)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            instance = this
         }
         return START_NOT_STICKY
     }
 
+    /** Android 15: `dataSync` süre sınırı doldu; hizmet hemen durmak zorunda (yoksa süreç ANR olur). */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        synchronized(LOCK) {
+            wanted = false
+            if (instance === this) instance = null
+        }
+        android.util.Log.w("flowy", "güncelleme ön plan hizmeti süre sınırına ulaştı")
+        stopForeground(true)
+        stopSelf()
+    }
+
     override fun onDestroy() {
-        if (instance === this) instance = null
+        synchronized(LOCK) {
+            if (instance === this) instance = null
+        }
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL_ID = "flowy_update_download"
         private const val NOTIFICATION_ID = 7702
+        private val LOCK = Any()
 
+        // Aşağıdakiler yalnız LOCK altında yazılır.
         @Volatile private var wanted = false
         @Volatile private var percent = 0
         @Volatile private var text = ""
         @Volatile private var instance: UpdateDownloadService? = null
+
+        private fun fallbackNotification(c: Context): Notification =
+            (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(c))
+                .setSmallIcon(R.drawable.ic_stat_flowy)
+                .setContentTitle("Flowy")
+                .setOngoing(true)
+                .build()
 
         private fun build(c: Context, pct: Int, msg: String): Notification {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -73,7 +110,7 @@ class UpdateDownloadService : Service() {
             return (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, CHANNEL_ID)
             else @Suppress("DEPRECATION") Notification.Builder(c))
                 .setSmallIcon(R.drawable.ic_stat_flowy)
-                .setContentTitle(msg)
+                .setContentTitle(msg.ifEmpty { "Flowy" })
                 .setProgress(100, pct.coerceIn(0, 100), false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -84,41 +121,42 @@ class UpdateDownloadService : Service() {
         /**
          * İndirme başladı/ilerledi (`pct` 0..100) ya da bitti (`pct < 0`). Hizmet yalnız Flowy
          * görünürken başlatılır (Android 12+ ön plan hizmeti kısıtı); başlatılamazsa indirme
-         * yine sürer, kesilirse Range ile devam eder.
+         * yine sürer, kesilirse Range ile devam eder. Tüm geçişler [LOCK] altında sıralanır.
          */
         @JvmStatic
         fun update(c: Context, pct: Int, msg: String, canStart: Boolean) {
-            if (pct < 0) {
-                wanted = false
-                instance?.stopForeground(true)
-                instance?.stopSelf()
-                if (instance == null) {
+            synchronized(LOCK) {
+                if (pct < 0) {
+                    wanted = false
+                    val running = instance
+                    instance = null
+                    if (running != null) {
+                        running.stopForeground(true)
+                        running.stopSelf()
+                    }
+                    // Başlatma henüz teslim edilmediyse `onStartCommand` wanted=false görüp durur.
+                    return
+                }
+                percent = pct
+                text = msg
+                val running = instance
+                if (running != null) {
                     try {
-                        c.stopService(Intent(c, UpdateDownloadService::class.java))
+                        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(NOTIFICATION_ID, build(c, pct, msg))
                     } catch (_: Exception) {
                     }
+                    return
                 }
-                return
-            }
-            percent = pct
-            text = msg
-            val running = instance
-            if (running != null) {
+                if (wanted || !canStart) return
+                wanted = true
                 try {
-                    val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(NOTIFICATION_ID, build(c, pct, msg))
-                } catch (_: Exception) {
+                    val i = Intent(c, UpdateDownloadService::class.java)
+                    if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+                } catch (e: Exception) {
+                    wanted = false
+                    android.util.Log.w("flowy", "güncelleme hizmeti başlatılamadı: $e")
                 }
-                return
-            }
-            if (wanted || !canStart) return
-            wanted = true
-            try {
-                val i = Intent(c, UpdateDownloadService::class.java)
-                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
-            } catch (e: Exception) {
-                wanted = false
-                android.util.Log.w("flowy", "güncelleme hizmeti başlatılamadı: $e")
             }
         }
     }

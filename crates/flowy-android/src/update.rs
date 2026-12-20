@@ -97,7 +97,7 @@ impl Platform for Update {
         }
     }
 
-    fn install(&self, path: &Path, title: &str, text: &str) -> Result<(), String> {
+    fn install(&self, path: &Path, title: &str, text: &str) -> Result<i32, String> {
         let out = self
             .call(|env, cls| {
                 let p = env.new_string(path.to_string_lossy())?;
@@ -116,15 +116,19 @@ impl Platform for Update {
                     )?
                     .l()?;
                 if obj.is_null() {
-                    return Ok(None);
+                    return Ok(String::new());
                 }
                 let s: String = env.get_string(&JString::from(obj))?.into();
-                Ok(Some(s))
+                Ok(s)
             })
             .ok_or_else(|| "JNI çağrısı başarısız".to_string())?;
-        match out {
-            None => Ok(()),
-            Some(e) => Err(e),
+        // Kotlin: başarıda `ok:<oturum kimliği>`, aksi hâlde hata iletisi.
+        match out
+            .strip_prefix("ok:")
+            .and_then(|id| id.parse::<i32>().ok())
+        {
+            Some(id) => Ok(id),
+            None => Err(out),
         }
     }
 
@@ -142,15 +146,16 @@ impl Platform for Update {
     }
 }
 
-/// Kotlin `UpdateBridge.nativeInstallStatus(code)`: kurulum oturumunun sonucu.
+/// Kotlin `UpdateBridge.nativeInstallStatus(code, session)`: kurulum oturumunun sonucu.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_flowy_UpdateBridge_nativeInstallStatus(
     _env: JNIEnv,
     _class: JClass,
     code: jni::sys::jint,
+    session: jni::sys::jint,
 ) {
-    log::info!("kurulum durumu: {code}");
-    on_install_status(code);
+    log::info!("kurulum durumu: {code} (oturum {session})");
+    on_install_status(code, session);
 }
 
 /// Sınıf yükleyiciden `UpdateBridge`'i bulur, yerel yöntemini kaydeder ve köprüyü kurar.
@@ -173,7 +178,7 @@ pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> Result<(), Stri
         JClass::from(reg),
         &[jni::NativeMethod {
             name: "nativeInstallStatus".into(),
-            sig: "(I)V".into(),
+            sig: "(II)V".into(),
             fn_ptr: Java_app_flowy_UpdateBridge_nativeInstallStatus as *mut std::ffi::c_void,
         }],
     )

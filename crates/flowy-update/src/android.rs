@@ -205,18 +205,22 @@ pub(crate) fn evaluate_android(
     Ok(AndroidCheck::NotYetAvailable(latest.clone()))
 }
 
-/// Removes invisible Unicode format characters (category Cf: bidi overrides, zero-width marks, …)
+/// Unicode general category `Cf` (format characters), complete for Unicode 16: soft hyphen,
+/// Arabic/Syriac number marks, bidi controls and overrides, zero-width marks, invisible math
+/// operators, interlinear annotation, tag characters, and the script-specific format controls.
+fn is_format_char(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Removes invisible Unicode format characters (category `Cf`: bidi overrides, zero-width marks, …)
 /// from notes, except U+200D (ZWJ), which emoji need.
 pub(crate) fn strip_format_chars(text: &str) -> String {
     text.chars()
-        .filter(|&c| {
-            c == '\u{200D}'
-                || !matches!(c as u32,
-                    0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x08E2 | 0x180E
-                    | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF
-                    | 0xFFF9..=0xFFFB | 0x110BD | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
-                    | 0xE0001 | 0xE0020..=0xE007F)
-        })
+        .filter(|&c| c == '\u{200D}' || !is_format_char(c))
         .collect()
 }
 
@@ -797,6 +801,13 @@ mod tests {
     fn notes_lose_invisible_format_characters_but_keep_emoji_joiners() {
         let raw = "a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}e👨\u{200D}👩";
         assert_eq!(strip_format_chars(raw), "abcde👨\u{200D}👩");
+        // Tablonun eksik kalmış eski hâlinin kaçırdığı Cf karakterleri (L2).
+        assert_eq!(
+            strip_format_chars("a\u{890}b\u{891}c\u{110CD}d\u{13430}e\u{E0041}f"),
+            "abcdef"
+        );
+        // Cf olmayan komşular kalır (U+2065 atanmamış, U+0888 Lm, U+2070 üst simge sıfır).
+        assert_eq!(strip_format_chars("\u{2070}\u{0888}x"), "\u{2070}\u{0888}x");
     }
 
     #[test]
