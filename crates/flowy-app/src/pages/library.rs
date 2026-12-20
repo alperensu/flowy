@@ -117,13 +117,15 @@ pub fn lan_covers(
         .iter()
         .filter_map(|l| {
             let jsons = st
-                .lan_mirror_playlist_entries(host_id, &l.playlist_id)
+                .lan_mirror_playlist_entries_head(host_id, &l.playlist_id, super::MOSAIC_SCAN)
                 .unwrap_or_default();
             let url = lan_cover_url(st, host_id, &jsons);
             (!url.is_empty()).then(|| (l.playlist_id.clone(), url))
         })
         .collect();
-    let likes = st.lan_mirror_likes(host_id).unwrap_or_default();
+    let likes = st
+        .lan_mirror_likes_head(host_id, super::MOSAIC_SCAN)
+        .unwrap_or_default();
     (covers, lan_cover_url(st, host_id, &likes))
 }
 
@@ -411,7 +413,7 @@ pub fn lan_library_entries(st: &flowy_store::Store) -> Vec<LanLibEntry> {
         .into_iter()
         .map(|host| {
             let playlists = st.lan_mirror_playlists(&host.host_id).unwrap_or_default();
-            let likes = st.lan_mirror_likes(&host.host_id).map_or(0, |v| v.len());
+            let likes = st.lan_mirror_likes_count(&host.host_id).unwrap_or(0);
             let (covers, likes_cover) = lan_covers(st, &host.host_id, &playlists);
             LanLibEntry {
                 host,
