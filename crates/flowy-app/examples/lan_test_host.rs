@@ -66,9 +66,17 @@ fn main() -> anyhow::Result<()> {
     // İsteğe bağlı: YouTube şarkılı 2 liste + beğeniler (yalnız bu geçici veri klasöründe).
     if std::env::var_os("FLOWY_LAN_SEED").is_some() {
         let store = service.receiver().store().clone();
+        // FLOWY_LAN_SEED_IDS: virgülle ayrılmış gerçek YouTube video kimlikleri (kapak denemesi);
+        // yoksa uydurma kimlikler.
+        let ids: Vec<String> = std::env::var("FLOWY_LAN_SEED_IDS")
+            .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+            .unwrap_or_default();
         let mk = |n: u32| flowy_plugin_api::Track {
             provider: "ytmusic".into(),
-            id: format!("seed{n}"),
+            id: ids
+                .get(n as usize - 1)
+                .cloned()
+                .unwrap_or_else(|| format!("seed{n}")),
             title: format!("Deneme şarkısı {n}"),
             artists: vec![flowy_plugin_api::ArtistRef {
                 id: None,

@@ -24,7 +24,7 @@ pub use pairing::{
 };
 pub use receiver::{
     DEFAULT_OFFLINE_QUOTA, LanReceiver, MAX_OFFLINE_TRACK_BYTES, PairCancel, ReceiverConfig,
-    RefreshReport,
+    RefreshReport, mirror_entries_to_tracks, ref_thumbnails,
 };
 pub use server::{HostConfig, LanHost};
 pub use tls::{HostIdentity, ensure_private, fingerprint_of, write_private};

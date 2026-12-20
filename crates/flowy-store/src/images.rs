@@ -272,7 +272,8 @@ impl ImageCache {
     fn fetch_decoded(&self, url: &str, size_px: u32) -> anyhow::Result<RgbaImage> {
         let bytes = self.download(url)?;
         let _permit = self.gate.acquire();
-        Ok(fit_within(decode(&bytes)?, size_px))
+        let img = crop_ytimg_letterbox(url, decode(&bytes)?);
+        Ok(fit_within(img, size_px))
     }
 
     fn load_disk(&self, path: &Path) -> Option<RgbaImage> {
@@ -572,6 +573,38 @@ fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     Ok(img)
 }
 
+/// `i.ytimg.com/vi/<id>/hqdefault.jpg` 4:3 çerçevenin içine 16:9 görüntüyü siyah bantlarla
+/// koyar; yalnız bu adres biçiminde ve görsel tam 4:3 ise ortadaki 16:9 alan kesilir.
+/// Başka adresler ve oranlar olduğu gibi kalır.
+fn crop_ytimg_letterbox(url: &str, img: DynamicImage) -> DynamicImage {
+    if !is_ytimg_hqdefault(url) {
+        return img;
+    }
+    let (w, h) = (img.width(), img.height());
+    if w < 4 || w % 4 != 0 || h * 4 != w * 3 {
+        return img;
+    }
+    let content_h = w / 16 * 9;
+    if content_h == 0 || content_h >= h {
+        return img;
+    }
+    img.crop_imm(0, (h - content_h) / 2, w, content_h)
+}
+
+fn is_ytimg_hqdefault(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if u.scheme() != "https" || u.host_str() != Some("i.ytimg.com") {
+        return false;
+    }
+    let mut seg = u.path_segments().into_iter().flatten();
+    matches!(
+        (seg.next(), seg.next(), seg.next(), seg.next()),
+        (Some("vi"), Some(id), Some("hqdefault.jpg"), None) if !id.is_empty()
+    )
+}
+
 fn fit_within(img: DynamicImage, size_px: u32) -> RgbaImage {
     let size_px = size_px.max(1);
     if img.width() > size_px || img.height() > size_px {
@@ -647,4 +680,58 @@ pub(crate) fn blur_and_darken(src: &RgbaImage, sigma: f32, darken: f32) -> RgbaI
         px[3] = 255;
     }
     RgbaImage::from_raw(w as u32, h as u32, a).expect("boyutlar tutarlı")
+}
+
+#[cfg(test)]
+mod letterbox_tests {
+    use super::*;
+
+    fn img(w: u32, h: u32) -> DynamicImage {
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(w, h, image::Rgba([1, 2, 3, 255])))
+    }
+    const HQ: &str = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+
+    #[test]
+    fn hqdefault_4_3_is_cropped_to_16_9_center() {
+        let mut src = RgbaImage::from_pixel(480, 360, image::Rgba([0, 0, 0, 255]));
+        src.put_pixel(10, 45, image::Rgba([9, 9, 9, 255]));
+        let out = crop_ytimg_letterbox(HQ, DynamicImage::ImageRgba8(src)).to_rgba8();
+        assert_eq!(out.dimensions(), (480, 270));
+        assert_eq!(out.get_pixel(10, 0).0, [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn other_urls_are_untouched() {
+        for u in [
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg/x",
+            "https://i.ytimg.com/vi//hqdefault.jpg",
+            "https://evil.example/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "http://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "https://lh3.googleusercontent.com/abc=w544-h544",
+            "not a url",
+        ] {
+            assert_eq!(crop_ytimg_letterbox(u, img(480, 360)).height(), 360, "{u}");
+        }
+    }
+
+    #[test]
+    fn non_4_3_sizes_are_left_alone() {
+        for (w, h) in [
+            (480, 480),
+            (1280, 720),
+            (480, 270),
+            (640, 480),
+            (479, 359),
+            (3, 2),
+        ] {
+            let out = crop_ytimg_letterbox(HQ, img(w, h));
+            let expect = if (w, h) == (640, 480) {
+                (640, 360)
+            } else {
+                (w, h)
+            };
+            assert_eq!((out.width(), out.height()), expect, "{w}x{h}");
+        }
+    }
 }

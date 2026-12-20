@@ -93,6 +93,38 @@ pub struct LanLibEntry {
     pub host: flowy_store::LanHostRecord,
     pub playlists: Vec<flowy_store::MirrorPlaylist>,
     pub likes: usize,
+    /// Liste kapakları (liste kimliği → mozaik adresi); kapağı olmayan listeler yoktur.
+    pub covers: HashMap<String, String>,
+    /// Beğenilerin kapağı (mozaik adresi); yoksa boş (bilgisayar simgesi).
+    pub likes_cover: String,
+}
+
+/// Aynadaki girdilerin (`entry_json`) ilk şarkılarından kapak: masaüstündeki yerel listelerle
+/// aynı kural (`mosaic_art_url`: ilk dört farklı kapaktan mozaik, azsa ilk kapak, yoksa boş).
+pub fn lan_cover_url(st: &flowy_store::Store, host_id: &str, jsons: &[String]) -> String {
+    let head = flowy_lan::mirror_entries_to_tracks(st, host_id, jsons, super::MOSAIC_SCAN)
+        .unwrap_or_default();
+    super::mosaic_art_url(&head, super::CARD_ART_PX)
+}
+
+/// Bir bilgisayarın liste ve beğeni kapakları.
+pub fn lan_covers(
+    st: &flowy_store::Store,
+    host_id: &str,
+    playlists: &[flowy_store::MirrorPlaylist],
+) -> (HashMap<String, String>, String) {
+    let covers = playlists
+        .iter()
+        .filter_map(|l| {
+            let jsons = st
+                .lan_mirror_playlist_entries(host_id, &l.playlist_id)
+                .unwrap_or_default();
+            let url = lan_cover_url(st, host_id, &jsons);
+            (!url.is_empty()).then(|| (l.playlist_id.clone(), url))
+        })
+        .collect();
+    let likes = st.lan_mirror_likes(host_id).unwrap_or_default();
+    (covers, lan_cover_url(st, host_id, &likes))
 }
 
 fn card(
@@ -170,38 +202,42 @@ pub fn lan_host_card(h: &flowy_store::LanHostRecord, tracks: u64) -> CardItem {
 }
 
 /// Bağlı bir bilgisayarın yayınladığı liste.
-pub fn lan_list_card(h: &flowy_store::LanHostRecord, l: &flowy_store::MirrorPlaylist) -> CardItem {
+pub fn lan_list_card(
+    h: &flowy_store::LanHostRecord,
+    l: &flowy_store::MirrorPlaylist,
+    cover: &str,
+) -> CardItem {
     card(
         "lanlist",
         super::LanView::Playlist(l.playlist_id.clone()).route_id(&h.host_id),
         l.name.clone(),
         format!("{} · {}", h.label, tn("{n} şarkı", l.track_count as usize)),
         false,
-        String::new(),
+        cover.to_string(),
     )
 }
 
 /// Ana kitaplıkta bağlı bilgisayarın beğenileri ("Beğenilenler · <bilgisayar>").
-pub fn lan_likes_library_card(h: &flowy_store::LanHostRecord, n: usize) -> CardItem {
+pub fn lan_likes_library_card(h: &flowy_store::LanHostRecord, n: usize, cover: &str) -> CardItem {
     card(
         "lanlikes",
         super::LanView::Likes.route_id(&h.host_id),
         tf("Beğenilenler · {host}", &[("host", &h.label)]),
         tn("{n} şarkı", n),
         false,
-        String::new(),
+        cover.to_string(),
     )
 }
 
 /// Bağlı bir bilgisayarın paylaştığı beğeniler.
-pub fn lan_likes_card(h: &flowy_store::LanHostRecord, n: usize) -> CardItem {
+pub fn lan_likes_card(h: &flowy_store::LanHostRecord, n: usize, cover: &str) -> CardItem {
     card(
         "lanlikes",
         super::LanView::Likes.route_id(&h.host_id),
         t("Beğeniler").into(),
         format!("{} · {}", h.label, tn("{n} şarkı", n)),
         false,
-        String::new(),
+        cover.to_string(),
     )
 }
 
@@ -376,10 +412,13 @@ pub fn lan_library_entries(st: &flowy_store::Store) -> Vec<LanLibEntry> {
         .map(|host| {
             let playlists = st.lan_mirror_playlists(&host.host_id).unwrap_or_default();
             let likes = st.lan_mirror_likes(&host.host_id).map_or(0, |v| v.len());
+            let (covers, likes_cover) = lan_covers(st, &host.host_id, &playlists);
             LanLibEntry {
                 host,
                 playlists,
                 likes,
+                covers,
+                likes_cover,
             }
         })
         .filter(|e| !e.playlists.is_empty() || e.likes > 0)
@@ -413,7 +452,7 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
             inp.lan
                 .iter()
                 .filter(|e| e.likes > 0)
-                .map(|e| lan_likes_library_card(&e.host, e.likes)),
+                .map(|e| lan_likes_library_card(&e.host, e.likes, &e.likes_cover)),
         );
         v.extend(inp.local_count.map(local_library_card));
         v.extend(smart_playlist_cards(inp.smart));
@@ -434,7 +473,13 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
                 }),
         );
         for e in inp.lan {
-            v.extend(e.playlists.iter().map(|l| lan_list_card(&e.host, l)));
+            v.extend(e.playlists.iter().map(|l| {
+                lan_list_card(
+                    &e.host,
+                    l,
+                    e.covers.get(&l.playlist_id).map_or("", String::as_str),
+                )
+            }));
         }
         v
     };

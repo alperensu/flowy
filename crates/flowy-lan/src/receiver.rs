@@ -544,50 +544,7 @@ impl LanReceiver {
     }
 
     fn entries_to_tracks(&self, host_id: &str, jsons: Vec<String>) -> anyhow::Result<Vec<Track>> {
-        let mut out = Vec::new();
-        for j in jsons {
-            let Ok(entry) = serde_json::from_str::<LanEntry>(&j) else {
-                continue;
-            };
-            match entry {
-                LanEntry::Local { track_id } => {
-                    if let Some(t) = self.store.lan_mirror_track(host_id, &track_id)? {
-                        out.push(t.to_track(host_id));
-                    }
-                }
-                LanEntry::Ref {
-                    provider,
-                    id,
-                    title,
-                    artists,
-                    album,
-                    duration_ms,
-                } => {
-                    // A reference never becomes a `lan` or `local` track.
-                    if provider == LAN_PROVIDER || provider == flowy_store::LOCAL_PROVIDER {
-                        continue;
-                    }
-                    out.push(Track {
-                        provider,
-                        id,
-                        title,
-                        artists: artists
-                            .into_iter()
-                            .map(|name| ArtistRef { id: None, name })
-                            .collect(),
-                        album: album.map(|name| AlbumRef {
-                            id: String::new(),
-                            name,
-                        }),
-                        duration_ms,
-                        thumbnails: Vec::new(),
-                        explicit: false,
-                        view_count: None,
-                    });
-                }
-            }
-        }
-        Ok(out)
+        mirror_entries_to_tracks(&self.store, host_id, &jsons, usize::MAX)
     }
 
     pub fn playlist_tracks(&self, host_id: &str, playlist_id: &str) -> anyhow::Result<Vec<Track>> {
@@ -1109,6 +1066,75 @@ fn parse_content_range(v: &str) -> Option<(u64, u64)> {
     Some((a, total.trim().parse().ok()?))
 }
 
+/// Aynadaki liste/beğeni girdilerini (`entry_json`) şarkıya çevirir; en çok `limit` şarkı döner.
+/// Başvuru girdisinin (YouTube Music) kapağı video kimliğinden türetilir; başka sağlayıcılar
+/// ve geçersiz kimlikler kapaksız kalır. Kapak seçimi için ilk girdileri okuyan kitaplık
+/// kartları da bunu kullanır.
+pub fn mirror_entries_to_tracks(
+    store: &flowy_store::Store,
+    host_id: &str,
+    jsons: &[String],
+    limit: usize,
+) -> anyhow::Result<Vec<Track>> {
+    let mut out = Vec::new();
+    for j in jsons {
+        if out.len() >= limit {
+            break;
+        }
+        let Ok(entry) = serde_json::from_str::<LanEntry>(j) else {
+            continue;
+        };
+        match entry {
+            LanEntry::Local { track_id } => {
+                if let Some(t) = store.lan_mirror_track(host_id, &track_id)? {
+                    out.push(t.to_track(host_id));
+                }
+            }
+            LanEntry::Ref {
+                provider,
+                id,
+                title,
+                artists,
+                album,
+                duration_ms,
+            } => {
+                // A reference never becomes a `lan` or `local` track.
+                if provider == LAN_PROVIDER || provider == flowy_store::LOCAL_PROVIDER {
+                    continue;
+                }
+                out.push(Track {
+                    thumbnails: ref_thumbnails(&provider, &id),
+                    provider,
+                    id,
+                    title,
+                    artists: artists
+                        .into_iter()
+                        .map(|name| ArtistRef { id: None, name })
+                        .collect(),
+                    album: album.map(|name| AlbumRef {
+                        id: String::new(),
+                        name,
+                    }),
+                    duration_ms,
+                    explicit: false,
+                    view_count: None,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Bir başvuru girdisinin kapağı: yalnız YouTube Music ve geçerli video kimliği için
+/// (kimlikten türetilir, ağ yok); diğer her durumda boş.
+pub fn ref_thumbnails(provider: &str, id: &str) -> Vec<flowy_plugin_api::Thumbnail> {
+    if provider == flowy_ytmusic::PROVIDER_ID {
+        flowy_ytmusic::video_thumbnails(id)
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1121,6 +1147,52 @@ mod tests {
         assert!(!valid_file_name(
             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.audio.part"
         ));
+    }
+
+    #[test]
+    fn ref_thumbnails_only_for_ytmusic_with_valid_id() {
+        let ok = ref_thumbnails("ytmusic", "dQw4w9WgXcQ");
+        assert_eq!(ok.len(), 1);
+        assert_eq!(
+            ok[0].url,
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        );
+        assert!(ref_thumbnails("spotify", "dQw4w9WgXcQ").is_empty());
+        assert!(ref_thumbnails("lan", "dQw4w9WgXcQ").is_empty());
+        for bad in [
+            "",
+            "x",
+            "../../a/b/c/d",
+            "https://e.example/a",
+            "dQw4w9WgXcQ?x=1",
+        ] {
+            assert!(ref_thumbnails("ytmusic", bad).is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mirror_entries_get_covers_and_respect_limit() {
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        let r = |provider: &str, id: &str| {
+            serde_json::json!({
+                "kind": "ref", "provider": provider, "id": id, "title": "T",
+                "artists": ["A"], "album": null, "duration_ms": null
+            })
+            .to_string()
+        };
+        let jsons = vec![
+            "not json".to_string(),
+            r("ytmusic", "dQw4w9WgXcQ"),
+            r("ytmusic", "../../evil"),
+            r("spotify", "dQw4w9WgXcQ"),
+            r("lan", "dQw4w9WgXcQ"),
+            r("ytmusic", "9bZkp7q19f0"),
+        ];
+        let all = mirror_entries_to_tracks(&store, "h", &jsons, usize::MAX).unwrap();
+        let covers: Vec<usize> = all.iter().map(|t| t.thumbnails.len()).collect();
+        assert_eq!(covers, [1, 0, 0, 1]);
+        let two = mirror_entries_to_tracks(&store, "h", &jsons, 2).unwrap();
+        assert_eq!(two.len(), 2);
     }
 
     #[test]
