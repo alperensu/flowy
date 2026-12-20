@@ -2017,6 +2017,10 @@ msgstr "Contribuir para o contador de reproduções do Flowy"
 msgid "Flowy dinlenme sayacına katkıda bulunmak ister misin?"
 msgstr "Quer contribuir para o contador de reproduções do Flowy?"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Flowy güncellemesi indiriliyor %{percent}"
+msgstr "Baixando a atualização do Flowy %{percent}"
+
 #: crates/flowy-app/src/prefs.rs
 msgid "Flowy hakkında"
 msgstr "Sobre o Flowy"

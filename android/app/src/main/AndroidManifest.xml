@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Bildirim izni çalmanın koşulu değildir: izin istenmez, medya bildirimi yine de gösterilir. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Uygulama içi güncelleme: APK'yı PackageInstaller ile kurar (kullanıcı sistem penceresinde onaylar). -->
@@ -39,6 +40,12 @@
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false" />
+
+        <!-- Güncelleme indirmesi sürerken süreci ön planda tutar (yalnız indirme etkinken çalışır). -->
+        <service
+            android:name=".UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Medya oturumu: ön plan hizmeti (mediaPlayback). Çalma motoru Rust'ta, bu yalnız platform köprüsü. -->
         <service

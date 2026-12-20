@@ -127,6 +127,19 @@ impl Platform for Update {
             Some(e) => Err(e),
         }
     }
+
+    fn download_notice(&self, percent: i32, text: &str) {
+        let _ = self.call(|env, cls| {
+            let t = env.new_string(text)?;
+            env.call_static_method(
+                cls,
+                "downloadNotice",
+                "(ILjava/lang/String;)V",
+                &[JValue::Int(percent), JValue::Object(&t)],
+            )?;
+            Ok(())
+        });
+    }
 }
 
 /// Kotlin `UpdateBridge.nativeInstallStatus(code)`: kurulum oturumunun sonucu.

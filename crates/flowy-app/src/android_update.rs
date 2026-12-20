@@ -74,6 +74,9 @@ pub trait Platform: Send + Sync {
     /// PackageInstaller oturumu açıp kurulumu başlatır; sonuç [`on_install_status`] ile gelir.
     /// `title`/`text`: onay arka plandayken gösterilen bildirimin (çevrilmiş) metni.
     fn install(&self, path: &Path, title: &str, text: &str) -> Result<(), String>;
+    /// İndirme ön plan hizmeti (Android, arka planda ağı korur): `percent` 0..=100 ilerleme
+    /// bildirimini açar/günceller, `< 0` hizmeti durdurur. `text`: çevrilmiş bildirim başlığı.
+    fn download_notice(&self, _percent: i32, _text: &str) {}
 }
 
 static PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();
@@ -779,14 +782,20 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
         return;
     };
     publish(downloading_view(&ver, 0));
+    let platform = cx.platform.clone();
+    platform.download_notice(0, &download_notice_text(0));
     LAST_PROGRESS.store(u64::MAX, Ordering::Relaxed);
     let mut on_progress = |done: u64, total: u64| {
         let pct = (done * 100).checked_div(total).unwrap_or(0).min(100);
         if LAST_PROGRESS.swap(pct, Ordering::Relaxed) != pct {
             publish(downloading_view(&ver, pct as i32));
+            platform.download_notice(pct as i32, &download_notice_text(pct as i32));
         }
     };
-    let path = match updater.download_verified(&update, &cx.dir, &cx.cancel, &mut on_progress) {
+    let downloaded = updater.download_verified(&update, &cx.dir, &cx.cancel, &mut on_progress);
+    // Biten, başarısız ya da iptal edilen her indirmede ön plan hizmeti durur.
+    platform.download_notice(-1, "");
+    let path = match downloaded {
         Ok(p) => p,
         Err(UpdateError::Cancelled) => {
             clear_dir(&cx.dir);
@@ -841,6 +850,13 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
             fail(cx, &ver, t("Kurulum başlatılamadı.").into());
         }
     }
+}
+
+fn download_notice_text(pct: i32) -> String {
+    tf(
+        "Flowy güncellemesi indiriliyor %{percent}",
+        &[("percent", &pct)],
+    )
 }
 
 fn downloading_view(ver: &str, pct: i32) -> View {

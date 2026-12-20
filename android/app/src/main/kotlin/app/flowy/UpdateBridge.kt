@@ -262,6 +262,13 @@ object UpdateBridge {
         }
     }
 
+    /** İndirme ön plan hizmeti: `percent` 0..100 ilerleme, < 0 bitti (Rust `download_notice`). */
+    @JvmStatic
+    fun downloadNotice(percent: Int, text: String) {
+        val c = ctx() ?: return
+        UpdateDownloadService.update(c, percent, text, isForeground(c))
+    }
+
     /** Oturum sona erdi (kurulum, iptal ya da hata): saklanan intent ve bildirim temizlenir. */
     internal fun clearPending(c: Context) {
         pendingConfirm = null

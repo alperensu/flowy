@@ -2009,6 +2009,10 @@ msgstr "Flowy の再生数集計に協力"
 msgid "Flowy dinlenme sayacına katkıda bulunmak ister misin?"
 msgstr "Flowy の再生数集計に協力しますか？"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Flowy güncellemesi indiriliyor %{percent}"
+msgstr "Flowy のアップデートをダウンロード中 %{percent}"
+
 #: crates/flowy-app/src/prefs.rs
 msgid "Flowy hakkında"
 msgstr "Flowy について"

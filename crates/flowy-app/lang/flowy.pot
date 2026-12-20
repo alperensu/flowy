@@ -2015,6 +2015,10 @@ msgstr ""
 msgid "Flowy dinlenme sayacına katkıda bulunmak ister misin?"
 msgstr ""
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Flowy güncellemesi indiriliyor %{percent}"
+msgstr ""
+
 #: crates/flowy-app/src/prefs.rs
 msgid "Flowy hakkında"
 msgstr ""
