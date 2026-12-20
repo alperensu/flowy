@@ -83,20 +83,59 @@ pub struct LibraryInput<'a> {
     /// Çalınabilir yerel şarkı sayısı; `Some` ise "Yerel müzik" kartı (en üst düzeyde, Hepsi
     /// ve Listeler filtresinde) gösterilir. `None`: kart yok.
     pub local_count: Option<usize>,
-    /// Telefonda: bağlı bilgisayarların aynadaki listeleri ve beğenileri (Tümü ve Listeler'de
-    /// kart olarak). Masaüstünde boş verilir.
+    /// Telefonda: bağlı bilgisayarların aynadaki listeleri (Tümü ve Listeler'de kart olarak).
+    /// Bilgisayarın beğenileri ayrı kart değildir: telefonun Beğenilenler listesine karışır
+    /// (`merge_liked`). Masaüstünde boş verilir.
     pub lan: &'a [LanLibEntry],
 }
 
-/// Bağlı bir bilgisayarın aynadaki listeleri ve beğeni sayısı (ana kitaplık kartları için).
+/// Bağlı bir bilgisayarın aynadaki listeleri (ana kitaplık kartları için).
 pub struct LanLibEntry {
     pub host: flowy_store::LanHostRecord,
     pub playlists: Vec<flowy_store::MirrorPlaylist>,
-    pub likes: usize,
     /// Liste kapakları (liste kimliği → mozaik adresi); kapağı olmayan listeler yoktur.
     pub covers: HashMap<String, String>,
-    /// Beğenilerin kapağı (mozaik adresi); yoksa boş (bilgisayar simgesi).
-    pub likes_cover: String,
+}
+
+/// Telefonun beğenilerine bilgisayarların beğenilerini karıştırır: önce telefonunkiler (kendi
+/// sırasıyla, yeniden eskiye), ardından bilgisayarlarınkiler (aynadaki sırasıyla). Aynada
+/// beğeni zamanı olmadığından zamana göre iç içe sıralanamaz. Aynı şarkı (`sağlayıcı:kimlik`)
+/// bir kez görünür; telefonun kendi kaydı kazanır.
+pub fn merge_liked(local: Vec<Track>, mirror: Vec<Track>) -> Vec<Track> {
+    let mut seen: HashSet<String> = HashSet::new();
+    local
+        .into_iter()
+        .chain(mirror)
+        .filter(|t| seen.insert(flowy_core::track_key(t)))
+        .collect()
+}
+
+/// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), bilgisayar sırasıyla.
+pub fn mirror_liked_tracks(st: &flowy_store::Store) -> Vec<Track> {
+    let mut out = Vec::new();
+    for h in st.lan_hosts().unwrap_or_default() {
+        let jsons = st.lan_mirror_likes(&h.host_id).unwrap_or_default();
+        out.extend(
+            flowy_lan::mirror_entries_to_tracks(st, &h.host_id, &jsons, usize::MAX)
+                .unwrap_or_default(),
+        );
+    }
+    out
+}
+
+/// Telefonun Beğenilenler listesi: Android'de bilgisayarların beğenileriyle birleşik, başka
+/// yerde yalnız yerel beğeniler.
+pub fn liked_for_ui(st: &flowy_store::Store) -> anyhow::Result<Vec<Track>> {
+    if cfg!(target_os = "android") {
+        liked_merged(st)
+    } else {
+        st.liked()
+    }
+}
+
+/// Telefonun beğenileri ile bilgisayarların beğenileri, `merge_liked` kuralıyla.
+pub fn liked_merged(st: &flowy_store::Store) -> anyhow::Result<Vec<Track>> {
+    Ok(merge_liked(st.liked()?, mirror_liked_tracks(st)))
 }
 
 /// Aynadaki girdilerin (`entry_json`) ilk şarkılarından kapak: masaüstündeki yerel listelerle
@@ -112,8 +151,8 @@ pub fn lan_covers(
     st: &flowy_store::Store,
     host_id: &str,
     playlists: &[flowy_store::MirrorPlaylist],
-) -> (HashMap<String, String>, String) {
-    let covers = playlists
+) -> HashMap<String, String> {
+    playlists
         .iter()
         .filter_map(|l| {
             let jsons = st
@@ -122,11 +161,7 @@ pub fn lan_covers(
             let url = lan_cover_url(st, host_id, &jsons);
             (!url.is_empty()).then(|| (l.playlist_id.clone(), url))
         })
-        .collect();
-    let likes = st
-        .lan_mirror_likes_head(host_id, super::MOSAIC_SCAN)
-        .unwrap_or_default();
-    (covers, lan_cover_url(st, host_id, &likes))
+        .collect()
 }
 
 fn card(
@@ -214,30 +249,6 @@ pub fn lan_list_card(
         super::LanView::Playlist(l.playlist_id.clone()).route_id(&h.host_id),
         l.name.clone(),
         format!("{} · {}", h.label, tn("{n} şarkı", l.track_count as usize)),
-        false,
-        cover.to_string(),
-    )
-}
-
-/// Ana kitaplıkta bağlı bilgisayarın beğenileri ("Beğenilenler · <bilgisayar>").
-pub fn lan_likes_library_card(h: &flowy_store::LanHostRecord, n: usize, cover: &str) -> CardItem {
-    card(
-        "lanlikes",
-        super::LanView::Likes.route_id(&h.host_id),
-        tf("Beğenilenler · {host}", &[("host", &h.label)]),
-        tn("{n} şarkı", n),
-        false,
-        cover.to_string(),
-    )
-}
-
-/// Bağlı bir bilgisayarın paylaştığı beğeniler.
-pub fn lan_likes_card(h: &flowy_store::LanHostRecord, n: usize, cover: &str) -> CardItem {
-    card(
-        "lanlikes",
-        super::LanView::Likes.route_id(&h.host_id),
-        t("Beğeniler").into(),
-        format!("{} · {}", h.label, tn("{n} şarkı", n)),
         false,
         cover.to_string(),
     )
@@ -413,17 +424,14 @@ pub fn lan_library_entries(st: &flowy_store::Store) -> Vec<LanLibEntry> {
         .into_iter()
         .map(|host| {
             let playlists = st.lan_mirror_playlists(&host.host_id).unwrap_or_default();
-            let likes = st.lan_mirror_likes_count(&host.host_id).unwrap_or(0);
-            let (covers, likes_cover) = lan_covers(st, &host.host_id, &playlists);
+            let covers = lan_covers(st, &host.host_id, &playlists);
             LanLibEntry {
                 host,
                 playlists,
-                likes,
                 covers,
-                likes_cover,
             }
         })
-        .filter(|e| !e.playlists.is_empty() || e.likes > 0)
+        .filter(|e| !e.playlists.is_empty())
         .collect()
 }
 
@@ -449,13 +457,6 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
-        // Bilgisayarın beğenileri telefonun kendi beğenilerine karışmaz; hemen ardından gelir.
-        v.extend(
-            inp.lan
-                .iter()
-                .filter(|e| e.likes > 0)
-                .map(|e| lan_likes_library_card(&e.host, e.likes, &e.likes_cover)),
-        );
         v.extend(inp.local_count.map(local_library_card));
         v.extend(smart_playlist_cards(inp.smart));
         let mut folders = folder_cards(inp, None);

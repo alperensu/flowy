@@ -879,10 +879,6 @@ msgid_plural "Beğenilenler okunuyor… {n} şarkı"
 msgstr[0] "Lecture des titres aimés… {n} titre"
 msgstr[1] "Lecture des titres aimés… {n} titres"
 
-#: crates/flowy-app/src/pages/library.rs
-msgid "Beğenilenler · {host}"
-msgstr "Titres aimés · {host}"
-
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Beğenilenlerden liste yap"
 msgstr "Créer une playlist depuis les titres aimés"
@@ -901,7 +897,7 @@ msgid_plural "Beğenilenleri aktar, {n} şarkı"
 msgstr[0] "Importer les titres aimés : {n} titre"
 msgstr[1] "Importer les titres aimés : {n} titres"
 
-#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
 msgid "Beğeniler"
 msgstr "J’aime"
 
@@ -1064,6 +1060,10 @@ msgstr "Découvertes du mois"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "Lien non reconnu. Collez un lien de playlist ou d’album Spotify, ou un lien de playlist YouTube."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bu bilgisayar şu an paylaşılan şarkı göstermiyor"

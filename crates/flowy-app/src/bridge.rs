@@ -1566,7 +1566,13 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         kind: "liked".into(),
         id: crate::pages::LIKED_ROUTE.into(),
         title: t("Beğenilen şarkılar").into(),
-        subtitle: liked_subtitle(store.liked_count().ok()),
+        subtitle: liked_subtitle(if cfg!(target_os = "android") {
+            crate::pages::library::liked_for_ui(store)
+                .ok()
+                .map(|v| v.len())
+        } else {
+            store.liked_count().ok()
+        }),
         pinned: true,
         ..Default::default()
     };

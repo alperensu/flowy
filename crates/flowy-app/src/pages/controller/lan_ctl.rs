@@ -12,7 +12,7 @@ use super::{PagesCtl, post_pages, vec_model};
 use crate::i18n::{t, tf, tn};
 use crate::pages::detail::DetailVm;
 use crate::pages::downloads::{DL_DONE, DL_NONE};
-use crate::pages::library::{lan_host_card, lan_likes_card, lan_list_card};
+use crate::pages::library::{lan_host_card, lan_list_card};
 use crate::pages::{LanView, Page, PlaylistRoute};
 use crate::{DetailState, LibraryState};
 
@@ -20,9 +20,7 @@ type LanCardData = (
     LanHostRecord,
     u64,
     Vec<flowy_store::MirrorPlaylist>,
-    usize,
     std::collections::HashMap<String, String>,
-    String,
 );
 
 /// Kitaplık süzgeci: "Cihazlarımdan".
@@ -56,22 +54,17 @@ impl PagesCtl {
                 .map(|h| {
                     let count = st.lan_mirror_track_count(&h.host_id).unwrap_or(0);
                     let lists = st.lan_mirror_playlists(&h.host_id).unwrap_or_default();
-                    let likes = st.lan_mirror_likes_count(&h.host_id).unwrap_or(0);
-                    let (covers, likes_cover) =
-                        crate::pages::library::lan_covers(&st, &h.host_id, &lists);
-                    (h, count, lists, likes, covers, likes_cover)
+                    let covers = crate::pages::library::lan_covers(&st, &h.host_id, &lists);
+                    (h, count, lists, covers)
                 })
                 .collect();
             post_pages(move |p| {
                 let mut cards = Vec::new();
-                for (h, count, lists, likes, covers, likes_cover) in &data {
+                for (h, count, lists, covers) in &data {
                     cards.push(lan_host_card(h, *count));
                     for l in lists {
                         let cover = covers.get(&l.playlist_id).map_or("", String::as_str);
                         cards.push(lan_list_card(h, l, cover));
-                    }
-                    if *likes > 0 {
-                        cards.push(lan_likes_card(h, *likes, likes_cover));
                     }
                 }
                 p.show_lan_cards(seq, cards)
@@ -233,6 +226,11 @@ impl PagesCtl {
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.
     pub fn lan_changed(&mut self) {
+        // Bilgisayarın beğenileri telefonun Beğenilenler'ine karışır: kalpler ve açık liste.
+        self.load_liked();
+        if self.route == (Page::Playlist, crate::pages::LIKED_ROUTE.to_string()) {
+            self.reload_detail();
+        }
         if self.route.0 == Page::Library
             && self
                 .ui()

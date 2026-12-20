@@ -193,38 +193,20 @@ impl PagesCtl {
 
     /// Detay sayfası için hedefi kurar (albüm, liste, beğenilenler; sanatçıda yok).
     pub(super) fn set_dl_target(&mut self, page: Page, id: &str, title: &str) {
-        self.dl.target = match (page, super::super::PlaylistRoute::parse(id)) {
-            (Page::Album, _) => Some(DlTarget {
-                kind: CollectionKind::Album,
-                id: id.to_string(),
-                title: title.to_string(),
-            }),
-            (Page::Playlist, Some(super::super::PlaylistRoute::Liked)) => Some(DlTarget {
-                kind: CollectionKind::Liked,
-                id: super::super::LIKED_ROUTE.to_string(),
-                title: title.to_string(),
-            }),
-            (
-                Page::Playlist,
-                Some(
-                    super::super::PlaylistRoute::Smart(_)
-                    | super::super::PlaylistRoute::LocalLibrary
-                    | super::super::PlaylistRoute::Lan { .. },
-                ),
-            ) => None,
-            (Page::Playlist, Some(_)) => Some(DlTarget {
-                kind: CollectionKind::Playlist,
-                id: id.to_string(),
-                title: title.to_string(),
-            }),
-            _ => None,
-        };
+        self.dl.target = dl_target_for(page, id, title);
         self.refresh_dl_button();
     }
 
     pub(super) fn clear_dl_target(&mut self) {
         self.dl.target = None;
         self.refresh_dl_button();
+    }
+
+    /// İndirme düğmesinin ilgilendiği şarkılar: bağlı bilgisayarın listesinde yalnız
+    /// indirilebilir (YouTube Music kimlikli) olanlar; bilgisayarın yerel dosyaları düğmeyi
+    /// "indirildi"ye ulaştırmaz ve hiç indirilecek şarkısı olmayan liste düğme göstermez.
+    fn dl_scope(&self, tracks: &[Track]) -> Vec<Track> {
+        dl_scope_tracks(self.dl.target.as_ref(), tracks)
     }
 
     fn detail_tracks(&self) -> Vec<Track> {
@@ -234,17 +216,17 @@ impl PagesCtl {
     pub(super) fn refresh_dl_button(&self) {
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
-        let tracks = self.lists.get("detail");
+        let tracks = self.dl_scope(self.lists.get("detail").map(Vec::as_slice).unwrap_or(&[]));
         let visible = self.dl.target.is_some()
             && matches!(self.route.0, Page::Album | Page::Playlist)
-            && tracks.is_some_and(|t| !t.is_empty());
+            && !tracks.is_empty();
         if d.get_dl_visible() != visible {
             d.set_dl_visible(visible);
         }
         if !visible {
             return;
         }
-        let keys: Vec<String> = tracks.into_iter().flatten().map(track_key).collect();
+        let keys: Vec<String> = tracks.iter().map(track_key).collect();
         let vm = self.dl.tracker.button(keys.iter().map(String::as_str));
         if d.get_dl_state() != vm.state.index() {
             d.set_dl_state(vm.state.index());
@@ -262,7 +244,7 @@ impl PagesCtl {
         let Some(target) = self.dl.target.clone() else {
             return;
         };
-        let tracks = self.detail_tracks();
+        let tracks = self.dl_scope(&self.detail_tracks());
         let keys: Vec<String> = tracks.iter().map(track_key).collect();
         let vm = self.dl.tracker.button(keys.iter().map(String::as_str));
         match click_action(vm.state) {
@@ -676,5 +658,126 @@ pub(super) fn strip_download_art(ui: &crate::AppWindow) {
             r.art = Image::default();
             m.set_row_data(i, r);
         }
+    }
+}
+
+/// Detay sayfasının indirme hedefi (albüm, liste, beğenilenler, bağlı bilgisayarın listesi);
+/// sanatçıda, akıllı listelerde ve bilgisayarın "tüm şarkılar"ında düğme yoktur.
+pub(super) fn dl_target_for(page: Page, id: &str, title: &str) -> Option<DlTarget> {
+    use super::super::{LanView, PlaylistRoute};
+    match (page, PlaylistRoute::parse(id)) {
+        (Page::Album, _) => Some(DlTarget {
+            kind: CollectionKind::Album,
+            id: id.to_string(),
+            title: title.to_string(),
+        }),
+        (Page::Playlist, Some(PlaylistRoute::Liked)) => Some(DlTarget {
+            kind: CollectionKind::Liked,
+            id: super::super::LIKED_ROUTE.to_string(),
+            title: title.to_string(),
+        }),
+        // Bağlı bilgisayarın listesi: YouTube Music kimlikli şarkıları telefona indirilir
+        // (bilgisayarın yerel dosyaları kendi çevrimdışı kopyasıyla ayrı yönetilir).
+        (
+            Page::Playlist,
+            Some(PlaylistRoute::Lan {
+                view: LanView::Playlist(_) | LanView::Likes,
+                ..
+            }),
+        ) => Some(DlTarget {
+            kind: CollectionKind::Playlist,
+            id: id.to_string(),
+            title: title.to_string(),
+        }),
+        (
+            Page::Playlist,
+            Some(PlaylistRoute::Smart(_) | PlaylistRoute::LocalLibrary | PlaylistRoute::Lan { .. }),
+        ) => None,
+        (Page::Playlist, Some(_)) => Some(DlTarget {
+            kind: CollectionKind::Playlist,
+            id: id.to_string(),
+            title: title.to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// İndirme düğmesinin ilgilendiği şarkılar: bağlı bilgisayarın listesinde yalnız indirilebilir
+/// (YouTube Music kimlikli) olanlar; bilgisayarın yerel dosyaları düğmeyi "indirildi"ye
+/// ulaştırmaz ve indirilecek şarkısı olmayan liste düğme göstermez. Diğer hedeflerde hepsi.
+pub(super) fn dl_scope_tracks(target: Option<&DlTarget>, tracks: &[Track]) -> Vec<Track> {
+    let lan = target.is_some_and(|t| t.id.starts_with(super::super::LAN_PREFIX));
+    tracks
+        .iter()
+        .filter(|t| !lan || !flowy_core::is_local(t))
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod lan_dl_tests {
+    use super::*;
+    use crate::pages::{LanView, PlaylistRoute};
+
+    const HOST: &str = "11111111-1111-4111-8111-111111111111";
+    const LIST: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn route(view: LanView) -> String {
+        view.route_id(HOST)
+    }
+
+    #[test]
+    fn mirrored_playlist_and_likes_get_a_download_target() {
+        for v in [LanView::Playlist(LIST.into()), LanView::Likes] {
+            let id = route(v);
+            assert!(matches!(
+                PlaylistRoute::parse(&id),
+                Some(PlaylistRoute::Lan { .. })
+            ));
+            let t = dl_target_for(Page::Playlist, &id, "Liste").expect("indirme hedefi");
+            assert_eq!(t.kind, CollectionKind::Playlist);
+            assert_eq!(t.id, id);
+        }
+        // Bilgisayarın "tüm şarkılar"ı yalnız yerel dosya: düğme yok.
+        assert!(dl_target_for(Page::Playlist, &route(LanView::All), "x").is_none());
+        // Mevcut davranış değişmez.
+        assert!(
+            dl_target_for(Page::Playlist, "liked", "x")
+                .is_some_and(|t| t.kind == CollectionKind::Liked)
+        );
+        assert!(dl_target_for(Page::Playlist, "local:3", "x").is_some());
+        assert!(dl_target_for(Page::Artist, "UC1", "x").is_none());
+    }
+
+    fn track(provider: &str, id: &str) -> Track {
+        Track {
+            provider: provider.into(),
+            id: id.into(),
+            title: "T".into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn mirrored_list_button_counts_only_downloadable_tracks() {
+        let target = dl_target_for(Page::Playlist, &route(LanView::Playlist(LIST.into())), "x");
+        let mixed = vec![
+            track("ytmusic", "dQw4w9WgXcQ"),
+            track(flowy_store::LAN_PROVIDER, "h_t"),
+        ];
+        let scoped = dl_scope_tracks(target.as_ref(), &mixed);
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].provider, "ytmusic");
+        // Yalnız bilgisayar dosyaları olan liste düğme göstermez (boş kapsam).
+        let only_files = vec![track(flowy_store::LAN_PROVIDER, "h_t")];
+        assert!(dl_scope_tracks(target.as_ref(), &only_files).is_empty());
+        // Diğer hedefler aynen: kapsam daraltılmaz.
+        let own = dl_target_for(Page::Playlist, "local:3", "x");
+        assert_eq!(dl_scope_tracks(own.as_ref(), &mixed).len(), 2);
     }
 }

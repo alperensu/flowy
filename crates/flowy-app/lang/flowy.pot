@@ -877,10 +877,6 @@ msgid_plural "Beğenilenler okunuyor… {n} şarkı"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/flowy-app/src/pages/library.rs
-msgid "Beğenilenler · {host}"
-msgstr ""
-
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Beğenilenlerden liste yap"
 msgstr ""
@@ -899,7 +895,7 @@ msgid_plural "Beğenilenleri aktar, {n} şarkı"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
 msgid "Beğeniler"
 msgstr ""
 
@@ -1061,6 +1057,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/playlist.slint

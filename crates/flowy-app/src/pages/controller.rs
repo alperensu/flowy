@@ -339,6 +339,9 @@ pub struct PagesCtl {
     card_tracks: HashMap<String, (Vec<Track>, usize)>,
     palette_targets: Vec<PaletteTarget>,
     liked: HashSet<String>,
+    /// Bağlı bilgisayarların beğenileri (`sağlayıcı:kimlik`; yalnız Android): telefonun kendi
+    /// beğenilerine eklenmez, yalnız kalp ve Beğenilenler görünümünde sayılır.
+    liked_mirror: HashSet<String>,
     route: (Page, String),
     route_gen: u64,
     /// Ziyareti yazılan son sayfa açılışı (`route_gen`).
@@ -906,6 +909,7 @@ impl PagesCtl {
             card_tracks: HashMap::new(),
             palette_targets: Vec::new(),
             liked: HashSet::new(),
+            liked_mirror: HashSet::new(),
             route: (Page::Home, String::new()),
             route_gen: 0,
             visit_gen: u64::MAX,
@@ -1350,7 +1354,7 @@ impl PagesCtl {
     fn show_search_results(&mut self, r: flowy_plugin_api::SearchResults, focus_first: bool) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
-        let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+        let mut tabs = search_tabs(&r, |t| self.is_hearted(&track_key(t)));
         self.decorate_rows(&mut tabs.tracks);
         self.lists.insert("search", r.tracks);
         s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
@@ -2624,7 +2628,7 @@ impl PagesCtl {
                 artists: vec![],
                 playlists: vec![],
             };
-            let mut rows = search_tabs(&all, |t| self.liked.contains(&track_key(t))).tracks;
+            let mut rows = search_tabs(&all, |t| self.is_hearted(&track_key(t))).tracks;
             self.decorate_rows(&mut rows);
             let counts = s.get_tab_counts();
             let mut c: Vec<i32> = counts.iter().collect();
@@ -2819,7 +2823,7 @@ impl PagesCtl {
             l.set_status(0);
         }
         self.store(move |st| {
-            let liked = st.liked().unwrap_or_default();
+            let liked = super::library::liked_for_ui(st).unwrap_or_default();
             let playlists = st.playlists_sorted(sort).unwrap_or_default();
             let folders = st.folders().unwrap_or_default();
             let pins = st.pinned().unwrap_or_default();
@@ -3051,7 +3055,7 @@ impl PagesCtl {
             match PlaylistRoute::parse(id) {
                 Some(PlaylistRoute::Liked) => {
                     self.store(move |st| {
-                        let res = st.liked();
+                        let res = super::library::liked_for_ui(st);
                         post_pages(move |p| match res {
                             Ok(t) => {
                                 // Beğenilenlerin kapağı arayüzdeki kalp karosu.
@@ -3296,7 +3300,7 @@ impl PagesCtl {
             .tracks
             .iter()
             .enumerate()
-            .map(|(i, t)| track_row(t, i + 1, self.liked.contains(&track_key(t))))
+            .map(|(i, t)| track_row(t, i + 1, self.is_hearted(&track_key(t))))
             .collect();
         self.decorate_rows(&mut rows);
         self.mark_unavailable(&mut rows, &vm.tracks);
@@ -4001,7 +4005,7 @@ impl PagesCtl {
         else {
             return;
         };
-        let liked = self.liked.contains(&track_key(&track));
+        let liked = self.is_hearted(&track_key(&track));
         let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
         let dl = self.menu_dl_code(&track);
         let facts =
@@ -4114,6 +4118,9 @@ impl PagesCtl {
                 };
                 match menu_effect(a, &track) {
                     Some(MenuEffect::Command(cmd)) => {
+                        if self.pc_only_like_blocked(&cmd) {
+                            return;
+                        }
                         let msg = match &cmd {
                             AppCommand::AddLast(_) => Some(t("Sıraya eklendi")),
                             AppCommand::AddNext(_) => Some(t("Sıradaki şarkı olarak eklendi")),
@@ -4247,7 +4254,7 @@ impl PagesCtl {
         let Some(track) = self.now_track.clone() else {
             return;
         };
-        let liked = self.liked.contains(&track_key(&track));
+        let liked = self.is_hearted(&track_key(&track));
         let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
@@ -5015,8 +5022,42 @@ impl PagesCtl {
                 .iter()
                 .map(track_key)
                 .collect();
-            post_pages(move |p| p.liked = keys);
+            // Yalnız Android: bilgisayarların beğenileri de kalbi dolu gösterir.
+            let mirror: HashSet<String> = if cfg!(target_os = "android") {
+                super::library::mirror_liked_tracks(st)
+                    .iter()
+                    .map(track_key)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            post_pages(move |p| {
+                p.liked = keys;
+                p.liked_mirror = mirror;
+            });
         });
+    }
+
+    /// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi.
+    fn is_hearted(&self, key: &str) -> bool {
+        self.liked.contains(key) || self.liked_mirror.contains(key)
+    }
+
+    /// Yalnız bilgisayarın beğendiği şarkının kalbine basıldı: telefon bilgisayarın beğenisini
+    /// değiştiremez (iki yönlü eşitleme sonraki sürümde), kayıt da yazılmaz; kullanıcı
+    /// bilgilendirilir. Gönderilmemesi gereken komutsa `true` döner.
+    fn pc_only_like_blocked(&self, cmd: &AppCommand) -> bool {
+        let AppCommand::ToggleLike(tr) = cmd else {
+            return false;
+        };
+        let key = track_key(tr);
+        if self.liked_mirror.contains(&key) && !self.liked.contains(&key) {
+            toast(t(
+                "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır",
+            ));
+            return true;
+        }
+        false
     }
 
     fn set_liked_rows(&self, key: &str, liked: bool) {
@@ -5405,11 +5446,14 @@ impl PagesCtl {
                 } else {
                     self.liked.remove(key);
                 }
-                self.set_liked_rows(key, *liked);
+                // Bilgisayar da beğeniyorsa telefondaki beğeni kalksa da kalp dolu kalır ve
+                // satır Beğenilenler'de durur.
+                let hearted = *liked || self.liked_mirror.contains(key);
+                self.set_liked_rows(key, hearted);
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
                     if *liked {
                         self.reload_detail();
-                    } else {
+                    } else if !hearted {
                         // Beğeni kaldırılınca satır yerinde düşer; liste yeniden kurulmaz
                         // (kaydırma konumu korunur).
                         self.remove_detail_row(key);
@@ -6002,7 +6046,10 @@ fn wire(ui: &AppWindow) {
                 .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
                 .cloned()
             {
-                p.send(AppCommand::ToggleLike(t));
+                let cmd = AppCommand::ToggleLike(t);
+                if !p.pc_only_like_blocked(&cmd) {
+                    p.send(cmd);
+                }
             }
         })
     });

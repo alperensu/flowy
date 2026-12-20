@@ -1190,7 +1190,7 @@ fn local_rows_carry_their_cover_and_no_artist_link() {
 }
 
 #[test]
-fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_liked() {
+fn computer_lists_appear_in_all_and_lists_after_own_ones_and_computer_likes_get_no_card() {
     use flowy_app::pages::library::LanLibEntry;
     use flowy_store::{LanHostRecord, MirrorPlaylist};
     let host = LanHostRecord {
@@ -1220,9 +1220,7 @@ fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_lik
                 track_count: 155,
             },
         ],
-        likes: 913,
         covers: HashMap::from([("p1".to_string(), "kapak-p1".to_string())]),
-        likes_cover: "kapak-begeni".into(),
     }];
     let playlists = vec![LocalPlaylist {
         id: 1,
@@ -1258,15 +1256,14 @@ fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_lik
     for f in [LibraryFilter::All, LibraryFilter::Lists] {
         let cards = run(f, &lan);
         let kinds: Vec<_> = cards.iter().map(|c| c.kind.to_string()).collect();
-        assert_eq!(kinds, ["liked", "lanlikes", "local", "lanlist", "lanlist"]);
-        assert_eq!(cards[1].title, "Beğenilenler · PC");
-        assert_eq!(cards[1].subtitle, "913 şarkı");
-        assert_eq!(cards[1].art_url.as_str(), "kapak-begeni");
+        // Bilgisayarın beğenileri ayrı kart değil: telefonun Beğenilenler listesine karışır.
+        assert_eq!(kinds, ["liked", "local", "lanlist", "lanlist"]);
+        assert!(!kinds.iter().any(|k| k == "lanlikes"));
         // Kapağı olmayan liste boş kalır (bilgisayar simgesi).
-        assert_eq!(cards[3].art_url.as_str(), "kapak-p1");
-        assert_eq!(cards[4].art_url.as_str(), "");
-        assert_eq!(cards[3].title, "16.");
-        assert_eq!(cards[3].subtitle, "PC · 161 şarkı");
+        assert_eq!(cards[2].art_url.as_str(), "kapak-p1");
+        assert_eq!(cards[3].art_url.as_str(), "");
+        assert_eq!(cards[2].title, "16.");
+        assert_eq!(cards[2].subtitle, "PC · 161 şarkı");
     }
     // Masaüstü (lan boş) ve diğer süzgeçler değişmez.
     let kinds: Vec<_> = run(LibraryFilter::Lists, &[])
@@ -1329,4 +1326,86 @@ fn computer_list_cover_follows_the_first_entries_like_desktop_lists() {
         .unwrap();
         mosaic_art_url(&t, CARD_ART_PX)
     }
+}
+
+/// Aynada `host` bilgisayarının beğenilerini (YouTube Music başvuruları) kurar.
+fn mirror_host_with_likes(st: &flowy_store::Store, host: &str, ids: &[&str]) {
+    st.lan_host_put(&flowy_store::LanHostRecord {
+        host_id: host.into(),
+        label: "PC".into(),
+        address: "10.0.0.2".into(),
+        port: 1,
+        fingerprint: String::new(),
+        device_id: "dev".into(),
+        paired_at: 0,
+        active_snapshot: None,
+        catalog_revision: 0,
+        refreshed_at: None,
+        stale: false,
+    })
+    .unwrap();
+    let snap = st.lan_mirror_begin(host).unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        let json = serde_json::json!({
+            "kind": "ref", "provider": "ytmusic", "id": id, "title": format!("PC {id}"),
+            "artists": ["A"], "album": null, "duration_ms": null
+        })
+        .to_string();
+        st.lan_mirror_put_like(host, snap, i as i64, &json).unwrap();
+    }
+    st.lan_mirror_activate(host, snap, 1, "dev").unwrap();
+}
+
+#[test]
+fn computer_likes_merge_into_own_liked_without_duplicates_local_first() {
+    use flowy_app::pages::library::{liked_merged, merge_liked};
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    st.like(&track("ortak", "Ortak")).unwrap();
+    st.like(&track("sadece-telefon", "Telefon")).unwrap();
+    // Bilgisayar: aynı şarkı + iki yeni; bir ikinci bilgisayar ilkini tekrar beğenmiş.
+    mirror_host_with_likes(&st, "h1", &["ortak", "pc-1", "pc-2"]);
+    mirror_host_with_likes(&st, "h2", &["pc-1"]);
+    let ids: Vec<String> = liked_merged(&st)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    // Telefonun beğenileri yeniden eskiye önde; ardından bilgisayarlarınki, tekrarsız.
+    assert_eq!(ids, ["sadece-telefon", "ortak", "pc-1", "pc-2"]);
+    // Telefonun kendi kaydı kazanır (başlığı bilgisayarınkine dönmez).
+    let merged = liked_merged(&st).unwrap();
+    assert_eq!(merged[1].title, "Ortak");
+    // Saf birleştirme: boş taraflar ve sıra.
+    assert!(merge_liked(Vec::new(), Vec::new()).is_empty());
+    let only_pc = merge_liked(Vec::new(), vec![track("a", "A"), track("a", "A2")]);
+    assert_eq!(only_pc.len(), 1);
+}
+
+#[test]
+fn computer_likes_never_touch_own_liked_table_or_mirror_when_merged() {
+    use flowy_app::pages::library::liked_merged;
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    mirror_host_with_likes(&st, "h1", &["pc-1", "pc-2"]);
+    assert_eq!(liked_merged(&st).unwrap().len(), 2);
+    // Birleştirme yalnız okur: telefonun beğeni tablosu boş, ayna aynı kalır.
+    assert!(st.liked().unwrap().is_empty());
+    assert_eq!(st.lan_mirror_likes_count("h1").unwrap(), 2);
+}
+
+#[test]
+fn mirrored_youtube_entries_are_downloadable_and_pc_local_files_are_not() {
+    use flowy_app::pages::downloads::DL_NONE;
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    mirror_host_with_likes(&st, "h1", &["dQw4w9WgXcQ"]);
+    let jsons = st.lan_mirror_likes("h1").unwrap();
+    let t = flowy_lan::mirror_entries_to_tracks(&st, "h1", &jsons, usize::MAX).unwrap();
+    assert_eq!(t.len(), 1);
+    // Sıradan YouTube Music şarkısı: yerel değil, menüde "İndir" var.
+    assert!(!flowy_core::is_local(&t[0]));
+    let e = menu_entries(&t[0], false, false, DL_NONE);
+    assert!(e.iter().any(|e| e.action == MenuAction::Download.index()));
+    // Bilgisayarın yerel dosyası (`lan` sağlayıcı): koleksiyon indirmesine girmez.
+    let mut file = t[0].clone();
+    file.provider = flowy_store::LAN_PROVIDER.into();
+    assert!(flowy_core::is_local(&file));
 }
