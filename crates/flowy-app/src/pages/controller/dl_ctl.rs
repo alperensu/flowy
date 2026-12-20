@@ -746,13 +746,36 @@ fn dl_scope_for(target: Option<&DlTarget>, tracks: &[Track], android: bool) -> V
         .collect()
 }
 
-/// Tek tıkla indirilecek şarkı sayısı `PagesCtl::BIG_ADD`'i aşıyorsa onay istenir: bağlı
-/// bilgisayarın listeleri ve (Android'de) birleşik Beğenilenler. Çekirdek koleksiyon
-/// indirmesinin kota/üst sınırı bu işin dışındadır.
-pub(super) fn big_download_needs_confirm(target: &DlTarget, n: usize) -> bool {
-    big_download_for(target, n, cfg!(target_os = "android"))
+/// Bir koleksiyon indirmesinin bırakma/tıklama anındaki kararı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DownloadPlan {
+    /// Çekirdeğin koleksiyon tavanını (`Store::MAX_COLLECTION_TRACKS`) aşıyor: onay penceresi
+    /// açılmadan reddedilir.
+    TooLarge,
+    /// Büyük indirme: önce onay istenir.
+    Confirm,
+    /// Doğrudan başlar.
+    Go,
 }
 
+/// `n` şarkılık (kapsam süzülmüş) indirmenin kararı: tavan onaydan ÖNCE denetlenir, aksi hâlde
+/// kullanıcı onayladığı indirmenin çekirdekte reddedildiğini görürdü.
+pub(super) fn download_plan(target: &DlTarget, n: usize) -> DownloadPlan {
+    download_plan_for(target, n, cfg!(target_os = "android"))
+}
+
+fn download_plan_for(target: &DlTarget, n: usize, android: bool) -> DownloadPlan {
+    if n > flowy_store::Store::MAX_COLLECTION_TRACKS {
+        DownloadPlan::TooLarge
+    } else if big_download_for(target, n, android) {
+        DownloadPlan::Confirm
+    } else {
+        DownloadPlan::Go
+    }
+}
+
+/// Tek tıkla indirilecek şarkı sayısı `PagesCtl::BIG_ADD`'i aşıyorsa onay istenir: bağlı
+/// bilgisayarın listeleri ve (Android'de) birleşik Beğenilenler.
 fn big_download_for(target: &DlTarget, n: usize, android: bool) -> bool {
     n > PagesCtl::BIG_ADD
         && (target.id.starts_with(super::super::LAN_PREFIX)
@@ -897,5 +920,26 @@ mod lan_dl_tests {
         assert!(!big_download_for(&liked, big, false)); // masaüstü aynen
         assert!(!big_download_for(&own, big, true));
         assert!(!big_download_for(&own, big, false));
+    }
+
+    #[test]
+    fn oversized_download_is_refused_before_any_confirmation() {
+        use DownloadPlan::*;
+        let cap = flowy_store::Store::MAX_COLLECTION_TRACKS;
+        assert_eq!(cap, 5_000, "toast metni 5000 der");
+        let lan =
+            dl_target_for(Page::Playlist, &route(LanView::Playlist(LIST.into())), "x").unwrap();
+        let liked = dl_target_for(Page::Playlist, "liked", "x").unwrap();
+        let own = dl_target_for(Page::Playlist, "local:3", "x").unwrap();
+        // Tavanı aşan: onaylı hedeflerde de onay penceresi açılmadan reddedilir.
+        assert_eq!(download_plan_for(&lan, cap + 1, false), TooLarge);
+        assert_eq!(download_plan_for(&liked, cap + 1, true), TooLarge);
+        assert_eq!(download_plan_for(&own, cap + 1, false), TooLarge);
+        // Tavanın tam üstü değil: onaylı hedef onay ister, diğerleri doğrudan başlar.
+        assert_eq!(download_plan_for(&lan, cap, false), Confirm);
+        assert_eq!(download_plan_for(&liked, cap, true), Confirm);
+        assert_eq!(download_plan_for(&liked, cap, false), Go);
+        assert_eq!(download_plan_for(&own, cap, true), Go);
+        assert_eq!(download_plan_for(&lan, 10, false), Go);
     }
 }

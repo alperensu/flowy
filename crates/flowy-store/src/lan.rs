@@ -1090,6 +1090,36 @@ impl Store {
             .is_some()
     }
 
+    /// The mirrored tracks of the active snapshot of `host_id` among `ids`, in batched queries
+    /// (a handful of statements, not one per id). Ids that are not UUID-shaped or not in the
+    /// snapshot are simply absent from the map.
+    pub fn lan_mirror_tracks_by_ids(
+        &self,
+        host_id: &str,
+        ids: &[&str],
+    ) -> anyhow::Result<std::collections::HashMap<String, MirrorTrack>> {
+        /// Well below SQLite's variable limit on every platform.
+        const CHUNK: usize = 400;
+        let mut out = std::collections::HashMap::new();
+        let conn = self.conn();
+        for chunk in ids.chunks(CHUNK) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {MIRROR_TRACK_COLUMNS} FROM lan_mirror_tracks
+                 WHERE host_id = ?1
+                   AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
+                   AND track_id IN ({marks})"
+            ))?;
+            let args = std::iter::once(host_id).chain(chunk.iter().copied());
+            let rows = stmt.query_map(rusqlite::params_from_iter(args), mirror_track_from_row)?;
+            for row in rows {
+                let t = row?;
+                out.insert(t.track_id.clone(), t);
+            }
+        }
+        Ok(out)
+    }
+
     /// Number of mirrored likes without loading their JSON.
     pub fn lan_mirror_likes_count(&self, host_id: &str) -> anyhow::Result<usize> {
         let n: i64 = self.conn().query_row(
@@ -1421,6 +1451,41 @@ mod tests {
         assert!(s.lan_mirror_track_exists(HOST, T1));
         assert!(!s.lan_mirror_track_exists(HOST, "no-such-track"));
         assert!(!s.lan_mirror_track_exists("other-host", T1));
+    }
+
+    #[test]
+    fn mirror_tracks_are_read_by_id_in_batches_from_the_active_snapshot_only() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        // Parça sayısı bir toplu sorgu dilimini (400) aşar.
+        let ids: Vec<String> = (0..1_000)
+            .map(|i| format!("00000000-0000-0000-0000-{i:012}"))
+            .collect();
+        let tracks: Vec<MirrorTrack> = ids.iter().map(|id| mt(id, "X")).collect();
+        s.lan_mirror_put_tracks(HOST, a, &tracks).unwrap();
+        let wanted: Vec<&str> = ids.iter().map(String::as_str).collect();
+        // Etkinleşmeden hiçbiri görünmez.
+        assert!(
+            s.lan_mirror_tracks_by_ids(HOST, &wanted)
+                .unwrap()
+                .is_empty()
+        );
+        s.lan_mirror_activate(HOST, a, 1, "dev").unwrap();
+        let got = s.lan_mirror_tracks_by_ids(HOST, &wanted).unwrap();
+        assert_eq!(got.len(), 1_000);
+        assert_eq!(got[&ids[999]].track_id, ids[999]);
+        // Yalnız istenenler ve yalnız bu bilgisayarınkiler gelir; boş istek boş döner.
+        let some = s
+            .lan_mirror_tracks_by_ids(HOST, &[&ids[3], "no-such-track"])
+            .unwrap();
+        assert_eq!(some.len(), 1);
+        assert!(
+            s.lan_mirror_tracks_by_ids("other-host", &wanted)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.lan_mirror_tracks_by_ids(HOST, &[]).unwrap().is_empty());
     }
 
     #[test]

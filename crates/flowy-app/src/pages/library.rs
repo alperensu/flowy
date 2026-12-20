@@ -119,75 +119,175 @@ pub fn merge_liked(local: Vec<Track>, mirror: Vec<Track>) -> Vec<Track> {
 /// alıcının kabul tavanıyla (`flowy_lan` `MAX_MIRROR_LIKES`) ve `lan_ctl` `MAX_ROWS` ile aynı.
 pub const MAX_MIRROR_LIKES: usize = 50_000;
 
-/// Aynadaki bir girdinin şarkı anahtarı (`sağlayıcı:kimlik`), şarkıyı kurmadan.
-/// `flowy_lan::mirror_entries_to_tracks` ile aynı kurallar: başvuru yalnız YouTube Music +
-/// geçerli 11 karakterlik video kimliği olabilir; yerel girdi UUID biçiminde olmalı ve aynada
-/// (`local_exists`) bulunmalıdır, aksi hâlde liste göstermeyeceği bir kayıt sayılmaz
-/// (testle sınanır).
-pub fn mirror_entry_key(
-    host_id: &str,
-    json: &str,
-    local_exists: &dyn Fn(&str) -> bool,
-) -> Option<String> {
+/// Bütün bilgisayarlar için toplam TARANAN beğeni satırı üst sınırı. Kabul edilen şarkı
+/// sınırından (`MAX_MIRROR_LIKES`) ayrıdır: kabul edilmeyen (geçersiz, tekrarlı, aynada
+/// olmayan) satırlar ne kadar çok olursa olsun okuma işi bununla sınırlı kalır.
+pub const MAX_MIRROR_SCAN: usize = 2 * MAX_MIRROR_LIKES;
+
+/// Aynadan seçilmiş bir beğeni: şarkı anahtarı (`sağlayıcı:kimlik`) ve şarkıyı kurmaya yetecek
+/// veri. Anahtar kümesi ve şarkı listesi AYNI seçimden türediği için hiç ayrışmaz.
+#[derive(Debug, Clone)]
+pub struct MirrorPick {
+    pub key: String,
+    host_id: String,
+    entry: flowy_store::LanEntry,
+    /// `Local` girdinin aynadaki şarkısı (toplu sorguyla okunur).
+    local: Option<flowy_store::MirrorTrack>,
+}
+
+impl MirrorPick {
+    /// Seçimin şarkısı.
+    pub fn to_track(&self) -> Option<Track> {
+        use flowy_store::LanEntry;
+        match &self.entry {
+            LanEntry::Local { .. } => self.local.as_ref().map(|t| t.to_track(&self.host_id)),
+            LanEntry::Ref {
+                provider,
+                id,
+                title,
+                artists,
+                album,
+                duration_ms,
+            } => Some(Track {
+                thumbnails: flowy_lan::ref_thumbnails(provider, id),
+                provider: provider.clone(),
+                id: id.clone(),
+                title: title.clone(),
+                artists: artists
+                    .iter()
+                    .map(|name| flowy_plugin_api::ArtistRef {
+                        id: None,
+                        name: name.clone(),
+                    })
+                    .collect(),
+                album: album.as_ref().map(|name| flowy_plugin_api::AlbumRef {
+                    id: String::new(),
+                    name: name.clone(),
+                }),
+                duration_ms: *duration_ms,
+                explicit: false,
+                view_count: None,
+            }),
+        }
+    }
+}
+
+/// Bağlı bilgisayarların beğenilerinden, bilgisayar sırasıyla ve satır sırasıyla seçim: TEK
+/// ortak algoritma (liste ve kalp/sayaç anahtarları ikisi de bunu kullanır).
+///
+/// * Başvuru yalnız YouTube Music + geçerli 11 karakterlik video kimliği olabilir; yerel girdi
+///   UUID biçiminde olmalı ve aynada bulunmalıdır (`flowy_lan::mirror_entries_to_tracks` ile
+///   aynı kurallar). Aynada bulunma bilgisayar başına TOPLU sorguyla öğrenilir.
+/// * Aynı anahtar (bilgisayarlar arasında da) bir kez sayılır; bütçe KABUL EDİLEN farklı
+///   anahtarlarla azalır, bu yüzden tekrarlı ya da geçersiz satırlar başkasının yerini almaz.
+/// * Okunan toplam satır `max_scan` ile ayrıca sınırlıdır.
+fn pick_with(
+    hosts: &[String],
+    max_accept: usize,
+    max_scan: usize,
+    head: &dyn Fn(&str, usize) -> Vec<String>,
+    tracks_by_ids: &dyn Fn(&str, &[&str]) -> HashMap<String, flowy_store::MirrorTrack>,
+) -> Vec<MirrorPick> {
     use flowy_store::LanEntry;
-    match serde_json::from_str::<LanEntry>(json).ok()? {
-        LanEntry::Local { track_id } => {
-            (flowy_store::is_uuid_like(&track_id) && local_exists(&track_id)).then(|| {
-                format!(
-                    "{}:{}",
-                    flowy_store::LAN_PROVIDER,
-                    flowy_store::lan_track_id(host_id, &track_id)
-                )
+    let mut out: Vec<MirrorPick> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut scanned = 0usize;
+    for host_id in hosts {
+        let accept_left = max_accept.saturating_sub(out.len());
+        let scan_left = max_scan.saturating_sub(scanned);
+        if accept_left == 0 || scan_left == 0 {
+            break;
+        }
+        // Bir bilgisayardan en çok kalan tarama bütçesi kadar satır okunur.
+        let jsons = head(host_id, scan_left);
+        scanned += jsons.len();
+        let entries: Vec<Option<LanEntry>> = jsons
+            .iter()
+            .map(|j| serde_json::from_str::<LanEntry>(j).ok())
+            .collect();
+        let local_ids: Vec<&str> = entries
+            .iter()
+            .filter_map(|e| match e {
+                Some(LanEntry::Local { track_id }) if flowy_store::is_uuid_like(track_id) => {
+                    Some(track_id.as_str())
+                }
+                _ => None,
             })
+            .collect();
+        let locals = if local_ids.is_empty() {
+            HashMap::new()
+        } else {
+            tracks_by_ids(host_id, &local_ids)
+        };
+        for entry in entries.into_iter().flatten() {
+            if out.len() >= max_accept {
+                break;
+            }
+            let (key, local) = match &entry {
+                LanEntry::Local { track_id } => match locals.get(track_id) {
+                    Some(t) => (
+                        format!(
+                            "{}:{}",
+                            flowy_store::LAN_PROVIDER,
+                            flowy_store::lan_track_id(host_id, track_id)
+                        ),
+                        Some(t.clone()),
+                    ),
+                    None => continue,
+                },
+                LanEntry::Ref { provider, id, .. } => {
+                    if provider != flowy_ytmusic::PROVIDER_ID
+                        || !flowy_ytmusic::is_valid_video_id(id)
+                    {
+                        continue;
+                    }
+                    (format!("{provider}:{id}"), None)
+                }
+            };
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            out.push(MirrorPick {
+                key,
+                host_id: host_id.clone(),
+                entry,
+                local,
+            });
         }
-        LanEntry::Ref { provider, id, .. } => (provider == flowy_ytmusic::PROVIDER_ID
-            && flowy_ytmusic::is_valid_video_id(&id))
-        .then(|| format!("{provider}:{id}")),
     }
+    out
 }
 
-/// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), bilgisayar sırasıyla; toplam
-/// en çok `MAX_MIRROR_LIKES` şarkı. Bütçe kabul edilen şarkılarla azalır: listede
-/// gösterilmeyecek kayıtlar diğer bilgisayarların beğenilerini aç bırakmaz.
+/// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), `pick_with` kurallarıyla:
+/// toplam en çok `MAX_MIRROR_LIKES` kabul, `MAX_MIRROR_SCAN` satır tarama.
+pub fn pick_mirror_likes(st: &flowy_store::Store) -> Vec<MirrorPick> {
+    let hosts: Vec<String> = st
+        .lan_hosts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| h.host_id)
+        .collect();
+    pick_with(
+        &hosts,
+        MAX_MIRROR_LIKES,
+        MAX_MIRROR_SCAN,
+        &|host, limit| st.lan_mirror_likes_head(host, limit).unwrap_or_default(),
+        &|host, ids| st.lan_mirror_tracks_by_ids(host, ids).unwrap_or_default(),
+    )
+}
+
+/// Bilgisayar beğenilerinin şarkıları (kalp listesi ve Beğenilenler birleşimi için).
 pub fn mirror_liked_tracks(st: &flowy_store::Store) -> Vec<Track> {
-    let mut out: Vec<Track> = Vec::new();
-    for h in st.lan_hosts().unwrap_or_default() {
-        let budget = MAX_MIRROR_LIKES.saturating_sub(out.len());
-        if budget == 0 {
-            break;
-        }
-        let jsons = st
-            .lan_mirror_likes_head(&h.host_id, budget)
-            .unwrap_or_default();
-        out.extend(
-            flowy_lan::mirror_entries_to_tracks(st, &h.host_id, &jsons, budget).unwrap_or_default(),
-        );
-    }
-    out
+    pick_mirror_likes(st)
+        .iter()
+        .filter_map(MirrorPick::to_track)
+        .collect()
 }
 
-/// Bilgisayar beğenilerinin şarkı anahtarları (`sağlayıcı:kimlik`): şarkı kurmadan, aynı
-/// sınırla (`MAX_MIRROR_LIKES`) ve `mirror_liked_tracks` ile aynı kabul kurallarıyla. Kalp
-/// kümesi ve sayaçlar bunu kullanır.
+/// Bilgisayar beğenilerinin şarkı anahtarları (`sağlayıcı:kimlik`), `mirror_liked_tracks` ile
+/// AYNI seçimden. Kalp kümesi ve sayaçlar bunu kullanır.
 pub fn mirror_like_keys(st: &flowy_store::Store) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for h in st.lan_hosts().unwrap_or_default() {
-        let budget = MAX_MIRROR_LIKES.saturating_sub(out.len());
-        if budget == 0 {
-            break;
-        }
-        let jsons = st
-            .lan_mirror_likes_head(&h.host_id, budget)
-            .unwrap_or_default();
-        let exists = |track_id: &str| st.lan_mirror_track_exists(&h.host_id, track_id);
-        out.extend(
-            jsons
-                .iter()
-                .filter_map(|j| mirror_entry_key(&h.host_id, j, &exists))
-                .take(budget),
-        );
-    }
-    out
+    pick_mirror_likes(st).into_iter().map(|p| p.key).collect()
 }
 
 /// Birleşik Beğenilenler sayısı: yerel anahtarlara bilgisayarın yerelde olmayan anahtarları
@@ -681,36 +781,55 @@ pub fn hearted(key: &str) -> bool {
 pub enum LikeGate {
     /// Bekleyen komut yok: kaydedildi, gönderilebilir.
     Go,
-    /// Aynı şarkının önceki komutu henüz sonuçlanmadı: yenisi gönderilmez.
+    /// Aynı şarkının önceki komutu henüz sonuçlanmadı ya da gerçek durum Store'dan
+    /// uzlaştırılıyor: yenisi gönderilmez.
     Busy,
-    /// Önceki komutun sonucu çok uzun süredir gelmedi: yenisi **gönderilmez**; bekleyen
-    /// kayıt düşer ve çağıran gerçek durumu Store'dan uzlaştırır (`reconcile`), sonraki
-    /// dokunuş doğru durumla çalışır.
+    /// Önceki komutun sonucu çok uzun süredir gelmedi: yenisi **gönderilmez**; çağıran gerçek
+    /// durumu Store'dan uzlaştırır (`load_liked`). Anahtar uzlaştırma BİTENE kadar `Busy`
+    /// kalır (kalp kümeleri tazelenmeden ikinci dokunuş `Go` almaz).
     Stale,
+}
+
+/// Bir şarkının bekleyen beğeni komutunun durumu.
+#[derive(Debug, Clone, Copy)]
+struct PendingLike {
+    /// Komutun gönderildiği ya da uzlaştırmanın istendiği an.
+    at: std::time::Instant,
+    /// Sonuç gelmedi; gerçek durum Store'dan okunuyor.
+    reconciling: bool,
 }
 
 /// Sonucu (`LikedChanged`) henüz gelmemiş beğeni komutları: aynı şarkıya ikinci hızlı dokunuş
 /// eski kümelere bakıp "yalnız bilgisayar" engelini aşmasın. Bekleyen kayıt yalnız sonuç
-/// gelince (`done`) ya da uzlaştırma için düştüğünde (`Stale`) kalkar; süre dolunca yeni komut
-/// gönderilmez.
+/// gelince (`done`) ya da kümeler Store'dan tazelendikten sonra (`reconciled`) kalkar; süre
+/// dolunca yeni komut gönderilmez. Uzlaştırma hiç bitmezse (okuma hatası) kayıt bir süre
+/// sonra yeniden `Stale` olur ve uzlaştırma tekrar istenir.
 #[derive(Default)]
-pub struct PendingLikes(HashMap<String, std::time::Instant>);
+pub struct PendingLikes(HashMap<String, PendingLike>);
 
 impl PendingLikes {
     /// Bekleyen komut bu süreden uzun sürerse durum uzlaştırılır.
     pub const RECONCILE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
     pub fn begin(&mut self, key: &str, now: std::time::Instant) -> LikeGate {
-        match self.0.get(key) {
+        match self.0.get_mut(key) {
             None => {
-                self.0.insert(key.to_string(), now);
+                self.0.insert(
+                    key.to_string(),
+                    PendingLike {
+                        at: now,
+                        reconciling: false,
+                    },
+                );
                 LikeGate::Go
             }
-            Some(at) if now.saturating_duration_since(*at) < Self::RECONCILE_AFTER => {
+            Some(p) if now.saturating_duration_since(p.at) < Self::RECONCILE_AFTER => {
                 LikeGate::Busy
             }
-            Some(_) => {
-                self.0.remove(key);
+            Some(p) => {
+                // Kayıt DÜŞMEZ: uzlaştırma bitene kadar kapı kapalı kalır.
+                p.at = now;
+                p.reconciling = true;
                 LikeGate::Stale
             }
         }
@@ -719,6 +838,25 @@ impl PendingLikes {
     /// Sonuç geldi: anahtar yeniden kullanılabilir.
     pub fn done(&mut self, key: &str) {
         self.0.remove(key);
+    }
+
+    /// Şu an uzlaştırılan anahtarlar (okuma başlarken alınır).
+    pub fn reconciling(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|(_, p)| p.reconciling)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// Kümeler Store'dan tazelendi: okuma BAŞLARKEN uzlaştırılan anahtarların kapısı açılır
+    /// (okuma sırasında yeni `Stale` olanlar kendi okumalarını bekler).
+    pub fn reconciled(&mut self, keys: &[String]) {
+        for k in keys {
+            if self.0.get(k).is_some_and(|p| p.reconciling) {
+                self.0.remove(k);
+            }
+        }
     }
 }
 
@@ -737,7 +875,23 @@ pub fn like_begin(key: &str) -> LikeGate {
         .begin(key, std::time::Instant::now())
 }
 
-/// `LikedChanged` geldi: `key` için bekleyen komut tamamlandı.
+/// Şu an uzlaştırılan beğeni anahtarları (bir `load_liked` başlarken alınır).
+pub fn like_reconciling() -> Vec<String> {
+    PENDING_LIKES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .reconciling()
+}
+
+/// Kalp kümeleri Store'dan tazelendi: `keys` için kapı açılır.
+pub fn like_reconciled(keys: &[String]) {
+    PENDING_LIKES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .reconciled(keys);
+}
+
+/// `LikedChanged` geldi (ya da komut hiç gönderilemedi): `key` için bekleyen kayıt kalkar.
 pub fn like_done(key: &str) {
     PENDING_LIKES
         .lock()
@@ -789,6 +943,185 @@ mod tests {
         assert_eq!(merged_like_count(&HashSet::new(), &mirror), 3);
     }
 
+    fn ref_json(id: &str) -> String {
+        serde_json::to_string(&flowy_store::LanEntry::Ref {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: format!("T {id}"),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+        })
+        .unwrap()
+    }
+
+    fn local_json(id: &str) -> String {
+        serde_json::to_string(&flowy_store::LanEntry::Local {
+            track_id: id.into(),
+        })
+        .unwrap()
+    }
+
+    fn mirror_track(id: &str) -> flowy_store::MirrorTrack {
+        flowy_store::MirrorTrack {
+            track_id: id.into(),
+            title: format!("L {id}"),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            container: "mp3".into(),
+            size_bytes: 1,
+            media_rev: "r".into(),
+            has_cover: false,
+        }
+    }
+
+    /// Sahte okuma: bilgisayar -> satırlar; çağrı kayıtları tutulur.
+    struct Fake {
+        rows: Vec<(String, Vec<String>)>,
+        mirror: HashMap<String, Vec<String>>,
+        head_limits: std::cell::RefCell<Vec<(String, usize)>>,
+        id_queries: std::cell::Cell<usize>,
+    }
+
+    impl Fake {
+        fn new(rows: Vec<(&str, Vec<String>)>) -> Fake {
+            Fake {
+                rows: rows.into_iter().map(|(h, r)| (h.to_string(), r)).collect(),
+                mirror: HashMap::new(),
+                head_limits: Default::default(),
+                id_queries: Default::default(),
+            }
+        }
+
+        fn pick(&self, max_accept: usize, max_scan: usize) -> Vec<MirrorPick> {
+            let hosts: Vec<String> = self.rows.iter().map(|(h, _)| h.clone()).collect();
+            pick_with(
+                &hosts,
+                max_accept,
+                max_scan,
+                &|host, limit| {
+                    self.head_limits
+                        .borrow_mut()
+                        .push((host.to_string(), limit));
+                    let rows = &self.rows.iter().find(|(h, _)| h == host).unwrap().1;
+                    rows.iter().take(limit).cloned().collect()
+                },
+                &|host, ids| {
+                    self.id_queries.set(self.id_queries.get() + 1);
+                    let have = self.mirror.get(host).cloned().unwrap_or_default();
+                    ids.iter()
+                        .filter(|id| have.iter().any(|h| h == *id))
+                        .map(|id| (id.to_string(), mirror_track(id)))
+                        .collect()
+                },
+            )
+        }
+    }
+
+    fn keys_of(picks: &[MirrorPick]) -> Vec<String> {
+        picks.iter().map(|p| p.key.clone()).collect()
+    }
+
+    #[test]
+    fn overlapping_hosts_share_one_budget_and_the_two_views_agree() {
+        // Üç bilgisayar, çakışan anahtarlar: A=a1..a4, B=a1..a4 + b5, C=c6 c7. Bütçe 6.
+        let a: Vec<String> = ["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3", "aaaaaaaaaa4"]
+            .iter()
+            .map(|i| ref_json(i))
+            .collect();
+        let mut b = a.clone();
+        b.push(ref_json("bbbbbbbbbb5"));
+        let c = vec![ref_json("cccccccccc6"), ref_json("cccccccccc7")];
+        let fake = Fake::new(vec![("A", a), ("B", b), ("C", c)]);
+        let picks = fake.pick(6, 100);
+        assert_eq!(
+            keys_of(&picks),
+            [
+                "ytmusic:aaaaaaaaaa1",
+                "ytmusic:aaaaaaaaaa2",
+                "ytmusic:aaaaaaaaaa3",
+                "ytmusic:aaaaaaaaaa4",
+                "ytmusic:bbbbbbbbbb5",
+                "ytmusic:cccccccccc6",
+            ]
+        );
+        // Liste ve anahtar kümesi aynı seçimden: şarkı anahtarları anahtar kümesine eşittir.
+        let from_tracks: Vec<String> = picks
+            .iter()
+            .filter_map(MirrorPick::to_track)
+            .map(|t| flowy_core::track_key(&t))
+            .collect();
+        assert_eq!(from_tracks, keys_of(&picks));
+        // Bütçe dolunca sonraki bilgisayarlar hiç okunmaz.
+        let fake = Fake::new(vec![
+            ("A", vec![ref_json("aaaaaaaaaa1"), ref_json("aaaaaaaaaa2")]),
+            ("B", vec![ref_json("bbbbbbbbbb1")]),
+        ]);
+        assert_eq!(fake.pick(2, 100).len(), 2);
+        assert_eq!(fake.head_limits.borrow().len(), 1, "B okunmamalı");
+    }
+
+    #[test]
+    fn duplicate_heavy_hosts_do_not_eat_the_budget_of_others() {
+        // A aynı şarkıyı 20 kez gönderir; kabul bütçesi 3 farklı anahtarla azalır.
+        let mut a: Vec<String> = (0..20).map(|_| ref_json("aaaaaaaaaa1")).collect();
+        a.push(ref_json("aaaaaaaaaa2"));
+        let b = vec![ref_json("bbbbbbbbbb1"), ref_json("bbbbbbbbbb2")];
+        let fake = Fake::new(vec![("A", a), ("B", b)]);
+        let picks = fake.pick(3, 100);
+        assert_eq!(
+            keys_of(&picks),
+            [
+                "ytmusic:aaaaaaaaaa1",
+                "ytmusic:aaaaaaaaaa2",
+                "ytmusic:bbbbbbbbbb1"
+            ]
+        );
+    }
+
+    #[test]
+    fn phantom_and_foreign_rows_are_bounded_by_the_scan_budget_and_use_batched_lookups() {
+        const L1: &str = "11111111-1111-4111-8111-111111111111";
+        const L2: &str = "22222222-2222-4222-8222-222222222222";
+        let ghost = |n: usize| -> Vec<String> {
+            (0..n)
+                .map(|i| local_json(&format!("00000000-0000-4000-8000-{i:012}")))
+                .collect()
+        };
+        // A: 10 hayalet Local + 1 gerçek Local; B: 10 hayalet + bir geçerli başvuru.
+        let mut a = ghost(10);
+        a.push(local_json(L1));
+        let mut b = ghost(10);
+        b.push(ref_json("bbbbbbbbbb1"));
+        let mut fake = Fake::new(vec![("A", a.clone()), ("B", b.clone())]);
+        fake.mirror.insert("A".into(), vec![L1.into(), L2.into()]);
+        // Tarama bütçesi 12: A 11 satır okunur, B yalnız 1 satır (hayalet) okunur ve geçerli
+        // başvuruya hiç ulaşılmaz.
+        let picks = fake.pick(100, 12);
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].key, format!("lan:A_{L1}"));
+        assert_eq!(
+            *fake.head_limits.borrow(),
+            vec![("A".to_string(), 12), ("B".to_string(), 1)]
+        );
+        // Satır başına değil, bilgisayar başına bir toplu sorgu.
+        assert_eq!(fake.id_queries.get(), 2);
+        // Bütçe yetince ikisi de gelir.
+        let mut fake = Fake::new(vec![("A", a), ("B", b)]);
+        fake.mirror.insert("A".into(), vec![L1.into()]);
+        let picks = fake.pick(100, 100);
+        assert_eq!(
+            keys_of(&picks),
+            [format!("lan:A_{L1}"), "ytmusic:bbbbbbbbbb1".to_string()]
+        );
+        assert!(picks.iter().all(|p| p.to_track().is_some()));
+        // Başvurusuz (yalnız Ref) bilgisayarda toplu sorgu hiç yapılmaz.
+        let fake = Fake::new(vec![("A", vec![ref_json("aaaaaaaaaa1")])]);
+        fake.pick(10, 10);
+        assert_eq!(fake.id_queries.get(), 0);
+    }
+
     #[test]
     fn pending_like_blocks_second_toggle_until_done_and_never_resends_on_timeout() {
         let mut p = PendingLikes::default();
@@ -809,16 +1142,54 @@ mod tests {
             p.begin("ytmusic:a", t1 + Duration::from_secs(4)),
             LikeGate::Busy
         );
-        // Çok uzun süre sonra da komut GÖNDERİLMEZ; uzlaştırma istenir ve kayıt düşer.
+        // Çok uzun süre sonra da komut GÖNDERİLMEZ; uzlaştırma istenir.
+        let t2 = t1 + PendingLikes::RECONCILE_AFTER;
+        assert_eq!(p.begin("ytmusic:a", t2), LikeGate::Stale);
+        assert_eq!(p.reconciling(), vec!["ytmusic:a".to_string()]);
+        // Uzlaştırma BİTMEDEN ikinci dokunuş (aynı anda ve sonrasında) kapıyı açmaz.
+        assert_eq!(p.begin("ytmusic:a", t2), LikeGate::Busy);
+        assert_eq!(
+            p.begin("ytmusic:a", t2 + Duration::from_secs(1)),
+            LikeGate::Busy
+        );
+        // Okuma sırasında başka bir şarkı da bayatlarsa o kendi okumasını bekler.
+        let started = p.reconciling();
+        assert_eq!(
+            p.begin("ytmusic:b", t0 + Duration::from_secs(10)),
+            LikeGate::Stale
+        );
+        // Kalp kümeleri tazelendi: yalnız okuma başlarken uzlaştırılanın kapısı açılır.
+        p.reconciled(&started);
+        let t3 = t2 + Duration::from_secs(2);
+        assert_eq!(p.begin("ytmusic:a", t3), LikeGate::Go);
+        assert_eq!(p.begin("ytmusic:b", t3), LikeGate::Busy);
+        let rest = p.reconciling();
+        p.reconciled(&rest);
+        assert_eq!(p.begin("ytmusic:b", t3), LikeGate::Go);
+    }
+
+    #[test]
+    fn a_reconciliation_that_never_finishes_asks_again_instead_of_locking_forever() {
+        let mut p = PendingLikes::default();
+        let t0 = Instant::now();
+        assert_eq!(p.begin("ytmusic:a", t0), LikeGate::Go);
+        let t1 = t0 + PendingLikes::RECONCILE_AFTER;
+        assert_eq!(p.begin("ytmusic:a", t1), LikeGate::Stale);
+        assert_eq!(
+            p.begin("ytmusic:a", t1 + Duration::from_secs(1)),
+            LikeGate::Busy
+        );
+        // Okuma hiç bitmedi: bir süre sonra uzlaştırma yeniden istenir, komut yine gitmez.
         assert_eq!(
             p.begin("ytmusic:a", t1 + PendingLikes::RECONCILE_AFTER),
             LikeGate::Stale
         );
-        // Uzlaştırmadan sonraki dokunuş gerçek durumla çalışır.
-        assert_eq!(
-            p.begin("ytmusic:a", t1 + PendingLikes::RECONCILE_AFTER),
-            LikeGate::Go
-        );
+        // Geç gelen sonuç (`LikedChanged`) her durumda kapıyı açar; hiç gönderilmeyen komutun
+        // kaydı da `done` ile bırakılır.
+        p.done("ytmusic:a");
+        assert_eq!(p.begin("ytmusic:a", t1), LikeGate::Go);
+        p.done("ytmusic:a");
+        assert!(p.reconciling().is_empty());
     }
 
     #[test]

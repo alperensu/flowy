@@ -3099,7 +3099,7 @@ msgstr "Не удалось подтвердить код или его срок
 msgid "Kodek"
 msgstr "Кодек"
 
-#: crates/flowy-core/src/downloads.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
 msgstr ""
 

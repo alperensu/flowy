@@ -299,6 +299,14 @@ impl ArtCache {
     }
 }
 
+/// Beğeni anahtarı, yalnız `ToggleLike` komutları için.
+fn like_key_of(cmd: &AppCommand) -> Option<String> {
+    match cmd {
+        AppCommand::ToggleLike(tr) => Some(track_key(tr)),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SongLinkToken {
     revision: u64,
@@ -1145,6 +1153,17 @@ impl PagesCtl {
     }
 
     fn try_send(&self, cmd: AppCommand) -> bool {
+        let like = like_key_of(&cmd);
+        let sent = self.try_send_inner(cmd);
+        // Gönderilemeyen beğeni komutunun sonucu hiç gelmeyecek: kapısı hemen bırakılır
+        // (`like_begin` komut gönderilebilirken değil, gönderimden önce çağrılmıştı).
+        if !sent && let Some(key) = like {
+            super::library::like_done(&key);
+        }
+        sent
+    }
+
+    fn try_send_inner(&self, cmd: AppCommand) -> bool {
         if crate::listen_together::guest_blocks(&cmd) {
             return false;
         }
@@ -5041,6 +5060,8 @@ impl PagesCtl {
 
     fn load_liked(&self) {
         let token = self.liked_sync.begin();
+        // Bu okuma bitince kapısı açılacak (uzlaştırılan) beğeni anahtarları.
+        let reconciling = super::library::like_reconciling();
         self.store(move |st| {
             let keys: HashSet<String> = st
                 .liked()
@@ -5068,6 +5089,9 @@ impl PagesCtl {
                 p.liked_mirror = mirror;
                 p.refresh_row_hearts();
                 p.refresh_now_heart();
+                // Kalp kümeleri gerçek durumla tazelendi: uzlaştırılan şarkıların kapısı ancak
+                // şimdi açılır (öncesinde ikinci dokunuş eski kümelere bakıp komut gönderirdi).
+                super::library::like_reconciled(&reconciling);
             });
         });
     }

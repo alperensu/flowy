@@ -217,6 +217,12 @@ impl PagesCtl {
             toast(t("Liste kendine eklenemez"));
             return;
         }
+        // Beğenilenler kendi üstüne bırakılmaz: Android'de kartın/indirme girdisinin listesi
+        // bilgisayar beğenilerini de içerir, bunlar telefonun beğeni tablosuna yazılmamalı.
+        if is_liked_self_drop(&add, &payload) {
+            toast(t("Liste kendine eklenemez"));
+            return;
+        }
         match payload {
             DragPayload::Rows { tracks, .. } | DragPayload::Queue { tracks, .. } => {
                 self.apply_add(add, tracks);
@@ -475,23 +481,31 @@ impl PagesCtl {
             Add::Download(target) => super::dl_ctl::dl_scope_tracks(Some(target), &tracks),
             _ => tracks,
         };
-        if let Add::Download(target) = &add
-            && super::dl_ctl::big_download_needs_confirm(target, tracks.len())
-        {
-            let body = tn(
-                "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?",
-                tracks.len(),
-            );
-            self.open_dialog(
-                DialogCtx::BigAdd { add, tracks },
-                t("Çok sayıda şarkı"),
-                &body,
-                false,
-                "",
-                t("İndir"),
-                false,
-            );
-            return;
+        if let Add::Download(target) = &add {
+            match super::dl_ctl::download_plan(target, tracks.len()) {
+                super::dl_ctl::DownloadPlan::TooLarge => {
+                    // Çekirdek de reddederdi; onay penceresi hiç açılmadan doğru neden söylenir.
+                    toast(t("Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"));
+                    return;
+                }
+                super::dl_ctl::DownloadPlan::Confirm => {
+                    let body = tn(
+                        "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?",
+                        tracks.len(),
+                    );
+                    self.open_dialog(
+                        DialogCtx::BigAdd { add, tracks },
+                        t("Çok sayıda şarkı"),
+                        &body,
+                        false,
+                        "",
+                        t("İndir"),
+                        false,
+                    );
+                    return;
+                }
+                super::dl_ctl::DownloadPlan::Go => {}
+            }
         }
         if tracks.len() > Self::BIG_ADD && add.confirms_big() {
             let n = tracks.len();
@@ -545,13 +559,15 @@ impl PagesCtl {
                 });
             }
             Add::Download(target) => {
-                self.send(AppCommand::DownloadCollection {
+                // Komut gerçekten gönderilmediyse (konuk engeli, çekirdek yok) başladı denmez.
+                if self.try_send(AppCommand::DownloadCollection {
                     kind: target.kind,
                     id: target.id,
                     title: target.title,
                     tracks,
-                });
-                toast(t("İndirme başladı"));
+                }) {
+                    toast(t("İndirme başladı"));
+                }
             }
             Add::DlRemove(t) => self.remove_download_of(t, tracks),
             Add::DlResume => self.resume_downloads_of(&tracks),
@@ -585,10 +601,9 @@ impl PagesCtl {
                 });
             }
             Add::Liked => {
-                let fresh: Vec<Track> = tracks
-                    .into_iter()
-                    .filter(|t| !self.liked.contains(&track_key(t)))
-                    .collect();
+                // Telefonun kendi beğenisi VE bilgisayarın beğenisi olanlar yazılmaz: bilgisayar
+                // beğenileri yalnız aynada kalır, telefonun `liked` tablosuna kopyalanmaz.
+                let fresh = fresh_for_phone_likes(tracks, &self.liked, &self.liked_mirror);
                 if fresh.is_empty() {
                     toast(t("Şarkılar zaten beğenilenlerde"));
                     return;
@@ -680,6 +695,36 @@ impl PagesCtl {
         }
         self.reload_library_and_sidebar();
     }
+}
+
+/// Beğenilenler kartı ya da indirilenlerdeki Beğenilenler girdisi Beğenilenler hedefine mi
+/// bırakıldı (kendi üstüne bırakma)?
+fn is_liked_self_drop(add: &Add, payload: &DragPayload) -> bool {
+    matches!(add, Add::Liked)
+        && match payload {
+            DragPayload::Card(card) => card.kind.as_str() == "liked",
+            DragPayload::Download(e) => {
+                matches!(e.kind, LibKind::Collection(CollectionKind::Liked))
+            }
+            _ => false,
+        }
+}
+
+/// Telefonun beğenilerine yazılacak şarkılar: telefonun kendi beğenisi (`local`) ya da bağlı
+/// bilgisayarın beğenisi (`mirror`) olanlar elenir, kalanlar da tekrarsızdır.
+fn fresh_for_phone_likes(
+    tracks: Vec<Track>,
+    local: &std::collections::HashSet<String>,
+    mirror: &std::collections::HashSet<String>,
+) -> Vec<Track> {
+    let mut seen = std::collections::HashSet::new();
+    tracks
+        .into_iter()
+        .filter(|t| {
+            let key = track_key(t);
+            !local.contains(&key) && !mirror.contains(&key) && seen.insert(key)
+        })
+        .collect()
 }
 
 /// Kenar çubuğu satırının sabitleme kaydı (tür, anahtar); sabitlenebilir türde değilse `None`.
@@ -802,6 +847,104 @@ pub(super) fn wire(ui: &crate::AppWindow) {
     });
     // Sürücü bu çağrıdan hemen sonra hedefi temizler: hedef burada, eşzamanlı okunur.
     d.on_dropped(|| with_pages(|p| p.drag_dropped()));
+}
+
+#[cfg(test)]
+mod liked_drop_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn track(provider: &str, id: &str) -> Track {
+        Track {
+            provider: provider.into(),
+            id: id.into(),
+            title: id.into(),
+            thumbnails: vec![],
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn card(kind: &str) -> CardItem {
+        CardItem {
+            kind: kind.into(),
+            id: "x".into(),
+            title: "".into(),
+            subtitle: "".into(),
+            round: false,
+            art: Default::default(),
+            art_url: "".into(),
+            pinned: false,
+        }
+    }
+
+    fn entry(kind: LibKind) -> Box<LibEntry> {
+        Box::new(LibEntry {
+            kind,
+            id: "liked".into(),
+            title: String::new(),
+            artist: String::new(),
+            members: vec![],
+            cover: None,
+            track: None,
+        })
+    }
+
+    #[test]
+    fn the_liked_card_and_download_entry_cannot_be_dropped_on_liked() {
+        assert!(is_liked_self_drop(
+            &Add::Liked,
+            &DragPayload::Card(card("liked"))
+        ));
+        assert!(is_liked_self_drop(
+            &Add::Liked,
+            &DragPayload::Download(entry(LibKind::Collection(CollectionKind::Liked)))
+        ));
+        // Başka kartlar/girdiler ve başka hedefler etkilenmez.
+        assert!(!is_liked_self_drop(
+            &Add::Liked,
+            &DragPayload::Card(card("local"))
+        ));
+        assert!(!is_liked_self_drop(
+            &Add::Liked,
+            &DragPayload::Download(entry(LibKind::Collection(CollectionKind::Album)))
+        ));
+        assert!(!is_liked_self_drop(
+            &Add::Queue,
+            &DragPayload::Card(card("liked"))
+        ));
+        assert!(!is_liked_self_drop(
+            &Add::Playlist(1, "x".into()),
+            &DragPayload::Download(entry(LibKind::Collection(CollectionKind::Liked)))
+        ));
+    }
+
+    #[test]
+    fn computer_likes_and_own_likes_are_never_written_to_the_phone_table() {
+        let set = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        let tracks = vec![
+            track("ytmusic", "own00000001"),
+            track("ytmusic", "pc000000001"),
+            track("ytmusic", "new00000001"),
+            track("ytmusic", "new00000001"),
+            track("lan", "host_trk"),
+        ];
+        let fresh = fresh_for_phone_likes(
+            tracks,
+            &set(&["ytmusic:own00000001"]),
+            &set(&["ytmusic:pc000000001", "lan:host_trk"]),
+        );
+        let keys: Vec<String> = fresh.iter().map(track_key).collect();
+        assert_eq!(keys, ["ytmusic:new00000001"]);
+        // Hepsi bilgisayarın beğenisiyse (kendi üstüne bırakmanın sonucu) yazılacak şey kalmaz.
+        let all = vec![track("ytmusic", "pc000000001")];
+        assert!(
+            fresh_for_phone_likes(all, &HashSet::new(), &set(&["ytmusic:pc000000001"])).is_empty()
+        );
+    }
 }
 
 #[cfg(test)]

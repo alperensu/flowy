@@ -410,6 +410,10 @@ impl LanReceiver {
         let mut like_pos = 0i64;
         let mut known_playlists = std::collections::HashSet::new();
         let mut list_entries: HashMap<String, usize> = HashMap::new();
+        // Aynı anlık görüntüde gönderilen parça kimlikleri (16 bayt/kimlik). Katalogda parçalar
+        // listelerden ve beğenilerden önce gelir (`CatalogRow` belgesi); bu kümede olmayan bir
+        // Local girdi alıcıda hiç gösterilemeyeceği için saklanmaz.
+        let mut staged_tracks: std::collections::HashSet<u128> = std::collections::HashSet::new();
         let mut page_count = 0;
         let mut current = std::mem::replace(
             first,
@@ -453,6 +457,7 @@ impl LanReceiver {
                         {
                             return Err(LanError::Protocol("geçersiz parça satırı".into()));
                         }
+                        staged_tracks.extend(uuid_key(&id));
                         tracks += 1;
                         if tracks > MAX_MIRROR_TRACKS {
                             return Err(LanError::Protocol("katalog çok büyük".into()));
@@ -503,7 +508,7 @@ impl LanReceiver {
                         // Fazla liste girdileri ve geçersiz başvurular sessizce atılır.
                         let stored = list_entries.entry(playlist.clone()).or_default();
                         if *stored < MAX_MIRROR_LIST_ENTRIES
-                            && let Some(json) = entry_json(&entry)?
+                            && let Some(json) = entry_json(&entry, &staged_tracks)?
                         {
                             *stored += 1;
                             self.store
@@ -520,7 +525,7 @@ impl LanReceiver {
                     CatalogRow::Like { pos: _, entry } => {
                         // Fazla beğeni satırları sessizce atılır (anlık görüntü yine geçerli).
                         if like_has_room(like_pos)
-                            && let Some(json) = entry_json(&entry)?
+                            && let Some(json) = entry_json(&entry, &staged_tracks)?
                         {
                             self.store
                                 .lan_mirror_put_like(host_id, snapshot, like_pos, &json)
@@ -1036,7 +1041,14 @@ impl LanReceiver {
 
 /// Bounds every field of an entry before it is stored (a host cannot grow the database with
 /// one oversized row).
-fn entry_json(e: &LanEntry) -> Result<Option<String>, LanError> {
+///
+/// Yerel (`Local`) girdi, aynı anlık görüntüde gönderilmiş bir parçaya (`staged`) başvurmalıdır;
+/// aksi hâlde sessizce atlanır (`Ok(None)`): böyle bir girdi hiçbir listede görünmez, ama
+/// okuyan taraf onu her seferinde sorgulamak zorunda kalırdı.
+fn entry_json(
+    e: &LanEntry,
+    staged: &std::collections::HashSet<u128>,
+) -> Result<Option<String>, LanError> {
     fn cap(s: &str, n: usize) -> String {
         s.chars().filter(|c| !c.is_control()).take(n).collect()
     }
@@ -1044,6 +1056,9 @@ fn entry_json(e: &LanEntry) -> Result<Option<String>, LanError> {
         LanEntry::Local { track_id } => {
             if !is_uuid_like(track_id) {
                 return Err(LanError::Protocol("geçersiz liste girdisi".into()));
+            }
+            if !uuid_key(track_id).is_some_and(|k| staged.contains(&k)) {
+                return Ok(None);
             }
             LanEntry::Local {
                 track_id: track_id.clone(),
@@ -1091,6 +1106,15 @@ fn parse_content_range(v: &str) -> Option<(u64, u64)> {
     let (range, total) = rest.split_once('/')?;
     let a = range.split_once('-')?.0.trim().parse().ok()?;
     Some((a, total.trim().parse().ok()?))
+}
+
+/// UUID biçimli bir kimliğin 128 bit değeri (büyük/küçük harf ayrımsız); başka biçim `None`.
+fn uuid_key(id: &str) -> Option<u128> {
+    if !is_uuid_like(id) {
+        return None;
+    }
+    let hex: String = id.chars().filter(|c| *c != '-').collect();
+    u128::from_str_radix(&hex, 16).ok()
 }
 
 /// Aynadaki liste/beğeni girdilerini (`entry_json`) şarkıya çevirir; en çok `limit` şarkı döner.
@@ -1176,6 +1200,7 @@ pub fn ref_thumbnails(provider: &str, id: &str) -> Vec<flowy_plugin_api::Thumbna
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn offline_file_names_are_generated_shapes_only() {
@@ -1268,6 +1293,7 @@ mod tests {
 
     #[test]
     fn entry_json_checks_after_stripping_and_keeps_only_allowed_refs() {
+        let entry_json_ref = |e: &LanEntry| entry_json(e, &HashSet::new());
         let r = |provider: &str, id: &str| LanEntry::Ref {
             provider: provider.into(),
             id: id.into(),
@@ -1277,28 +1303,78 @@ mod tests {
             duration_ms: None,
         };
         // Geçerli: saklanır, başlıktaki denetim karakteri atılır.
-        let ok = entry_json(&r("ytmusic", "dQw4w9WgXcQ")).unwrap().unwrap();
+        let ok = entry_json_ref(&r("ytmusic", "dQw4w9WgXcQ"))
+            .unwrap()
+            .unwrap();
         assert!(ok.contains("\"Tx\""), "{ok}");
         // Yalnız denetim karakterinden oluşan değerler boşalır ve atlanır (hata değil).
-        assert!(entry_json(&r("\u{0001}", "dQw4w9WgXcQ")).unwrap().is_none());
-        assert!(entry_json(&r("ytmusic", "\u{0001}")).unwrap().is_none());
-        // İzin listesi dışı sağlayıcı, boşluklu ve URL benzeri kimlik atlanır.
-        assert!(entry_json(&r("spotify", "abc")).unwrap().is_none());
-        assert!(entry_json(&r("evil:x", "dQw4w9WgXcQ")).unwrap().is_none());
-        assert!(entry_json(&r("ytmusic", "dQw4w9WgXcQ ")).unwrap().is_none());
         assert!(
-            entry_json(&r("ytmusic", "https://e.example/x"))
+            entry_json_ref(&r("\u{0001}", "dQw4w9WgXcQ"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(entry_json_ref(&r("ytmusic", "\u{0001}")).unwrap().is_none());
+        // İzin listesi dışı sağlayıcı, boşluklu ve URL benzeri kimlik atlanır.
+        assert!(entry_json_ref(&r("spotify", "abc")).unwrap().is_none());
+        assert!(
+            entry_json_ref(&r("evil:x", "dQw4w9WgXcQ"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            entry_json_ref(&r("ytmusic", "dQw4w9WgXcQ "))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            entry_json_ref(&r("ytmusic", "https://e.example/x"))
                 .unwrap()
                 .is_none()
         );
         // Aşırı uzun alanlar ve geçersiz yerel kimlik hâlâ protokol hatasıdır.
-        assert!(entry_json(&r("ytmusic", &"x".repeat(129))).is_err());
+        assert!(entry_json_ref(&r("ytmusic", &"x".repeat(129))).is_err());
         assert!(
-            entry_json(&LanEntry::Local {
-                track_id: "x".into()
-            })
+            entry_json(
+                &LanEntry::Local {
+                    track_id: "x".into()
+                },
+                &HashSet::new()
+            )
             .is_err()
         );
+    }
+
+    #[test]
+    fn local_entries_must_reference_a_track_staged_in_the_same_snapshot() {
+        const T1: &str = "11111111-1111-4111-8111-111111111111";
+        const T2: &str = "22222222-2222-4222-8222-222222222222";
+        let local = |id: &str| LanEntry::Local {
+            track_id: id.into(),
+        };
+        let staged: HashSet<u128> = uuid_key(T1).into_iter().collect();
+        // Aynı anlık görüntüde gönderilen parça saklanır; hayalet (gönderilmemiş) sessizce atılır.
+        assert!(entry_json(&local(T1), &staged).unwrap().is_some());
+        assert!(entry_json(&local(T2), &staged).unwrap().is_none());
+        // Büyük/küçük harf farkı aynı parçadır; UUID biçimi dışı hâlâ protokol hatasıdır.
+        assert!(
+            entry_json(&local(&T1.to_uppercase()), &staged)
+                .unwrap()
+                .is_some()
+        );
+        assert!(entry_json(&local("not-a-uuid"), &staged).is_err());
+        // Hiç parça gönderilmediyse hiçbir Local girdi kalmaz; başvurular etkilenmez.
+        assert!(entry_json(&local(T1), &HashSet::new()).unwrap().is_none());
+        let r = LanEntry::Ref {
+            provider: "ytmusic".into(),
+            id: "dQw4w9WgXcQ".into(),
+            title: "T".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+        };
+        assert!(entry_json(&r, &HashSet::new()).unwrap().is_some());
+        assert_eq!(uuid_key("zz"), None);
+        assert_ne!(uuid_key(T1), uuid_key(T2));
     }
 
     #[test]

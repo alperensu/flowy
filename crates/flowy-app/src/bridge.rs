@@ -963,7 +963,8 @@ impl Shell {
             }
             // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi gönderilmez; sonuç çok
             // geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır.
-            match crate::pages::library::like_begin(&track_key(tr)) {
+            let key = track_key(tr);
+            match crate::pages::library::like_begin(&key) {
                 crate::pages::library::LikeGate::Go => {}
                 crate::pages::library::LikeGate::Busy => return,
                 crate::pages::library::LikeGate::Stale => {
@@ -971,7 +972,11 @@ impl Shell {
                     return;
                 }
             }
-            self.send(AppCommand::ToggleLike(tr.clone()));
+            // Komut gerçekten gönderilemediyse (konuk engeli, çekirdek yok, kuyruk dolu)
+            // sonucu hiç gelmeyecek: kapı hemen bırakılır, kalp takılı kalmaz.
+            if !self.try_send(AppCommand::ToggleLike(tr.clone())) {
+                crate::pages::library::like_done(&key);
+            }
         }
     }
 
