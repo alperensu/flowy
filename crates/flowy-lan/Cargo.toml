@@ -13,6 +13,7 @@ bytes = "1"
 flowy-local = { path = "../flowy-local", default-features = false }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }
+flowy-ytmusic = { path = "../flowy-ytmusic" }
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }

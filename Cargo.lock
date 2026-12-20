@@ -1868,6 +1868,7 @@ dependencies = [
  "flowy-local",
  "flowy-plugin-api",
  "flowy-store",
+ "flowy-ytmusic",
  "http-body-util",
  "hyper",
  "hyper-util",

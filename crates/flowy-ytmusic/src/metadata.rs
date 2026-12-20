@@ -69,11 +69,7 @@ impl YtMusic {
             }],
             album: None,
             duration_ms: None,
-            thumbnails: vec![flowy_plugin_api::Thumbnail {
-                url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
-                width: 480,
-                height: 360,
-            }],
+            thumbnails: video_thumbnails(id),
             explicit: false,
             view_count: Some(info.view_count),
         })
@@ -680,5 +676,52 @@ mod audience_tests {
         assert_eq!(parse_monthly_audience(page), Some(2_300_000));
         assert_eq!(parse_monthly_audience(r#"{"header":{}}"#), None);
         assert_eq!(parse_monthly_audience("not json"), None);
+    }
+}
+
+/// Bir videonun kapağı kimliğinden türetilir (ağ çağrısı yok). Kimlik geçerli bir YouTube
+/// video kimliği değilse (11 karakter `[A-Za-z0-9_-]`) boş döner; adres hiç doğrulanmamış
+/// kimlikten kurulmaz.
+pub fn video_thumbnails(id: &str) -> Vec<flowy_plugin_api::Thumbnail> {
+    if !crate::stream::is_valid_video_id(id) {
+        return Vec::new();
+    }
+    vec![flowy_plugin_api::Thumbnail {
+        url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+        width: 480,
+        height: 360,
+    }]
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::video_thumbnails;
+
+    #[test]
+    fn valid_id_gets_hqdefault() {
+        let t = video_thumbnails("dQw4w9WgXcQ");
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].url, "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+        assert_eq!((t[0].width, t[0].height), (480, 360));
+        assert_eq!(video_thumbnails("a_b-C1d2E3f").len(), 1);
+    }
+
+    #[test]
+    fn invalid_ids_get_nothing() {
+        for bad in [
+            "",
+            "short",
+            "dQw4w9WgXcQ1",
+            "../../etc/pa",
+            "dQw4w9Wg/cQ",
+            "dQw4w9WgXc?",
+            "dQw4w9WgXc ",
+            "https://evil.example/x.jpg",
+            "dQw4w9WgXcQ/../x",
+            "dQw4w9WgXcé",
+            "dQw4w9Wg\nXc",
+        ] {
+            assert!(video_thumbnails(bad).is_empty(), "{bad:?}");
+        }
     }
 }

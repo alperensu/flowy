@@ -16,7 +16,14 @@ use crate::pages::library::{lan_host_card, lan_likes_card, lan_list_card};
 use crate::pages::{LanView, Page, PlaylistRoute};
 use crate::{DetailState, LibraryState};
 
-type LanCardData = (LanHostRecord, u64, Vec<flowy_store::MirrorPlaylist>, usize);
+type LanCardData = (
+    LanHostRecord,
+    u64,
+    Vec<flowy_store::MirrorPlaylist>,
+    usize,
+    std::collections::HashMap<String, String>,
+    String,
+);
 
 /// Kitaplık süzgeci: "Cihazlarımdan".
 pub(super) const LAN_FILTER: i32 = 6;
@@ -50,18 +57,21 @@ impl PagesCtl {
                     let count = st.lan_mirror_track_count(&h.host_id).unwrap_or(0);
                     let lists = st.lan_mirror_playlists(&h.host_id).unwrap_or_default();
                     let likes = st.lan_mirror_likes(&h.host_id).map_or(0, |v| v.len());
-                    (h, count, lists, likes)
+                    let (covers, likes_cover) =
+                        crate::pages::library::lan_covers(&st, &h.host_id, &lists);
+                    (h, count, lists, likes, covers, likes_cover)
                 })
                 .collect();
             post_pages(move |p| {
                 let mut cards = Vec::new();
-                for (h, count, lists, likes) in &data {
+                for (h, count, lists, likes, covers, likes_cover) in &data {
                     cards.push(lan_host_card(h, *count));
                     for l in lists {
-                        cards.push(lan_list_card(h, l));
+                        let cover = covers.get(&l.playlist_id).map_or("", String::as_str);
+                        cards.push(lan_list_card(h, l, cover));
                     }
                     if *likes > 0 {
-                        cards.push(lan_likes_card(h, *likes));
+                        cards.push(lan_likes_card(h, *likes, likes_cover));
                     }
                 }
                 p.show_lan_cards(seq, cards)
@@ -195,7 +205,15 @@ impl PagesCtl {
             LanView::All => rec.label.clone(),
             _ => name,
         };
+        // Liste ve beğeni sayfasının kapağı kartıyla aynı kural (ilk şarkıların kapakları);
+        // tüm şarkılar sayfası ve kapağı olmayanlar bilgisayar simgesinde kalır.
+        let art_url = if matches!(view, LanView::All) {
+            String::new()
+        } else {
+            crate::pages::mosaic_art_url(&tracks, crate::pages::LARGE_ART_PX)
+        };
         let vm = DetailVm {
+            art_url,
             eyebrow: t("Cihazlarımdan").to_string(),
             subtitle: match (&view, status.is_empty()) {
                 (LanView::All, true) => String::new(),

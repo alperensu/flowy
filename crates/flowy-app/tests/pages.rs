@@ -1221,6 +1221,8 @@ fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_lik
             },
         ],
         likes: 913,
+        covers: HashMap::from([("p1".to_string(), "kapak-p1".to_string())]),
+        likes_cover: "kapak-begeni".into(),
     }];
     let playlists = vec![LocalPlaylist {
         id: 1,
@@ -1259,6 +1261,10 @@ fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_lik
         assert_eq!(kinds, ["liked", "lanlikes", "local", "lanlist", "lanlist"]);
         assert_eq!(cards[1].title, "Beğenilenler · PC");
         assert_eq!(cards[1].subtitle, "913 şarkı");
+        assert_eq!(cards[1].art_url.as_str(), "kapak-begeni");
+        // Kapağı olmayan liste boş kalır (bilgisayar simgesi).
+        assert_eq!(cards[3].art_url.as_str(), "kapak-p1");
+        assert_eq!(cards[4].art_url.as_str(), "");
         assert_eq!(cards[3].title, "16.");
         assert_eq!(cards[3].subtitle, "PC · 161 şarkı");
     }
@@ -1269,4 +1275,58 @@ fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_lik
         .collect();
     assert_eq!(kinds, ["liked", "local"]);
     assert!(run(LibraryFilter::Artists, &lan).is_empty());
+}
+
+#[test]
+fn computer_list_cover_follows_the_first_entries_like_desktop_lists() {
+    use flowy_app::pages::library::lan_cover_url;
+    use flowy_app::pages::{CARD_ART_PX, mosaic_art_url};
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    let r = |provider: &str, id: &str| {
+        serde_json::json!({
+            "kind": "ref", "provider": provider, "id": id, "title": "T",
+            "artists": ["A"], "album": null, "duration_ms": null
+        })
+        .to_string()
+    };
+    let ids = [
+        "dQw4w9WgXcQ",
+        "9bZkp7q19f0",
+        "kJQP7kiw5Fk",
+        "fJ9rUzIMcZQ",
+        "JGwWNGJdvx8",
+    ];
+    let five: Vec<String> = ids.iter().map(|i| r("ytmusic", i)).collect();
+    let key = lan_cover_url(&st, "h", &five);
+    assert!(!key.is_empty());
+    // Dört parçalı mozaik: ilk dört şarkıdan; beşinci sonucu değiştirmez.
+    assert_eq!(key, lan_cover_url(&st, "h", &five[..4]));
+    // Dörtten azsa ilk şarkının kapağı.
+    let one = lan_cover_url(&st, "h", &five[..1]);
+    let two = lan_cover_url(&st, "h", &five[..2]);
+    assert_eq!(one, two);
+    assert_ne!(one, key);
+    // Kapaksız girdiler atlanır; hiç kapak yoksa boş.
+    let mixed = vec![
+        r("spotify", ids[0]),
+        r("ytmusic", "../../x"),
+        r("ytmusic", ids[1]),
+    ];
+    assert_eq!(lan_cover_url(&st, "h", &mixed), one_of(&st, ids[1]));
+    assert!(lan_cover_url(&st, "h", &[r("spotify", ids[0])]).is_empty());
+    assert!(lan_cover_url(&st, "h", &[]).is_empty());
+    fn one_of(st: &flowy_store::Store, id: &str) -> String {
+        let t = flowy_lan::mirror_entries_to_tracks(
+            st,
+            "h",
+            &[
+                serde_json::json!({"kind":"ref","provider":"ytmusic","id":id,"title":"T",
+                "artists":[],"album":null,"duration_ms":null})
+                .to_string(),
+            ],
+            9,
+        )
+        .unwrap();
+        mosaic_art_url(&t, CARD_ART_PX)
+    }
 }

@@ -17,6 +17,7 @@ pub use client::{DEFAULT_REGION, YtMusic, normalize_query};
 pub use guard::{PANIC_MESSAGE, panic_error};
 pub use import_api::{FullPlaylist, PLAYLIST_DEADLINE};
 pub use mapping::GenericHome;
+pub use metadata::video_thumbnails;
 pub use nodes::{NodeMemory, failover_url};
 pub use stream::{is_stream_url, is_valid_video_id, parse_player_response};
 
