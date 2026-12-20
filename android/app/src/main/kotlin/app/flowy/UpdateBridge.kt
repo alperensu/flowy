@@ -1,5 +1,11 @@
 package app.flowy
 
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -8,6 +14,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
@@ -21,6 +28,8 @@ import java.security.MessageDigest
  */
 object UpdateBridge {
     private const val ACTION_RESULT = "app.flowy.UPDATE_RESULT"
+    private const val CHANNEL_ID = "flowy_update"
+    private const val NOTIFICATION_ID = 7701
 
     /** [verify] sonuçları (Rust `ApkCheck` ile aynı sıra). */
     private const val V_OK = 0
@@ -28,6 +37,14 @@ object UpdateBridge {
     private const val V_PACKAGE = 2
     private const val V_SIGNATURE = 3
     private const val V_NOT_NEWER = 4
+    private const val V_SIG_UNREADABLE = 5
+
+    /** Sistem onay penceresinin intent'i: arka plandayken açılamadıysa öne gelince açılır. */
+    @Volatile private var pendingConfirm: Intent? = null
+    @Volatile private var confirmLaunched = false
+    private var lifecycleHooked = false
+    private var notifTitle = ""
+    private var notifText = ""
 
     private fun ctx(): Context? = MediaBridge.context()
 
@@ -36,9 +53,9 @@ object UpdateBridge {
         get() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
         else PackageManager.GET_SIGNATURES
 
-    /** Cihazın birincil ABI'si (`arm64-v8a`, `x86_64` …). */
+    /** Cihazın ABI'leri, öncelik sırasıyla, virgülle ayrılmış (`arm64-v8a,armeabi-v7a`). */
     @JvmStatic
-    fun abi(): String = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
+    fun abi(): String = Build.SUPPORTED_ABIS.joinToString(",")
 
     /** Çalışan uygulamanın `versionName` değeri. */
     @JvmStatic
@@ -71,59 +88,205 @@ object UpdateBridge {
         }
     }
 
-    private fun certs(info: PackageInfo?): Set<String>? {
+    private fun sha256Hex(b: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    /** Bir paketin imza sertifikaları: şimdiki imzacılar, (tek imzacıda) geçmiş zinciri, çok imzacı mı. */
+    private class Certs(val current: Set<String>, val history: Set<String>, val multi: Boolean)
+
+    @Suppress("DEPRECATION")
+    private fun certs(info: PackageInfo?): Certs? {
         if (info == null) return null
-        @Suppress("DEPRECATION")
-        val sigs = if (Build.VERSION.SDK_INT >= 28) {
-            info.signingInfo?.apkContentsSigners
-        } else {
-            info.signatures
+        if (Build.VERSION.SDK_INT >= 28) {
+            val si = info.signingInfo
+            if (si != null) {
+                val cur = si.apkContentsSigners?.map { sha256Hex(it.toByteArray()) }?.toSet()
+                if (!cur.isNullOrEmpty()) {
+                    val multi = si.hasMultipleSigners()
+                    val hist = if (multi) cur else
+                        (si.signingCertificateHistory?.map { sha256Hex(it.toByteArray()) }?.toSet() ?: cur) + cur
+                    return Certs(cur, hist, multi)
+                }
+            }
         }
-        if (sigs == null || sigs.isEmpty()) return null
-        val md = MessageDigest.getInstance("SHA-256")
-        return sigs.map { s -> md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+        // Eski yol (API < 28 ya da bazı MIUI/OEM sürümlerinde signingInfo boş gelir).
+        val legacy = info.signatures?.map { sha256Hex(it.toByteArray()) }?.toSet()
+        if (legacy.isNullOrEmpty()) return null
+        return Certs(legacy, legacy, legacy.size > 1)
     }
 
     /**
-     * İndirilen APK: paket adı `app.flowy`, imza sertifikası çalışan uygulamanınkiyle aynı,
+     * Arşivin imzaları. `signingInfo` boş dönerse sırayla: eski `GET_SIGNATURES` okuması ve
+     * `sourceDir/publicSourceDir`'i dosya yoluna ayarlayıp yeniden okuma (bilinen çözüm).
+     * Hiçbiri sonuç vermezse `null` (asla "geçti" sayılmaz).
+     */
+    @Suppress("DEPRECATION")
+    private fun archiveCerts(pm: PackageManager, path: String): Pair<PackageInfo, Certs?>? {
+        val first = try {
+            pm.getPackageArchiveInfo(path, sigFlags)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        certs(first)?.let { return Pair(first, it) }
+        for (flags in intArrayOf(PackageManager.GET_SIGNATURES, sigFlags)) {
+            try {
+                val info = pm.getPackageArchiveInfo(path, flags) ?: continue
+                info.applicationInfo?.let {
+                    it.sourceDir = path
+                    it.publicSourceDir = path
+                }
+                certs(info)?.let { return Pair(first, it) }
+            } catch (e: Exception) {
+                android.util.Log.w("flowy", "arşiv imzası okunamadı: $e")
+            }
+        }
+        return Pair(first, null)
+    }
+
+    /**
+     * İndirilen APK: paket adı `app.flowy`, imza sertifikası çalışan uygulamanınkiyle uyumlu,
      * `versionCode` yüklü olandan büyük. Android da imzayı kurulumda zorlar; burada erken ve
-     * anlaşılır bir ret için bakılır. Sıra: paket, imza, sürüm.
+     * anlaşılır bir ret için bakılır. Sıra: paket, imza, sürüm. Tek imzacıda yüklü imzacı arşivin
+     * sertifika geçmişinde (v3 anahtar dönüşümü) yer alıyorsa kabul edilir; çok imzacıda küme
+     * tam eşit olmalıdır.
      */
     @JvmStatic
     @Suppress("DEPRECATION")
     fun verify(path: String): Int {
         val c = ctx() ?: return V_UNREADABLE
         val pm = c.packageManager
-        val archive = try {
-            pm.getPackageArchiveInfo(path, sigFlags)
-        } catch (e: Exception) {
-            null
-        } ?: return V_UNREADABLE
+        val (archive, ac) = archiveCerts(pm, path) ?: return V_UNREADABLE
         if (archive.packageName != c.packageName) return V_PACKAGE
         val installed = try {
             pm.getPackageInfo(c.packageName, sigFlags)
         } catch (e: Exception) {
             return V_UNREADABLE
         }
-        val a = certs(archive)
-        val b = certs(installed)
-        if (a == null || b == null || a != b) return V_SIGNATURE
+        val ic = certs(installed)
+        if (ac == null || ic == null) return V_SIG_UNREADABLE
+        val ok = if (ac.multi || ic.multi) {
+            ac.current == ic.current
+        } else {
+            // Tek imzacı: yüklü imzacı arşivin geçmişinde.
+            ic.current.all { it in ac.history }
+        }
+        if (!ok) return V_SIGNATURE
         if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) {
             return V_NOT_NEWER
         }
         return V_OK
     }
 
+    private fun isForeground(c: Context): Boolean {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun hookLifecycle(c: Context) {
+        if (lifecycleHooked) return
+        val app = c.applicationContext as? Application ?: return
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                // Arka plandayken açılamayan onay penceresi Flowy öne gelince bir kez açılır.
+                if (activity is android.app.NativeActivity) launchPendingConfirm(activity)
+            }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
+        lifecycleHooked = true
+    }
+
+    private fun launchPendingConfirm(c: Context): Boolean {
+        val i = pendingConfirm ?: return false
+        if (confirmLaunched) return false
+        return try {
+            c.startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            confirmLaunched = true
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "kurulum penceresi açılamadı: $e")
+            false
+        }
+    }
+
     /**
-     * PackageInstaller oturumu açar, APK'yı yazar ve işler. Sistem onay penceresini açma ve sonuç
-     * [UpdateReceiver] üzerinden gelir. `null`: oturum işlendi; aksi hâlde hata iletisi.
+     * [UpdateReceiver] `PENDING_USER_ACTION` aldığında: intent saklanır. Flowy önde ise pencere
+     * hemen açılır (`true`); değilse bildirim gösterilir ve Flowy öne gelince açılır (`false`).
+     */
+    internal fun onPendingUserAction(c: Context, confirm: Intent): Boolean {
+        pendingConfirm = confirm
+        confirmLaunched = false
+        if (isForeground(c) && launchPendingConfirm(c)) return true
+        postNotification(c, confirm)
+        return false
+    }
+
+    private fun postNotification(c: Context, confirm: Intent) {
+        try {
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ID, "Flowy", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val pi = PendingIntent.getActivity(
+                c, NOTIFICATION_ID, Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(c))
+                .setSmallIcon(R.drawable.ic_stat_flowy)
+                .setContentTitle(notifTitle.ifEmpty { "Flowy" })
+                .setContentText(notifText)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(NOTIFICATION_ID, n)
+        } catch (e: Exception) {
+            // Bildirim izni yoksa yutulur; pencere Flowy öne gelince yine açılır.
+            android.util.Log.w("flowy", "güncelleme bildirimi gösterilemedi: $e")
+        }
+    }
+
+    /** Oturum sona erdi (kurulum, iptal ya da hata): saklanan intent ve bildirim temizlenir. */
+    internal fun clearPending(c: Context) {
+        pendingConfirm = null
+        confirmLaunched = false
+        try {
+            (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * PackageInstaller oturumu açar, APK'yı yazar ve işler. Önce Flowy'nin eski (artık gereksiz)
+     * oturumları bırakılır. Sistem onay penceresini açma ve sonuç [UpdateReceiver] üzerinden gelir.
+     * `null`: oturum işlendi; aksi hâlde hata iletisi. `title`/`text`: bildirim metni (Rust çevirir).
      */
     @JvmStatic
-    fun install(path: String): String? {
+    fun install(path: String, title: String, text: String): String? {
         val c = ctx() ?: return "bağlam yok"
         val file = File(path)
         if (!file.isFile) return "dosya yok"
+        notifTitle = title
+        notifText = text
+        hookLifecycle(c)
+        clearPending(c)
         val installer = c.packageManager.packageInstaller
+        try {
+            for (s in installer.mySessions) {
+                try {
+                    installer.abandonSession(s.sessionId)
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(c.packageName)
         var sessionId = -1

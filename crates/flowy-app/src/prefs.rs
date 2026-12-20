@@ -1046,6 +1046,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Güncellemeleri denetle",
         "güncelleme güncelle sürüm yeni denetle yükselt",
     ),
+    e(
+        "android-auto-update",
+        15,
+        "Otomatik denetle",
+        "güncelleme otomatik denetle sürüm yeni",
+    ),
     e("about", 15, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
@@ -1081,7 +1087,7 @@ pub fn search(query: &str) -> Vec<&'static SettingEntry> {
     }
     ENTRIES
         .iter()
-        .filter(|e| cfg!(target_os = "android") || e.id != "android-update")
+        .filter(|e| cfg!(target_os = "android") || !e.id.starts_with("android-"))
         .filter(|e| {
             let kw = t(e.keywords);
             let hay = if kw == e.keywords {

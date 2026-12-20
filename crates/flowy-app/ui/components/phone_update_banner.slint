@@ -74,7 +74,7 @@ export component PhoneUpdateBanner inherits Rectangle {
                     text: @tr("Vazgeç");
                     clicked => { PhoneUpdate.cancel(); }
                 }
-                if PhoneUpdate.phase == 7: PillButton {
+                if PhoneUpdate.phase == 7 || PhoneUpdate.phase == 6: PillButton {
                     text: @tr("Yeniden dene");
                     primary: true;
                     clicked => { PhoneUpdate.update(); }

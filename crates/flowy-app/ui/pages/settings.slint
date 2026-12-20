@@ -2501,10 +2501,27 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(14);
                         label: @tr("Güncellemeleri denetle");
                         hint: PhoneUpdate.status;
+                        // Şerit görünmese de (ör. kapatıldı) yeni sürüm buradan başlatılır.
+                        if PhoneUpdate.phase == 2 || PhoneUpdate.phase == 7 || (PhoneUpdate.phase == 0 && PhoneUpdate.version != ""): PillButton {
+                            text: @tr("Güncelle");
+                            primary: true;
+                            clicked => { PhoneUpdate.update(); }
+                        }
                         PillButton {
                             text: PhoneUpdate.phase == 1 ? @tr("Denetleniyor…") : @tr("Güncellemeleri denetle");
-                            enabled: PhoneUpdate.phase != 1 && (PhoneUpdate.phase < 4 || PhoneUpdate.phase == 7);
+                            enabled: PhoneUpdate.phase == 0 || PhoneUpdate.phase == 2 || PhoneUpdate.phase == 7;
                             clicked => { PhoneUpdate.check(); }
+                        }
+                    }
+                    if PhoneUpdate.supported && SettingsState.shown("android-auto-update", 15): Row {
+                        sid: "android-auto-update";
+                        eyebrow: root.eyebrow(14);
+                        label: @tr("Otomatik denetle");
+                        hint: @tr("Açıkken Flowy yeni sürümü günde en çok bir kez denetler. Kurmak için yine sorulur.");
+                        Toggle {
+                            label: @tr("Otomatik denetle");
+                            on: PhoneUpdate.auto;
+                            toggled(v) => { PhoneUpdate.set-auto(v); }
                         }
                     }
                     if SettingsState.shown("about", 15): Row {

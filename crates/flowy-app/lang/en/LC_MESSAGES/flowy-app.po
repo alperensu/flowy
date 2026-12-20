@@ -557,6 +557,10 @@ msgstr "On, applying {db}"
 msgid "Açıkken Discord etkinliği, ListenBrainz ve Last.fm’e hiçbir şey gönderilmez. Uygulama kapanınca kapanır."
 msgstr "Pauses sharing with Discord, ListenBrainz and Last.fm until you close Flowy."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Açıkken Flowy yeni sürümü günde en çok bir kez denetler. Kurmak için yine sorulur."
+msgstr "When on, Flowy checks for a new version at most once a day. It still asks before installing."
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır."
 msgstr "While on, devices on the same network that you approve can listen to the music you choose. Off by default."
@@ -2337,7 +2341,7 @@ msgstr "Up to date"
 msgid "Güncel seri"
 msgstr "Current streak"
 
-#: crates/flowy-app/ui/components/phone_update_banner.slint
+#: crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Güncelle"
 msgstr "Update"
 
@@ -2348,6 +2352,14 @@ msgstr "Couldn’t get update information (HTTP {code}). Flowy will try again la
 #: crates/flowy-app/src/update.rs
 msgid "Güncelleme dosyası diske yazılamadı."
 msgstr "Couldn’t save the update file to disk."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Güncelleme hazır"
+msgstr "Update ready"
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Güncelleme hazır: onaylamak için bildirime dokun ya da Flowy'ye geri dön."
+msgstr "Update ready: tap the notification or come back to Flowy to confirm."
 
 #: crates/flowy-app/src/update.rs
 msgid "Güncelleme imza anahtarı bu derlemede yok; denetim yapılmaz."
@@ -3714,6 +3726,10 @@ msgstr "Automatic"
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Otomatik algılandı — hatalı olabilir"
 msgstr "Detected automatically and may contain errors"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik denetle"
+msgstr "Check automatically"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
@@ -5477,6 +5493,10 @@ msgstr "Soft"
 msgid "Yuvarlak"
 msgstr "Rounded"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Yüklemek için dokun"
+msgstr "Tap to install"
+
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Yüklenemedi"
 msgstr "Couldn’t load"
@@ -6342,6 +6362,10 @@ msgstr "Downloaded: remove"
 #: crates/flowy-app/src/android_update.rs
 msgid "İndirilen APK okunamadı; güncelleme reddedildi."
 msgstr "The downloaded APK couldn’t be read; the update was rejected."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "İndirilen APK'nın imzası okunamadı; güvenlik için güncelleme reddedildi."
+msgstr "The downloaded APK’s signature couldn’t be read; the update was rejected for safety."
 
 #: crates/flowy-app/src/android_update.rs
 msgid "İndirilen APK, Flowy'nin imzasıyla imzalanmamış; güncelleme reddedildi."

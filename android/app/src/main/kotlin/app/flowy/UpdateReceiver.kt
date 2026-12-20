@@ -7,8 +7,9 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 
 /**
- * PackageInstaller oturum sonucu. `PENDING_USER_ACTION`: sistemin "Yükle" penceresi açılır
- * (kullanıcı onayı şarttır). Sonuç kodları Rust `android_update::status` ile aynıdır.
+ * PackageInstaller oturum sonucu. `PENDING_USER_ACTION`: sistemin "Yükle" penceresi, Flowy önde
+ * ise hemen, değilse bildirimle / Flowy öne gelince açılır (kullanıcı onayı şarttır). Sonuç
+ * kodları Rust `android_update::status` ile aynıdır (9: onay arka planda bekliyor).
  */
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -24,21 +25,22 @@ class UpdateReceiver : BroadcastReceiver() {
                     UpdateBridge.deliver(8)
                     return
                 }
-                try {
-                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    UpdateBridge.deliver(1)
-                } catch (e: Exception) {
-                    android.util.Log.w("flowy", "kurulum penceresi açılamadı: $e")
-                    UpdateBridge.deliver(8)
-                }
+                UpdateBridge.deliver(if (UpdateBridge.onPendingUserAction(context, confirm)) 1 else 9)
             }
-            PackageInstaller.STATUS_SUCCESS -> UpdateBridge.deliver(0)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateBridge.deliver(2)
-            PackageInstaller.STATUS_FAILURE_BLOCKED -> UpdateBridge.deliver(3)
-            PackageInstaller.STATUS_FAILURE_CONFLICT -> UpdateBridge.deliver(4)
-            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> UpdateBridge.deliver(5)
-            PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateBridge.deliver(6)
-            else -> UpdateBridge.deliver(8)
+            else -> {
+                UpdateBridge.clearPending(context)
+                UpdateBridge.deliver(
+                    when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                        PackageInstaller.STATUS_SUCCESS -> 0
+                        PackageInstaller.STATUS_FAILURE_ABORTED -> 2
+                        PackageInstaller.STATUS_FAILURE_BLOCKED -> 3
+                        PackageInstaller.STATUS_FAILURE_CONFLICT -> 4
+                        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> 5
+                        PackageInstaller.STATUS_FAILURE_STORAGE -> 6
+                        else -> 8
+                    }
+                )
+            }
         }
     }
 }

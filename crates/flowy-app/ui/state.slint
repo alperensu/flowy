@@ -1043,6 +1043,9 @@ export global PhoneUpdate {
     in-out property <string> status;
     in-out property <int> percent: 0;
     in-out property <bool> banner: false;
+    // Otomatik denetim anahtarı (Ayarlar → Hakkında).
+    in-out property <bool> auto: true;
+    callback set-auto(bool);
     callback check();
     callback update();
     callback later();

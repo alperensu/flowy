@@ -32,6 +32,8 @@ pub const SNOOZE_SECS: u64 = 24 * 60 * 60;
 pub const KEY_LAST_CHECK: &str = "android.update.last_check";
 /// Susturulan sürüm: `"<sürüm>|<bitiş unix>"`.
 pub const KEY_SNOOZE: &str = "android.update.snooze";
+/// "Ayarları aç"a dokunulduğunda yazılan sürüm: süreç yeniden başlasa da izin verilince akış sürer.
+pub const KEY_RESUME: &str = "android.update.resume";
 /// Bu kadar saniye "bilinmeyen kaynak" izninin verilmesi beklenir.
 const PERMISSION_WAIT_SECS: u32 = 180;
 /// Arayüzde gösterilen sürüm notu uzunluğu (karakter).
@@ -52,11 +54,13 @@ pub enum ApkCheck {
     WrongSignature,
     /// `versionCode`, yüklü olandan büyük değil.
     NotNewer,
+    /// APK'nın imzası hiçbir yolla okunamadı (asla "geçti" sayılmaz).
+    SignatureUnreadable,
 }
 
 /// Kotlin köprüsünün Rust'a sunduğu işler (`flowy-android`, JNI).
 pub trait Platform: Send + Sync {
-    /// `Build.SUPPORTED_ABIS[0]`.
+    /// `Build.SUPPORTED_ABIS`, öncelik sırasıyla, virgülle ayrılmış.
     fn abi(&self) -> String;
     /// Çalışan uygulamanın `versionName` değeri.
     fn version_name(&self) -> String;
@@ -67,7 +71,8 @@ pub trait Platform: Send + Sync {
     /// Paket adı, imza ve `versionCode` denetimi.
     fn verify_apk(&self, path: &Path) -> ApkCheck;
     /// PackageInstaller oturumu açıp kurulumu başlatır; sonuç [`on_install_status`] ile gelir.
-    fn install(&self, path: &Path) -> Result<(), String>;
+    /// `title`/`text`: onay arka plandayken gösterilen bildirimin (çevrilmiş) metni.
+    fn install(&self, path: &Path, title: &str, text: &str) -> Result<(), String>;
 }
 
 static PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();
@@ -95,6 +100,8 @@ pub mod status {
     pub const STORAGE: i32 = 6;
     /// Diğer hata.
     pub const OTHER: i32 = 8;
+    /// Onay penceresi arka planda açılamadı: bildirime dokunulunca ya da Flowy öne gelince açılır.
+    pub const PENDING_BACKGROUND: i32 = 9;
 }
 
 /// Evreler; `PhoneUpdate.phase` ile aynı sayılar.
@@ -174,6 +181,13 @@ pub fn offer_view(version: &str, notes: &str) -> View {
     v
 }
 
+/// Şerit kapalı ama sürüm bilinir: Ayarlar → Hakkında'daki "Güncelle" düğmesi görünür kalır.
+fn snoozed_view(version: &str) -> View {
+    let mut v = View::idle(offer_status(version));
+    v.version = version.to_owned();
+    v
+}
+
 /// Sunulan sürümün durum satırı (şerit kapalıyken: "Sonra" ya da otomatik denetimde susturulmuş).
 pub fn offer_status(version: &str) -> String {
     tf("Yeni sürüm var: {v}", &[("v", &version)])
@@ -216,6 +230,9 @@ pub fn apk_check_text(c: ApkCheck) -> &'static str {
         ApkCheck::NotNewer => {
             t("İndirilen sürüm yüklü sürümden yeni değil; güncelleme reddedildi.")
         }
+        ApkCheck::SignatureUnreadable => {
+            t("İndirilen APK'nın imzası okunamadı; güvenlik için güncelleme reddedildi.")
+        }
     }
 }
 
@@ -225,6 +242,9 @@ pub fn install_status_text(code: i32) -> &'static str {
         status::SUCCESS => t("Güncelleme kuruldu."),
         status::PENDING_USER => {
             t("Kurulum onayı bekleniyor: açılan sistem penceresinde “Yükle”ye dokun.")
+        }
+        status::PENDING_BACKGROUND => {
+            t("Güncelleme hazır: onaylamak için bildirime dokun ya da Flowy'ye geri dön.")
         }
         status::CANCELLED => t("Kurulum iptal edildi. İstediğinde yeniden deneyebilirsin."),
         status::BLOCKED => {
@@ -286,6 +306,8 @@ struct Shared {
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
+/// Güncelle'ye art arda dokunma: kuyrukta en çok bir `Update` bulunur.
+static UPDATE_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_PROGRESS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
@@ -359,7 +381,24 @@ pub fn start(ui: &AppWindow, store: Store, cache_dir: PathBuf) {
     let sh = SHARED.get().expect("az önce kuruldu");
     let s = ui.global::<PhoneUpdate>();
     s.on_check(|| send(Cmd::Check { manual: true }));
-    s.on_update(|| send(Cmd::Update));
+    s.on_update(|| {
+        if !UPDATE_QUEUED.swap(true, Ordering::SeqCst) {
+            send(Cmd::Update);
+        }
+    });
+    s.set_auto(crate::update::load_auto(&store));
+    {
+        let store = store.clone();
+        let weak = ui.as_weak();
+        s.on_set_auto(move |on| {
+            if let Err(e) = store.set(crate::update::AUTO_KEY, &on) {
+                warn(format!("otomatik denetim ayarı kaydedilemedi: {e}"));
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<PhoneUpdate>().set_auto(on);
+            }
+        });
+    }
     s.on_later(|| send(Cmd::Later));
     s.on_open_settings(|| send(Cmd::OpenSettings));
     s.on_cancel(|| {
@@ -425,42 +464,69 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
         offer: None,
     };
     publish(View::idle(String::new()));
-    let auto = crate::update::load_auto(&cx.store);
-    let mut first = true;
     loop {
+        // Anahtar canlı okunur; teklif beklerken de (24 saat dolmadığı için damga yazılmadığından)
+        // saatlik uyanma yeniden denetler: susturma bitince şerit geri gelir, yeni sürüm görülür.
+        let auto = crate::update::load_auto(&cx.store);
         let due = check_due(cx.store.get::<u64>(KEY_LAST_CHECK), now_unix());
-        if auto && due && cx.offer.is_none() && (first || cx_idle()) {
+        if auto && due && cx_phase() == Phase::Idle {
             do_check(&mut cx, &current, false);
+            maybe_resume(&mut cx, &rx);
         }
-        first = false;
         match rx.recv_timeout(TICK) {
-            Ok(Cmd::Check { manual }) => do_check(&mut cx, &current, manual),
-            Ok(Cmd::Update) => run_update(&mut cx, &rx),
+            Ok(Cmd::Check { manual }) => {
+                do_check(&mut cx, &current, manual);
+                if manual {
+                    maybe_resume(&mut cx, &rx);
+                }
+            }
+            Ok(Cmd::Update) => run_update(&mut cx, &rx, false),
+            // Zaman aşımından sonra kalan izin şeridinin düğmeleri.
+            Ok(Cmd::OpenSettings) => run_update(&mut cx, &rx, true),
+            Ok(Cmd::Cancel) => {
+                cx.cancel.reset();
+                later(&mut cx);
+            }
             Ok(Cmd::Later) => later(&mut cx),
             Ok(Cmd::Dismiss) => dismiss(&mut cx, &current),
             Ok(Cmd::Installed(code)) => on_installed(&mut cx, code),
-            Ok(Cmd::OpenSettings) | Ok(Cmd::Cancel) => {}
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
 
-fn cx_idle() -> bool {
+fn cx_phase() -> Phase {
     SHARED
         .get()
-        .is_some_and(|sh| matches!(lock(&sh.view).phase, Phase::Idle))
+        .map(|sh| lock(&sh.view).phase)
+        .unwrap_or(Phase::Idle)
+}
+
+/// Kullanıcı izin ekranına gitmişti ve süreç yeniden başlamış olabilir: teklif aynıysa ve izin
+/// artık verilmişse akışı kaldığı yerden sürdür.
+fn maybe_resume(cx: &mut Ctx, rx: &Receiver<Cmd>) {
+    let Some(o) = &cx.offer else { return };
+    let ver = o.version.to_string();
+    let marked = cx.store.get::<String>(KEY_RESUME);
+    if marked.as_deref() == Some(ver.as_str())
+        && cx_phase() == Phase::Offer
+        && cx.platform.can_install()
+    {
+        let _ = cx.store.set(KEY_RESUME, &String::new());
+        run_update(cx, rx, false);
+    }
 }
 
 fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
     let Some(updater) = cx.updater.as_ref() else {
         return;
     };
-    let abi = cx.platform.abi();
-    let Some(abi) = AndroidAbi::from_abi(&abi) else {
+    let abis = cx.platform.abi();
+    let Some(abi) = pick_abi(&abis) else {
         let msg = tf(
             "Bu cihazın işlemcisi ({abi}) için APK yok.",
-            &[("abi", &abi)],
+            &[("abi", &abis)],
         );
         publish(View::idle(msg));
         return;
@@ -473,7 +539,10 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
     }
     match updater.check(current, abi) {
         Ok(out) => {
-            let _ = cx.store.set(KEY_LAST_CHECK, &now_unix());
+            // Teklif varken damga yazılmaz: süreç ölse bile bir sonraki açılış teklifi yeniden bulur.
+            if !matches!(out, AndroidCheck::Available(_)) {
+                let _ = cx.store.set(KEY_LAST_CHECK, &now_unix());
+            }
             match out {
                 AndroidCheck::UpToDate { .. } => {
                     cx.offer = None;
@@ -492,7 +561,7 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
                     let record = cx.store.get::<String>(KEY_SNOOZE);
                     let snoozed = !manual && is_snoozed(record.as_deref(), &ver, now_unix());
                     let view = if snoozed {
-                        View::idle(offer_status(&ver))
+                        snoozed_view(&ver)
                     } else {
                         offer_view(&ver, &u.notes)
                     };
@@ -537,11 +606,16 @@ fn later(cx: &mut Ctx) {
         let _ = cx
             .store
             .set(KEY_SNOOZE, &snooze_value(&ver, now_unix() + SNOOZE_SECS));
-        publish(View::idle(offer_status(&ver)));
+        publish(snoozed_view(&ver));
     }
 }
 
 fn dismiss(cx: &mut Ctx, current: &str) {
+    // Hata şeridini kapatan kullanıcıya aynı sürüm hemen yeniden sorulmaz.
+    if cx.offer.is_some() {
+        later(cx);
+        return;
+    }
     let status = match &cx.offer {
         Some(o) => offer_status(&o.version.to_string()),
         None => up_to_date_status(current),
@@ -556,7 +630,7 @@ fn on_installed(cx: &mut Ctx, code: i32) {
         .map(|o| o.version.to_string())
         .unwrap_or_default();
     match code {
-        status::PENDING_USER => {
+        status::PENDING_USER | status::PENDING_BACKGROUND => {
             publish(View::banner(
                 Phase::Installing,
                 &ver,
@@ -584,15 +658,24 @@ fn fail(cx: &Ctx, ver: &str, message: String) {
 }
 
 /// Güncelle: izin → indirme → doğrulama → kurulum oturumu.
-fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>) {
+fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool) {
+    UPDATE_QUEUED.store(false, Ordering::SeqCst);
+    // Tek uçuş: denetim/indirme/doğrulama sürerken gelen ikinci istek yok sayılır.
+    if matches!(
+        cx_phase(),
+        Phase::Checking | Phase::Downloading | Phase::Verifying
+    ) {
+        return;
+    }
     let Some(update) = cx.offer.clone() else {
         return;
     };
     let ver = update.version.to_string();
     cx.cancel.reset();
-    if !cx.platform.can_install() && !wait_permission(cx, rx, &ver) {
+    if !cx.platform.can_install() && !wait_permission(cx, rx, &ver, open_now) {
         return;
     }
+    let _ = cx.store.set(KEY_RESUME, &String::new());
     let Some(updater) = cx.updater.as_ref() else {
         return;
     };
@@ -627,11 +710,13 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>) {
         return fail(cx, &ver, apk_check_text(check).into());
     }
     // Doğrulama ile kurulum arasında izin geri alınmış olabilir.
-    if !cx.platform.can_install() && !wait_permission(cx, rx, &ver) {
+    if !cx.platform.can_install() && !wait_permission(cx, rx, &ver, false) {
         clear_dir(&cx.dir);
         return;
     }
-    match cx.platform.install(&path) {
+    let title = t("Güncelleme hazır");
+    let text = t("Yüklemek için dokun");
+    match cx.platform.install(&path, title, text) {
         Ok(()) => {
             // Oturum APK'nın kendi kopyasını tutar; dosya artık gerekmez.
             let _ = std::fs::remove_file(&path);
@@ -663,19 +748,22 @@ fn downloading_view(ver: &str, pct: i32) -> View {
 
 /// İzin açıklamasını gösterir; kullanıcı "Ayarları aç"a dokununca sistem ekranını açar ve izin
 /// verilene kadar bekler. `true`: izin verildi, devam et.
-fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str) -> bool {
+fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str, open_now: bool) -> bool {
     publish(View::banner(
         Phase::Permission,
         ver,
         t("Güncellemeyi kurabilmek için Flowy'ye “Bu kaynaktan izin ver” izni vermelisin. “Ayarları aç”a dokun, izni aç ve buraya dön; güncelleme kendiliğinden sürer.")
             .into(),
     ));
-    // Önce kullanıcının "Ayarları aç"a dokunması beklenir (şeritte okuyabilsin).
-    loop {
+    // Önce kullanıcının "Ayarları aç"a dokunması beklenir (şeritte okuyabilsin); şerit zaten
+    // zaman aşımından kalmışsa dokunuş ana döngüden geldiği için hemen açılır.
+    let mut opened = open_now;
+    while !opened {
         match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(Cmd::OpenSettings) => break,
+            Ok(Cmd::OpenSettings) => opened = true,
             Ok(Cmd::Cancel) | Ok(Cmd::Dismiss) | Ok(Cmd::Later) => {
-                publish(View::idle(offer_status(ver)));
+                cx.cancel.reset();
+                later(cx);
                 return false;
             }
             Ok(Cmd::Installed(c)) => on_installed(cx, c),
@@ -688,6 +776,7 @@ fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str) -> bool {
             Err(RecvTimeoutError::Disconnected) => return false,
         }
     }
+    let _ = cx.store.set(KEY_RESUME, &ver.to_owned());
     if !cx.platform.open_install_settings() {
         fail(
             cx,
@@ -699,7 +788,9 @@ fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str) -> bool {
     for _ in 0..PERMISSION_WAIT_SECS {
         match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(Cmd::Cancel) | Ok(Cmd::Dismiss) | Ok(Cmd::Later) => {
-                publish(View::idle(offer_status(ver)));
+                cx.cancel.reset();
+                let _ = cx.store.set(KEY_RESUME, &String::new());
+                later(cx);
                 return false;
             }
             Ok(_) => {}
@@ -718,6 +809,11 @@ fn wait_permission(cx: &mut Ctx, rx: &Receiver<Cmd>, ver: &str) -> bool {
             .into(),
     ));
     false
+}
+
+/// Cihazın ABI listesinden (virgülle ayrılmış, öncelik sırasıyla) APK'sı olan ilkini seçer.
+pub fn pick_abi(list: &str) -> Option<AndroidAbi> {
+    list.split(',').find_map(AndroidAbi::from_abi)
 }
 
 /// `versionName` düzgün bir Android sürümü mü (denetim bunu ister).
@@ -779,6 +875,7 @@ mod tests {
             ApkCheck::WrongPackage,
             ApkCheck::WrongSignature,
             ApkCheck::NotNewer,
+            ApkCheck::SignatureUnreadable,
         ] {
             assert!(!apk_check_text(c).is_empty(), "{c:?}");
         }
@@ -791,6 +888,7 @@ mod tests {
             status::INCOMPATIBLE,
             status::STORAGE,
             status::OTHER,
+            status::PENDING_BACKGROUND,
             99,
         ] {
             assert!(!install_status_text(code).is_empty(), "{code}");
@@ -804,6 +902,21 @@ mod tests {
         let n =
             notes_text("**Önizleme.** Deneme.\n\n## İndir\n\n| a | b |\n|---|---|\n- madde `kod`");
         assert_eq!(n, "Önizleme. Deneme. İndir madde kod");
+    }
+
+    #[test]
+    fn abi_list_falls_back_in_order() {
+        assert_eq!(
+            pick_abi("arm64-v8a,armeabi-v7a"),
+            Some(AndroidAbi::Arm64V8a)
+        );
+        // Birincil ABI'nin APK'sı yoksa sıradakine düşülür.
+        assert_eq!(
+            pick_abi("armeabi-v7a,x86_64,arm64-v8a"),
+            Some(AndroidAbi::X86_64)
+        );
+        assert_eq!(pick_abi("armeabi-v7a,x86"), None);
+        assert_eq!(pick_abi(""), None);
     }
 
     #[test]

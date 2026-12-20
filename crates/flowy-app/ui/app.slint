@@ -730,9 +730,10 @@ export component AppWindow inherits Window {
 
         // Telefon: yeni Android sürümü şeridi (üstte, engellemez).
         PhoneUpdateBanner {
-            shown: PhoneUpdate.banner && root.phone && !NowState.fullscreen;
-            x: Theme.sp-12;
-            width: root.width - 2 * Theme.sp-12;
+            // Telefon ve tablet/yatay (genişte ortalanır): yalnız Android derlemesinde açık.
+            shown: PhoneUpdate.banner && Phone.enabled && !NowState.fullscreen;
+            width: min(root.width - 2 * Theme.sp-12, 520px);
+            x: (root.width - self.width) / 2;
             y: root.safe-top + Theme.sp-8;
         }
 

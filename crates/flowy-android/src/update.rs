@@ -92,20 +92,27 @@ impl Platform for Update {
             2 => ApkCheck::WrongPackage,
             3 => ApkCheck::WrongSignature,
             4 => ApkCheck::NotNewer,
+            5 => ApkCheck::SignatureUnreadable,
             _ => ApkCheck::Unreadable,
         }
     }
 
-    fn install(&self, path: &Path) -> Result<(), String> {
+    fn install(&self, path: &Path, title: &str, text: &str) -> Result<(), String> {
         let out = self
             .call(|env, cls| {
                 let p = env.new_string(path.to_string_lossy())?;
+                let ti = env.new_string(title)?;
+                let te = env.new_string(text)?;
                 let obj = env
                     .call_static_method(
                         cls,
                         "install",
-                        "(Ljava/lang/String;)Ljava/lang/String;",
-                        &[JValue::Object(&p)],
+                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                        &[
+                            JValue::Object(&p),
+                            JValue::Object(&ti),
+                            JValue::Object(&te),
+                        ],
                     )?
                     .l()?;
                 if obj.is_null() {
