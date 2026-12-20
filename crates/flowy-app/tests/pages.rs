@@ -1409,3 +1409,43 @@ fn mirrored_youtube_entries_are_downloadable_and_pc_local_files_are_not() {
     file.provider = flowy_store::LAN_PROVIDER.into();
     assert!(flowy_core::is_local(&file));
 }
+
+#[test]
+fn slint_paths_never_format_floats_into_command_strings() {
+    // Slint kayan noktalı sayıyı yerel ayara göre yazar (Türkçede ondalık virgül): `commands`
+    // dizesine sayı eklemek çizimi bozar (ilerleme halkası). Sayılar `ArcTo`/`LineTo` gibi
+    // yol öğelerinin özelliklerinde verilmeli.
+    fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "slint") {
+                let src = std::fs::read_to_string(&p).unwrap();
+                for (n, l) in src.lines().enumerate() {
+                    let l = l.trim();
+                    let concat = l.starts_with("commands:")
+                        && l.contains("\" + ")
+                        && (l.contains("Math.") || l.contains("root.") || l.contains("self."));
+                    if concat {
+                        out.push(format!("{}:{}", p.display(), n + 1));
+                    }
+                }
+            }
+        }
+    }
+    let mut bad = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui"),
+        &mut bad,
+    );
+    assert!(bad.is_empty(), "sayı birleştiren yol komutları: {bad:?}");
+    let ring = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/components/download.slint"),
+    )
+    .unwrap();
+    assert!(
+        ring.contains("ArcTo"),
+        "halka yayı sayısal özelliklerle çizilmeli"
+    );
+}

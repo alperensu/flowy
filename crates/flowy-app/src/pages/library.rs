@@ -548,3 +548,38 @@ pub fn clean_name(s: &str) -> Option<String> {
         Some(s.chars().take(100).collect())
     }
 }
+
+/// Kalp kümeleri, sayfalar dışındaki (Şimdi Çalıyor) arayüz için de okunur: telefonun kendi
+/// beğenileri ile bağlı bilgisayarların beğenileri (yalnız Android'de dolu).
+static HEARTS: std::sync::LazyLock<std::sync::Mutex<(HashSet<String>, HashSet<String>)>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn hearts() -> std::sync::MutexGuard<'static, (HashSet<String>, HashSet<String>)> {
+    HEARTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Kümeleri tümden yeniler (`yerel`, `bilgisayar`).
+pub fn hearts_set(local: &HashSet<String>, mirror: &HashSet<String>) {
+    *hearts() = (local.clone(), mirror.clone());
+}
+
+/// Bir beğeni olayını yerel kümeye işler.
+pub fn hearts_local_changed(key: &str, liked: bool) {
+    let mut h = hearts();
+    if liked {
+        h.0.insert(key.to_string());
+    } else {
+        h.0.remove(key);
+    }
+}
+
+/// Kalp dolu gösterilmeli mi: çekirdeğin bildirdiği `core_liked` ya da bilgisayarın beğenisi.
+pub fn heart_filled(key: &str, core_liked: bool) -> bool {
+    core_liked || hearts().1.contains(key)
+}
+
+/// Yalnız bilgisayarın beğendiği şarkı mı (telefonda beğeni kaydı yok)?
+pub fn pc_only_liked(key: &str) -> bool {
+    let h = hearts();
+    h.1.contains(key) && !h.0.contains(key)
+}

@@ -68,6 +68,8 @@ pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
     if let Some(t) = &np.track {
         v.has_track = true;
         v.track_key = track_key(t).into();
+        // Yalnız bilgisayarın beğendiği şarkı da dolu kalple görünür (Android).
+        v.liked = crate::pages::library::heart_filled(&track_key(t), np.liked);
         v.title = crate::pages::ui_text(&t.title);
         v.artist = crate::pages::ui_text(&t.artist_line());
         v.artists = crate::pages::artist_links(&t.artists);
@@ -952,8 +954,14 @@ impl Shell {
     // --- Çalma denetimleri ---
 
     pub fn toggle_like(&self) {
-        if let Some(t) = &self.track {
-            self.send(AppCommand::ToggleLike(t.clone()));
+        if let Some(tr) = &self.track {
+            if crate::pages::library::pc_only_liked(&track_key(tr)) {
+                let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
+                    .to_string();
+                post(move |sh| sh.show_toast(&msg));
+                return;
+            }
+            self.send(AppCommand::ToggleLike(tr.clone()));
         }
     }
 
@@ -1186,7 +1194,7 @@ impl Shell {
                 self.state(|s| {
                     let mut now = s.get_now();
                     if now.track_key == key.as_str() {
-                        now.liked = liked;
+                        now.liked = crate::pages::library::heart_filled(key.as_str(), liked);
                         s.set_now(now);
                     }
                 });

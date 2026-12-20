@@ -5032,10 +5032,27 @@ impl PagesCtl {
                 HashSet::new()
             };
             post_pages(move |p| {
+                super::library::hearts_set(&keys, &mirror);
                 p.liked = keys;
                 p.liked_mirror = mirror;
+                p.refresh_now_heart();
             });
         });
+    }
+
+    /// Şimdi Çalıyor kalbini bilgisayar beğenilerine göre tazeler (çalan şarkı yalnız
+    /// bilgisayarda beğenilmişse dolu görünür).
+    fn refresh_now_heart(&self) {
+        let Some(ui) = self.ui() else { return };
+        let st = ui.global::<crate::AppState>();
+        let mut now = st.get_now();
+        if now.has_track {
+            let filled = super::library::heart_filled(now.track_key.as_str(), now.liked);
+            if filled != now.liked {
+                now.liked = filled;
+                st.set_now(now);
+            }
+        }
     }
 
     /// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi.
@@ -5446,6 +5463,7 @@ impl PagesCtl {
                 } else {
                     self.liked.remove(key);
                 }
+                super::library::hearts_local_changed(key, *liked);
                 // Bilgisayar da beğeniyorsa telefondaki beğeni kalksa da kalp dolu kalır ve
                 // satır Beğenilenler'de durur.
                 let hearted = *liked || self.liked_mirror.contains(key);

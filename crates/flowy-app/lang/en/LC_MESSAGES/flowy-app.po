@@ -1061,7 +1061,7 @@ msgstr "This month's discoveries"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "That link isn’t supported. Paste a Spotify playlist or album link, or a YouTube playlist link."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "This like comes from your computer; remove it on the computer"
 

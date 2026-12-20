@@ -1069,9 +1069,9 @@ msgstr "Открытия этого месяца"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "Ссылка не распознана. Вставьте ссылку на плейлист или альбом Spotify либо на плейлист YouTube."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
-msgstr ""
+msgstr "Эта отметка «Нравится» пришла с компьютера; удалите её на компьютере"
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bu bilgisayar şu an paylaşılan şarkı göstermiyor"
