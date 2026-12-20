@@ -1039,6 +1039,13 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Bağlı bilgisayarlar",
         "cihazlar bağlı bilgisayar yenile bağlantıyı kaldır cihazlarımdan",
     ),
+    // Yalnız Android derlemesinde bir satırı vardır (`search` masaüstünde atlar).
+    e(
+        "android-update",
+        15,
+        "Güncellemeleri denetle",
+        "güncelleme güncelle sürüm yeni denetle yükselt",
+    ),
     e("about", 15, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
@@ -1074,6 +1081,7 @@ pub fn search(query: &str) -> Vec<&'static SettingEntry> {
     }
     ENTRIES
         .iter()
+        .filter(|e| cfg!(target_os = "android") || e.id != "android-update")
         .filter(|e| {
             let kw = t(e.keywords);
             let hay = if kw == e.keywords {

@@ -461,6 +461,10 @@ msgstr "Einstellungen"
 msgid "Ayarlar > Görünüm'den başka bir hazır ayar seçince akorlar çıkarılır."
 msgstr "Wähle unter Einstellungen > Darstellung eine andere Voreinstellung, um Akkorde zu erkennen."
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Ayarlar ekranı açılamadı; Android ayarlarından Flowy için “Bu kaynaktan izin ver” iznini elle aç."
+msgstr "Die Einstellungen konnten nicht geöffnet werden. Aktiviere in den Android-Einstellungen selbst „Aus dieser Quelle zulassen“ für Flowy."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Ayarlar sıfırlanamadı"
 msgstr "Einstellungen konnten nicht zurückgesetzt werden"
@@ -472,6 +476,10 @@ msgstr "Standardeinstellungen wiederhergestellt"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Ayarlar varsayılana dönsün mü?"
 msgstr "Einstellungen auf Standard zurücksetzen?"
+
+#: crates/flowy-app/ui/components/phone_update_banner.slint
+msgid "Ayarları aç"
+msgstr "Einstellungen öffnen"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ayarları sıfırla"
@@ -1085,6 +1093,10 @@ msgstr "Auf diesem Gerät nicht verfügbar."
 msgid "Bu cihazın erişimi kaldırılsın mı? Dinlediği akışlar hemen kesilir; yeniden eşleşmesi gerekir. Çevrimdışı indirdiği kopyalar o cihazda kalır."
 msgstr "Zugriff für dieses Gerät entfernen? Laufende Streams werden sofort beendet und das Gerät muss erneut gekoppelt werden. Heruntergeladene Offline-Kopien bleiben auf diesem Gerät."
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Bu cihazın işlemcisi ({abi}) için APK yok."
+msgstr "Für den Prozessor dieses Geräts ({abi}) gibt es kein APK."
+
 #: crates/flowy-app/src/update.rs
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
 msgstr "Automatische Updates sind in diesem Build nicht konfiguriert."
@@ -1100,6 +1112,10 @@ msgstr "Die Datei ist keine Flowy-Freigabedatei oder sie ist beschädigt."
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu etiket şarkıda zaten var"
 msgstr "Dieser Titel hat den Tag bereits"
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Bu güncelleme cihazınla uyumlu değil."
+msgstr "Dieses Update ist mit deinem Gerät nicht kompatibel."
 
 #: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Bu hafta"
@@ -1409,7 +1425,7 @@ msgstr "Demo-Suche fehlgeschlagen"
 msgid "Demo araması sonuç vermedi"
 msgstr "Demo-Suche lieferte keine Ergebnisse"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/update.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "Denetleniyor…"
 msgstr "Wird geprüft…"
 
@@ -2321,6 +2337,10 @@ msgstr "Aktuell"
 msgid "Güncel seri"
 msgstr "Aktuelle Serie"
 
+#: crates/flowy-app/ui/components/phone_update_banner.slint
+msgid "Güncelle"
+msgstr "Aktualisieren"
+
 #: crates/flowy-app/src/update.rs
 msgid "Güncelleme bilgisi alınamadı (HTTP {code}); daha sonra yeniden denenecek."
 msgstr "Update-Informationen konnten nicht abgerufen werden (HTTP {code}); es wird später erneut versucht."
@@ -2353,6 +2373,10 @@ msgstr "Update kam von einer nicht zugelassenen Adresse und wurde abgelehnt."
 msgid "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi"
 msgstr "Der Update-Ordner liegt außerhalb des Benutzerprofils oder ist ein Link; aus Sicherheitsgründen abgelehnt"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Güncelleme kuruldu."
+msgstr "Update installiert."
+
 #: crates/flowy-app/src/update.rs
 msgid "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek."
 msgstr "Update-Server nicht erreichbar. Prüfe deine Internetverbindung; es wird später erneut versucht."
@@ -2365,6 +2389,14 @@ msgstr "Das Update benötigt Administratorrechte; lade Flowy erneut von der Webs
 msgid "Güncellemeler"
 msgstr "Updates"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Güncellemeleri denetle"
+msgstr "Nach Updates suchen"
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Güncellemeyi kurabilmek için Flowy'ye “Bu kaynaktan izin ver” izni vermelisin. “Ayarları aç”a dokun, izni aç ve buraya dön; güncelleme kendiliğinden sürer."
+msgstr "Zum Installieren des Updates braucht Flowy die Berechtigung „Aus dieser Quelle zulassen“. Tippe auf „Einstellungen öffnen“, aktiviere sie und komm zurück; das Update läuft von selbst weiter."
+
 #: crates/flowy-app/src/update.rs
 msgid "Güncelsin."
 msgstr "Du bist auf dem neuesten Stand."
@@ -2372,6 +2404,10 @@ msgstr "Du bist auf dem neuesten Stand."
 #: crates/flowy-app/src/update.rs
 msgid "Güncelsin. GitHub'da henüz yayımlanmış bir sürüm yok."
 msgstr "Du bist auf dem neuesten Stand. Auf GitHub wurde noch keine Version veröffentlicht."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Güncelsin. Yüklü sürüm: {v}"
+msgstr "Du bist auf dem neuesten Stand. Installierte Version: {v}"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Günlük kayıt"
@@ -2749,7 +2785,7 @@ msgstr "Wenn deaktiviert, werden neue Wiedergaben nicht gezählt. Private Sitzun
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "Wenn deaktiviert, wird die Discord-Aktivität bei pausierter Wiedergabe ausgeblendet."
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "Schließen"
 
@@ -3085,7 +3121,11 @@ msgstr "Nicht verfügbar"
 msgid "Kullanılan: "
 msgstr "Belegt: "
 
-#: crates/flowy-app/src/update.rs
+#: crates/flowy-app/src/android_update.rs
+msgid "Kurulum başarısız oldu."
+msgstr "Die Installation ist fehlgeschlagen."
+
+#: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "Kurulum başlatılamadı."
 msgstr "Installation konnte nicht gestartet werden."
 
@@ -3100,6 +3140,22 @@ msgstr "Der SHA-256-Hash der Installationsdatei stimmt nicht überein; die herun
 #: crates/flowy-app/src/update.rs
 msgid "Kurulum dosyasının imzası bulunamadı; güncelleme reddedildi"
 msgstr "Die Signatur der Installationsdatei wurde nicht gefunden; das Update wurde abgelehnt"
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Kurulum engellendi: Ayarlar'dan Flowy için “Bu kaynaktan izin ver” iznini aç."
+msgstr "Die Installation wurde blockiert. Aktiviere in den Einstellungen „Aus dieser Quelle zulassen“ für Flowy."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Kurulum iptal edildi. İstediğinde yeniden deneyebilirsin."
+msgstr "Installation abgebrochen. Du kannst es jederzeit erneut versuchen."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Kurulum için yeterli boş yer yok."
+msgstr "Zum Installieren ist nicht genug freier Speicherplatz vorhanden."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Kurulum onayı bekleniyor: açılan sistem penceresinde “Yükle”ye dokun."
+msgstr "Warte auf deine Bestätigung: Tippe im Systemfenster auf „Installieren“."
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/queue_drawer.slint
 msgid "Kuyruk"
@@ -4313,6 +4369,10 @@ msgstr "System"
 msgid "Sistem dili (otomatik)"
 msgstr "Systemsprache (automatisch)"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Sistem kurulumu reddetti: imza ya da sürüm uyuşmuyor."
+msgstr "Das System hat die Installation abgelehnt: Signatur oder Version passen nicht."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sol ve sağ kanalı hafifçe karıştırarak kulaklıkta stereo görüntüyü doğala yaklaştırır, uzun dinlemede yorgunluğu azaltır. Hoparlörde kapalı bırak."
 msgstr "Mischt den linken und rechten Kanal leicht, damit Stereo über Kopfhörer natürlicher klingt und langes Hören weniger ermüdet. Bei Lautsprechern ausgeschaltet lassen."
@@ -4388,6 +4448,10 @@ msgstr "Zuletzt gespielt"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Son çalınanlar ve karıştırma için tutulan geçmişi siler."
 msgstr "Löscht zuletzt gespielte Titel und den Verlauf für Shuffle."
+
+#: crates/flowy-app/ui/components/phone_update_banner.slint
+msgid "Sonra"
+msgstr "Später"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Sonra çal"
@@ -4612,6 +4676,10 @@ msgstr "Version und Lizenz."
 #: crates/flowy-app/src/update.rs
 msgid "Sürümde Windows kurulum dosyası bulunamadı."
 msgstr "Diese Version enthält keine Windows-Installationsdatei."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "Sürümün doğrulama bilgisi eksik ya da okunamadı; güncelleme reddedildi."
+msgstr "Die Prüfdaten der Version fehlen oder sind nicht lesbar; das Update wurde abgelehnt."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Sıfırla"
@@ -4957,7 +5025,7 @@ msgstr "Zurück zum Standard"
 msgid "Varsayılana döndür"
 msgstr "Zurücksetzen"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
 msgid "Vazgeç"
 msgstr "Abbrechen"
 
@@ -5193,6 +5261,10 @@ msgstr "Neue Versionen werden im Hintergrund heruntergeladen und ihre Signatur v
 msgid "Yeni sürüm hazır"
 msgstr "Update bereit"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "Yeni sürüm var: {v}"
+msgstr "Neue Version verfügbar: {v}"
+
 #: crates/flowy-app/src/update.rs
 msgid "Yeni sürüm var: {v}."
 msgstr "Neue Version verfügbar: {v}."
@@ -5249,7 +5321,7 @@ msgstr "Wird neu gestartet…"
 msgid "Yeniden başlatınca uygulanır."
 msgstr "Wird nach dem Neustart angewendet."
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
+#: crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"
 msgstr "Erneut versuchen"
 
@@ -5881,11 +5953,11 @@ msgstr "{n} Titel werden zur Playlist „{name}“ hinzugefügt. Fortfahren?"
 msgid "{service} çalma listesini Flowy’ye taşı"
 msgstr "{service}-Playlist nach Flowy übertragen"
 
-#: crates/flowy-app/src/update.rs
+#: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "{version} indiriliyor %{percent}"
 msgstr "{version} wird heruntergeladen ({percent} %)"
 
-#: crates/flowy-app/src/update.rs
+#: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "{v} doğrulanıyor…"
 msgstr "{v} wird überprüft…"
 
@@ -5900,6 +5972,10 @@ msgstr "{v} wird installiert; Flowy wird neu gestartet."
 #: crates/flowy-app/src/update.rs
 msgid "{v} yakın zamanda kurulamadı; bir süre sonra yeniden denenecek."
 msgstr "{v} konnte kürzlich nicht installiert werden; es wird später erneut versucht."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "{v} yayımlanıyor; APK henüz hazır değil. Sonra yeniden denenecek."
+msgstr "{v} wird veröffentlicht; das APK ist noch nicht bereit. Später wird es erneut versucht."
 
 #: crates/flowy-app/src/update.rs
 msgid "{v} yayımlanıyor; kurulum dosyası henüz hazır değil. Sonra yeniden denenecek."
@@ -6263,9 +6339,25 @@ msgstr "Heruntergeladen"
 msgid "İndirildi: kaldır"
 msgstr "Heruntergeladen: entfernen"
 
+#: crates/flowy-app/src/android_update.rs
+msgid "İndirilen APK okunamadı; güncelleme reddedildi."
+msgstr "Das heruntergeladene APK ließ sich nicht lesen; das Update wurde abgelehnt."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "İndirilen APK, Flowy'nin imzasıyla imzalanmamış; güncelleme reddedildi."
+msgstr "Das heruntergeladene APK ist nicht mit der Flowy-Signatur signiert; das Update wurde abgelehnt."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "İndirilen dosya Flowy'ye ait değil; güncelleme reddedildi."
+msgstr "Die heruntergeladene Datei gehört nicht zu Flowy; das Update wurde abgelehnt."
+
 #: crates/flowy-app/src/update.rs
 msgid "İndirilen dosyanın boyutu beklenenle uyuşmuyor"
 msgstr "Die Größe der heruntergeladenen Datei entspricht nicht der erwarteten Größe"
+
+#: crates/flowy-app/src/android_update.rs
+msgid "İndirilen sürüm yüklü sürümden yeni değil; güncelleme reddedildi."
+msgstr "Die heruntergeladene Version ist nicht neuer als die installierte; das Update wurde abgelehnt."
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "İndirilenler"
@@ -6307,7 +6399,7 @@ msgstr "Heruntergeladen"
 msgid "İndirme başladı"
 msgstr "Download gestartet"
 
-#: crates/flowy-app/src/update.rs
+#: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "İndirme iptal edildi"
 msgstr "Download abgebrochen"
 
@@ -6366,6 +6458,10 @@ msgstr "Statistik löschen"
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "İsteğe bağlı. Boş bırakırsan Flowy’nin yerleşik kimliği kullanılır. Yalnız rakamlardan oluşur."
 msgstr "Optional. Leer lassen, um Flowys integrierte ID zu verwenden. Nur Ziffern."
+
+#: crates/flowy-app/src/android_update.rs
+msgid "İzin hâlâ verilmedi. Güncellemeyi kurmak için Flowy'ye “Bu kaynaktan izin ver” iznini ver."
+msgstr "Die Berechtigung fehlt noch. Gib Flowy zum Installieren des Updates die Berechtigung „Aus dieser Quelle zulassen“."
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "İzin ver"

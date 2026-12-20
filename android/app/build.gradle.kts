@@ -23,8 +23,10 @@ android {
         applicationId = "app.flowy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.4.1-android.1"
+        // Surum kurali: versionName "<surum>-android.<N>" ve versionCode HER Android surumunde tam 1
+        // artar (N ile birlikte). Uygulama ici guncelleyici (flowy-update/android.rs) ikisine de baglidir.
+        versionCode = 2
+        versionName = "0.4.1-android.2"
         // Hata ayiklama: yalniz emulator ABI'si. Surumde ABI bolmeleri (asagida) kullanilir.
         if (!isReleaseBuild) ndk { abiFilters += listOf("x86_64") }
     }

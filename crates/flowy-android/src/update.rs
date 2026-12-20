@@ -1,0 +1,165 @@
+//! Uygulama içi güncelleyici köprüsü: `flowy_app::android_update::Platform`'u Kotlin
+//! `UpdateBridge` ile karşılar (ABI, izin, imza denetimi, PackageInstaller oturumu).
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use flowy_app::android_update::{ApkCheck, Platform, on_install_status, set_platform};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::{JNIEnv, JavaVM};
+
+struct Update {
+    vm: JavaVM,
+    class: GlobalRef,
+}
+
+static UPDATE: OnceLock<()> = OnceLock::new();
+
+/// `UpdateBridge` sınıfını bağlar ve platformu güncelleyiciye verir (bir kez).
+pub fn install(vm: JavaVM, class: GlobalRef) {
+    if UPDATE.set(()).is_err() {
+        return;
+    }
+    set_platform(Arc::new(Update { vm, class }));
+    log::info!("güncelleme köprüsü hazır");
+}
+
+impl Update {
+    fn call<R>(&self, f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<R>) -> Option<R> {
+        let mut env = self.vm.attach_current_thread().ok()?;
+        // SAFETY: genel başvuru bir `Class`; yalnız ödünç görünüm.
+        let cls = unsafe { JClass::from_raw(self.class.as_obj().as_raw()) };
+        let out = env.with_local_frame(32, |env| f(env, &cls));
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            return None;
+        }
+        out.ok()
+    }
+
+    fn string(&self, name: &str) -> String {
+        self.call(|env, cls| {
+            let obj = env
+                .call_static_method(cls, name, "()Ljava/lang/String;", &[])?
+                .l()?;
+            if obj.is_null() {
+                return Ok(String::new());
+            }
+            Ok(env.get_string(&JString::from(obj))?.into())
+        })
+        .unwrap_or_default()
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.call(|env, cls| env.call_static_method(cls, name, "()Z", &[])?.z())
+            .unwrap_or(false)
+    }
+}
+
+impl Platform for Update {
+    fn abi(&self) -> String {
+        self.string("abi")
+    }
+
+    fn version_name(&self) -> String {
+        self.string("versionName")
+    }
+
+    fn can_install(&self) -> bool {
+        self.flag("canInstall")
+    }
+
+    fn open_install_settings(&self) -> bool {
+        self.flag("openInstallSettings")
+    }
+
+    fn verify_apk(&self, path: &Path) -> ApkCheck {
+        let code = self
+            .call(|env, cls| {
+                let p = env.new_string(path.to_string_lossy())?;
+                env.call_static_method(
+                    cls,
+                    "verify",
+                    "(Ljava/lang/String;)I",
+                    &[JValue::Object(&p)],
+                )?
+                .i()
+            })
+            .unwrap_or(1);
+        match code {
+            0 => ApkCheck::Ok,
+            2 => ApkCheck::WrongPackage,
+            3 => ApkCheck::WrongSignature,
+            4 => ApkCheck::NotNewer,
+            _ => ApkCheck::Unreadable,
+        }
+    }
+
+    fn install(&self, path: &Path) -> Result<(), String> {
+        let out = self
+            .call(|env, cls| {
+                let p = env.new_string(path.to_string_lossy())?;
+                let obj = env
+                    .call_static_method(
+                        cls,
+                        "install",
+                        "(Ljava/lang/String;)Ljava/lang/String;",
+                        &[JValue::Object(&p)],
+                    )?
+                    .l()?;
+                if obj.is_null() {
+                    return Ok(None);
+                }
+                let s: String = env.get_string(&JString::from(obj))?.into();
+                Ok(Some(s))
+            })
+            .ok_or_else(|| "JNI çağrısı başarısız".to_string())?;
+        match out {
+            None => Ok(()),
+            Some(e) => Err(e),
+        }
+    }
+}
+
+/// Kotlin `UpdateBridge.nativeInstallStatus(code)`: kurulum oturumunun sonucu.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_UpdateBridge_nativeInstallStatus(
+    _env: JNIEnv,
+    _class: JClass,
+    code: jni::sys::jint,
+) {
+    log::info!("kurulum durumu: {code}");
+    on_install_status(code);
+}
+
+/// Sınıf yükleyiciden `UpdateBridge`'i bulur, yerel yöntemini kaydeder ve köprüyü kurar.
+pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> Result<(), String> {
+    let name = env
+        .new_string("app.flowy.UpdateBridge")
+        .map_err(|e| e.to_string())?;
+    let cls = env
+        .call_method(
+            loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[(&name).into()],
+        )
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+    let global = env.new_global_ref(&cls).map_err(|e| e.to_string())?;
+    let reg = env.new_local_ref(&cls).map_err(|e| e.to_string())?;
+    env.register_native_methods(
+        JClass::from(reg),
+        &[jni::NativeMethod {
+            name: "nativeInstallStatus".into(),
+            sig: "(I)V".into(),
+            fn_ptr: Java_app_flowy_UpdateBridge_nativeInstallStatus as *mut std::ffi::c_void,
+        }],
+    )
+    .map_err(|e| e.to_string())?;
+    // SAFETY: aynı süreçteki geçerli JavaVM işaretçisi.
+    let vm2 = unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }.map_err(|e| e.to_string())?;
+    install(vm2, global);
+    Ok(())
+}

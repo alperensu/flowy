@@ -1,7 +1,7 @@
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { SettingsState, AppState, UpdateState, FeedbackState, AudioState } from "../state.slint";
+import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -2494,6 +2494,17 @@ export component SettingsPage inherits Rectangle {
                             text: @tr("Geri bildirim gönder");
                             enabled: !FeedbackState.offline;
                             clicked => { FeedbackState.request(); }
+                        }
+                    }
+                    if PhoneUpdate.supported && SettingsState.shown("android-update", 15): Row {
+                        sid: "android-update";
+                        eyebrow: root.eyebrow(14);
+                        label: @tr("Güncellemeleri denetle");
+                        hint: PhoneUpdate.status;
+                        PillButton {
+                            text: PhoneUpdate.phase == 1 ? @tr("Denetleniyor…") : @tr("Güncellemeleri denetle");
+                            enabled: PhoneUpdate.phase != 1 && (PhoneUpdate.phase < 4 || PhoneUpdate.phase == 7);
+                            clicked => { PhoneUpdate.check(); }
                         }
                     }
                     if SettingsState.shown("about", 15): Row {

@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Bildirim izni çalmanın koşulu değildir: izin istenmez, medya bildirimi yine de gösterilir. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Uygulama içi güncelleme: APK'yı PackageInstaller ile kurar (kullanıcı sistem penceresinde onaylar). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="Flowy"
@@ -32,6 +34,11 @@
             android:excludeFromRecents="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- PackageInstaller oturum sonucu (yalnız bu uygulamanın PendingIntent'i erişir). -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <!-- Medya oturumu: ön plan hizmeti (mediaPlayback). Çalma motoru Rust'ta, bu yalnız platform köprüsü. -->
         <service

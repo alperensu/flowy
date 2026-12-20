@@ -86,6 +86,10 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
         let saf_vm =
             unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }.map_err(|e| e.to_string())?;
         crate::saf::install(saf_vm, saf_global);
+        // Uygulama içi güncelleyici köprüsü: başarısızlık çalmayı etkilemez.
+        if let Err(e) = crate::update::setup(&mut env, &vm, &loader) {
+            log::warn!("güncelleme köprüsü kurulamadı: {e}");
+        }
         // NativeActivity kitaplığı bu sınıf yükleyicisine System.loadLibrary ile kaydedilmediği
         // için ada göre arama başarısız olur; yerel yöntemi açıkça kaydet.
         let reg_cls = env.new_local_ref(&cls).map_err(|e| e.to_string())?;

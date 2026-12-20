@@ -1,0 +1,89 @@
+import { Theme, Motion } from "../theme.slint";
+import { PhoneUpdate } from "../state.slint";
+import { PillButton } from "buttons.slint";
+
+// Telefon: "Yeni sürüm var" şeridi. Engellemez; Güncelle / Sonra, indirme ilerlemesi,
+// "bilinmeyen kaynak" izni açıklaması ve hata metni aynı şeritte durur.
+export component PhoneUpdateBanner inherits Rectangle {
+    in property <bool> shown: false;
+    height: lay.preferred-height;
+
+    card := Rectangle {
+        width: 100%;
+        height: 100%;
+        y: root.shown ? 0px : -16px;
+        opacity: root.shown ? 1 : 0;
+        visible: self.opacity > 0.001;
+        animate y { duration: Motion.toasts; easing: Motion.spring; }
+        animate opacity { duration: Motion.toasts; easing: root.shown ? Motion.enter : Motion.exit; }
+        border-radius: Theme.r-card;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        accessible-role: groupbox;
+        accessible-label: PhoneUpdate.message;
+
+        lay := VerticalLayout {
+            padding: Theme.sp-16;
+            spacing: Theme.sp-8;
+            Text {
+                text: PhoneUpdate.message;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: PhoneUpdate.phase == 7 ? Theme.accent : Theme.text;
+                wrap: word-wrap;
+            }
+            if PhoneUpdate.phase == 2 && PhoneUpdate.notes != "": Text {
+                text: PhoneUpdate.notes;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 72px;
+            }
+            if PhoneUpdate.phase == 4: Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.text.with-alpha(0.1);
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * max(0, min(PhoneUpdate.percent, 100)) / 100;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                    animate width { duration: Motion.quick(Motion.buttons); }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                if PhoneUpdate.phase == 2: PillButton {
+                    text: @tr("Güncelle");
+                    primary: true;
+                    clicked => { PhoneUpdate.update(); }
+                }
+                if PhoneUpdate.phase == 2: PillButton {
+                    text: @tr("Sonra");
+                    clicked => { PhoneUpdate.later(); }
+                }
+                if PhoneUpdate.phase == 3: PillButton {
+                    text: @tr("Ayarları aç");
+                    primary: true;
+                    clicked => { PhoneUpdate.open-settings(); }
+                }
+                if PhoneUpdate.phase == 3 || PhoneUpdate.phase == 4: PillButton {
+                    text: @tr("Vazgeç");
+                    clicked => { PhoneUpdate.cancel(); }
+                }
+                if PhoneUpdate.phase == 7: PillButton {
+                    text: @tr("Yeniden dene");
+                    primary: true;
+                    clicked => { PhoneUpdate.update(); }
+                }
+                if PhoneUpdate.phase == 7 || PhoneUpdate.phase == 6: PillButton {
+                    text: @tr("Kapat");
+                    clicked => { PhoneUpdate.dismiss(); }
+                }
+            }
+        }
+    }
+}

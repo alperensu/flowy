@@ -1028,3 +1028,25 @@ export global UpdateState {
     callback install-on-exit();
     callback dismiss-banner();
 }
+
+// Telefon (Android) uygulama içi güncelleyici (Rust: src/android_update.rs). Masaüstünde
+// `supported` kapalıdır; hiçbir şey görünmez.
+// Evre: 0 boşta, 1 denetleniyor, 2 yeni sürüm var, 3 "bilinmeyen kaynak" izni gerekli,
+// 4 indiriliyor, 5 doğrulanıyor, 6 kurulum onayı bekleniyor, 7 hata.
+export global PhoneUpdate {
+    in-out property <bool> supported: false;
+    in-out property <int> phase: 0;
+    in-out property <string> version;
+    in-out property <string> notes;
+    // Bildirim şeridindeki ana metin (evreye göre) ve Ayarlar → Hakkında durum satırı.
+    in-out property <string> message;
+    in-out property <string> status;
+    in-out property <int> percent: 0;
+    in-out property <bool> banner: false;
+    callback check();
+    callback update();
+    callback later();
+    callback open-settings();
+    callback cancel();
+    callback dismiss();
+}

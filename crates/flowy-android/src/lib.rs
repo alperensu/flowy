@@ -3,6 +3,7 @@
 
 mod media;
 mod saf;
+mod update;
 
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {

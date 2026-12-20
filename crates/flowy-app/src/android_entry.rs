@@ -683,6 +683,8 @@ pub fn run(paths: AndroidPaths) {
     Shell::install(&ui);
     crate::audio_ui::install(&ui);
     crate::pulse::install(&ui);
+    // Uygulama içi güncelleyici (platform köprüsü yoksa hiçbir şey yapmaz).
+    crate::android_update::start(&ui, store.clone(), paths.cache_dir.clone());
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, true)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
