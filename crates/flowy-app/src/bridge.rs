@@ -961,9 +961,15 @@ impl Shell {
                 post(move |sh| sh.show_toast(&msg));
                 return;
             }
-            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi gönderilmez.
-            if !crate::pages::library::like_begin(&track_key(tr)) {
-                return;
+            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi gönderilmez; sonuç çok
+            // geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır.
+            match crate::pages::library::like_begin(&track_key(tr)) {
+                crate::pages::library::LikeGate::Go => {}
+                crate::pages::library::LikeGate::Busy => return,
+                crate::pages::library::LikeGate::Stale => {
+                    crate::pages::controller::post_pages(|p| p.reconcile_liked());
+                    return;
+                }
             }
             self.send(AppCommand::ToggleLike(tr.clone()));
         }

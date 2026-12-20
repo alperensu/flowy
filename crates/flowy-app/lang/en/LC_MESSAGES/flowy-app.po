@@ -3089,6 +3089,10 @@ msgstr "The code could not be verified or has expired. Try again."
 msgid "Kodek"
 msgstr "Codec"
 
+#: crates/flowy-core/src/downloads.rs
+msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
+msgstr "Collection too large; at most 5000 songs can be downloaded"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Konum çubuğunda dalga biçimi"
 msgstr "Waveform in the progress bar"
@@ -5900,10 +5904,10 @@ msgstr[0] "{n} song matched"
 msgstr[1] "{n} songs matched"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
-msgid "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
-msgid_plural "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
-msgstr[0] "{n} song will be downloaded and take up space on your phone. Continue?"
-msgstr[1] "{n} songs will be downloaded and take up space on your phone. Continue?"
+msgid "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
+msgid_plural "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
+msgstr[0] "{n} song will be downloaded and take up space on your device. Continue?"
+msgstr[1] "{n} songs will be downloaded and take up space on your device. Continue?"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "{n} şarkı kaldırılacak. Her grupta işaretli olan kalır. Kaldırma geri alınabilir."

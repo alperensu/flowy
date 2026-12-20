@@ -558,6 +558,16 @@ mod tv_tests {
             let e = block(yt.resolve_streams(&track(bad))).expect_err(bad);
             assert_eq!(e.kind, ErrorKind::NotFound, "{bad:?}");
             assert!(e.to_string().contains("geçersiz"), "{bad:?}: {e}");
+            // Radyo da geçersiz tohum kimliğini istekten önce reddeder (boş kimlik kendi
+            // mesajıyla).
+            if !bad.trim().is_empty() {
+                use flowy_plugin_api::MetadataProvider;
+                let e = block(yt.radio(bad)).expect_err(bad);
+                assert_eq!(e.kind, ErrorKind::NotFound, "radio {bad:?}");
+                assert!(e.to_string().contains("geçersiz"), "radio {bad:?}: {e}");
+                let e = block(yt.radio_anonymous(bad)).expect_err(bad);
+                assert_eq!(e.kind, ErrorKind::NotFound, "anon {bad:?}");
+            }
         }
     }
 }

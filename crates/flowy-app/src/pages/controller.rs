@@ -343,6 +343,8 @@ pub struct PagesCtl {
     /// Bağlı bilgisayarların beğenileri (`sağlayıcı:kimlik`; yalnız Android): telefonun kendi
     /// beğenilerine eklenmez, yalnız kalp ve Beğenilenler görünümünde sayılır.
     liked_mirror: Arc<HashSet<String>>,
+    /// `load_liked` okumaları ile `LikedChanged` olaylarının sırası.
+    liked_sync: super::library::LikedSync,
     route: (Page, String),
     route_gen: u64,
     /// Ziyareti yazılan son sayfa açılışı (`route_gen`).
@@ -911,6 +913,7 @@ impl PagesCtl {
             palette_targets: Vec::new(),
             liked: HashSet::new(),
             liked_mirror: Arc::default(),
+            liked_sync: Default::default(),
             route: (Page::Home, String::new()),
             route_gen: 0,
             visit_gen: u64::MAX,
@@ -5031,8 +5034,14 @@ impl PagesCtl {
 
     // --- Beğeniler ---
 
+    /// Beğeni kümelerini Store'dan yeniden okur (gerçek durumla uzlaştırma).
+    pub fn reconcile_liked(&self) {
+        self.load_liked();
+    }
+
     fn load_liked(&self) {
-        self.store(|st| {
+        let token = self.liked_sync.begin();
+        self.store(move |st| {
             let keys: HashSet<String> = st
                 .liked()
                 .unwrap_or_default()
@@ -5048,6 +5057,12 @@ impl PagesCtl {
                 HashSet::new()
             });
             post_pages(move |p| {
+                // Okurken bir `LikedChanged` işlendiyse bu okuma eskidir: yeni olayı ezmesin,
+                // olaydan sonra yeniden okunur.
+                if !p.liked_sync.is_current(token) {
+                    p.load_liked();
+                    return;
+                }
                 super::library::hearts_set(&keys, Arc::clone(&mirror));
                 p.liked = keys;
                 p.liked_mirror = mirror;
@@ -5110,8 +5125,16 @@ impl PagesCtl {
             ));
             return true;
         }
-        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi gitmez.
-        !super::library::like_begin(&key)
+        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi gitmez;
+        // sonuç çok geciktiyse de yenisi gönderilmez, gerçek durum Store'dan uzlaştırılır.
+        match super::library::like_begin(&key) {
+            super::library::LikeGate::Go => false,
+            super::library::LikeGate::Busy => true,
+            super::library::LikeGate::Stale => {
+                self.load_liked();
+                true
+            }
+        }
     }
 
     fn set_liked_rows(&self, key: &str, liked: bool) {
@@ -5463,7 +5486,9 @@ impl PagesCtl {
                         let n = ui.global::<NowState>();
                         n.set_has_art(false);
                         let al = np.track.as_ref().and_then(|t| t.album.clone());
-                        n.set_album(al.as_ref().map(|a| a.name.as_str()).unwrap_or("").into());
+                        n.set_album(super::ui_text(
+                            al.as_ref().map(|a| a.name.as_str()).unwrap_or(""),
+                        ));
                         n.set_album_id(al.as_ref().map(|a| a.id.as_str()).unwrap_or("").into());
                     }
                     self.now_art_url.clear();
@@ -5500,6 +5525,7 @@ impl PagesCtl {
                 } else {
                     self.liked.remove(key);
                 }
+                self.liked_sync.event();
                 super::library::hearts_local_changed(key, *liked);
                 super::library::like_done(key);
                 // Bilgisayar da beğeniyorsa telefondaki beğeni kalksa da kalp dolu kalır ve

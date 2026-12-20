@@ -423,6 +423,13 @@ impl YtMusic {
         if seed_track_id.trim().is_empty() {
             return Err(empty_id("şarkı"));
         }
+        // A peer-supplied or otherwise odd id never reaches the radio request.
+        if !crate::stream::is_valid_video_id(seed_track_id) {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "geçersiz YouTube video kimliği",
+            ));
+        }
         let query = if anonymous {
             self.query().unauthenticated()
         } else {

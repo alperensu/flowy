@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
 use flowy_store::{
-    LAN_PROVIDER, LanEntry, LanHostRecord, LanOfflineRow, LanReserve, MirrorPlaylist, MirrorTrack,
+    LanEntry, LanHostRecord, LanOfflineRow, LanReserve, MirrorPlaylist, MirrorTrack,
     OFFLINE_COMPLETE, OFFLINE_PARTIAL, Store, is_uuid_like, split_lan_track_id,
 };
 
@@ -23,9 +23,11 @@ use crate::wire::{CatalogRow, MAX_PAGE, PairingString, is_private_lan_ipv4};
 /// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
 pub const MAX_MIRROR_TRACKS: u64 = 500_000;
 pub const MAX_MIRROR_ROWS: u64 = 2_000_000;
-/// Most liked entries kept per host (rows past it are dropped while staging, so the app's
-/// bounded reads and a hostile host agree on the same ceiling).
-pub const MAX_MIRROR_LIKES: usize = 50_000;
+/// Most liked entries kept per host and entries kept per playlist (rows past them are dropped
+/// while staging; the store's reads use the same constants, so even an older, larger snapshot
+/// is never read whole).
+pub const MAX_MIRROR_LIKES: usize = Store::MAX_MIRROR_LIKES;
+pub const MAX_MIRROR_LIST_ENTRIES: usize = Store::MAX_MIRROR_LIST_ENTRIES;
 /// Most playlists a mirror may hold.
 const MAX_PLAYLISTS: usize = 10_000;
 pub const MAX_OFFLINE_TRACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -407,6 +409,7 @@ impl LanReceiver {
         let (mut tracks, mut playlists, mut rows_total) = (0u64, 0u64, 0u64);
         let mut like_pos = 0i64;
         let mut known_playlists = std::collections::HashSet::new();
+        let mut list_entries: HashMap<String, usize> = HashMap::new();
         let mut page_count = 0;
         let mut current = std::mem::replace(
             first,
@@ -497,26 +500,30 @@ impl LanReceiver {
                         if !known_playlists.contains(&playlist) {
                             return Err(LanError::Protocol("bilinmeyen liste girdisi".into()));
                         }
-                        self.store
-                            .lan_mirror_put_entry(
-                                host_id,
-                                snapshot,
-                                &playlist,
-                                i64::from(pos),
-                                &entry_json(&entry)?,
-                            )
-                            .map_err(other)?;
+                        // Fazla liste girdileri ve geçersiz başvurular sessizce atılır.
+                        let stored = list_entries.entry(playlist.clone()).or_default();
+                        if *stored < MAX_MIRROR_LIST_ENTRIES
+                            && let Some(json) = entry_json(&entry)?
+                        {
+                            *stored += 1;
+                            self.store
+                                .lan_mirror_put_entry(
+                                    host_id,
+                                    snapshot,
+                                    &playlist,
+                                    i64::from(pos),
+                                    &json,
+                                )
+                                .map_err(other)?;
+                        }
                     }
                     CatalogRow::Like { pos: _, entry } => {
                         // Fazla beğeni satırları sessizce atılır (anlık görüntü yine geçerli).
-                        if like_has_room(like_pos) {
+                        if like_has_room(like_pos)
+                            && let Some(json) = entry_json(&entry)?
+                        {
                             self.store
-                                .lan_mirror_put_like(
-                                    host_id,
-                                    snapshot,
-                                    like_pos,
-                                    &entry_json(&entry)?,
-                                )
+                                .lan_mirror_put_like(host_id, snapshot, like_pos, &json)
                                 .map_err(other)?;
                             like_pos += 1;
                         }
@@ -558,6 +565,7 @@ impl LanReceiver {
         mirror_entries_to_tracks(&self.store, host_id, &jsons, usize::MAX)
     }
 
+    /// At most `MAX_MIRROR_LIST_ENTRIES` entries (the store bounds the read itself).
     pub fn playlist_tracks(&self, host_id: &str, playlist_id: &str) -> anyhow::Result<Vec<Track>> {
         let jsons = self
             .store
@@ -565,6 +573,7 @@ impl LanReceiver {
         self.entries_to_tracks(host_id, jsons)
     }
 
+    /// At most `MAX_MIRROR_LIKES` entries (the store bounds the read itself).
     pub fn liked_tracks(&self, host_id: &str) -> anyhow::Result<Vec<Track>> {
         let jsons = self.store.lan_mirror_likes(host_id)?;
         self.entries_to_tracks(host_id, jsons)
@@ -1027,7 +1036,7 @@ impl LanReceiver {
 
 /// Bounds every field of an entry before it is stored (a host cannot grow the database with
 /// one oversized row).
-fn entry_json(e: &LanEntry) -> Result<String, LanError> {
+fn entry_json(e: &LanEntry) -> Result<Option<String>, LanError> {
     fn cap(s: &str, n: usize) -> String {
         s.chars().filter(|c| !c.is_control()).take(n).collect()
     }
@@ -1048,12 +1057,19 @@ fn entry_json(e: &LanEntry) -> Result<String, LanError> {
             album,
             duration_ms,
         } => {
-            if provider.is_empty() || provider.len() > 32 || id.is_empty() || id.len() > 128 {
+            if provider.len() > 32 || id.len() > 128 {
                 return Err(LanError::Protocol("geçersiz liste girdisi".into()));
             }
+            // Denetim karakterleri atıldıktan SONRA bakılır (yalnız denetim karakterinden
+            // oluşan değer boş sayılır) ve yalnız izinli sağlayıcı + geçerli kimlik saklanır;
+            // diğer başvurular sessizce atlanır.
+            let (provider, id) = (cap(provider, 32), cap(id, 128));
+            if !ref_is_acceptable(&provider, &id) {
+                return Ok(None);
+            }
             LanEntry::Ref {
-                provider: cap(provider, 32),
-                id: cap(id, 128),
+                provider,
+                id,
                 title: cap(title, 512),
                 artists: artists.iter().take(32).map(|a| cap(a, 256)).collect(),
                 album: album.as_deref().map(|a| cap(a, 512)),
@@ -1061,7 +1077,7 @@ fn entry_json(e: &LanEntry) -> Result<String, LanError> {
             }
         }
     };
-    serde_json::to_string(&bounded).map_err(other)
+    serde_json::to_string(&bounded).map(Some).map_err(other)
 }
 
 /// `<uuid>.audio` only: the one shape this module ever generates.
@@ -1140,14 +1156,11 @@ fn like_has_room(next_pos: i64) -> bool {
     usize::try_from(next_pos).is_ok_and(|p| p < MAX_MIRROR_LIKES)
 }
 
-/// Aynadaki bir başvuru girdisi şarkıya dönüşebilir mi: `lan`/`local` hiçbir zaman olmaz
-/// (başvuru yerel dosya gibi davranamaz) ve YouTube Music kimliği 11 karakterlik geçerli
-/// video kimliği olmalıdır (boşluklu/yol benzeri kimlikler ne çalınır ne indirilir).
+/// Aynadaki bir başvuru girdisi şarkıya dönüşebilir mi: yalnız YouTube Music ve geçerli
+/// 11 karakterlik video kimliği (başka sağlayıcılar, `lan`/`local`, boşluklu ya da yol/URL
+/// benzeri kimlikler ne saklanır ne çalınır ne beğenilir ne indirilir).
 fn ref_is_acceptable(provider: &str, id: &str) -> bool {
-    if provider == LAN_PROVIDER || provider == flowy_store::LOCAL_PROVIDER {
-        return false;
-    }
-    provider != flowy_ytmusic::PROVIDER_ID || flowy_ytmusic::is_valid_video_id(id)
+    provider == flowy_ytmusic::PROVIDER_ID && flowy_ytmusic::is_valid_video_id(id)
 }
 
 /// Bir başvuru girdisinin kapağı: yalnız YouTube Music ve geçerli video kimliği için
@@ -1214,9 +1227,9 @@ mod tests {
             r("ytmusic", "9bZkp7q19f0"),
         ];
         let all = mirror_entries_to_tracks(&store, "h", &jsons, usize::MAX).unwrap();
-        // Geçersiz YouTube Music kimliği ("../../evil") şarkıya dönüşmez.
+        // Geçersiz kimlik ("../../evil"), başka sağlayıcı ve `lan` şarkıya dönüşmez.
         let covers: Vec<usize> = all.iter().map(|t| t.thumbnails.len()).collect();
-        assert_eq!(covers, [1, 0, 1]);
+        assert_eq!(covers, [1, 1]);
         let two = mirror_entries_to_tracks(&store, "h", &jsons, 2).unwrap();
         assert_eq!(two.len(), 2);
     }
@@ -1250,7 +1263,42 @@ mod tests {
             .iter()
             .map(|t| format!("{}:{}", t.provider, t.id))
             .collect();
-        assert_eq!(keys, ["ytmusic:dQw4w9WgXcQ", "spotify:abc"]);
+        assert_eq!(keys, ["ytmusic:dQw4w9WgXcQ"]);
+    }
+
+    #[test]
+    fn entry_json_checks_after_stripping_and_keeps_only_allowed_refs() {
+        let r = |provider: &str, id: &str| LanEntry::Ref {
+            provider: provider.into(),
+            id: id.into(),
+            title: "T\u{0001}x".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+        };
+        // Geçerli: saklanır, başlıktaki denetim karakteri atılır.
+        let ok = entry_json(&r("ytmusic", "dQw4w9WgXcQ")).unwrap().unwrap();
+        assert!(ok.contains("\"Tx\""), "{ok}");
+        // Yalnız denetim karakterinden oluşan değerler boşalır ve atlanır (hata değil).
+        assert!(entry_json(&r("\u{0001}", "dQw4w9WgXcQ")).unwrap().is_none());
+        assert!(entry_json(&r("ytmusic", "\u{0001}")).unwrap().is_none());
+        // İzin listesi dışı sağlayıcı, boşluklu ve URL benzeri kimlik atlanır.
+        assert!(entry_json(&r("spotify", "abc")).unwrap().is_none());
+        assert!(entry_json(&r("evil:x", "dQw4w9WgXcQ")).unwrap().is_none());
+        assert!(entry_json(&r("ytmusic", "dQw4w9WgXcQ ")).unwrap().is_none());
+        assert!(
+            entry_json(&r("ytmusic", "https://e.example/x"))
+                .unwrap()
+                .is_none()
+        );
+        // Aşırı uzun alanlar ve geçersiz yerel kimlik hâlâ protokol hatasıdır.
+        assert!(entry_json(&r("ytmusic", &"x".repeat(129))).is_err());
+        assert!(
+            entry_json(&LanEntry::Local {
+                track_id: "x".into()
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -1261,6 +1309,9 @@ mod tests {
         assert!(like_has_room(49_999));
         assert!(!like_has_room(50_000));
         assert!(!like_has_room(-1));
+        // Liste girdisi tavanı ve mağaza okuma sınırları aynı sabitlerdir.
+        assert_eq!(MAX_MIRROR_LIST_ENTRIES, Store::MAX_MIRROR_LIST_ENTRIES);
+        assert_eq!(MAX_MIRROR_LIKES, Store::MAX_MIRROR_LIKES);
     }
 
     #[test]

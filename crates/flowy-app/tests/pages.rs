@@ -1420,6 +1420,80 @@ fn mirror_like_keys_match_tracks_and_skip_invalid_youtube_ids() {
 }
 
 #[test]
+fn mirror_like_keys_equal_the_visible_list_with_phantom_local_and_foreign_entries() {
+    use flowy_app::pages::library::{liked_count_ui, mirror_like_keys, mirror_liked_tracks};
+    let st = flowy_store::Store::open_in_memory().unwrap();
+    let host = "11111111-1111-4111-8111-111111111111";
+    let real = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let phantom = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    st.lan_host_put(&flowy_store::LanHostRecord {
+        host_id: host.into(),
+        label: "PC".into(),
+        address: "10.0.0.2".into(),
+        port: 1,
+        fingerprint: String::new(),
+        device_id: "dev".into(),
+        paired_at: 0,
+        active_snapshot: None,
+        catalog_revision: 0,
+        refreshed_at: None,
+        stale: false,
+    })
+    .unwrap();
+    let snap = st.lan_mirror_begin(host).unwrap();
+    st.lan_mirror_put_tracks(
+        host,
+        snap,
+        &[flowy_store::MirrorTrack {
+            track_id: real.into(),
+            title: "Dosya".into(),
+            artists: vec!["A".into()],
+            album: None,
+            duration_ms: Some(1000),
+            container: "mp3".into(),
+            size_bytes: 10,
+            media_rev: "r".into(),
+            has_cover: false,
+        }],
+    )
+    .unwrap();
+    let r = |provider: &str, id: &str| {
+        serde_json::json!({
+            "kind": "ref", "provider": provider, "id": id, "title": "T",
+            "artists": [], "album": null, "duration_ms": null
+        })
+        .to_string()
+    };
+    let l = |id: &str| serde_json::json!({"kind": "local", "track_id": id}).to_string();
+    let rows = [
+        l(real),
+        l(phantom),
+        l("not-a-uuid"),
+        r("ytmusic", PC1),
+        r("spotify", "abc"),
+        r("evil:x", PC2),
+        r("ytmusic", "bad id here"),
+    ];
+    for (i, j) in rows.iter().enumerate() {
+        st.lan_mirror_put_like(host, snap, i as i64, j).unwrap();
+    }
+    st.lan_mirror_activate(host, snap, 1, "dev").unwrap();
+    let keys = mirror_like_keys(&st);
+    let from_tracks: std::collections::HashSet<String> = mirror_liked_tracks(&st)
+        .iter()
+        .map(flowy_core::track_key)
+        .collect();
+    // Yalnız gerçek yerel parça ve geçerli YouTube Music başvurusu: sayaç = gerçek liste.
+    assert_eq!(keys, from_tracks);
+    assert_eq!(keys.len(), 2);
+    assert!(keys.contains(&format!("lan:{host}_{real}")));
+    assert!(keys.contains(&format!("ytmusic:{PC1}")));
+    if !cfg!(target_os = "android") {
+        assert_eq!(liked_count_ui(&st), Some(0));
+    }
+}
+
+#[test]
 fn mirror_like_reads_are_capped_across_hosts() {
     use flowy_app::pages::library::{MAX_MIRROR_LIKES, mirror_like_keys, mirror_liked_tracks};
     let st = flowy_store::Store::open_in_memory().unwrap();

@@ -3087,6 +3087,10 @@ msgstr ""
 msgid "Kodek"
 msgstr ""
 
+#: crates/flowy-core/src/downloads.rs
+msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Konum çubuğunda dalga biçimi"
 msgstr ""
@@ -5898,8 +5902,8 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
-msgid "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
-msgid_plural "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+msgid "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
+msgid_plural "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
 msgstr[0] ""
 msgstr[1] ""
 

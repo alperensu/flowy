@@ -636,6 +636,75 @@ fn failed_download_retries_with_backoff_then_fails_and_resumes() {
     dm.shutdown();
 }
 
+#[test]
+fn collections_take_only_valid_tracks_once_and_refuse_oversized_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let media = MediaCache::open(dir.path().to_path_buf(), store.clone()).unwrap();
+    let audio = FakeAudio::new();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let dm = DownloadManager::start_with_backoff(
+        store.clone(),
+        media,
+        audio.clone(),
+        Arc::new(NoRewrite),
+        None,
+        tx,
+        vec![Duration::from_millis(10); 3],
+    );
+    let with = |provider: &str, id: &str| {
+        let mut t = track(id);
+        t.provider = provider.into();
+        t
+    };
+    // A foreign provider, blank/odd ids and a repeat are never queued.
+    dm.download_collection(
+        CollectionKind::Playlist,
+        "PL",
+        "Liste",
+        &[
+            track("ok"),
+            track("ok"),
+            with("spotify", "x1"),
+            track(" "),
+            track("a b"),
+            track(""),
+            with("local", "l1"),
+        ],
+    );
+    assert!(store.download_collection_exists(CollectionKind::Playlist, "PL"));
+    let (_, members) = store
+        .download_collection_detail(CollectionKind::Playlist, "PL")
+        .unwrap();
+    assert_eq!(members.len(), 1);
+    assert!(store.download_get("spotify", "x1").is_none());
+    assert!(store.download_get("fake", " ").is_none());
+    assert!(store.download_get("fake", "a b").is_none());
+    // A single download of a foreign provider's track is refused with a toast.
+    dm.download_track(&with("spotify", "x2"));
+    assert!(store.download_get("spotify", "x2").is_none());
+    // More tracks than the hard limit: refused as a whole with a toast, nothing recorded.
+    let big: Vec<Track> = (0..flowy_store::Store::MAX_COLLECTION_TRACKS + 1)
+        .map(|i| track(&format!("b{i}")))
+        .collect();
+    dm.download_collection(CollectionKind::Playlist, "BIG", "Büyük", &big);
+    assert!(!store.download_collection_exists(CollectionKind::Playlist, "BIG"));
+    assert!(store.download_get("fake", "b0").is_none());
+    let toasts: Vec<String> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Toast(m) => Some(m),
+            _ => None,
+        })
+        .collect();
+    assert!(toasts.iter().any(|m| m.contains("çok büyük")), "{toasts:?}");
+    assert!(
+        toasts.iter().any(|m| m.contains("indirilemiyor")),
+        "{toasts:?}"
+    );
+    dm.shutdown();
+}
+
 // ---- safety and recovery ---
 
 /// A complete cache file for `id` written straight to disk (no index row).

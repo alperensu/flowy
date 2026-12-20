@@ -703,6 +703,16 @@ pub(super) fn is_downloadable(t: &Track) -> bool {
     t.provider == flowy_ytmusic::PROVIDER_ID && flowy_ytmusic::is_valid_video_id(&t.id)
 }
 
+/// Birleşik Beğenilenler kartının indirme kapsamı (`dl_scope_tracks` ile aynı kural).
+pub(super) fn dl_scope_for_liked(tracks: &[Track]) -> Vec<Track> {
+    let target = DlTarget {
+        kind: CollectionKind::Liked,
+        id: super::super::LIKED_ROUTE.to_string(),
+        title: String::new(),
+    };
+    dl_scope_tracks(Some(&target), tracks)
+}
+
 /// Tek şarkı indirmesi engellenir mi: yalnız Android'de ve çekirdeğin indirebileceği türden
 /// değilse (yerel/bilgisayar dosyaları kendi yolunu izler; diğeri YouTube Music + geçerli
 /// kimlik olmalı). Masaüstü aynen.
@@ -841,6 +851,21 @@ mod lan_dl_tests {
         // Bağlı bilgisayar listesi her platformda süzülür.
         let lan = dl_target_for(Page::Playlist, &route(LanView::Likes), "x");
         assert_eq!(dl_scope_for(lan.as_ref(), &list, false).len(), 2);
+    }
+
+    #[test]
+    fn liked_card_scope_uses_the_same_downloadable_rule() {
+        let list = vec![
+            track("ytmusic", "dQw4w9WgXcQ"),
+            track("ytmusic", "dQw4w9WgXcQ"),
+            track("spotify", "abc"),
+            track(flowy_store::LAN_PROVIDER, "h_t"),
+        ];
+        // Masaüstünde birleşik liste yok ve kapsam daraltılmaz; Android kuralı saf işlevde.
+        assert_eq!(
+            dl_scope_for_liked(&list).len(),
+            if cfg!(target_os = "android") { 1 } else { 4 }
+        );
     }
 
     #[test]

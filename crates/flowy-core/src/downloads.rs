@@ -37,6 +37,11 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 /// How long a repaired copy waits for the old file to be released (× `BUSY_WAIT`).
 const REPAIR_SWAP_TRIES: u32 = 24;
 
+/// A track id that is not empty, not oversized and free of control and blank characters.
+pub(crate) fn sane_track_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 pub const MSG_DISK_FULL: &str = "Disk dolu";
 const MSG_UNAVAILABLE: &str = "Bu şarkı indirilemiyor";
 const MSG_NETWORK: &str = "İndirilemedi, bağlantını kontrol et";
@@ -239,6 +244,10 @@ impl DownloadManager {
                 .toast("Yerel şarkılar zaten bu cihazda, indirilmez");
             return;
         }
+        if !self.downloadable(t) {
+            self.inner.toast(MSG_UNAVAILABLE);
+            return;
+        }
         match self.inner.store.download_enqueue(t) {
             Ok(_) => {
                 self.emit_row(&t.provider, &t.id);
@@ -248,6 +257,12 @@ impl DownloadManager {
         }
     }
 
+    /// A track this manager may queue: online, of the provider it downloads from and with a
+    /// sane id (the provider itself checks the id's exact shape before any request).
+    fn downloadable(&self, t: &Track) -> bool {
+        !crate::local::is_local(t) && t.provider == self.inner.provider.id() && sane_track_id(&t.id)
+    }
+
     pub fn download_collection(
         &self,
         kind: CollectionKind,
@@ -255,15 +270,23 @@ impl DownloadManager {
         title: &str,
         tracks: &[Track],
     ) {
-        // Local files are already on this device: only online tracks are downloaded.
+        // Local files are already on this device and a track the provider cannot resolve (a
+        // foreign provider, a malformed id) is never queued: only valid online tracks are
+        // downloaded, once each.
+        let mut seen = std::collections::HashSet::new();
         let online: Vec<Track> = tracks
             .iter()
-            .filter(|t| !crate::local::is_local(t))
+            .filter(|t| self.downloadable(t) && seen.insert(track_key(t)))
             .cloned()
             .collect();
         let tracks = &online[..];
         if tracks.is_empty() {
             return; // an all-local list leaves no empty collection behind
+        }
+        if tracks.len() > Store::MAX_COLLECTION_TRACKS {
+            self.inner
+                .toast("Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir");
+            return;
         }
         if self
             .inner

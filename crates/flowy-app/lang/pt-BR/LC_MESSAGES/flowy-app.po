@@ -3089,6 +3089,10 @@ msgstr "Não foi possível verificar o código ou ele expirou. Tente novamente."
 msgid "Kodek"
 msgstr "Codec"
 
+#: crates/flowy-core/src/downloads.rs
+msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Konum çubuğunda dalga biçimi"
 msgstr "Forma de onda na barra de progresso"
@@ -5900,8 +5904,8 @@ msgstr[0] "{n} música correspondente"
 msgstr[1] "{n} músicas correspondentes"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
-msgid "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
-msgid_plural "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?"
+msgid "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
+msgid_plural "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
 msgstr[0] ""
 msgstr[1] ""
 

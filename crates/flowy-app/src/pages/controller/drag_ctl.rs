@@ -388,7 +388,8 @@ impl PagesCtl {
                 });
             }
             "liked" => self.store(move |st| {
-                let res = st.liked();
+                // Android'de kartın saydığı birleşik liste (bilgisayar beğenileriyle).
+                let res = crate::pages::library::liked_for_ui(st);
                 post_pages(move |p| match res {
                     Ok(t) => p.apply_add(add, t),
                     Err(e) => {
@@ -450,7 +451,7 @@ impl PagesCtl {
                 }
             }
             LibKind::Collection(CollectionKind::Liked) => self.store(move |st| {
-                let t = st.liked().unwrap_or_default();
+                let t = crate::pages::library::liked_for_ui(st).unwrap_or_default();
                 post_pages(move |p| p.apply_add(add, t));
             }),
             LibKind::Collection(kind) => self.store(move |st| {
@@ -478,7 +479,7 @@ impl PagesCtl {
             && super::dl_ctl::big_download_needs_confirm(target, tracks.len())
         {
             let body = tn(
-                "{n} şarkı indirilecek ve telefonda yer kaplayacak. Devam edilsin mi?",
+                "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?",
                 tracks.len(),
             );
             self.open_dialog(

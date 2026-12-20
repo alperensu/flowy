@@ -120,61 +120,72 @@ pub fn merge_liked(local: Vec<Track>, mirror: Vec<Track>) -> Vec<Track> {
 pub const MAX_MIRROR_LIKES: usize = 50_000;
 
 /// Aynadaki bir girdinin şarkı anahtarı (`sağlayıcı:kimlik`), şarkıyı kurmadan.
-/// `flowy_lan::mirror_entries_to_tracks` ile aynı kurallar: başvuru `lan`/`local` olamaz ve
-/// YouTube Music kimliği geçerli 11 karakterlik video kimliği olmalıdır (testle sınanır).
-pub fn mirror_entry_key(host_id: &str, json: &str) -> Option<String> {
+/// `flowy_lan::mirror_entries_to_tracks` ile aynı kurallar: başvuru yalnız YouTube Music +
+/// geçerli 11 karakterlik video kimliği olabilir; yerel girdi UUID biçiminde olmalı ve aynada
+/// (`local_exists`) bulunmalıdır, aksi hâlde liste göstermeyeceği bir kayıt sayılmaz
+/// (testle sınanır).
+pub fn mirror_entry_key(
+    host_id: &str,
+    json: &str,
+    local_exists: &dyn Fn(&str) -> bool,
+) -> Option<String> {
     use flowy_store::LanEntry;
     match serde_json::from_str::<LanEntry>(json).ok()? {
-        LanEntry::Local { track_id } => Some(format!(
-            "{}:{}",
-            flowy_store::LAN_PROVIDER,
-            flowy_store::lan_track_id(host_id, &track_id)
-        )),
-        LanEntry::Ref { provider, id, .. } => {
-            let ok = provider != flowy_store::LAN_PROVIDER
-                && provider != flowy_store::LOCAL_PROVIDER
-                && (provider != flowy_ytmusic::PROVIDER_ID
-                    || flowy_ytmusic::is_valid_video_id(&id));
-            ok.then(|| format!("{provider}:{id}"))
+        LanEntry::Local { track_id } => {
+            (flowy_store::is_uuid_like(&track_id) && local_exists(&track_id)).then(|| {
+                format!(
+                    "{}:{}",
+                    flowy_store::LAN_PROVIDER,
+                    flowy_store::lan_track_id(host_id, &track_id)
+                )
+            })
         }
+        LanEntry::Ref { provider, id, .. } => (provider == flowy_ytmusic::PROVIDER_ID
+            && flowy_ytmusic::is_valid_video_id(&id))
+        .then(|| format!("{provider}:{id}")),
     }
 }
 
 /// Bağlı bilgisayarların aynadaki beğenileri (Store'dan; ağ yok), bilgisayar sırasıyla; toplam
-/// en çok `MAX_MIRROR_LIKES` satır okunur.
+/// en çok `MAX_MIRROR_LIKES` şarkı. Bütçe kabul edilen şarkılarla azalır: listede
+/// gösterilmeyecek kayıtlar diğer bilgisayarların beğenilerini aç bırakmaz.
 pub fn mirror_liked_tracks(st: &flowy_store::Store) -> Vec<Track> {
-    let mut out = Vec::new();
-    let mut budget = MAX_MIRROR_LIKES;
+    let mut out: Vec<Track> = Vec::new();
     for h in st.lan_hosts().unwrap_or_default() {
+        let budget = MAX_MIRROR_LIKES.saturating_sub(out.len());
         if budget == 0 {
             break;
         }
         let jsons = st
             .lan_mirror_likes_head(&h.host_id, budget)
             .unwrap_or_default();
-        budget = budget.saturating_sub(jsons.len());
         out.extend(
-            flowy_lan::mirror_entries_to_tracks(st, &h.host_id, &jsons, usize::MAX)
-                .unwrap_or_default(),
+            flowy_lan::mirror_entries_to_tracks(st, &h.host_id, &jsons, budget).unwrap_or_default(),
         );
     }
     out
 }
 
 /// Bilgisayar beğenilerinin şarkı anahtarları (`sağlayıcı:kimlik`): şarkı kurmadan, aynı
-/// sınırla (`MAX_MIRROR_LIKES`). Kalp kümesi ve sayaçlar bunu kullanır.
+/// sınırla (`MAX_MIRROR_LIKES`) ve `mirror_liked_tracks` ile aynı kabul kurallarıyla. Kalp
+/// kümesi ve sayaçlar bunu kullanır.
 pub fn mirror_like_keys(st: &flowy_store::Store) -> HashSet<String> {
     let mut out = HashSet::new();
-    let mut budget = MAX_MIRROR_LIKES;
     for h in st.lan_hosts().unwrap_or_default() {
+        let budget = MAX_MIRROR_LIKES.saturating_sub(out.len());
         if budget == 0 {
             break;
         }
         let jsons = st
             .lan_mirror_likes_head(&h.host_id, budget)
             .unwrap_or_default();
-        budget = budget.saturating_sub(jsons.len());
-        out.extend(jsons.iter().filter_map(|j| mirror_entry_key(&h.host_id, j)));
+        let exists = |track_id: &str| st.lan_mirror_track_exists(&h.host_id, track_id);
+        out.extend(
+            jsons
+                .iter()
+                .filter_map(|j| mirror_entry_key(&h.host_id, j, &exists))
+                .take(budget),
+        );
     }
     out
 }
@@ -665,24 +676,44 @@ pub fn hearted(key: &str) -> bool {
     h.0.contains(key) || h.1.contains(key)
 }
 
+/// Bir beğeni komutunun gönderilip gönderilemeyeceği.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LikeGate {
+    /// Bekleyen komut yok: kaydedildi, gönderilebilir.
+    Go,
+    /// Aynı şarkının önceki komutu henüz sonuçlanmadı: yenisi gönderilmez.
+    Busy,
+    /// Önceki komutun sonucu çok uzun süredir gelmedi: yenisi **gönderilmez**; bekleyen
+    /// kayıt düşer ve çağıran gerçek durumu Store'dan uzlaştırır (`reconcile`), sonraki
+    /// dokunuş doğru durumla çalışır.
+    Stale,
+}
+
 /// Sonucu (`LikedChanged`) henüz gelmemiş beğeni komutları: aynı şarkıya ikinci hızlı dokunuş
-/// eski kümelere bakıp "yalnız bilgisayar" engelini aşmasın. Sonuç gelmezse kayıt `TTL` sonra
-/// kendiliğinden düşer.
+/// eski kümelere bakıp "yalnız bilgisayar" engelini aşmasın. Bekleyen kayıt yalnız sonuç
+/// gelince (`done`) ya da uzlaştırma için düştüğünde (`Stale`) kalkar; süre dolunca yeni komut
+/// gönderilmez.
 #[derive(Default)]
 pub struct PendingLikes(HashMap<String, std::time::Instant>);
 
 impl PendingLikes {
-    pub const TTL: std::time::Duration = std::time::Duration::from_secs(3);
+    /// Bekleyen komut bu süreden uzun sürerse durum uzlaştırılır.
+    pub const RECONCILE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
-    /// Komut gönderilebilir mi? Aynı anahtar için bekleyen varsa `false`; yoksa kaydeder.
-    pub fn begin(&mut self, key: &str, now: std::time::Instant) -> bool {
-        if let Some(at) = self.0.get(key)
-            && now.saturating_duration_since(*at) < Self::TTL
-        {
-            return false;
+    pub fn begin(&mut self, key: &str, now: std::time::Instant) -> LikeGate {
+        match self.0.get(key) {
+            None => {
+                self.0.insert(key.to_string(), now);
+                LikeGate::Go
+            }
+            Some(at) if now.saturating_duration_since(*at) < Self::RECONCILE_AFTER => {
+                LikeGate::Busy
+            }
+            Some(_) => {
+                self.0.remove(key);
+                LikeGate::Stale
+            }
         }
-        self.0.insert(key.to_string(), now);
-        true
     }
 
     /// Sonuç geldi: anahtar yeniden kullanılabilir.
@@ -694,11 +725,11 @@ impl PendingLikes {
 static PENDING_LIKES: std::sync::LazyLock<std::sync::Mutex<PendingLikes>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Yalnız Android: `key` için bir beğeni komutu göndermeden önce çağrılır; `false` ise aynı
-/// şarkının bir komutu hâlâ bekliyor, yenisi gönderilmez. Masaüstünde her zaman `true`.
-pub fn like_begin(key: &str) -> bool {
+/// Yalnız Android: `key` için bir beğeni komutu göndermeden önce çağrılır. Masaüstünde her
+/// zaman `Go` (davranış değişmez).
+pub fn like_begin(key: &str) -> LikeGate {
     if !cfg!(target_os = "android") {
-        return true;
+        return LikeGate::Go;
     }
     PENDING_LIKES
         .lock()
@@ -712,6 +743,32 @@ pub fn like_done(key: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .done(key);
+}
+
+/// Beğeni kümelerinin okunması ile `LikedChanged` olaylarının sırası: eski bir Store okuması
+/// (okurken gelen olayı bilmeyen) yeni olayın sonucunu ezmesin. `begin` okumayı başlatırken
+/// jeton alır, sonuç gelince `is_current` olay arada işlendiyse `false` döner ve okuma
+/// yeniden yapılır.
+#[derive(Debug, Default)]
+pub struct LikedSync {
+    events: u64,
+}
+
+impl LikedSync {
+    /// Bir `LikedChanged` işlendi.
+    pub fn event(&mut self) {
+        self.events += 1;
+    }
+
+    /// Okuma başlıyor: jeton.
+    pub fn begin(&self) -> u64 {
+        self.events
+    }
+
+    /// Okuma sonucu hâlâ geçerli mi (arada olay işlenmedi mi)?
+    pub fn is_current(&self, token: u64) -> bool {
+        self.events == token
+    }
 }
 
 #[cfg(test)]
@@ -733,21 +790,52 @@ mod tests {
     }
 
     #[test]
-    fn pending_like_blocks_second_toggle_until_done_or_ttl() {
+    fn pending_like_blocks_second_toggle_until_done_and_never_resends_on_timeout() {
         let mut p = PendingLikes::default();
         let t0 = Instant::now();
-        assert!(p.begin("ytmusic:a", t0));
-        assert!(!p.begin("ytmusic:a", t0 + Duration::from_millis(100)));
+        assert_eq!(p.begin("ytmusic:a", t0), LikeGate::Go);
+        assert_eq!(
+            p.begin("ytmusic:a", t0 + Duration::from_millis(100)),
+            LikeGate::Busy
+        );
         // Başka şarkı etkilenmez.
-        assert!(p.begin("ytmusic:b", t0));
+        assert_eq!(p.begin("ytmusic:b", t0), LikeGate::Go);
+        // Sonuç geldi: aynı şarkı yeniden kullanılabilir.
         p.done("ytmusic:a");
-        assert!(p.begin("ytmusic:a", t0 + Duration::from_millis(200)));
-        // Sonuç hiç gelmezse süre dolunca yeniden denenebilir.
-        assert!(!p.begin("ytmusic:a", t0 + Duration::from_millis(300)));
-        assert!(p.begin(
-            "ytmusic:a",
-            t0 + Duration::from_millis(200) + PendingLikes::TTL
-        ));
+        let t1 = t0 + Duration::from_millis(200);
+        assert_eq!(p.begin("ytmusic:a", t1), LikeGate::Go);
+        // Eski süre (3 sn) dolsa da hâlâ bekliyor: yeni komut gönderilmez.
+        assert_eq!(
+            p.begin("ytmusic:a", t1 + Duration::from_secs(4)),
+            LikeGate::Busy
+        );
+        // Çok uzun süre sonra da komut GÖNDERİLMEZ; uzlaştırma istenir ve kayıt düşer.
+        assert_eq!(
+            p.begin("ytmusic:a", t1 + PendingLikes::RECONCILE_AFTER),
+            LikeGate::Stale
+        );
+        // Uzlaştırmadan sonraki dokunuş gerçek durumla çalışır.
+        assert_eq!(
+            p.begin("ytmusic:a", t1 + PendingLikes::RECONCILE_AFTER),
+            LikeGate::Go
+        );
+    }
+
+    #[test]
+    fn liked_read_started_before_an_event_is_not_applied_over_it() {
+        // Olay sırası: okuma başlar -> LikedChanged işlenir -> eski okuma sonucu gelir.
+        let mut sync = LikedSync::default();
+        let early = sync.begin();
+        sync.event();
+        assert!(!sync.is_current(early), "eski okuma yeni olayı ezmemeli");
+        // Yeniden okuma olaydan sonra başladıysa geçerlidir.
+        let retry = sync.begin();
+        assert!(sync.is_current(retry));
+        // Olaysız okuma doğrudan uygulanır; iki ardışık olay iki jeton atlatır.
+        sync.event();
+        sync.event();
+        assert!(!sync.is_current(retry));
+        assert!(sync.is_current(sync.begin()));
     }
 
     #[test]

@@ -528,7 +528,7 @@ fn local_track(id: &str, title: &str) -> Track {
 
 fn yt_track(id: &str) -> Track {
     Track {
-        provider: "youtube".into(),
+        provider: "ytmusic".into(),
         id: id.into(),
         title: "Çevrimiçi".into(),
         artists: vec![],
@@ -549,7 +549,7 @@ fn likes_are_off_by_default_and_playlists_are_filtered() {
     fx.host_store
         .like(&local_track(&fx.hidden_id, "Gizli"))
         .unwrap();
-    fx.host_store.like(&yt_track("yt1")).unwrap();
+    fx.host_store.like(&yt_track("ytvideo0001")).unwrap();
     // A playlist holding all three kinds.
     let pl = fx.host_store.create_playlist("Karışık", None).unwrap();
     fx.host_store
@@ -558,14 +558,14 @@ fn likes_are_off_by_default_and_playlists_are_filtered() {
             &[
                 local_track(&p0, "Şarkı 0"),
                 local_track(&fx.hidden_id, "Gizli"),
-                yt_track("yt2"),
+                yt_track("ytvideo0002"),
             ],
         )
         .unwrap();
     // A playlist that is not published stays invisible.
     let secret = fx.host_store.create_playlist("Sakla", None).unwrap();
     fx.host_store
-        .add_to_playlist(secret, &[yt_track("yt3")])
+        .add_to_playlist(secret, &[yt_track("ytvideo0003")])
         .unwrap();
     fx.host_store
         .lan_set_playlist_published(pl, &uuid(), true)
@@ -586,8 +586,8 @@ fn likes_are_off_by_default_and_playlists_are_filtered() {
         .unwrap();
     assert_eq!(tracks.len(), 2);
     assert_eq!(tracks[0].provider, "lan");
-    assert_eq!(tracks[1].provider, "youtube");
-    assert_eq!(tracks[1].id, "yt2");
+    assert_eq!(tracks[1].provider, "ytmusic");
+    assert_eq!(tracks[1].id, "ytvideo0002");
 
     // Turning likes on is a catalog change; the unpublished like is still filtered out.
     let before = fx.host.catalog_revision().unwrap();
@@ -601,7 +601,7 @@ fn likes_are_off_by_default_and_playlists_are_filtered() {
     assert!(
         likes
             .iter()
-            .any(|t| t.provider == "youtube" && t.id == "yt1")
+            .any(|t| t.provider == "ytmusic" && t.id == "ytvideo0001")
     );
     assert!(likes.iter().all(|t| t.title != "Gizli"));
 

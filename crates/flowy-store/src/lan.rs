@@ -297,7 +297,19 @@ fn lan_entry_for(track: &Track, published: &dyn Fn(&str) -> bool) -> Option<LanE
     }
 }
 
+/// A `usize` row limit as the signed SQLite `LIMIT` value (never negative = unlimited).
+fn sql_limit(limit: usize) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX)
+}
+
 impl Store {
+    /// Most liked entries a mirror may hold and any read returns, per host. The receiver drops
+    /// rows past it while staging and every read here is bounded by it too, so a snapshot that
+    /// was staged before the cap existed can never be read whole.
+    pub const MAX_MIRROR_LIKES: usize = 50_000;
+    /// Same ceiling for the entries of one mirrored playlist.
+    pub const MAX_MIRROR_LIST_ENTRIES: usize = 50_000;
+
     // ----- host: settings -----
 
     /// The host settings, created disabled (with `new_id` as the host id) on first use.
@@ -994,7 +1006,7 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Entry JSON of a mirrored playlist in order.
+    /// Entry JSON of a mirrored playlist in order (at most `MAX_MIRROR_LIST_ENTRIES`).
     pub fn lan_mirror_playlist_entries(
         &self,
         host_id: &str,
@@ -1005,10 +1017,13 @@ impl Store {
             "SELECT entry_json FROM lan_mirror_entries
              WHERE host_id = ?1 AND playlist_id = ?2
                AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
-             ORDER BY position",
+             ORDER BY position LIMIT ?3",
         )?;
         Ok(stmt
-            .query_map(params![host_id, playlist_id], |r| r.get(0))?
+            .query_map(
+                params![host_id, playlist_id, Self::MAX_MIRROR_LIST_ENTRIES as i64],
+                |r| r.get(0),
+            )?
             .collect::<Result<_, _>>()?)
     }
 
@@ -1027,12 +1042,15 @@ impl Store {
                AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
              ORDER BY position LIMIT ?3",
         )?;
+        let limit = limit.min(Self::MAX_MIRROR_LIST_ENTRIES);
         Ok(stmt
-            .query_map(params![host_id, playlist_id, limit as i64], |r| r.get(0))?
+            .query_map(params![host_id, playlist_id, sql_limit(limit)], |r| {
+                r.get(0)
+            })?
             .collect::<Result<_, _>>()?)
     }
 
-    /// Only the first `limit` mirrored like JSONs (cover generation).
+    /// Only the first `limit` mirrored like JSONs (never more than `MAX_MIRROR_LIKES`).
     pub fn lan_mirror_likes_head(
         &self,
         host_id: &str,
@@ -1045,22 +1063,31 @@ impl Store {
                AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
              ORDER BY position LIMIT ?2",
         )?;
+        let limit = limit.min(Self::MAX_MIRROR_LIKES);
         Ok(stmt
-            .query_map(params![host_id, limit as i64], |r| r.get(0))?
+            .query_map(params![host_id, sql_limit(limit)], |r| r.get(0))?
             .collect::<Result<_, _>>()?)
     }
 
+    /// The mirrored likes in order (at most `MAX_MIRROR_LIKES`).
     pub fn lan_mirror_likes(&self, host_id: &str) -> anyhow::Result<Vec<String>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT entry_json FROM lan_mirror_likes
-             WHERE host_id = ?1
-               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
-             ORDER BY position",
-        )?;
-        Ok(stmt
-            .query_map([host_id], |r| r.get(0))?
-            .collect::<Result<_, _>>()?)
+        self.lan_mirror_likes_head(host_id, Self::MAX_MIRROR_LIKES)
+    }
+
+    /// Whether the active snapshot of `host_id` has the mirrored track `track_id`.
+    pub fn lan_mirror_track_exists(&self, host_id: &str, track_id: &str) -> bool {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM lan_mirror_tracks
+                 WHERE host_id = ?1 AND track_id = ?2
+                   AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)",
+                params![host_id, track_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     /// Number of mirrored likes without loading their JSON.
@@ -1331,6 +1358,69 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn snapshots_staged_before_the_cap_are_never_read_whole() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        let n = (Store::MAX_MIRROR_LIKES + 25) as i64;
+        {
+            let conn = s.conn();
+            conn.execute_batch("BEGIN").unwrap();
+            for i in 0..n {
+                let j = format!(r#"{{"k":"ref","id":"{i}"}}"#);
+                conn.execute(
+                    "INSERT INTO lan_mirror_likes (host_id, snapshot_id, position, entry_json)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![HOST, a, i, j],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO lan_mirror_entries
+                         (host_id, snapshot_id, playlist_id, position, entry_json)
+                     VALUES (?1, ?2, 'P1', ?3, ?4)",
+                    params![HOST, a, i, j],
+                )
+                .unwrap();
+            }
+            conn.execute_batch("COMMIT").unwrap();
+        }
+        s.lan_mirror_activate(HOST, a, 1, "dev").unwrap();
+        // The count still tells the truth; every read is bounded.
+        assert_eq!(s.lan_mirror_likes_count(HOST).unwrap(), n as usize);
+        assert_eq!(
+            s.lan_mirror_likes(HOST).unwrap().len(),
+            Store::MAX_MIRROR_LIKES
+        );
+        assert_eq!(
+            s.lan_mirror_likes_head(HOST, usize::MAX).unwrap().len(),
+            Store::MAX_MIRROR_LIKES
+        );
+        assert_eq!(
+            s.lan_mirror_playlist_entries(HOST, "P1").unwrap().len(),
+            Store::MAX_MIRROR_LIST_ENTRIES
+        );
+        assert_eq!(
+            s.lan_mirror_playlist_entries_head(HOST, "P1", usize::MAX)
+                .unwrap()
+                .len(),
+            Store::MAX_MIRROR_LIST_ENTRIES
+        );
+    }
+
+    #[test]
+    fn mirror_track_exists_follows_the_active_snapshot() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "A")]).unwrap();
+        assert!(!s.lan_mirror_track_exists(HOST, T1), "not active yet");
+        s.lan_mirror_activate(HOST, a, 1, "dev").unwrap();
+        assert!(s.lan_mirror_track_exists(HOST, T1));
+        assert!(!s.lan_mirror_track_exists(HOST, "no-such-track"));
+        assert!(!s.lan_mirror_track_exists("other-host", T1));
     }
 
     #[test]

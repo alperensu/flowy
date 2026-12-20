@@ -110,26 +110,40 @@ fn dl_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DownloadRow>> {
 
 const DL_COLS: &str = "json, state, bytes_done, bytes_total, error, stem, added_at";
 
+/// The next free queue position (`MAX(seq) + 1`).
+fn next_download_seq(conn: &rusqlite::Connection) -> anyhow::Result<i64> {
+    Ok(
+        conn.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM downloads", [], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// Queues `t` at queue position `seq` (an existing failed/paused row is re-queued).
+fn enqueue_on(conn: &rusqlite::Connection, t: &Track, now: i64, seq: i64) -> anyhow::Result<bool> {
+    let json = serde_json::to_string(t)?;
+    let n = conn.execute(
+        "INSERT INTO downloads (provider, track_id, json, state, added_at, seq)
+         VALUES (?1, ?2, ?3, 'queued', ?4, ?5)
+         ON CONFLICT(provider, track_id) DO UPDATE SET state = 'queued', error = NULL,
+             json = excluded.json
+         WHERE downloads.state IN ('failed', 'paused')",
+        params![t.provider, t.id, json, now, seq],
+    )?;
+    Ok(n > 0)
+}
+
 impl Store {
+    /// Most tracks one downloaded collection may hold; a bigger list is refused as a whole.
+    pub const MAX_COLLECTION_TRACKS: usize = 5_000;
+
     /// Queues a download. A finished or running one is left alone (returns false); a failed
     /// or paused one is queued again.
     pub fn download_enqueue(&self, t: &Track) -> anyhow::Result<bool> {
-        let json = serde_json::to_string(t)?;
         let now = self.now();
         let conn = self.conn();
-        let seq: i64 =
-            conn.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM downloads", [], |r| {
-                r.get(0)
-            })?;
-        let n = conn.execute(
-            "INSERT INTO downloads (provider, track_id, json, state, added_at, seq)
-             VALUES (?1, ?2, ?3, 'queued', ?4, ?5)
-             ON CONFLICT(provider, track_id) DO UPDATE SET state = 'queued', error = NULL,
-                 json = excluded.json
-             WHERE downloads.state IN ('failed', 'paused')",
-            params![t.provider, t.id, json, now, seq],
-        )?;
-        Ok(n > 0)
+        let seq = next_download_seq(&conn)?;
+        enqueue_on(&conn, t, now, seq)
     }
 
     pub fn download_get(&self, provider: &str, track_id: &str) -> Option<DownloadRow> {
@@ -299,6 +313,10 @@ impl Store {
         title: &str,
         tracks: &[Track],
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            tracks.len() <= Self::MAX_COLLECTION_TRACKS,
+            "koleksiyon çok büyük"
+        );
         let now = self.now();
         {
             let mut conn = self.conn();
@@ -321,10 +339,13 @@ impl Store {
                     params![kind.as_str(), id, i as i64, t.provider, t.id],
                 )?;
             }
+            // Same transaction, one `MAX(seq)`: a large collection is queued atomically and
+            // without one autocommit per track.
+            let first = next_download_seq(&tx)?;
+            for (seq, t) in (first..).zip(tracks) {
+                enqueue_on(&tx, t, now, seq)?;
+            }
             tx.commit()?;
-        }
-        for t in tracks {
-            self.download_enqueue(t)?;
         }
         Ok(())
     }
@@ -471,5 +492,62 @@ impl Store {
             .ok()
             .flatten()
             .is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn collection_is_queued_in_order_in_one_transaction() {
+        let s = Store::open_in_memory().unwrap();
+        // An earlier download keeps its place at the front.
+        s.download_enqueue(&track("first")).unwrap();
+        let tracks: Vec<Track> = (0..50).map(|i| track(&format!("t{i:02}"))).collect();
+        s.download_collection_add(CollectionKind::Playlist, "P", "Liste", &tracks)
+            .unwrap();
+        let mut order = Vec::new();
+        while let Some(t) = s.download_claim_next() {
+            order.push(t.id);
+        }
+        assert_eq!(order.len(), 51);
+        assert_eq!(order[0], "first");
+        assert_eq!(order[1], "t00");
+        assert_eq!(order[50], "t49");
+        assert!(s.download_collection_exists(CollectionKind::Playlist, "P"));
+    }
+
+    #[test]
+    fn oversized_collection_is_refused_without_a_trace() {
+        let s = Store::open_in_memory().unwrap();
+        let tracks: Vec<Track> = (0..Store::MAX_COLLECTION_TRACKS + 1)
+            .map(|i| track(&format!("t{i}")))
+            .collect();
+        assert!(
+            s.download_collection_add(CollectionKind::Playlist, "BIG", "Büyük", &tracks)
+                .is_err()
+        );
+        assert!(!s.download_collection_exists(CollectionKind::Playlist, "BIG"));
+        assert!(s.download_claim_next().is_none());
+        // The limit itself is fine.
+        let ok: Vec<Track> = tracks[..Store::MAX_COLLECTION_TRACKS].to_vec();
+        s.download_collection_add(CollectionKind::Playlist, "OK", "Tam", &ok)
+            .unwrap();
+        assert!(s.download_collection_exists(CollectionKind::Playlist, "OK"));
     }
 }

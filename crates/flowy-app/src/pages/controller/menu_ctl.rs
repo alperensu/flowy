@@ -1246,9 +1246,15 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
             }
         }
         "liked" => {
-            let tracks = st.liked().unwrap_or_default();
+            // Android'de birleşik liste; indirme durumu yalnız indirilebilir şarkılardan.
+            let tracks = crate::pages::library::liked_for_ui(st).unwrap_or_default();
             f.empty = tracks.is_empty();
-            keys = Some(tracks.iter().map(track_key).collect());
+            keys = Some(
+                super::dl_ctl::dl_scope_for_liked(&tracks)
+                    .iter()
+                    .map(track_key)
+                    .collect(),
+            );
             f.lists = lists(None);
         }
         "album" => {
