@@ -172,6 +172,9 @@ impl MirrorPick {
     }
 }
 
+/// Bir bilgisayarın aynadaki şarkıları, kimliğe göre.
+type MirrorTracks = HashMap<String, flowy_store::MirrorTrack>;
+
 /// Bağlı bilgisayarların beğenilerinden, bilgisayar sırasıyla ve satır sırasıyla seçim: TEK
 /// ortak algoritma (liste ve kalp/sayaç anahtarları ikisi de bunu kullanır).
 ///
@@ -186,7 +189,7 @@ fn pick_with(
     max_accept: usize,
     max_scan: usize,
     head: &dyn Fn(&str, usize) -> Vec<String>,
-    tracks_by_ids: &dyn Fn(&str, &[&str]) -> HashMap<String, flowy_store::MirrorTrack>,
+    tracks_by_ids: &dyn Fn(&str, &[&str]) -> MirrorTracks,
 ) -> Vec<MirrorPick> {
     use flowy_store::LanEntry;
     let mut out: Vec<MirrorPick> = Vec::new();
