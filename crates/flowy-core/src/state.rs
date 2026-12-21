@@ -270,8 +270,19 @@ pub enum AppCommand {
     },
     /// Removes a download (stops it if running) and deletes its file.
     RemoveDownload(Track),
+    /// Deletes the automatic (frequent / liked) downloads; the user's own stay.
     ClearAutoDownloads,
+    /// Something changed that may start an automatic download (a play, a like, a setting).
     ReconcileAutoDownloads,
+    /// A list was opened from the network: songs it gained since it was downloaded are
+    /// downloaded too, when the collection follows its list.
+    SyncCollectionDownload {
+        kind: CollectionKind,
+        id: String,
+        tracks: Vec<Track>,
+    },
+    /// The stream quality setting changed: URLs resolved and preloaded under the old one go.
+    RefreshStreamQuality,
     /// Removes a downloaded collection and its tracks that no other collection holds.
     RemoveCollectionDownload {
         kind: CollectionKind,
@@ -400,8 +411,11 @@ pub enum CoreEvent {
         key: String,
     },
     /// The set of downloaded collections changed (one was added or removed), also when no
-    /// single track download did. This also covers changes to the offline-ready collection.
+    /// single track download did.
     DownloadCollectionsChanged,
+    /// The set of songs playable offline may have changed (a cache file completed or was
+    /// cleared). Frequent; the UI batches it.
+    OfflineReadyChanged,
     /// The connection was lost (`true`: a resolve failed for lack of network) or came back.
     /// Sent only when the state changes.
     OfflineChanged(bool),

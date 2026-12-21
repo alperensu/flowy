@@ -211,6 +211,37 @@ fn streamed_track_loads_through_cache_unless_disabled() {
 }
 
 #[test]
+fn a_private_session_leaves_no_cache_metadata_behind() {
+    let r = rig();
+    for id in ["open", "secret"] {
+        r.audio.results.lock().unwrap().insert(
+            id.into(),
+            Ok(vec![AudioStream {
+                url: format!(
+                    "https://rr1.googlevideo.com/videoplayback?expire=99999999999&itag=140&id={id}"
+                ),
+                ..stream("x", AudioCodec::Aac)
+            }]),
+        );
+    }
+    r.play(&["open"]);
+    r.sink.wait_for(
+        "load",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "open"),
+    );
+    // The "Çevrimdışı hazır" list remembers what was cached in an ordinary session ...
+    assert_eq!(r.store.audio_cache_tracks_count(), 1);
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.play(&["secret"]);
+    r.sink.wait_for(
+        "load",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "secret"),
+    );
+    // ... but a private session writes nothing about what it played.
+    assert_eq!(r.store.audio_cache_tracks_count(), 1);
+}
+
+#[test]
 fn prefetch_resolves_the_next_track_once_and_preload_reuses_it() {
     let r = rig();
     r.play(&["a", "b", "c"]);

@@ -40,8 +40,22 @@ pub(super) const DL_REMOVE: i32 = 402;
 
 /// İndirme klasörü (ses önbelleği; indirilenler orada sabitlenir).
 const AUDIO_CACHE_DIR: &str = "audio-cache";
+/// Not a song key: marks "the offline-ready list / used space may have changed" in the batch
+/// that already merges download changes (so a burst of finished or removed downloads reloads
+/// the lists once).
+const OFFLINE_MARK: &str = "\0offline-ready";
 const GIB: u64 = 1024 * 1024 * 1024;
 const AUTO_QUOTAS: [u64; 5] = [256 * 1024 * 1024, GIB, 2 * GIB, 5 * GIB, 10 * GIB];
+/// The preset nearest to `quota` (a value saved by another build never picks the wrong chip
+/// silently: it shows the closest one).
+fn quota_index(quota: u64) -> i32 {
+    AUTO_QUOTAS
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, v)| v.abs_diff(quota))
+        .map_or(2, |(i, _)| i as i32)
+}
+
 fn quality_index(value: Option<&str>) -> i32 {
     match value {
         Some("best") => 1,
@@ -108,18 +122,19 @@ impl PagesCtl {
                 self.dl.tracker.update(u);
                 self.dl_mark(&u.key);
                 if u.state == DownloadState::Done {
-                    self.refresh_offline_ready();
+                    self.dl_mark(OFFLINE_MARK);
                 }
             }
             CoreEvent::DownloadRemoved { key } => {
                 self.dl.tracker.remove(key);
                 self.dl_mark(key);
-                self.refresh_offline_ready();
+                self.dl_mark(OFFLINE_MARK);
             }
             CoreEvent::DownloadCollectionsChanged => {
                 self.refresh_lib_view();
-                self.refresh_offline_ready();
+                self.dl_mark(OFFLINE_MARK);
             }
+            CoreEvent::OfflineReadyChanged => self.dl_mark(OFFLINE_MARK),
             CoreEvent::OfflineChanged(off) if self.dl.offline != *off => {
                 self.dl.offline = *off;
                 if let Some(ui) = self.ui() {
@@ -145,13 +160,18 @@ impl PagesCtl {
         if keys.is_empty() {
             return;
         }
-        let set: HashSet<String> = keys.into_iter().collect();
+        let mut set: HashSet<String> = keys.into_iter().collect();
+        let offline_changed = set.remove(OFFLINE_MARK);
         self.apply_dl_models(Some(&set));
         self.refresh_dl_button();
         self.refresh_lib_rows(&set);
         self.refresh_dl_settings();
-        if self.route.0 == Page::Settings {
-            self.load_auto_download_settings();
+        if offline_changed {
+            self.refresh_offline_ready();
+            // Used space moves only when a download finished or was removed, not on progress.
+            if self.route.0 == Page::Settings {
+                self.refresh_auto_usage();
+            }
         }
     }
 
@@ -593,6 +613,19 @@ impl PagesCtl {
         self.images_dir.parent().map(|p| p.join(AUDIO_CACHE_DIR))
     }
 
+    /// Only the "Kullanılan" figure of the automatic downloads (the switches the user may be
+    /// touching right now are left alone).
+    fn refresh_auto_usage(&self) {
+        self.store(|st| {
+            let usage = super::super::settings::format_bytes(st.auto_download_usage());
+            post_pages(move |p| {
+                if let Some(ui) = p.ui() {
+                    ui.global::<SettingsState>().set_auto_usage(usage.into());
+                }
+            });
+        });
+    }
+
     pub(super) fn load_auto_download_settings(&self) {
         self.store(|st| {
             let frequent = st.auto_frequent_enabled();
@@ -612,9 +645,9 @@ impl PagesCtl {
                     s.set_auto_frequent(frequent);
                     s.set_auto_liked(liked);
                     s.set_wifi_only(wifi);
-                    s.set_auto_quota_index(
-                        AUTO_QUOTAS.iter().position(|v| *v == quota).unwrap_or(2) as i32,
-                    );
+                    s.set_auto_quota_index(quota_index(quota));
+                    // Only Android can tell a metered network from an unmetered one.
+                    s.set_net_aware(cfg!(target_os = "android"));
                     s.set_wifi_quality(wifi_quality);
                     s.set_mobile_quality(mobile_quality);
                     s.set_auto_usage(usage.into());
@@ -627,13 +660,16 @@ impl PagesCtl {
         let handle = self.handle.clone();
         self.store(move |st| {
             if st.set(key, &value).is_ok() {
-                if value
-                    && matches!(
-                        key,
-                        flowy_store::AUTO_FREQUENT_KEY | flowy_store::AUTO_LIKED_KEY
-                    )
-                {
-                    let _ = st.auto_download_reset_skips();
+                // Switching a source on forgets what the user removed from THAT source only.
+                if value {
+                    let source = match key {
+                        flowy_store::AUTO_FREQUENT_KEY => Some(flowy_store::AutoSource::Frequent),
+                        flowy_store::AUTO_LIKED_KEY => Some(flowy_store::AutoSource::Liked),
+                        _ => None,
+                    };
+                    if let Some(source) = source {
+                        let _ = st.auto_download_reset_skips(source);
+                    }
                 }
                 if let Some(h) = handle {
                     h.send(AppCommand::ReconcileAutoDownloads);
@@ -649,10 +685,10 @@ impl PagesCtl {
         };
         let handle = self.handle.clone();
         self.store(move |st| {
-            if st.set(flowy_store::AUTO_QUOTA_KEY, &quota).is_ok() {
-                if let Some(h) = handle {
-                    h.send(AppCommand::ReconcileAutoDownloads);
-                }
+            if st.set(flowy_store::AUTO_QUOTA_KEY, &quota).is_ok()
+                && let Some(h) = handle
+            {
+                h.send(AppCommand::ReconcileAutoDownloads);
             }
             post_pages(|p| p.load_auto_download_settings());
         });
@@ -665,6 +701,8 @@ impl PagesCtl {
             _ => "auto",
         };
         self.persist(key, value);
+        // A URL resolved or preloaded under the old quality must not be used for the next song.
+        self.send_quiet(AppCommand::RefreshStreamQuality);
         self.load_auto_download_settings();
     }
 

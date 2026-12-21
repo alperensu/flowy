@@ -133,6 +133,27 @@ const ENTRIES: &[(&str, Rule)] = &[
     (flowy_store::STATS_ENABLED_KEY, Rule::Bool),
     (crate::game::keys::MODE, Rule::OneOf(&["auto", "on", "off"])),
     (crate::game::keys::PAUSE_DOWNLOADS, Rule::Bool),
+    (flowy_store::AUTO_FREQUENT_KEY, Rule::Bool),
+    (flowy_store::AUTO_LIKED_KEY, Rule::Bool),
+    (flowy_store::WIFI_ONLY_KEY, Rule::Bool),
+    (
+        flowy_store::AUTO_QUOTA_KEY,
+        Rule::OneOfInt(&[
+            256 * 1024 * 1024,
+            1024 * 1024 * 1024,
+            2 * 1024 * 1024 * 1024,
+            5 * 1024 * 1024 * 1024,
+            10 * 1024 * 1024 * 1024,
+        ]),
+    ),
+    (
+        flowy_store::WIFI_QUALITY_KEY,
+        Rule::OneOf(&["auto", "best", "saver"]),
+    ),
+    (
+        flowy_store::MOBILE_QUALITY_KEY,
+        Rule::OneOf(&["auto", "best", "saver"]),
+    ),
     (flowy_store::keys::AUDIO_EQ, Rule::Equalizer),
     (flowy_store::keys::AUDIO_SKIP_SILENCE, Rule::Bool),
     (flowy_store::keys::AUDIO_EQ_PER_DEVICE, Rule::Bool),

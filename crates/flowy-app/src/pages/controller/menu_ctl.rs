@@ -308,26 +308,29 @@ fn play_group(b: &mut Builder, group: i32) {
     b.push(it(t("Sıraya ekle"), CARD_QUEUE, "list-plus", group).key("Q"));
 }
 
+/// "Otomatik indir" anahtarı (yerel liste: listeye sonradan eklenenler de iner; beğenilenler:
+/// kota içinde otomatik indirme kaynağı). Açıkken işaretli görünür.
+fn auto_download_entry(f: &CardFacts, group: i32) -> MenuEntry {
+    let entry = it(
+        t("Otomatik indir"),
+        CARD_AUTO_DOWNLOAD,
+        if f.auto_download {
+            "circle-check-fill"
+        } else {
+            "download"
+        },
+        group,
+    );
+    if f.auto_download {
+        entry.active()
+    } else {
+        entry
+    }
+}
+
 /// Kart ve kenar çubuğu satırı menüsü. Hiçbir giriş ölü değildir: eylemi olmayan gösterilmez.
 pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
     let mut b = Builder::default();
-    if matches!(f.kind.as_str(), "local" | "liked") {
-        let entry = it(
-            t("Otomatik indir"),
-            CARD_AUTO_DOWNLOAD,
-            if f.auto_download {
-                "circle-check-fill"
-            } else {
-                "download"
-            },
-            0,
-        );
-        b.push(if f.auto_download {
-            entry.active()
-        } else {
-            entry
-        });
-    }
     match f.kind.as_str() {
         "local" => {
             if !f.empty {
@@ -336,6 +339,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             b.push(it(t("Yeniden adlandır"), CARD_RENAME, "pencil", 1));
             if let Some(d) = dl_entry(&f.dl, 1) {
                 b.push(d);
+            }
+            if !f.empty {
+                b.push(auto_download_entry(f, 1));
             }
             let delete = if f.yt_linked {
                 t("Kitaplıktan kaldır")
@@ -412,6 +418,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             }
             if let Some(d) = dl_entry(&f.dl, 1) {
                 b.push(d);
+            }
+            if !f.empty {
+                b.push(auto_download_entry(f, 1));
             }
             if f.share_file {
                 b.push(it(t("Arkadaşa gönder"), CARD_SHARE_FILE, "share-2", 1));
@@ -802,7 +811,7 @@ impl PagesCtl {
                         let enabled = !st.get::<bool>(flowy_store::AUTO_LIKED_KEY).unwrap_or(false);
                         st.set(flowy_store::AUTO_LIKED_KEY, &enabled).and_then(|_| {
                             if enabled {
-                                st.auto_download_reset_skips()
+                                st.auto_download_reset_skips(flowy_store::AutoSource::Liked)
                             } else {
                                 Ok(())
                             }
@@ -814,6 +823,8 @@ impl PagesCtl {
                         if let Some(h) = handle {
                             h.send(AppCommand::ReconcileAutoDownloads);
                         }
+                        // The settings page shows the liked switch too.
+                        post_pages(|p| p.load_auto_download_settings());
                     }
                 });
             }
@@ -1428,6 +1439,7 @@ mod tests {
                 "Sıraya ekle",
                 "Yeniden adlandır",
                 "İndir",
+                "Otomatik indir",
                 "Sil",
                 "Çalma listesi oluştur",
                 "Yeni klasör",
@@ -1599,7 +1611,10 @@ mod tests {
             })
             .entries
             .into_iter()
-            .find(|e| e.icon.contains("download") || e.icon.contains("circle"))
+            .find(|e| {
+                e.action != CARD_AUTO_DOWNLOAD
+                    && (e.icon.contains("download") || e.icon.contains("circle"))
+            })
         };
         assert_eq!(entry(DlFact::Idle).unwrap().label.as_str(), "İndir");
         let a = entry(DlFact::Active(42)).unwrap();
@@ -1617,6 +1632,38 @@ mod tests {
     }
 
     #[test]
+    fn auto_download_switch_sits_with_the_download_entry_below_play() {
+        for kind in ["local", "liked"] {
+            let m = card_menu_model(&CardFacts {
+                dl: DlFact::Idle,
+                auto_download: true,
+                ..base(kind)
+            });
+            assert_consistent(&m);
+            let l = labels(&m);
+            assert_eq!(l[0], "Oynat", "{kind}: the primary action stays first");
+            let i = l.iter().position(|x| x == "Otomatik indir").unwrap();
+            assert!(m.entries[i].active, "{kind}: switched on shows as marked");
+            assert_eq!(m.entries[i].group, m.entries[i - 1].group, "{kind}");
+            // Off: same place, not marked. An empty list has nothing to download.
+            let off = card_menu_model(&CardFacts {
+                dl: DlFact::Idle,
+                ..base(kind)
+            });
+            assert!(
+                off.entries
+                    .iter()
+                    .all(|e| e.label.as_str() != "Otomatik indir" || !e.active)
+            );
+            let empty = card_menu_model(&CardFacts {
+                empty: true,
+                ..base(kind)
+            });
+            assert!(empty.entries.iter().all(|e| e.action != CARD_AUTO_DOWNLOAD));
+        }
+    }
+
+    #[test]
     fn liked_menu_has_no_pin_rename_delete_or_folder_actions() {
         let m = card_menu_model(&CardFacts {
             dl: DlFact::Idle,
@@ -1631,6 +1678,7 @@ mod tests {
                 "Sıradakine ekle",
                 "Sıraya ekle",
                 "İndir",
+                "Otomatik indir",
                 "Başka bir çalma listesine ekle"
             ]
         );

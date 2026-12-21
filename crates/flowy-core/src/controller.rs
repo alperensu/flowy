@@ -1800,6 +1800,10 @@ impl Controller {
             AppCommand::RemoveDownload(t) => self.with_downloads(|d| d.remove(&t)),
             AppCommand::ClearAutoDownloads => self.with_downloads(|d| d.clear_automatic()),
             AppCommand::ReconcileAutoDownloads => self.with_downloads(|d| d.reconcile()),
+            AppCommand::SyncCollectionDownload { kind, id, tracks } => {
+                self.with_downloads(|d| d.sync_collection(kind, &id, &tracks))
+            }
+            AppCommand::RefreshStreamQuality => self.refresh_stream_quality(),
             AppCommand::RemoveCollectionDownload { kind, id } => {
                 self.with_downloads(|d| d.remove_collection(kind, &id))
             }
@@ -1816,13 +1820,13 @@ impl Controller {
                 if let Some(m) = &self.media {
                     m.enforce_limit();
                 }
-                self.emit(CoreEvent::DownloadCollectionsChanged);
+                self.emit(CoreEvent::OfflineReadyChanged);
             }
             AppCommand::ClearCache => {
                 if let Some(m) = &self.media {
                     m.clear();
                 }
-                self.emit(CoreEvent::DownloadCollectionsChanged);
+                self.emit(CoreEvent::OfflineReadyChanged);
             }
             AppCommand::UpdateCacheAndReport { clear, reply } => {
                 if let Some(m) = &self.media {
@@ -1832,7 +1836,7 @@ impl Controller {
                         m.enforce_limit();
                     }
                 }
-                self.emit(CoreEvent::DownloadCollectionsChanged);
+                self.emit(CoreEvent::OfflineReadyChanged);
                 let _ = reply.send(self.store.audio_cache_usage().cached_bytes);
             }
             AppCommand::SetAutoRadio(on) => self.auto_radio = on,
@@ -3494,10 +3498,17 @@ impl Controller {
             return None; // a local file is read in place, never copied into the cache
         }
         let m = self.media.as_ref().filter(|m| m.enabled())?;
-        let _ = self.store.remember_cache_track(track);
         let key = CacheKey::new(&track.provider, &track.id, &format_of(&stream.url));
         // A corrupt file that is still open would be read again: play without the cache.
-        m.usable(&key.stem()).then_some(key)
+        if !m.usable(&key.stem()) {
+            return None;
+        }
+        // The metadata behind the "Çevrimdışı hazır" list is history like any other: a private
+        // session or a preview leaves none (it goes with the cached file when that is deleted).
+        if !self.private_session && self.preview.is_none() {
+            let _ = self.store.remember_cache_track(track);
+        }
+        Some(key)
     }
 
     fn send_load(&mut self, track: &Track, stream: AudioStream, start_ms: u64, autoplay: bool) {
@@ -4961,7 +4972,7 @@ impl Controller {
                 }
             }
             Internal::CacheComplete { provider, track_id } => {
-                self.emit(CoreEvent::DownloadCollectionsChanged);
+                self.emit(CoreEvent::OfflineReadyChanged);
                 if let Some(t) = self
                     .chords_waiting
                     .clone()

@@ -941,6 +941,10 @@ msgid_plural "Beğenilenleri aktar, {n} şarkı"
 msgstr[0] "Importar canciones que te gustan: {n} canción"
 msgstr[1] "Importar canciones que te gustan: {n} canciones"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Beğenilenleri otomatik indir"
+msgstr "Descargar automáticamente las canciones que te gustan"
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
 msgid "Beğeniler"
 msgstr "Me gusta"
@@ -1860,6 +1864,10 @@ msgstr "Restablecer ecualizador"
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Elektronik"
 msgstr "Electrónica"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Elle indirilen şarkılar korunur."
+msgstr "Se conservan las canciones descargadas manualmente."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Emin değilim ("
@@ -3655,6 +3663,10 @@ msgstr "Minimalista"
 msgid "Misafir ekledi"
 msgstr "Añadida por un invitado"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Mobil veride kalite"
+msgstr "Calidad con datos móviles"
+
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Mono"
 msgstr "Mono"
@@ -3834,6 +3846,18 @@ msgstr "Buscar automáticamente"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
 msgstr "Actualizaciones automáticas"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Otomatik indir"
+msgstr "Descargar automáticamente"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirilenleri temizle"
+msgstr "Borrar descargas automáticas"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirme sınırı"
+msgstr "Límite de descargas automáticas"
 
 #: crates/flowy-app/src/update.rs
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
@@ -4341,10 +4365,6 @@ msgstr "Silenciar pausa la reproducción. Al reactivar el sonido, continúa dond
 msgid "Ses eşitleme"
 msgstr "Normalización de volumen"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
-msgid "Ses kalitesi"
-msgstr "Calidad de audio"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 msgstr "Cuánto cambia el volumen con cada pulsación de flecha cuando el control tiene foco."
@@ -4524,6 +4544,10 @@ msgstr "Mis últimos 30 días"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Son 30 günde dinlediklerin"
 msgstr "Lo que has escuchado en los últimos 30 días"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
+msgstr "Canciones reproducidas al menos 3 veces en los últimos 30 días."
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son 30 günde en çok çaldıkların"
@@ -4816,6 +4840,10 @@ msgstr "Restablecer"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
 msgstr "Prioriza ligeramente en los resultados de búsqueda los artistas y álbumes que más escuchas, usando solo el historial de este equipo."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Sık çalınanları otomatik indir"
+msgstr "Descargar automáticamente las canciones más escuchadas"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sıkı"
@@ -5205,6 +5233,10 @@ msgstr "ID del vídeo copiado"
 msgid "Vurgu rengi"
 msgstr "Color de acento"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Wi-Fi'da kalite"
+msgstr "Calidad con Wi-Fi"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Windows"
 msgstr "Windows"
@@ -5264,6 +5296,10 @@ msgstr "Los artistas que abriste recientemente o escuchas mucho aparecen debajo 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr "Solo se pueden añadir archivos .exe"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Yalnız Wi-Fi'da indir"
+msgstr "Descargar solo con Wi-Fi"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Yalnız bu bilgisayarın yerel ağ adresleri listelenir. Paylaşım yalnız seçtiğin adreste dinler."
@@ -6266,6 +6302,10 @@ msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Canciones guardadas para escuchar sin conexión."
 
 #: crates/flowy-app/src/pages/mod.rs
+msgid "Çevrimdışı hazır"
+msgstr "Disponible sin conexión"
+
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Çevrimdışı indir"
 msgstr "Descargar para escuchar sin conexión"
 
@@ -6628,6 +6668,10 @@ msgstr "Reanudar descarga"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "İndirmeyi yeniden dene"
 msgstr "Reintentar descarga"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "İnternet olmadan çalabileceğin şarkılar"
+msgstr "Canciones que puedes reproducir sin internet"
 
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "İptal"
@@ -7020,39 +7064,3 @@ msgstr "≈ {n} kbps (según el formato)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} kbps (según el tamaño del archivo)"
-
-msgid "Çevrimdışı hazır"
-msgstr "Disponible sin conexión"
-
-msgid "İnternet olmadan çalabileceğin şarkılar"
-msgstr "Canciones que puedes reproducir sin internet"
-
-msgid "Otomatik indir"
-msgstr "Descargar automáticamente"
-
-msgid "Wi-Fi'da kalite"
-msgstr "Calidad con Wi-Fi"
-
-msgid "Mobil veride kalite"
-msgstr "Calidad con datos móviles"
-
-msgid "Sık çalınanları otomatik indir"
-msgstr "Descargar automáticamente las canciones más escuchadas"
-
-msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
-msgstr "Canciones reproducidas al menos 3 veces en los últimos 30 días."
-
-msgid "Beğenilenleri otomatik indir"
-msgstr "Descargar automáticamente las canciones que te gustan"
-
-msgid "Yalnız Wi-Fi'da indir"
-msgstr "Descargar solo con Wi-Fi"
-
-msgid "Otomatik indirme sınırı"
-msgstr "Límite de descargas automáticas"
-
-msgid "Otomatik indirilenleri temizle"
-msgstr "Borrar descargas automáticas"
-
-msgid "Elle indirilen şarkılar korunur."
-msgstr "Se conservan las canciones descargadas manualmente."

@@ -2,8 +2,8 @@
 #![cfg(target_os = "android")]
 
 mod media;
-mod platform;
 mod net;
+mod platform;
 mod qr;
 mod saf;
 mod secrets;

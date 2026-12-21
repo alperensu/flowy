@@ -32,7 +32,10 @@ pub use audio_cache::{
     DOWNLOADS_QUALITY_KEY,
 };
 pub use auto_download::*;
-pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
+pub use downloads::{
+    CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
+    LOCAL_COLLECTION_PREFIX,
+};
 pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
 };

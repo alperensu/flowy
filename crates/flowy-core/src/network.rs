@@ -7,7 +7,19 @@ pub fn install_metered_query(query: Box<dyn Fn() -> bool + Send + Sync>) {
     let _ = METERED.set(query);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Unit tests answer for the calling thread only (the installed query is process-wide).
+    pub(crate) static TEST_METERED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the active network is metered (mobile data). Desktop: never; Android: the platform
+/// query installed at startup, and metered while it is not (yet) available.
 pub fn metered() -> bool {
+    #[cfg(test)]
+    if let Some(v) = TEST_METERED.with(std::cell::Cell::get) {
+        return v;
+    }
     METERED
         .get()
         .map_or(cfg!(target_os = "android"), |query| query())

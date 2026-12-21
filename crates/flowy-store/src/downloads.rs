@@ -89,7 +89,7 @@ pub struct DownloadCollection {
     pub done_count: u32,
 }
 
-fn dl_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DownloadRow>> {
+pub(crate) fn dl_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DownloadRow>> {
     let json: String = r.get(0)?;
     let state: String = r.get(1)?;
     let (Ok(track), Some(state)) = (
@@ -110,7 +110,34 @@ fn dl_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DownloadRow>> {
     }))
 }
 
-const DL_COLS: &str = "json, state, bytes_done, bytes_total, error, stem, added_at, automatic";
+pub(crate) const DL_COLS: &str =
+    "json, state, bytes_done, bytes_total, error, stem, added_at, automatic";
+
+/// Collection id of a local playlist (`local:<playlist id>`), as the download button uses it.
+pub const LOCAL_COLLECTION_PREFIX: &str = "local:";
+
+/// `bytes` as a database integer (a count above `i64::MAX` is clamped, never wrapped).
+fn db_bytes(bytes: u64) -> i64 {
+    bytes.min(i64::MAX as u64) as i64
+}
+
+/// Songs a collection that keeps itself up to date has gained since it was recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CollectionSync {
+    pub kind: CollectionKind,
+    pub id: String,
+    pub title: String,
+    /// Not yet a member of the collection, in list order.
+    pub tracks: Vec<Track>,
+}
+
+/// The local playlist a collection id (`local:<n>`) names.
+fn local_playlist_id(kind: CollectionKind, id: &str) -> Option<i64> {
+    if kind != CollectionKind::Playlist {
+        return None;
+    }
+    id.strip_prefix(LOCAL_COLLECTION_PREFIX)?.parse().ok()
+}
 
 /// The next free queue position (`MAX(seq) + 1`).
 fn next_download_seq(conn: &rusqlite::Connection) -> anyhow::Result<i64> {
@@ -198,7 +225,8 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Moves `from` rows to `to` (e.g. all paused -> queued); returns the affected tracks.
+    /// Moves the user's `from` rows to `to` (e.g. all paused -> queued); returns the affected
+    /// tracks. Automatic downloads are managed by the reconcile and never touched here.
     pub fn download_move_all(
         &self,
         from: DownloadState,
@@ -206,7 +234,8 @@ impl Store {
     ) -> anyhow::Result<Vec<Track>> {
         let conn = self.conn();
         let mut st = conn.prepare(
-            "UPDATE downloads SET state = ?2, error = NULL WHERE state = ?1 RETURNING json",
+            "UPDATE downloads SET state = ?2, error = NULL WHERE state = ?1 AND automatic = 0
+             RETURNING json",
         )?;
         let rows = st
             .query_map(params![from.as_str(), to.as_str()], |r| {
@@ -228,7 +257,7 @@ impl Store {
         self.conn().execute(
             "UPDATE downloads SET bytes_done = ?3, bytes_total = ?4
              WHERE provider = ?1 AND track_id = ?2",
-            params![provider, track_id, done as i64, total.map(|t| t as i64)],
+            params![provider, track_id, db_bytes(done), total.map(db_bytes)],
         )?;
         Ok(())
     }
@@ -247,7 +276,7 @@ impl Store {
             "UPDATE downloads SET state = 'done', error = NULL, stem = ?3, bytes_done = ?4,
                  bytes_total = ?4
              WHERE provider = ?1 AND track_id = ?2",
-            params![provider, track_id, stem, bytes as i64],
+            params![provider, track_id, stem, db_bytes(bytes)],
         )?;
         if n > 0 {
             let pinned = tx.execute(
@@ -329,12 +358,20 @@ impl Store {
         {
             let mut conn = self.conn();
             let tx = conn.transaction()?;
+            // A downloaded collection keeps itself up to date: songs added later are downloaded
+            // too (a local playlist's flag is its own `auto_download`).
             tx.execute(
-                "INSERT INTO download_collections (kind, id, title, added_at)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(kind, id) DO UPDATE SET title = excluded.title",
+                "INSERT INTO download_collections (kind, id, title, added_at, auto_download)
+                 VALUES (?1, ?2, ?3, ?4, 1)
+                 ON CONFLICT(kind, id) DO UPDATE SET title = excluded.title, auto_download = 1",
                 params![kind.as_str(), id, title, now],
             )?;
+            if let Some(n) = local_playlist_id(kind, id) {
+                tx.execute(
+                    "UPDATE playlists SET auto_download = 1 WHERE id = ?1",
+                    params![n],
+                )?;
+            }
             tx.execute(
                 "DELETE FROM download_collection_tracks WHERE kind = ?1 AND id = ?2",
                 params![kind.as_str(), id],
@@ -379,6 +416,13 @@ impl Store {
             "DELETE FROM download_collections WHERE kind = ?1 AND id = ?2",
             params![kind.as_str(), id],
         )?;
+        // Removing the download ends the automatic follow-up of the list.
+        if let Some(n) = local_playlist_id(kind, id) {
+            tx.execute(
+                "UPDATE playlists SET auto_download = 0 WHERE id = ?1",
+                params![n],
+            )?;
+        }
         let mut orphans = Vec::new();
         for (p, t) in members {
             let other: i64 = tx.query_row(
@@ -392,6 +436,181 @@ impl Store {
         }
         tx.commit()?;
         Ok(orphans)
+    }
+
+    /// Whether a downloaded collection follows its list (new songs are downloaded too).
+    pub fn download_collection_auto(&self, kind: CollectionKind, id: &str) -> bool {
+        let conn = self.conn();
+        if let Some(n) = local_playlist_id(kind, id) {
+            return conn
+                .query_row(
+                    "SELECT auto_download FROM playlists WHERE id = ?1",
+                    params![n],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false);
+        }
+        conn.query_row(
+            "SELECT auto_download FROM download_collections WHERE kind = ?1 AND id = ?2",
+            params![kind.as_str(), id],
+            |r| r.get(0),
+        )
+        .unwrap_or(false)
+    }
+
+    /// Flagged collections whose list gained songs: a local playlist (its own flag) and the
+    /// liked songs (the collection's flag), restricted to downloadable `provider` tracks.
+    /// A list that is gone or whose members are all known is not reported. Remote lists
+    /// (YouTube Music, a computer's) are synced when their page is opened instead.
+    pub fn auto_collections_pending(&self, provider: &str) -> anyhow::Result<Vec<CollectionSync>> {
+        let conn = self.conn();
+        let mut out = Vec::new();
+        let lists: Vec<(i64, String)> = conn
+            .prepare("SELECT id, name FROM playlists WHERE auto_download = 1")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let room = |kind: CollectionKind, id: &str| -> usize {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM download_collection_tracks WHERE kind = ?1 AND id = ?2",
+                    params![kind.as_str(), id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            Self::MAX_COLLECTION_TRACKS.saturating_sub(n.max(0) as usize)
+        };
+        for (n, name) in lists {
+            let id = format!("{LOCAL_COLLECTION_PREFIX}{n}");
+            let limit = room(CollectionKind::Playlist, &id);
+            let tracks = new_members(
+                &conn,
+                "SELECT t.json FROM playlist_tracks t
+                 WHERE t.playlist_id = ?1 AND t.provider = ?2
+                   AND NOT EXISTS (SELECT 1 FROM download_collection_tracks m
+                       WHERE m.kind = 'playlist' AND m.id = ?3
+                         AND m.provider = t.provider AND m.track_id = t.id)
+                 ORDER BY t.position LIMIT ?4",
+                params![n, provider, id, limit as i64],
+            )?;
+            if !tracks.is_empty() {
+                out.push(CollectionSync {
+                    kind: CollectionKind::Playlist,
+                    id,
+                    title: name,
+                    tracks,
+                });
+            }
+        }
+        let liked: Vec<(String, String)> = conn
+            .prepare("SELECT id, title FROM download_collections WHERE kind = 'liked' AND auto_download = 1")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, title) in liked {
+            let limit = room(CollectionKind::Liked, &id);
+            let tracks = new_members(
+                &conn,
+                "SELECT l.json FROM liked l
+                 WHERE l.provider = ?1
+                   AND NOT EXISTS (SELECT 1 FROM download_collection_tracks m
+                       WHERE m.kind = 'liked' AND m.id = ?2
+                         AND m.provider = l.provider AND m.track_id = l.id)
+                 ORDER BY l.liked_at, l.seq LIMIT ?3",
+                params![provider, id, limit as i64],
+            )?;
+            if !tracks.is_empty() {
+                out.push(CollectionSync {
+                    kind: CollectionKind::Liked,
+                    id,
+                    title,
+                    tracks,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Adds songs to a collection that follows its list and queues them (a failed or paused
+    /// row is queued again, a finished one is left alone). The collection is recorded if it
+    /// was not yet (a playlist flagged from its menu). Returns the queued tracks. Members that
+    /// are already there keep their place; a song the user removed from the downloads stays out.
+    pub fn download_collection_extend(
+        &self,
+        kind: CollectionKind,
+        id: &str,
+        title: &str,
+        tracks: &[Track],
+    ) -> anyhow::Result<Vec<Track>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO download_collections (kind, id, title, added_at, auto_download)
+             VALUES (?1, ?2, ?3, ?4, 1)
+             ON CONFLICT(kind, id) DO UPDATE SET title = excluded.title",
+            params![kind.as_str(), id, title, now],
+        )?;
+        let (count, next): (i64, i64) = tx.query_row(
+            "SELECT COUNT(*), COALESCE(MAX(position) + 1, 0) FROM download_collection_tracks
+             WHERE kind = ?1 AND id = ?2",
+            params![kind.as_str(), id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let room = Self::MAX_COLLECTION_TRACKS.saturating_sub(count.max(0) as usize);
+        let mut added = Vec::new();
+        let mut seq = next_download_seq(&tx)?;
+        for t in tracks {
+            if added.len() >= room {
+                break;
+            }
+            let known: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM download_collection_tracks
+                 WHERE kind = ?1 AND id = ?2 AND provider = ?3 AND track_id = ?4",
+                params![kind.as_str(), id, t.provider, t.id],
+                |r| r.get(0),
+            )?;
+            if known > 0 {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO download_collection_tracks (kind, id, position, provider, track_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    kind.as_str(),
+                    id,
+                    next + added.len() as i64,
+                    t.provider,
+                    t.id
+                ],
+            )?;
+            enqueue_on(&tx, t, now, seq)?;
+            seq += 1;
+            added.push(t.clone());
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// A list opened from the network (`tracks`, in list order): when the collection follows
+    /// its list, the songs it gained are added and queued. Returns the queued tracks.
+    pub fn download_collection_sync(
+        &self,
+        kind: CollectionKind,
+        id: &str,
+        tracks: &[Track],
+    ) -> anyhow::Result<Vec<Track>> {
+        let title: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT title FROM download_collections
+                 WHERE kind = ?1 AND id = ?2 AND auto_download = 1",
+                params![kind.as_str(), id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(title) = title else {
+            return Ok(Vec::new());
+        };
+        self.download_collection_extend(kind, id, &title, tracks)
     }
 
     pub fn download_collections(&self) -> anyhow::Result<Vec<DownloadCollection>> {
@@ -501,6 +720,21 @@ impl Store {
             .flatten()
             .is_some()
     }
+}
+
+/// The `json` column of `sql`'s rows as tracks (rows that do not parse are skipped).
+fn new_members(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> anyhow::Result<Vec<Track>> {
+    let mut st = conn.prepare(sql)?;
+    let rows = st
+        .query_map(params, |r| r.get::<_, String>(0))?
+        .flatten()
+        .filter_map(|j| serde_json::from_str(&j).ok())
+        .collect();
+    Ok(rows)
 }
 
 #[cfg(test)]

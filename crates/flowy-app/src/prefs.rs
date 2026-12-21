@@ -750,7 +750,18 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Çıkış aygıtı",
         "ses hoparlör kulaklık varsayılan",
     ),
-    e("quality", 3, "Ses kalitesi", "kalite bit hızı aac"),
+    e(
+        "wifi-quality",
+        3,
+        "Wi-Fi'da kalite",
+        "kalite bit hızı aac akış wifi kablosuz",
+    ),
+    e(
+        "mobile-quality",
+        3,
+        "Mobil veride kalite",
+        "kalite bit hızı aac akış mobil hücresel tarifeli veri",
+    ),
     e(
         "image-cache",
         4,
@@ -768,6 +779,36 @@ pub const ENTRIES: &[SettingEntry] = &[
         5,
         "İndirme kalitesi",
         "indirme kalite veri tasarrufu bit hızı çevrimdışı",
+    ),
+    e(
+        "auto-frequent",
+        5,
+        "Sık çalınanları otomatik indir",
+        "otomatik indirme sık çalınan çevrimdışı",
+    ),
+    e(
+        "auto-liked",
+        5,
+        "Beğenilenleri otomatik indir",
+        "otomatik indirme beğenilen çevrimdışı",
+    ),
+    e(
+        "wifi-only",
+        5,
+        "Yalnız Wi-Fi'da indir",
+        "indirme wifi mobil veri tarifeli kablosuz",
+    ),
+    e(
+        "auto-quota",
+        5,
+        "Otomatik indirme sınırı",
+        "otomatik indirme sınır kota depolama",
+    ),
+    e(
+        "auto-clear",
+        5,
+        "Otomatik indirilenleri temizle",
+        "otomatik indirme sil temizle",
     ),
     e(
         "dl-usage",

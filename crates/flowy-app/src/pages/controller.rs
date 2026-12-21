@@ -3294,6 +3294,20 @@ impl PagesCtl {
                     if p.detail_cache.len() > DETAIL_CACHE {
                         p.detail_cache.pop_front();
                     }
+                    // A downloaded album / list follows its list: what it gained since is
+                    // downloaded too (the core ignores lists that were never downloaded).
+                    if matches!(page, Page::Album | Page::Playlist) {
+                        let kind = if page == Page::Album {
+                            CollectionKind::Album
+                        } else {
+                            CollectionKind::Playlist
+                        };
+                        p.send_quiet(AppCommand::SyncCollectionDownload {
+                            kind,
+                            id: id.clone(),
+                            tracks: vm.tracks.clone(),
+                        });
+                    }
                     p.detail_loaded(seq, page, vm);
                 }
                 Err(e) => {
@@ -5894,6 +5908,7 @@ impl PagesCtl {
             CoreEvent::DownloadChanged(_)
             | CoreEvent::DownloadRemoved { .. }
             | CoreEvent::DownloadCollectionsChanged
+            | CoreEvent::OfflineReadyChanged
             | CoreEvent::OfflineChanged(_) => self.dl_core_event(ev),
             _ => {}
         }

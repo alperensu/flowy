@@ -949,6 +949,10 @@ msgstr[0] "Импорт любимых треков: {n} трек"
 msgstr[1] "Импорт любимых треков: {n} трека"
 msgstr[2] "Импорт любимых треков: {n} треков"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Beğenilenleri otomatik indir"
+msgstr "Автоматически скачивать понравившиеся треки"
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
 msgid "Beğeniler"
 msgstr "Нравится"
@@ -1868,6 +1872,10 @@ msgstr "Сбросить эквалайзер"
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Elektronik"
 msgstr "Электроника"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Elle indirilen şarkılar korunur."
+msgstr "Загруженные вручную треки сохраняются."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Emin değilim ("
@@ -3666,6 +3674,10 @@ msgstr "Минимальный"
 msgid "Misafir ekledi"
 msgstr "Добавил гость"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Mobil veride kalite"
+msgstr "Качество по мобильной сети"
+
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Mono"
 msgstr "Моно"
@@ -3845,6 +3857,18 @@ msgstr "Проверять автоматически"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
 msgstr "Автообновление"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Otomatik indir"
+msgstr "Скачивать автоматически"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirilenleri temizle"
+msgstr "Удалить автоматические загрузки"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirme sınırı"
+msgstr "Лимит автозагрузок"
 
 #: crates/flowy-app/src/update.rs
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
@@ -4353,10 +4377,6 @@ msgstr "При отключении звука кнопкой воспроизв
 msgid "Ses eşitleme"
 msgstr "Выравнивание громкости"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
-msgid "Ses kalitesi"
-msgstr "Качество звука"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 msgstr "На сколько меняется громкость при каждом нажатии стрелок, когда ползунок в фокусе."
@@ -4536,6 +4556,10 @@ msgstr "Мои последние 30 дней"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Son 30 günde dinlediklerin"
 msgstr "Всё, что ты слушал за последние 30 дней"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
+msgstr "Треки, прослушанные не менее 3 раз за последние 30 дней."
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son 30 günde en çok çaldıkların"
@@ -4828,6 +4852,10 @@ msgstr "Сбросить"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
 msgstr "Часто прослушиваемые исполнители и альбомы поднимаются выше в поиске. Используется только история на этом компьютере."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Sık çalınanları otomatik indir"
+msgstr "Автоматически скачивать часто прослушиваемые треки"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sıkı"
@@ -5217,6 +5245,10 @@ msgstr "ID видео скопирован"
 msgid "Vurgu rengi"
 msgstr "Цвет акцента"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Wi-Fi'da kalite"
+msgstr "Качество по Wi-Fi"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Windows"
 msgstr "Windows"
@@ -5276,6 +5308,10 @@ msgstr "Исполнители, которых вы недавно открыв�
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr "Можно добавить только файл .exe"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Yalnız Wi-Fi'da indir"
+msgstr "Скачивать только по Wi-Fi"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Yalnız bu bilgisayarın yerel ağ adresleri listelenir. Paylaşım yalnız seçtiğin adreste dinler."
@@ -6314,6 +6350,10 @@ msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Треки, сохранённые для прослушивания офлайн."
 
 #: crates/flowy-app/src/pages/mod.rs
+msgid "Çevrimdışı hazır"
+msgstr "Готово к офлайн-прослушиванию"
+
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Çevrimdışı indir"
 msgstr "Скачать для офлайна"
 
@@ -6676,6 +6716,10 @@ msgstr "Продолжить загрузку"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "İndirmeyi yeniden dene"
 msgstr "Повторить загрузку"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "İnternet olmadan çalabileceğin şarkılar"
+msgstr "Треки, доступные без интернета"
 
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "İptal"
@@ -7068,39 +7112,3 @@ msgstr "≈ {n} кбит/с (по формату)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} кбит/с (по размеру файла)"
-
-msgid "Çevrimdışı hazır"
-msgstr "Готово к офлайн-прослушиванию"
-
-msgid "İnternet olmadan çalabileceğin şarkılar"
-msgstr "Треки, доступные без интернета"
-
-msgid "Otomatik indir"
-msgstr "Скачивать автоматически"
-
-msgid "Wi-Fi'da kalite"
-msgstr "Качество по Wi-Fi"
-
-msgid "Mobil veride kalite"
-msgstr "Качество по мобильной сети"
-
-msgid "Sık çalınanları otomatik indir"
-msgstr "Автоматически скачивать часто прослушиваемые треки"
-
-msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
-msgstr "Треки, прослушанные не менее 3 раз за последние 30 дней."
-
-msgid "Beğenilenleri otomatik indir"
-msgstr "Автоматически скачивать понравившиеся треки"
-
-msgid "Yalnız Wi-Fi'da indir"
-msgstr "Скачивать только по Wi-Fi"
-
-msgid "Otomatik indirme sınırı"
-msgstr "Лимит автозагрузок"
-
-msgid "Otomatik indirilenleri temizle"
-msgstr "Удалить автоматические загрузки"
-
-msgid "Elle indirilen şarkılar korunur."
-msgstr "Загруженные вручную треки сохраняются."

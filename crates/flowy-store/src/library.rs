@@ -938,7 +938,6 @@ pub(crate) fn add_to_playlist_in(
             params![id, pos, t.provider, t.id, serde_json::to_string(t)?, now],
         )?;
         clear_yt_removed(tx, id, &t.provider, &t.id)?;
-        tx.execute("DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2 AND EXISTS (SELECT 1 FROM playlists WHERE id = ?3 AND auto_download = 1)", params![t.provider, t.id, id])?;
     }
     tx.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)

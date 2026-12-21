@@ -150,8 +150,25 @@ impl Store {
     }
 
     pub fn audio_cache_remove(&self, stem: &str) -> anyhow::Result<()> {
-        self.conn()
-            .execute("DELETE FROM audio_cache WHERE stem = ?1", params![stem])?;
+        let conn = self.conn();
+        let track: Option<(String, String)> = conn
+            .query_row(
+                "SELECT provider, track_id FROM audio_cache WHERE stem = ?1",
+                params![stem],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        conn.execute("DELETE FROM audio_cache WHERE stem = ?1", params![stem])?;
+        // The remembered metadata of a track goes with its last cached file (it must not
+        // outlive "clear the audio cache").
+        if let Some((provider, track_id)) = track {
+            conn.execute(
+                "DELETE FROM audio_cache_tracks WHERE provider = ?1 AND track_id = ?2
+                 AND NOT EXISTS (SELECT 1 FROM audio_cache c
+                                 WHERE c.provider = ?1 AND c.track_id = ?2)",
+                params![provider, track_id],
+            )?;
+        }
         Ok(())
     }
 

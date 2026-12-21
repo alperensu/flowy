@@ -360,6 +360,11 @@ pub fn source_from_string(s: &str) -> QueueSource {
     }
 }
 
+/// Android supplies the platform network query during startup.
+pub fn install_metered_query(query: Box<dyn Fn() -> bool + Send + Sync>) {
+    flowy_core::network::install_metered_query(query);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,9 +530,4 @@ mod tests {
         }
         assert_eq!(source_from_string("??"), QueueSource::Single);
     }
-}
-
-/// Android supplies the platform network query during startup.
-pub fn install_metered_query(query: Box<dyn Fn() -> bool + Send + Sync>) {
-    flowy_core::network::install_metered_query(query);
 }
