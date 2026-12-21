@@ -787,6 +787,20 @@ impl Store {
         Ok(())
     }
 
+    /// Gives a freshly paired device its phone identity, unless an active device already holds
+    /// it (the phone paired again; the owner removes the older entry). Returns whether it bound.
+    /// Done once the pairing is certain (the response was handed over).
+    pub fn lan_claim_client_id(&self, device_id: &str, client_id: &str) -> anyhow::Result<bool> {
+        let conn = self.conn();
+        Ok(conn.execute(
+            "UPDATE lan_devices SET client_id = ?1
+             WHERE device_id = ?2 AND state = 'active' AND client_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM lan_devices
+                               WHERE client_id = ?1 AND state = 'active')",
+            params![client_id, device_id],
+        )? > 0)
+    }
+
     /// True when an active device already owns this phone identity.
     pub fn lan_client_id_in_use(&self, client_id: &str) -> anyhow::Result<bool> {
         Ok(self

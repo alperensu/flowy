@@ -751,10 +751,10 @@ impl Store {
             match op {
                 LibraryOp::LikeSet { track } => {
                     let key = key_of_op_key(&track.key());
-                    if !list.iter().any(|j| key_of_entry(j).as_ref() == Some(&key)) {
-                        if let Ok(j) = serde_json::to_string(&entry_of_op_track(track)) {
-                            list.insert(0, j);
-                        }
+                    if !list.iter().any(|j| key_of_entry(j).as_ref() == Some(&key))
+                        && let Ok(j) = serde_json::to_string(&entry_of_op_track(track))
+                    {
+                        list.insert(0, j);
                     }
                 }
                 LibraryOp::LikeUnset { track } => {

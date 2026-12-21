@@ -3269,33 +3269,31 @@ mod account {
     }
 
     #[test]
-    fn a_second_phone_cannot_take_an_identity_that_an_active_device_holds() {
+    fn pairing_again_keeps_the_identity_with_the_older_device_until_it_is_removed() {
         let fx = Fixture::new();
         fx.start();
-        let rec = fx.pair();
-        // Another store pairs with the same identity: refused before the owner is even asked.
-        let other_store = Store::open_in_memory().unwrap();
-        other_store
-            .set("lan.client_id", &fx.recv_store.lan_client_id().unwrap())
-            .unwrap();
-        let other = LanReceiver::new(
-            other_store,
-            Arc::new(MemoryTokenStore::default()),
-            fx._dir.path().join("o2"),
-            ReceiverConfig {
-                allow_loopback: true,
-                ..ReceiverConfig::default()
-            },
-        );
+        let first = fx.pair();
         let (_o, s) = fx.host.open_pairing().unwrap();
-        assert_eq!(
-            other.pair(&s, "Kopya").unwrap_err(),
-            LanError::Refused("client_id_in_use".into())
+        let again = fx.receiver.pair(&s, "Telefon").unwrap();
+        assert_ne!(first.device_id, again.device_id);
+        let bound = |id: &str| {
+            fx.host_store
+                .lan_devices()
+                .unwrap()
+                .into_iter()
+                .find(|d| d.device_id == id)
+                .and_then(|d| d.client_id)
+        };
+        // One identity is never active twice: the newer device stays unbound for now.
+        assert!(bound(&first.device_id).is_some());
+        assert!(bound(&again.device_id).is_none());
+        // Once the owner removes the older entry the identity is free again.
+        fx.host.revoke_device(&first.device_id).unwrap();
+        assert!(
+            !fx.host_store
+                .lan_client_id_in_use(&fx.recv_store.lan_client_id().unwrap())
+                .unwrap()
         );
-        // After the first device is revoked the identity is free again.
-        fx.host.revoke_device(&rec.device_id).unwrap();
-        let (_o, s) = fx.host.open_pairing().unwrap();
-        assert!(other.pair(&s, "Kopya").is_ok());
     }
 
     #[test]

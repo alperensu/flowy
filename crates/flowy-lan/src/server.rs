@@ -907,15 +907,6 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
             return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
         }
     }
-    // The code was right and is spent. A phone identity that an active device already holds
-    // is refused before the owner is asked (and checked again at registration).
-    if let Some(c) = request.client_id.clone() {
-        let sh = shared.clone();
-        let used = tokio::task::spawn_blocking(move || sh.store.lan_client_id_in_use(&c)).await;
-        if !matches!(used, Ok(Ok(false))) {
-            return err_resp(ApiErr::new(StatusCode::CONFLICT, "client_id_in_use"));
-        }
-    }
     // The owner now decides.
     let label = clean_label(&request.label, "Cihaz");
     let approval = PairApproval {
@@ -935,7 +926,6 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
     };
     let allow_control = decision.allow_control;
     let allow_edit = decision.allow_edit;
-    let client_id = request.client_id.clone();
     let mut rng = StdRng::from_os_rng();
     let mut raw = [0u8; 32];
     rng.fill_bytes(&mut raw);
@@ -955,6 +945,7 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
         shared: shared.clone(),
         device_id: device_id.clone(),
         slot: slot.clone(),
+        client_id: request.client_id.clone(),
         armed: true,
     };
     let host_label = {
@@ -968,27 +959,19 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
             }
             // The owner's choice for the control permission is part of the same write: the device
             // never exists with a permission the owner did not give.
-            if let Some(c) = &client_id
-                && sh.store.lan_client_id_in_use(c)?
-            {
-                return Ok(Some(Err(())));
-            }
             sh.store.lan_add_device_with_perms(
                 &did,
                 &lbl,
                 &digest,
                 allow_control,
                 allow_edit,
-                client_id.as_deref(),
+                None,
             )?;
-            sh.store.lan_host_state(&sh.host_id).map(|s| Some(Ok(s)))
+            sh.store.lan_host_state(&sh.host_id).map(Some)
         })
         .await;
         match stored {
-            Ok(Ok(Some(Ok(state)))) => state.label,
-            Ok(Ok(Some(Err(())))) => {
-                return err_resp(ApiErr::new(StatusCode::CONFLICT, "client_id_in_use"));
-            }
+            Ok(Ok(Some(state))) => state.label,
             Ok(Ok(None)) => {
                 return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "stopped"));
             }
@@ -1027,12 +1010,19 @@ struct PairGuard {
     shared: Arc<Shared>,
     device_id: String,
     slot: Arc<PairSlot>,
+    /// The phone identity to bind once the pairing is certain.
+    client_id: Option<String>,
     armed: bool,
 }
 
 impl crate::stream::Hold for PairGuard {
     fn handed_over(&mut self) {
         self.armed = false;
+        if let Some(c) = &self.client_id {
+            let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+            // A failure leaves the device unbound; the first ops request binds it lazily.
+            let _ = self.shared.store.lan_claim_client_id(&self.device_id, c);
+        }
     }
 }
 
@@ -2276,11 +2266,11 @@ async fn watch_library(shared: Arc<Shared>, mut shutdown: watch::Receiver<bool>)
         };
         w = next;
         // One hint per settled burst: the published revision and/or the account counter moved.
-        if moved.is_some() || account.is_some() {
-            if let Some(rev) = w.rev {
-                let seq = account.or_else(|| shared.store.lan_library_seq_gen().ok().map(|s| s.0));
-                shared.hub.push_catalog_with(rev, seq);
-            }
+        if (moved.is_some() || account.is_some())
+            && let Some(rev) = w.rev
+        {
+            let seq = account.or_else(|| shared.store.lan_library_seq_gen().ok().map(|s| s.0));
+            shared.hub.push_catalog_with(rev, seq);
         }
     }
 }
@@ -2817,6 +2807,7 @@ mod tests {
                     shared: host.shared.clone(),
                     device_id: id.to_string(),
                     slot: Arc::new(PairSlot::default()),
+                    client_id: None,
                     armed: true,
                 })),
             }

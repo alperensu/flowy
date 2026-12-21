@@ -465,6 +465,7 @@ fn check_track(t: &OpTrack, env: &OpEnv) -> Result<(), &'static str> {
 }
 
 /// What turning an op's track into a stored track found.
+#[allow(clippy::large_enum_variant)]
 enum Resolved {
     Track(Track),
     /// The file is no longer published (or never was).
@@ -783,10 +784,7 @@ impl Store {
             let mut conn = self.conn();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             // Authority is re-read inside the write transaction (no check-then-act gap).
-            let (active, edit, label) = match device_state_in(&tx, req.device_id)? {
-                Some(s) => s,
-                None => (false, false, String::new()),
-            };
+            let (active, edit, label) = device_state_in(&tx, req.device_id)?.unwrap_or_default();
             if !active || !edit {
                 let code = if active { "edits_off" } else { "revoked" };
                 drop(tx);
