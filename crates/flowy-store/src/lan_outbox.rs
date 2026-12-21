@@ -86,6 +86,8 @@ pub struct OutboxSummary {
     pub waiting: usize,
     pub paused: usize,
     pub failed: usize,
+    /// At least one failed op was refused because the computer's list is full.
+    pub failed_quota: bool,
 }
 
 /// An entry of the effective view of a mirrored playlist.
@@ -142,8 +144,9 @@ pub fn backoff_secs(attempts: i64) -> i64 {
 impl Store {
     // ----- identity and per-host sync state -----
 
-    /// This phone's identity toward every host (created on first use, kept in the settings).
-    pub fn lan_client_id(&self) -> anyhow::Result<String> {
+    /// This phone's secret (created on first use, kept in the settings). It never leaves the
+    /// phone; hosts only see [`Store::lan_client_id`], derived per host.
+    fn lan_client_secret(&self) -> anyhow::Result<String> {
         if let Some(id) = self.get::<String>(ACCOUNT_SETTING_CLIENT_ID)
             && crate::lan::is_uuid_like(&id)
         {
@@ -152,6 +155,29 @@ impl Store {
         let id = uuid_in(&self.conn())?;
         self.set(ACCOUNT_SETTING_CLIENT_ID, &id)?;
         Ok(id)
+    }
+
+    /// This phone's identity toward one host: a different, unguessable value per host, so a
+    /// host (or a device it knows) can neither learn the identity used elsewhere nor bind it
+    /// ahead of time.
+    pub fn lan_client_id(&self, host_id: &str) -> anyhow::Result<String> {
+        use sha2::{Digest, Sha256};
+        let secret = self.lan_client_secret()?;
+        let mut h = Sha256::new();
+        h.update(b"flowy-client-id-v1");
+        h.update(secret.as_bytes());
+        h.update([0u8]);
+        h.update(host_id.as_bytes());
+        let d = h.finalize();
+        let hex: String = d.iter().take(16).map(|b| format!("{b:02x}")).collect();
+        Ok(format!(
+            "{}-{}-4{}-8{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[13..16],
+            &hex[17..20],
+            &hex[20..32]
+        ))
     }
 
     pub fn lan_host_sync(&self, host_id: &str) -> anyhow::Result<Option<LanHostSync>> {
@@ -351,7 +377,31 @@ impl Store {
                 _ => {}
             }
         }
+        s.failed_quota = s.failed > 0
+            && conn
+                .query_row(
+                    "SELECT 1 FROM lan_outbox WHERE host_id = ?1 AND state = 'failed'
+                       AND last_error = 'quota' LIMIT 1",
+                    [host_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
         Ok(s)
+    }
+
+    /// Why the paused ops stopped (the code of the oldest paused op), for the status line.
+    pub fn lan_outbox_pause_reason(&self, host_id: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT last_error FROM lan_outbox WHERE host_id = ?1 AND state = 'paused'
+                 ORDER BY seq LIMIT 1",
+                [host_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     /// Every op of the host's outbox, oldest first (tests and the failed-ops list).
@@ -551,11 +601,14 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some((old_gen, mirror_rev, _old_applied)) = row else {
+        let Some((old_gen, mirror_rev, old_applied)) = row else {
             bail!("eşleşmiş cihaz bulunamadı");
         };
         let mut report = AppliedBatch::default();
-        if !old_gen.is_empty() && old_gen != generation {
+        // The host's apply counter only ever grows: a lower one under the same generation means
+        // the host went back in time (restored from a backup), exactly like a new generation.
+        let regressed = device_applied_seq < old_applied;
+        if (!old_gen.is_empty() && old_gen != generation) || regressed {
             // The host's account was reset: nothing in this answer belongs to our history.
             reset_outbox_in(&tx, host_id)?;
             tx.execute(
@@ -593,21 +646,14 @@ impl Store {
                 }
                 OpStatus::Rejected => {
                     let code = r.code.clone().unwrap_or_else(|| "rejected".into());
-                    if code == "quota" {
-                        tx.execute(
-                            "UPDATE lan_outbox SET state = 'paused', last_error = ?1
-                             WHERE op_id = ?2 AND host_id = ?3",
-                            params![code, r.op_id, host_id],
-                        )?;
-                        report.paused += 1;
-                    } else {
-                        tx.execute(
-                            "UPDATE lan_outbox SET state = 'failed', last_error = ?1
-                             WHERE op_id = ?2 AND host_id = ?3",
-                            params![code, r.op_id, host_id],
-                        )?;
-                        report.failed += 1;
-                    }
+                    // A refusal (also `quota`) fails only its own op: it must never hold back the
+                    // ops behind it, which may be for other lists.
+                    tx.execute(
+                        "UPDATE lan_outbox SET state = 'failed', last_error = ?1
+                         WHERE op_id = ?2 AND host_id = ?3",
+                        params![code, r.op_id, host_id],
+                    )?;
+                    report.failed += 1;
                 }
                 OpStatus::NotProcessed => {
                     let code = r.code.clone().unwrap_or_default();
@@ -681,13 +727,31 @@ impl Store {
         )?)
     }
 
-    /// "Tekrar dene" for failed ops.
+    /// "Tekrar dene" for failed ops. Only the ones that failed for a transient (protocol)
+    /// reason are tried again: a refusal the computer gave on purpose (`bad_op`, `quota`, a
+    /// foreign track ...) would only be refused again.
     pub fn lan_outbox_retry_failed(&self, host_id: &str) -> anyhow::Result<usize> {
         Ok(self.conn().execute(
             "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0, attempts = 0,
                     last_error = NULL
-             WHERE host_id = ?1 AND state = 'failed'",
+             WHERE host_id = ?1 AND state = 'failed'
+               AND (last_error IS NULL OR last_error = 'protocol')",
             [host_id],
+        )?)
+    }
+
+    /// Gives up on refused ops that stayed failed for more than `older_than_ms` (they were not
+    /// in the overlay anyway; this only clears the "failed" count).
+    pub fn lan_outbox_discard_stale_failed(
+        &self,
+        host_id: &str,
+        now_ms: i64,
+        older_than_ms: i64,
+    ) -> anyhow::Result<usize> {
+        Ok(self.conn().execute(
+            "DELETE FROM lan_outbox WHERE host_id = ?1 AND state = 'failed'
+               AND created_at_ms < ?2",
+            params![host_id, now_ms - older_than_ms],
         )?)
     }
 

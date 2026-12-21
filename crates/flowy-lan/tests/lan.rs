@@ -86,12 +86,27 @@ impl Fixture {
     }
 
     fn with(cfg: HostConfig, approver: Arc<dyn PairApprover>, sizes: &[usize]) -> Self {
+        Self::with_db(cfg, approver, sizes, false)
+    }
+
+    /// `file_db`: the host's store is a database file, so the server's write connection is a
+    /// second WAL connection (as in the product), not a clone of the main one.
+    fn with_db(
+        cfg: HostConfig,
+        approver: Arc<dyn PairApprover>,
+        sizes: &[usize],
+        file_db: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("published");
         let other = dir.path().join("private");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&other).unwrap();
-        let host_store = Store::open_in_memory().unwrap();
+        let host_store = if file_db {
+            Store::open(&dir.path().join("host.db")).unwrap()
+        } else {
+            Store::open_in_memory().unwrap()
+        };
         let lib = LocalLibrary::new(host_store.clone(), dir.path().join("covers"));
         let pub_root = lib.add_root(&root, Some("Yayın")).unwrap();
         let other_root = lib.add_root(&other, Some("Özel")).unwrap();
@@ -3143,7 +3158,7 @@ mod account {
     fn T5_mid_batch_revoke_caps_weighted_rate_limit_and_anchor_validation() {
         let (fx, hid, device) = editable();
         let client = fx.receiver.client(&hid).unwrap();
-        let cid = fx.recv_store.lan_client_id().unwrap();
+        let cid = fx.recv_store.lan_client_id(&hid).unwrap();
         let body = |ops: Vec<RawOp>| OpsRequestBody {
             client_id: cid.clone(),
             acked_through: 0,
@@ -3184,7 +3199,7 @@ mod account {
         // An unsupported anchor and an unknown kind are per-op rejections.
         let (fx2, hid2, _) = editable();
         let client2 = fx2.receiver.client(&hid2).unwrap();
-        let cid2 = fx2.recv_store.lan_client_id().unwrap();
+        let cid2 = fx2.recv_store.lan_client_id(&hid2).unwrap();
         let pl = fx2.host_store.create_playlist("L", None).unwrap();
         let public = fx2
             .host_store
@@ -3246,7 +3261,7 @@ mod account {
         let h = client.hello().unwrap();
         assert!(!h.perms.edits && h.account_revision.is_none() && h.library_gen.is_none());
         assert!(h.caps.iter().any(|c| c == "library_ops_v1"));
-        let cid = fx.recv_store.lan_client_id().unwrap();
+        let cid = fx.recv_store.lan_client_id(&rec.host_id).unwrap();
         assert_eq!(
             client
                 .post_ops(&OpsRequestBody {
@@ -3269,31 +3284,90 @@ mod account {
     }
 
     #[test]
-    fn pairing_again_keeps_the_identity_with_the_older_device_until_it_is_removed() {
-        let fx = Fixture::new();
-        fx.start();
-        let first = fx.pair();
-        let (_o, s) = fx.host.open_pairing().unwrap();
-        let again = fx.receiver.pair(&s, "Telefon").unwrap();
-        assert_ne!(first.device_id, again.device_id);
+    fn pairing_again_moves_the_identity_to_the_new_device_and_hello_works() {
+        let (fx, hid, first) = editable();
+        let cid = fx.recv_store.lan_client_id(&hid).unwrap();
         let bound = |id: &str| {
             fx.host_store
                 .lan_devices()
                 .unwrap()
                 .into_iter()
                 .find(|d| d.device_id == id)
-                .and_then(|d| d.client_id)
         };
-        // One identity is never active twice: the newer device stays unbound for now.
-        assert!(bound(&first.device_id).is_some());
-        assert!(bound(&again.device_id).is_none());
-        // Once the owner removes the older entry the identity is free again.
-        fx.host.revoke_device(&first.device_id).unwrap();
-        assert!(
-            !fx.host_store
-                .lan_client_id_in_use(&fx.recv_store.lan_client_id().unwrap())
-                .unwrap()
+        assert_eq!(
+            bound(&first).unwrap().client_id.as_deref(),
+            Some(cid.as_str())
         );
+        // The phone pairs again (the owner approves it). Until the new device proves it has
+        // its token the older record stays.
+        let (_o, s) = fx.host.open_pairing().unwrap();
+        let again = fx.receiver.pair(&s, "Telefon").unwrap();
+        assert_ne!(first, again.device_id);
+        assert_eq!(bound(&first).unwrap().state, "active");
+        assert!(bound(&again.device_id).unwrap().client_id.is_none());
+        fx.host.set_device_edit(&again.device_id, true).unwrap();
+        // Its first hello with the approved identity takes the identity over: the older record
+        // is revoked, the live channel works at once.
+        fx.host.set_device_edit(&again.device_id, true).unwrap();
+        let (hello, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(hello.perms.edits && out.edits && hello.client_state.is_none());
+        let old = bound(&first).unwrap();
+        assert_eq!(old.state, "revoked");
+        assert!(!old.allow_edit);
+        assert_eq!(
+            bound(&again.device_id).unwrap().client_id.as_deref(),
+            Some(cid.as_str())
+        );
+        assert_eq!(
+            fx.host_store
+                .lan_devices()
+                .unwrap()
+                .iter()
+                .filter(|d| d.state == "active" && d.client_id.is_some())
+                .count(),
+            1
+        );
+        // Editing works under the same identity and the old history (the host's log) is kept.
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+        assert_eq!(fx.host_store.liked_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_failed_identity_binding_never_breaks_hello() {
+        let (fx, hid, first) = editable();
+        let cid = fx.recv_store.lan_client_id(&hid).unwrap();
+        // Another active device (no identity yet) sends the identity the first one holds.
+        let token = "t".repeat(48);
+        let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        let other = uuid();
+        fx.host_store
+            .lan_add_device_with_perms(&other, "Başka", &digest, true, true, None)
+            .unwrap();
+        let client = LanClient::new(&fx.endpoint(), Some(token.clone())).unwrap();
+        let h = client.hello_as(&cid).unwrap();
+        assert_eq!(h.client_state.as_deref(), Some("conflict"));
+        assert!(!h.perms.edits && h.account_revision.is_none() && h.library_gen.is_none());
+        // Ops stay refused with 409; the first device is untouched.
+        let body = OpsRequestBody {
+            client_id: cid.clone(),
+            acked_through: 0,
+            ops: raw_ops(1),
+        };
+        assert_eq!(
+            client.post_ops(&body).unwrap_err(),
+            LanError::Refused("client_id_conflict".into())
+        );
+        assert!(fx.receiver.hello(&hid).unwrap().0.perms.edits);
+        // The first device holding a different identity: hello still answers (mismatch).
+        let wrong = uuid();
+        let h = LanClient::new(&fx.endpoint(), Some(fx.token()))
+            .unwrap()
+            .hello_as(&wrong)
+            .unwrap();
+        assert_eq!(h.client_state.as_deref(), Some("mismatch"));
+        assert!(!h.perms.edits);
+        let _ = first;
     }
 
     #[test]
@@ -3443,7 +3517,7 @@ mod account {
         assert_eq!(liked_ids(&fx, &hid), vec!["abcdefg0007"]);
         // Send by hand so the in-between states can be looked at.
         let client = fx.receiver.client(&hid).unwrap();
-        let cid = store.lan_client_id().unwrap();
+        let cid = store.lan_client_id(&hid).unwrap();
         let batch = store.lan_outbox_take_batch(&hid, 50, 100_000).unwrap();
         let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
         assert_eq!(
@@ -3496,7 +3570,10 @@ mod account {
         let before_rev = store.lan_host(&hid).unwrap().unwrap().catalog_revision;
         let r = fx.receiver.flush_outbox(&hid).unwrap();
         let _ = before_rev;
-        assert!(r.acked <= 1);
+        assert_eq!(
+            r.acked, 1,
+            "an op the computer already had is acknowledged, not lost"
+        );
         assert!(store.lan_outbox_list(&hid).unwrap().is_empty());
         assert_eq!(fx.host_store.liked_count().unwrap(), 1);
         // Entries: add shows with its id, remove hides it, both survive the round trip.
@@ -3606,7 +3683,7 @@ mod account {
         // An acknowledged op the mirror does not contain yet.
         enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(4) }]);
         let client = fx.receiver.client(&hid).unwrap();
-        let cid = store.lan_client_id().unwrap();
+        let cid = store.lan_client_id(&hid).unwrap();
         let batch = store.lan_outbox_take_batch(&hid, 50, 100_000).unwrap();
         let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
         let resp = client
@@ -3658,7 +3735,352 @@ mod account {
             store.lan_outbox_list(&hid).unwrap().last().unwrap().state,
             "pending"
         );
-        // A hijacked identity pauses instead of looping.
-        let _ = LanClient::new;
+        // A changed identity (the host holds another for this device) pauses instead of
+        // looping; hello keeps working and names the reason.
+        let first_id = store.lan_client_id(&hid).unwrap();
+        store.set("lan.client_id", &uuid()).unwrap();
+        assert_ne!(store.lan_client_id(&hid).unwrap(), first_id);
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(6) }]);
+        assert_eq!(
+            fx.receiver.flush_outbox(&hid).unwrap_err(),
+            LanError::Refused("client_id_mismatch".into())
+        );
+        let list = store.lan_outbox_list(&hid).unwrap();
+        let last = list.last().unwrap();
+        assert_eq!(last.state, "paused");
+        assert_eq!(last.last_error.as_deref(), Some("client_id_mismatch"));
+        assert_eq!(
+            store.lan_outbox_pause_reason(&hid).unwrap().as_deref(),
+            Some("client_id_mismatch")
+        );
+        let sent_before = fx.host_store.liked_count().unwrap();
+        let r = fx.receiver.flush_outbox(&hid).unwrap();
+        assert_eq!(r.sent, 0, "a paused outbox sends nothing");
+        let (h, out) = fx.receiver.hello(&hid).unwrap();
+        assert_eq!(h.client_state.as_deref(), Some("mismatch"));
+        assert!(!h.perms.edits && !out.edits && out.resumed == 0);
+        assert_eq!(fx.host_store.liked_count().unwrap(), sent_before);
+    }
+
+    // ---- review fixes: the gaps of the first test round ----
+
+    fn db_fixture() -> Fixture {
+        Fixture::with_db(
+            HostConfig {
+                allow_loopback: true,
+                revision_recheck: Duration::ZERO,
+                pair_window: Duration::from_secs(60),
+                approve_timeout: Duration::from_secs(5),
+                stall_timeout: Duration::from_secs(5),
+                admit_delay: Duration::ZERO,
+            },
+            Arc::new(FixedApprover(true)),
+            &[1000],
+            true,
+        )
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T2b_file_database_second_connection_counts_each_change_once() {
+        let fx = db_fixture();
+        fx.start();
+        let rec = fx.pair();
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let hid = rec.host_id.clone();
+        let (hello, _) = fx.receiver.hello(&hid).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        let client = fx.receiver.client(&hid).unwrap();
+        let before = hello.account_revision.unwrap();
+        // The server writes through its own second WAL connection while the desktop writes
+        // through the main one in between.
+        for n in 0..5 {
+            enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(n) }]);
+            assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+            if n == 2 {
+                fx.host_store.like(&track(900)).unwrap();
+            }
+        }
+        assert_eq!(fx.host_store.liked_count().unwrap(), 6);
+        let after = client.hello().unwrap().account_revision.unwrap();
+        // Five batches and one desktop write, each counted exactly once.
+        assert_eq!(after, before + 6);
+        let mut since = 0;
+        let mut hints: Vec<i64> = Vec::new();
+        for _ in 0..4 {
+            let r = client.poll_events(since, 1).unwrap();
+            since = r.seq;
+            for e in r.events {
+                if let flowy_lan::wire::LiveEvent::CatalogHint {
+                    account_revision: Some(rev),
+                    ..
+                } = e
+                {
+                    hints.push(rev);
+                }
+            }
+        }
+        let mut unique = hints.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), hints.len(), "no hint twice: {hints:?}");
+        assert!(hints.iter().all(|r| *r <= after));
+        assert_eq!(client.hello().unwrap().account_revision.unwrap(), after);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T3b_a_lost_answer_keeps_the_log_and_the_replay_is_not_applied_twice() {
+        let (fx, hid, _) = editable();
+        let client = fx.receiver.client(&hid).unwrap();
+        let cid = fx.recv_store.lan_client_id(&hid).unwrap();
+        let op = |n: u32| RawOp {
+            op_id: uid_n(7000 + n),
+            base_revision: 0,
+            client_ts_ms: 0,
+            op: serde_json::to_value(LibraryOp::LikeSet { track: yt(n) }).unwrap(),
+        };
+        // The answer to the first batch never reaches the phone (it applies nothing).
+        let lost = client
+            .post_ops(&OpsRequestBody {
+                client_id: cid.clone(),
+                acked_through: 0,
+                ops: vec![op(1)],
+            })
+            .unwrap();
+        let seq = lost.results[0].host_seq.unwrap();
+        // The phone only knows what it confirmed (0): the next batch cannot prune the lost one.
+        client
+            .post_ops(&OpsRequestBody {
+                client_id: cid.clone(),
+                acked_through: 0,
+                ops: vec![op(2)],
+            })
+            .unwrap();
+        let replay = client
+            .post_ops(&OpsRequestBody {
+                client_id: cid.clone(),
+                acked_through: 0,
+                ops: vec![op(1)],
+            })
+            .unwrap();
+        assert_eq!(replay.results[0].status, OpStatus::AlreadyApplied);
+        assert_eq!(replay.results[0].host_seq, Some(seq));
+        assert_eq!(fx.host_store.liked_count().unwrap(), 2);
+        // An answer that did arrive is pruned only by the next batch's ack.
+        client
+            .post_ops(&OpsRequestBody {
+                client_id: cid.clone(),
+                acked_through: seq,
+                ops: vec![],
+            })
+            .unwrap();
+        let after = client
+            .post_ops(&OpsRequestBody {
+                client_id: cid,
+                acked_through: 0,
+                ops: vec![op(1)],
+            })
+            .unwrap();
+        assert_eq!(
+            after.results[0].status,
+            OpStatus::AlreadyApplied,
+            "the like is already there"
+        );
+        assert_eq!(fx.host_store.liked_count().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_refused_quota_fails_only_its_own_op_and_never_blocks_the_rest() {
+        let (fx, hid, _) = editable();
+        let store = &fx.recv_store;
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
+        let batch = store.lan_outbox_take_batch(&hid, 50, 100_000).unwrap();
+        let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+        let gen_ = store.lan_host_sync(&hid).unwrap().unwrap().library_gen;
+        let results = vec![
+            flowy_lan::wire::OpResult {
+                op_id: ids[0].clone(),
+                status: OpStatus::Rejected,
+                host_seq: None,
+                added: None,
+                skipped: None,
+                reason: None,
+                code: Some("quota".into()),
+            },
+            flowy_lan::wire::OpResult {
+                op_id: ids[1].clone(),
+                status: OpStatus::Applied,
+                host_seq: Some(1),
+                added: None,
+                skipped: None,
+                reason: None,
+                code: None,
+            },
+        ];
+        let applied = store
+            .lan_outbox_apply_response(&hid, &ids, &results, 1, &gen_, 0)
+            .unwrap();
+        assert_eq!((applied.failed, applied.paused), (1, 0));
+        let sum = store.lan_outbox_summary(&hid).unwrap();
+        assert_eq!((sum.failed, sum.paused), (1, 0));
+        assert!(sum.failed_quota);
+        // Later edits (for other lists) still go out.
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(3) }]);
+        assert_eq!(
+            store
+                .lan_outbox_take_batch(&hid, 50, 100_000)
+                .unwrap()
+                .len(),
+            1
+        );
+        // A refusal the host gave on purpose is not retried by "page opened"; a protocol
+        // failure is.
+        assert_eq!(store.lan_outbox_retry_failed(&hid).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_lower_applied_seq_under_the_same_generation_resets_the_account_state() {
+        let (fx, hid, _) = editable();
+        let store = &fx.recv_store;
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+        let sync = store.lan_host_sync(&hid).unwrap().unwrap();
+        assert!(sync.confirmed_seq > 0 && sync.device_applied_seq > 0);
+        // The host answers with a counter below what it told before, the generation unchanged
+        // (a restored backup).
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
+        let batch = store.lan_outbox_take_batch(&hid, 50, 100_000).unwrap();
+        let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+        let applied = store
+            .lan_outbox_apply_response(&hid, &ids, &[], 0, &sync.library_gen, 0)
+            .unwrap();
+        assert!(applied.gen_reset);
+        let after = store.lan_host_sync(&hid).unwrap().unwrap();
+        assert_eq!((after.confirmed_seq, after.device_applied_seq), (0, 0));
+        // Nothing is lost: what was in flight is pending again.
+        assert!(
+            store
+                .lan_outbox_list(&hid)
+                .unwrap()
+                .iter()
+                .all(|o| o.state != "sending")
+        );
+    }
+
+    #[test]
+    fn a_revoked_phone_pauses_and_a_new_pairing_resumes_the_outbox() {
+        let (fx, hid, device) = editable();
+        let store = &fx.recv_store;
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        fx.host.revoke_device(&device).unwrap();
+        assert_eq!(
+            fx.receiver.flush_outbox(&hid).unwrap_err(),
+            LanError::Unauthorized
+        );
+        assert_eq!(store.lan_outbox_list(&hid).unwrap()[0].state, "paused");
+        assert_eq!(
+            store.lan_outbox_pause_reason(&hid).unwrap().as_deref(),
+            Some("revoked")
+        );
+        assert_eq!(fx.host_store.liked_count().unwrap(), 0);
+        // The owner approves a new pairing and the edit permission again.
+        let (_o, s) = fx.host.open_pairing().unwrap();
+        let again = fx.receiver.pair(&s, "Telefon").unwrap();
+        fx.host.set_device_edit(&again.device_id, true).unwrap();
+        let (_, out) = fx.receiver.hello(&hid).unwrap();
+        assert_eq!(out.resumed, 1);
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+        assert_eq!(fx.host_store.liked_count().unwrap(), 1);
+        assert!(store.lan_outbox_list(&hid).unwrap().len() <= 1);
+    }
+
+    #[test]
+    fn a_rate_limited_batch_backs_off_and_the_ops_stay_pending() {
+        let (fx, hid, _) = editable();
+        let store = &fx.recv_store;
+        let client = fx.receiver.client(&hid).unwrap();
+        let cid = store.lan_client_id(&hid).unwrap();
+        let mut limited = false;
+        for _ in 0..40 {
+            let r = client.post_ops(&OpsRequestBody {
+                client_id: cid.clone(),
+                acked_through: 0,
+                ops: vec![],
+            });
+            if r == Err(LanError::Refused("rate_limited".into())) {
+                limited = true;
+                break;
+            }
+        }
+        assert!(limited, "the batch budget runs out");
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        assert_eq!(
+            fx.receiver.flush_outbox(&hid).unwrap_err(),
+            LanError::Refused("rate_limited".into())
+        );
+        let op = &store.lan_outbox_list(&hid).unwrap()[0];
+        assert_eq!(op.state, "pending");
+        assert_eq!(op.attempts, 1);
+        // The backoff holds it back: nothing is taken right away.
+        assert!(
+            store
+                .lan_outbox_take_batch(&hid, 50, 100_000)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.lan_outbox_summary(&hid).unwrap().failed, 0);
+    }
+
+    #[test]
+    fn the_events_answer_carries_the_edit_permission_and_resumes_paused_edits() {
+        let (fx, hid, device) = editable();
+        let store = &fx.recv_store;
+        let client = fx.receiver.client(&hid).unwrap();
+        fx.host.set_device_edit(&device, false).unwrap();
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        assert!(fx.receiver.flush_outbox(&hid).is_err());
+        assert_eq!(store.lan_outbox_list(&hid).unwrap()[0].state, "paused");
+        let off = client.poll_events(0, 1).unwrap();
+        assert!(!off.edits);
+        fx.host.set_device_edit(&device, true).unwrap();
+        let on = client.poll_events(0, 1).unwrap();
+        assert!(on.edits);
+        // The phone acts on the events answer, not only on hello.
+        let out = fx.receiver.note_edits(&hid, on.edits, None, None).unwrap();
+        assert_eq!(out.resumed, 1);
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+    }
+
+    #[test]
+    fn the_account_catalog_is_cut_at_ten_thousand_playlists() {
+        let (fx, hid, _) = editable();
+        let client = fx.receiver.client(&hid).unwrap();
+        for i in 0..10_001 {
+            fx.host_store
+                .create_playlist(&format!("Liste {i}"), None)
+                .unwrap();
+        }
+        let mut lists = 0usize;
+        let mut truncated = false;
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = client
+                .catalog_account(None, None, cursor.as_deref(), 1000)
+                .unwrap();
+            truncated |= page.truncated;
+            lists += page
+                .rows
+                .iter()
+                .filter(|r| matches!(r, flowy_lan::wire::CatalogRow::Playlist { .. }))
+                .count();
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(truncated);
+        assert_eq!(lists, 10_000);
     }
 }

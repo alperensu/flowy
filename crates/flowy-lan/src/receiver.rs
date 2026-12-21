@@ -234,7 +234,7 @@ impl LanReceiver {
         let lock = self.host_lock(&p.host_id);
         let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
         let client = LanClient::new(&endpoint, None)?;
-        let client_id = self.store.lan_client_id().map_err(other)?;
+        let client_id = self.store.lan_client_id(&p.host_id).map_err(other)?;
         let resp = client.pair_with(&p.code, device_label, Some(&client_id))?;
         if resp.host_id != p.host_id {
             return Err(LanError::Protocol("cihaz kimliği eşleşmedi".into()));
@@ -759,7 +759,7 @@ impl LanReceiver {
     /// again resume paused ops, edits off pauses the waiting ones (they stay visible).
     pub fn hello(&self, host_id: &str) -> Result<(HelloResponse, HelloOutcome), LanError> {
         let client = self.client(host_id)?;
-        let client_id = self.store.lan_client_id().map_err(other)?;
+        let client_id = self.store.lan_client_id(host_id).map_err(other)?;
         let hello = client.hello_as(&client_id)?;
         if hello.host_id != host_id {
             return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
@@ -774,11 +774,19 @@ impl LanReceiver {
         host_id: &str,
         hello: &HelloResponse,
     ) -> Result<HelloOutcome, LanError> {
-        self.note_edits(
+        // A phone identity the host could not bind is told apart from "edits are off": the
+        // paused edits show what to do about it.
+        let code = match hello.client_state.as_deref() {
+            Some("conflict") => "client_id_conflict",
+            Some("mismatch") => "client_id_mismatch",
+            _ => "edits_off",
+        };
+        self.note_edits_with(
             host_id,
             hello.perms.edits,
             hello.account_revision,
             hello.library_gen.as_deref(),
+            code,
         )
     }
 
@@ -790,6 +798,17 @@ impl LanReceiver {
         edits: bool,
         revision: Option<i64>,
         generation: Option<&str>,
+    ) -> Result<HelloOutcome, LanError> {
+        self.note_edits_with(host_id, edits, revision, generation, "edits_off")
+    }
+
+    fn note_edits_with(
+        &self,
+        host_id: &str,
+        edits: bool,
+        revision: Option<i64>,
+        generation: Option<&str>,
+        pause_code: &str,
     ) -> Result<HelloOutcome, LanError> {
         let mut out = HelloOutcome::default();
         let host = self
@@ -826,7 +845,7 @@ impl LanReceiver {
             out.is_home = true;
             out.paused = self
                 .store
-                .lan_outbox_pause(host_id, "edits_off")
+                .lan_outbox_pause(host_id, pause_code)
                 .map_err(other)?;
         }
         Ok(out)
@@ -852,7 +871,7 @@ impl LanReceiver {
             return Ok(report);
         }
         let client = self.client(host_id)?;
-        let client_id = self.store.lan_client_id().map_err(other)?;
+        let client_id = self.store.lan_client_id(host_id).map_err(other)?;
         let mut need_refresh = false;
         for _ in 0..20 {
             let confirmed = self

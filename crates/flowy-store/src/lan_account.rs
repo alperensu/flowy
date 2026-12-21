@@ -42,8 +42,10 @@ const PUBLISHED_LOCAL: &str = "id IN (SELECT id FROM local_tracks WHERE availabi
          AND root_id IN (SELECT root_id FROM lan_published_roots))";
 
 impl Store {
-    /// `(library_seq, library_gen)` and the client's applied sequence, read in this order and in
-    /// one transaction (the applied sequence is never newer than the rows read afterwards).
+    /// `(library_seq, library_gen)` and the client's applied sequence. The applied sequence is
+    /// read first, in a separate statement: it can only be older than the rows read afterwards
+    /// (a batch that lands in between makes the rows newer, never the sequence), which is the
+    /// safe direction.
     pub fn lan_account_head(&self, client_key: &str) -> anyhow::Result<(i64, String, i64)> {
         let conn = self.conn();
         let applied: i64 = conn

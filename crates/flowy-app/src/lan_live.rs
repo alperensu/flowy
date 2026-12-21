@@ -646,7 +646,7 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
                 let mut since = u64::MAX;
                 crate::pages::devices::request_refresh(&ctx.host_id);
                 crate::pages::devices::live_changed();
-                if poll_until_broken(&ctx, &client, &mut since, &queue).is_err() {
+                if poll_until_broken(&ctx, &client, &mut since, &queue, h.perms.edits).is_err() {
                     // Yürütme noktasında rıza yeniden okunur: bağlantı değişti.
                     LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
                 }
@@ -696,6 +696,7 @@ fn poll_until_broken(
     client: &flowy_lan::LanClient,
     since: &mut u64,
     queue: &std::sync::mpsc::SyncSender<RemoteExec>,
+    mut edits: bool,
 ) -> Result<(), ()> {
     while !ctx.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
@@ -710,6 +711,24 @@ fn poll_until_broken(
         *since = resp.seq;
         // İzin dönemi ve kumanda izni önce işlenir: bu yanıttaki komutlar yeni dönemle karşılaşır.
         if note_host_state(&ctx.host_id, &ctx.stop, resp.perm_epoch, resp.control) {
+            crate::pages::devices::live_changed();
+        }
+        // The edit permission follows the events too: turned on again, the paused edits go on at
+        // once (not only after the next reconnect); turned off, they pause.
+        if resp.edits != edits {
+            edits = resp.edits;
+            if let Ok(outcome) = ctx
+                .service
+                .receiver()
+                .note_edits(&ctx.host_id, edits, None, None)
+            {
+                if outcome.resumed > 0 || outcome.edits {
+                    kick();
+                }
+                if outcome.refresh_needed {
+                    crate::pages::devices::request_refresh(&ctx.host_id);
+                }
+            }
             crate::pages::devices::live_changed();
         }
         let mut useful = false;

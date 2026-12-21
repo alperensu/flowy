@@ -164,6 +164,10 @@ struct Shared {
     write_store: Store,
     /// The library stamp the host last accounted for in `library_seq`.
     last_stamp: Mutex<Option<u64>>,
+    /// Pairings the owner approved whose phone identity an older active device still holds:
+    /// `device_id -> client_id`. The new device's first hello with exactly that identity takes
+    /// it over (and revokes the older record); nothing else ever does.
+    pending_claims: Mutex<HashMap<String, String>>,
     edit_handler: Mutex<Option<Arc<dyn LibraryEditHandler>>>,
     on_presence: Mutex<Option<PresenceCallback>>,
     /// Wakes the library watcher at once.
@@ -222,6 +226,7 @@ impl LanHost {
                 handler: Mutex::new(None),
                 write_store,
                 last_stamp: Mutex::new(None),
+                pending_claims: Mutex::default(),
                 edit_handler: Mutex::new(None),
                 on_presence: Mutex::new(None),
                 kick: Notify::new(),
@@ -1020,8 +1025,26 @@ impl crate::stream::Hold for PairGuard {
         self.armed = false;
         if let Some(c) = &self.client_id {
             let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
-            // A failure leaves the device unbound; the first ops request binds it lazily.
-            let _ = self.shared.store.lan_claim_client_id(&self.device_id, c);
+            // A failure leaves the device unbound; the first hello binds it lazily.
+            let bound = self
+                .shared
+                .store
+                .lan_claim_client_id(&self.device_id, c)
+                .unwrap_or(false);
+            if !bound && self.shared.store.lan_client_id_in_use(c).unwrap_or(false) {
+                // The owner approved this pairing and an older record still holds the identity:
+                // the phone is the same one. The older record goes when the new device proves
+                // it received its token by sending exactly this identity in its first hello.
+                let mut claims = self
+                    .shared
+                    .pending_claims
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if claims.len() >= 64 {
+                    claims.clear();
+                }
+                claims.insert(self.device_id.clone(), c.clone());
+            }
         }
     }
 }
@@ -1537,23 +1560,65 @@ fn ops_error(e: OpsError) -> ApiErr {
         OpsError::EditsOff => ApiErr::new(StatusCode::FORBIDDEN, "edits_off"),
         OpsError::ClientConflict => ApiErr::new(StatusCode::CONFLICT, "client_id_conflict"),
         OpsError::ClientMismatch => ApiErr::new(StatusCode::FORBIDDEN, "client_id_mismatch"),
+        OpsError::Internal => ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }
 }
 
 async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<String>>) -> Resp {
     let work = tokio::task::spawn_blocking(move || -> Result<HelloResponse, ApiErr> {
-        // The phone identity binds lazily on its first hello (a bad one is a bad request).
+        // The phone identity binds lazily on its first hello (a bad one is a bad request). A
+        // bind that fails because of another device or a different identity never breaks the
+        // hello (events, presence and remote control keep working): the device just gets no
+        // edit permission and `client_state` says why. Only `ops` answers 409/403.
+        let mut client_state: Option<&'static str> = None;
         match client {
             Some(None) => return Err(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request")),
             Some(Some(c)) => {
                 if !is_uuid_like(&c) {
                     return Err(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
                 }
-                shared
+                let take_over = shared
+                    .pending_claims
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&device)
+                    .is_some_and(|p| *p == c);
+                match shared
                     .write_store
-                    .lan_bind_client(&device, &c)
+                    .lan_bind_client(&device, &c, take_over)
                     .map_err(internal_err)?
-                    .map_err(ops_error)?;
+                {
+                    Ok((_, revoked)) => {
+                        if take_over {
+                            shared
+                                .pending_claims
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .remove(&device);
+                        }
+                        if !revoked.is_empty() {
+                            // Same effects as a revoke by the owner: live connections of the
+                            // older device are cut, a command that sees the new epoch re-reads
+                            // the permission.
+                            let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+                            shared.perm_epoch.fetch_add(1, Ordering::SeqCst);
+                            for old in &revoked {
+                                shared.hub.drop_device(old);
+                                if let Some(flag) = shared
+                                    .cancel
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .remove(old)
+                                {
+                                    flag.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        }
+                    }
+                    Err(OpsError::ClientConflict) => client_state = Some("conflict"),
+                    Err(OpsError::ClientMismatch) => client_state = Some("mismatch"),
+                    Err(e) => return Err(ops_error(e)),
+                }
             }
             None => {}
         }
@@ -1565,7 +1630,8 @@ async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<
             .ok_or_else(|| ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"))?;
         let epoch = shared.hub.epoch_of(&device);
         let revision = current_revision(&shared, false).map_err(internal_err)?;
-        let (account_revision, library_gen) = if perms.allow_edit {
+        let may_edit = perms.allow_edit && client_state.is_none();
+        let (account_revision, library_gen) = if may_edit {
             let seq = observe_library(&shared);
             let gen_ = shared.store.lan_library_seq_gen().ok();
             (seq.or(gen_.as_ref().map(|g| g.0)), gen_.map(|g| g.1))
@@ -1578,7 +1644,7 @@ async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<
             catalog_revision: revision,
             perms: HelloPerms {
                 control,
-                edits: perms.allow_edit,
+                edits: may_edit,
                 epoch,
             },
             caps: ["events", "presence", "remote_basic", CAP_LIBRARY_OPS]
@@ -1593,6 +1659,7 @@ async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<
             },
             account_revision,
             library_gen,
+            client_state: client_state.map(str::to_string),
         })
     })
     .await;
@@ -1826,6 +1893,18 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
     if replaced || stopped {
         // Nothing is delivered (and no queue is made) for a poll that was replaced or whose host
         // stopped; the client simply asks again.
+        let edits = {
+            let (sh, dev) = (shared.clone(), device.clone());
+            tokio::task::spawn_blocking(move || {
+                sh.store
+                    .lan_device_perms(&dev)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|p| p.active && p.allow_edit)
+            })
+            .await
+            .unwrap_or(false)
+        };
         return json_resp(
             StatusCode::OK,
             &EventsResponse {
@@ -1834,7 +1913,7 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
                 events: vec![LiveEvent::Keepalive],
                 perm_epoch: shared.hub.epoch_of(&device),
                 control,
-                edits: false,
+                edits,
             },
         );
     }
@@ -1947,6 +2026,10 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
                 valid_video_id: flowy_ytmusic::is_valid_video_id,
                 video_thumbnails: flowy_ytmusic::video_thumbnails,
             };
+            // The stamp before the batch: the watcher's baseline moves to "after" only when
+            // nothing but this batch wrote in between.
+            observe_library(&sh);
+            let stamp_before = sh.store.lan_library_stamp().ok();
             let out = sh
                 .write_store
                 .apply_library_ops(
@@ -1962,7 +2045,12 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
             if let Some(e) = out.error {
                 return Err(ops_error(e));
             }
-            after_ops(&sh, &out.summary);
+            after_ops(&sh, &out.summary, stamp_before);
+            if out.db_failed {
+                // What committed before the failure was reported above; the phone replays the
+                // rest (the log answers for what was applied).
+                return Err(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"));
+            }
             let (seq, library_gen) = sh.store.lan_library_seq_gen().map_err(internal_err)?;
             Ok(OpsResponseBody {
                 results: out.results,
@@ -1983,12 +2071,16 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
 /// After a batch (no store lock held): the taste caches are stale, the desktop hears about it,
 /// and every device is told the account moved. The watcher must not count the batch again, so
 /// the stamp it compares against is brought up to date here.
-fn after_ops(shared: &Shared, summary: &LibraryEditSummary) {
+fn after_ops(shared: &Shared, summary: &LibraryEditSummary, stamp_before: Option<u64>) {
     let changed = summary.likes_changed || !summary.playlists_changed.is_empty();
     if changed {
         shared.store.invalidate_taste();
         let mut last = shared.last_stamp.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(stamp) = shared.store.lan_library_stamp() {
+        // Only when the baseline is still what it was before the batch: if the desktop wrote
+        // meanwhile, the watcher counts that write once more (a harmless extra refresh).
+        if *last == stamp_before
+            && let Ok(stamp) = shared.store.lan_library_stamp()
+        {
             *last = Some(stamp);
         }
         drop(last);

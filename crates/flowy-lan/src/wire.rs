@@ -264,6 +264,11 @@ pub struct HelloResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub library_gen: Option<String>,
+    /// `conflict` / `mismatch` when this phone's identity could not be bound to this device
+    /// (another active device holds it, or the device is bound to a different one). Everything
+    /// but the account edits keeps working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_state: Option<String>,
 }
 
 /// What a device is playing. A `private` report carries nothing else about the track.

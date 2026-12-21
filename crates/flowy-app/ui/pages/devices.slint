@@ -61,6 +61,9 @@ export struct HostRow {
     playing: bool,
     // Bu bilgisayarın çalmasını yönetebiliriz (bağlı ve bilgisayar izin verdi).
     can-control: bool,
+    // Bu bilgisayara henüz gönderilmemiş değişiklikler: bağlantı kaldırılırsa kaybolurlar
+    // ("3 değişiklik henüz gönderilmedi"); yoksa boş.
+    unsent: string,
 }
 
 export global DevicesState {
@@ -115,7 +118,8 @@ export global DevicesState {
     callback set-accept-control(bool);
     // Cihaz başına "Çalmayı yönetebilir" (bu bilgisayarda).
     callback set-device-control(int, bool);
-    callback set-device-edit(int, bool);
+    // Cihaz kimliğiyle (satır sırasıyla değil): liste yenilenirken yanlış cihaza izin gitmez.
+    callback set-device-edit(string, bool);
     // Uzaktan kumanda: 0 önceki, 1 çal/duraklat, 2 sonraki, 3 -10 sn, 4 +10 sn, 5 ses -10, 6 ses +10.
     callback device-op(int, int);
     callback host-op(int, int);
@@ -589,7 +593,7 @@ component DeviceCard inherits Rectangle {
             Toggle {
                 label: @tr("Kitaplığı düzenleyebilir");
                 on: root.d.allow-edit;
-                toggled(v) => { DevicesState.set-device-edit(root.index, v); }
+                toggled(v) => { DevicesState.set-device-edit(root.d.id, v); }
             }
         }
         if root.d.confirm: Text {
@@ -676,6 +680,12 @@ component HostCard inherits Rectangle {
         }
         if root.h.confirm: Text {
             text: @tr("Bu bilgisayarla bağlantı kaldırılsın mı? Aynadaki liste ve bu bilgisayara indirdiğin çevrimdışı kopyalar silinir.");
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.h.confirm && root.h.unsent != "": Text {
+            text: root.h.unsent;
             font-size: Theme.fs-12;
             color: Theme.text;
             wrap: word-wrap;

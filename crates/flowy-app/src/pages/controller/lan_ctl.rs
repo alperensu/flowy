@@ -95,10 +95,18 @@ impl PagesCtl {
         std::thread::spawn(move || {
             let rx = service.receiver();
             // Sayfa açılınca başarısız olanlar bir kez daha denenir ("Tekrar dene").
-            if crate::account_edit::playlist_editable(rx.store(), &host)
-                && rx.store().lan_outbox_retry_failed(&host).unwrap_or(0) > 0
-            {
-                crate::lan_live::kick();
+            if crate::account_edit::playlist_editable(rx.store(), &host) {
+                // Bilgisayarın bilerek reddettikleri bir gün sonra bırakılır; geçici
+                // nedenlerle başarısız olanlar yeniden denenir.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+                let _ = rx
+                    .store()
+                    .lan_outbox_discard_stale_failed(&host, now_ms, 86_400_000);
+                if rx.store().lan_outbox_retry_failed(&host).unwrap_or(0) > 0 {
+                    crate::lan_live::kick();
+                }
             }
             let Ok(Some(rec)) = rx.store().lan_host(&host) else {
                 post_pages(move |p| p.detail_failed(seq, "Bu bilgisayarla bağlantı artık yok."));

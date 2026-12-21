@@ -5888,12 +5888,28 @@ msgid "{n} değişiklik bilgisayara gönderilecek"
 msgstr "{n} changes will be sent to the computer"
 
 #: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş"
+msgstr "{n} changes paused; remove this phone's old entry on the computer or pair again"
+
+#: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli"
 msgstr "{n} changes paused; the computer must allow library editing"
 
 #: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş"
+msgstr "{n} changes paused; pair with this computer again"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu"
+msgstr "{n} changes could not be sent; the list on the computer is full"
+
+#: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir"
 msgstr "{n} changes couldn't be sent; they are retried when the page refreshes"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
+msgstr "{n} changes have not been sent to the computer yet; they are lost if you remove the connection."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

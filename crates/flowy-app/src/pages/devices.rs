@@ -161,7 +161,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_cancel_forget(|| with_ctl(|c| c.cancel_forget()));
     s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
-    s.on_set_device_edit(|i, on| with_ctl(|c| c.set_device_edit(i, on)));
+    s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
     s.on_device_op(|i, op| with_ctl(|c| c.device_op(i, op)));
     s.on_host_op(|i, op| with_ctl(|c| c.host_op(i, op)));
 
@@ -1421,6 +1421,7 @@ impl DevCtl {
                     tracks: tn("{n} şarkı", *n as usize).as_str().into(),
                     busy: self.host_busy.contains(&h.host_id),
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
+                    unsent: self.unsent_text(&h.host_id).as_str().into(),
                 }
             })
             .collect();
@@ -1514,6 +1515,28 @@ impl DevCtl {
         }
     }
 
+    /// Bu bilgisayara gönderilmemiş değişiklik sayısını anlatır; yoksa boş.
+    fn unsent_text(&self, host_id: &str) -> String {
+        if self.forget_confirm.as_deref() != Some(host_id) {
+            return String::new();
+        }
+        let Some(service) = self.service.as_ref() else {
+            return String::new();
+        };
+        let s = service
+            .store()
+            .lan_outbox_summary(host_id)
+            .unwrap_or_default();
+        let n = s.waiting + s.paused + s.failed;
+        if n == 0 {
+            return String::new();
+        }
+        tf(
+            "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur.",
+            &[("n", &n.to_string())],
+        )
+    }
+
     fn ask_forget(&mut self, i: i32) {
         self.forget_confirm = usize::try_from(i)
             .ok()
@@ -1584,16 +1607,15 @@ impl DevCtl {
         });
     }
 
-    fn set_device_edit(&mut self, i: i32, on: bool) {
-        let (Some(service), Some(id)) = (
+    /// Düzenleme izni cihaz kimliğiyle verilir: satır sırası liste yenilenirken kayabilir.
+    fn set_device_edit(&mut self, id: &str, on: bool) {
+        let (Some(service), true) = (
             self.service.clone(),
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| self.device_ids.get(i))
-                .cloned(),
+            self.device_ids.iter().any(|d| d == id),
         ) else {
             return;
         };
+        let id = id.to_string();
         std::thread::spawn(move || {
             if let Err(e) = service.host().set_device_edit(&id, on) {
                 crate::warn(format!("cihaz düzenleme izni değiştirilemedi: {e:#}"));

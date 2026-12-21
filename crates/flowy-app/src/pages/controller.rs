@@ -4231,10 +4231,17 @@ impl PagesCtl {
                             && let Some((_, playlist)) = self.account_playlist_route()
                             && let Some(service) = super::devices::service()
                         {
+                            let occurrence = self.lists.get("detail").map_or(0, |rows| {
+                                rows.iter()
+                                    .take(index)
+                                    .filter(|r| r.id == track.id && r.provider == track.provider)
+                                    .count()
+                            });
                             match crate::account_edit::remove_from_playlist(
                                 service.receiver().store(),
                                 &playlist,
                                 &track,
+                                occurrence,
                             ) {
                                 Ok(()) => {
                                     toast(t("Listeden çıkarıldı"));

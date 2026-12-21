@@ -91,9 +91,22 @@ pub fn route_like(
         // (başka kaynaktan) kaldırma yolu yoktur.
         return (LikeRoute::Local, None);
     };
+    // `mirror` is the union over every connected computer; only the account home's own like
+    // can be removed through the outbox. A like that comes from another computer only keeps the
+    // old "it comes from the computer" notice (the caller handles `Local`).
+    let key = op.key();
+    let in_home = mirror
+        && store
+            .lan_effective_likes(&home, usize::MAX)
+            .unwrap_or_default()
+            .iter()
+            .any(|j| entry_key(j).as_ref() == Some(&key));
+    if mirror && !in_home && !local {
+        return (LikeRoute::Local, None);
+    }
     let hearted = local || mirror;
     let ops = if hearted {
-        if mirror {
+        if in_home {
             vec![LibraryOp::LikeUnset { track: op.key() }]
         } else {
             Vec::new()
@@ -178,9 +191,15 @@ pub fn add_to_playlist(
     }
 }
 
-/// Hesap listesinde `track` şarkısının ilk satırını çıkarır (satır kimliği etkin görünümden
-/// bulunur; aynı şarkı iki kez varsa ilki gider).
-pub fn remove_from_playlist(store: &Store, playlist_id: &str, track: &Track) -> Result<(), String> {
+/// Hesap listesinde `track` şarkısının dokunulan satırını çıkarır. `occurrence`, aynı şarkının
+/// görünen listede bu satırdan önce kaç kez geçtiğidir: aynı şarkı iki kez varsa dokunulan
+/// satır gider, ilki değil. Satır kimliği etkin görünümden bulunur.
+pub fn remove_from_playlist(
+    store: &Store,
+    playlist_id: &str,
+    track: &Track,
+    occurrence: usize,
+) -> Result<(), String> {
     let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
     let key = op_key(&home, track)
         .ok_or_else(|| t("Bu şarkı bilgisayardaki listeden çıkarılamaz").to_string())?;
@@ -189,7 +208,8 @@ pub fn remove_from_playlist(store: &Store, playlist_id: &str, track: &Track) -> 
         .map_err(|e| format!("{e:#}"))?;
     let uid = entries
         .iter()
-        .find(|e| entry_key(&e.json).as_ref() == Some(&key))
+        .filter(|e| entry_key(&e.json).as_ref() == Some(&key))
+        .nth(occurrence)
         .and_then(|e| e.uid.clone())
         .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?;
     let op = LibraryOp::EntryRemove {
@@ -231,16 +251,41 @@ pub fn status_line(store: &Store, host_id: &str) -> String {
     }
     let s: OutboxSummary = store.lan_outbox_summary(host_id).unwrap_or_default();
     if s.paused > 0 {
-        return tf(
-            "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli",
-            &[("n", &s.paused.to_string())],
-        );
+        let n = s.paused.to_string();
+        // The reason the waiting edits stopped decides what the owner is told to do.
+        return match store
+            .lan_outbox_pause_reason(host_id)
+            .ok()
+            .flatten()
+            .as_deref()
+        {
+            Some("revoked") => tf(
+                "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş",
+                &[("n", &n)],
+            ),
+            Some("client_id_conflict") | Some("client_id_mismatch") => tf(
+                "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş",
+                &[("n", &n)],
+            ),
+            _ => tf(
+                "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli",
+                &[("n", &n)],
+            ),
+        };
     }
     if s.failed > 0 {
-        return tf(
-            "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir",
-            &[("n", &s.failed.to_string())],
-        );
+        let n = s.failed.to_string();
+        return if s.failed_quota {
+            tf(
+                "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu",
+                &[("n", &n)],
+            )
+        } else {
+            tf(
+                "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir",
+                &[("n", &n)],
+            )
+        };
     }
     if s.waiting > 0 {
         return tf(

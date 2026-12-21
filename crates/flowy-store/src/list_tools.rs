@@ -356,6 +356,20 @@ pub(crate) fn auto_snapshot_in(
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Lets a test shrink the remote byte cap.
+    static REMOTE_MAX_OVERRIDE: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+fn remote_max_bytes() -> i64 {
+    #[cfg(test)]
+    if let Some(v) = REMOTE_MAX_OVERRIDE.with(std::cell::Cell::get) {
+        return v;
+    }
+    REMOTE_SNAPSHOTS_MAX_BYTES
+}
+
 fn prune_snapshots(tx: &rusqlite::Connection, id: i64, now: i64) -> anyhow::Result<()> {
     // The ordinary budget never looks at `remote_edit` rows (they are exempt from it)...
     tx.execute(
@@ -373,7 +387,7 @@ fn prune_snapshots(tx: &rusqlite::Connection, id: i64, now: i64) -> anyhow::Resu
     // Byte cap: drop the oldest ordinary rows (never the one just written) until the total fits.
     loop {
         let (bytes, count): (i64, i64) = tx.query_row(
-            "SELECT COALESCE(SUM(LENGTH(tracks_json)), 0), COUNT(*) FROM playlist_snapshots
+            "SELECT COALESCE(SUM(LENGTH(tracks_json) + COALESCE(LENGTH(entry_uids_json), 0)), 0), COUNT(*) FROM playlist_snapshots
              WHERE reason != 'remote_edit'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -405,19 +419,30 @@ fn prune_snapshots(tx: &rusqlite::Connection, id: i64, now: i64) -> anyhow::Resu
     )?;
     loop {
         let (bytes, count): (i64, i64) = tx.query_row(
-            "SELECT COALESCE(SUM(LENGTH(tracks_json)), 0), COUNT(*) FROM playlist_snapshots
+            "SELECT COALESCE(SUM(LENGTH(tracks_json) + COALESCE(LENGTH(entry_uids_json), 0)), 0), COUNT(*) FROM playlist_snapshots
              WHERE reason = 'remote_edit'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        if bytes <= REMOTE_SNAPSHOTS_MAX_BYTES || count <= 1 {
+        if bytes <= remote_max_bytes() || count <= 1 {
             return Ok(());
         }
-        tx.execute(
-            "DELETE FROM playlist_snapshots WHERE id = (SELECT MIN(id) FROM playlist_snapshots
-             WHERE reason = 'remote_edit')",
-            [],
+        // The oldest copy of a list within the minimum keep time is what "restore the list to
+        // before the phone's edits" needs: the byte cap evicts anything but those.
+        let evicted = tx.execute(
+            "DELETE FROM playlist_snapshots WHERE id = (
+                 SELECT MIN(s.id) FROM playlist_snapshots s
+                 WHERE s.reason = 'remote_edit'
+                   AND s.id != (SELECT MAX(id) FROM playlist_snapshots WHERE reason = 'remote_edit')
+                   AND NOT (s.taken_at >= ?1 AND s.id = (
+                       SELECT MIN(o.id) FROM playlist_snapshots o
+                       WHERE o.playlist_id = s.playlist_id AND o.reason = 'remote_edit'
+                         AND o.taken_at >= ?1)))",
+            [young],
         )?;
+        if evicted == 0 {
+            return Ok(());
+        }
     }
 }
 
@@ -812,5 +837,47 @@ impl Store {
         self.conn()
             .execute("DELETE FROM settings WHERE key = ?1", [resume_key(id)])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod remote_budget_tests {
+    use super::*;
+    use flowy_plugin_api::Track;
+
+    fn yt(n: u32) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: format!("abcdefg{n:04}"),
+            title: format!("Şarkı {n}"),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn the_byte_cap_never_evicts_the_oldest_young_copy_of_a_list() {
+        REMOTE_MAX_OVERRIDE.with(|c| c.set(Some(1)));
+        let s = Store::open_in_memory().unwrap();
+        let base: Vec<Track> = (0..30).map(yt).collect();
+        let pl = s.create_playlist_with_tracks("L", None, &base).unwrap();
+        // A phone grows the list and takes it apart again, one copy per batch.
+        for n in 100..106 {
+            assert!(s.snapshot_playlist(pl, SnapshotReason::RemoteEdit).unwrap());
+            s.add_to_playlist(pl, &[yt(n)]).unwrap();
+        }
+        let snaps = s.playlist_snapshots(pl).unwrap();
+        let remote: Vec<_> = snaps
+            .iter()
+            .filter(|i| i.reason == SnapshotReason::RemoteEdit)
+            .collect();
+        // The very first copy (the list before any phone edit) and the newest survive.
+        assert_eq!(remote.last().unwrap().track_count, 30, "{remote:?}");
+        assert!(remote.len() >= 2 && remote.len() <= 3, "{remote:?}");
+        REMOTE_MAX_OVERRIDE.with(|c| c.set(None));
     }
 }

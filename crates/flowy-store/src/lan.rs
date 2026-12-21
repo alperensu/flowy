@@ -788,8 +788,9 @@ impl Store {
     }
 
     /// Gives a freshly paired device its phone identity, unless an active device already holds
-    /// it (the phone paired again; the owner removes the older entry). Returns whether it bound.
-    /// Done once the pairing is certain (the response was handed over).
+    /// it (the phone paired again: the host then waits for the new device's first hello, see
+    /// `lan_bind_client`). Returns whether it bound. Done once the pairing response was handed
+    /// over.
     pub fn lan_claim_client_id(&self, device_id: &str, client_id: &str) -> anyhow::Result<bool> {
         let conn = self.conn();
         Ok(conn.execute(

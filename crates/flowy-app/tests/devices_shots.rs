@@ -95,6 +95,7 @@ fn host(label: &str, level: i32, status: &str, busy: bool, confirm: bool) -> Hos
         now: "".into(),
         playing: false,
         can_control: false,
+        unsent: "".into(),
     }
 }
 

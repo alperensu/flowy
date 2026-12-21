@@ -5888,11 +5888,27 @@ msgid "{n} değişiklik bilgisayara gönderilecek"
 msgstr ""
 
 #: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş"
+msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli"
 msgstr ""
 
 #: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş"
+msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu"
+msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
