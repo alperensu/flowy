@@ -92,6 +92,9 @@ fn host(label: &str, level: i32, status: &str, busy: bool, confirm: bool) -> Hos
         tracks: "1.204 şarkı".into(),
         busy,
         confirm,
+        now: "".into(),
+        playing: false,
+        can_control: false,
     }
 }
 
@@ -107,12 +110,20 @@ fn sample_devices() -> ModelRc<DeviceRow> {
             label: "Salon-Dizüstü".into(),
             seen: "Son görülme: 2026-12-19 08:12".into(),
             confirm: false,
+            allow_control: true,
+            now: "Pixel üzerinde çalıyor: Şarkı — Sanatçı".into(),
+            playing: true,
+            can_send: true,
         },
         DeviceRow {
             id: "d2".into(),
             label: "Ayşe’nin Bilgisayarı".into(),
             seen: "Henüz bağlanmadı".into(),
             confirm: true,
+            allow_control: false,
+            now: "".into(),
+            playing: false,
+            can_send: false,
         },
     ])
 }

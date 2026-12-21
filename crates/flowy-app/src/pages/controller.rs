@@ -1277,6 +1277,7 @@ impl PagesCtl {
     }
 
     pub fn set_handle(&mut self, h: ControllerHandle) {
+        crate::lan_live::set_handle(h.clone());
         if crate::game::downloads_held() {
             h.send(AppCommand::HoldDownloads(true));
         }

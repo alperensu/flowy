@@ -56,6 +56,6 @@ pub use smart::{
     local_playlist_id,
 };
 pub use state::{
-    AppCommand, AudioSettings, ChordsState, CoreEvent, DownloadUpdate, NowPlaying, PreloadMode,
-    QueueSnapshot,
+    AppCommand, AudioSettings, ChordsState, CommandGuard, CoreEvent, DownloadUpdate, NowPlaying,
+    PreloadMode, QueueSnapshot,
 };

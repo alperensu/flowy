@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use flowy_lan::{
-    FileTokenStore, HostConfig, LanAudio, LanGateway, LanHost, LanReceiver, PairApprover,
-    ReceiverConfig,
+    FileTokenStore, HostConfig, LanAudio, LanGateway, LanHost, LanInterface, LanReceiver,
+    PairApprover, ReceiverConfig,
 };
 use flowy_local::LocalLibrary;
 use flowy_store::Store;
@@ -29,6 +29,19 @@ pub enum Restore {
     AddressGone(Ipv4Addr),
     /// Adres duruyor ama dinleyici başlatılamadı (örn. bağlantı noktası açılamadı).
     Failed(Ipv4Addr),
+    /// Kayıtlı adres gitmişti; eşleşmiş bir cihaz olduğu için aynı özel ağdaki yeni adreste
+    /// yeniden başladı (`from` → dinlenen adres). TLS kimliği değişmedi.
+    Moved { from: Ipv4Addr, to: SocketAddr },
+}
+
+/// `old` adresinin ağında (aynı alt ağ) olan ilk arayüz adresi. Başka ağdaki bir adrese
+/// kendiliğinden geçilmez: cihazlar yalnız aynı ağda yeniden bulunabilir.
+pub fn replacement_address(old: Ipv4Addr, interfaces: &[LanInterface]) -> Option<Ipv4Addr> {
+    // Eski adresin ağını yeni arayüzlerin maskesiyle karşılaştır; link-local en sona kalır.
+    interfaces
+        .iter()
+        .find(|i| i.address != old && i.same_subnet(old))
+        .map(|i| i.address)
 }
 
 /// Eşleşme penceresinin arayüze verilen görünümü.
@@ -135,6 +148,43 @@ impl LanService {
     /// Paylaşım açıksa kayıtlı adreste yeniden başlatır. `available`: bu bilgisayarın şu anki
     /// özel IPv4 adresleri; kayıtlı adres bunların içinde değilse paylaşım kapalı kalır.
     pub fn restore(&self, available: &[Ipv4Addr]) -> Restore {
+        self.restore_inner(available, &[])
+    }
+
+    /// Gibi [`LanService::restore`]; ayrıca kayıtlı adres gitmişse ve eşleşmiş aktif bir cihaz
+    /// varsa aynı ağdaki yeni adrese geçer ([`Restore::Moved`]).
+    pub fn restore_on(&self, interfaces: &[LanInterface]) -> Restore {
+        let addrs: Vec<Ipv4Addr> = interfaces.iter().map(|i| i.address).collect();
+        self.restore_inner(&addrs, interfaces)
+    }
+
+    fn has_paired_device(&self) -> bool {
+        self.store
+            .lan_devices()
+            .map(|d| d.iter().any(|d| d.state == flowy_store::DEVICE_ACTIVE))
+            .unwrap_or(false)
+    }
+
+    /// Çalışırken ağ adresi değişti (DHCP, Wi-Fi değişimi): dinleyici eski adreste kaldıysa ve
+    /// eşleşmiş cihaz varsa aynı ağdaki yeni adrese taşınır. Yeni dinlenen adres ya da `None`.
+    pub fn check_network(&self, interfaces: &[LanInterface]) -> Option<SocketAddr> {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        let SocketAddr::V4(now) = self.running_addr()? else {
+            return None;
+        };
+        if interfaces.iter().any(|i| i.address == *now.ip()) || !self.has_paired_device() {
+            return None;
+        }
+        let to = replacement_address(*now.ip(), interfaces)?;
+        // Kullanıcı ayarı (açık) korunur: yalnız dinleyici yeni adrese geçer.
+        self.host.shutdown();
+        match self.host.start(to, None) {
+            Ok(a) => Some(a),
+            Err(_) => None,
+        }
+    }
+
+    fn restore_inner(&self, available: &[Ipv4Addr], interfaces: &[LanInterface]) -> Restore {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         // The user got there first: the host already runs. That is success; nothing is
         // written (a failed second start must never turn the saved setting off).
@@ -157,6 +207,16 @@ impl LanService {
             return off(Restore::Off);
         };
         if !available.contains(&addr) {
+            // Eşleşmiş cihaz varsa aynı ağda yeni adres aranır; yoksa eskisi gibi kapalı kalır.
+            if self.has_paired_device()
+                && let Some(to) = replacement_address(addr, interfaces)
+                && let Ok(sock) = self.host.start(to, None)
+            {
+                return Restore::Moved {
+                    from: addr,
+                    to: sock,
+                };
+            }
             return off(Restore::AddressGone(addr));
         }
         match self.host.start(addr, None) {
@@ -229,5 +289,33 @@ impl LanService {
 impl Drop for LanService {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn iface(addr: [u8; 4]) -> LanInterface {
+        let address = Ipv4Addr::from(addr);
+        let netmask = Ipv4Addr::new(255, 255, 255, 0);
+        LanInterface {
+            name: "wifi".into(),
+            address,
+            netmask,
+            broadcast: flowy_lan::broadcast_of(address, netmask),
+        }
+    }
+
+    #[test]
+    fn a_moved_address_is_found_only_in_the_same_network() {
+        let old = Ipv4Addr::new(192, 168, 1, 20);
+        assert_eq!(
+            replacement_address(old, &[iface([192, 168, 1, 57]), iface([10, 0, 0, 5])]),
+            Some(Ipv4Addr::new(192, 168, 1, 57))
+        );
+        // Another network is never adopted on its own.
+        assert_eq!(replacement_address(old, &[iface([10, 0, 0, 5])]), None);
+        assert_eq!(replacement_address(old, &[]), None);
     }
 }

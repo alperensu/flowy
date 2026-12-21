@@ -1022,6 +1022,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "cihazlar paylaş klasör liste beğeni yayın seç",
     ),
     e(
+        "lan-accept",
+        14,
+        "Diğer cihazlar bu telefonda çalmayı yönetebilsin",
+        "cihazlar uzaktan kumanda yönet çalma izin telefon duraklat ses",
+    ),
+    e(
         "lan-pair",
         14,
         "Cihaz ekle",

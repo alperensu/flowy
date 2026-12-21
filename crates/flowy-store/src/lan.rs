@@ -1539,9 +1539,15 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert_eq!(s.lan_device_permissions("old").unwrap(), Some((true, false)));
+        assert_eq!(
+            s.lan_device_permissions("old").unwrap(),
+            Some((true, false))
+        );
         s.lan_revoke_device("d1").unwrap();
-        assert_eq!(s.lan_device_permissions("d1").unwrap(), Some((false, false)));
+        assert_eq!(
+            s.lan_device_permissions("d1").unwrap(),
+            Some((false, false))
+        );
         assert!(!s.lan_set_device_control("d1", true).unwrap());
         assert_eq!(s.lan_device_permissions("nobody").unwrap(), None);
     }

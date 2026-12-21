@@ -1127,6 +1127,8 @@ impl Shell {
     // --- Çekirdek olayları ---
 
     pub fn apply(&mut self, ev: CoreEvent) {
+        // Canlı LAN eşitleme: çalan bilgisi ve kitaplık değişikliği (yalnız bellek işi).
+        crate::lan_live::on_core_event(&ev);
         // Sayfalar (sözler, beğeni, çalan satır) ayrı durumda; Shell'e geri çağırmaz.
         crate::pages::controller::with_pages(|p| p.on_core_event(&ev));
         match ev {

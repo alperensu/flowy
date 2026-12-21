@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -165,6 +166,7 @@ impl AudioSink for AudioHandle {
 #[derive(Clone)]
 pub struct ControllerHandle {
     tx: UnboundedSender<AppCommand>,
+    playback_gen: Arc<AtomicU64>,
     offline_since: watch::Receiver<Option<Instant>>,
 }
 
@@ -178,6 +180,12 @@ impl ControllerHandle {
 
     pub fn send(&self, cmd: AppCommand) {
         self.try_send(cmd);
+    }
+
+    /// The playback generation: it changes whenever another track becomes the current one.
+    /// Remote control uses it to tell "the track the sender saw" from "a newer one".
+    pub fn playback_gen(&self) -> u64 {
+        self.playback_gen.load(AtomicOrdering::SeqCst)
     }
 
     pub fn try_send(&self, cmd: AppCommand) -> bool {
@@ -241,6 +249,9 @@ enum Internal {
 
 pub struct Controller {
     queue_revision: u64,
+    /// See [`ControllerHandle::playback_gen`], and the key of the track it was last bumped for.
+    playback_gen: Arc<AtomicU64>,
+    playback_gen_key: std::cell::RefCell<Option<String>>,
     /// Applied bulk removals that can still be undone: `(op_id, `Queue::revision` right after
     /// the removal, rows)`. An undo applies only if that revision is still current.
     queue_undos: VecDeque<(u64, u64, Vec<crate::queue::RemovedUpcoming>)>,
@@ -651,6 +662,7 @@ impl Controller {
         let audio_src: Arc<dyn AudioProvider> =
             Arc::new(crate::local::LocalFirstAudio::new(audio_src, local_files));
         let (cmd_tx, cmd_rx) = unbounded_channel();
+        let playback_gen = Arc::new(AtomicU64::new(0));
         let (player_tx, player_rx) = unbounded_channel();
         let (internal_tx, internal_rx) = unbounded_channel();
         let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
@@ -703,6 +715,8 @@ impl Controller {
         let sponsorblock = store.get(SPONSORBLOCK_KEY).unwrap_or(false);
         let core = Controller {
             queue_revision: 0,
+            playback_gen: playback_gen.clone(),
+            playback_gen_key: std::cell::RefCell::new(None),
             queue_undos: VecDeque::new(),
             queue: Queue::new(),
             sink,
@@ -824,6 +838,7 @@ impl Controller {
             },
             ControllerHandle {
                 tx: cmd_tx,
+                playback_gen,
                 offline_since: offline_status,
             },
             ev_rx,
@@ -1062,7 +1077,20 @@ impl Controller {
         }
     }
 
+    /// Brings `playback_gen` up to date with the current track (a new track = a new
+    /// generation) and returns it.
+    fn sync_playback_gen(&self) -> u64 {
+        let key = self.queue.current().map(track_key);
+        let mut last = self.playback_gen_key.borrow_mut();
+        if *last != key {
+            *last = key;
+            self.playback_gen.fetch_add(1, AtomicOrdering::SeqCst);
+        }
+        self.playback_gen.load(AtomicOrdering::SeqCst)
+    }
+
     fn emit_now_playing(&self) {
+        self.sync_playback_gen();
         self.emit(CoreEvent::NowPlaying(NowPlaying {
             track: self.queue.current().cloned(),
             state: self.state,
@@ -1169,6 +1197,15 @@ impl Controller {
     }
 
     fn on_command(&mut self, cmd: AppCommand) {
+        // A guarded command is judged here, on the player thread, right before it is applied;
+        // the rest of the bookkeeping below then sees the inner command like any other.
+        if let AppCommand::Guarded { cmd, guard } = cmd {
+            let current = self.sync_playback_gen();
+            if (guard.0)(current) {
+                self.on_command(*cmd);
+            }
+            return;
+        }
         if matches!(
             cmd,
             AppCommand::PlayContext { .. }
@@ -1197,6 +1234,8 @@ impl Controller {
             self.sleep_stopped = false;
         }
         match cmd {
+            // Already unwrapped at the top of `on_command`.
+            AppCommand::Guarded { cmd, .. } => self.on_command(*cmd),
             AppCommand::PlayContext {
                 tracks,
                 start,

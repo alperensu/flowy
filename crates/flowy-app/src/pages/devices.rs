@@ -69,6 +69,8 @@ struct DevCtl {
     copied_until: Option<Instant>,
     /// Bir bilgisayarın sayfası açılınca kendiliğinden yenilemenin son zamanı.
     last_auto: HashMap<String, Instant>,
+    /// Yenileme sürerken yeni bir değişiklik haberi geldi: bitince bir kez daha yenilenir.
+    host_dirty: HashSet<String>,
 }
 
 struct Pairing {
@@ -133,6 +135,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             notice_timer: Timer::default(),
             copied_until: None,
             last_auto: HashMap::new(),
+            host_dirty: HashSet::new(),
         })
     });
     let s = ui.global::<DevicesState>();
@@ -155,6 +158,10 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_ask_forget(|i| with_ctl(|c| c.ask_forget(i)));
     s.on_confirm_forget(|i| with_ctl(|c| c.confirm_forget(i)));
     s.on_cancel_forget(|| with_ctl(|c| c.cancel_forget()));
+    s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
+    s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
+    s.on_device_op(|i, op| with_ctl(|c| c.device_op(i, op)));
+    s.on_host_op(|i, op| with_ctl(|c| c.host_op(i, op)));
 
     let data = data_dir.to_path_buf();
     let _ = store_tx.send(Box::new(move |st: &Store| {
@@ -222,12 +229,128 @@ pub fn refresh_host_if_old(host_id: &str) {
     });
 }
 
+/// Canlı bağlantıdan: bağlı bilgisayarın kataloğu değişti. Yenileme sürüyorsa bitince bir kez
+/// daha yapılır (haber kaybolmaz).
+pub fn request_refresh(host_id: &str) {
+    let host_id = host_id.to_string();
+    post_ctl(move |c| {
+        if c.host_busy.contains(&host_id) {
+            c.host_dirty.insert(host_id);
+        } else {
+            c.refresh_host_id(host_id, None);
+        }
+    });
+}
+
+/// Canlı bağlantıdan: "şu an çalan" ya da bağlantı durumu değişti; satırlar yeniden çizilir.
+pub fn live_changed() {
+    post_ctl(|c| {
+        c.reload_devices();
+        c.reload_hosts();
+    });
+}
+
 /// Kitaplık sayfası için yaşam döngüsü hizmeti (çalma ve indirme için alıcı).
 pub fn service() -> Option<Arc<LanService>> {
     CTL.with(|c| {
         c.try_borrow()
             .ok()
             .and_then(|c| c.as_ref().and_then(|c| c.service.clone()))
+    })
+}
+
+/// Paylaşım açıkken ağ adresi değişirse (DHCP, Wi-Fi değişimi) aynı ağdaki yeni adrese geçer;
+/// eşleşmiş cihaz yoksa dokunmaz. Birkaç saniyede bir bakar, yalnız bellek ve sistem çağrısı.
+fn watch_network(service: Arc<LanService>) {
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if ONCE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("flowy-lan-net-watch".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(10));
+                if service.running_addr().is_none() {
+                    continue;
+                }
+                if let Some(to) = service.check_network(&private_interfaces()) {
+                    post_ctl(move |c| {
+                        c.running = Some(to);
+                        if let SocketAddr::V4(v4) = to {
+                            c.selected = Some(*v4.ip());
+                        }
+                        c.refresh_adapters();
+                        c.publish_share_state();
+                    });
+                }
+            }
+        })
+        .ok();
+}
+
+/// "<cihaz> üzerinde çalıyor: Şarkı — Sanatçı" satırı ve çalıyor mu. Özel oturumda şarkı
+/// bilgisi yoktur; boş ya da bayat rapor satır göstermez.
+pub fn now_line(
+    device: &str,
+    r: &flowy_lan::wire::PresenceReport,
+    age: Duration,
+) -> (String, bool) {
+    if age > Duration::from_secs(150) {
+        return (String::new(), false);
+    }
+    if r.private {
+        return (
+            tf("{device} üzerinde çalıyor", &[("device", &device)]),
+            false,
+        );
+    }
+    let Some(track) = &r.track else {
+        return (String::new(), false);
+    };
+    let what = if track.artist.is_empty() {
+        track.title.clone()
+    } else {
+        format!("{} — {}", track.title, track.artist)
+    };
+    (
+        tf(
+            "{device} üzerinde çalıyor: {track}",
+            &[("device", &device), ("track", &what)],
+        ),
+        r.playing,
+    )
+}
+
+/// Kumanda düğmesinden uzaktan komut. Yüzde adımı ±10; uzaktan ses %100'ü aşamaz.
+pub fn op_from_button(
+    op: i32,
+    r: &flowy_lan::wire::PresenceReport,
+    age: Duration,
+) -> Option<flowy_lan::wire::LanRemoteOp> {
+    use flowy_lan::wire::LanRemoteOp as O;
+    let pos = if r.playing {
+        r.position_ms + age.as_millis() as u64
+    } else {
+        r.position_ms
+    };
+    Some(match op {
+        0 => O::Prev,
+        1 => O::TogglePlay,
+        2 => O::Next,
+        3 => O::Seek {
+            ms: pos.saturating_sub(10_000),
+        },
+        4 => O::Seek {
+            ms: r.duration_ms.map_or(pos + 10_000, |d| (pos + 10_000).min(d)),
+        },
+        5 => O::SetVolume {
+            percent: r.volume_pct.saturating_sub(10).min(100) as u8,
+        },
+        6 => O::SetVolume {
+            percent: (r.volume_pct + 10).min(100) as u8,
+        },
+        _ => return None,
     })
 }
 
@@ -445,10 +568,15 @@ impl DevCtl {
                 crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
             }
             let adapters = private_interfaces();
-            let addrs: Vec<Ipv4Addr> = adapters.iter().map(|a| a.address).collect();
-            let outcome = service.restore(&addrs);
+            let outcome = service.restore_on(&adapters);
             post_ctl(move |c| c.restored(outcome, adapters));
+            crate::lan_live::start(service.clone());
+            watch_network(service);
         });
+        if let Some(ui) = self.ui() {
+            ui.global::<DevicesState>()
+                .set_accept_control(crate::lan_live::accepting_control());
+        }
         self.reload_all();
         // Bağlı bilgisayarlar açılıştan kısa süre sonra arka planda yenilenir.
         Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
@@ -459,6 +587,19 @@ impl DevCtl {
         self.set_adapters(adapters);
         match outcome {
             Restore::Off => {}
+            Restore::Moved { from, to } => {
+                self.running = Some(to);
+                if let SocketAddr::V4(v4) = to {
+                    self.selected = Some(*v4.ip());
+                }
+                self.notice(
+                    tf(
+                        "Ağ adresi değişti ({from} → {to}); paylaşım yeni adreste sürüyor.",
+                        &[("from", &from), ("to", &to.ip())],
+                    ),
+                    false,
+                );
+            }
             Restore::Running(addr) => {
                 self.running = Some(addr);
                 if let SocketAddr::V4(v4) = addr {
@@ -984,11 +1125,28 @@ impl DevCtl {
         let Some(ui) = self.ui() else { return };
         let rows: Vec<DeviceRow> = devices
             .iter()
-            .map(|d| DeviceRow {
-                id: d.device_id.as_str().into(),
-                label: crate::pages::ui_text(&d.label),
-                seen: seen_text(d.last_seen_at).as_str().into(),
-                confirm: self.revoke_confirm.as_deref() == Some(d.device_id.as_str()),
+            .map(|d| {
+                let live = self.service.as_ref().and_then(|s| {
+                    let p = s.host().device_presence(&d.device_id)?;
+                    Some((p, s.host().device_online(&d.device_id)))
+                });
+                let (now, playing, can_send) = match &live {
+                    Some((p, online)) => {
+                        let (line, playing) = now_line(&d.label, &p.report, p.age);
+                        (line, playing, *online && d.allow_control && !p.report.private)
+                    }
+                    None => (String::new(), false, false),
+                };
+                DeviceRow {
+                    id: d.device_id.as_str().into(),
+                    label: crate::pages::ui_text(&d.label),
+                    seen: seen_text(d.last_seen_at).as_str().into(),
+                    confirm: self.revoke_confirm.as_deref() == Some(d.device_id.as_str()),
+                    allow_control: d.allow_control,
+                    now: crate::pages::ui_text(&now),
+                    playing,
+                    can_send: can_send && !now.is_empty(),
+                }
             })
             .collect();
         ui.global::<DevicesState>().set_devices(model(rows));
@@ -1149,7 +1307,18 @@ impl DevCtl {
                     self.host_busy.contains(&h.host_id),
                     self.host_failed.get(&h.host_id).map(|f| (*f).into()),
                 );
+                let live = crate::lan_live::host_presence(&h.host_id);
+                let (now, playing) = match &live {
+                    Some((p, age)) => now_line(&h.label, p, *age),
+                    None => (String::new(), false),
+                };
+                let can_control = crate::lan_live::can_control_host(&h.host_id)
+                    && live.as_ref().is_some_and(|(p, _)| !p.private)
+                    && !now.is_empty();
                 HostRow {
+                    now: crate::pages::ui_text(&now),
+                    playing,
+                    can_control,
                     id: h.host_id.as_str().into(),
                     label: crate::pages::ui_text(&h.label),
                     address: format!("{}:{}", h.address, h.port).as_str().into(),
@@ -1189,6 +1358,7 @@ impl DevCtl {
             return;
         };
         if !self.host_busy.insert(host_id.clone()) {
+            self.host_dirty.insert(host_id);
             return;
         }
         self.host_failed.remove(&host_id);
@@ -1245,6 +1415,10 @@ impl DevCtl {
         }
         self.reload_hosts();
         crate::pages::controller::post_pages(|p| p.lan_changed());
+        // Yenileme sürerken yeni bir değişiklik haberi geldiyse bir kez daha.
+        if self.host_dirty.remove(&host_id) && res.is_ok() {
+            self.refresh_host_id(host_id, None);
+        }
     }
 
     fn ask_forget(&mut self, i: i32) {
@@ -1277,6 +1451,101 @@ impl DevCtl {
             }
             post_ctl(|c| c.reload_hosts());
             crate::pages::controller::post_pages(|p| p.lan_changed());
+        });
+    }
+
+    // --- Canlı: izin, rıza ve uzaktan kumanda ---
+
+    fn set_accept_control(&mut self, on: bool) {
+        crate::lan_live::set_accepting_control(on);
+        if let Some(s) = self.service.clone() {
+            let store = s.store().clone();
+            std::thread::spawn(move || {
+                if let Err(e) = store.set(crate::lan_live::ACCEPT_KEY, &on) {
+                    crate::warn(format!("yönetim izni kaydedilemedi: {e:#}"));
+                }
+            });
+        }
+        if let Some(ui) = self.ui() {
+            ui.global::<DevicesState>().set_accept_control(on);
+        }
+    }
+
+    fn set_device_control(&mut self, i: i32, on: bool) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.device_ids.get(i))
+                .cloned(),
+        ) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = service.host().set_device_control(&id, on) {
+                crate::warn(format!("cihaz izni değiştirilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.reload_devices());
+        });
+    }
+
+    /// Bu bilgisayardan bağlı bir cihaza (telefon) komut.
+    fn device_op(&mut self, i: i32, op: i32) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.device_ids.get(i))
+                .cloned(),
+        ) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let Some(p) = service.host().device_presence(&id) else {
+                return;
+            };
+            let Some(cmd) = op_from_button(op, &p.report, p.age) else {
+                return;
+            };
+            if let Err(e) = service
+                .host()
+                .send_command(&id, cmd, Some(p.report.playback_gen))
+            {
+                post_ctl(move |c| c.notice(e.to_string(), true));
+            }
+        });
+    }
+
+    /// Bu cihazdan bağlı bir bilgisayara komut.
+    fn host_op(&mut self, i: i32, op: i32) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.hosts.get(i))
+                .map(|h| h.host_id.clone()),
+        ) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let Some((report, age)) = crate::lan_live::host_presence(&id) else {
+                return;
+            };
+            let Some(cmd) = op_from_button(op, &report, age) else {
+                return;
+            };
+            match crate::lan_live::send_to_host(&service, &id, cmd, Some(report.playback_gen)) {
+                Ok(flowy_lan::wire::CmdOutcome::Denied) => {
+                    post_ctl(|c| c.notice(t("Bilgisayar çalmayı yönetmene izin vermiyor.").to_string(), true));
+                }
+                Ok(_) => {}
+                Err(LanError::Refused(code)) if code == "control_off" => {
+                    post_ctl(|c| c.notice(t("Bilgisayar çalmayı yönetmene izin vermiyor.").to_string(), true));
+                }
+                Err(e) => {
+                    post_ctl(move |c| c.notice(connect_error_text(&e), true));
+                }
+            }
         });
     }
 

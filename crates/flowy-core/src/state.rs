@@ -27,8 +27,26 @@ pub enum PreloadMode {
     TwoTracks,
 }
 
+/// The check of a [`AppCommand::Guarded`] command: gets the player's playback generation at the
+/// moment the command would run and says whether it still may.
+#[derive(Clone)]
+pub struct CommandGuard(pub Arc<dyn Fn(u64) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for CommandGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CommandGuard")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AppCommand {
+    /// A command that is judged by `guard` on the player thread, right before it is applied
+    /// (remote control over the LAN: permission, deadline and playback generation must still
+    /// hold at the real execution point). A refused command is dropped without effect.
+    Guarded {
+        cmd: Box<AppCommand>,
+        guard: CommandGuard,
+    },
     /// The app deleted or renamed a local playlist: the player bar re-reads its source now.
     LocalPlaylistChanged,
     PlayContext {

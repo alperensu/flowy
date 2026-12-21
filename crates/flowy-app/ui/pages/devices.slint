@@ -33,6 +33,13 @@ export struct DeviceRow {
     seen: string,
     // Erişimi kaldırma onayı bekleniyor.
     confirm: bool,
+    // "Çalmayı yönetebilir": bu cihaz bu bilgisayarın çalmasını uzaktan yönetebilir.
+    allow-control: bool,
+    // "<cihaz> üzerinde çalıyor: Şarkı" (özel oturumda şarkısız), boşsa gösterilmez.
+    now: string,
+    playing: bool,
+    // Bu cihaza komut gönderilebilir (bağlı, çalıyor ve cihaz kabul ediyor).
+    can-send: bool,
 }
 
 // Bağlı bilgisayar (bu bilgisayarın bağlandığı). `level`: 0 bilgi yok, 1 yenileniyor,
@@ -47,6 +54,11 @@ export struct HostRow {
     tracks: string,
     busy: bool,
     confirm: bool,
+    // "<bilgisayar> üzerinde çalıyor: Şarkı" (özel oturumda şarkısız), boşsa gösterilmez.
+    now: string,
+    playing: bool,
+    // Bu bilgisayarın çalmasını yönetebiliriz (bağlı ve bilgisayar izin verdi).
+    can-control: bool,
 }
 
 export global DevicesState {
@@ -93,6 +105,14 @@ export global DevicesState {
     callback ask-revoke(int);
     callback confirm-revoke(int);
     callback cancel-revoke();
+    // Telefonun rızası: diğer cihazlar bu cihazda çalmayı yönetebilsin.
+    in-out property <bool> accept-control: true;
+    callback set-accept-control(bool);
+    // Cihaz başına "Çalmayı yönetebilir" (bu bilgisayarda).
+    callback set-device-control(int, bool);
+    // Uzaktan kumanda: 0 önceki, 1 çal/duraklat, 2 sonraki, 3 -10 sn, 4 +10 sn, 5 ses -10, 6 ses +10.
+    callback device-op(int, int);
+    callback host-op(int, int);
 
     // --- Başka bir bilgisayara bağlan ---
     // 0 boşta, 1 bağlanıyor / sahibin onayı bekleniyor, 2 bağlandı, 3 hata.
@@ -457,6 +477,35 @@ component PairingPanel inherits Rectangle {
     }
 }
 
+// "<cihaz> üzerinde çalıyor" satırı ve kumanda düğmeleri.
+component RemoteBar inherits VerticalLayout {
+    in property <string> now;
+    in property <bool> playing;
+    in property <bool> controls;
+    callback op(int);
+    spacing: 4px;
+    if root.now != "": Text {
+        text: root.now;
+        font-size: Theme.fs-12;
+        color: Theme.text;
+        font-weight: 600;
+        overflow: elide;
+        accessible-role: text;
+        accessible-label: root.now;
+    }
+    if root.now != "" && root.controls: HorizontalLayout {
+        spacing: Theme.sp-8;
+        alignment: start;
+        PillButton { text: "⏮"; accessible-label: @tr("Önceki"); clicked => { root.op(0); } }
+        PillButton { text: root.playing ? "⏸" : "▶"; accessible-label: root.playing ? @tr("Duraklat") : @tr("Çal"); clicked => { root.op(1); } }
+        PillButton { text: "⏭"; accessible-label: @tr("Sonraki"); clicked => { root.op(2); } }
+        PillButton { text: "−10 sn"; accessible-label: @tr("10 saniye geri"); clicked => { root.op(3); } }
+        PillButton { text: "+10 sn"; accessible-label: @tr("10 saniye ileri"); clicked => { root.op(4); } }
+        PillButton { text: "🔉"; accessible-label: @tr("Sesi kıs"); clicked => { root.op(5); } }
+        PillButton { text: "🔊"; accessible-label: @tr("Sesi aç"); clicked => { root.op(6); } }
+    }
+}
+
 // Eşleşmiş cihaz satırı.
 component DeviceCard inherits Rectangle {
     in property <DeviceRow> d;
@@ -497,6 +546,27 @@ component DeviceCard inherits Rectangle {
                 text: @tr("Erişimi kaldır");
                 y: (parent.height - self.height) / 2;
                 clicked => { DevicesState.ask-revoke(root.index); }
+            }
+        }
+        RemoteBar {
+            now: root.d.now;
+            playing: root.d.playing;
+            controls: root.d.can-send;
+            op(o) => { DevicesState.device-op(root.index, o); }
+        }
+        if !root.d.confirm: HorizontalLayout {
+            spacing: Theme.sp-12;
+            Text {
+                text: @tr("Çalmayı yönetebilir");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Toggle {
+                label: @tr("Çalmayı yönetebilir");
+                on: root.d.allow-control;
+                toggled(v) => { DevicesState.set-device-control(root.index, v); }
             }
         }
         if root.d.confirm: Text {
@@ -575,6 +645,12 @@ component HostCard inherits Rectangle {
                 }
             }
         }
+        RemoteBar {
+            now: root.h.now;
+            playing: root.h.playing;
+            controls: root.h.can-control;
+            op(o) => { DevicesState.host-op(root.index, o); }
+        }
         if root.h.confirm: Text {
             text: @tr("Bu bilgisayarla bağlantı kaldırılsın mı? Aynadaki liste ve bu bilgisayara indirdiğin çevrimdışı kopyalar silinir.");
             font-size: Theme.fs-12;
@@ -625,6 +701,17 @@ export component DevicesSection inherits VerticalLayout {
                     DevicesState.set-share(v);
                 }
             }
+        }
+    }
+    // ---- Başka cihazlar bu cihazda çalmayı yönetebilsin (telefon rızası) ----
+    if SettingsState.shown("lan-accept", 14): Row {
+        sid: "lan-accept";
+        label: @tr("Diğer cihazlar bu telefonda çalmayı yönetebilsin");
+        hint: @tr("Açıkken bağlı olduğun bilgisayar bu cihazdaki müziği duraklatabilir, atlayabilir ve sesini ayarlayabilir. Kitaplığına hiçbir şey yazılmaz.");
+        Toggle {
+            label: @tr("Diğer cihazlar bu telefonda çalmayı yönetebilsin");
+            on: DevicesState.accept-control;
+            toggled(v) => { DevicesState.set-accept-control(v); }
         }
     }
     if DevicesState.share-notice != "": Text {

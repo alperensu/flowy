@@ -3731,3 +3731,42 @@ fn changing_the_alternative_while_stopped_does_not_start_playback() {
         _ => unreachable!(),
     }
 }
+
+#[test]
+fn a_guarded_command_is_judged_on_the_player_thread_with_the_current_generation() {
+    use flowy_core::CommandGuard;
+    use std::sync::Mutex;
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.wait_event("now", |e| matches!(e, CoreEvent::NowPlaying(_)));
+    let first_gen = r.handle.playback_gen();
+    assert!(first_gen > 0);
+
+    // The guard sees the live generation and may refuse: a refused command has no effect.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    r.handle.send(AppCommand::Guarded {
+        cmd: Box::new(AppCommand::Next),
+        guard: CommandGuard(Arc::new(move |g| {
+            s2.lock().unwrap().push(g);
+            false
+        })),
+    });
+    // A plain command after it is processed in order, so the guard has run by now.
+    r.handle.send(AppCommand::SetVolume(0.5));
+    r.wait_event("volume", |e| {
+        matches!(e, CoreEvent::NowPlaying(np) if (np.volume - 0.5).abs() < 1e-6)
+    });
+    assert_eq!(*seen.lock().unwrap(), vec![first_gen]);
+    assert_eq!(r.handle.playback_gen(), first_gen, "refused: same track");
+
+    // An allowed one is applied and the track change moves the generation.
+    r.handle.send(AppCommand::Guarded {
+        cmd: Box::new(AppCommand::Next),
+        guard: CommandGuard(Arc::new(|_| true)),
+    });
+    r.wait_event("next track", |e| {
+        matches!(e, CoreEvent::NowPlaying(np) if np.track.as_ref().is_some_and(|t| t.id == "b"))
+    });
+    assert!(r.handle.playback_gen() > first_gen);
+}
