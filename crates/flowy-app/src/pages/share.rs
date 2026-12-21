@@ -89,6 +89,19 @@ pub fn copy_text(_text: &str) -> bool {
     false
 }
 
+/// Gizli metni panoya yazar (eşleşme kodu, anahtar içeren yapılandırma). Android 13+ pano
+/// önizlemesinde içerik gizlenir (`EXTRA_IS_SENSITIVE`); masaüstünde `copy_text` ile aynı.
+/// Bağlantılar (herkese açık YouTube Music adresleri) gizli değildir: `copy_text` kullanılır.
+#[cfg(target_os = "android")]
+pub fn copy_text_sensitive(text: &str) -> bool {
+    crate::android_platform::copy_text_sensitive(text)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn copy_text_sensitive(text: &str) -> bool {
+    copy_text(text)
+}
+
 /// Bağlantı paylaşımının sonucu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shared {

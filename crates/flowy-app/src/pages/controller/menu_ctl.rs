@@ -874,10 +874,16 @@ impl PagesCtl {
             },
             #[cfg(target_os = "android")]
             CARD_SHARE_SHEET => match subs.link {
+                // `share_link` Kotlin'in arayüz iş parçacığını (en çok 3 sn) bekler: Slint
+                // iş parçacığında değil, arka planda çalışır; sonuç bildirimi geri postalanır.
                 Some(url) => {
-                    if share::share_link(&url) == share::Shared::Failed {
-                        toast(t("Bağlantı kopyalanamadı"));
-                    }
+                    std::thread::spawn(move || match share::share_link(&url) {
+                        share::Shared::Copied => post_pages(|_| toast(t("Bağlantı kopyalandı"))),
+                        share::Shared::Sheet => {}
+                        share::Shared::Failed => {
+                            post_pages(|_| toast(t("Bağlantı kopyalanamadı")));
+                        }
+                    });
                 }
                 None => toast(t("Bağlantı kopyalanamadı")),
             },

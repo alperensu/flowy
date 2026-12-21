@@ -88,18 +88,22 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
         crate::saf::install(saf_vm, saf_global);
         // Kalıcı gizli depo (keyring arka ucu): çekirdek başlamadan önce kurulmalı.
         if let Err(e) = crate::secrets::setup(&mut env, &vm, &loader) {
+            crate::media::clear_pending(&mut env);
             log::warn!("gizli depo köprüsü kurulamadı: {e}");
         }
         // Pano, tarayıcı, paylaşım sayfası, dokunsal geri bildirim, belge seçici.
         if let Err(e) = crate::platform::setup(&mut env, &vm, &loader) {
+            crate::media::clear_pending(&mut env);
             log::warn!("sistem köprüleri kurulamadı: {e}");
         }
         // Uygulama içi güncelleyici köprüsü: başarısızlık çalmayı etkilemez.
         if let Err(e) = crate::update::setup(&mut env, &vm, &loader) {
+            crate::media::clear_pending(&mut env);
             log::warn!("güncelleme köprüsü kurulamadı: {e}");
         }
         // QR eşleşme tarayıcısı köprüsü: başarısızlık çalmayı etkilemez.
         if let Err(e) = crate::qr::setup(&mut env, &vm, &loader) {
+            crate::media::clear_pending(&mut env);
             log::warn!("QR tarayıcı köprüsü kurulamadı: {e}");
         }
         // NativeActivity kitaplığı bu sınıf yükleyicisine System.loadLibrary ile kaydedilmediği
@@ -134,9 +138,24 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
     set_sink(Box::new(push));
     log::info!("medya köprüsü hazır");
     // Bağlam artık hazır: istenmişse gizli depo öz sınaması.
-    crate::secrets::self_test_if_requested();
-    crate::platform::self_test_if_requested();
+    crate::platform::cleanup_stale_docs();
+    #[cfg(debug_assertions)]
+    {
+        crate::secrets::self_test_if_requested();
+        crate::platform::self_test_if_requested();
+    }
     Ok(())
+}
+
+/// Bekleyen Java özel durumu varsa (ayrıntısı günlüğe yazılmadan) temizler; varsa `true`.
+/// JNI'de bekleyen özel durumla başka çağrı yapmak tanımsızdır (CheckJNI çöker).
+pub(crate) fn clear_pending(env: &mut JNIEnv) -> bool {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+        true
+    } else {
+        false
+    }
 }
 
 fn rebind(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {

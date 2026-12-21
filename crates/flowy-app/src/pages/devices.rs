@@ -1037,7 +1037,7 @@ impl DevCtl {
         if text.is_empty() {
             return;
         }
-        if crate::pages::share::copy_text(&text) {
+        if crate::pages::share::copy_text_sensitive(&text) {
             s.set_pair_copied(true);
             self.copied_until = Some(Instant::now() + COPIED_FOR);
             self.sync_ticker();
