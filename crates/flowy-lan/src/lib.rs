@@ -2,6 +2,7 @@
 //! library to paired devices, and the receiver (pairing, read-only mirror, streaming gateway,
 //! offline downloads). No UI; the app wires approvals, device lists and settings.
 
+mod account;
 mod audio;
 mod client;
 pub mod discovery;
@@ -26,11 +27,13 @@ pub use pairing::{
     PairDecision, PairingOffer,
 };
 pub use receiver::{
-    DEFAULT_OFFLINE_QUOTA, LanReceiver, MAX_OFFLINE_TRACK_BYTES, PairCancel, ReceiverConfig,
-    RefreshReport, mirror_entries_to_tracks, ref_thumbnails,
+    DEFAULT_OFFLINE_QUOTA, FlushReport, HelloOutcome, LanReceiver, MAX_OFFLINE_TRACK_BYTES,
+    PairCancel, ReceiverConfig, RefreshReport, mirror_entries_to_tracks, ref_thumbnails,
 };
 pub use remote::{CoreCheck, RemoteExec, RemoteHandler, execute_at_core};
-pub use server::{DevicePresence, HostConfig, LanHost, PresenceCallback, SendError};
+pub use server::{
+    DevicePresence, HostConfig, LanHost, LibraryEditHandler, PresenceCallback, SendError,
+};
 pub use tls::{HostIdentity, ensure_private, fingerprint_of, write_private};
 pub use token::{FileTokenStore, MemoryTokenStore, TokenStore};
 pub use wire::{PairingString, is_private_lan_ipv4};

@@ -141,7 +141,7 @@ impl LibraryOp {
 
 /// One op as it arrives: the envelope is typed, the op itself stays a `Value` so an unknown
 /// `kind` drops only its own slot.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RawOp {
     pub op_id: String,
     #[serde(default)]
@@ -717,6 +717,23 @@ fn device_state_in(
 }
 
 impl Store {
+    /// Binds (or checks) the phone identity of a device outside an op batch (`hello`). Returns
+    /// the key the client tables use.
+    pub fn lan_bind_client(
+        &self,
+        device_id: &str,
+        claimed: &str,
+    ) -> anyhow::Result<Result<String, OpsError>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let r = bind_client_in(&tx, device_id, Some(claimed), now);
+        if r.is_ok() {
+            tx.commit()?;
+        }
+        Ok(r)
+    }
+
     /// Applies a batch (see the module doc). Never panics on hostile input; a database error
     /// ends the batch with `Err` (ops already committed stay, their results are lost to the
     /// caller, and the phone replays them: the log answers `already_applied`).
@@ -1317,5 +1334,256 @@ mod tests {
         assert!(s.lan_client_id_in_use(CLIENT).unwrap());
         s.lan_revoke_device(DEV).unwrap();
         assert!(!s.lan_client_id_in_use(CLIENT).unwrap());
+    }
+
+    fn public_of(s: &Store, pl: i64) -> String {
+        s.conn()
+            .query_row("SELECT public_id FROM playlists WHERE id = ?1", [pl], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn mid_batch_revoke_stops_the_rest_and_anchors_are_validated() {
+        // A permission change between two ops of one batch stops the rest: every op re-reads
+        // the permission inside its own transaction.
+        let s = store_with_device(true);
+        let ops: Vec<RawOp> = (1..=4)
+            .map(|n| raw(n, json!({"kind":"like_set","track":optrack(n)})))
+            .collect();
+        let out = s
+            .apply_library_ops_with(
+                &OpsRequest {
+                    device_id: DEV,
+                    client_id: None,
+                    acked_through: 0,
+                    ops: &ops,
+                },
+                &env(),
+                &mut |i| {
+                    if i == 2 {
+                        s.lan_set_device_edit(DEV, false).unwrap();
+                    }
+                },
+            )
+            .unwrap();
+        let st: Vec<OpStatus> = out.results.iter().map(|r| r.status).collect();
+        assert_eq!(
+            st,
+            vec![
+                OpStatus::Applied,
+                OpStatus::Applied,
+                OpStatus::NotProcessed,
+                OpStatus::NotProcessed
+            ]
+        );
+        assert_eq!(out.results[2].code.as_deref(), Some("edits_off"));
+        assert_eq!(s.liked_count().unwrap(), 2);
+        assert_eq!(
+            out.error, None,
+            "a batch that had begun is answered op by op"
+        );
+        // A request that arrives with edits already off is refused as a whole.
+        let off = run(
+            &s,
+            None,
+            0,
+            &[raw(9, json!({"kind":"like_set","track":optrack(9)}))],
+        );
+        assert_eq!(off.error, Some(OpsError::EditsOff));
+        assert_eq!(s.liked_count().unwrap(), 2);
+        s.lan_set_device_edit(DEV, true).unwrap();
+
+        // Anchors other than the end are refused per op (slice 1), and a bad item list too.
+        let pl = s.create_playlist("L", None).unwrap();
+        let public = public_of(&s, pl);
+        let bad = run(
+            &s,
+            None,
+            0,
+            &[
+                raw(
+                    10,
+                    json!({"kind":"entries_add","playlist_id":public,"items":[{"entry_uid":uid(1),"track":optrack(1)}],"anchor":{"pos":"after","entry_uid":uid(7)}}),
+                ),
+                raw(
+                    11,
+                    json!({"kind":"entries_add","playlist_id":public,"items":[],"anchor":{"pos":"end"}}),
+                ),
+                raw(
+                    12,
+                    json!({"kind":"entries_add","playlist_id":public,"items":[{"entry_uid":uid(1),"track":optrack(1)},{"entry_uid":uid(1),"track":optrack(2)}]}),
+                ),
+                raw(
+                    13,
+                    json!({"kind":"entries_add","playlist_id":public,"items":[{"entry_uid":uid(1),"track":{"kind":"lan","id":"x"}}]}),
+                ),
+                raw(
+                    14,
+                    json!({"kind":"like_set","track":{"kind":"ytmusic","id":"short","title":"x"}}),
+                ),
+            ],
+        );
+        let codes: Vec<_> = bad
+            .results
+            .iter()
+            .map(|r| r.code.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                "unsupported_anchor",
+                "bad_op",
+                "bad_op",
+                "foreign_lan_track",
+                "bad_op"
+            ]
+        );
+        assert!(s.playlist_entries(pl).unwrap().is_empty());
+        // Over the item cap of one op.
+        let many: Vec<Value> = (0..=MAX_ITEMS_PER_OP as u32)
+            .map(|n| json!({"entry_uid": uid(100 + n), "track": optrack(n)}))
+            .collect();
+        let big = run(
+            &s,
+            None,
+            0,
+            &[raw(
+                20,
+                json!({"kind":"entries_add","playlist_id":public,"items":many}),
+            )],
+        );
+        assert_eq!(big.results[0].code.as_deref(), Some("bad_op"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T6_offline_conflicts_entry_replaced_track_unavailable_and_batch_snapshot_throttle() {
+        let s = store_with_device(true);
+        let pl = s
+            .create_playlist_with_tracks("L", None, &[yt(1), yt(2), yt(3)])
+            .unwrap();
+        let public = public_of(&s, pl);
+        let uids: Vec<String> = s
+            .playlist_entries(pl)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.entry_uid.unwrap())
+            .collect();
+        // Three removals in one batch: ONE remote_edit snapshot for the list.
+        let out = run(
+            &s,
+            None,
+            0,
+            &(0..3)
+                .map(|i| {
+                    raw(
+                        i as u32 + 1,
+                        json!({"kind":"entry_remove","playlist_id":public,"entry_uid":uids[i]}),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert!(out.results.iter().all(|r| r.status == OpStatus::Applied));
+        assert!(s.playlist_entries(pl).unwrap().is_empty());
+        let remote = |s: &Store| {
+            s.playlist_snapshots(pl)
+                .unwrap()
+                .into_iter()
+                .filter(|i| i.reason == SnapshotReason::RemoteEdit)
+                .count()
+        };
+        assert_eq!(remote(&s), 1);
+        // Removing an entry that is gone: nothing to do.
+        let again = run(
+            &s,
+            None,
+            0,
+            &[raw(
+                4,
+                json!({"kind":"entry_remove","playlist_id":public,"entry_uid":uids[0]}),
+            )],
+        );
+        assert_eq!(again.results[0].status, OpStatus::AlreadyApplied);
+        // The entry was replaced (a restore gave the list new entry ids for the same song): the
+        // phone's id is gone but its hint is still in the list, so nothing is removed.
+        s.add_to_playlist(pl, &[yt(1)]).unwrap();
+        let replaced = run(
+            &s,
+            None,
+            0,
+            &[raw(
+                5,
+                json!({"kind":"entry_remove","playlist_id":public,"entry_uid":uid(55),
+                            "track_hint":{"kind":"ytmusic","id":"abcdefg0001"}}),
+            )],
+        );
+        assert_eq!(replaced.results[0].status, OpStatus::Dropped);
+        assert_eq!(
+            replaced.results[0].reason.as_deref(),
+            Some("entry_replaced")
+        );
+        assert_eq!(s.playlist_entries(pl).unwrap().len(), 1);
+        // Unpublished host file: dropped, not an error.
+        let missing_local = "99999999-9999-4999-8999-999999999999";
+        let gone = run(
+            &s,
+            None,
+            0,
+            &[raw(
+                6,
+                json!({"kind":"entries_add","playlist_id":public,
+                            "items":[{"entry_uid":uid(60),"track":{"kind":"host_local","track_id":missing_local}}]}),
+            )],
+        );
+        assert_eq!(gone.results[0].status, OpStatus::Dropped);
+        assert_eq!(gone.results[0].reason.as_deref(), Some("track_unavailable"));
+        // The list was deleted meanwhile.
+        let nolist = run(
+            &s,
+            None,
+            0,
+            &[raw(
+                7,
+                json!({"kind":"entries_add","playlist_id":uid(77),
+                            "items":[{"entry_uid":uid(61),"track":optrack(9)}]}),
+            )],
+        );
+        assert_eq!(
+            nolist.results[0].reason.as_deref(),
+            Some("playlist_deleted")
+        );
+        // Two bulk adds to one list in one batch: ONE bulk_add snapshot.
+        let before = s.playlist_snapshots(pl).unwrap().len();
+        let add = |n: u32, base: u32| {
+            raw(
+                n,
+                json!({"kind":"entries_add","playlist_id":public,"items":[
+                    {"entry_uid":uid(base),"track":optrack(base)},
+                    {"entry_uid":uid(base + 1),"track":optrack(base + 1)}]}),
+            )
+        };
+        let bulk = run(&s, None, 0, &[add(8, 200), add(9, 300)]);
+        assert!(bulk.results.iter().all(|r| r.status == OpStatus::Applied));
+        let bulk_snaps = s
+            .playlist_snapshots(pl)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.reason == SnapshotReason::BulkAdd)
+            .count();
+        assert_eq!(bulk_snaps, 1);
+        assert!(s.playlist_snapshots(pl).unwrap().len() <= before + 2);
+        // Replaying an add with the same entry id does not duplicate it.
+        let replay = run(
+            &s,
+            None,
+            0,
+            &[raw(
+                30,
+                json!({"kind":"entries_add","playlist_id":public,"items":[{"entry_uid":uid(200),"track":optrack(200)}]}),
+            )],
+        );
+        assert_eq!(replay.results[0].status, OpStatus::AlreadyApplied);
     }
 }

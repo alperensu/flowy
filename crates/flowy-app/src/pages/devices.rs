@@ -941,8 +941,7 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            let public = uuid::Uuid::new_v4().to_string();
-            if let Err(e) = service.host().set_playlist_published(id, &public, on) {
+            if let Err(e) = service.host().set_playlist_published(id, on) {
                 crate::warn(format!("liste yayını değiştirilemedi: {e:#}"));
             }
             post_ctl(|c| c.reload_publish());

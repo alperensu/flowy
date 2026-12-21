@@ -288,7 +288,7 @@ fn offline_from_row(r: &rusqlite::Row) -> rusqlite::Result<LanOfflineRow> {
 const OFFLINE_COLUMNS: &str = "host_id, track_id, media_rev, expected_len, file_name, state, \
      bytes_done, title, artists_json, album, duration_ms, container, updated_at";
 
-const MIRROR_TABLES: [&str; 4] = [
+pub(crate) const MIRROR_TABLES: [&str; 4] = [
     "lan_mirror_tracks",
     "lan_mirror_playlists",
     "lan_mirror_entries",
@@ -839,6 +839,29 @@ impl Store {
         )?)
     }
 
+    /// Starts a new account generation (the host's account was restored from a backup or
+    /// otherwise reset: phones that remember the old one resend what they had acknowledged).
+    pub fn lan_regen_library_gen(&self) -> anyhow::Result<()> {
+        self.conn().execute(
+            &format!(
+                "UPDATE lan_host_state SET library_gen = {}, library_seq = library_seq + 1
+                 WHERE id = 1",
+                crate::schema::SQL_UUID4
+            ),
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Counts one change of the account (`library_seq` + 1).
+    pub fn lan_bump_library_seq(&self) -> anyhow::Result<()> {
+        self.conn().execute(
+            "UPDATE lan_host_state SET library_seq = library_seq + 1 WHERE id = 1",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Digests of the active devices. The caller compares in constant time.
     pub fn lan_active_device_digests(&self) -> anyhow::Result<Vec<(String, [u8; 32])>> {
         let conn = self.conn();
@@ -1163,10 +1186,31 @@ impl Store {
         position: i64,
         entry_json: &str,
     ) -> anyhow::Result<()> {
+        self.lan_mirror_put_entry_uid(host_id, snapshot, playlist_id, position, entry_json, None)
+    }
+
+    /// [`Store::lan_mirror_put_entry`] with the entry's stable id (account scope).
+    pub fn lan_mirror_put_entry_uid(
+        &self,
+        host_id: &str,
+        snapshot: i64,
+        playlist_id: &str,
+        position: i64,
+        entry_json: &str,
+        entry_uid: Option<&str>,
+    ) -> anyhow::Result<()> {
         self.conn().execute(
             "INSERT OR REPLACE INTO lan_mirror_entries
-             (host_id, snapshot_id, playlist_id, position, entry_json) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![host_id, snapshot, playlist_id, position, entry_json],
+             (host_id, snapshot_id, playlist_id, position, entry_json, entry_uid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                host_id,
+                snapshot,
+                playlist_id,
+                position,
+                entry_json,
+                entry_uid
+            ],
         )?;
         Ok(())
     }
@@ -1297,7 +1341,17 @@ impl Store {
             .optional()?)
     }
 
+    /// The mirrored playlists as the user sees them: for the account home the pending edits of
+    /// this phone are folded in (see `lan_outbox`).
     pub fn lan_mirror_playlists(&self, host_id: &str) -> anyhow::Result<Vec<MirrorPlaylist>> {
+        self.lan_effective_playlists(host_id)
+    }
+
+    /// The mirror as the host last reported it.
+    pub(crate) fn lan_mirror_playlists_raw(
+        &self,
+        host_id: &str,
+    ) -> anyhow::Result<Vec<MirrorPlaylist>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT playlist_id, name, track_count FROM lan_mirror_playlists
@@ -1322,9 +1376,31 @@ impl Store {
         host_id: &str,
         playlist_id: &str,
     ) -> anyhow::Result<Vec<String>> {
+        Ok(self
+            .lan_effective_entries(host_id, playlist_id, Self::MAX_MIRROR_LIST_ENTRIES)?
+            .into_iter()
+            .map(|e| e.json)
+            .collect())
+    }
+
+    /// Entries of a mirrored playlist as the user sees them, with the ids a removal names and
+    /// whether the entry is still only on this phone.
+    pub fn lan_mirror_playlist_entries_effective(
+        &self,
+        host_id: &str,
+        playlist_id: &str,
+    ) -> anyhow::Result<Vec<crate::lan_outbox::EffectiveEntry>> {
+        self.lan_effective_entries(host_id, playlist_id, Self::MAX_MIRROR_LIST_ENTRIES)
+    }
+
+    pub(crate) fn lan_mirror_entries_raw(
+        &self,
+        host_id: &str,
+        playlist_id: &str,
+    ) -> anyhow::Result<Vec<crate::lan_outbox::EffectiveEntry>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT entry_json FROM lan_mirror_entries
+            "SELECT entry_json, entry_uid FROM lan_mirror_entries
              WHERE host_id = ?1 AND playlist_id = ?2
                AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
              ORDER BY position LIMIT ?3",
@@ -1332,7 +1408,13 @@ impl Store {
         Ok(stmt
             .query_map(
                 params![host_id, playlist_id, Self::MAX_MIRROR_LIST_ENTRIES as i64],
-                |r| r.get(0),
+                |r| {
+                    Ok(crate::lan_outbox::EffectiveEntry {
+                        json: r.get(0)?,
+                        uid: r.get(1)?,
+                        pending: false,
+                    })
+                },
             )?
             .collect::<Result<_, _>>()?)
     }
@@ -1345,23 +1427,23 @@ impl Store {
         playlist_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<String>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT entry_json FROM lan_mirror_entries
-             WHERE host_id = ?1 AND playlist_id = ?2
-               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
-             ORDER BY position LIMIT ?3",
-        )?;
-        let limit = limit.min(Self::MAX_MIRROR_LIST_ENTRIES);
-        Ok(stmt
-            .query_map(params![host_id, playlist_id, sql_limit(limit)], |r| {
-                r.get(0)
-            })?
-            .collect::<Result<_, _>>()?)
+        Ok(self
+            .lan_effective_entries(host_id, playlist_id, limit)?
+            .into_iter()
+            .map(|e| e.json)
+            .collect())
     }
 
     /// Only the first `limit` mirrored like JSONs (never more than `MAX_MIRROR_LIKES`).
     pub fn lan_mirror_likes_head(
+        &self,
+        host_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<String>> {
+        self.lan_effective_likes(host_id, limit)
+    }
+
+    pub(crate) fn lan_mirror_likes_raw(
         &self,
         host_id: &str,
         limit: usize,
@@ -1432,6 +1514,10 @@ impl Store {
 
     /// Number of mirrored likes without loading their JSON.
     pub fn lan_mirror_likes_count(&self, host_id: &str) -> anyhow::Result<usize> {
+        self.lan_effective_likes_count(host_id)
+    }
+
+    pub(crate) fn lan_mirror_likes_count_raw(&self, host_id: &str) -> anyhow::Result<usize> {
         let n: i64 = self.conn().query_row(
             "SELECT COUNT(*) FROM lan_mirror_likes
              WHERE host_id = ?1

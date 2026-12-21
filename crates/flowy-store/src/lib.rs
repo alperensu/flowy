@@ -9,6 +9,8 @@ mod history;
 mod home;
 mod images;
 mod lan;
+mod lan_account;
+mod lan_outbox;
 mod library;
 mod library_ops;
 mod list_tools;
@@ -44,6 +46,11 @@ pub use lan::{
     is_uuid_like, lan_track_id, media_rev, split_lan_track_id,
 };
 
+pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
+pub use lan_outbox::{
+    AppliedBatch, BACKOFF_SECS, EffectiveEntry, EnqueueError, LanHostSync, MAX_ATTEMPTS,
+    MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, backoff_secs,
+};
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
     PlayedSource, PlaylistEntry, folder_depth, folder_path,

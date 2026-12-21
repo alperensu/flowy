@@ -93,12 +93,8 @@ fn main() -> anyhow::Result<()> {
         for t in [mk(6), mk(7)] {
             store.like(&t)?;
         }
-        service
-            .host()
-            .set_playlist_published(a, "5a1c0de0-0000-4000-8000-0000000000a1", true)?;
-        service
-            .host()
-            .set_playlist_published(b, "5a1c0de0-0000-4000-8000-0000000000b2", true)?;
+        service.host().set_playlist_published(a, true)?;
+        service.host().set_playlist_published(b, true)?;
         service.host().set_publish_likes(true)?;
     }
     println!("HOST HAZIR: {addr}");
