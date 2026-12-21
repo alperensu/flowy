@@ -331,7 +331,7 @@ pub fn op_from_button(
 ) -> Option<flowy_lan::wire::LanRemoteOp> {
     use flowy_lan::wire::LanRemoteOp as O;
     let pos = if r.playing {
-        r.position_ms + age.as_millis() as u64
+        r.position_ms.saturating_add(age.as_millis() as u64)
     } else {
         r.position_ms
     };
@@ -343,15 +343,15 @@ pub fn op_from_button(
             ms: pos.saturating_sub(10_000),
         },
         4 => O::Seek {
-            ms: r
-                .duration_ms
-                .map_or(pos + 10_000, |d| (pos + 10_000).min(d)),
+            ms: r.duration_ms.map_or(pos.saturating_add(10_000), |d| {
+                pos.saturating_add(10_000).min(d)
+            }),
         },
         5 => O::SetVolume {
             percent: r.volume_pct.saturating_sub(10).min(100) as u8,
         },
         6 => O::SetVolume {
-            percent: (r.volume_pct + 10).min(100) as u8,
+            percent: r.volume_pct.saturating_add(10).min(100) as u8,
         },
         _ => return None,
     })
@@ -567,6 +567,9 @@ impl DevCtl {
         self.publish_share_state();
         // Ağ ve dosya işleri arayüz iş parçacığında yapılmaz.
         std::thread::spawn(move || {
+            // Kayıtlı rıza arayüze yayımlanmadan önce yüklenir (varsayılan "açık" görünmesin).
+            crate::lan_live::load_accept(service.store());
+            post_ctl(|c| c.publish_accept());
             if let Err(e) = service.install_audio() {
                 crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
             }
@@ -576,13 +579,17 @@ impl DevCtl {
             crate::lan_live::start(service.clone());
             watch_network(service);
         });
+        self.reload_all();
+        // Bağlı bilgisayarlar açılıştan kısa süre sonra arka planda yenilenir.
+        Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
+    }
+
+    /// Rıza anahtarını bellekteki (yüklenmiş) değere eşitler.
+    fn publish_accept(&mut self) {
         if let Some(ui) = self.ui() {
             ui.global::<DevicesState>()
                 .set_accept_control(crate::lan_live::accepting_control());
         }
-        self.reload_all();
-        // Bağlı bilgisayarlar açılıştan kısa süre sonra arka planda yenilenir.
-        Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
     }
 
     fn restored(&mut self, outcome: Restore, adapters: Vec<LanInterface>) {
@@ -1042,7 +1049,12 @@ impl DevCtl {
     // --- Onay isteği ---
 
     fn approval_in(&mut self, req: ApprovalRequest) {
+        let first = self.approvals.is_empty();
         self.approvals.push_back((req, Instant::now()));
+        if first && let Some(ui) = self.ui() {
+            // Her yeni soru varsayılanla (kumanda açık) başlar.
+            ui.global::<DevicesState>().set_approval_allow_control(true);
+        }
         self.show_approval();
         self.sync_ticker();
     }
@@ -1069,8 +1081,14 @@ impl DevCtl {
             return;
         };
         let label = req.info.label.clone();
-        // Kutudaki "İzin ver" / "Reddet" ile aynı çağrı.
-        req.respond(allow);
+        let control = self
+            .ui()
+            .is_none_or(|ui| ui.global::<DevicesState>().get_approval_allow_control());
+        // Kutudaki "İzin ver" / "Reddet" ile aynı çağrı; anahtarın değeri cihazın kumanda iznidir.
+        req.respond_with(allow, control);
+        if let Some(ui) = self.ui() {
+            ui.global::<DevicesState>().set_approval_allow_control(true);
+        }
         self.show_approval();
         if allow {
             self.close_pairing_ui();
@@ -1513,6 +1531,8 @@ impl DevCtl {
             return;
         };
         self.forget_confirm = None;
+        // Önce canlı bağlantı kesilir: yolda olan komutlar artık yürütülmez.
+        crate::lan_live::on_host_forgotten(&id);
         std::thread::spawn(move || {
             if let Err(e) = service.receiver().forget(&id) {
                 crate::warn(format!("bağlantı kaldırılamadı: {e:#}"));
@@ -1821,6 +1841,24 @@ mod tests {
         assert_eq!(countdown_text(107), "1:47");
         assert_eq!(countdown_text(5), "0:05");
         assert_eq!(countdown_text(0), "0:00");
+    }
+
+    /// F7: buttons on a hostile report (everything at its maximum) neither panic nor wrap.
+    #[test]
+    fn remote_buttons_survive_extreme_reports() {
+        let mut r = flowy_lan::wire::PresenceReport::private_only(true);
+        r.private = false;
+        r.playing = true;
+        r.position_ms = u64::MAX;
+        r.duration_ms = None;
+        r.volume_pct = u32::MAX;
+        for op in 0..8 {
+            let _ = op_from_button(op, &r, Duration::from_secs(u64::MAX / 4_000));
+        }
+        assert!(matches!(
+            op_from_button(6, &r, Duration::ZERO),
+            Some(flowy_lan::wire::LanRemoteOp::SetVolume { percent: 100 })
+        ));
     }
 
     #[test]

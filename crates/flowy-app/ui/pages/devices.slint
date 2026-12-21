@@ -91,6 +91,8 @@ export global DevicesState {
     in-out property <bool> approval-open;
     in-out property <string> approval-label;
     in-out property <string> approval-peer;
+    // Yeni cihaz çalmayı uzaktan yönetebilsin mi (onay penceresindeki anahtar; varsayılan açık).
+    in-out property <bool> approval-allow-control: true;
 
     callback visibility(bool);
     callback set-share(bool);
@@ -1005,6 +1007,28 @@ export component DeviceApprovalDialog inherits Rectangle {
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin.");
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: @tr("Çalmayı yönetebilir");
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Toggle {
+                        label: @tr("Çalmayı yönetebilir");
+                        on: DevicesState.approval-allow-control;
+                        toggled(v) => { DevicesState.approval-allow-control = v; }
+                    }
                 }
                 HorizontalLayout {
                     spacing: Theme.sp-8;

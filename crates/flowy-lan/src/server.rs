@@ -139,9 +139,13 @@ struct Shared {
     hub: LiveHub,
     /// Bumped after the store write (under the gate) whenever a device's permission changes or
     /// the host stops; a command that sees it move re-reads the permission before it runs.
-    perm_epoch: AtomicU64,
-    /// Long polls open at once (the rest of the connection pool stays free for media).
-    lp_slots: Arc<Semaphore>,
+    perm_epoch: Arc<AtomicU64>,
+    /// Devices with a long poll open (the rest of the connection pool stays free for media):
+    /// a device holds at most one slot however many polls it opens (a newer poll replaces the
+    /// older one), and only `MAX_LONG_POLLS` devices can poll at once.
+    lp_active: Mutex<HashMap<String, usize>>,
+    /// Request bodies being read, per device (a slow sender cannot hold the pool).
+    body_active: Mutex<HashMap<String, usize>>,
     handler: Mutex<Option<Arc<dyn RemoteHandler>>>,
     on_presence: Mutex<Option<PresenceCallback>>,
     /// Wakes the library watcher at once.
@@ -193,8 +197,9 @@ impl LanHost {
                 scope_epoch: Arc::new(AtomicU64::new(0)),
                 stopped: Mutex::new(Arc::new(AtomicBool::new(false))),
                 hub: LiveHub::new(),
-                perm_epoch: AtomicU64::new(0),
-                lp_slots: Arc::new(Semaphore::new(MAX_LONG_POLLS)),
+                perm_epoch: Arc::new(AtomicU64::new(0)),
+                lp_active: Mutex::default(),
+                body_active: Mutex::default(),
                 handler: Mutex::new(None),
                 on_presence: Mutex::new(None),
                 kick: Notify::new(),
@@ -468,6 +473,9 @@ impl LanHost {
         let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
         let done = self.shared.store.lan_set_device_control(device_id, allow)?;
         self.shared.perm_epoch.fetch_add(1, Ordering::SeqCst);
+        // The device's own epoch moves with every change (on or off): commands queued under the
+        // old one never go out, and the device is told the new one.
+        self.shared.hub.bump_epoch(device_id);
         if !allow {
             self.shared.hub.drop_control_state(device_id);
         } else {
@@ -853,14 +861,17 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
         peer: peer.ip(),
     };
     let approver = shared.approver.clone();
-    let asked = tokio::task::spawn_blocking(move || approver.approve(&approval));
-    let approved = matches!(
-        tokio::time::timeout(shared.cfg.approve_timeout + Duration::from_secs(5), asked).await,
-        Ok(Ok(true))
-    );
-    if !approved {
-        return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "denied"));
-    }
+    let asked = tokio::task::spawn_blocking(move || approver.decide(&approval));
+    let decision = match tokio::time::timeout(
+        shared.cfg.approve_timeout + Duration::from_secs(5),
+        asked,
+    )
+    .await
+    {
+        Ok(Ok(d)) if d.approved => d,
+        _ => return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "denied")),
+    };
+    let allow_control = decision.allow_control;
     let mut rng = StdRng::from_os_rng();
     let mut raw = [0u8; 32];
     rng.fill_bytes(&mut raw);
@@ -891,7 +902,10 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
             if session.load(Ordering::SeqCst) || slot.abandoned.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            sh.store.lan_add_device(&did, &lbl, &digest)?;
+            // The owner's choice for the control permission is part of the same write: the device
+            // never exists with a permission the owner did not give.
+            sh.store
+                .lan_add_device_with_control(&did, &lbl, &digest, allow_control)?;
             sh.store.lan_host_state(&sh.host_id).map(Some)
         })
         .await;
@@ -1373,6 +1387,7 @@ fn now_ms() -> u64 {
 async fn hello_route(shared: Arc<Shared>, device: String) -> Resp {
     let work = tokio::task::spawn_blocking(move || -> Result<HelloResponse, ApiErr> {
         let (_, control) = permissions(&shared, &device)?;
+        let epoch = shared.hub.epoch_of(&device);
         let revision = current_revision(&shared, false).map_err(internal_err)?;
         Ok(HelloResponse {
             proto: PROTO_V2,
@@ -1381,6 +1396,7 @@ async fn hello_route(shared: Arc<Shared>, device: String) -> Resp {
             perms: HelloPerms {
                 control,
                 edits: false,
+                epoch,
             },
             caps: ["events", "presence", "remote_basic"]
                 .iter()
@@ -1402,9 +1418,12 @@ async fn hello_route(shared: Arc<Shared>, device: String) -> Resp {
     }
 }
 
-fn parse_events_query(q: Option<&str>) -> Result<(u64, u64), ApiErr> {
+/// `(since, wait, epoch)`: `epoch` is the permission epoch the client last heard of; when it
+/// differs from the device's current one the poll answers at once (a change that happened while
+/// no poll was open). Absent = no comparison.
+fn parse_events_query(q: Option<&str>) -> Result<(u64, u64, Option<u64>), ApiErr> {
     let bad = || ApiErr::new(StatusCode::BAD_REQUEST, "bad_request");
-    let (mut since, mut wait) = (0u64, MAX_WAIT_SECS);
+    let (mut since, mut wait, mut known) = (0u64, MAX_WAIT_SECS, None);
     for pair in q.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if v.len() > 24 {
@@ -1413,10 +1432,11 @@ fn parse_events_query(q: Option<&str>) -> Result<(u64, u64), ApiErr> {
         match k {
             "since" => since = v.parse().map_err(|_| bad())?,
             "wait" => wait = v.parse::<u64>().map_err(|_| bad())?.clamp(1, MAX_WAIT_SECS),
+            "epoch" => known = Some(v.parse::<u64>().map_err(|_| bad())?),
             _ => {}
         }
     }
-    Ok((since, wait))
+    Ok((since, wait, known))
 }
 
 /// What a resync starts from: the catalog revision now and, when the device may see it, what the
@@ -1435,35 +1455,133 @@ fn snapshot(shared: &Shared, control: bool) -> Vec<LiveEvent> {
     out
 }
 
-/// `GET /v2/events`: the long poll. Waits without holding the gate or a store lock; takes one of
-/// the few long-poll slots (the connection pool keeps room for media and catalog requests);
-/// a newer poll of the same device replaces this one; a revoke or a change of the device's
-/// control permission ends it at once.
+/// A counted use of a per-device resource (long-poll slot, body reader), released on drop.
+struct Ticket {
+    shared: Arc<Shared>,
+    device: String,
+    long_poll: bool,
+}
+
+/// Bodies a device may be sending at once.
+const MAX_BODIES_PER_DEVICE: usize = 4;
+
+fn take_ticket(shared: &Arc<Shared>, device: &str, long_poll: bool) -> Option<Ticket> {
+    let (map, max_devices, per_device) = if long_poll {
+        (&shared.lp_active, MAX_LONG_POLLS, usize::MAX)
+    } else {
+        (&shared.body_active, usize::MAX, MAX_BODIES_PER_DEVICE)
+    };
+    {
+        let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.get(device).copied().unwrap_or(0);
+        if (n == 0 && m.len() >= max_devices) || n >= per_device {
+            return None;
+        }
+        m.insert(device.to_string(), n + 1);
+    }
+    Some(Ticket {
+        shared: shared.clone(),
+        device: device.to_string(),
+        long_poll,
+    })
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let map = if self.long_poll {
+            &self.shared.lp_active
+        } else {
+            &self.shared.body_active
+        };
+        let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.device) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.device);
+            }
+        }
+    }
+}
+
+/// The end of a long poll, under the gate: the device is checked once more (a revoke that landed
+/// while it waited ends in 401 and creates nothing), the events are taken with the permission as
+/// it is now, and the epoch the answer was made under is recorded so a change after this point
+/// cuts the body before its first byte.
+struct Finished {
+    delivery: crate::hub::Delivery,
+    control: bool,
+    flag: Arc<AtomicBool>,
+    epoch: u64,
+}
+
+fn finish_poll(shared: &Shared, device: &str, since: u64) -> Result<Finished, ApiErr> {
+    let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+    let epoch = shared.perm_epoch.load(Ordering::SeqCst);
+    let control = match shared.store.lan_device_permissions(device) {
+        Ok(Some((true, control))) => control,
+        Ok(_) => return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized")),
+        Err(_) => return Err(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    };
+    let now = Instant::now();
+    shared.hub.touch_poll(device, now);
+    let delivery = shared
+        .hub
+        .events_for(device, since, control, now)
+        .map_err(|_| ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
+    Ok(Finished {
+        delivery,
+        control,
+        flag: device_flag(shared, device),
+        epoch,
+    })
+}
+
+/// `GET /v2/events`: the long poll. Waits without holding the gate or a store lock; a device holds
+/// one of the few long-poll slots at most (the connection pool keeps room for media and catalog
+/// requests); a newer poll of the same device wakes and replaces this one; a revoke or a change
+/// of the device's control permission ends it at once. The answer is made under the gate against
+/// the permission as it is then and its body is cut if the permission moves afterwards.
 async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>) -> Resp {
-    let (since, wait) = match parse_events_query(query.as_deref()) {
+    let (since, wait, known_epoch) = match parse_events_query(query.as_deref()) {
         Ok(v) => v,
         Err(e) => return err_resp(e),
     };
     if !shared.hub.allow(&device, RateKind::Poll, Instant::now()) {
         return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
     }
-    let Ok(_permit) = shared.lp_slots.clone().try_acquire_owned() else {
+    let Some(_slot) = take_ticket(&shared, &device, true) else {
         return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "busy"));
     };
-    let perms = {
+    // Permission, device epoch and the poll's own queue are taken in one step under the gate: a
+    // revoke that lands later finds the queue and removes it, one that landed earlier refuses.
+    let started = {
         let (sh, dev) = (shared.clone(), device.clone());
-        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+        tokio::task::spawn_blocking(move || -> Result<(u64, bool, u64, u64), ApiErr> {
+            let _gate = sh.gate.lock().unwrap_or_else(|e| e.into_inner());
+            let epoch = sh.perm_epoch.load(Ordering::SeqCst);
+            let control = match sh.store.lan_device_permissions(&dev) {
+                Ok(Some((true, control))) => control,
+                Ok(_) => return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized")),
+                Err(_) => {
+                    return Err(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"));
+                }
+            };
+            let poll_gen = sh
+                .hub
+                .begin_poll(&dev, Instant::now())
+                .map_err(|_| ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
+            Ok((epoch, control, poll_gen, sh.hub.epoch_of(&dev)))
+        })
+        .await
     };
-    let (mut epoch, mut control) = match perms {
+    let (mut epoch, mut control, poll_gen, mut dev_epoch) = match started {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => return err_resp(e),
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     };
-    let Ok(poll_gen) = shared.hub.begin_poll(&device, Instant::now()) else {
-        return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"));
-    };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
-    let mut closed_by_permission = false;
+    // The device last heard of another epoch: something changed while no poll was open.
+    let mut closed_by_permission = known_epoch.is_some_and(|k| k != dev_epoch);
     loop {
         // Interest is registered before the state is read: a push in between wakes us.
         let notified = shared.hub.notify.notified();
@@ -1473,7 +1591,9 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
             let (sh, dev) = (shared.clone(), device.clone());
             match tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await {
                 Ok(Ok((e, c))) => {
-                    closed_by_permission = c != control;
+                    let now_dev = shared.hub.epoch_of(&device);
+                    closed_by_permission |= c != control || now_dev != dev_epoch;
+                    dev_epoch = now_dev;
                     epoch = e;
                     control = c;
                 }
@@ -1502,38 +1622,77 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
             Err(_) => break,
         }
     }
-    shared.hub.touch_poll(&device, Instant::now());
-    let delivery = shared
-        .hub
-        .events_for(&device, since, control, Instant::now());
-    let Ok(delivery) = delivery else {
-        return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"));
+    let replaced = !shared.hub.poll_current(&device, poll_gen);
+    let stopped = shared
+        .stopped
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .load(Ordering::SeqCst);
+    if replaced || stopped {
+        // Nothing is delivered (and no queue is made) for a poll that was replaced or whose host
+        // stopped; the client simply asks again.
+        return json_resp(
+            StatusCode::OK,
+            &EventsResponse {
+                seq: since,
+                resync: false,
+                events: vec![LiveEvent::Keepalive],
+                perm_epoch: shared.hub.epoch_of(&device),
+                control,
+            },
+        );
+    }
+    let finished = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || finish_poll(&sh, &dev, since)).await
     };
-    let mut events = delivery.events;
-    let resync = delivery.resync;
-    if resync {
-        let sh = shared.clone();
+    let fin = match finished {
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    };
+    let mut events = fin.delivery.events;
+    if fin.delivery.resync {
+        // Built outside the gate (it may recompute the revision); the body is guarded by the
+        // epoch read under the gate, so a permission change since then cuts it.
+        let (sh, control) = (shared.clone(), fin.control);
         events = tokio::task::spawn_blocking(move || snapshot(&sh, control))
             .await
             .unwrap_or_default();
+    }
+    if !shared.cfg.admit_delay.is_zero() {
+        tokio::time::sleep(shared.cfg.admit_delay).await;
     }
     if events.is_empty() {
         events.push(LiveEvent::Keepalive);
     }
     let mut resp = EventsResponse {
-        seq: delivery.seq,
-        resync,
+        seq: fin.delivery.seq,
+        resync: fin.delivery.resync,
         events,
+        perm_epoch: fin.delivery.perm_epoch,
+        control: fin.control,
     };
     // A response never exceeds the byte budget; what does not fit is dropped and the client
     // is told to resync.
-    while serde_json::to_vec(&resp).map_or(0, |v| v.len()) > MAX_EVENTS_BYTES
-        && resp.events.len() > 1
-    {
-        resp.events.pop();
-        resp.resync = true;
-    }
-    json_resp(StatusCode::OK, &resp)
+    let body = loop {
+        let body = serde_json::to_vec(&resp).unwrap_or_default();
+        if body.len() > MAX_EVENTS_BYTES && resp.events.len() > 1 {
+            resp.events.pop();
+            resp.resync = true;
+            continue;
+        }
+        break body;
+    };
+    base_builder(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(HostBody::Guarded {
+            bytes: Some(Bytes::from(body)),
+            cancel: fin.flag,
+            scope: (shared.perm_epoch.clone(), fin.epoch),
+        })
+        .expect("static response")
 }
 
 async fn presence_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
@@ -1548,19 +1707,25 @@ async fn presence_route(shared: Arc<Shared>, device: String, req: Request<Incomi
         Ok(Err(e)) => return err_resp(e),
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     }
-    let bytes = match read_body(req, MAX_PRESENCE_BYTES).await {
-        Ok(b) => b,
-        Err(e) => return err_resp(e),
-    };
-    let Ok(report) = serde_json::from_slice::<PresenceReport>(&bytes) else {
-        return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
-    };
+    // Budget and reader slot are taken before the body is read: a sender that never finishes
+    // its body costs the budget and one of its few slots, not the connection pool.
     if !shared
         .hub
         .allow(&device, RateKind::Presence, Instant::now())
     {
         return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
     }
+    let Some(_reader) = take_ticket(&shared, &device, false) else {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "busy"));
+    };
+    let bytes = match read_body(req, MAX_PRESENCE_BYTES).await {
+        Ok(b) => b,
+        Err(e) => return err_resp(e),
+    };
+    drop(_reader);
+    let Ok(report) = serde_json::from_slice::<PresenceReport>(&bytes) else {
+        return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    };
     let report = report.sanitized();
     let stored = {
         let (sh, dev) = (shared.clone(), device.clone());
@@ -1619,10 +1784,18 @@ async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming
         Ok(Err(e)) => return err_resp(e),
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     };
+    let now = Instant::now();
+    if !shared.hub.allow(&device, RateKind::Command, now) {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    let Some(_reader) = take_ticket(&shared, &device, false) else {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "busy"));
+    };
     let bytes = match read_body(req, MAX_REMOTE_BODY).await {
         Ok(b) => b,
         Err(e) => return err_resp(e),
     };
+    drop(_reader);
     let bad = || err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return bad();
@@ -1634,10 +1807,6 @@ async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming
     // the host's own `send_command`.
     if cmd.target != TARGET_HOST {
         return bad();
-    }
-    let now = Instant::now();
-    if !shared.hub.allow(&device, RateKind::Command, now) {
-        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
     }
     match shared.hub.begin_command(&device, &cmd.session, cmd.n) {
         Begin::Replay(o) => return reply(o),

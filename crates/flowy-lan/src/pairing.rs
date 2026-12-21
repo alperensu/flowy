@@ -25,6 +25,24 @@ pub struct PairApproval {
 /// refuse. Implementations should give up on their own after a while.
 pub trait PairApprover: Send + Sync + 'static {
     fn approve(&self, request: &PairApproval) -> bool;
+
+    /// The owner's full answer: whether to pair and whether the new device may also drive this
+    /// computer's playback. The default approves with control on (what an approver that only
+    /// knows yes/no gives).
+    fn decide(&self, request: &PairApproval) -> PairDecision {
+        PairDecision {
+            approved: self.approve(request),
+            allow_control: true,
+        }
+    }
+}
+
+/// The owner's answer to a pairing request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairDecision {
+    pub approved: bool,
+    /// The device may drive playback (the "Çalmayı yönetebilir" switch of the dialog).
+    pub allow_control: bool,
 }
 
 /// Approves or refuses every request (tests, or a headless host).
@@ -40,12 +58,21 @@ impl PairApprover for FixedApprover {
 /// refuses.
 pub struct ApprovalRequest {
     pub info: PairApproval,
-    reply: mpsc::SyncSender<bool>,
+    reply: mpsc::SyncSender<PairDecision>,
 }
 
 impl ApprovalRequest {
+    /// Approves or refuses; an approved device may drive playback.
     pub fn respond(self, allow: bool) {
-        let _ = self.reply.send(allow);
+        self.respond_with(allow, true);
+    }
+
+    /// Approves or refuses, with the owner's choice for the control permission.
+    pub fn respond_with(self, allow: bool, allow_control: bool) {
+        let _ = self.reply.send(PairDecision {
+            approved: allow,
+            allow_control: allow && allow_control,
+        });
     }
 }
 
@@ -71,6 +98,10 @@ impl ChannelApprover {
 
 impl PairApprover for ChannelApprover {
     fn approve(&self, request: &PairApproval) -> bool {
+        self.decide(request).approved
+    }
+
+    fn decide(&self, request: &PairApproval) -> PairDecision {
         let (reply, answer) = mpsc::sync_channel(1);
         let sent = self
             .tx
@@ -81,7 +112,14 @@ impl PairApprover for ChannelApprover {
                 reply,
             })
             .is_ok();
-        sent && answer.recv_timeout(self.timeout).unwrap_or(false)
+        let refused = PairDecision {
+            approved: false,
+            allow_control: false,
+        };
+        if !sent {
+            return refused;
+        }
+        answer.recv_timeout(self.timeout).unwrap_or(refused)
     }
 }
 

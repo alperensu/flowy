@@ -23,7 +23,7 @@ pub use gateway::{GATEWAY_HEADER, LanGateway, upstream_readers};
 pub use interfaces::{LanInterface, broadcast_of, private_interfaces};
 pub use pairing::{
     ApprovalRequest, Attempt, ChannelApprover, FixedApprover, PairApproval, PairApprover,
-    PairingOffer,
+    PairDecision, PairingOffer,
 };
 pub use receiver::{
     DEFAULT_OFFLINE_QUOTA, LanReceiver, MAX_OFFLINE_TRACK_BYTES, PairCancel, ReceiverConfig,

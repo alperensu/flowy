@@ -621,6 +621,10 @@ msgstr "ネットワークエラー"
 msgid "Ağdan akıtılıyor"
 msgstr "ネットワークからストリーミング中"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
+msgstr "下のスイッチがオンの場合、このデバイスはこのパソコンで再生中の音楽を遠隔操作（停止、次の曲、音量）することもできます。必要なら今オフにできます。ペアリング後もデバイスのカードからいつでも変更できます。"
+
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "B noktası"
 msgstr "B地点"

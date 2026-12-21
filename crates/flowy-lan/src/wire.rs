@@ -212,6 +212,10 @@ pub struct HelloPerms {
     pub control: bool,
     /// Always false in S1 (no remote library writes).
     pub edits: bool,
+    /// The device's permission epoch on this host: it moves whenever the host changes or
+    /// revokes the device's control permission. Commands carry the epoch they were queued under.
+    #[serde(default)]
+    pub epoch: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +543,10 @@ pub enum LiveEvent {
         ttl_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expect_gen: Option<u64>,
+        /// The host's permission epoch for this device when the command was queued: the
+        /// receiver runs it only while that is still the epoch it last heard of.
+        #[serde(default)]
+        perm_epoch: u64,
         op: LanRemoteOp,
     },
     Keepalive,
@@ -553,6 +561,12 @@ pub struct EventsResponse {
     #[serde(default)]
     pub resync: bool,
     pub events: Vec<LiveEvent>,
+    /// The device's permission epoch on the host at the time of this answer.
+    #[serde(default)]
+    pub perm_epoch: u64,
+    /// Whether the device may drive playback right now (the receiver's cached permission).
+    #[serde(default)]
+    pub control: bool,
 }
 
 /// The UDP announcement a host broadcasts: who it is and where its server listens. It is only a

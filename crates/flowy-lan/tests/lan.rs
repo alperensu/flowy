@@ -2326,6 +2326,12 @@ mod live {
     #[test]
     fn the_requester_is_the_authenticated_device_and_bad_bodies_are_refused() {
         let l = live();
+        // The command budget counts every request, bad ones too (it is taken before the body is
+        // read), so the burst is paced under it.
+        let paced = |c: &LanClient, path: &str, b: &str| {
+            std::thread::sleep(Duration::from_millis(120));
+            post_raw(c, path, b)
+        };
         let s = session();
         let body = |extra: &str, op: &str| {
             format!(
@@ -2336,7 +2342,7 @@ mod live {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         // A spoofed requester field is accepted and thrown away.
         let ok = body(r#","requester":"somebody-else""#, r#"{"kind":"next"}"#);
-        assert_eq!(post_raw(&l.client, "/v2/remote", &ok), 200);
+        assert_eq!(paced(&l.client, "/v2/remote", &ok), 200);
         assert_eq!(l.core.requesters.lock().unwrap().last(), Some(&l.device));
         // Unknown op, unknown envelope field, extra field on every op shape, missing field,
         // out-of-range values: all 400.
@@ -2360,7 +2366,7 @@ mod live {
             body("", r#"{"kind":"next"}"#).replace(&s, "not-a-uuid"),
             body("", r#"{"kind":"next"}"#).replace("\"host\"", "\"other-device\""),
         ] {
-            assert_eq!(post_raw(&l.client, "/v2/remote", &bad), 400, "{bad}");
+            assert_eq!(paced(&l.client, "/v2/remote", &bad), 400, "{bad}");
         }
         // Every accepted op shape.
         for op in [
@@ -2373,13 +2379,9 @@ mod live {
             r#"{"kind":"set_shuffle","on":true}"#,
             r#"{"kind":"set_repeat","mode":"one"}"#,
         ] {
-            assert_eq!(
-                post_raw(&l.client, "/v2/remote", &body("", op)),
-                200,
-                "{op}"
-            );
+            assert_eq!(paced(&l.client, "/v2/remote", &body("", op)), 200, "{op}");
         }
-        assert_eq!(post_raw(&l.client, "/v2/remote", "not json"), 400);
+        assert_eq!(paced(&l.client, "/v2/remote", "not json"), 400);
     }
 
     #[test]
@@ -2573,6 +2575,231 @@ mod live {
         for t in threads {
             assert!(t.join().unwrap().is_ok());
         }
+    }
+
+    /// C1/F1/F3 (host side): a control flip kills the commands queued under the old epoch even
+    /// when the permission looks the same again, and the device is told the new epoch.
+    #[test]
+    fn a_command_queued_before_a_control_flip_never_reaches_the_device() {
+        let l = live();
+        let first = l.client.poll_events(0, 1).unwrap();
+        assert!(first.control);
+        l.fx.host
+            .send_command(&l.device, LanRemoteOp::Next, None)
+            .unwrap();
+        // Off and on again: same permission as before, a different epoch.
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        l.fx.host.set_device_control(&l.device, true).unwrap();
+        let after = l.client.poll_events(first.seq, 1).unwrap();
+        assert!(
+            after
+                .events
+                .iter()
+                .all(|e| !matches!(e, LiveEvent::Command { .. })),
+            "{:?}",
+            after.events
+        );
+        assert!(after.control);
+        assert_ne!(after.perm_epoch, first.perm_epoch);
+        assert_eq!(
+            l.client.hello().unwrap().perms.epoch,
+            after.perm_epoch,
+            "hello and events agree on the epoch"
+        );
+        // A command queued now carries the new epoch.
+        l.fx.host
+            .send_command(&l.device, LanRemoteOp::Next, None)
+            .unwrap();
+        let again = l.client.poll_events(after.seq, 1).unwrap();
+        match again.events.as_slice() {
+            [LiveEvent::Command { perm_epoch, .. }] => assert_eq!(*perm_epoch, after.perm_epoch),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// C2/F1: a permission change wakes the open poll at once and the answer says what the
+    /// device may do now (the phone refreshes its cached permission from it).
+    #[test]
+    fn a_control_change_closes_the_open_poll_and_tells_the_device() {
+        let l = live();
+        let first = l.client.poll_events(0, 1).unwrap();
+        assert!(first.control);
+        let mut since = first.seq;
+        let mut epoch = first.perm_epoch;
+        for allow in [false, true] {
+            let c = l.client.clone();
+            let s = since;
+            let t = std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                (c.poll_events(s, 20), start.elapsed())
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            l.fx.host.set_device_control(&l.device, allow).unwrap();
+            let (res, took) = t.join().unwrap();
+            assert!(took < Duration::from_secs(5), "{took:?}");
+            let r = res.unwrap();
+            assert_eq!(r.control, allow);
+            assert_ne!(r.perm_epoch, epoch);
+            assert!(
+                r.events
+                    .iter()
+                    .all(|e| !matches!(e, LiveEvent::Command { .. }))
+            );
+            since = r.seq;
+            epoch = r.perm_epoch;
+        }
+    }
+
+    /// F2: a device holds one poll slot however many polls it opens: each newer poll wakes and
+    /// replaces the older one, and none of them is refused as busy.
+    #[test]
+    fn one_device_holds_one_poll_slot_and_a_newer_poll_replaces_the_older() {
+        let l = live();
+        let first = l.client.poll_events(0, 1).unwrap();
+        let mut threads = Vec::new();
+        for _ in 0..6 {
+            let c = l.client.clone();
+            let since = first.seq;
+            threads.push(std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                (c.poll_events(since, 20), start.elapsed())
+            }));
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let last = threads.pop().unwrap();
+        for t in threads {
+            let (res, took) = t.join().unwrap();
+            assert!(res.is_ok(), "{res:?}");
+            assert!(took < Duration::from_secs(5), "{took:?}");
+        }
+        // The newest poll is the one still waiting; a permission change ends it.
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        let (res, took) = last.join().unwrap();
+        assert!(res.is_ok(), "{res:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// F5: the budget (and the sender's reader slots) are taken before a body is read, so bad
+    /// bodies cost the budget like good ones.
+    #[test]
+    fn the_budget_is_taken_before_a_body_is_read() {
+        let l = live();
+        let mut limited = 0;
+        for _ in 0..40 {
+            match post_raw(&l.client, "/v2/remote", "garbage") {
+                429 => limited += 1,
+                other => assert_eq!(other, 400),
+            }
+        }
+        assert!(limited >= 5, "limited={limited}");
+    }
+
+    /// F1 (High): a permission change that lands after the events answer was made, before its
+    /// first byte, cuts that body (it is a guarded body, not a plain one).
+    #[test]
+    fn a_control_off_after_the_events_answer_was_made_cuts_its_body() {
+        for revoke in [false, true] {
+            let fx = fixture_with(5000, 600, &[1000]);
+            fx.start();
+            let rec = fx.pair();
+            let client = fx.receiver.client(&rec.host_id).unwrap();
+            // An unknown `since` is answered at once (a resync) and then held back.
+            let c = client.clone();
+            let worker = std::thread::spawn(move || c.poll_events(u64::MAX, 1));
+            std::thread::sleep(Duration::from_millis(250));
+            if revoke {
+                fx.host.revoke_device(&rec.device_id).unwrap();
+            } else {
+                fx.host.set_device_control(&rec.device_id, false).unwrap();
+            }
+            assert!(worker.join().unwrap().is_err(), "revoke={revoke}");
+        }
+    }
+
+    /// F1: with control off neither a woken poll nor a resync snapshot shows what the host plays.
+    #[test]
+    fn control_off_hides_the_hosts_player_in_a_woken_poll_and_in_a_snapshot() {
+        let l = live();
+        l.fx.host.publish_host_presence(playing("Gizli şarkı"));
+        let has_player = |r: &EventsResponse| {
+            r.events
+                .iter()
+                .any(|e| matches!(e, LiveEvent::Player { .. }))
+        };
+        let snap = l.client.poll_events(u64::MAX, 1).unwrap();
+        assert!(snap.resync && has_player(&snap));
+        let c = l.client.clone();
+        let since = snap.seq;
+        let t = std::thread::spawn(move || c.poll_events(since, 20));
+        std::thread::sleep(Duration::from_millis(300));
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        let woken = t.join().unwrap().unwrap();
+        assert!(!woken.control && !has_player(&woken), "{:?}", woken.events);
+        let snap = l.client.poll_events(u64::MAX, 1).unwrap();
+        assert!(snap.resync && !snap.control && !has_player(&snap));
+    }
+
+    /// C1/C2: a permission change while no poll was open is noticed by the next poll at once,
+    /// through the epoch the device says it last heard of.
+    #[test]
+    fn a_change_while_no_poll_was_open_answers_the_next_poll_at_once() {
+        let l = live();
+        let first = l.client.poll_events(0, 1).unwrap();
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        let t = std::time::Instant::now();
+        let r = l
+            .client
+            .poll_events_known(first.seq, 20, Some(first.perm_epoch))
+            .unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        assert!(!r.control && r.perm_epoch != first.perm_epoch);
+        // Knowing the current epoch, the poll waits as usual.
+        let t = std::time::Instant::now();
+        let r2 = l
+            .client
+            .poll_events_known(r.seq, 1, Some(r.perm_epoch))
+            .unwrap();
+        assert!(t.elapsed() >= Duration::from_millis(800));
+        assert_eq!(r2.perm_epoch, r.perm_epoch);
+    }
+
+    struct NoControlApprover;
+
+    impl PairApprover for NoControlApprover {
+        fn approve(&self, _r: &flowy_lan::PairApproval) -> bool {
+            true
+        }
+        fn decide(&self, _r: &flowy_lan::PairApproval) -> flowy_lan::PairDecision {
+            flowy_lan::PairDecision {
+                approved: true,
+                allow_control: false,
+            }
+        }
+    }
+
+    /// F8: the owner's choice in the approval dialog is the device's control permission from its
+    /// first moment on.
+    #[test]
+    fn the_owner_can_pair_a_device_without_the_control_permission() {
+        let fx = Fixture::with(
+            HostConfig {
+                allow_loopback: true,
+                revision_recheck: Duration::ZERO,
+                ..HostConfig::default()
+            },
+            Arc::new(NoControlApprover),
+            &[1000],
+        );
+        fx.start();
+        let rec = fx.pair();
+        let client = fx.receiver.client(&rec.host_id).unwrap();
+        assert!(!client.hello().unwrap().perms.control);
+        assert!(!fx.host.devices().unwrap()[0].allow_control);
+        assert_eq!(
+            fx.host
+                .send_command(&rec.device_id, LanRemoteOp::Next, None),
+            Err(flowy_lan::SendError::Denied)
+        );
     }
 
     #[test]

@@ -629,6 +629,10 @@ msgstr "Ошибка сети"
 msgid "Ağdan akıtılıyor"
 msgstr "Воспроизводится из сети"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
+msgstr "Если переключатель ниже включён, это устройство также сможет удалённо управлять музыкой, играющей на этом компьютере (остановка, следующий трек, громкость). При желании отключите его сейчас; после сопряжения его можно изменить в любой момент на карточке устройства."
+
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "B noktası"
 msgstr "Точка B"

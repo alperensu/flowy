@@ -223,9 +223,24 @@ impl LanClient {
 
     /// `GET /v2/events`: waits up to `wait` seconds (1..=20) for news after `since`.
     pub fn poll_events(&self, since: u64, wait: u64) -> Result<EventsResponse, LanError> {
+        self.poll_events_known(since, wait, None)
+    }
+
+    /// Like [`LanClient::poll_events`], also telling the host which permission epoch this
+    /// device last heard of: when it is not the current one the host answers at once.
+    pub fn poll_events_known(
+        &self,
+        since: u64,
+        wait: u64,
+        known_epoch: Option<u64>,
+    ) -> Result<EventsResponse, LanError> {
+        let mut query = vec![("since", since.to_string()), ("wait", wait.to_string())];
+        if let Some(e) = known_epoch {
+            query.push(("epoch", e.to_string()));
+        }
         let resp = self
             .authed(self.http.get(format!("{}/v2/events", self.base)))
-            .query(&[("since", since.to_string()), ("wait", wait.to_string())])
+            .query(&query)
             .timeout(Duration::from_secs(wait.min(20) + 15))
             .send()
             .map_err(LanError::from_reqwest)?;

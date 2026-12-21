@@ -318,7 +318,11 @@ impl LanReceiver {
         if hello.host_id != host_id || hello.proto < crate::wire::PROTO_V2 {
             return Err(LanError::Protocol("cihaz kimliği eşleşmedi".into()));
         }
-        self.set_endpoint(host_id, address, port).map_err(other)
+        // Only while the row is still the pairing that was verified: a re-pairing that landed
+        // during the (slow) hello keeps its own address.
+        self.store
+            .lan_host_set_endpoint_if(&host, &address.to_string(), port)
+            .map_err(other)
     }
 
     /// Forgets a host: token, mirror and offline copies are removed.

@@ -625,6 +625,10 @@ msgstr "Erro de rede"
 msgid "Ağdan akıtılıyor"
 msgstr "Transmitindo pela rede"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
+msgstr "Se o interruptor abaixo estiver ligado, este dispositivo também poderá controlar a distância a música que toca neste computador (parar, próxima faixa, volume). Desligue agora, se quiser; depois do pareamento você também pode mudar isso quando quiser no cartão do dispositivo."
+
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "B noktası"
 msgstr "Ponto B"

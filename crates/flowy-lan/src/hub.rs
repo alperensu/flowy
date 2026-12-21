@@ -60,6 +60,9 @@ struct Queued {
     kind: Kind,
     /// Commands only: when the host-side deadline passes.
     expires: Option<Instant>,
+    /// Commands only: the device's permission epoch when the command was queued. A command
+    /// queued under an older epoch than the current one never goes out.
+    epoch: u64,
 }
 
 #[derive(Default)]
@@ -97,6 +100,9 @@ struct Inner {
     seq: u64,
     tick: u64,
     queues: HashMap<String, DevQueue>,
+    /// Per-device permission epochs (see [`LiveHub::bump_epoch`]); absent = 0.
+    epochs: HashMap<String, u64>,
+    epoch_seq: u64,
     host_presence: Option<PresenceReport>,
     presence: HashMap<String, (PresenceReport, Instant)>,
     windows: HashMap<(String, String), Window>,
@@ -112,6 +118,8 @@ pub(crate) struct LiveHub {
 /// What `events_for` found.
 pub(crate) struct Delivery {
     pub seq: u64,
+    /// The device's permission epoch at delivery.
+    pub perm_epoch: u64,
     pub resync: bool,
     pub events: Vec<LiveEvent>,
 }
@@ -218,6 +226,7 @@ impl LiveHub {
                 bytes,
                 kind: Kind::Catalog,
                 expires: None,
+                epoch: 0,
             });
         }
         drop(g);
@@ -244,6 +253,7 @@ impl LiveHub {
                 bytes,
                 kind: Kind::Player,
                 expires: None,
+                epoch: 0,
             });
         }
         drop(g);
@@ -273,11 +283,13 @@ impl LiveHub {
             }
         }
         g.seq = seq_next;
+        let epoch = g.epochs.get(device).copied().unwrap_or(0);
         let ev = LiveEvent::Command {
             session: session.to_string(),
             n,
             ttl_ms: 0,
             expect_gen,
+            perm_epoch: epoch,
             op,
         };
         let bytes = size_of(&ev);
@@ -288,6 +300,7 @@ impl LiveHub {
             bytes,
             kind: Kind::Command,
             expires: Some(deadline),
+            epoch,
         });
         drop(g);
         self.notify.notify_waiters();
@@ -308,6 +321,7 @@ impl LiveHub {
     ) -> Result<Delivery, QueueError> {
         let mut g = self.lock();
         let seq_now = g.seq;
+        let epoch = g.epochs.get(device).copied().unwrap_or(0);
         let q = g.lock_free_queue(device)?;
         let resync = since > seq_now || since < q.floor;
         if resync {
@@ -317,6 +331,7 @@ impl LiveHub {
             q.floor = 0;
             return Ok(Delivery {
                 seq: seq_now,
+                perm_epoch: epoch,
                 resync: true,
                 events: Vec::new(),
             });
@@ -326,7 +341,9 @@ impl LiveHub {
         let mut bytes = 0;
         for e in q.events.drain(..) {
             let expired = e.expires.is_some_and(|d| d <= now);
-            if e.seq > since && !expired {
+            // A command queued under an older permission epoch is dead for good.
+            let stale = e.kind == Kind::Command && e.epoch != epoch;
+            if e.seq > since && !expired && !stale {
                 bytes += e.bytes;
                 kept.push_back(e);
             }
@@ -351,6 +368,7 @@ impl LiveHub {
                         session,
                         n,
                         expect_gen,
+                        perm_epoch,
                         op,
                         ..
                     },
@@ -360,6 +378,7 @@ impl LiveHub {
                     n: *n,
                     ttl_ms: deadline.saturating_duration_since(now).as_millis() as u64,
                     expect_gen: *expect_gen,
+                    perm_epoch: *perm_epoch,
                     op: *op,
                 },
                 (other, _) => other.clone(),
@@ -381,6 +400,7 @@ impl LiveHub {
         };
         Ok(Delivery {
             seq,
+            perm_epoch: epoch,
             resync: false,
             events: out,
         })
@@ -410,13 +430,17 @@ impl LiveHub {
 
     // ----- long poll bookkeeping -----
 
-    /// Marks a new long poll of the device; an older one sees `poll_current` turn false.
+    /// Marks a new long poll of the device and wakes the older one, which sees `poll_current`
+    /// turn false and ends at once (so a device never holds more than one open poll).
     pub(crate) fn begin_poll(&self, device: &str, now: Instant) -> Result<u64, QueueError> {
         let mut g = self.lock();
         let q = g.lock_free_queue(device)?;
         q.poll_gen += 1;
         q.last_poll = Some(now);
-        Ok(q.poll_gen)
+        let poll_gen = q.poll_gen;
+        drop(g);
+        self.notify.notify_waiters();
+        Ok(poll_gen)
     }
 
     pub(crate) fn poll_current(&self, device: &str, poll_gen: u64) -> bool {
@@ -470,6 +494,7 @@ impl LiveHub {
         let mut g = self.lock();
         g.presence.remove(device);
         g.queues.remove(device);
+        g.epochs.remove(device);
         g.windows.retain(|(r, _), _| r != device);
         g.rates.retain(|(d, _), _| d != device);
         drop(g);
@@ -488,6 +513,24 @@ impl LiveHub {
         g.windows.retain(|(r, _), _| r != device);
         drop(g);
         self.notify.notify_waiters();
+    }
+
+    // ----- permission epochs -----
+
+    /// The device's permission changed (control on or off): every command queued under the
+    /// old epoch is dead, and the epoch the device is told about moves.
+    pub(crate) fn bump_epoch(&self, device: &str) -> u64 {
+        let mut g = self.lock();
+        g.epoch_seq += 1;
+        let e = g.epoch_seq;
+        g.epochs.insert(device.to_string(), e);
+        drop(g);
+        self.notify.notify_waiters();
+        e
+    }
+
+    pub(crate) fn epoch_of(&self, device: &str) -> u64 {
+        self.lock().epochs.get(device).copied().unwrap_or(0)
     }
 
     // ----- replay windows -----
@@ -744,6 +787,29 @@ mod tests {
         assert!(hub.allow("b", RateKind::Command, t));
         // A second later the budget is back.
         assert!(hub.allow("a", RateKind::Command, t + Duration::from_millis(1100)));
+    }
+
+    #[test]
+    fn a_command_queued_under_an_older_epoch_never_goes_out() {
+        let hub = LiveHub::new();
+        cmd(&hub, "d", 1).unwrap();
+        let before = hub.epoch_of("d");
+        let e = hub.bump_epoch("d");
+        assert_ne!(e, before);
+        // Control comes back (the epoch moved twice): the old command is still dead.
+        let d = hub.events_for("d", 0, true, now()).unwrap();
+        assert!(d.events.is_empty());
+        assert_eq!(d.perm_epoch, e);
+        // A command queued now carries the new epoch and goes out.
+        cmd(&hub, "d", 2).unwrap();
+        let d = hub.events_for("d", 0, true, now()).unwrap();
+        assert!(matches!(
+            d.events.as_slice(),
+            [LiveEvent::Command { perm_epoch, .. }] if *perm_epoch == e
+        ));
+        // A revoked device starts from nothing again.
+        hub.drop_device("d");
+        assert_eq!(hub.epoch_of("d"), 0);
     }
 
     #[test]

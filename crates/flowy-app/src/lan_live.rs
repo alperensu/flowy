@@ -123,12 +123,25 @@ struct Live {
     host_presence: HashMap<String, (PresenceReport, Instant)>,
     /// Bilgisayara komut gönderebilir miyiz (rıza + izin).
     can_control: HashMap<String, bool>,
-    /// Hostun komutlarında tekrar koruması: (host, oturum) → son `n`.
-    last_cmd: HashMap<(String, String), u64>,
+    /// Hostun komutlarında tekrar koruması: (host, oturum) → (son `n`, son kullanım sırası).
+    /// Her host için en çok [`MAX_CMD_SESSIONS_PER_HOST`] oturum tutulur (en eski atılır).
+    last_cmd: HashMap<(String, String), (u64, u64)>,
+    cmd_tick: u64,
+    /// Her bağlı bilgisayarın bu cihaz için son bildirdiği izin dönemi. Girdi yoksa bağlantı
+    /// yoktur (unutuldu ya da koptu): o bilgisayarın komutları yürütülmez.
+    host_epoch: HashMap<String, u64>,
+    /// Her bilgisayarın olay döngüsünü durduran bayrak (unutulunca hemen kapatılır).
+    stops: HashMap<String, Arc<AtomicBool>>,
 }
 
+/// Bir bilgisayardan en çok bu kadar komut oturumu hatırlanır.
+const MAX_CMD_SESSIONS_PER_HOST: usize = 8;
+/// Bir bilgisayarın komut kuyruğu; dolunca yenisi atılır.
+const CMD_QUEUE: usize = 32;
+
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
-/// Diğer cihazlar bu cihazda çalmayı yönetebilsin (telefon rızası, varsayılan açık).
+/// Diğer cihazlar bu cihazda çalmayı yönetebilsin (telefon rızası, varsayılan açık; kayıtlı
+/// değer `load_accept` ile arayüz yayımlanmadan önce yüklenir).
 static ACCEPT: AtomicBool = AtomicBool::new(true);
 /// Bağlantı/rıza değişince artar: yolda olan komutlar yürütme noktasında bunu görür.
 static LINK_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -146,6 +159,9 @@ fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> R {
         host_presence: HashMap::new(),
         can_control: HashMap::new(),
         last_cmd: HashMap::new(),
+        cmd_tick: 0,
+        host_epoch: HashMap::new(),
+        stops: HashMap::new(),
     });
     f(l)
 }
@@ -199,7 +215,7 @@ fn current_presence() -> Option<(PresenceReport, Instant)> {
         let (pos, dur, at) = l.position;
         // Çalıyorsa konum, son bildirimden bu yana geçen süreyle ilerletilir.
         let pos = if matches!(np.state, flowy_audio::PlaybackState::Playing) {
-            pos + at.elapsed().as_millis() as u64
+            pos.saturating_add(at.elapsed().as_millis() as u64)
         } else {
             pos
         };
@@ -222,6 +238,46 @@ pub fn host_presence(host_id: &str) -> Option<(PresenceReport, Duration)> {
 
 pub fn can_control_host(host_id: &str) -> bool {
     with_live(|l| l.can_control.get(host_id).copied().unwrap_or(false))
+}
+
+/// Bilgisayarın bu cihaz için bildirdiği izin dönemi ve kumanda izni (yanıtlardan). Döngü
+/// durdurulmuşsa (unutuldu) hiçbir şey yazılmaz. `true`: değer değişti.
+fn note_host_state(host_id: &str, stop: &AtomicBool, epoch: u64, control: bool) -> bool {
+    with_live(|l| {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let e = l.host_epoch.insert(host_id.to_string(), epoch);
+        let c = l.can_control.insert(host_id.to_string(), control);
+        e != Some(epoch) || c != Some(control)
+    })
+}
+
+pub fn host_epoch(host_id: &str) -> Option<u64> {
+    with_live(|l| l.host_epoch.get(host_id).copied())
+}
+
+/// Bilgisayarla ilgili bütün canlı durumu siler ve yolda olan komutları geçersiz kılar.
+fn forget_state(host_id: &str) {
+    with_live(|l| {
+        l.host_presence.remove(host_id);
+        l.can_control.remove(host_id);
+        l.host_epoch.remove(host_id);
+        l.last_cmd.retain(|(h, _), _| h != host_id);
+        l.stops.remove(host_id);
+    });
+    LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Kullanıcı bir bilgisayarı unuttu: olay döngüsü hemen durur, o bilgisayarın komutları artık
+/// yürütülmez (yolda olanlar yürütme noktasında reddedilir).
+pub fn on_host_forgotten(host_id: &str) {
+    let flag = with_live(|l| l.stops.get(host_id).cloned());
+    if let Some(f) = flag {
+        f.store(true, Ordering::SeqCst);
+    }
+    forget_state(host_id);
+    crate::pages::devices::live_changed();
 }
 
 // ---- Uzaktan komut: çekirdekte yürütme ---------------------------------------------------
@@ -248,43 +304,77 @@ impl RemoteHandler for AppHandler {
     }
 }
 
-/// Hostun gönderdiği bir komut (telefonda): tekrar ve rıza denetimi, sonra çekirdekte yürütme.
+/// Hostun gönderdiği bir komut (telefonda): rıza, bağlantı, tekrar ve izin dönemi denetimi,
+/// sonra bu bilgisayarın sınırlı kuyruğuna. `true`: kuyruğa alındı.
+#[allow(clippy::too_many_arguments)]
 fn run_host_command(
     host_id: &str,
+    queue: &std::sync::mpsc::SyncSender<RemoteExec>,
     session: String,
     n: u64,
     ttl_ms: u64,
     expect_gen: Option<u64>,
+    cmd_epoch: u64,
     op: LanRemoteOp,
-) {
+) -> bool {
+    if !accepting_control() || !flowy_store::is_uuid_like(&session) {
+        return false;
+    }
     let fresh = with_live(|l| {
-        let last = l
-            .last_cmd
-            .entry((host_id.to_string(), session))
-            .or_insert(0);
-        if n > *last {
-            *last = n;
+        // Bağlantı yoksa (unutuldu) ya da komut eski izin döneminden kaldıysa yürütülmez.
+        if l.host_epoch.get(host_id) != Some(&cmd_epoch) {
+            return false;
+        }
+        l.cmd_tick += 1;
+        let tick = l.cmd_tick;
+        let key = (host_id.to_string(), session);
+        if !l.last_cmd.contains_key(&key) {
+            let oldest = {
+                let mine: Vec<_> = l
+                    .last_cmd
+                    .iter()
+                    .filter(|((h, _), _)| h == host_id)
+                    .map(|(k, (_, used))| (k.clone(), *used))
+                    .collect();
+                (mine.len() >= MAX_CMD_SESSIONS_PER_HOST)
+                    .then(|| mine.into_iter().min_by_key(|(_, used)| *used))
+                    .flatten()
+            };
+            if let Some((k, _)) = oldest {
+                l.last_cmd.remove(&k);
+            }
+        }
+        let entry = l.last_cmd.entry(key).or_insert((0, tick));
+        entry.1 = tick;
+        if n > entry.0 {
+            entry.0 = n;
             true
         } else {
             false
         }
     });
     if !fresh {
-        return;
+        return false;
     }
-    let epoch = LINK_EPOCH.load(Ordering::SeqCst);
+    let link = LINK_EPOCH.load(Ordering::SeqCst);
+    let host = host_id.to_string();
     let exec = RemoteExec {
         requester: flowy_lan::wire::FROM_HOST.to_string(),
         op,
         expect_gen,
         deadline: Instant::now() + Duration::from_millis(ttl_ms.min(10_000)),
-        permitted: Arc::new(move || {
-            accepting_control() && LINK_EPOCH.load(Ordering::SeqCst) == epoch
-        }),
+        // Yürütme noktasında yeniden okunur: rıza, bağlantı dönemi ve bilgisayarın izin dönemi.
+        permitted: Arc::new(move || command_permitted(&host, link, cmd_epoch)),
     };
-    std::thread::spawn(move || {
-        AppHandler.execute(exec);
-    });
+    queue.try_send(exec).is_ok()
+}
+
+/// Telefondaki yürütme noktası denetimi: rıza açık, bağlantı aynı dönemde, bilgisayar hâlâ
+/// eşleşmiş ve komutun yazıldığı izin dönemi bilgisayarın son bildirdiğiyle aynı.
+fn command_permitted(host_id: &str, link: u64, cmd_epoch: u64) -> bool {
+    accepting_control()
+        && LINK_EPOCH.load(Ordering::SeqCst) == link
+        && with_live(|l| l.host_epoch.get(host_id) == Some(&cmd_epoch))
 }
 
 /// Bilgisayara komut gönderir (telefondan masaüstüne). Sonuç: host ne dedi.
@@ -350,7 +440,7 @@ pub fn needs_send(
     }
     // Konum beklenenden çok saptıysa (sarma) hemen.
     let expected = if p.playing {
-        p.position_ms + elapsed.as_millis() as u64
+        p.position_ms.saturating_add(elapsed.as_millis() as u64)
     } else {
         p.position_ms
     };
@@ -360,6 +450,9 @@ pub fn needs_send(
 fn pusher(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     let mut last_host: Option<(PresenceReport, Instant)> = None;
     let mut last_peer: HashMap<String, (PresenceReport, Instant)> = HashMap::new();
+    // Bilgisayarın izin dönemi değişince (kumanda kapatılıp açıldı) rapor yeniden gider: host
+    // kapatıldığında bu cihazın durumunu unutmuştur.
+    let mut seen_epoch: HashMap<String, u64> = HashMap::new();
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_secs(1));
         let Some((report, _)) = current_presence() else {
@@ -374,7 +467,13 @@ fn pusher(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         }
         for h in service.receiver().hosts().unwrap_or_default() {
             if !can_control_host(&h.host_id) {
+                last_peer.remove(&h.host_id);
+                seen_epoch.remove(&h.host_id);
                 continue;
+            }
+            let epoch = host_epoch(&h.host_id).unwrap_or(0);
+            if seen_epoch.insert(h.host_id.clone(), epoch) != Some(epoch) {
+                last_peer.remove(&h.host_id);
             }
             let prev = last_peer.get(&h.host_id).map(|(p, t)| (p, *t));
             if !needs_send(prev, &report, at) {
@@ -389,6 +488,7 @@ fn pusher(service: Arc<LanService>, stop: Arc<AtomicBool>) {
                     last_peer.insert(h.host_id.clone(), (report.clone(), at));
                 }
                 Err(LanError::Refused(code)) if code == "control_off" => {
+                    last_peer.remove(&h.host_id);
                     with_live(|l| l.can_control.insert(h.host_id.clone(), false));
                 }
                 Err(_) => {}
@@ -424,6 +524,16 @@ impl LoopCtx {
 /// Bir eşleşmiş bilgisayar için canlı bağlantı. Eski (v0.4.2) host `/v2`'ye 404 dönerse
 /// sessizce biter; v1 çalışmaya devam eder.
 fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
+    // Bu bilgisayarın komutları tek iş parçacığında, sınırlı kuyrukla, sırayla çalışır.
+    let (queue, jobs) = std::sync::mpsc::sync_channel::<RemoteExec>(CMD_QUEUE);
+    std::thread::Builder::new()
+        .name("flowy-lan-live-cmd".into())
+        .spawn(move || {
+            for exec in jobs {
+                AppHandler.execute(exec);
+            }
+        })
+        .ok();
     let mut failures = 0usize;
     let mut discovery: Option<Discovery> = None;
     while !ctx.stop.load(Ordering::SeqCst) && ctx.host_exists() {
@@ -438,20 +548,24 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
             Ok(h) => {
                 failures = 0;
                 discovery = None;
-                let control = h.perms.control;
-                with_live(|l| l.can_control.insert(ctx.host_id.clone(), control));
+                note_host_state(&ctx.host_id, &ctx.stop, h.perms.epoch, h.perms.control);
                 LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
                 // İlk yoklama: host bilinmeyen `since` için anlık görüntü (resync) yollar.
                 let mut since = u64::MAX;
                 crate::pages::devices::request_refresh(&ctx.host_id);
                 crate::pages::devices::live_changed();
-                if poll_until_broken(&ctx, &client, &mut since).is_err() {
+                if poll_until_broken(&ctx, &client, &mut since, &queue).is_err() {
                     // Yürütme noktasında rıza yeniden okunur: bağlantı değişti.
                     LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
                 }
+                if ctx.stop.load(Ordering::SeqCst) {
+                    // Unutuldu ya da yeniden başlatıldı: durumu `forget_state` / yeni döngü yönetir.
+                    return;
+                }
                 with_live(|l| {
                     l.host_presence.remove(&ctx.host_id);
-                    l.can_control.insert(ctx.host_id.clone(), false);
+                    l.can_control.remove(&ctx.host_id);
+                    l.host_epoch.remove(&ctx.host_id);
                 });
                 crate::pages::devices::live_changed();
             }
@@ -489,11 +603,23 @@ fn poll_until_broken(
     ctx: &LoopCtx,
     client: &flowy_lan::LanClient,
     since: &mut u64,
+    queue: &std::sync::mpsc::SyncSender<RemoteExec>,
 ) -> Result<(), ()> {
     while !ctx.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
-        let resp = client.poll_events(*since, 20).map_err(|_| ())?;
+        let known = host_epoch(&ctx.host_id);
+        let resp = client
+            .poll_events_known(*since, 20, known)
+            .map_err(|_| ())?;
+        // Yanıt yoldayken bilgisayar unutulmuş olabilir: hiçbir şey işlenmez.
+        if ctx.stop.load(Ordering::SeqCst) || !ctx.host_exists() {
+            return Err(());
+        }
         *since = resp.seq;
+        // İzin dönemi ve kumanda izni önce işlenir: bu yanıttaki komutlar yeni dönemle karşılaşır.
+        if note_host_state(&ctx.host_id, &ctx.stop, resp.perm_epoch, resp.control) {
+            crate::pages::devices::live_changed();
+        }
         let mut useful = false;
         for ev in resp.events {
             match ev {
@@ -503,6 +629,8 @@ fn poll_until_broken(
                 }
                 LiveEvent::Player { presence, .. } => {
                     useful = true;
+                    // Karşıdan gelen rapor saklanmadan önce temizlenir ve sınırlanır.
+                    let presence = presence.sanitized();
                     with_live(|l| {
                         l.host_presence
                             .insert(ctx.host_id.clone(), (presence, Instant::now()));
@@ -514,10 +642,19 @@ fn poll_until_broken(
                     n,
                     ttl_ms,
                     expect_gen,
+                    perm_epoch,
                     op,
                 } => {
-                    useful = true;
-                    run_host_command(&ctx.host_id, session, n, ttl_ms, expect_gen, op);
+                    useful |= run_host_command(
+                        &ctx.host_id,
+                        queue,
+                        session,
+                        n,
+                        ttl_ms,
+                        expect_gen,
+                        perm_epoch,
+                        op,
+                    );
                 }
                 LiveEvent::Keepalive => {}
             }
@@ -536,7 +673,6 @@ pub fn start(service: Arc<LanService>) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    load_accept(service.store());
     let stop = Arc::new(AtomicBool::new(false));
     service.host().set_remote_handler(Arc::new(AppHandler));
     service
@@ -562,12 +698,15 @@ pub fn start(service: Arc<LanService>) {
                     let keep = hosts.iter().any(|h| &h.host_id == id);
                     if !keep {
                         flag.store(true, Ordering::SeqCst);
+                        forget_state(id);
                     }
                     keep
                 });
                 for h in hosts {
                     let restart = match running.get(&h.host_id) {
                         None => true,
+                        // Durdurulmuş ama hâlâ eşleşmiş (unutulup yeniden eşleşti): yeniden başlat.
+                        Some((flag, _, _)) if flag.load(Ordering::SeqCst) => true,
                         // v1'de kalan host 10 dakikada bir yeniden denenir (güncellenmiş olabilir).
                         Some((_, v1, at)) => {
                             v1.load(Ordering::SeqCst) && at.elapsed() > Duration::from_secs(600)
@@ -583,6 +722,7 @@ pub fn start(service: Arc<LanService>) {
                         host_id: h.host_id.clone(),
                         stop: flag.clone(),
                     };
+                    with_live(|l| l.stops.insert(h.host_id.clone(), flag.clone()));
                     let v1c = v1.clone();
                     std::thread::Builder::new()
                         .name("flowy-lan-live-events".into())
@@ -682,6 +822,100 @@ mod tests {
             ),
             AppCommand::SetRepeat(RepeatMode::One)
         ));
+    }
+
+    const SESSION_A: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn queue() -> (
+        std::sync::mpsc::SyncSender<RemoteExec>,
+        std::sync::mpsc::Receiver<RemoteExec>,
+    ) {
+        std::sync::mpsc::sync_channel(CMD_QUEUE)
+    }
+
+    fn run(
+        host: &str,
+        tx: &std::sync::mpsc::SyncSender<RemoteExec>,
+        session: &str,
+        n: u64,
+        epoch: u64,
+    ) -> bool {
+        run_host_command(
+            host,
+            tx,
+            session.to_string(),
+            n,
+            5_000,
+            None,
+            epoch,
+            LanRemoteOp::Next,
+        )
+    }
+
+    /// C1/F3: a host command runs only while the link, the consent, the host's permission epoch
+    /// and the pairing all still stand at the execution point.
+    #[test]
+    fn a_host_command_dies_with_the_epoch_the_link_and_the_pairing() {
+        let host = "test-host-epoch";
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = queue();
+        // No link yet: refused.
+        assert!(!run(host, &tx, SESSION_A, 1, 7));
+        note_host_state(host, &stop, 7, true);
+        assert!(run(host, &tx, SESSION_A, 1, 7));
+        // Replayed and old-epoch commands are refused; so are bad session ids.
+        assert!(!run(host, &tx, SESSION_A, 1, 7));
+        assert!(!run(host, &tx, SESSION_A, 2, 6));
+        assert!(!run(host, &tx, "not-a-uuid", 1, 7));
+        let exec = rx.try_recv().unwrap();
+        assert!((exec.permitted)());
+        // The host turned control off and on again: the epoch moved, the delivered command dies.
+        note_host_state(host, &stop, 8, true);
+        assert!(!(exec.permitted)());
+        // Forgetting the host kills what is still in flight and clears its state.
+        assert!(run(host, &tx, SESSION_A, 2, 8));
+        let exec = rx.try_recv().unwrap();
+        assert!((exec.permitted)());
+        let flag = Arc::new(AtomicBool::new(false));
+        with_live(|l| l.stops.insert(host.to_string(), flag.clone()));
+        on_host_forgotten(host);
+        assert!(flag.load(Ordering::SeqCst));
+        assert!(!(exec.permitted)());
+        assert_eq!(host_epoch(host), None);
+        assert!(!can_control_host(host));
+        // A stopped loop cannot write state back.
+        assert!(!note_host_state(host, &flag, 9, true));
+        assert_eq!(host_epoch(host), None);
+    }
+
+    /// F4: sessions per host and queued commands are bounded.
+    #[test]
+    fn host_command_state_and_queue_are_bounded() {
+        let host = "test-host-bounds";
+        let stop = AtomicBool::new(false);
+        note_host_state(host, &stop, 1, true);
+        let (tx, _rx) = queue();
+        let mut queued = 0;
+        for i in 0..(CMD_QUEUE + 40) {
+            let session = format!("00000000-0000-4000-8000-{i:012}");
+            if run(host, &tx, &session, 1, 1) {
+                queued += 1;
+            }
+        }
+        assert_eq!(queued, CMD_QUEUE, "the queue is bounded");
+        let sessions = with_live(|l| l.last_cmd.keys().filter(|(h, _)| h == host).count());
+        assert!(sessions <= MAX_CMD_SESSIONS_PER_HOST, "{sessions}");
+    }
+
+    /// F7: arithmetic on a report from the other side never overflows.
+    #[test]
+    fn extreme_reports_do_not_overflow() {
+        let mut r = build_presence(&np(0.5, false), u64::MAX, Some(u64::MAX), 1, true, false);
+        r.volume_pct = u32::MAX;
+        let clean = r.clone().sanitized();
+        assert!(clean.position_ms <= 86_400_000 && clean.volume_pct <= 200);
+        let t = Instant::now();
+        let _ = needs_send(Some((&r, t)), &r, t + Duration::from_secs(1));
     }
 
     #[test]

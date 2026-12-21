@@ -625,6 +625,10 @@ msgstr "Network error"
 msgid "Ağdan akıtılıyor"
 msgstr "Streaming from the network"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
+msgstr "If the switch below is on, this device can also remotely control the music playing on this computer (stop, next track, volume). Turn it off now if you like; you can also change it any time from the device card after pairing."
+
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "B noktası"
 msgstr "Point B"

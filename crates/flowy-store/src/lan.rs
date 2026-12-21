@@ -580,7 +580,8 @@ impl Store {
                        TOTAL(unicode(id) * (position + 1)) || ':' ||
                        TOTAL(unicode(substr(id, -1)) * (position + 3)) FROM playlist_tracks),
                (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), 0) || ':' ||
-                       TOTAL(updated_at) FROM local_tracks),
+                       TOTAL(updated_at) || ':' || TOTAL(availability = 'available') || ':' ||
+                       TOTAL((availability = 'available') * rowid) FROM local_tracks),
                (SELECT COUNT(*) || ':' || TOTAL(playlist_id) FROM lan_published_playlists),
                (SELECT COUNT(*) || '' FROM lan_published_roots),
                (SELECT COALESCE(publish_likes, 0) || '' FROM lan_host_state WHERE id = 1)",
@@ -676,11 +677,29 @@ impl Store {
         label: &str,
         token_digest: &[u8; 32],
     ) -> anyhow::Result<()> {
+        self.lan_add_device_with_control(device_id, label, token_digest, true)
+    }
+
+    /// Like [`Store::lan_add_device`], with the owner's choice for "may drive playback" written
+    /// in the same statement.
+    pub fn lan_add_device_with_control(
+        &self,
+        device_id: &str,
+        label: &str,
+        token_digest: &[u8; 32],
+        allow_control: bool,
+    ) -> anyhow::Result<()> {
         self.conn().execute(
             "INSERT INTO lan_devices
                  (device_id, label, token_digest, state, created_at, allow_control)
-             VALUES (?1, ?2, ?3, 'active', ?4, 1)",
-            params![device_id, label, &token_digest[..], self.now()],
+             VALUES (?1, ?2, ?3, 'active', ?4, ?5)",
+            params![
+                device_id,
+                label,
+                &token_digest[..],
+                self.now(),
+                i64::from(allow_control)
+            ],
         )?;
         Ok(())
     }
@@ -842,6 +861,29 @@ impl Store {
         Ok(self.conn().execute(
             "UPDATE lan_hosts SET address = ?1, port = ?2 WHERE host_id = ?3",
             params![address, port, host_id],
+        )? > 0)
+    }
+
+    /// Like [`Store::lan_host_set_endpoint`], but only while the row is still the pairing the
+    /// caller verified (same pinned certificate, device id and pairing time): a re-pairing that
+    /// landed in between keeps its own address.
+    pub fn lan_host_set_endpoint_if(
+        &self,
+        host: &LanHostRecord,
+        address: &str,
+        port: u16,
+    ) -> anyhow::Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE lan_hosts SET address = ?1, port = ?2
+              WHERE host_id = ?3 AND fingerprint = ?4 AND device_id = ?5 AND paired_at = ?6",
+            params![
+                address,
+                port,
+                host.host_id,
+                host.fingerprint,
+                host.device_id,
+                host.paired_at
+            ],
         )? > 0)
     }
 
@@ -1523,6 +1565,66 @@ mod tests {
         assert_eq!(before, s.lan_library_stamp().unwrap());
     }
 
+    /// F6: a verified address is written only while the row is still the pairing it was
+    /// verified against; a re-pairing that landed in between keeps its own address.
+    #[test]
+    fn an_endpoint_update_waits_for_the_same_pairing() {
+        let s = Store::open_in_memory().unwrap();
+        let verified = host_record();
+        s.lan_host_put(&verified).unwrap();
+        // Same pairing: the update lands.
+        assert!(
+            s.lan_host_set_endpoint_if(&verified, "192.168.1.9", 4001)
+                .unwrap()
+        );
+        assert_eq!(s.lan_host(HOST).unwrap().unwrap().address, "192.168.1.9");
+        // The user re-paired meanwhile (new certificate, new device id, new time).
+        let mut repaired = verified.clone();
+        repaired.address = "192.168.1.77".into();
+        repaired.fingerprint = "fp2".into();
+        repaired.device_id = "dev2".into();
+        repaired.paired_at = 2;
+        s.lan_host_put(&repaired).unwrap();
+        assert!(
+            !s.lan_host_set_endpoint_if(&verified, "192.168.1.9", 4001)
+                .unwrap()
+        );
+        assert_eq!(s.lan_host(HOST).unwrap().unwrap().address, "192.168.1.77");
+    }
+
+    /// A scan that only flips a file's availability (deleted, or back unchanged) changes no
+    /// `updated_at`, yet the watcher stamp must move so the catalog is recomputed.
+    #[test]
+    fn the_library_stamp_follows_a_files_availability() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_state(HOST).unwrap();
+        s.conn()
+            .execute_batch(
+                "INSERT INTO local_roots (id, path, display_name, added_at) VALUES ('r', 'C:/M', 'M', 1);
+                 INSERT INTO local_tracks (id, root_id, rel_path, size_bytes, mtime_ms, container,
+                     title, artists_json, search_text, tag_sig, first_seen_at, updated_at)
+                 VALUES ('t', 'r', 'a.mp3', 1, 1, 'mp3', 'Şarkı', '[]', 'sarki', 's', 1, 1);",
+            )
+            .unwrap();
+        let available = s.lan_library_stamp().unwrap();
+        s.local_commit_scan(
+            "r",
+            s.local_begin_scan("r").unwrap(),
+            &[],
+            &[],
+            &["t".into()],
+            &|| false,
+        )
+        .unwrap();
+        let missing = s.lan_library_stamp().unwrap();
+        assert_ne!(available, missing, "deleting a file did not move the stamp");
+        let generation = s.local_begin_scan("r").unwrap();
+        s.local_commit_scan("r", generation, &[], &["t".into()], &[], &|| false)
+            .unwrap();
+        let back = s.lan_library_stamp().unwrap();
+        assert_ne!(missing, back, "a file coming back did not move the stamp");
+    }
+
     #[test]
     fn device_control_defaults_and_toggles() {
         let s = Store::open_in_memory().unwrap();
@@ -1543,6 +1645,10 @@ mod tests {
             s.lan_device_permissions("old").unwrap(),
             Some((true, false))
         );
+        // The owner can refuse control at pairing time: the device starts without it.
+        s.lan_add_device_with_control("d2", "Kapalı", &[2u8; 32], false)
+            .unwrap();
+        assert_eq!(s.lan_device_permissions("d2").unwrap(), Some((true, false)));
         s.lan_revoke_device("d1").unwrap();
         assert_eq!(
             s.lan_device_permissions("d1").unwrap(),
