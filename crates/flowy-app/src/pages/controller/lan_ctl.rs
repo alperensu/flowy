@@ -94,6 +94,12 @@ impl PagesCtl {
         crate::pages::devices::refresh_host_if_old(&host);
         std::thread::spawn(move || {
             let rx = service.receiver();
+            // Sayfa açılınca başarısız olanlar bir kez daha denenir ("Tekrar dene").
+            if crate::account_edit::playlist_editable(rx.store(), &host)
+                && rx.store().lan_outbox_retry_failed(&host).unwrap_or(0) > 0
+            {
+                crate::lan_live::kick();
+            }
             let Ok(Some(rec)) = rx.store().lan_host(&host) else {
                 post_pages(move |p| p.detail_failed(seq, "Bu bilgisayarla bağlantı artık yok."));
                 return;
@@ -173,7 +179,12 @@ impl PagesCtl {
         }
         let Some(ui) = self.ui() else { return };
         let total = tracks.len();
-        let status = if rec.stale {
+        let account_status = super::super::devices::service()
+            .map(|s| crate::account_edit::status_line(s.receiver().store(), &rec.host_id))
+            .unwrap_or_default();
+        let status = if !account_status.is_empty() {
+            account_status.as_str()
+        } else if rec.stale {
             t("Son yenileme tamamlanamadı; son bilinen liste gösteriliyor")
         } else if rec.refreshed_at.is_none() {
             t("Henüz eşitlenmedi")

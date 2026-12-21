@@ -497,6 +497,94 @@ fn pusher(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     }
 }
 
+/// Bir telefon bu bilgisayarın kitaplığını değiştirdi (host işlemi işlemiş durumda): çekirdek
+/// beğeni ve liste durumunu yeniden okur, kullanıcıya kısa bir bildirim gider. Cihaz adı
+/// bildirimden önce temizlenir ve sınırlanır.
+struct EditHandler;
+
+impl flowy_lan::LibraryEditHandler for EditHandler {
+    fn on_library_edit(&self, s: &flowy_store::LibraryEditSummary) {
+        if let Some(h) = handle() {
+            if s.likes_changed {
+                h.send(AppCommand::RefreshLiked);
+            }
+            if !s.playlists_changed.is_empty() {
+                h.send(AppCommand::LocalPlaylistChanged);
+            }
+        }
+        let who = flowy_store::safe_text(&s.device_label, 40);
+        let msg = if let Some(w) = &s.destructive {
+            crate::i18n::tf(
+                "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak",
+                &[
+                    ("who", &who),
+                    ("name", &flowy_store::safe_text(&w.playlist_name, 60)),
+                    ("n", &w.removed),
+                ],
+            )
+        } else if s.likes_changed || s.entries_added > 0 || s.entries_removed > 0 {
+            crate::i18n::tf("“{who}” kitaplığı düzenledi", &[("who", &who)])
+        } else {
+            return;
+        };
+        crate::bridge::post(move |sh| sh.show_toast(&msg));
+        crate::pages::controller::post_pages(|p| p.lan_changed());
+    }
+}
+
+// ---- Giden kutusu (ortak hesap düzenlemeleri) ---------------------------------------------
+
+static KICK: std::sync::LazyLock<(std::sync::Mutex<bool>, std::sync::Condvar)> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Giden kutusuna yeni değişiklik yazıldı ya da gönderim yeniden denenmeli: gönderici uyanır.
+pub fn kick() {
+    let (m, c) = &*KICK;
+    *m.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    c.notify_all();
+}
+
+/// Bekleyen işlemleri ortak hesap bilgisayarına yollar. Uygulama kapanırken yarıda kalanlar
+/// (`sending`) açılışta yeniden `pending` olur; ana bilgisayar işlem kimliğiyle tekrarı eler.
+fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
+    let store = service.receiver().store().clone();
+    let _ = store.lan_outbox_recover();
+    while !stop.load(Ordering::SeqCst) {
+        {
+            let (m, c) = &*KICK;
+            let g = m.lock().unwrap_or_else(|e| e.into_inner());
+            let (mut g, _) = c
+                .wait_timeout_while(g, Duration::from_secs(2), |kicked| !*kicked)
+                .unwrap_or_else(|e| e.into_inner());
+            *g = false;
+        }
+        let Some(host) = crate::account_edit::home_host(&store) else {
+            continue;
+        };
+        if !store.lan_outbox_has_active(&host) {
+            continue;
+        }
+        match service.receiver().flush_outbox(&host) {
+            Ok(rep) => {
+                if rep.acked > 0 || rep.dropped > 0 || rep.failed > 0 || rep.refreshed {
+                    crate::pages::controller::post_pages(|p| p.lan_changed());
+                }
+                if rep.dropped > 0 {
+                    let msg = crate::i18n::t(
+                        "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalkmış)",
+                    )
+                    .to_string();
+                    crate::bridge::post(move |sh| sh.show_toast(&msg));
+                }
+            }
+            Err(_) => {
+                // Bağlantı yok / reddedildi: durum giden kutusunda (bekliyor, duraklatıldı) durur.
+                crate::pages::controller::post_pages(|p| p.lan_changed());
+            }
+        }
+    }
+}
+
 // ---- Olay döngüsü -----------------------------------------------------------------------
 
 const BACKOFF: [u64; 4] = [1, 2, 5, 15];
@@ -544,9 +632,13 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
                 continue;
             }
         };
-        match client.hello() {
-            Ok(h) => {
+        match ctx.service.receiver().hello(&ctx.host_id) {
+            Ok((h, outcome)) => {
                 failures = 0;
+                if outcome.resumed > 0 || outcome.edits {
+                    // Düzenleme izni açık / duraklayanlar sürdürüldü: giden kutusu hemen denenir.
+                    kick();
+                }
                 discovery = None;
                 note_host_state(&ctx.host_id, &ctx.stop, h.perms.epoch, h.perms.control);
                 LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
@@ -677,7 +769,17 @@ pub fn start(service: Arc<LanService>) {
     service.host().set_remote_handler(Arc::new(AppHandler));
     service
         .host()
+        .set_library_edit_handler(Arc::new(EditHandler));
+    service
+        .host()
         .on_presence(Arc::new(|_device| crate::pages::devices::live_changed()));
+    {
+        let (s, st) = (service.clone(), stop.clone());
+        std::thread::Builder::new()
+            .name("flowy-lan-outbox".into())
+            .spawn(move || outbox_sender(s, st))
+            .ok();
+    }
     {
         let (s, st) = (service.clone(), stop.clone());
         std::thread::Builder::new()

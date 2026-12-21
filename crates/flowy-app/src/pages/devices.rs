@@ -161,6 +161,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_cancel_forget(|| with_ctl(|c| c.cancel_forget()));
     s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
+    s.on_set_device_edit(|i, on| with_ctl(|c| c.set_device_edit(i, on)));
     s.on_device_op(|i, op| with_ctl(|c| c.device_op(i, op)));
     s.on_host_op(|i, op| with_ctl(|c| c.host_op(i, op)));
 
@@ -1053,6 +1054,7 @@ impl DevCtl {
         if first && let Some(ui) = self.ui() {
             // Her yeni soru varsayılanla (kumanda açık) başlar.
             ui.global::<DevicesState>().set_approval_allow_control(true);
+            ui.global::<DevicesState>().set_approval_allow_edit(false);
         }
         self.show_approval();
         self.sync_ticker();
@@ -1084,9 +1086,14 @@ impl DevCtl {
             .ui()
             .is_none_or(|ui| ui.global::<DevicesState>().get_approval_allow_control());
         // Kutudaki "İzin ver" / "Reddet" ile aynı çağrı; anahtarın değeri cihazın kumanda iznidir.
-        req.respond_with(allow, control);
+        // Kitaplık düzenleme izni varsayılan KAPALI; yalnız sahibi açarsa verilir.
+        let edit = self
+            .ui()
+            .is_some_and(|ui| ui.global::<DevicesState>().get_approval_allow_edit());
+        req.respond_with_edit(allow, control, edit);
         if let Some(ui) = self.ui() {
             ui.global::<DevicesState>().set_approval_allow_control(true);
+            ui.global::<DevicesState>().set_approval_allow_edit(false);
         }
         self.show_approval();
         if allow {
@@ -1167,6 +1174,7 @@ impl DevCtl {
                     seen: seen_text(d.last_seen_at).as_str().into(),
                     confirm: self.revoke_confirm.as_deref() == Some(d.device_id.as_str()),
                     allow_control: d.allow_control,
+                    allow_edit: d.allow_edit,
                     now: crate::pages::ui_text(&now),
                     playing,
                     can_send: can_send && !now.is_empty(),
@@ -1571,6 +1579,24 @@ impl DevCtl {
         std::thread::spawn(move || {
             if let Err(e) = service.host().set_device_control(&id, on) {
                 crate::warn(format!("cihaz izni değiştirilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.reload_devices());
+        });
+    }
+
+    fn set_device_edit(&mut self, i: i32, on: bool) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.device_ids.get(i))
+                .cloned(),
+        ) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = service.host().set_device_edit(&id, on) {
+                crate::warn(format!("cihaz düzenleme izni değiştirilemedi: {e:#}"));
             }
             post_ctl(|c| c.reload_devices());
         });

@@ -35,6 +35,8 @@ export struct DeviceRow {
     confirm: bool,
     // "Çalmayı yönetebilir": bu cihaz bu bilgisayarın çalmasını uzaktan yönetebilir.
     allow-control: bool,
+    // "Kitaplığı düzenleyebilir": bu cihaz bu bilgisayarın beğenilerini ve listelerini değiştirebilir.
+    allow-edit: bool,
     // "<cihaz> üzerinde çalıyor: Şarkı" (özel oturumda şarkısız), boşsa gösterilmez.
     now: string,
     playing: bool,
@@ -93,6 +95,7 @@ export global DevicesState {
     in-out property <string> approval-peer;
     // Yeni cihaz çalmayı uzaktan yönetebilsin mi (onay penceresindeki anahtar; varsayılan açık).
     in-out property <bool> approval-allow-control: true;
+    in-out property <bool> approval-allow-edit: false;
 
     callback visibility(bool);
     callback set-share(bool);
@@ -112,6 +115,7 @@ export global DevicesState {
     callback set-accept-control(bool);
     // Cihaz başına "Çalmayı yönetebilir" (bu bilgisayarda).
     callback set-device-control(int, bool);
+    callback set-device-edit(int, bool);
     // Uzaktan kumanda: 0 önceki, 1 çal/duraklat, 2 sonraki, 3 -10 sn, 4 +10 sn, 5 ses -10, 6 ses +10.
     callback device-op(int, int);
     callback host-op(int, int);
@@ -573,6 +577,21 @@ component DeviceCard inherits Rectangle {
                 toggled(v) => { DevicesState.set-device-control(root.index, v); }
             }
         }
+        if !root.d.confirm: HorizontalLayout {
+            spacing: Theme.sp-12;
+            Text {
+                text: @tr("Kitaplığı düzenleyebilir");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Toggle {
+                label: @tr("Kitaplığı düzenleyebilir");
+                on: root.d.allow-edit;
+                toggled(v) => { DevicesState.set-device-edit(root.index, v); }
+            }
+        }
         if root.d.confirm: Text {
             text: @tr("Bu cihazın erişimi kaldırılsın mı? Dinlediği akışlar hemen kesilir; yeniden eşleşmesi gerekir. Çevrimdışı indirdiği kopyalar o cihazda kalır.");
             font-size: Theme.fs-12;
@@ -1028,6 +1047,22 @@ export component DeviceApprovalDialog inherits Rectangle {
                         label: @tr("Çalmayı yönetebilir");
                         on: DevicesState.approval-allow-control;
                         toggled(v) => { DevicesState.approval-allow-control = v; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: @tr("Kitaplığı düzenleyebilir");
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Toggle {
+                        label: @tr("Kitaplığı düzenleyebilir");
+                        on: DevicesState.approval-allow-edit;
+                        toggled(v) => { DevicesState.approval-allow-edit = v; }
                     }
                 }
                 HorizontalLayout {

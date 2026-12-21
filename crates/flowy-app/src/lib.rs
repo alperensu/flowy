@@ -3,6 +3,7 @@
 slint::include_modules!();
 
 pub mod accent_tween;
+pub mod account_edit;
 #[cfg(target_os = "android")]
 pub mod android_entry;
 pub mod android_media;
