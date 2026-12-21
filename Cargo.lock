@@ -1713,6 +1713,7 @@ dependencies = [
  "flowy-app",
  "flowy-local",
  "jni 0.21.1",
+ "keyring",
  "log",
  "ndk-context",
  "slint",

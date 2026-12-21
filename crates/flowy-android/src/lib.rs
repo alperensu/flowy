@@ -2,8 +2,10 @@
 #![cfg(target_os = "android")]
 
 mod media;
+mod platform;
 mod qr;
 mod saf;
+mod secrets;
 mod update;
 
 #[unsafe(no_mangle)]
@@ -40,5 +42,6 @@ fn android_main(app: slint::android::AndroidApp) {
         files_dir,
         cache_dir,
         locales,
+        country: Some(country).filter(|c| !c.is_empty()),
     });
 }

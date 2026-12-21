@@ -34,7 +34,12 @@ pub struct AndroidPaths {
     pub cache_dir: PathBuf,
     /// Cihazın arayüz dilleri ("tr-TR" gibi), öncelik sırasıyla.
     pub locales: Vec<String>,
+    /// Cihaz bölgesinin ülke kodu ("TR" gibi); bilinmiyorsa `None`.
+    pub country: Option<String>,
 }
+
+/// Cihaz bölgesinin ülke kodu (`run` bir kez yazar); YouTube Music bölgesi buradan seçilir.
+static DEVICE_COUNTRY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 thread_local! {
     static UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
@@ -473,7 +478,7 @@ fn start_core_inner(
 ) -> bool {
     {
         {
-            let country: Option<String> = None;
+            let country = DEVICE_COUNTRY.get().cloned().flatten();
             let region = flowy_ytmusic::region::resolve_region(country.as_deref());
             let yt = match YtMusic::with_region(&ytmusic_dir, &region)
                 .or_else(|_| YtMusic::new(&ytmusic_dir))
@@ -622,6 +627,7 @@ fn start_core_inner(
 /// Android'de masaüstüne özgü özellikler (tepsi, SMTC, güncelleyici, MCP, Discord, yt-dlp yedeği,
 /// dosya pencereleri, yerel klasör taraması, mini oynatıcı) bağlanmaz.
 pub fn run(paths: AndroidPaths) {
+    let _ = DEVICE_COUNTRY.set(paths.country.clone().filter(|c| !c.trim().is_empty()));
     crate::i18n::set_android_locales(paths.locales.clone());
     let dirs: DataDirs = data_dirs(
         Some(paths.files_dir.clone()),

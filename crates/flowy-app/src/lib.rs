@@ -5,7 +5,9 @@ slint::include_modules!();
 pub mod accent_tween;
 #[cfg(target_os = "android")]
 pub mod android_entry;
+pub mod android_haptics;
 pub mod android_media;
+pub mod android_platform;
 pub mod android_qr;
 pub mod android_update;
 pub mod android_update_record;

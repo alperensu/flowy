@@ -29,3 +29,7 @@ keyring = { workspace = true, features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }
+
+# Android: `keyring` için hazır arka uç yok; `flowy-android` (src/secrets.rs) açılışta
+# `keyring::set_default_credential_builder` ile Android Keystore (AES-256-GCM) arka ucunu kurar.
+# Bu sandık yalnız `keyring::Entry` kullanır, ek özellik gerekmez.

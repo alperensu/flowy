@@ -401,11 +401,12 @@ impl PagesCtl {
             .now_track
             .as_ref()
             .and_then(|t| crate::pages::share::track_url(&t.id));
-        match url {
-            Some(url) if crate::pages::share::copy_text(&url) => {
-                toast(t("Bağlantı kopyalandı"));
-            }
-            _ => toast(t("Bağlantı kopyalanamadı")),
+        use crate::pages::share::{Shared, share_link};
+        match url.map_or(Shared::Failed, |url| share_link(&url)) {
+            Shared::Copied => toast(t("Bağlantı kopyalandı")),
+            // Android: sistem paylaşım sayfası açıldı; ayrıca bildirim gerekmez.
+            Shared::Sheet => {}
+            Shared::Failed => toast(t("Bağlantı kopyalanamadı")),
         }
     }
 

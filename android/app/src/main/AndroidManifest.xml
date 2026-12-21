@@ -40,6 +40,14 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Belge seçici (SAF ACTION_OPEN_DOCUMENT): Spotify ZIP/JSON ve .flowy-share içe aktarma. -->
+        <activity
+            android:name=".DocActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Eşleşme karekodu tarayıcısı (CameraX + zxing; Google Play Hizmetleri gerekmez). -->
         <activity
             android:name=".ScanActivity"
