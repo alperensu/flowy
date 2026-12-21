@@ -68,6 +68,7 @@ const CARD_SHARE_FILE: i32 = 129;
 /// Android: bağlantıyı sistem paylaşım sayfasıyla paylaş (`ACTION_SEND`).
 #[cfg(target_os = "android")]
 const CARD_SHARE_SHEET: i32 = 135;
+const CARD_AUTO_DOWNLOAD: i32 = 130;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
 const CARD_LIST_NEW: i32 = 999_998;
@@ -111,6 +112,7 @@ pub(super) enum DlFact {
 /// Menüyü kurmak için gereken olgular.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CardFacts {
+    pub auto_download: bool,
     /// "local" | "liked" | "album" | "artist" | başka (ana sayfa kartı).
     pub kind: String,
     pub pinned: bool,
@@ -309,6 +311,23 @@ fn play_group(b: &mut Builder, group: i32) {
 /// Kart ve kenar çubuğu satırı menüsü. Hiçbir giriş ölü değildir: eylemi olmayan gösterilmez.
 pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
     let mut b = Builder::default();
+    if matches!(f.kind.as_str(), "local" | "liked") {
+        let entry = it(
+            t("Otomatik indir"),
+            CARD_AUTO_DOWNLOAD,
+            if f.auto_download {
+                "circle-check-fill"
+            } else {
+                "download"
+            },
+            0,
+        );
+        b.push(if f.auto_download {
+            entry.active()
+        } else {
+            entry
+        });
+    }
     match f.kind.as_str() {
         "local" => {
             if !f.empty {
@@ -774,6 +793,30 @@ impl PagesCtl {
                 }
             }
             CARD_DL_RESUME => self.resolve_card(card, Add::DlResume),
+            CARD_AUTO_DOWNLOAD => {
+                let handle = self.handle.clone();
+                self.store(move |st| {
+                    let result = if let Some(n) = local_id {
+                        st.set_playlist_auto_download(n, !st.playlist_auto_download(n))
+                    } else if kind == "liked" {
+                        let enabled = !st.get::<bool>(flowy_store::AUTO_LIKED_KEY).unwrap_or(false);
+                        st.set(flowy_store::AUTO_LIKED_KEY, &enabled).and_then(|_| {
+                            if enabled {
+                                st.auto_download_reset_skips()
+                            } else {
+                                Ok(())
+                            }
+                        })
+                    } else {
+                        return;
+                    };
+                    if result.is_ok() {
+                        if let Some(h) = handle {
+                            h.send(AppCommand::ReconcileAutoDownloads);
+                        }
+                    }
+                });
+            }
             CARD_NEW_LIST => self.new_playlist_dialog(Vec::new()),
             CARD_DUPLICATES => {
                 if let Some(n) = local_id {
@@ -1263,6 +1306,7 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
             if let Ok(n) = id.parse::<i64>() {
                 f.pinned = is_pinned(PinKind::Playlist, id);
                 f.taste_off = st.playlist_taste_off(n);
+                f.auto_download = st.playlist_auto_download(n);
                 let tracks = st.playlist_tracks(n).unwrap_or_default();
                 f.empty = tracks.is_empty();
                 keys = Some(tracks.iter().map(track_key).collect());
@@ -1296,6 +1340,7 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
             }
         }
         "liked" => {
+            f.auto_download = st.get(flowy_store::AUTO_LIKED_KEY).unwrap_or(false);
             // Android'de birleşik liste; indirme durumu yalnız indirilebilir şarkılardan.
             let tracks = crate::pages::library::liked_for_ui(st).unwrap_or_default();
             f.empty = tracks.is_empty();

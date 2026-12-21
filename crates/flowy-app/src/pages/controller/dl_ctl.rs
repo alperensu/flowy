@@ -40,6 +40,15 @@ pub(super) const DL_REMOVE: i32 = 402;
 
 /// İndirme klasörü (ses önbelleği; indirilenler orada sabitlenir).
 const AUDIO_CACHE_DIR: &str = "audio-cache";
+const GIB: u64 = 1024 * 1024 * 1024;
+const AUTO_QUOTAS: [u64; 5] = [256 * 1024 * 1024, GIB, 2 * GIB, 5 * GIB, 10 * GIB];
+fn quality_index(value: Option<&str>) -> i32 {
+    match value {
+        Some("best") => 1,
+        Some("saver") => 2,
+        _ => 0,
+    }
+}
 
 /// Sayfa durumunda tutulan indirme alanları.
 #[derive(Default)]
@@ -98,12 +107,19 @@ impl PagesCtl {
             CoreEvent::DownloadChanged(u) => {
                 self.dl.tracker.update(u);
                 self.dl_mark(&u.key);
+                if u.state == DownloadState::Done {
+                    self.refresh_offline_ready();
+                }
             }
             CoreEvent::DownloadRemoved { key } => {
                 self.dl.tracker.remove(key);
                 self.dl_mark(key);
+                self.refresh_offline_ready();
             }
-            CoreEvent::DownloadCollectionsChanged => self.refresh_lib_view(),
+            CoreEvent::DownloadCollectionsChanged => {
+                self.refresh_lib_view();
+                self.refresh_offline_ready();
+            }
             CoreEvent::OfflineChanged(off) if self.dl.offline != *off => {
                 self.dl.offline = *off;
                 if let Some(ui) = self.ui() {
@@ -134,6 +150,21 @@ impl PagesCtl {
         self.refresh_dl_button();
         self.refresh_lib_rows(&set);
         self.refresh_dl_settings();
+        if self.route.0 == Page::Settings {
+            self.load_auto_download_settings();
+        }
+    }
+
+    pub(super) fn refresh_offline_ready(&mut self) {
+        if self.route.0 == Page::Library {
+            self.load_library(&self.route.1.clone());
+        }
+        if self.route.1 == "smart:offline-ready" {
+            self.reload_detail();
+        }
+        if self.route.0 == Page::Home {
+            self.load_home(false);
+        }
     }
 
     /// Satırın indirme alanları: (kod, ilerleme, soluk).
@@ -154,7 +185,11 @@ impl PagesCtl {
         } else {
             0.0
         };
-        (code, progress, row_dimmed(self.dl.offline, st))
+        (
+            code,
+            progress,
+            row_dimmed(self.dl.offline, st) && self.route.1 != "smart:offline-ready",
+        )
     }
 
     /// Yeni kurulan satırlara indirme alanlarını yazar.
@@ -556,6 +591,81 @@ impl PagesCtl {
 
     fn downloads_dir(&self) -> Option<std::path::PathBuf> {
         self.images_dir.parent().map(|p| p.join(AUDIO_CACHE_DIR))
+    }
+
+    pub(super) fn load_auto_download_settings(&self) {
+        self.store(|st| {
+            let frequent = st.auto_frequent_enabled();
+            let liked = st.get(flowy_store::AUTO_LIKED_KEY).unwrap_or(false);
+            let wifi = st
+                .get(flowy_store::WIFI_ONLY_KEY)
+                .unwrap_or(cfg!(target_os = "android"));
+            let quota = st.auto_quota();
+            let wifi_quality =
+                quality_index(st.get::<String>(flowy_store::WIFI_QUALITY_KEY).as_deref());
+            let mobile_quality =
+                quality_index(st.get::<String>(flowy_store::MOBILE_QUALITY_KEY).as_deref());
+            let usage = super::super::settings::format_bytes(st.auto_download_usage());
+            post_pages(move |p| {
+                if let Some(ui) = p.ui() {
+                    let s = ui.global::<SettingsState>();
+                    s.set_auto_frequent(frequent);
+                    s.set_auto_liked(liked);
+                    s.set_wifi_only(wifi);
+                    s.set_auto_quota_index(
+                        AUTO_QUOTAS.iter().position(|v| *v == quota).unwrap_or(2) as i32,
+                    );
+                    s.set_wifi_quality(wifi_quality);
+                    s.set_mobile_quality(mobile_quality);
+                    s.set_auto_usage(usage.into());
+                }
+            });
+        });
+    }
+
+    pub(super) fn set_auto_download_setting(&self, key: &'static str, value: bool) {
+        let handle = self.handle.clone();
+        self.store(move |st| {
+            if st.set(key, &value).is_ok() {
+                if value
+                    && matches!(
+                        key,
+                        flowy_store::AUTO_FREQUENT_KEY | flowy_store::AUTO_LIKED_KEY
+                    )
+                {
+                    let _ = st.auto_download_reset_skips();
+                }
+                if let Some(h) = handle {
+                    h.send(AppCommand::ReconcileAutoDownloads);
+                }
+            }
+            post_pages(|p| p.load_auto_download_settings());
+        });
+    }
+
+    pub(super) fn set_auto_quota(&self, index: i32) {
+        let Some(&quota) = AUTO_QUOTAS.get(index as usize) else {
+            return;
+        };
+        let handle = self.handle.clone();
+        self.store(move |st| {
+            if st.set(flowy_store::AUTO_QUOTA_KEY, &quota).is_ok() {
+                if let Some(h) = handle {
+                    h.send(AppCommand::ReconcileAutoDownloads);
+                }
+            }
+            post_pages(|p| p.load_auto_download_settings());
+        });
+    }
+
+    pub(super) fn set_network_quality(&self, key: &'static str, index: i32) {
+        let value = match index {
+            1 => "best",
+            2 => "saver",
+            _ => "auto",
+        };
+        self.persist(key, value);
+        self.load_auto_download_settings();
     }
 
     pub(super) fn set_dl_quality(&mut self, i: i32) {

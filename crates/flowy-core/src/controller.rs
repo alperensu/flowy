@@ -418,6 +418,7 @@ pub struct Controller {
     downloads: Option<DownloadManager>,
     /// Resolved stream URLs by track key (memory only; dropped when close to expiry).
     memo: HashMap<String, (AudioStream, Instant)>,
+    last_stream_quality: String,
     /// `track_gen` for which the upcoming tracks were already prefetched.
     prefetched_gen: u64,
     /// The offline skip message was shown (reset by the next successful resolve).
@@ -716,6 +717,7 @@ impl Controller {
         };
         let auto_radio = store.get(AUTO_RADIO_KEY).unwrap_or(false);
         let sponsorblock = store.get(SPONSORBLOCK_KEY).unwrap_or(false);
+        let last_stream_quality = crate::network::stream_quality(&store);
         let core = Controller {
             queue_revision: 0,
             queue_edit_undo: Vec::new(),
@@ -810,6 +812,7 @@ impl Controller {
             media: media.map(|m| m.media),
             downloads,
             memo: HashMap::new(),
+            last_stream_quality,
             prefetched_gen: 0,
             offline_notified: false,
             offline_reported: false,
@@ -948,16 +951,21 @@ fn now_unix() -> i64 {
 }
 
 /// The engine decodes AAC only; resolve results come sorted AAC-first.
-fn pick_stream(streams: Vec<AudioStream>) -> Option<AudioStream> {
+fn pick_stream(streams: Vec<AudioStream>, store: &Store) -> Option<AudioStream> {
     // AAC for online tracks; a local file or a LAN stream is accepted in any format (the engine
     // probes it).
-    streams.into_iter().find(|s| {
+    let mut supported = streams.into_iter().filter(|s| {
         s.codec == AudioCodec::Aac
             || flowy_audio::local::track_id_of(&s.url).is_some()
             || s.headers
                 .iter()
                 .any(|(k, _)| k == flowy_store::LAN_STREAM_HEADER)
-    })
+    });
+    match crate::network::stream_quality(store).as_str() {
+        "best" => supported.max_by_key(|s| s.bitrate),
+        "saver" => supported.min_by_key(|s| s.bitrate),
+        _ => supported.next(),
+    }
 }
 
 impl Controller {
@@ -1790,6 +1798,8 @@ impl Controller {
                 tracks,
             } => self.with_downloads(|d| d.download_collection(kind, &id, &title, &tracks)),
             AppCommand::RemoveDownload(t) => self.with_downloads(|d| d.remove(&t)),
+            AppCommand::ClearAutoDownloads => self.with_downloads(|d| d.clear_automatic()),
+            AppCommand::ReconcileAutoDownloads => self.with_downloads(|d| d.reconcile()),
             AppCommand::RemoveCollectionDownload { kind, id } => {
                 self.with_downloads(|d| d.remove_collection(kind, &id))
             }
@@ -1806,11 +1816,13 @@ impl Controller {
                 if let Some(m) = &self.media {
                     m.enforce_limit();
                 }
+                self.emit(CoreEvent::DownloadCollectionsChanged);
             }
             AppCommand::ClearCache => {
                 if let Some(m) = &self.media {
                     m.clear();
                 }
+                self.emit(CoreEvent::DownloadCollectionsChanged);
             }
             AppCommand::UpdateCacheAndReport { clear, reply } => {
                 if let Some(m) = &self.media {
@@ -1820,6 +1832,7 @@ impl Controller {
                         m.enforce_limit();
                     }
                 }
+                self.emit(CoreEvent::DownloadCollectionsChanged);
                 let _ = reply.send(self.store.audio_cache_usage().cached_bytes);
             }
             AppCommand::SetAutoRadio(on) => self.auto_radio = on,
@@ -2617,6 +2630,7 @@ impl Controller {
             self.emit_now_playing();
         }
         self.emit(CoreEvent::LikedChanged { key, liked: now });
+        self.with_downloads(|d| d.reconcile());
     }
 
     // ---- audio settings -------------------------------------------------------------------
@@ -3294,6 +3308,15 @@ impl Controller {
         self.smart_refill();
     }
 
+    fn refresh_stream_quality(&mut self) {
+        let quality = crate::network::stream_quality(&self.store);
+        if self.last_stream_quality != quality {
+            self.last_stream_quality = quality;
+            self.memo.clear();
+            self.clear_preload();
+        }
+    }
+
     fn take_resolved(&mut self, track: &Track) -> Option<AudioStream> {
         let key = track_key(track);
         self.resolved_ahead
@@ -3360,6 +3383,7 @@ impl Controller {
     /// Loads `track`: straight from a complete cache file (no network at all), else with a
     /// still-valid memoized stream URL, else after resolving one.
     fn start_load(&mut self, track: Track, start_ms: u64, autoplay: bool) {
+        self.refresh_stream_quality();
         if let Some(m) = self.media.clone()
             && let Some(hit) = m.lookup(&track)
         {
@@ -3470,6 +3494,7 @@ impl Controller {
             return None; // a local file is read in place, never copied into the cache
         }
         let m = self.media.as_ref().filter(|m| m.enabled())?;
+        let _ = self.store.remember_cache_track(track);
         let key = CacheKey::new(&track.provider, &track.id, &format_of(&stream.url));
         // A corrupt file that is still open would be read again: play without the cache.
         m.usable(&key.stem()).then_some(key)
@@ -3552,6 +3577,7 @@ impl Controller {
         {
             return;
         }
+        self.refresh_stream_quality();
         self.prefetched_gen = self.track_gen;
         let count = media.prefetch_mode().count();
         let current = self.queue.current().map(track_key);
@@ -3841,6 +3867,7 @@ impl Controller {
     }
 
     fn request_preload(&mut self) {
+        self.refresh_stream_quality();
         // A track crossfading in is never replaced.
         if !self.near_end_seen
             || self.restored_awaiting_play
@@ -4651,6 +4678,7 @@ impl Controller {
                 let _ = self
                     .store
                     .record_play_with(t, now_unix(), self.cur_taste_off);
+                self.with_downloads(|d| d.reconcile());
             }
             self.recorded = true;
         }
@@ -4818,7 +4846,7 @@ impl Controller {
                     self.emit_now_playing();
                 }
                 match result {
-                    Ok(streams) => match pick_stream(streams) {
+                    Ok(streams) => match pick_stream(streams, &self.store) {
                         Some(stream) => {
                             if !local {
                                 self.set_online();
@@ -4897,7 +4925,7 @@ impl Controller {
                     self.failed_local.insert(track_key(&track));
                 }
                 if let Ok(streams) = result
-                    && let Some(stream) = pick_stream(streams)
+                    && let Some(stream) = pick_stream(streams, &self.store)
                 {
                     if !is_local(&track) {
                         self.set_online();
@@ -4919,7 +4947,7 @@ impl Controller {
                     self.note_resolve_failure(e.kind, &track);
                 }
                 if let Ok(streams) = result
-                    && let Some(stream) = pick_stream(streams)
+                    && let Some(stream) = pick_stream(streams, &self.store)
                 {
                     self.set_online();
                     if self.preload_mode == PreloadMode::UrlOnly {
@@ -4933,6 +4961,7 @@ impl Controller {
                 }
             }
             Internal::CacheComplete { provider, track_id } => {
+                self.emit(CoreEvent::DownloadCollectionsChanged);
                 if let Some(t) = self
                     .chords_waiting
                     .clone()

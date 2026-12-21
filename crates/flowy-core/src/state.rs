@@ -270,6 +270,8 @@ pub enum AppCommand {
     },
     /// Removes a download (stops it if running) and deletes its file.
     RemoveDownload(Track),
+    ClearAutoDownloads,
+    ReconcileAutoDownloads,
     /// Removes a downloaded collection and its tracks that no other collection holds.
     RemoveCollectionDownload {
         kind: CollectionKind,
@@ -398,7 +400,7 @@ pub enum CoreEvent {
         key: String,
     },
     /// The set of downloaded collections changed (one was added or removed), also when no
-    /// single track download did.
+    /// single track download did. This also covers changes to the offline-ready collection.
     DownloadCollectionsChanged,
     /// The connection was lost (`true`: a resolve failed for lack of network) or came back.
     /// Sent only when the state changes.

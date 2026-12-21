@@ -2902,7 +2902,10 @@ impl PagesCtl {
             let smart = if st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false) {
                 super::smart_entries(st, super::card_art_px())
             } else {
-                Vec::new()
+                let tracks = st.offline_ready_tracks().unwrap_or_default();
+                super::smart_entry(SmartPlaylist::OfflineReady, &tracks, super::CARD_ART_PX)
+                    .into_iter()
+                    .collect()
             };
             let local_count = st.local_available_count().unwrap_or(0) as usize;
             // Yalnız Android: bağlı bilgisayarların aynadaki listeleri ana kitaplıkta da görünür.
@@ -2973,6 +2976,7 @@ impl PagesCtl {
     }
 
     pub(super) fn reload_library_and_sidebar(&mut self) {
+        self.send_quiet(AppCommand::ReconcileAutoDownloads);
         if self.route.0 == Page::Library {
             let id = self.route.1.clone();
             self.load_library(&id);
@@ -6007,6 +6011,7 @@ impl PagesCtl {
     }
 
     fn load_settings(&self) {
+        self.load_auto_download_settings();
         self.refresh_cache_size();
         super::local_music::reload_prefs();
         self.store(move |st| {
@@ -7272,6 +7277,23 @@ fn wire(ui: &AppWindow) {
     wire_game_settings(&st);
     st.on_open_data_folder(|| with_pages(|p| p.open_data_folder()));
     st.on_set_dl_quality(|i| with_pages(|p| p.set_dl_quality(i)));
+    st.on_set_auto_frequent(|v| {
+        with_pages(|p| p.set_auto_download_setting(flowy_store::AUTO_FREQUENT_KEY, v))
+    });
+    st.on_set_auto_liked(|v| {
+        with_pages(|p| p.set_auto_download_setting(flowy_store::AUTO_LIKED_KEY, v))
+    });
+    st.on_set_wifi_only(|v| {
+        with_pages(|p| p.set_auto_download_setting(flowy_store::WIFI_ONLY_KEY, v))
+    });
+    st.on_set_auto_quota_index(|i| with_pages(|p| p.set_auto_quota(i)));
+    st.on_set_wifi_quality(|i| {
+        with_pages(|p| p.set_network_quality(flowy_store::WIFI_QUALITY_KEY, i))
+    });
+    st.on_set_mobile_quality(|i| {
+        with_pages(|p| p.set_network_quality(flowy_store::MOBILE_QUALITY_KEY, i))
+    });
+    st.on_clear_auto_downloads(|| with_pages(|p| p.send(AppCommand::ClearAutoDownloads)));
     st.on_delete_downloads(|| with_pages(|p| p.confirm_delete_downloads()));
     st.on_open_downloads_folder(|| with_pages(|p| p.open_downloads_folder()));
     let dls = ui.global::<crate::DownloadsState>();

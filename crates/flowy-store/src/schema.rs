@@ -22,7 +22,8 @@ const MIGRATIONS: &[&str] = &[
         name TEXT NOT NULL,
         folder INTEGER REFERENCES folders(id) ON DELETE SET NULL,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        auto_download INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE playlist_tracks (
         playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -134,6 +135,7 @@ const MIGRATIONS: &[&str] = &[
         stem TEXT,
         added_at INTEGER NOT NULL,
         seq INTEGER NOT NULL,
+        automatic INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (provider, track_id)
     );
     CREATE TABLE download_collections (
@@ -255,6 +257,8 @@ const MIGRATIONS: &[&str] = &[
 /// `ALTER TABLE ... ADD COLUMN` would fail with "duplicate column name" and the database could
 /// not be upgraded. A later migration that needs the column must not re-add it.
 const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("downloads", "automatic", "INTEGER NOT NULL DEFAULT 0"),
+    ("playlists", "auto_download", "INTEGER NOT NULL DEFAULT 0"),
     // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
     // saved place, the playlist follows the recent order above the ordered ones.
     ("playlists", "sidebar_order", "INTEGER"),
@@ -306,6 +310,14 @@ const ENSURED_INDEXES: &[&str] = &[
 /// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
 /// alter it, never re-create it.
 const ENSURED_TABLES: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS audio_cache_tracks (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, json TEXT NOT NULL,
+        PRIMARY KEY(provider, track_id)
+    );",
+    "CREATE TABLE IF NOT EXISTS auto_download_skipped (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, play_seq INTEGER NOT NULL,
+        quota INTEGER NOT NULL, PRIMARY KEY(provider, track_id)
+    );",
     // List history: saved states of a local playlist (`list_tools.rs`). Rows go with the
     // playlist; the caps live in code.
     "CREATE TABLE IF NOT EXISTS playlist_snapshots (

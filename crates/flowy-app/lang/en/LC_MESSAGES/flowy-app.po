@@ -7020,3 +7020,39 @@ msgstr "≈ {n} kbps (by format)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} kbps (from file size)"
+
+msgid "Çevrimdışı hazır"
+msgstr "Offline ready"
+
+msgid "İnternet olmadan çalabileceğin şarkılar"
+msgstr "Songs you can play without internet"
+
+msgid "Otomatik indir"
+msgstr "Auto-download"
+
+msgid "Wi-Fi'da kalite"
+msgstr "Quality on Wi-Fi"
+
+msgid "Mobil veride kalite"
+msgstr "Quality on mobile data"
+
+msgid "Sık çalınanları otomatik indir"
+msgstr "Auto-download frequently played songs"
+
+msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
+msgstr "Songs played at least 3 times in the past 30 days."
+
+msgid "Beğenilenleri otomatik indir"
+msgstr "Auto-download liked songs"
+
+msgid "Yalnız Wi-Fi'da indir"
+msgstr "Download over Wi-Fi only"
+
+msgid "Otomatik indirme sınırı"
+msgstr "Auto-download limit"
+
+msgid "Otomatik indirilenleri temizle"
+msgstr "Clear auto-downloads"
+
+msgid "Elle indirilen şarkılar korunur."
+msgstr "Manually downloaded songs are kept."

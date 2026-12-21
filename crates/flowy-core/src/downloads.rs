@@ -110,6 +110,8 @@ struct Inner {
     held: AtomicBool,
     /// Repairs in flight (they are not rows in `running`): a hold stops them too.
     repair_jobs: Mutex<Vec<Arc<Job>>>,
+    auto_lock: Mutex<()>,
+    auto_running: Mutex<Option<String>>,
     backoff: Vec<Duration>,
     /// Finished downloads whose file looks broken: a fresh copy replaces it once complete.
     repairs: Mutex<VecDeque<Track>>,
@@ -177,6 +179,8 @@ impl DownloadManager {
             shutdown: AtomicBool::new(false),
             held: AtomicBool::new(false),
             repair_jobs: Mutex::new(Vec::new()),
+            auto_lock: Mutex::new(()),
+            auto_running: Mutex::new(None),
             backoff,
             repairs: Mutex::new(VecDeque::new()),
         });
@@ -248,6 +252,11 @@ impl DownloadManager {
             self.inner.toast(MSG_UNAVAILABLE);
             return;
         }
+        let _guard = self
+            .inner
+            .auto_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         match self.inner.store.download_enqueue(t) {
             Ok(_) => {
                 self.emit_row(&t.provider, &t.id);
@@ -288,6 +297,11 @@ impl DownloadManager {
                 .toast("Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir");
             return;
         }
+        let _guard = self
+            .inner
+            .auto_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if self
             .inner
             .store
@@ -309,16 +323,29 @@ impl DownloadManager {
 
     /// Removes a download (running or finished): stops it, unpins and deletes its file.
     pub fn remove(&self, t: &Track) {
+        let _guard = self
+            .inner
+            .auto_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let key = track_key(t);
         if let Some(job) = self.job(&key) {
             job.stop(STOP_CANCEL);
         }
-        let row = self
+        let row = if self
             .inner
             .store
-            .download_remove(&t.provider, &t.id)
-            .ok()
-            .flatten();
+            .download_get(&t.provider, &t.id)
+            .is_some_and(|r| r.automatic)
+        {
+            self.inner.store.auto_download_remove(t).ok().flatten()
+        } else {
+            self.inner
+                .store
+                .download_remove(&t.provider, &t.id)
+                .ok()
+                .flatten()
+        };
         if let Some(row) = row {
             self.inner.forget_files(&row);
         }
@@ -393,7 +420,7 @@ impl DownloadManager {
             }
         };
         for t in &tracks {
-            let _ = st.download_enqueue(t);
+            let _ = st.download_set_state(&t.provider, &t.id, DownloadState::Queued, None);
             self.emit_row(&t.provider, &t.id);
         }
         self.notify();
@@ -459,6 +486,33 @@ impl DownloadManager {
         self.notify();
     }
 
+    pub fn reconcile(&self) {
+        self.notify();
+    }
+
+    pub fn clear_automatic(&self) {
+        let _guard = self
+            .inner
+            .auto_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _ = self.inner.store.auto_download_suppress_candidates();
+        for row in self
+            .inner
+            .store
+            .downloads_list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.automatic)
+        {
+            if let Some(job) = self.job(&track_key(&row.track)) {
+                job.stop(STOP_CANCEL);
+            }
+            self.inner.remove_auto(&row.track);
+        }
+        self.notify();
+    }
+
     fn job(&self, key: &str) -> Option<Arc<Job>> {
         self.inner
             .running
@@ -480,6 +534,83 @@ impl DownloadManager {
 }
 
 impl Inner {
+    fn remove_auto(&self, track: &Track) {
+        if let Ok(Some(row)) = self.store.auto_download_remove(track) {
+            self.forget_files(&row);
+            let _ = self.events.send(CoreEvent::DownloadRemoved {
+                key: track_key(track),
+            });
+        }
+    }
+
+    fn enforce_auto_quota(&self) {
+        let quota = self.store.auto_quota();
+        let mut used = self.store.auto_download_usage();
+        if used <= quota {
+            return;
+        }
+        for row in self
+            .store
+            .auto_download_eviction_order()
+            .unwrap_or_default()
+        {
+            if used <= quota {
+                break;
+            }
+            self.remove_auto(&row.track);
+            used = self.store.auto_download_usage();
+        }
+    }
+
+    fn network_allowed(&self, automatic: bool) -> bool {
+        crate::network::downloads_allowed(
+            automatic,
+            self.store
+                .get(flowy_store::WIFI_ONLY_KEY)
+                .unwrap_or(cfg!(target_os = "android")),
+            crate::network::metered(),
+        )
+    }
+
+    fn reconcile_auto(&self) -> bool {
+        let _guard = self.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.enforce_auto_quota();
+        let Ok(candidates) = self.store.auto_download_candidates() else {
+            return false;
+        };
+        // A disabled source never starts a new job; finished files are retained.
+        for row in self.store.downloads_list().unwrap_or_default() {
+            if row.automatic
+                && row.state == DownloadState::Queued
+                && !candidates
+                    .iter()
+                    .any(|t| t.provider == row.track.provider && t.id == row.track.id)
+            {
+                self.remove_auto(&row.track);
+            }
+        }
+        if !self.network_allowed(true)
+            || self.store.auto_download_pending()
+            || self
+                .auto_running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+        {
+            return false;
+        }
+        for t in candidates {
+            if t.provider == self.provider.id()
+                && sane_track_id(&t.id)
+                && self.store.auto_download_enqueue(&t).unwrap_or(false)
+            {
+                self.emit_current(&t);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Closes the race between the worker's `held` check and a job's registration: the job is
     /// already visible to `hold(true)` when this runs, so either that call stops it or this
     /// sees the flag it set first.
@@ -551,8 +682,18 @@ impl Inner {
             }
         }
         if let Some(images) = &self.images {
+            let shared: std::collections::HashSet<_> = self
+                .store
+                .downloads_list()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|r| r.state == DownloadState::Done)
+                .flat_map(|r| self.covers(&r.track))
+                .collect();
             for (url, px) in self.covers(&row.track) {
-                images.unpin(&url, px);
+                if !shared.contains(&(url.clone(), px)) {
+                    images.unpin(&url, px);
+                }
             }
         }
     }
@@ -587,7 +728,8 @@ fn worker(inner: Arc<Inner>) {
         return;
     };
     while !inner.shutdown.load(Ordering::SeqCst) {
-        if inner.held.load(Ordering::SeqCst) {
+        inner.reconcile_auto();
+        if inner.held.load(Ordering::SeqCst) || !inner.network_allowed(false) {
             inner.idle_wait();
             continue;
         }
@@ -597,6 +739,19 @@ fn worker(inner: Arc<Inner>) {
             .unwrap_or_else(|e| e.into_inner())
             .pop_front();
         if let Some(t) = repair {
+            let automatic = inner
+                .store
+                .download_get(&t.provider, &t.id)
+                .is_some_and(|r| r.automatic);
+            if !inner.network_allowed(automatic) {
+                inner
+                    .repairs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(t);
+                inner.idle_wait();
+                continue;
+            }
             let job = Arc::new(Job {
                 stop: AtomicBool::new(false),
                 reason: AtomicU8::new(STOP_NONE),
@@ -623,7 +778,16 @@ fn worker(inner: Arc<Inner>) {
             }
             continue;
         }
-        let Some(track) = inner.store.download_claim_next() else {
+        let guard = inner.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(track) = inner.store.download_claim_network(
+            inner.network_allowed(true)
+                && inner
+                    .auto_running
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_none(),
+        ) else {
+            drop(guard);
             inner.idle_wait();
             continue;
         };
@@ -637,6 +801,14 @@ fn worker(inner: Arc<Inner>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key.clone(), job.clone());
+        let automatic = inner
+            .store
+            .download_get(&track.provider, &track.id)
+            .is_some_and(|r| r.automatic);
+        if automatic {
+            *inner.auto_running.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
+        }
+        drop(guard);
         inner.arm_hold(&job);
         inner.emit_current(&track);
         run_job(&inner, &rt, &track, &job);
@@ -645,6 +817,9 @@ fn worker(inner: Arc<Inner>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&key);
+        if automatic {
+            *inner.auto_running.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
     }
 }
 
@@ -702,6 +877,9 @@ fn run_job(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job
             }
             // Cancel: the row is already gone; drop the partial file once it is released.
             _ => {
+                if inner.store.download_get(p, id).is_some() {
+                    return;
+                }
                 if let Some(hit) = inner.store.audio_cache_find(p, id).or_else(|| {
                     inner
                         .store
@@ -728,6 +906,11 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
         return Attempt::Stopped;
     }
     let (p, id) = (&track.provider, &track.id);
+    let automatic = inner.store.download_get(p, id).is_some_and(|r| r.automatic);
+    if !inner.network_allowed(automatic) {
+        job.stop_if_running(STOP_HOLD);
+        return Attempt::Stopped;
+    }
     // Already cached completely (e.g. played to the end before): just pin it.
     if let Some(hit) = inner.media.lookup(track) {
         return finish(inner, track, &hit.key, hit.bytes);
@@ -754,6 +937,11 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
     let Some(stream) = pick(streams, inner.media.download_quality()) else {
         return Attempt::Fail(MSG_UNAVAILABLE);
     };
+    if !inner.network_allowed(automatic) {
+        job.stop_if_running(STOP_HOLD);
+        return Attempt::Stopped;
+    }
+    let _ = inner.store.remember_cache_track(track);
     let key = CacheKey::new(p, id, &format_of(&stream.url));
     if inner.media.bad_still_open(&key.stem()) {
         // A corrupt file is still open (playing): try again once it is released.
@@ -769,6 +957,9 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
         &entry,
         &job.stop,
         &mut |done, total| {
+            if !inner.network_allowed(automatic) {
+                job.stop_if_running(STOP_HOLD);
+            }
             let _ = inner.store.download_progress(p, id, done, Some(total));
             if last_emit.elapsed() >= Duration::from_millis(250) || done == total {
                 last_emit = std::time::Instant::now();
@@ -777,7 +968,11 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
         },
     );
     match res {
-        Ok(total) => finish(inner, track, &key, total),
+        Ok(_) if job.stop.load(Ordering::SeqCst) => Attempt::Stopped,
+        Ok(total) => {
+            drop(entry);
+            finish(inner, track, &key, total)
+        }
         Err(FillError::Cancelled) => Attempt::Stopped,
         Err(e) if e.is_disk_full() => Attempt::Fail(MSG_DISK_FULL),
         Err(FillError::Disk(_)) => Attempt::Fail(MSG_DISK),
@@ -805,6 +1000,10 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
     let Some(row) = inner.store.download_get(p, id) else {
         return false;
     };
+    if !inner.network_allowed(row.automatic) {
+        job.stop_if_running(STOP_HOLD);
+        return false;
+    }
     let (DownloadState::Done, Some(old)) = (row.state, row.stem.clone()) else {
         return false;
     };
@@ -821,6 +1020,10 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
     let Some(stream) = resolved.and_then(|s| pick(s, inner.media.download_quality())) else {
         return false;
     };
+    if !inner.network_allowed(row.automatic) {
+        job.stop_if_running(STOP_HOLD);
+        return false;
+    }
     let format = format_of(&stream.url);
     let fresh = CacheKey::new(p, id, &format);
     let same = fresh.stem() == old;
@@ -838,7 +1041,11 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         inner.rewriter.clone(),
         &entry,
         &job.stop,
-        &mut |_, _| {},
+        &mut |_, _| {
+            if !inner.network_allowed(row.automatic) {
+                job.stop_if_running(STOP_HOLD);
+            }
+        },
     ) {
         Ok(t) if inner.media.audio_cache().check_complete(&stem, t) == FileCheck::Valid => t,
         _ => {
@@ -847,6 +1054,16 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
             return false;
         }
     };
+    let _guard = inner.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if job.stop.load(Ordering::SeqCst)
+        || !inner.store.download_get(p, id).is_some_and(|r| {
+            r.state == DownloadState::Done && r.stem.as_deref() == Some(old.as_str())
+        })
+    {
+        drop(entry);
+        inner.media.discard(&stem);
+        return false;
+    }
     if !same {
         // The open entry keeps the new copy out of eviction until it is pinned.
         let pinned = matches!(inner.store.download_finish(p, id, &stem, total), Ok(true));
@@ -854,23 +1071,35 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         if pinned {
             inner.media.drop_replaced(&old);
             inner.emit_current(track);
+            inner.enforce_auto_quota();
         } else {
             inner.media.discard(&stem);
         }
         return pinned;
     }
+    drop(_guard);
     // The open entry keeps the copy out of eviction until the rename.
     for _ in 0..REPAIR_SWAP_TRIES {
+        let guard = inner.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if job.stop.load(Ordering::SeqCst)
+            || !inner.store.download_get(p, id).is_some_and(|r| {
+                r.state == DownloadState::Done && r.stem.as_deref() == Some(old.as_str())
+            })
+        {
+            break;
+        }
         match inner.media.finish_repair(&stem, &old, total) {
             Ok(()) => {
                 let _ = inner.store.download_finish(p, id, &old, total);
                 inner.emit_current(track);
+                inner.enforce_auto_quota();
                 return true;
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if inner.shutdown.load(Ordering::SeqCst) {
                     break;
                 }
+                drop(guard);
                 std::thread::sleep(BUSY_WAIT);
             }
             Err(_) => break,
@@ -882,6 +1111,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
 }
 
 fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
+    let _guard = inner.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
     let stem = key.stem();
     match inner
         .store
@@ -892,9 +1122,18 @@ fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
         Ok(false) => return Attempt::Stopped,
         Err(_) => return Attempt::Fail(MSG_DISK),
     }
+    inner.enforce_auto_quota();
+    drop(_guard);
     // Covers for offline display (best effort: a missing cover never fails the download).
     if let Some(images) = &inner.images {
         for (url, px) in inner.covers(track) {
+            if inner
+                .store
+                .download_get(&track.provider, &track.id)
+                .is_none()
+            {
+                break;
+            }
             let _ = images.pin(&url, px);
         }
     }

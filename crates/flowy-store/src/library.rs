@@ -149,10 +149,16 @@ impl Store {
         let now = self.now();
         let conn = self.conn();
         // Already liked: leave in place so the order does not change.
-        conn.execute(
+        let n = conn.execute(
             "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
             params![track.provider, track.id, json, now],
         )?;
+        if n == 1 {
+            conn.execute(
+                "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                params![track.provider, track.id],
+            )?;
+        }
         drop(conn);
         self.invalidate_taste();
         Ok(())
@@ -173,6 +179,10 @@ impl Store {
                 params![track.provider, track.id, json, now],
             )?;
             if n == 1 {
+                tx.execute(
+                    "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                    params![track.provider, track.id],
+                )?;
                 added.push(track.clone());
             }
         }
@@ -928,6 +938,7 @@ pub(crate) fn add_to_playlist_in(
             params![id, pos, t.provider, t.id, serde_json::to_string(t)?, now],
         )?;
         clear_yt_removed(tx, id, &t.provider, &t.id)?;
+        tx.execute("DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2 AND EXISTS (SELECT 1 FROM playlists WHERE id = ?3 AND auto_download = 1)", params![t.provider, t.id, id])?;
     }
     tx.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)

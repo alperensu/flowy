@@ -77,6 +77,7 @@ pub struct DownloadRow {
     /// Cache file of a finished download.
     pub stem: Option<String>,
     pub added_at: i64,
+    pub automatic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -105,10 +106,11 @@ fn dl_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DownloadRow>> {
         error: r.get(4)?,
         stem: r.get(5)?,
         added_at: r.get(6)?,
+        automatic: r.get(7)?,
     }))
 }
 
-const DL_COLS: &str = "json, state, bytes_done, bytes_total, error, stem, added_at";
+const DL_COLS: &str = "json, state, bytes_done, bytes_total, error, stem, added_at, automatic";
 
 /// The next free queue position (`MAX(seq) + 1`).
 fn next_download_seq(conn: &rusqlite::Connection) -> anyhow::Result<i64> {
@@ -125,9 +127,11 @@ fn enqueue_on(conn: &rusqlite::Connection, t: &Track, now: i64, seq: i64) -> any
     let n = conn.execute(
         "INSERT INTO downloads (provider, track_id, json, state, added_at, seq)
          VALUES (?1, ?2, ?3, 'queued', ?4, ?5)
-         ON CONFLICT(provider, track_id) DO UPDATE SET state = 'queued', error = NULL,
+         ON CONFLICT(provider, track_id) DO UPDATE SET automatic = 0,
+             state = CASE WHEN downloads.state IN ('failed', 'paused') THEN 'queued' ELSE downloads.state END,
+             error = CASE WHEN downloads.state IN ('failed', 'paused') THEN NULL ELSE downloads.error END,
              json = excluded.json
-         WHERE downloads.state IN ('failed', 'paused')",
+         WHERE downloads.automatic = 1 OR downloads.state IN ('failed', 'paused')",
         params![t.provider, t.id, json, now, seq],
     )?;
     Ok(n > 0)
@@ -160,14 +164,18 @@ impl Store {
     /// Takes the oldest queued download and marks it `downloading` (one statement, so two
     /// workers never take the same one).
     pub fn download_claim_next(&self) -> Option<Track> {
+        self.download_claim_network(true)
+    }
+
+    pub fn download_claim_network(&self, allow_auto: bool) -> Option<Track> {
         let json: String = self
             .conn()
             .query_row(
                 "UPDATE downloads SET state = 'downloading', error = NULL
-                 WHERE rowid = (SELECT rowid FROM downloads WHERE state = 'queued'
-                                ORDER BY seq LIMIT 1)
+                 WHERE rowid = (SELECT rowid FROM downloads WHERE state = 'queued' AND (automatic = 0 OR ?1)
+                                ORDER BY automatic, seq LIMIT 1)
                  RETURNING json",
-                [],
+                [allow_auto],
                 |r| r.get(0),
             )
             .optional()

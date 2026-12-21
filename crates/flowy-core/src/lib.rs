@@ -11,6 +11,7 @@ mod listen;
 mod local;
 pub mod lyrics_cache;
 mod media;
+pub mod network;
 mod peaks;
 mod personalize;
 mod queue;
