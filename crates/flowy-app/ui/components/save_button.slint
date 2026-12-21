@@ -1,0 +1,56 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+
+// Telefon "kaydet" düğmesi: kalbin yerini alır. Kaydedilmemişken "+", kaydedilince dolu onay
+// işareti (küçük ölçek "pop"u ile). Dokununca Rust beğeniyi ekler ve "Kaydedildiği çalma
+// listesi" sayfasını açar; onay işaretine tekrar dokunmak da o sayfayı açar.
+export component SaveButton inherits Rectangle {
+    in property <bool> saved;
+    in property <bool> enabled: true;
+    in property <length> size: 48px;
+    in property <length> icon-size: 26px;
+    callback clicked;
+
+    width: root.size;
+    height: root.size;
+    border-radius: self.height / 2;
+    background: ta.pressed ? Theme.pressed : transparent;
+    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.saved ? @tr("Kaydedildi, çalma listelerini aç") : @tr("Kaydet");
+    accessible-action-default => { root.clicked(); }
+
+    property <bool> popping: false;
+    property <float> p: 0;
+    changed saved => {
+        if self.saved && Animations.likes-ms > 0 {
+            self.popping = true;
+        }
+    }
+    states [
+        pop when self.popping: {
+            p: 1;
+            in { animate p { duration: Motion.likes; easing: Motion.ease; } }
+            out { animate p { duration: 0ms; } }
+        }
+    ]
+    Timer {
+        interval: max(1ms, Motion.likes);
+        running: root.popping && Animations.likes-ms > 0;
+        triggered => { root.popping = false; }
+    }
+
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.saved ? @image-url("../icons/circle-check-fill.svg") : @image-url("../icons/circle-plus.svg");
+        colorize: root.saved ? Theme.accent : Theme.text-2;
+        transform-scale: (ta.pressed ? 0.9 : 1.0) * (1 + 0.3 * sin(root.p * 180deg));
+        animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}

@@ -1,5 +1,5 @@
 import { ListView, AutoScroll } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
 import { IconButton, SmartBadge } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -30,8 +30,12 @@ component QueueRow inherits Rectangle {
     // Bırakma yeri bu satırın önünde ya da üstünde: satır aşağı kayar.
     property <bool> shifted: Drag.shifted("queue", root.index);
     callback moved(int, int);
+    // Telefon: sola kaydırarak kaldırma (içerik parmağı izler; genişliğin %35'i geçilince kalkar).
+    property <length> swipe-dx: 0px;
+    property <bool> swipe-active: false;
+    property <bool> swiped: false;
 
-    height: 52px;
+    height: Phone.active ? 60px : 52px;
     accessible-role: list-item;
     accessible-label: root.item.title + ", " + root.item.artist;
     accessible-checkable: true;
@@ -106,7 +110,24 @@ component QueueRow inherits Rectangle {
         width: root.width - 2 * Theme.sp-4;
     }
 
+    // Kaydırma altındaki kaldır zemini.
+    if Phone.active && root.swipe-dx < 0px: Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: 10px;
+        background: Theme.danger.with-alpha(0.85);
+        Image {
+            x: parent.width - self.width - 20px;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            source: @image-url("../icons/trash-2.svg");
+            colorize: #ffffff;
+        }
+    }
     body := Rectangle {
+        x: root.swipe-dx;
+        animate x { duration: root.swipe-active ? 0ms : Motion.base; easing: Motion.spring; }
         y: root.shifted ? DragGap.size : 0px;
         animate y { duration: Motion.drag; easing: Motion.spring; }
         height: root.height;
@@ -121,14 +142,49 @@ component QueueRow inherits Rectangle {
         row-ta := TouchArea {
             property <bool> control-click;
             property <bool> shift-click;
+            moved => {
+                if Phone.active {
+                    let dx = self.mouse-x - self.pressed-x;
+                    if abs(dx) > 10px && abs(dx) > 1.5 * abs(self.mouse-y - self.pressed-y) {
+                        root.swipe-active = true;
+                    }
+                    if root.swipe-active {
+                        root.swipe-dx = min(0px, dx);
+                    }
+                }
+            }
             clicked => {
+                if root.swiped {
+                    root.swiped = false;
+                    return;
+                }
+                // Telefon: tek dokunuş şarkıyı çalar (seçim kipi yok).
+                if Phone.active {
+                    AppState.queue-play(root.index);
+                    return;
+                }
                 // Sürükleme bırakması tıklama sayılmaz.
                 if Drag.blocks-click { return; }
                 kf.focus();
                 AppState.queue-select(root.index, self.control-click, self.shift-click);
             }
             pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                if Phone.active && e.button == PointerEventButton.left {
+                    if e.kind == PointerEventKind.down {
+                        root.swipe-active = false;
+                        root.swiped = false;
+                    } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        if root.swipe-active {
+                            root.swiped = true;
+                            root.swipe-active = false;
+                            if root.swipe-dx < -root.width * 0.35 {
+                                AppState.queue-remove(root.index);
+                            }
+                            root.swipe-dx = 0px;
+                        }
+                    }
+                }
+                if !Phone.active && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     self.control-click = e.modifiers.control;
                     self.shift-click = e.modifiers.shift;
                     // Süzgeç açıkken sıra değişmez: gizli satırlar yüzünden dizinler karışırdı.
@@ -140,9 +196,10 @@ component QueueRow inherits Rectangle {
                 padding-right: Theme.sp-4;
                 spacing: Theme.sp-8;
 
-                // Tutamaç
+                // Tutamaç (telefonda yerine yukarı/aşağı taşıma düğmeleri var)
                 Rectangle {
-                    width: 20px;
+                    width: Phone.active ? 0px : 20px;
+                    visible: !Phone.active;
                     Image {
                         source: @image-url("../icons/grip-vertical.svg");
                         width: 16px;
@@ -214,10 +271,11 @@ component QueueRow inherits Rectangle {
 
                 if root.item.recommended: Rectangle {
                     // Düğmeler dar çekmecede başlığı kısaltmaz; üzerine gelince metnin üstünde açılır.
-                    width: 0px;
-                    opacity: row-ta.has-hover || kf.has-focus || add.focused || ban.focused ? 1 : 0;
+                    width: Phone.active ? 92px : 0px;
+                    opacity: Phone.active || row-ta.has-hover || kf.has-focus || add.focused || ban.focused ? 1 : 0;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     Rectangle {
+                        visible: !Phone.active;
                         x: -self.width - Theme.sp-4;
                         width: 72px;
                         height: parent.height;
@@ -225,14 +283,14 @@ component QueueRow inherits Rectangle {
                         background: #1d1e24f2;
                     }
                     HorizontalLayout {
-                        x: -self.width - Theme.sp-4;
-                        width: 72px;
+                        x: Phone.active ? 0px : -self.width - Theme.sp-4;
+                        width: Phone.active ? 92px : 72px;
                         height: parent.height;
                         padding: 2px;
                         spacing: Theme.sp-4;
                         alignment: end;
                         add := IconButton {
-                            size: 28px;
+                            size: Phone.active ? 44px : 28px;
                             icon: @image-url("../icons/circle-plus.svg");
                             icon-size: 16px;
                             enabled: true;
@@ -246,7 +304,7 @@ component QueueRow inherits Rectangle {
                             }
                         }
                         ban := IconButton {
-                            size: 28px;
+                            size: Phone.active ? 44px : 28px;
                             icon: @image-url("../icons/x.svg");
                             icon-size: 16px;
                             label: @tr("Bu öneriyi kaldır");
@@ -260,15 +318,39 @@ component QueueRow inherits Rectangle {
                     }
                 }
 
-                Rectangle {
-                    width: 32px;
+                // Telefon: yukarı / aşağı taşı (süzgeç kapalıyken).
+                if Phone.active && !AppState.queue-filter-active: Rectangle {
+                    width: 40px;
                     IconButton {
+                        size: 40px;
+                        icon: @image-url("../icons/chevron-up.svg");
+                        icon-size: 18px;
+                        label: @tr("Yukarı taşı");
+                        enabled: root.index > 0;
+                        clicked => { root.moved(root.index, root.index - 1); }
+                    }
+                }
+                if Phone.active && !AppState.queue-filter-active: Rectangle {
+                    width: 40px;
+                    IconButton {
+                        size: 40px;
+                        icon: @image-url("../icons/chevron-down.svg");
+                        icon-size: 18px;
+                        label: @tr("Aşağı taşı");
+                        enabled: root.index < root.count - 1;
+                        clicked => { root.moved(root.index, root.index + 1); }
+                    }
+                }
+                Rectangle {
+                    width: Phone.active ? 44px : 32px;
+                    IconButton {
+                        size: Phone.active ? 44px : 32px;
                         icon: @image-url("../icons/x.svg");
                         icon-size: 16px;
                         label: @tr("Kuyruktan kaldır");
-                        opacity: row-ta.has-hover ? 1 : 0;
+                        opacity: Phone.active || row-ta.has-hover ? 1 : 0;
                         visible: self.opacity > 0.01;
-                        enabled: row-ta.has-hover;
+                        enabled: Phone.active || row-ta.has-hover;
                         animate opacity { duration: Motion.fast; easing: Motion.ease; }
                         tab-stop: false;
                         clicked => { AppState.queue-remove(root.index); }

@@ -1,4 +1,4 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { AppState, AudioState } from "../state.slint";
 import { JellyPopup, PopupExit } from "../components/jelly_popup.slint";
 import { Slider } from "../components/slider.slint";
@@ -68,6 +68,18 @@ export component TunePanel inherits Rectangle {
     if root.open: Rectangle {
         width: root.width;
         height: root.height;
+        // Telefon: alt sayfa (alttan kayar, karartma solar).
+        property <bool> sheet-in: Animations.menus-ms == 0;
+        Timer {
+            interval: 16ms;
+            running: !parent.sheet-in && Animations.menus-ms > 0;
+            triggered => { parent.sheet-in = true; }
+        }
+        if Phone.active: Rectangle {
+            background: #000000;
+            opacity: parent.sheet-in ? 0.55 : 0;
+            animate opacity { duration: Motion.menus; easing: Motion.ease; }
+        }
         TouchArea {
             clicked => { AudioState.tune-open = false; }
         }
@@ -85,11 +97,12 @@ export component TunePanel inherits Rectangle {
             changed y => { self.snapshot(); }
             changed width => { self.snapshot(); }
             changed height => { self.snapshot(); }
-            width: min(340px, root.width - 2 * Theme.sp-16);
-            height: content.preferred-height;
-            x: root.width - self.width - Theme.sp-16 + self.offset-x;
-            y: root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
-            border-radius: Theme.r-panel;
+            width: Phone.active ? root.width : min(340px, root.width - 2 * Theme.sp-16);
+            height: content.preferred-height + (Phone.active ? 28px : 0px);
+            x: Phone.active ? 0px : root.width - self.width - Theme.sp-16 + self.offset-x;
+            y: Phone.active ? root.height - self.height + (parent.sheet-in ? 0px : self.height) : root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
+            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            border-radius: Phone.active ? 28px : Theme.r-panel;
             border-width: 1px;
             border-color: Theme.glass-border;
             background: Theme.bg;
@@ -100,6 +113,7 @@ export component TunePanel inherits Rectangle {
             TouchArea { }
             content := VerticalLayout {
                 padding: Theme.sp-16;
+                padding-bottom: Phone.active ? Theme.sp-16 + 28px : Theme.sp-16;
                 spacing: Theme.sp-12;
                 HorizontalLayout {
                     Text {

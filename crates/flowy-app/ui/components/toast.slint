@@ -12,11 +12,13 @@ export component Toast inherits Rectangle {
         root.started = animation-tick();
     }
     in property <bool> can-undo;
+    // Telefon: ekran genişliğinden dar kalır (üst bileşen pencere genişliğinden hesaplar).
+    in property <length> max-w: 520px;
     callback undo();
 
     height: 56px;
     property <length> action-width: root.can-undo ? 94px : 0px;
-    width: min(label.preferred-width + 40px + root.action-width, 520px);
+    width: min(label.preferred-width + 40px + root.action-width, min(520px, root.max-w));
 
     pill := Rectangle {
         y: root.shown ? 0px : -24px;

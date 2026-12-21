@@ -1,7 +1,7 @@
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate } from "../state.slint";
+import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -542,6 +542,18 @@ component AccountBlock inherits VerticalLayout {
 }
 
 export component SettingsPage inherits Rectangle {
+    property <[string]> lang-options: [@tr("Sistem dili (otomatik)"), "Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
+    // Alt sayfa seçicilerinin sonucu (telefon).
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "language" {
+            SettingsState.language = OptionSheet.pick-index;
+            SettingsState.set-language(OptionSheet.pick-index);
+        } else if OptionSheet.pick-owner == "output" {
+            SettingsState.output-index = OptionSheet.pick-index;
+            SettingsState.select-output(OptionSheet.pick-index);
+        }
+    }
     property <bool> narrow: root.width < 720px;
     property <bool> searching: SettingsState.searching;
     property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), @tr("Sistem"), @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Kitaplık"), @tr("Cihazlar"), @tr("Hakkında")];
@@ -907,10 +919,15 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(0);
                         label: @tr("Dil");
                         hint: SettingsState.language-restart ? @tr("Yeniden başlatınca uygulanır.") : @tr("Flowy arayüzünün dili.");
-                        ComboBox {
+                        // Telefon: açılır liste yerine alt sayfa seçici.
+                        if Phone.active: Chip {
+                            text: root.lang-options[clamp(SettingsState.language, 0, root.lang-options.length - 1)];
+                            clicked => { OptionSheet.show("language", @tr("Dil"), root.lang-options, SettingsState.language); }
+                        }
+                        if !Phone.active: ComboBox {
                             min-width: 232px;
                             accessible-label: @tr("Dil");
-                            model: [@tr("Sistem dili (otomatik)"), "Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
+                            model: root.lang-options;
                             current-index <=> SettingsState.language;
                             selected => { SettingsState.set-language(self.current-index); }
                         }
@@ -1673,7 +1690,11 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(3);
                         label: @tr("Çıkış aygıtı");
                         hint: @tr("Seçili aygıt kullanılamadığında Windows varsayılan çıkışa geçer.");
-                        ComboBox {
+                        if Phone.active && SettingsState.output-options.length > 0: Chip {
+                            text: SettingsState.output-options[clamp(SettingsState.output-index, 0, SettingsState.output-options.length - 1)];
+                            clicked => { OptionSheet.show("output", @tr("Çıkış aygıtı"), SettingsState.output-options, SettingsState.output-index); }
+                        }
+                        if !Phone.active: ComboBox {
                             width: 225px;
                             model: SettingsState.output-options;
                             current-index <=> SettingsState.output-index;

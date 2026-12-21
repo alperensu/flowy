@@ -1,6 +1,7 @@
 import { Theme, Motion, Animations } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 import { MenuState } from "../state.slint";
+import { Phone } from "../theme.slint";
 import { Drag } from "drag.slint";
 import { SmartCoverOverlay } from "smart_cover.slint";
 import { Flight } from "flight.slint";
@@ -157,10 +158,35 @@ export component Card inherits Rectangle {
         overflow: elide;
     }
 
+    // Telefon: ~500 ms uzun basma menüyü açar (sağ tık yok); parmak 12 dp'den fazla kayarsa ya da
+    // kaydırma başlarsa iptal olur. Uzun basmadan sonra bırakmak kartı açmaz.
+    property <bool> lp-armed: false;
+    property <bool> lp-fired: false;
+    property <length> lp-x;
+    property <length> lp-y;
+    Timer {
+        interval: 500ms;
+        running: Phone.active && ta.pressed && root.lp-armed;
+        triggered => {
+            root.lp-armed = false;
+            root.lp-fired = true;
+            MenuState.keyboard = false;
+            root.context(root.lp-x, root.lp-y);
+        }
+    }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
+        moved => {
+            if abs(self.mouse-x - self.pressed-x) > 12px || abs(self.mouse-y - self.pressed-y) > 12px {
+                root.lp-armed = false;
+            }
+        }
         // Sürükleme bırakması tıklama sayılmaz.
         clicked => {
+            if root.lp-fired {
+                root.lp-fired = false;
+                return;
+            }
             if !Drag.blocks-click {
                 if root.flight {
                     Flight.begin(root.cover, art.absolute-position.x, art.absolute-position.y, art.width, Theme.r-cover-s);
@@ -170,6 +196,10 @@ export component Card inherits Rectangle {
         }
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.lp-armed = true;
+                root.lp-fired = false;
+                root.lp-x = self.absolute-position.x + self.mouse-x;
+                root.lp-y = self.absolute-position.y + self.mouse-y;
                 root.press();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
@@ -177,6 +207,41 @@ export component Card inherits Rectangle {
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+    }
+
+    // Telefon: masaüstünde sağ tıkla açılan menü için görünür "⋯" düğmesi (44 dp dokunma alanı).
+    if Phone.active: Rectangle {
+        x: art.x + art.width - 44px;
+        y: art.y;
+        width: 44px;
+        height: 44px;
+        accessible-role: button;
+        accessible-label: @tr("Diğer seçenekler") + ": " + root.title;
+        accessible-action-default => { root.more(); }
+        Rectangle {
+            x: 8px;
+            y: 4px;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: #000000a0;
+            Image {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                height: 16px;
+                source: @image-url("../icons/ellipsis.svg");
+                colorize: #ffffff;
+            }
+        }
+        TouchArea {
+            clicked => { root.more(); }
+        }
+    }
+
+    function more() {
+        MenuState.keyboard = false;
+        root.context(art.absolute-position.x + art.width - 44px, art.absolute-position.y + 44px);
     }
 
     KeyFocus {

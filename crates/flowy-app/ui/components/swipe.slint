@@ -1,0 +1,167 @@
+import { Motion } from "../theme.slint";
+import { AppState, Pages } from "../state.slint";
+
+// Telefon kaydırma hareketi (mini çalar, Şimdi çalıyor): içerik parmağı 1:1 izler (`dx`), gelen
+// şarkının kapağı ve adı yandan girer (üst bileşen `dx` ile çizer), eşik (genişliğin 1/3'ü) ya
+// da hızlı fırlatma geçilirse kalanı ~250 ms'de tamamlanıp şarkı değişir; altında yaylanıp döner.
+// Dikey sürüklemeyi üst bileşen yorumlar (`v-move` / `v-end`). Alta konan bileşen: üstüne
+// düğmeler ve metinler çizilir, dokunma altta kalır.
+export component SwipeDeck inherits Rectangle {
+    // Sonraki şarkı var mı (yoksa sola kaydırma yaylanıp döner).
+    in property <bool> allow-next: AppState.queue.length > 0;
+    // Tam kaydırma mesafesi (kapağın/kartın genişliği).
+    in property <length> span: root.width;
+    // Yatay kaydırma yalnız bu dikey bandda başlayan basışlarda geçerli.
+    in property <length> zone-top: 0px;
+    in property <length> zone-bottom: root.height;
+    // Gelen (sonraki) şarkı; son kare, şarkı değişimi gelene dek tutulur.
+    // Gelen şarkı kuyruğun başındaki şarkıdır (önceki şarkının bilgisi çalardan alınamaz:
+    // geri dönüşte yalnız "Önceki şarkı" yer tutucusu görünür).
+    in property <int> art-px: 128;
+    out property <string> next-title: AppState.queue.length > 0 ? AppState.queue[0].title : "";
+    out property <string> next-artist: AppState.queue.length > 0 ? AppState.queue[0].artist : "";
+    out property <image> next-art: AppState.queue.length > 0 ? AppState.queue[0].art : @image-url("../icons/music-2.svg");
+    out property <string> prev-title: @tr("Önceki şarkı");
+    property <string> next-url: AppState.queue.length > 0 ? AppState.queue[0].art-url : "";
+    function ask-art() {
+        if AppState.queue.length > 0 && root.next-url != "" && AppState.queue[0].art.width == 0 {
+            Pages.want-art-sticky(root.next-url, root.art-px);
+        }
+    }
+    init => { root.ask-art(); }
+    changed next-url => { root.ask-art(); }
+    callback tapped();
+    callback v-move(length);
+    callback v-end(length, float);
+
+    out property <length> dx: 0px;
+    out property <bool> holding: false;
+    out property <string> hold-title;
+    out property <string> hold-artist;
+    out property <image> hold-art;
+    out property <bool> hold-next: true;
+    out property <bool> dragging: ta.pressed && root.axis == 1;
+    out property <int> dir: root.dx < 0px ? 1 : -1;
+
+    property <int> axis: 0;
+    property <bool> swiped: false;
+    property <bool> in-zone: true;
+    property <bool> committing: false;
+    property <bool> resetting: false;
+    property <int> commit-dir: 1;
+    property <length> sx;
+    property <length> sy;
+    property <length> last-dx;
+    property <length> last-dy;
+    property <length> cur-dy;
+    property <duration> last-t;
+    property <float> vx;
+    property <float> vy;
+    property <string> hold-key;
+    property <string> tk: AppState.now.track-key;
+    changed tk => { root.holding = false; }
+
+    animate dx { duration: root.dragging || root.resetting ? 0ms : Motion.base; easing: root.committing ? Motion.enter : Motion.spring; }
+
+    Timer {
+        interval: Motion.base + 30ms;
+        running: root.committing;
+        triggered => { root.finish(); }
+    }
+    // Şarkı değişimi gecikirse tutulan kare sonsuza dek kalmasın.
+    Timer {
+        interval: 900ms;
+        running: root.holding;
+        triggered => { root.holding = false; }
+    }
+
+    function finish() {
+        root.committing = false;
+        root.hold-next = root.commit-dir > 0;
+        root.hold-title = root.hold-next ? root.next-title : root.prev-title;
+        root.hold-artist = root.hold-next ? root.next-artist : "";
+        root.hold-art = root.hold-next ? root.next-art : @image-url("../icons/music-2.svg");
+        root.holding = true;
+        if root.commit-dir > 0 {
+            AppState.next();
+        } else {
+            AppState.prev();
+        }
+        root.resetting = true;
+        root.dx = 0px;
+        root.resetting = false;
+    }
+
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                root.sx = self.absolute-position.x + self.mouse-x;
+                root.sy = self.absolute-position.y + self.mouse-y;
+                root.axis = 0;
+                root.swiped = false;
+                root.last-dx = 0px;
+                root.last-dy = 0px;
+                root.cur-dy = 0px;
+                root.vx = 0;
+                root.vy = 0;
+                root.last-t = animation-tick();
+                root.in-zone = self.mouse-y >= root.zone-top && self.mouse-y <= root.zone-bottom;
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                if root.axis == 1 {
+                    let go = abs(root.dx) > root.span / 3 || (root.dx < 0px && root.vx < -0.4) || (root.dx > 0px && root.vx > 0.4);
+                    if go && !root.committing && (root.dx > 0px || root.allow-next) {
+                        root.commit-dir = root.dx < 0px ? 1 : -1;
+                        root.committing = true;
+                        root.dx = root.dx < 0px ? -root.span : root.span;
+                    } else {
+                        root.dx = 0px;
+                    }
+                } else if root.axis == 2 {
+                    root.v-end(root.cur-dy, root.vy);
+                }
+                root.swiped = root.axis != 0;
+                root.axis = 0;
+            }
+        }
+        moved => {
+            if root.committing {
+                return;
+            }
+            let mx = self.absolute-position.x + self.mouse-x - root.sx;
+            let my = self.absolute-position.y + self.mouse-y - root.sy;
+            if root.axis == 0 && (abs(mx) > 8px || abs(my) > 8px) {
+                if abs(mx) > 1.5 * abs(my) {
+                    root.axis = root.in-zone ? 1 : 3;
+                } else if abs(my) > abs(mx) {
+                    root.axis = 2;
+                }
+            }
+            let now = animation-tick();
+            let dt = (now - root.last-t) / 1ms;
+            if root.axis == 1 {
+                root.dx = (mx < 0px && !root.allow-next) ? mx / 4 : mx;
+                if dt >= 8 {
+                    root.vx = (mx - root.last-dx) / 1px / dt;
+                    root.last-dx = mx;
+                    root.last-t = now;
+                }
+            } else if root.axis == 2 {
+                root.cur-dy = my;
+                if dt >= 8 {
+                    root.vy = (my - root.last-dy) / 1px / dt;
+                    root.last-dy = my;
+                    root.last-t = now;
+                }
+                root.v-move(my);
+            }
+        }
+        clicked => {
+            if !root.swiped {
+                root.tapped();
+            }
+        }
+    }
+}

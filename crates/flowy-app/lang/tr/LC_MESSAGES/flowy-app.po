@@ -141,11 +141,11 @@ msgstr "10 saniye geri"
 msgid "10 saniye ileri"
 msgstr "10 saniye ileri"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/state.slint
 msgid "15 dk"
 msgstr "15 dk"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/state.slint
 msgid "30 dk"
 msgstr "30 dk"
 
@@ -153,7 +153,7 @@ msgstr "30 dk"
 msgid "30 şarkıdan uzun çalma listelerinde en son çalan şarkı hatırlanır; liste sayfasında “Kaldığın yerden devam et” düğmesi çıkar. Kapalıyken yer tutulmaz."
 msgstr "30 şarkıdan uzun çalma listelerinde en son çalan şarkı hatırlanır; liste sayfasında “Kaldığın yerden devam et” düğmesi çıkar. Kapalıyken yer tutulmaz."
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/state.slint
 msgid "45 dk"
 msgstr "45 dk"
 
@@ -161,7 +161,7 @@ msgstr "45 dk"
 msgid "5 sn ileri / geri sar"
 msgstr "5 sn ileri / geri sar"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/state.slint
 msgid "60 dk"
 msgstr "60 dk"
 
@@ -445,6 +445,10 @@ msgstr "Arkadaşının paylaşım dosyası"
 msgid "Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi."
 msgstr "Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi."
 
+#: crates/flowy-app/ui/pages/album.slint
+msgid "Artan"
+msgstr "Artan"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Asla"
 msgstr "Asla"
@@ -537,6 +541,10 @@ msgstr "Ayrıntılı ayarlardan istediğini değiştir."
 msgid "Ayın başından beri dinlediklerin"
 msgstr "Ayın başından beri dinlediklerin"
 
+#: crates/flowy-app/ui/pages/album.slint
+msgid "Azalan"
+msgstr "Azalan"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açık"
 msgstr "Açık"
@@ -620,6 +628,10 @@ msgstr "Ağ hatası"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Ağdan akıtılıyor"
 msgstr "Ağdan akıtılıyor"
+
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Aşağı taşı"
+msgstr "Aşağı taşı"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
@@ -823,7 +835,7 @@ msgstr "Benzer"
 msgid "Benzer sanatçılar"
 msgstr "Benzer sanatçılar"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğen"
 msgstr "Beğen"
 
@@ -855,7 +867,7 @@ msgstr "Beğeni geri alınamadı"
 msgid "Beğeni kaydedilemedi"
 msgstr "Beğeni kaydedilemedi"
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
 msgid "Beğenilen şarkılar"
 msgstr "Beğenilen şarkılar"
 
@@ -917,7 +929,7 @@ msgstr "Beğeniler"
 msgid "Beğenileri paylaş"
 msgstr "Beğenileri paylaş"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
 msgstr "Beğeniyi kaldır"
 
@@ -1397,7 +1409,7 @@ msgstr "Cihaz eklemek için önce paylaşımı aç."
 msgid "Cihaz eşleşmek istiyor"
 msgstr "Cihaz eşleşmek istiyor"
 
-#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/prefs.rs
 msgid "Cihazlar"
 msgstr "Cihazlar"
 
@@ -1661,7 +1673,7 @@ msgstr "Diğer cihazlar bu telefonda çalmayı yönetebilsin"
 msgid "Diğer sekmelere göz at."
 msgstr "Diğer sekmelere göz at."
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint
+#: crates/flowy-app/ui/components/cards.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint
 msgid "Diğer seçenekler"
 msgstr "Diğer seçenekler"
 
@@ -2141,7 +2153,7 @@ msgstr "Genel bakış"
 msgid "Genel medya kısayolları"
 msgstr "Genel medya kısayolları"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/titlebar.slint
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Geri"
 msgstr "Geri"
 
@@ -2897,7 +2909,7 @@ msgstr "Kart, hedef vurgusu ve açılan bırakma aralığı."
 msgid "Kartlar"
 msgstr "Kartlar"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Karıştır"
 msgstr "Karıştır"
 
@@ -2917,6 +2929,14 @@ msgstr "Karıştır. Tıkla: Kapat (Ctrl+S)"
 msgid "Karıştırarak çal"
 msgstr "Karıştırarak çal"
 
+#: crates/flowy-app/ui/phone.slint
+msgid "Karıştırma açık"
+msgstr "Karıştırma açık"
+
+#: crates/flowy-app/ui/phone.slint
+msgid "Karıştırma kapalı"
+msgstr "Karıştırma kapalı"
+
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)"
 msgstr "Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)"
@@ -2933,6 +2953,14 @@ msgstr "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 
+#: crates/flowy-app/ui/components/save_button.slint
+msgid "Kaydedildi, çalma listelerini aç"
+msgstr "Kaydedildi, çalma listelerini aç"
+
+#: crates/flowy-app/ui/components/save_sheet.slint
+msgid "Kaydedildiği çalma listesi"
+msgstr "Kaydedildiği çalma listesi"
+
 #: crates/flowy-app/src/bridge.rs
 msgid "Kaydedilecek şarkı yok"
 msgstr "Kaydedilecek şarkı yok"
@@ -2945,7 +2973,7 @@ msgstr "Kaydedilemedi"
 msgid "Kaydediliyor…"
 msgstr "Kaydediliyor…"
 
-#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/save_button.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kaydet"
 msgstr "Kaydet"
 
@@ -3020,6 +3048,10 @@ msgstr "Kesin eşleşen şarkı yok."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Keskin"
 msgstr "Keskin"
+
+#: crates/flowy-app/ui/phone.slint
+msgid "Keşfet"
+msgstr "Keşfet"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kimlik doğrulanamadı. Bağlantıyı kaldırıp yeniden eşleş."
@@ -3455,6 +3487,10 @@ msgstr "Listede çalan şarkının yanındaki çubuklar: hareketsiz, ses seviyes
 msgid "Listeden çıkar"
 msgstr "Listeden çıkar"
 
+#: crates/flowy-app/src/pages/controller/save_ctl.rs
+msgid "Listeden çıkarılamadı"
+msgstr "Listeden çıkarılamadı"
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Listeler"
 msgstr "Listeler"
@@ -3516,7 +3552,7 @@ msgstr "Listeye ekle"
 msgid "Listeye ekle: "
 msgstr "Listeye ekle: "
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-core/src/controller.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-core/src/controller.rs
 msgid "Listeye eklenemedi"
 msgstr "Listeye eklenemedi"
 
@@ -3900,7 +3936,7 @@ msgstr "Panoya kopyalanamadı"
 msgid "Pano’dan yapıştır"
 msgstr "Pano’dan yapıştır"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Paylaş"
 msgstr "Paylaş"
 
@@ -4149,7 +4185,7 @@ msgstr "Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı
 msgid "Sana özel karışımlar"
 msgstr "Sana özel karışımlar"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Sanatçı"
 msgstr "Sanatçı"
 
@@ -4192,6 +4228,10 @@ msgstr "Sanatçı sayfasına git"
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Sanatçı sayfasında, sanatçının adı MusicBrainz ve Spotify'da aranır; senin hesabın ya da dinlediklerin gönderilmez."
 msgstr "Sanatçı sayfasında, sanatçının adı MusicBrainz ve Spotify'da aranır; senin hesabın ya da dinlediklerin gönderilmez."
+
+#: crates/flowy-app/ui/phone.slint
+msgid "Sanatçı sayfasını aç"
+msgstr "Sanatçı sayfasını aç"
 
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Sanatçı yüklenemedi"
@@ -4245,7 +4285,7 @@ msgstr "Sağlayıcı"
 msgid "Senin dinlemen · son 30 gün"
 msgstr "Senin dinlemen · son 30 gün"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Ses"
 msgstr "Ses"
 
@@ -4653,7 +4693,7 @@ msgstr "Söz vurgusu"
 msgid "Söz zamanlaması kaydedilemedi"
 msgstr "Söz zamanlaması kaydedilemedi"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Sözler"
 msgstr "Sözler"
 
@@ -4929,7 +4969,7 @@ msgstr "Tekrar temizliği öncesi"
 msgid "Tekrarcı"
 msgstr "Tekrarcı"
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarla"
 msgstr "Tekrarla"
 
@@ -5057,13 +5097,17 @@ msgstr "Uygulamadaki hareket efektlerini aç veya kapat."
 msgid "Uygun bağlantıda sıradaki şarkının sesini önbelleğe alır. İki şarkı seçeneği, bağlantı zayıfken kesintiyi azaltır ama daha çok veri kullanır."
 msgstr "Uygun bağlantıda sıradaki şarkının sesini önbelleğe alır. İki şarkı seçeneği, bağlantı zayıfken kesintiyi azaltır ama daha çok veri kullanır."
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/prefs.rs
 msgid "Uyku zamanlayıcısı"
 msgstr "Uyku zamanlayıcısı"
 
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Uyku zamanlayıcısı "
 msgstr "Uyku zamanlayıcısı "
+
+#: crates/flowy-app/ui/phone.slint
+msgid "Uyku zamanlayıcısı açık"
+msgstr "Uyku zamanlayıcısı açık"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Uyku zamanlayıcısı sönümleme süresi"
@@ -5341,7 +5385,7 @@ msgstr "Yeni sürüm var: {v}."
 msgid "Yeni sürümler."
 msgstr "Yeni sürümler."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/save_sheet.slint crates/flowy-app/src/pages/controller.rs
 msgid "Yeni çalma listesi"
 msgstr "Yeni çalma listesi"
 
@@ -5536,6 +5580,10 @@ msgstr "YouTube çalma listesi"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Yoğunluk"
 msgstr "Yoğunluk"
+
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Yukarı taşı"
+msgstr "Yukarı taşı"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yumuşak"
@@ -5893,7 +5941,7 @@ msgstr[0] "{n} yıldız"
 msgid "{n} yıldız verildi"
 msgstr "{n} yıldız verildi"
 
-#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/account_library.rs crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/list_tools_ctl.rs crates/flowy-app/src/pages/controller/local_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/devices.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/local_music.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/account_library.rs crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/list_tools_ctl.rs crates/flowy-app/src/pages/controller/local_ctl.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/devices.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/local_music.rs crates/flowy-app/src/pages/mod.rs
 msgid "{n} şarkı"
 msgid_plural "{n} şarkı"
 msgstr[0] "{n} şarkı"
@@ -6273,6 +6321,10 @@ msgstr "Önceki boyut"
 msgid "Önceki sayfaya dön (fare geri tuşu da)"
 msgstr "Önceki sayfaya dön (fare geri tuşu da)"
 
+#: crates/flowy-app/ui/components/swipe.slint
+msgid "Önceki şarkı"
+msgstr "Önceki şarkı"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Öne çıkan söz satırı yumuşakça büyür."
 msgstr "Öne çıkan söz satırı yumuşakça büyür."
@@ -6573,7 +6625,7 @@ msgstr "Şarkı ayrıntıları"
 msgid "Şarkı bilgileri Spotify’dan okunuyor; ardından YouTube Music’te aranacak."
 msgstr "Şarkı bilgileri Spotify’dan okunuyor; ardından YouTube Music’te aranacak."
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/state.slint
 msgid "Şarkı bitince"
 msgstr "Şarkı bitince"
 
@@ -6612,6 +6664,14 @@ msgstr "Şarkı sayısı bilinmiyor"
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Şarkı seçenekleri"
 msgstr "Şarkı seçenekleri"
+
+#: crates/flowy-app/ui/phone.slint
+msgid "Şarkı sözleri önizlemesi"
+msgstr "Şarkı sözleri önizlemesi"
+
+#: crates/flowy-app/ui/phone.slint
+msgid "Şarkı sözlerini göster"
+msgstr "Şarkı sözlerini göster"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Şarkı taşındı"
@@ -6809,7 +6869,11 @@ msgstr "“{name}” listesi oluşturuldu"
 msgid "“{name}” listesi oluşturuldu ({n} şarkı)"
 msgstr "“{name}” listesi oluşturuldu ({n} şarkı)"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/save_ctl.rs
+msgid "“{name}” listesinden çıkarıldı"
+msgstr "“{name}” listesinden çıkarıldı"
+
+#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "“{name}” listesine eklendi"
 msgstr "“{name}” listesine eklendi"
 

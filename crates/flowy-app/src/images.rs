@@ -153,6 +153,10 @@ const CARD_LOGICAL_PX: f32 = 152.0;
 const CARD_CORNER: f32 = 8.0 / 152.0;
 const ROW_REQUEST_PX: u32 = 72;
 const CARD_REQUEST_PX: u32 = 160;
+/// Telefon kartı: kart ~175-200 mantıksal px, yoğunluk ~2,75; 160 px'lik istek bulanık kalırdı.
+/// Hafif modda bile ekran piksellerine (tavan 512) göre alınır.
+const PHONE_CARD_LOGICAL_PX: f32 = 200.0;
+pub const PHONE_CARD_REQUEST_PX: u32 = 512;
 /// Kenar çubuğu küçük resmi: 48 mantıksal px, köşe 4.
 const SIDE_LOGICAL_PX: f32 = 48.0;
 const SIDE_CORNER: f32 = 4.0 / 48.0;
@@ -182,6 +186,7 @@ pub fn plan_art(requested_px: u32, scale: f32, light: bool) -> ArtPlan {
     let (logical, corner) = match requested_px {
         ROW_REQUEST_PX => (ROW_LOGICAL_PX, ROW_CORNER),
         CARD_REQUEST_PX => (CARD_LOGICAL_PX, CARD_CORNER),
+        PHONE_CARD_REQUEST_PX => (PHONE_CARD_LOGICAL_PX, CARD_CORNER),
         SIDE_REQUEST_PX => (SIDE_LOGICAL_PX, SIDE_CORNER),
         _ => return keep,
     };
@@ -341,7 +346,7 @@ pub fn round_corners(img: &mut RgbaImage, radius: u32) {
 pub const MOSAIC_PREFIX: &str = "flowy-mosaic:";
 
 /// Parçaların istenebileceği boyutlar (her zamanki satır, kart ve büyük kapak istekleri).
-const MOSAIC_TILE_PX: [u32; 3] = [72, 160, 480];
+const MOSAIC_TILE_PX: [u32; 5] = [72, 160, 256, 480, 512];
 
 /// Mozaik adresi kurar. `urls` 1 ya da 4 adres olmalı; değilse ya da bir adres boşsa,
 /// satır sonu ya da önek içeriyorsa boş döner.
@@ -779,6 +784,25 @@ mod tests {
         // Kırpılmış kenar hedeften küçükse büyütülmez.
         let small = RgbaImage::from_pixel(60, 20, image::Rgba([1, 2, 3, 255]));
         assert_eq!(light_cover(&small, 36, 6).dimensions(), (20, 20));
+    }
+
+    #[test]
+    fn phone_card_is_not_clamped_to_160() {
+        // Telefon kartı (512 istek): ekran piksellerine göre, tavan 512; masaüstü 160 isteği aynı.
+        assert_eq!(plan_art(512, 2.75, true).fetch_px, 512);
+        assert_eq!(plan_art(512, 2.0, true).fetch_px, 400);
+        assert_eq!(plan_art(512, 1.0, true).fetch_px, 200);
+        assert!(plan_art(512, 2.75, true).corner_px > 0);
+        assert_eq!(plan_art(160, 2.75, true).fetch_px, 160);
+        assert_eq!(plan_art(512, 2.75, false).fetch_px, 512);
+        assert!(
+            parse_mosaic(&mosaic_key(
+                256,
+                &["a".into(), "b".into(), "c".into(), "d".into()]
+            ))
+            .is_some()
+        );
+        assert!(parse_mosaic(&mosaic_key(512, &["a".into()])).is_some());
     }
 
     #[test]

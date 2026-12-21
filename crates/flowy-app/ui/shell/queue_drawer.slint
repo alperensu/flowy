@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Phone } from "../theme.slint";
 import { AppState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -25,6 +25,8 @@ export component QueueDrawer inherits GlassPanel {
                 vertical-alignment: center;
             }
             IconButton {
+                size: Phone.active ? 48px : 32px;
+                icon-size: Phone.active ? 24px : 18px;
                 icon: @image-url("../icons/x.svg");
                 label: @tr("Kapat");
                 clicked => { AppState.queue-open = false; }

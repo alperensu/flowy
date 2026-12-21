@@ -1,6 +1,7 @@
 import { JellyPopup } from "jelly_popup.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
-import { MenuState, DialogState, DialogRow, FeedbackState, Pages, MenuEntry } from "../state.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { BottomSheet } from "sheet.slint";
+import { MenuState, DialogState, DialogRow, FeedbackState, Pages, MenuEntry, SaveSheet } from "../state.slint";
 import { ListView } from "autoscroll.slint";
 import { KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
@@ -28,7 +29,8 @@ component MenuItemRow inherits Rectangle {
     callback close-sub-key;
     // Satır klavye odağı aldı: panel onu görünür alana kaydırır.
     callback focused;
-    height: 34px;
+    // Telefon: dokunma hedefi en az 48 dp.
+    height: Phone.active ? 52px : 34px;
     border-radius: 8px;
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
     animate background { duration: Motion.quick(Motion.menus); easing: Motion.ease; }
@@ -118,7 +120,7 @@ component MenuItemRow inherits Rectangle {
         x: root.icons ? 38px : 12px;
         width: max(0px, root.width - self.x - root.right-pad);
         text: root.entry.label;
-        font-size: Theme.fs-13;
+        font-size: Phone.active ? Theme.fs-15 : Theme.fs-13;
         color: root.fg;
         vertical-alignment: center;
         overflow: elide;
@@ -315,6 +317,103 @@ component MenuPanel inherits JellyPopup {
     }
 }
 
+// Telefon bağlam menüsü: tam genişlikli alt sayfa. Satırlar >= 48 dp; alt menüler yandan
+// açılmak yerine aynı sayfanın içinde "Geri" satırıyla açılır.
+component PhoneMenuSheet inherits BottomSheet {
+    property <bool> in-sub: MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search);
+    property <string> sub-title: MenuState.sub-open >= 0 && MenuState.sub-open < MenuState.entries.length ? MenuState.entries[MenuState.sub-open].label : "";
+    label: MenuState.title;
+    content-h: (root.in-sub ? 52px : (MenuState.title != "" ? 40px : 0px)) + (root.in-sub && MenuState.sub-search ? 52px : 0px)
+        + list.preferred-height + 12px;
+    close => { MenuState.close(); }
+
+    if !root.in-sub && MenuState.title != "": Text {
+        height: 40px;
+        x: 20px;
+        width: parent.width - 40px;
+        text: MenuState.title;
+        font-size: Theme.fs-13;
+        font-weight: 600;
+        color: Theme.text-3;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.in-sub: Rectangle {
+        height: 52px;
+        background: back-ta.pressed ? Theme.pressed : transparent;
+        accessible-role: button;
+        accessible-label: @tr("Geri") + ": " + root.sub-title;
+        accessible-action-default => { MenuState.close-sub(); }
+        Image {
+            x: 16px;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            source: @image-url("../icons/chevron-left.svg");
+            colorize: Theme.text-2;
+        }
+        Text {
+            x: 48px;
+            width: parent.width - 64px;
+            text: root.sub-title;
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        back-ta := TouchArea { clicked => { MenuState.close-sub(); } }
+    }
+    if root.in-sub && MenuState.sub-search: Rectangle {
+        height: 52px;
+        TextField {
+            x: 12px;
+            y: 6px;
+            width: parent.width - 24px;
+            height: 40px;
+            placeholder: @tr("Listelerde ara");
+            edited(t) => { MenuState.sub-filter(t); }
+            changed has-focus => { MenuState.typing = self.has-focus; }
+        }
+    }
+    fl := Flickable {
+        vertical-stretch: 1;
+        min-height: 0px;
+        content-width: self.width;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 6px;
+            for e[i] in root.in-sub ? MenuState.sub-entries : MenuState.entries: VerticalLayout {
+                if !root.in-sub && i > 0 && MenuState.entries[i - 1].group != e.group: Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 1px;
+                        background: Theme.text.with-alpha(0.078);
+                    }
+                }
+                MenuItemRow {
+                    entry: e;
+                    index: i;
+                    count: root.in-sub ? MenuState.sub-entries.length : MenuState.entries.length;
+                    group: root.in-sub ? "submenu" : "menu";
+                    icons: root.in-sub ? false : MenuState.icons;
+                    clicked => {
+                        if e.submenu && !root.in-sub {
+                            MenuState.open-sub(i);
+                        } else {
+                            MenuState.activate(e.action);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Bağlam menüsü: imlecin olduğu yerde açılır, pencereden taşmaz. Opak (toast gibi), blur yok.
 // Alt menü (▸) ana panelin yanında açılır; pencere kenarında sola döner.
 export component ContextMenu inherits Rectangle {
@@ -372,6 +471,7 @@ export component ContextMenu inherits Rectangle {
     }
 
     main := MenuPanel {
+        visible: !Phone.active;
         x: root.px + self.offset-x;
         y: root.py + self.offset-y;
         origin-x: MenuState.x - root.px;
@@ -409,7 +509,7 @@ export component ContextMenu inherits Rectangle {
         }
     }
 
-    if MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search): sub := MenuPanel {
+    if !Phone.active && MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search): sub := MenuPanel {
         x: root.sub-left ? root.px - root.sub-w + 4px : root.px + root.w - 4px;
         y: max(root.margin + root.top-inset, min(MenuState.sub-y - 6px, root.height - root.bottom-inset - self.height - root.margin));
         width: root.sub-w;
@@ -425,6 +525,14 @@ export component ContextMenu inherits Rectangle {
             MenuState.close-sub();
             Pages.request-focus("menu", p);
         }
+    }
+    if Phone.active: PhoneMenuSheet {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        top-inset: root.top-inset;
+        bottom-inset: root.bottom-inset;
     }
 }
 
@@ -548,7 +656,8 @@ export component Dialog inherits Rectangle {
         }
 
         box := JellyPopup {
-            width: min(DialogState.rows.length > 0 ? 520px : 420px, root.width - 64px);
+            // Telefon: onay/giriş kutusu alttan açılan tam genişlikte alt sayfa olur.
+            width: Phone.active ? root.width : min(DialogState.rows.length > 0 ? 520px : 420px, root.width - 64px);
             property <length> initial-x: self.width / 2;
             property <length> initial-y: self.height / 2;
             init => {
@@ -559,10 +668,13 @@ export component Dialog inherits Rectangle {
             }
             origin-x: self.initial-x;
             origin-y: self.initial-y;
-            height: col.preferred-height;
-            x: (root.width - self.width) / 2 + self.offset-x;
-            y: (root.height - self.height) / 2 + self.offset-y;
-            border-radius: Theme.r-panel;
+            height: col.preferred-height + (Phone.active ? 28px : 0px);
+            x: Phone.active ? 0px : (root.width - self.width) / 2 + self.offset-x;
+            y: Phone.active
+                ? root.height - self.height + (root.shown ? 0px : self.height)
+                : (root.height - self.height) / 2 + self.offset-y;
+            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            border-radius: Phone.active ? 28px : Theme.r-panel;
             background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
@@ -574,7 +686,17 @@ export component Dialog inherits Rectangle {
 
             col := VerticalLayout {
                 padding: Theme.sp-24;
+                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
                 spacing: Theme.sp-16;
+                if Phone.active: Rectangle {
+                    height: 4px;
+                    Rectangle {
+                        width: 32px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.text.with-alpha(0.3);
+                    }
+                }
                 Text {
                     text: DialogState.title;
                     font-family: Theme.font-display;
@@ -702,6 +824,8 @@ export component Dialog inherits Rectangle {
                     PillButton {
                         text: DialogState.confirm-label;
                         primary: true;
+                        // Yıkıcı eylem (silme vb.) telefonda kırmızı ile belirgin.
+                        danger: Phone.active && DialogState.destructive;
                         clicked => { DialogState.confirm(DialogState.text); }
                     }
                 }
@@ -812,6 +936,14 @@ component FeedbackTextArea inherits FocusScope {
 
 // Geri bildirim: 1-5 yıldız ve isteğe bağlı kısa metin. Esc vazgeçer.
 export component FeedbackDialog inherits Rectangle {
+    // Telefon: alttan kayan alt sayfa girişi (hareket kapalıyken anında).
+    property <bool> sheet-in: Animations.menus-ms == 0;
+    Timer {
+        interval: 16ms;
+        running: !root.sheet-in && Animations.menus-ms > 0;
+        triggered => { root.sheet-in = true; }
+    }
+
     background: #00000080;
     TouchArea {
         clicked => { FeedbackState.cancel(); }
@@ -827,11 +959,12 @@ export component FeedbackDialog inherits Rectangle {
         }
 
         box := JellyPopup {
-            width: min(440px, root.width - 64px);
-            height: col.preferred-height;
-            x: (root.width - self.width) / 2;
-            y: (root.height - self.height) / 2;
-            border-radius: Theme.r-panel;
+            width: Phone.active ? root.width : min(440px, root.width - 64px);
+            height: col.preferred-height + (Phone.active ? 28px : 0px);
+            x: Phone.active ? 0px : (root.width - self.width) / 2;
+            y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
+            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            border-radius: Phone.active ? 28px : Theme.r-panel;
             background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
@@ -843,6 +976,7 @@ export component FeedbackDialog inherits Rectangle {
 
             col := VerticalLayout {
                 padding: Theme.sp-24;
+                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
                 spacing: Theme.sp-16;
                 Text {
                     text: FeedbackState.prompt ? @tr("Flowy deneyimin nasıl?") : @tr("Geri bildirim gönder");

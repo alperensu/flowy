@@ -12,7 +12,7 @@ use flowy_store::{Folder, LibrarySort, LocalPlaylist, PinKind};
 use serde::{Deserialize, Serialize};
 use slint::Image;
 
-use super::{CARD_ART_PX, LIKED_ROUTE, SmartEntry};
+use super::{LIKED_ROUTE, SmartEntry, card_art_px};
 use crate::CardItem;
 
 /// Filtre çipleri. `None` = hepsi.
@@ -329,7 +329,7 @@ pub fn liked_merged(st: &flowy_store::Store) -> anyhow::Result<Vec<Track>> {
 pub fn lan_cover_url(st: &flowy_store::Store, host_id: &str, jsons: &[String]) -> String {
     let head = flowy_lan::mirror_entries_to_tracks(st, host_id, jsons, super::MOSAIC_SCAN)
         .unwrap_or_default();
-    super::mosaic_art_url(&head, super::CARD_ART_PX)
+    super::mosaic_art_url(&head, super::card_art_px())
 }
 
 /// Bir bilgisayarın liste ve beğeni kapakları.
@@ -562,7 +562,7 @@ fn derived_albums(liked: &[Track]) -> Vec<(String, String, String, String)> {
         if let Some(al) = &t.album
             && seen.insert(al.id.clone())
         {
-            let art = best_thumbnail(&t.thumbnails, CARD_ART_PX)
+            let art = best_thumbnail(&t.thumbnails, card_art_px())
                 .map(|x| x.url.clone())
                 .unwrap_or_default();
             out.push((al.id.clone(), al.name.clone(), t.artist_line(), art));

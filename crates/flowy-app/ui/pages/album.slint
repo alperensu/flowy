@@ -1,6 +1,6 @@
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
-import { DetailState, Pages, AppState, Page, MenuState } from "../state.slint";
+import { DetailState, Pages, AppState, Page, MenuState, OptionSheet } from "../state.slint";
 import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { LikedTile } from "../components/cards.slint";
@@ -348,13 +348,34 @@ component LocalPlaylistActions inherits Rectangle {
         text: DetailState.resume-label;
         clicked => { DetailState.resume(); }
     }
+    // Telefon: sıralama çipleri yerine tek "Sırala" düğmesi; alt sayfa alan + yön seçtirir.
+    psort := Chip {
+        visible: Phone.active;
+        x: root.p1.x;
+        y: root.p1.row * (root.row-h + root.gap);
+        width: Phone.active ? root.fit(self.natural) : 0px;
+        text: @tr("Sırala") + ": " + [@tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")][clamp(DetailState.sort-field, 0, 4)] + (DetailState.sort-descending ? " ↓" : " ↑");
+        clicked => {
+            OptionSheet.show-split("detail-sort", @tr("Sırala"), [@tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 5, DetailState.sort-descending ? 1 : 0);
+        }
+    }
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "detail-sort" {
+            if OptionSheet.pick-index < 5 {
+                DetailState.change-sort(OptionSheet.pick-index, DetailState.sort-descending);
+            } else {
+                DetailState.change-sort(DetailState.sort-field, OptionSheet.pick-index == 6);
+            }
+        }
+    }
     lbl := Text {
         x: root.p0.x;
         y: root.p0.row * (root.row-h + root.gap);
         width: root.fit(self.preferred-width);
         overflow: elide;
         height: root.row-h;
-        text: @tr("Sırala");
+        text: Phone.active ? "" : @tr("Sırala");
         font-size: Theme.fs-12;
         color: Theme.text-2;
         vertical-alignment: center;
@@ -362,7 +383,8 @@ component LocalPlaylistActions inherits Rectangle {
     c1 := Chip {
         x: root.p1.x;
         y: root.p1.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Eklenme tarihi");
         selected: DetailState.sort-field == 0;
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
@@ -370,7 +392,8 @@ component LocalPlaylistActions inherits Rectangle {
     c2 := Chip {
         x: root.p2.x;
         y: root.p2.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Ad");
         selected: DetailState.sort-field == 1;
         clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
@@ -378,7 +401,8 @@ component LocalPlaylistActions inherits Rectangle {
     c3 := Chip {
         x: root.p3.x;
         y: root.p3.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Sanatçı");
         selected: DetailState.sort-field == 2;
         clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
@@ -386,7 +410,8 @@ component LocalPlaylistActions inherits Rectangle {
     c4 := Chip {
         x: root.p4.x;
         y: root.p4.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Albüm");
         selected: DetailState.sort-field == 3;
         clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
@@ -394,7 +419,8 @@ component LocalPlaylistActions inherits Rectangle {
     c5 := Chip {
         x: root.p5.x;
         y: root.p5.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Süre");
         selected: DetailState.sort-field == 4;
         clicked => { DetailState.change-sort(4, DetailState.sort-descending); }
@@ -402,7 +428,8 @@ component LocalPlaylistActions inherits Rectangle {
     dir := Chip {
         x: root.p6.x;
         y: root.p6.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: DetailState.sort-descending ? @tr("↓ Azalan") : @tr("↑ Artan");
         clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
     }
@@ -445,13 +472,34 @@ component LocalLibActions inherits Rectangle {
     property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, scan.width, root.avail, root.gap);
     height: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap + Theme.sp-8;
 
+    // Telefon: sıralama çipleri yerine tek "Sırala" düğmesi; alt sayfa alan + yön seçtirir.
+    psort := Chip {
+        visible: Phone.active;
+        x: root.p1.x;
+        y: root.p1.row * (root.row-h + root.gap);
+        width: Phone.active ? root.fit(self.natural) : 0px;
+        text: @tr("Sırala") + ": " + [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm")][clamp(DetailState.sort-field, 0, 3)] + (DetailState.sort-descending ? " ↓" : " ↑");
+        clicked => {
+            OptionSheet.show-split("detail-sort-lib", @tr("Sırala"), [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 4, DetailState.sort-descending ? 1 : 0);
+        }
+    }
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "detail-sort-lib" {
+            if OptionSheet.pick-index < 4 {
+                DetailState.change-sort(OptionSheet.pick-index, DetailState.sort-descending);
+            } else {
+                DetailState.change-sort(DetailState.sort-field, OptionSheet.pick-index == 5);
+            }
+        }
+    }
     lbl := Text {
         x: root.p0.x;
         y: root.p0.row * (root.row-h + root.gap);
         width: root.fit(self.preferred-width);
         overflow: elide;
         height: root.row-h;
-        text: @tr("Sırala");
+        text: Phone.active ? "" : @tr("Sırala");
         font-size: Theme.fs-12;
         color: Theme.text-2;
         vertical-alignment: center;
@@ -459,7 +507,8 @@ component LocalLibActions inherits Rectangle {
     c1 := Chip {
         x: root.p1.x;
         y: root.p1.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Son eklenen");
         selected: DetailState.sort-field == 0;
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
@@ -467,7 +516,8 @@ component LocalLibActions inherits Rectangle {
     c2 := Chip {
         x: root.p2.x;
         y: root.p2.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Ad");
         selected: DetailState.sort-field == 1;
         clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
@@ -475,7 +525,8 @@ component LocalLibActions inherits Rectangle {
     c3 := Chip {
         x: root.p3.x;
         y: root.p3.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Sanatçı");
         selected: DetailState.sort-field == 2;
         clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
@@ -483,7 +534,8 @@ component LocalLibActions inherits Rectangle {
     c4 := Chip {
         x: root.p4.x;
         y: root.p4.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: @tr("Albüm");
         selected: DetailState.sort-field == 3;
         clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
@@ -491,7 +543,8 @@ component LocalLibActions inherits Rectangle {
     dir := Chip {
         x: root.p5.x;
         y: root.p5.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: !Phone.active;
+        width: Phone.active ? 0px : root.fit(self.natural);
         text: DetailState.sort-descending ? @tr("↓ Azalan") : @tr("↑ Artan");
         clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
     }

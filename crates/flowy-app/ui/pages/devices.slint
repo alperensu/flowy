@@ -1,4 +1,4 @@
-import { Theme, Motion, Phone } from "../theme.slint";
+import { Theme, Motion, Phone, Animations } from "../theme.slint";
 import { SettingsState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -948,6 +948,14 @@ export component DevicesSection inherits VerticalLayout {
 
 // Başka bir cihaz eşleşmek istediğinde çıkan onay penceresi. Esc reddeder.
 export component DeviceApprovalDialog inherits Rectangle {
+    // Telefon: alttan kayan alt sayfa girişi (hareket kapalıyken anında).
+    property <bool> sheet-in: Animations.menus-ms == 0;
+    Timer {
+        interval: 16ms;
+        running: !root.sheet-in && Animations.menus-ms > 0;
+        triggered => { root.sheet-in = true; }
+    }
+
     background: #00000080;
     TouchArea { }
 
@@ -962,11 +970,12 @@ export component DeviceApprovalDialog inherits Rectangle {
         }
 
         box := JellyPopup {
-            width: min(440px, root.width - 64px);
-            height: col.preferred-height;
-            x: (root.width - self.width) / 2;
-            y: (root.height - self.height) / 2;
-            border-radius: Theme.r-panel;
+            width: Phone.active ? root.width : min(440px, root.width - 64px);
+            height: col.preferred-height + (Phone.active ? 28px : 0px);
+            x: Phone.active ? 0px : (root.width - self.width) / 2;
+            y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
+            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            border-radius: Phone.active ? 28px : Theme.r-panel;
             background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
@@ -980,6 +989,7 @@ export component DeviceApprovalDialog inherits Rectangle {
 
             col := VerticalLayout {
                 padding: Theme.sp-24;
+                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
                 spacing: Theme.sp-16;
                 Text {
                     text: @tr("Cihaz eşleşmek istiyor");

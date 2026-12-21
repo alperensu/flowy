@@ -662,6 +662,70 @@ export global MenuState {
     callback key(string) -> bool;
 }
 
+// Telefon "Kaydedildiği çalma listesi" sayfası satırı (src/pages/controller/save_ctl.rs).
+// `kind`: 0 Beğenilenler, 1 yerel çalma listesi. `contains`: şarkı bu listede.
+export struct SaveRow {
+    name: string,
+    detail: string,
+    kind: int,
+    contains: bool,
+}
+
+export global SaveSheet {
+    in-out property <bool> open;
+    in-out property <[SaveRow]> rows;
+    // "+" düğmesi: şarkıyı Beğenilenlere ekledikten sonra (ya da onay işaretine dokununca) sayfayı açar.
+    callback open-now();
+    callback open-row(string, int);
+    callback toggle(int);
+    callback new-list();
+}
+
+// Telefon seçenek seçici (alt sayfa): açılır liste yerine. `owner` çağıranı tanıtır; seçilince
+// `pick-owner`/`pick-index` yazılır ve `pick-seq` artar (çağıran `changed pick-seq` ile okur).
+// "sleep": uyku zamanlayıcısı, doğrudan uygulanır.
+export global OptionSheet {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <[string]> options;
+    in-out property <int> selected;
+    // İkinci seçenek grubu (ör. sıralama yönü): `split` ikinci grubun ilk dizini (-1: yok),
+    // `selected-b` o grupta seçili sıra (gruplar arasında ayırıcı çizilir).
+    in-out property <int> split: -1;
+    in-out property <int> selected-b: -1;
+    in-out property <string> owner;
+    in-out property <int> pick-seq;
+    in-out property <int> pick-index;
+    in-out property <string> pick-owner;
+    public function show(owner: string, title: string, options: [string], selected: int) {
+        self.split = -1;
+        self.selected-b = -1;
+        self.owner = owner;
+        self.title = title;
+        self.options = options;
+        self.selected = selected;
+        self.open = true;
+    }
+    public function show-split(owner: string, title: string, options: [string], selected: int, split: int, selected-b: int) {
+        self.show(owner, title, options, selected);
+        self.split = split;
+        self.selected-b = selected-b;
+    }
+    public function show-sleep() {
+        self.show("sleep", @tr("Uyku zamanlayıcısı"), [@tr("Kapalı"), @tr("15 dk"), @tr("30 dk"), @tr("45 dk"), @tr("60 dk"), @tr("Şarkı bitince")], AppState.sleep-active ? SettingsState.sleep : 0);
+    }
+    public function pick(i: int) {
+        self.open = false;
+        if self.owner == "sleep" {
+            SettingsState.set-sleep(i);
+        } else {
+            self.pick-owner = self.owner;
+            self.pick-index = i;
+            self.pick-seq += 1;
+        }
+    }
+}
+
 // İletişim kutusundaki seçim satırı (Tekrarları bul, Liste geçmişi, Listelerle işlem...).
 // `header`: seçilemeyen grup başlığı. `detail`: ikinci, soluk satır.
 export struct DialogRow {

@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 
 // Yuvarlak ikon düğmesi. `active` açık durumu (karıştır, tekrar, beğen) vurgu rengiyle gösterir.
@@ -358,6 +358,8 @@ export component ShuffleButton inherits Rectangle {
 // Ana oynat/duraklat düğmesi: açık dolgu, koyu ikon.
 export component PlayButton inherits Rectangle {
     in property <bool> playing;
+    // Oynat/duraklat simgesinin kenarı (büyük düğmede büyür).
+    in property <length> glyph: 16px;
     in property <bool> enabled: true;
     callback clicked;
 
@@ -380,13 +382,13 @@ export component PlayButton inherits Rectangle {
     property <float> morph-scale: 1 + (1 - abs(clamp(root.t, 0, 1) * 2 - 1)) * 0.12;
     // Basınca yaylanma: bırakınca hafifçe taşar (kısa, sıçramasız).
     Path {
-        width: 16px;
-        height: 16px;
+        width: root.glyph;
+        height: root.glyph;
         viewbox-width: 16;
         viewbox-height: 16;
         fill: Theme.bg;
         // Üçgenin görsel merkezi biraz sağda.
-        x: (parent.width - self.width) / 2 + 1.5px * root.t;
+        x: (parent.width - self.width) / 2 + 1.5px * root.t * root.glyph / 16px;
         transform-rotation: (1 - abs(root.t * 2 - 1)) * 30deg;
         transform-scale: root.morph-scale;
         // Sol çubuk → üçgenin sol yarısı.
@@ -421,12 +423,14 @@ export component PillButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
     in property <bool> enabled: true;
+    // Telefon onay sayfasında yıkıcı eylem (kırmızı zemin); masaüstü hep false.
+    in property <bool> danger: false;
     callback clicked;
 
-    height: 32px;
+    height: Phone.active ? 44px : 32px;
     min-width: label.preferred-width + 32px;
-    border-radius: 16px;
-    background: root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
+    border-radius: self.height / 2;
+    background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
     animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
@@ -444,7 +448,7 @@ export component PillButton inherits Rectangle {
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
         font-weight: 600;
-        color: root.primary ? Theme.bg : Theme.text;
+        color: root.danger ? #ffffff : root.primary ? Theme.bg : Theme.text;
         animate color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
 

@@ -16,7 +16,7 @@ use super::{
 use crate::i18n::t;
 use crate::meta::guarded;
 use crate::pages::now_panel::{about_line, about_target, context_title, wave_bars};
-use crate::pages::{CARD_ART_PX, ROW_ART_PX, row_art_url, sized_thumb};
+use crate::pages::{card_art_px, panel_art_px, panel_art_url, sized_thumb};
 use crate::{AppState, NowState, RelatedItem, SettingsState, keys, warn};
 
 /// Bellekte tutulan sanatçı kartı ve benzer listesi sayısı.
@@ -88,9 +88,10 @@ impl PagesCtl {
         }
         self.panel.related_gen += 1;
         self.panel.about_gen += 1;
-        let open = self
-            .ui()
-            .is_some_and(|ui| ui.global::<AppState>().get_panel_open());
+        // Telefonda tam ekran Şimdi çalıyor da kartları (sanatçı, benzer) bu verilerle doldurur.
+        let open = self.ui().is_some_and(|ui| {
+            ui.global::<AppState>().get_panel_open() || ui.global::<crate::Phone>().get_now_open()
+        });
         self.panel.open = open;
         if open {
             self.load_about();
@@ -112,6 +113,23 @@ impl PagesCtl {
         self.panel.open = open;
         self.persist(keys::NOW_PANEL_OPEN, open);
         if open && self.now_track.is_some() {
+            self.load_about();
+            self.load_related();
+        }
+    }
+
+    /// Telefon: tam ekran Şimdi çalıyor açıldı ya da kapandı (kalıcı ayara yazılmaz). Sanatçı ve
+    /// benzer şarkılar yalnız açıkken yüklenir.
+    pub(super) fn panel_phone_now(&mut self, open: bool) {
+        let panel_pref = self
+            .ui()
+            .is_some_and(|ui| ui.global::<AppState>().get_panel_open());
+        let want = open || panel_pref;
+        if self.panel.open == want {
+            return;
+        }
+        self.panel.open = want;
+        if want && self.now_track.is_some() {
             self.load_about();
             self.load_related();
         }
@@ -176,8 +194,8 @@ impl PagesCtl {
     fn about_loaded(&mut self, gen_: u64, id: String, res: ProviderResult<Artist>) {
         let about = match res {
             Ok(a) => {
-                let art_url = best_thumbnail(&a.summary.thumbnails, CARD_ART_PX)
-                    .map(|t| sized_thumb(&t.url, CARD_ART_PX))
+                let art_url = best_thumbnail(&a.summary.thumbnails, card_art_px())
+                    .map(|t| sized_thumb(&t.url, card_art_px()))
                     .unwrap_or_default();
                 let about = About {
                     name: a.summary.name.clone(),
@@ -221,7 +239,7 @@ impl PagesCtl {
             n.set_about_art(Image::default());
         }
         if !a.art_url.is_empty() {
-            self.want_art(a.art_url.clone().into(), CARD_ART_PX as i32, true);
+            self.want_art(a.art_url.clone().into(), card_art_px() as i32, true);
         }
     }
 
@@ -359,14 +377,19 @@ impl PagesCtl {
                 title: crate::pages::ui_text(&t.title),
                 artist: crate::pages::ui_text(&t.artist_line()),
                 art: Image::default(),
-                art_url: row_art_url(t),
+                art_url: panel_art_url(t),
             })
             .collect();
         self.panel.related_tracks = list;
         n.set_related(vec_model(items));
-        let urls: Vec<SharedString> = self.panel.related_tracks.iter().map(row_art_url).collect();
+        let urls: Vec<SharedString> = self
+            .panel
+            .related_tracks
+            .iter()
+            .map(panel_art_url)
+            .collect();
         for url in urls {
-            self.want_art(url, ROW_ART_PX as i32, false);
+            self.want_art(url, panel_art_px() as i32, false);
         }
     }
 

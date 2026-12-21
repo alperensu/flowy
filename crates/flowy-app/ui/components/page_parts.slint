@@ -1,8 +1,9 @@
 import { AutoFlickable } from "autoscroll.slint";
 import { Phone, Theme, Motion, Animations } from "../theme.slint";
-import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState } from "../state.slint";
+import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
+import { SaveButton } from "save_button.slint";
 import { KeyFocus } from "focus.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { ProgressRing } from "download.slint";
@@ -471,7 +472,8 @@ export component ArtCard inherits Card {
 
     function ask() {
         if root.near && root.item.art-url != "" && root.item.art.width == 0 {
-            Pages.want-art(root.item.art-url, 160);
+            // Telefon: kart ~175 dp x ~2,75 yoğunluk; 160 px bulanık kalırdı (Rust `card_art_px`).
+            Pages.want-art(root.item.art-url, Phone.enabled ? 512 : 160);
         }
     }
     init => { root.ask(); }
@@ -871,10 +873,34 @@ component TrackRowBody inherits Rectangle {
         }
     }
 
+    // Telefon: ~500 ms uzun basma satır menüsünü açar (parmak 12 dp'den fazla kayarsa iptal).
+    property <bool> lp-armed: false;
+    property <bool> lp-fired: false;
+    property <length> lp-x;
+    property <length> lp-y;
+    Timer {
+        interval: 500ms;
+        running: Phone.active && ta.pressed && root.lp-armed;
+        triggered => {
+            root.lp-armed = false;
+            root.lp-fired = true;
+            MenuState.keyboard = false;
+            Pages.row-menu(root.list, root.index, root.lp-x, root.lp-y);
+        }
+    }
     ta := TouchArea {
         property <bool> control-click;
         property <bool> shift-click;
+        moved => {
+            if abs(self.mouse-x - self.pressed-x) > 12px || abs(self.mouse-y - self.pressed-y) > 12px {
+                root.lp-armed = false;
+            }
+        }
         clicked => {
+            if root.lp-fired {
+                root.lp-fired = false;
+                return;
+            }
             // Telefon: tek dokunuş çalar (seçim kipi yok).
             if Phone.active {
                 Pages.play-row(root.list, root.index);
@@ -898,6 +924,12 @@ component TrackRowBody inherits Rectangle {
             if root.selectable && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 self.control-click = e.modifiers.control;
                 self.shift-click = e.modifiers.shift;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.lp-armed = true;
+                root.lp-fired = false;
+                root.lp-x = self.absolute-position.x + self.mouse-x;
+                root.lp-y = self.absolute-position.y + self.mouse-y;
             }
             if !Phone.active && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 Drag.arm("track", root.list, root.index, root.track.title, root.track.artist, root.track.art);
@@ -1194,7 +1226,20 @@ component TrackRowBody inherits Rectangle {
                 transform-scale: Animations.jelly && !root.phone-detail ? (root.track.liked || root.hot ? 1.0 : 0.75) : 1.0;
                 animate opacity { duration: Motion.likes; easing: Motion.ease; }
                 animate transform-scale { duration: Motion.likes; easing: Motion.spring; }
-                IconButton {
+                // Telefon: kalbin yerine "+" (kaydet) düğmesi; dokununca beğenir ve "Kaydedildiği
+                // çalma listesi" sayfasını açar, onay işaretine dokunmak sayfayı yeniden açar.
+                if Phone.active: SaveButton {
+                    size: root.phone-detail ? 48px : 44px;
+                    icon-size: 24px;
+                    saved: root.track.liked;
+                    clicked => {
+                        if !root.track.liked {
+                            Pages.row-like(root.list, root.index);
+                        }
+                        SaveSheet.open-row(root.list, root.index);
+                    }
+                }
+                if !Phone.active: IconButton {
                     size: root.phone-detail ? 48px : 32px;
                     icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
                     icon-size: 16px;

@@ -1552,7 +1552,7 @@ fn side_art(card_url: &str) -> String {
     if card_url.is_empty() {
         return String::new();
     }
-    crate::images::mosaic_key(crate::pages::CARD_ART_PX, &[card_url.to_string()])
+    crate::images::mosaic_key(crate::pages::card_art_px(), &[card_url.to_string()])
 }
 
 /// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).

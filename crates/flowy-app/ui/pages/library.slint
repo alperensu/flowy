@@ -1,6 +1,6 @@
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
-import { LibraryState, DownloadsState, DownloadItem, Pages } from "../state.slint";
+import { LibraryState, DownloadsState, DownloadItem, Pages, OptionSheet } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton, TrackTableRow, TableHeader } from "../components/page_parts.slint";
 import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -221,6 +221,13 @@ component TagGrid inherits Rectangle {
 
 // Kütüphane: beğenilenler, listeler, klasörler, sabitlenenler; filtre çipleri ve sıralama.
 export component LibraryPage inherits Rectangle {
+    // Telefon sıralama alt sayfası seçimi.
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "lib-sort" {
+            LibraryState.set-sort(OptionSheet.pick-index);
+        }
+    }
     property <bool> narrow: root.width < 760px;
     // Filtre 4 (İndirilenler) ve 5 (Etiketler) kartlar yerine kendi görünümlerini kullanır.
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
@@ -365,6 +372,11 @@ export component LibraryPage inherits Rectangle {
             content-width: phone-chips.preferred-width;
             phone-chips := HorizontalLayout {
                 spacing: 6px;
+                // Sıralama (Son / Alfabetik / Oluşturulma): alt sayfa açar.
+                if LibraryState.filter < 4: Chip {
+                    text: @tr("Sırala") + ": " + [@tr("Son"), @tr("Alfabetik"), @tr("Oluşturulma")][clamp(LibraryState.sort, 0, 2)];
+                    clicked => { OptionSheet.show("lib-sort", @tr("Sırala"), [@tr("Son"), @tr("Alfabetik"), @tr("Oluşturulma")], LibraryState.sort); }
+                }
                 Chip {
                     text: @tr("Tümü");
                     selected: LibraryState.filter == 0;

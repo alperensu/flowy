@@ -43,6 +43,16 @@ use crate::{ArtistLink, CardItem, MenuEntry, Page, PaletteItem, TrackRow};
 pub const ROW_ART_PX: u32 = 72;
 /// Kart kapağı (152 px kart görseli).
 pub const CARD_ART_PX: u32 = 160;
+/// Telefon kart kapağı isteği (ekranda ~480 fiziksel px).
+pub const PHONE_CARD_ART_PX: u32 = crate::images::PHONE_CARD_REQUEST_PX;
+/// Kart kapağı isteği: telefonda yüksek yoğunluklu ekran için büyük, masaüstünde 160.
+pub fn card_art_px() -> u32 {
+    if cfg!(target_os = "android") {
+        PHONE_CARD_ART_PX
+    } else {
+        CARD_ART_PX
+    }
+}
 /// Büyük kapak (Şimdi Çalıyor, detay başlığı).
 pub const LARGE_ART_PX: u32 = 480;
 
@@ -131,11 +141,18 @@ pub const MOSAIC_SCAN: usize = 200;
 pub fn mosaic_art_url<'a>(tracks: impl IntoIterator<Item = &'a Track>, tile_px: u32) -> String {
     let mut seen: HashSet<String> = HashSet::new();
     let mut urls: Vec<String> = Vec::with_capacity(4);
+    // Telefon kartı (512): dört parçalı mozaikte her parça kartın yarısıdır (256); tek parça tam.
+    let part_px = if tile_px == PHONE_CARD_ART_PX {
+        tile_px / 2
+    } else {
+        tile_px
+    };
+    let mut first: Option<&Track> = None;
     for t in tracks {
         let url = if tile_px == LARGE_ART_PX {
             large_art_url(&t.thumbnails)
         } else {
-            thumb_url(&t.thumbnails, tile_px).to_string()
+            thumb_url(&t.thumbnails, part_px).to_string()
         };
         if url.is_empty() {
             continue;
@@ -156,6 +173,7 @@ pub fn mosaic_art_url<'a>(tracks: impl IntoIterator<Item = &'a Track>, tile_px: 
                 seen.insert(a);
             }
             urls.push(url);
+            first.get_or_insert(t);
             if urls.len() == 4 {
                 break;
             }
@@ -163,8 +181,14 @@ pub fn mosaic_art_url<'a>(tracks: impl IntoIterator<Item = &'a Track>, tile_px: 
     }
     if urls.len() < 4 {
         urls.truncate(1);
+        if part_px != tile_px
+            && let Some(t) = first
+        {
+            urls[0] = thumb_url(&t.thumbnails, tile_px).to_string();
+        }
+        return crate::images::mosaic_key(tile_px, &urls);
     }
-    crate::images::mosaic_key(tile_px, &urls)
+    crate::images::mosaic_key(part_px, &urls)
 }
 
 /// Ekranda gösterilen sunucu/kullanıcı metninin üst sınırı (karakter).
@@ -293,6 +317,20 @@ pub fn plain_lyric_lines(s: &str) -> Vec<SharedString> {
 }
 
 /// Satır küçük resmi URL'si.
+/// Şimdi çalıyor kartlarındaki (benzer şarkılar) kapak boyutu: telefonda büyük kart kapağı,
+/// masaüstünde satır boyutu.
+pub fn panel_art_px() -> u32 {
+    if cfg!(target_os = "android") {
+        PHONE_CARD_ART_PX
+    } else {
+        ROW_ART_PX
+    }
+}
+
+pub fn panel_art_url(t: &Track) -> SharedString {
+    thumb_url(&t.thumbnails, panel_art_px())
+}
+
 pub fn row_art_url(t: &Track) -> SharedString {
     thumb_url(&t.thumbnails, ROW_ART_PX)
 }
@@ -386,7 +424,7 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
         subtitle: ui_text(&subtitle),
         round: false,
         art: Image::default(),
-        art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
+        art_url: thumb_url(&a.thumbnails, card_art_px()),
         pinned: false,
     }
 }
@@ -399,7 +437,7 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
         subtitle: t("Sanatçı").into(),
         round: true,
         art: Image::default(),
-        art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
+        art_url: thumb_url(&a.thumbnails, card_art_px()),
         pinned: false,
     }
 }
@@ -418,7 +456,7 @@ pub fn playlist_card(p: &PlaylistSummary) -> CardItem {
         subtitle: ui_text(&subtitle),
         round: false,
         art: Image::default(),
-        art_url: thumb_url(&p.thumbnails, CARD_ART_PX),
+        art_url: thumb_url(&p.thumbnails, card_art_px()),
         pinned: false,
     }
 }
@@ -431,7 +469,7 @@ pub fn track_card(t: &Track) -> CardItem {
         subtitle: ui_text(&t.artist_line()),
         round: false,
         art: Image::default(),
-        art_url: thumb_url(&t.thumbnails, CARD_ART_PX),
+        art_url: thumb_url(&t.thumbnails, card_art_px()),
         pinned: false,
     }
 }

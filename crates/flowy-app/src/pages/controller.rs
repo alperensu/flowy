@@ -14,6 +14,7 @@ mod local_ctl;
 mod menu_ctl;
 mod panel_ctl;
 mod personal_ctl;
+mod save_ctl;
 mod statistics;
 
 /// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
@@ -108,8 +109,8 @@ use super::settings::{
     shell_prefs, sleep_option,
 };
 use super::{
-    CARD_ART_PX, FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction,
-    MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartEntry, SmartPlaylist, card_route,
+    FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
+    NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartEntry, SmartPlaylist, card_art_px, card_route,
     lyric_text, menu_effect, menu_entries_with, move_selection, palette_items, personal, track_row,
 };
 use crate::bridge::{post, with_shell};
@@ -444,6 +445,8 @@ pub struct PagesCtl {
     menu_gen: u64,
     /// Açık menünün alt menüleri (ana giriş sırasıyla).
     menu_subs: Vec<Vec<MenuEntry>>,
+    /// Telefon "Kaydedildiği çalma listesi" sayfası (save_ctl.rs).
+    save: save_ctl::SaveState,
     dialog: Option<DialogCtx>,
     prompt_timer: slint::Timer,
     session_start: std::time::Instant,
@@ -976,6 +979,7 @@ impl PagesCtl {
             menu: None,
             menu_gen: 0,
             menu_subs: Vec::new(),
+            save: save_ctl::SaveState::default(),
             dialog: None,
             prompt_timer: slint::Timer::default(),
             session_start: std::time::Instant::now(),
@@ -1505,7 +1509,7 @@ impl PagesCtl {
         };
         // Aynı adres hem satırda (72) hem kartta (160) olabilir; sonuç yalnız kendi boyutunu
         // isteyen modellere gider (hafif modda satır sonucu kare kırpılmış ve küçüktür).
-        if px == CARD_ART_PX {
+        if px == card_art_px() {
             let s = ui.global::<SearchState>();
             cards(s.get_artists());
             cards(s.get_albums());
@@ -1728,7 +1732,7 @@ impl PagesCtl {
                         .collect(),
                 );
                 let hidden = st.hidden_artists().unwrap_or_default();
-                let smart = super::smart_entries(st, super::CARD_ART_PX);
+                let smart = super::smart_entries(st, super::card_art_px());
                 post_pages(move |p| {
                     p.set_home_smart(smart);
                     p.home_recent_refresh(recent, hidden);
@@ -1765,7 +1769,7 @@ impl PagesCtl {
                     .map(|(t, _)| t)
                     .collect(),
             );
-            let smart = super::smart_entries(st, super::CARD_ART_PX);
+            let smart = super::smart_entries(st, super::card_art_px());
             post_pages(move |p| p.set_home_smart(smart));
             let use_history: bool = st.get(keys::HOME_PERSONALIZE).unwrap_or(true);
             let top = if use_history {
@@ -2876,11 +2880,11 @@ impl PagesCtl {
                     let head = st
                         .playlist_head(p.id, super::MOSAIC_SCAN)
                         .unwrap_or_default();
-                    (p.id, super::mosaic_art_url(&head, super::CARD_ART_PX))
+                    (p.id, super::mosaic_art_url(&head, super::card_art_px()))
                 })
                 .collect();
             let smart = if st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false) {
-                super::smart_entries(st, super::CARD_ART_PX)
+                super::smart_entries(st, super::card_art_px())
             } else {
                 Vec::new()
             };
@@ -3377,7 +3381,7 @@ impl PagesCtl {
             art_url: vm
                 .tracks
                 .first()
-                .and_then(|t| t.best_thumbnail(super::CARD_ART_PX))
+                .and_then(|t| t.best_thumbnail(super::card_art_px()))
                 .map(|t| t.url.clone())
                 .filter(|_| page != Page::Artist)
                 .unwrap_or_default(),
@@ -5233,6 +5237,7 @@ impl PagesCtl {
     }
 
     fn phone_now_visibility(&mut self, open: bool) {
+        self.panel_phone_now(open);
         if open {
             self.request_now_art();
         } else if self.route.0 != Page::NowPlaying {
@@ -6197,6 +6202,17 @@ fn wire(ui: &AppWindow) {
         })
     });
     pg.on_row_menu(|list, i, x, y| with_pages(|p| p.row_menu(list, i, x, y)));
+    let save = ui.global::<crate::SaveSheet>();
+    save.on_open_now(|| with_pages(|p| p.save_open_now()));
+    save.on_open_row(|list, i| {
+        with_pages(|p| {
+            if let Ok(i) = usize::try_from(i) {
+                p.save_open_row(list.as_str(), i)
+            }
+        })
+    });
+    save.on_toggle(|row| with_pages(|p| p.save_toggle(row)));
+    save.on_new_list(|| with_pages(|p| p.save_new_list()));
     pg.on_now_menu(|x, y| with_pages(|p| p.now_menu(x, y)));
     pg.on_open_card(|card| {
         with_pages(|p| {

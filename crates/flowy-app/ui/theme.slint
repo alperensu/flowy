@@ -149,7 +149,9 @@ export global Theme {
     out property <length> fs-12: 12px * Settings.text-scale;
     out property <length> fs-13: 13px * Settings.text-scale;
     out property <length> fs-15: 15px * Settings.text-scale;
+    out property <length> fs-17: 17px * Settings.text-scale;
     out property <length> fs-20: 20px * Settings.text-scale;
+    out property <length> fs-24: 24px * Settings.text-scale;
     out property <length> fs-28: 28px * Settings.text-scale;
     out property <length> fs-40: 40px * Settings.text-scale;
 
@@ -231,6 +233,9 @@ export global Phone {
     in-out property <bool> active: false;
     // Tam ekran "Şimdi çalıyor" açık mı.
     in-out property <bool> now-open: false;
+    // Yatay (genişlik > yükseklik): alt gezinme sol ray olur, Şimdi çalıyor iki sütuna geçer.
+    in-out property <bool> landscape: false;
+    out property <length> rail-w: 72px;
     callback now-visibility(bool);
     // Alt gezinme + mini çalar yüksekliği (sayfa alanı bunu düşer).
     out property <length> nav-h: 64px;

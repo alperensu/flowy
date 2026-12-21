@@ -1,0 +1,108 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+
+// Telefon alt sayfası (bağlam menüsü, "Kaydedildiği çalma listesi"). Karartma solarak gelir,
+// panel alttan kayar; karartmaya dokunmak, tutamaçtan aşağı sürüklemek (parmağı izler, eşikte
+// kapanır, altında yaylanıp döner) ya da Geri tuşu kapatır. Yalnız dönüşüm ve saydamlık
+// canlandırılır; hareket kapalıyken (Animations) hepsi anında olur.
+// Kullanım: içerik `@children` ile gelir; `content-h` içeriğin yüksekliğidir (panel bunu
+// pencerenin %78'ine kadar kullanır, fazlası içerikte kayar).
+export component BottomSheet inherits Rectangle {
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
+    in property <length> content-h: 200px;
+    in property <string> label;
+    // Kullanıcı kapatmak istedi (kapanış animasyonu bittikten sonra çağrılır).
+    callback close();
+
+    // 28 dp köşe yarıçapı, 32x4 dp tutamaç, 48 dp tutamaç bölgesi (Material 3).
+    property <length> head-h: 40px;
+    out property <length> panel-h: min(root.content-h + root.head-h + root.bottom-inset, (root.height - root.top-inset) * 0.78);
+    property <bool> entered: Animations.menus-ms == 0;
+    property <bool> leaving: false;
+    property <length> drag-y: 0px;
+    property <length> start-y: 0px;
+    property <bool> dragging: handle.pressed;
+
+    accessible-role: none;
+
+    // Doğunca bir kare sonra yerine kayar.
+    Timer {
+        interval: 16ms;
+        running: !root.entered && Animations.menus-ms > 0;
+        triggered => { root.entered = true; }
+    }
+    Timer {
+        interval: Motion.menus + 20ms;
+        running: root.leaving;
+        triggered => { root.close(); }
+    }
+    public function request-close() {
+        if Animations.menus-ms == 0 {
+            root.close();
+        } else {
+            root.leaving = true;
+        }
+    }
+
+    scrim := Rectangle {
+        background: #000000;
+        property <float> base: root.entered && !root.leaving ? 0.55 : 0.0;
+        opacity: self.base * (1 - clamp(root.drag-y / root.panel-h, 0, 1));
+        animate opacity { duration: root.dragging ? 0ms : Motion.menus; easing: Motion.ease; }
+        TouchArea {
+            clicked => { root.request-close(); }
+        }
+    }
+
+    panel := Rectangle {
+        x: 0px;
+        width: root.width;
+        height: root.panel-h;
+        y: root.height - self.height + (root.entered && !root.leaving ? 0px : self.height) + root.drag-y;
+        animate y { duration: root.dragging ? 0ms : Motion.menus; easing: root.leaving ? Motion.exit : Motion.enter; }
+        background: Theme.popup;
+        // Üst köşeler yuvarlak, alt kenar ekranın dışında kalır.
+        border-radius: 28px;
+        accessible-role: groupbox;
+        accessible-label: root.label;
+        clip: true;
+
+        TouchArea { }
+
+        // Alt köşe yuvarlaması görünmesin: panel alttan 28 px taşar.
+        VerticalLayout {
+            padding-bottom: root.bottom-inset;
+            Rectangle {
+                height: root.head-h;
+                Rectangle {
+                    y: 12px;
+                    x: (parent.width - self.width) / 2;
+                    width: 32px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.text.with-alpha(0.32);
+                }
+                handle := TouchArea {
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left {
+                            if e.kind == PointerEventKind.down {
+                                root.start-y = self.absolute-position.y + self.mouse-y;
+                            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                if root.drag-y > min(110px, root.panel-h * 0.3) {
+                                    root.leaving = true;
+                                } else {
+                                    root.drag-y = 0px;
+                                }
+                            }
+                        }
+                    }
+                    moved => {
+                        root.drag-y = max(0px, self.absolute-position.y + self.mouse-y - root.start-y);
+                    }
+                    accessible-role: none;
+                }
+            }
+            @children
+        }
+    }
+}
