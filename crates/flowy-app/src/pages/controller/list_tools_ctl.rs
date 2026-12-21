@@ -95,6 +95,7 @@ fn reason_label(reason: SnapshotReason) -> &'static str {
         SnapshotReason::Duplicates => t("Tekrar temizliği öncesi"),
         SnapshotReason::Restore => t("Geri yüklemeden önceki hâl"),
         SnapshotReason::Daily => t("Günlük kayıt"),
+        SnapshotReason::RemoteEdit => t("Telefon düzenlemesi öncesi"),
     }
 }
 
@@ -683,6 +684,7 @@ mod tests {
                 view_count: None,
             },
             added_at: None,
+            entry_uid: None,
         }
     }
 

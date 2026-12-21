@@ -76,6 +76,20 @@ pub struct LanDevice {
     pub revoked_at: Option<i64>,
     /// The device may see what plays here and drive playback (S1 presence and remote control).
     pub allow_control: bool,
+    /// The device may edit the shared account (likes and the entries of local playlists).
+    pub allow_edit: bool,
+    /// The phone identity once the device has proved one (`None` until then).
+    pub client_id: Option<String>,
+}
+
+/// Everything the host checks about a token holder in one read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanDevicePerms {
+    pub active: bool,
+    pub allow_control: bool,
+    pub allow_edit: bool,
+    pub client_id: Option<String>,
+    pub label: String,
 }
 
 /// A published playlist.
@@ -304,6 +318,27 @@ fn sql_limit(limit: usize) -> i64 {
     i64::try_from(limit).unwrap_or(i64::MAX)
 }
 
+/// [`Store::lan_published_track`] inside the caller's transaction (no `Store` call).
+pub(crate) fn published_track_in(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> anyhow::Result<Option<LocalTrackRecord>> {
+    if !is_uuid_like(id) {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {TRACK_COLUMNS} FROM local_tracks
+                 WHERE id = ?1 AND availability = 'available'
+                   AND root_id IN (SELECT root_id FROM lan_published_roots)"
+            ),
+            [id],
+            track_from_row,
+        )
+        .optional()?)
+}
+
 impl Store {
     /// Most liked entries a mirror may hold and any read returns, per host. The receiver drops
     /// rows past it while staging and every read here is bounded by it too, so a snapshot that
@@ -320,6 +355,15 @@ impl Store {
         conn.execute(
             "INSERT OR IGNORE INTO lan_host_state (id, host_id) VALUES (1, ?1)",
             [new_id],
+        )?;
+        // A fresh row gets its library generation now (the migration only fills old rows).
+        conn.execute(
+            "UPDATE lan_host_state SET library_gen = lower(hex(randomblob(4))) || '-' ||
+                lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' ||
+                substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) ||
+                '-' || lower(hex(randomblob(6)))
+             WHERE id = 1 AND library_gen = ''",
+            [],
         )?;
         Ok(conn.query_row(
             "SELECT host_id, label, enabled, bind_addr, port, publish_likes, catalog_revision
@@ -401,21 +445,31 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// `public_id` is the stable id a receiver sees (not the local row id).
+    /// Publishes or hides a playlist. The id a receiver sees is the playlist's own
+    /// `public_id` (one id for the published and the account scope).
     pub fn lan_set_playlist_published(
         &self,
         playlist_id: i64,
-        public_id: &str,
         published: bool,
     ) -> anyhow::Result<()> {
         let conn = self.conn();
         if published {
             conn.execute(
                 "INSERT OR IGNORE INTO lan_published_playlists (playlist_id, public_id)
-                 VALUES (?1, ?2)",
-                params![playlist_id, public_id],
-            )
-            .context("liste yayınlanamadı (yok)")?;
+                 SELECT id, public_id FROM playlists WHERE id = ?1 AND public_id IS NOT NULL",
+                params![playlist_id],
+            )?;
+            let there: bool = conn
+                .query_row(
+                    "SELECT 1 FROM lan_published_playlists WHERE playlist_id = ?1",
+                    [playlist_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !there {
+                anyhow::bail!("liste yayınlanamadı (yok)");
+            }
         } else {
             conn.execute(
                 "DELETE FROM lan_published_playlists WHERE playlist_id = ?1",
@@ -704,6 +758,87 @@ impl Store {
         Ok(())
     }
 
+    /// Like [`Store::lan_add_device_with_control`], also with the edit permission and the phone
+    /// identity (`client_id`) the pairing request carried.
+    pub fn lan_add_device_with_perms(
+        &self,
+        device_id: &str,
+        label: &str,
+        token_digest: &[u8; 32],
+        allow_control: bool,
+        allow_edit: bool,
+        client_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO lan_devices
+                 (device_id, label, token_digest, state, created_at, allow_control, allow_edit,
+                  client_id)
+             VALUES (?1, ?2, ?3, 'active', ?4, ?5, ?6, ?7)",
+            params![
+                device_id,
+                label,
+                &token_digest[..],
+                self.now(),
+                i64::from(allow_control),
+                i64::from(allow_edit),
+                client_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// True when an active device already owns this phone identity.
+    pub fn lan_client_id_in_use(&self, client_id: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM lan_devices WHERE client_id = ?1 AND state = 'active'",
+                [client_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Turns "may edit the shared account" on or off for an active device.
+    pub fn lan_set_device_edit(&self, device_id: &str, allow: bool) -> anyhow::Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE lan_devices SET allow_edit = ?1 WHERE device_id = ?2 AND state = 'active'",
+            params![i64::from(allow), device_id],
+        )? > 0)
+    }
+
+    /// Permissions and identity of a token holder; `None` when the device is unknown.
+    pub fn lan_device_perms(&self, device_id: &str) -> anyhow::Result<Option<LanDevicePerms>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT (state = 'active' AND token_digest IS NOT NULL), allow_control,
+                        allow_edit, client_id, label
+                 FROM lan_devices WHERE device_id = ?1",
+                [device_id],
+                |r| {
+                    Ok(LanDevicePerms {
+                        active: r.get::<_, i64>(0)? != 0,
+                        allow_control: r.get::<_, i64>(1)? != 0,
+                        allow_edit: r.get::<_, i64>(2)? != 0,
+                        client_id: r.get(3)?,
+                        label: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// The host's account change counter and generation (see the shared-account spec).
+    pub fn lan_library_seq_gen(&self) -> anyhow::Result<(i64, String)> {
+        Ok(self.conn().query_row(
+            "SELECT library_seq, library_gen FROM lan_host_state WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
     /// Digests of the active devices. The caller compares in constant time.
     pub fn lan_active_device_digests(&self) -> anyhow::Result<Vec<(String, [u8; 32])>> {
         let conn = self.conn();
@@ -735,7 +870,8 @@ impl Store {
     pub fn lan_devices(&self) -> anyhow::Result<Vec<LanDevice>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT device_id, label, state, created_at, last_seen_at, revoked_at, allow_control
+            "SELECT device_id, label, state, created_at, last_seen_at, revoked_at, allow_control,
+                    allow_edit, client_id
              FROM lan_devices ORDER BY created_at, device_id",
         )?;
         Ok(stmt
@@ -748,6 +884,8 @@ impl Store {
                     last_seen_at: r.get(4)?,
                     revoked_at: r.get(5)?,
                     allow_control: r.get::<_, i64>(6)? != 0,
+                    allow_edit: r.get::<_, i64>(7)? != 0,
+                    client_id: r.get(8)?,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -793,7 +931,8 @@ impl Store {
     /// the device is unknown or already revoked.
     pub fn lan_revoke_device(&self, device_id: &str) -> anyhow::Result<bool> {
         Ok(self.conn().execute(
-            "UPDATE lan_devices SET state = 'revoked', token_digest = NULL, revoked_at = ?1
+            "UPDATE lan_devices SET state = 'revoked', token_digest = NULL, revoked_at = ?1,
+                    allow_edit = 0
              WHERE device_id = ?2 AND state = 'active'",
             params![self.now(), device_id],
         )? > 0)
@@ -801,10 +940,36 @@ impl Store {
 
     /// Removes a device row entirely (forgetting a revoked device).
     pub fn lan_delete_device(&self, device_id: &str) -> anyhow::Result<bool> {
-        Ok(self
-            .conn()
-            .execute("DELETE FROM lan_devices WHERE device_id = ?1", [device_id])?
-            > 0)
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let client: Option<String> = tx
+            .query_row(
+                "SELECT client_id FROM lan_devices WHERE device_id = ?1",
+                [device_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let gone = tx.execute("DELETE FROM lan_devices WHERE device_id = ?1", [device_id])? > 0;
+        // What the host remembers of a phone goes with its last device row (a revoked row stays
+        // so a re-pair of the same phone resumes where it stopped).
+        for key in client.iter().map(String::as_str).chain([device_id]) {
+            let still: bool = tx
+                .query_row(
+                    "SELECT 1 FROM lan_devices WHERE client_id = ?1 OR device_id = ?1",
+                    [key],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !still {
+                tx.execute("DELETE FROM lan_op_log WHERE client_id = ?1", [key])?;
+                tx.execute("DELETE FROM lan_client_state WHERE client_id = ?1", [key])?;
+                tx.execute("DELETE FROM lan_client_uid_map WHERE client_id = ?1", [key])?;
+            }
+        }
+        tx.commit()?;
+        Ok(gone)
     }
 
     // ----- receiver: hosts -----
@@ -1701,8 +1866,8 @@ mod tests {
         s.like(&yt).unwrap();
         s.like(&liked).unwrap();
         assert_eq!(s.lan_published_song_count().unwrap(), 0);
-        s.lan_set_playlist_published(playlist, "p1", true).unwrap();
-        s.lan_set_playlist_published(other, "p2", true).unwrap();
+        s.lan_set_playlist_published(playlist, true).unwrap();
+        s.lan_set_playlist_published(other, true).unwrap();
         assert_eq!(s.lan_published_song_count().unwrap(), 1);
         s.lan_set_publish_likes(true).unwrap();
         assert_eq!(s.lan_published_song_count().unwrap(), 2);

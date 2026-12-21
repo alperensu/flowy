@@ -146,6 +146,7 @@ mod tests {
                 view_count: None,
             },
             added_at: None,
+            entry_uid: None,
         }
     }
 
