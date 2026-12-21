@@ -3421,6 +3421,7 @@ impl PagesCtl {
                     position: i as i64,
                     track: track.clone(),
                     added_at: None,
+                    entry_uid: None,
                 })
                 .collect::<Vec<_>>();
             vm.tracks = sorted_entries(&entries, self.detail_sort)

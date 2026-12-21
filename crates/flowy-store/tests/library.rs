@@ -471,3 +471,29 @@ fn folders_nest_up_to_three_levels() {
     // Siblings are fine.
     s.create_folder("B2", Some(a)).unwrap();
 }
+
+#[test]
+fn undoing_a_list_edit_keeps_the_shared_account_row_ids() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_playlist("Liste", None).unwrap();
+    s.add_to_playlist(id, &[track("a"), track("b"), track("c")])
+        .unwrap();
+    let before = s.playlist_entries(id).unwrap();
+    assert!(before.iter().all(|e| e.entry_uid.is_some()));
+    // Remove "b" through the checked replace, then put the old list back (undo).
+    let without_b: Vec<_> = before
+        .iter()
+        .filter(|e| e.track.id != "b")
+        .cloned()
+        .collect();
+    s.replace_playlist_entries_checked(id, &before, &without_b)
+        .unwrap();
+    let middle = s.playlist_entries(id).unwrap();
+    s.replace_playlist_entries_checked(id, &middle, &before)
+        .unwrap();
+    let after = s.playlist_entries(id).unwrap();
+    let uids = |v: &[flowy_store::PlaylistEntry]| {
+        v.iter().map(|e| e.entry_uid.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(uids(&after), uids(&before));
+}

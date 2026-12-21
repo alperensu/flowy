@@ -583,12 +583,13 @@ impl Store {
             |r| r.get(0),
         )?;
         let actual = {
-            let mut stmt = tx.prepare("SELECT position, json, added_at FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position")?;
+            let mut stmt = tx.prepare("SELECT position, json, added_at, entry_uid FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position")?;
             stmt.query_map([id], |r| {
                 Ok(PlaylistEntry {
                     position: r.get(0)?,
                     track: track_from_json(r.get(1)?)?,
                     added_at: r.get(2)?,
+                    entry_uid: r.get(3)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?
@@ -610,8 +611,24 @@ impl Store {
         tx.execute("DELETE FROM playlist_tracks WHERE playlist_id=?1", [id])?;
         record_yt_removed(&tx, id, &gone)?;
         for e in wanted {
-            tx.execute("INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, e.position, e.track.provider, e.track.id, serde_json::to_string(&e.track)?, e.added_at])?;
+            // Keep each row's shared-account id; a duplicate id gets a fresh one from the trigger.
+            tx.execute(
+                "INSERT INTO playlist_tracks
+                     (playlist_id, position, provider, id, json, added_at, entry_uid)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+                     CASE WHEN EXISTS (SELECT 1 FROM playlist_tracks
+                                       WHERE playlist_id = ?1 AND entry_uid = ?7)
+                          THEN NULL ELSE ?7 END)",
+                params![
+                    id,
+                    e.position,
+                    e.track.provider,
+                    e.track.id,
+                    serde_json::to_string(&e.track)?,
+                    e.added_at,
+                    e.entry_uid
+                ],
+            )?;
             clear_yt_removed(&tx, id, &e.track.provider, &e.track.id)?;
         }
         tx.execute(
