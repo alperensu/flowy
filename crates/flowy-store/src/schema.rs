@@ -1037,7 +1037,10 @@ mod tests {
             for sql in ENSURED_TABLES.iter().filter(|s| !s.contains("local_")) {
                 tx.execute_batch(sql).unwrap();
             }
-            for sql in ENSURED_INDEXES.iter().filter(|s| !s.contains("local_") && !s.contains("lan_devices")) {
+            for sql in ENSURED_INDEXES
+                .iter()
+                .filter(|s| !s.contains("local_") && !s.contains("lan_devices"))
+            {
                 tx.execute_batch(sql).unwrap();
             }
             tx.commit().unwrap();
