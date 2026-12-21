@@ -256,15 +256,47 @@ fn local_cover(url: &str, px: u32) -> Option<anyhow::Result<Arc<RgbaImage>>> {
         let dir = dir.ok_or_else(|| anyhow::anyhow!("yerel kapak klasörü yok"))?;
         let path = flowy_local::cover_path(&dir, key)
             .ok_or_else(|| anyhow::anyhow!("geçersiz yerel kapak anahtarı"))?;
-        let img = image::open(path)?.to_rgba8();
-        let (w, h) = img.dimensions();
-        let img = if w.max(h) > px && px > 0 {
-            image::imageops::thumbnail(&img, px.min(w), px.min(h))
-        } else {
-            img
-        };
-        Ok(Arc::new(img))
+        decode_library_cover(image::ImageReader::open(path)?, px)
     })())
+}
+
+/// Local and LAN covers are generated as bounded JPEGs by the library scanner.
+fn decode_library_cover<R: std::io::BufRead + std::io::Seek>(
+    mut reader: image::ImageReader<R>,
+    px: u32,
+) -> anyhow::Result<Arc<RgbaImage>> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(flowy_store::LOCAL_COVER_MAX_PX);
+    limits.max_image_height = Some(flowy_store::LOCAL_COVER_MAX_PX);
+    limits.max_alloc = Some(8 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let img = if w.max(h) > px && px > 0 {
+        image::imageops::thumbnail(&img, px.min(w), px.min(h))
+    } else {
+        img
+    };
+    Ok(Arc::new(img))
+}
+
+fn lan_now_cover(
+    receiver: &flowy_lan::LanReceiver,
+    url: &str,
+    px: u32,
+) -> anyhow::Result<Arc<RgbaImage>> {
+    let id = url
+        .strip_prefix(flowy_store::LAN_COVER_URL_PREFIX)
+        .ok_or_else(|| anyhow::anyhow!("geçersiz LAN kapak adresi"))?;
+    let (host, track) = receiver
+        .mirror_track(id)?
+        .filter(|(_, track)| track.has_cover)
+        .ok_or_else(|| anyhow::anyhow!("LAN kapağı bulunamadı"))?;
+    let bytes = receiver.client(&host)?.cover(&track.track_id)?;
+    decode_library_cover(
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg),
+        px,
+    )
 }
 
 /// Kırpmadan sonra `target` karelik kenar çıksın diye önbellekten istenecek uzun kenar:
@@ -540,6 +572,7 @@ struct ThumbJob {
     url: String,
     px: u32,
     generation: u64,
+    lan_receiver: Option<Arc<flowy_lan::LanReceiver>>,
 }
 
 /// Küçük resim sonucu. `buffer` yoksa alınamadı ya da istek eskidiği için atlandı.
@@ -576,10 +609,18 @@ impl ThumbLoader {
     }
 
     fn send(&self, url: &str, px: u32, generation: u64) -> bool {
+        let lan_receiver = if px == crate::pages::NOW_ART_PX
+            && url.starts_with(flowy_store::LAN_COVER_URL_PREFIX)
+        {
+            crate::pages::devices::service().map(|service| service.receiver().clone())
+        } else {
+            None
+        };
         match self.tx.try_send(ThumbJob {
             url: url.to_string(),
             px,
             generation,
+            lan_receiver,
         }) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) => {
@@ -626,7 +667,11 @@ fn run_thumbs(
             } else {
                 plan.fetch_px
             };
-            match fetch_art(cache, &job.url, fetch) {
+            let result = match &job.lan_receiver {
+                Some(receiver) => lan_now_cover(receiver, &job.url, fetch),
+                None => fetch_art(cache, &job.url, fetch),
+            };
+            match result {
                 Ok(img) => {
                     let accent = (job.px >= LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
                     let buffer = if plan.corner_px > 0 {

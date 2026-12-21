@@ -56,7 +56,14 @@ fn thumb_url(thumbs: &[Thumbnail], px: u32) -> SharedString {
 /// `=wN-hN` boyut ekini `px` ile değiştirir: sunucu istenen boyutta üretir, küçük bir
 /// kaynağı büyütüp bulanıklaştırmak gerekmez. Diğer adresler aynen döner.
 pub fn sized_thumb(url: &str, px: u32) -> String {
-    let google = url.contains("googleusercontent.com") || url.contains("ggpht.com");
+    let google = reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str().is_some_and(|h| {
+                ["googleusercontent.com", "ggpht.com"].iter().any(|domain| {
+                    h == *domain || h.strip_suffix(*domain).is_some_and(|s| s.ends_with('.'))
+                })
+            })
+    });
     let Some(eq) = url.rfind('=') else {
         return url.to_string();
     };
@@ -83,11 +90,16 @@ pub const NOW_ART_PX: u32 = 800;
 /// kullanılacak yedek. Google görselleri istenen boyutta üretilir; YouTube video
 /// küçük resimlerinde `maxresdefault` denenir (her videoda yoktur), yedek en iyi küçük resim.
 pub fn now_art_urls(thumbs: &[Thumbnail]) -> (String, Option<String>) {
-    let Some(best) = best_thumbnail(thumbs, NOW_ART_PX) else {
+    let Some(best) = thumbs
+        .iter()
+        .max_by_key(|t| u64::from(t.width) * u64::from(t.height))
+    else {
         return (String::new(), None);
     };
     let url = best.url.as_str();
-    if url.contains("i.ytimg.com/vi/") {
+    if reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https" && u.host_str() == Some("i.ytimg.com") && u.path().starts_with("/vi/")
+    }) {
         let base = url.split('?').next().unwrap_or(url);
         if let Some(slash) = base.rfind('/') {
             let file = &base[slash + 1..];

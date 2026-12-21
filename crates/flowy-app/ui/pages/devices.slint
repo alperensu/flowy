@@ -65,6 +65,7 @@ export global DevicesState {
     in-out property <[PublishRow]> roots;
     in-out property <[PublishRow]> playlists;
     in-out property <bool> publish-likes;
+    in-out property <string> publish-count;
     // Eşleşme paneli.
     in-out property <bool> pairing-open;
     in-out property <image> pair-qr;
@@ -667,6 +668,12 @@ export component DevicesSection inherits VerticalLayout {
         eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
         VerticalLayout {
             spacing: 2px;
+            if DevicesState.publish-count != "": Text {
+                text: DevicesState.publish-count;
+                font-size: Theme.fs-15;
+                font-weight: 600;
+                color: Theme.text;
+            }
             Text {
                 text: @tr("Müzik klasörleri");
                 font-size: Theme.fs-12;

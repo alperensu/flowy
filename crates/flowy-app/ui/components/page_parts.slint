@@ -803,6 +803,7 @@ component TrackRowBody inherits Rectangle {
     in property <bool> show-plays: false;
     in property <bool> selectable;
     in property <bool> selected;
+    property <bool> phone-detail: Phone.active && root.list == "detail";
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
@@ -815,7 +816,7 @@ component TrackRowBody inherits Rectangle {
     // Satır TouchArea'sı içerikleri kapsar: alt düğmelerin üzerindeyken de üzerine gelinmiş sayılır.
     property <bool> hot: ta.has-hover;
 
-    height: Theme.row-h;
+    height: root.phone-detail ? 68px : Theme.row-h;
     border-radius: Theme.r-cover-s + 2px;
     // İlk 8 satır kademeli girer.
     property <bool> entered: root.index >= 8 || Motion.list == 0ms;
@@ -855,7 +856,7 @@ component TrackRowBody inherits Rectangle {
 
     init => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
-            Pages.want-art(root.track.art-url, 72);
+            Pages.want-art(root.track.art-url, root.phone-detail ? 128 : 72);
         }
         root.take-focus();
     }
@@ -866,7 +867,7 @@ component TrackRowBody inherits Rectangle {
     }
     changed track => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
-            Pages.want-art(root.track.art-url, 72);
+            Pages.want-art(root.track.art-url, root.phone-detail ? 128 : 72);
         }
     }
 
@@ -956,8 +957,8 @@ component TrackRowBody inherits Rectangle {
         }
 
         if root.show-art: Rectangle {
-            width: 36px;
-            height: 36px;
+            width: root.phone-detail ? 54px : 36px;
+            height: root.phone-detail ? 54px : 36px;
             y: (parent.height - self.height) / 2;
             border-radius: 6px;
             clip: !Theme.lite;
@@ -994,7 +995,7 @@ component TrackRowBody inherits Rectangle {
                 spacing: Theme.sp-4;
                 Text {
                     text: root.track.title;
-                    font-size: Theme.fs-13;
+                    font-size: root.phone-detail ? Theme.fs-15 : Theme.fs-13;
                     font-weight: root.playing ? 600 : 400;
                     color: root.playing ? Theme.accent : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
@@ -1077,7 +1078,7 @@ component TrackRowBody inherits Rectangle {
             ArtistLinks {
                 artists: root.track.artists;
                 fallback: root.track.artist;
-                font-size: Theme.fs-12;
+                font-size: root.phone-detail ? Theme.fs-13 : Theme.fs-12;
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
                     Pages.row-menu(root.list, root.index, x, y);
@@ -1168,7 +1169,7 @@ component TrackRowBody inherits Rectangle {
         }
 
         heart-slot := Rectangle {
-            width: 32px;
+            width: root.phone-detail ? 48px : 32px;
             property <bool> popping: false;
             property <float> p: 0;
             transform-scale: Animations.jelly ? 1 + 0.30 * sin(self.p * 180deg) : 1.0;
@@ -1185,15 +1186,16 @@ component TrackRowBody inherits Rectangle {
                 triggered => { heart-slot.popping = false; }
             }
             Rectangle {
-                width: 32px;
-                height: 32px;
+                width: root.phone-detail ? 48px : 32px;
+                height: self.width;
                 y: (parent.height - self.height) / 2;
                 opacity: root.track.liked || root.hot || Phone.active ? 1 : 0;
                 visible: self.opacity > 0.01;
-                transform-scale: Animations.jelly ? (root.track.liked || root.hot ? 1.0 : 0.75) : 1.0;
+                transform-scale: Animations.jelly && !root.phone-detail ? (root.track.liked || root.hot ? 1.0 : 0.75) : 1.0;
                 animate opacity { duration: Motion.likes; easing: Motion.ease; }
                 animate transform-scale { duration: Motion.likes; easing: Motion.spring; }
                 IconButton {
+                    size: root.phone-detail ? 48px : 32px;
                     icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
                     icon-size: 16px;
                     active: root.track.liked;
@@ -1220,8 +1222,9 @@ component TrackRowBody inherits Rectangle {
         }
 
         Rectangle {
-            width: 32px;
+            width: root.phone-detail ? 48px : 32px;
             IconButton {
+                size: root.phone-detail ? 48px : 32px;
                 icon: @image-url("../icons/ellipsis.svg");
                 icon-size: 16px;
                 label: @tr("Diğer seçenekler");
@@ -1352,7 +1355,7 @@ export component TrackTableRow inherits Rectangle {
     in property <length> clip-top: -100000px;
     in property <length> clip-bottom: 100000px;
     property <bool> moving: Drag.moving(root.list, root.index, root.selected);
-    height: Theme.row-h;
+    height: Phone.active && root.list == "detail" ? 68px : Theme.row-h;
 
     if root.reorderable && Drag.shifted(root.list, root.index) && Drag.gap == root.index: DropLine {
         x: Theme.sp-8;

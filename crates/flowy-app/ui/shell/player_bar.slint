@@ -1,5 +1,5 @@
 import { NowState, Pages } from "../state.slint";
-import { Theme, Motion, Settings, Animations } from "../theme.slint";
+import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AppState, Page, Pages, SettingsState, AudioState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton, PlayButton, ModeButton, ShuffleButton } from "../components/buttons.slint";
@@ -427,15 +427,23 @@ export component PlayerBar inherits GlassPanel {
             if !root.narrow: VerticalLayout {
                 alignment: center;
                 padding-left: Theme.sp-4;
-                Slider {
+                volume-slider := Slider {
                 width: 96px;
                 value: AppState.volume;
-                key-step: Settings.volume-step;
+                key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
+                percent-max: Phone.enabled ? 200 : 100;
+                detent: Phone.enabled ? 0.5 : -1;
                 fill: Theme.text-2;
                 label: @tr("Ses");
                 wobble: true;
                 moved(v) => { AppState.set-volume(v); }
                 released(v) => { AppState.commit-volume(v); }
+                }
+                if Phone.enabled: Text {
+                    text: round(volume-slider.shown * 200) + "%";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
                 }
             }
         }

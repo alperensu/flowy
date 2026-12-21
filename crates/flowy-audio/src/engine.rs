@@ -13,7 +13,6 @@ use crate::crossfeed::{Crossfeed, CrossfeedLevel};
 use crate::decoder::{DecodeError, SourceOptions, TrackSource};
 use crate::eq::{EqParams, Equalizer};
 use crate::fade::VolumeFade;
-use crate::gain::volume_curve;
 use crate::mixer::{MixResult, Mixer, SourceFailure};
 use crate::output::{Output, Taps};
 use crate::range_reader::{RangeReader, shared_client};
@@ -529,7 +528,11 @@ impl Engine {
             mixer,
             buf: Vec::new(),
             state: PlaybackState::Stopped,
-            volume: 1.0,
+            volume: if cfg!(target_os = "android") {
+                0.5
+            } else {
+                1.0
+            },
             normalize: false,
             skip_silence: false,
             eq,
@@ -1562,7 +1565,12 @@ impl Engine {
 
     /// User volume (perceptual curve) times the sleep-timer fade.
     fn output_gain(&self) -> f32 {
-        volume_curve(self.volume) * self.fade.gain()
+        let gain = if cfg!(target_os = "android") {
+            crate::gain::phone_volume_curve(self.volume * 2.0)
+        } else {
+            crate::gain::volume_curve(self.volume)
+        };
+        gain * self.fade.gain()
     }
 
     fn store_volume(&mut self) {

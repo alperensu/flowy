@@ -1467,9 +1467,7 @@ impl PagesCtl {
                 None => {
                     if let Some(next) = self.now_art_fallback.take() {
                         self.now_art_url = next.clone();
-                        if let Some(th) = &self.thumbs {
-                            th.request(&next, NOW_ART_PX);
-                        }
+                        self.queue_now_art(&next, 3);
                     }
                 }
             }
@@ -1586,6 +1584,9 @@ impl PagesCtl {
             }
             Page::Statistics => statistics::strip_art(&ui),
             Page::NowPlaying => {
+                if self.phone_now_open() {
+                    return;
+                }
                 // 800 px kapak (~2,5 MB) sayfa kapanınca bırakılır; dönünce yeniden istenir.
                 let n = ui.global::<NowState>();
                 n.set_art(Image::default());
@@ -5223,6 +5224,37 @@ impl PagesCtl {
 
     // --- Şimdi Çalıyor ---
 
+    fn phone_now_open(&self) -> bool {
+        self.ui().is_some_and(|ui| {
+            let phone = ui.global::<crate::Phone>();
+            phone.get_active() && phone.get_now_open()
+        })
+    }
+
+    fn phone_now_visibility(&mut self, open: bool) {
+        if open {
+            self.request_now_art();
+        } else if self.route.0 != Page::NowPlaying {
+            self.strip_page_art(Page::NowPlaying);
+        }
+    }
+
+    fn queue_now_art(&self, url: &str, retries: u8) {
+        if let Some(thumbs) = &self.thumbs
+            && !thumbs.request(url, NOW_ART_PX)
+            && retries > 0
+        {
+            let url = url.to_owned();
+            slint::Timer::single_shot(Duration::from_millis(250), move || {
+                with_pages(|p| {
+                    if p.now_art_url == url {
+                        p.queue_now_art(&url, retries - 1);
+                    }
+                });
+            });
+        }
+    }
+
     fn request_now_art(&mut self) {
         let Some(t) = &self.now_track else { return };
         let (url, fallback) = super::now_art_urls(&t.thumbnails);
@@ -5238,9 +5270,7 @@ impl PagesCtl {
         }
         self.now_art_url = url.clone();
         self.now_art_fallback = fallback;
-        if let Some(th) = &self.thumbs {
-            th.request(&url, NOW_ART_PX);
-        }
+        self.queue_now_art(&url, 3);
     }
 
     fn apply_lyrics(&mut self) {
@@ -5509,6 +5539,7 @@ impl PagesCtl {
                     if let Some(ui) = self.ui() {
                         let n = ui.global::<NowState>();
                         n.set_has_art(false);
+                        n.set_art(Image::default());
                         let al = np.track.as_ref().and_then(|t| t.album.clone());
                         n.set_album(super::ui_text(
                             al.as_ref().map(|a| a.name.as_str()).unwrap_or(""),
@@ -5516,7 +5547,8 @@ impl PagesCtl {
                         n.set_album_id(al.as_ref().map(|a| a.id.as_str()).unwrap_or("").into());
                     }
                     self.now_art_url.clear();
-                    if self.route.0 == Page::NowPlaying {
+                    self.now_art_fallback = None;
+                    if self.route.0 == Page::NowPlaying || self.phone_now_open() {
                         self.request_now_art();
                     }
                 }
@@ -6137,6 +6169,8 @@ pub fn restart_app() {
 
 fn wire(ui: &AppWindow) {
     drag_ctl::wire(ui);
+    ui.global::<crate::Phone>()
+        .on_now_visibility(|open| with_pages(|p| p.phone_now_visibility(open)));
     let pg = ui.global::<crate::Pages>();
     pg.on_want_art(|url, px| with_pages(|p| p.want_art(url, px, false)));
     pg.on_want_art_sticky(|url, px| with_pages(|p| p.want_art(url, px, true)));

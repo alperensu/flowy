@@ -417,7 +417,11 @@ impl Shell {
             key: String::new(),
             nav: NavStack::new(),
             images: None,
-            muted_volume: 0.6,
+            muted_volume: if cfg!(target_os = "android") {
+                0.3
+            } else {
+                0.6
+            },
             toast_seq: 0,
             undo_toasts: Vec::new(),
             lyrics_previous_fullscreen: false,
@@ -938,7 +942,11 @@ impl Shell {
             self.muted_volume = cur;
             0.0
         } else {
-            self.muted_volume.max(0.05)
+            self.muted_volume.max(if cfg!(target_os = "android") {
+                0.005
+            } else {
+                0.05
+            })
         };
         self.commit_volume(next);
         if self.prefs.pause_on_mute {

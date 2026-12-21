@@ -134,9 +134,11 @@ export component AppWindow inherits Window {
     property <bool> ph-fs: NowState.fullscreen;
     property <bool> ph-queue: AppState.queue-open;
     property <bool> ph-now: Phone.now-open;
+    property <bool> ph-now-visible: root.phone && Phone.now-open;
     changed ph-fs => { if root.phone { root.restore-focus(); } }
     changed ph-queue => { if root.phone { root.restore-focus(); } }
     changed ph-now => { if root.phone { root.restore-focus(); } }
+    changed ph-now-visible => { Phone.now-visibility(self.ph-now-visible); }
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
     property <bool> palette-open: PaletteState.open;
@@ -391,7 +393,8 @@ export component AppWindow inherits Window {
                         return accept;
                     }
                     if e.text == Key.UpArrow || e.text == Key.DownArrow {
-                        let v = max(0, min(1, AppState.volume + (e.text == Key.UpArrow ? Settings.volume-step : -Settings.volume-step)));
+                        let step = Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
+                        let v = max(0, min(1, AppState.volume + (e.text == Key.UpArrow ? step : -step)));
                         AppState.volume = v;
                         AppState.set-volume(v);
                         AppState.commit-volume(v);

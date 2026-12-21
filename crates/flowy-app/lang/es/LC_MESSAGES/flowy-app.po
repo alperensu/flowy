@@ -4209,7 +4209,7 @@ msgstr "Proveedor"
 msgid "Senin dinlemen · son 30 gün"
 msgstr "Tus reproducciones · últimos 30 días"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Ses"
 msgstr "Audio"
 

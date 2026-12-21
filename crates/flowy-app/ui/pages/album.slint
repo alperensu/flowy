@@ -553,17 +553,17 @@ export component TrackListPage inherits Rectangle {
     }
 
     if DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
-        x: Theme.sp-16;
+        x: Phone.active ? 0px : Theme.sp-16;
         property <int> focus-tick: Pages.focus-tick;
         changed focus-tick => {
             if Pages.focus-pending && Pages.focus-list == "detail" {
                 self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
             }
         }
-        width: root.width - Theme.sp-16;
+        width: root.width - self.x;
         for t[i] in DetailState.tracks: VerticalLayout {
-            padding-left: Theme.sp-16;
-            padding-right: Theme.sp-16;
+            padding-left: Phone.active ? Theme.sp-8 : Theme.sp-16;
+            padding-right: Phone.active ? Theme.sp-8 : Theme.sp-16;
             if i == 0: DetailHeader {
                 compact: root.compact;
             }
@@ -587,7 +587,7 @@ export component TrackListPage inherits Rectangle {
                 clip-top: lv.absolute-position.y;
                 clip-bottom: lv.absolute-position.y + lv.visible-height;
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
-                show-art: DetailState.kind != "album";
+                show-art: Phone.active || DetailState.kind != "album";
             }
             if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }
         }

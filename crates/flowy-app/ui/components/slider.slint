@@ -26,6 +26,14 @@ export component Slider inherits Rectangle {
     in property <brush> fill: Theme.accent;
     in property <length> thickness: 4px;
     in property <string> label;
+    // Normalized position can represent a wider percentage range (Android volume).
+    in property <int> percent-max: 100;
+    in property <float> detent: -1;
+    in property <float> detent-distance: 0.012;
+    pure function pointer-value(v: float) -> float {
+        let bounded = clamp(v, 0, 1);
+        return root.detent >= 0 && abs(bounded - root.detent) <= root.detent-distance ? root.detent : bounded;
+    }
     out property <bool> dragging: ta.pressed;
     out property <float> shown: ta.pressed ? root.drag-value : max(0, min(1, root.value));
     property <float> drag-value;
@@ -60,9 +68,9 @@ export component Slider inherits Rectangle {
     min-width: 48px;
     accessible-role: slider;
     accessible-label: root.label;
-    accessible-value: round(root.shown * 100) + "%";
+    accessible-value: round(root.shown * root.percent-max) + "%";
     accessible-value-minimum: 0;
-    accessible-value-maximum: 100;
+    accessible-value-maximum: root.percent-max;
 
     if root.show-wave: Rectangle {
         x: 0;
@@ -105,6 +113,14 @@ export component Slider inherits Rectangle {
             height: 100%;
             background: root.enabled ? root.fill : Theme.text-3;
         }
+    }
+
+    if root.detent >= 0: Rectangle {
+        x: root.width * root.detent - self.width / 2;
+        width: 2px;
+        height: 12px;
+        border-radius: 1px;
+        background: Theme.text-2;
     }
 
     knob := Rectangle {
@@ -192,7 +208,7 @@ export component Slider inherits Rectangle {
             }
             if e.kind == PointerEventKind.down {
                 root.armed = true;
-                root.drag-value = max(0, min(1, self.mouse-x / root.width));
+                root.drag-value = root.pointer-value(self.mouse-x / root.width);
                 root.moved(root.drag-value);
             } else if e.kind == PointerEventKind.up {
                 if root.armed {
@@ -203,7 +219,7 @@ export component Slider inherits Rectangle {
         }
         moved => {
             if self.pressed {
-                root.drag-value = max(0, min(1, self.mouse-x / root.width));
+                root.drag-value = root.pointer-value(self.mouse-x / root.width);
                 root.moved(root.drag-value);
             }
         }

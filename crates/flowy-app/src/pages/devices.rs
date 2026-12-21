@@ -716,7 +716,11 @@ impl DevCtl {
                 .lan_host_state(service.host().host_id())
                 .map(|s| s.publish_likes)
                 .unwrap_or(false);
-            post_ctl(move |c| c.publish_loaded(roots, lists, likes));
+            let count = st
+                .lan_published_song_count()
+                .ok()
+                .map(|n| tn("{n} şarkı", n as usize));
+            post_ctl(move |c| c.publish_loaded(roots, lists, likes, count));
         });
     }
 
@@ -725,6 +729,7 @@ impl DevCtl {
         roots: Vec<(String, String, String, bool)>,
         lists: Vec<(i64, String, String, bool)>,
         likes: bool,
+        count: Option<String>,
     ) {
         self.root_ids = roots.iter().map(|r| r.0.clone()).collect();
         self.playlist_ids = lists.iter().map(|r| r.0).collect();
@@ -753,6 +758,7 @@ impl DevCtl {
                 .collect(),
         ));
         s.set_publish_likes(likes);
+        s.set_publish_count(count.unwrap_or_default().into());
     }
 
     fn set_root(&mut self, i: i32, on: bool) {
@@ -1112,7 +1118,7 @@ impl DevCtl {
                     let n = service
                         .receiver()
                         .store()
-                        .lan_mirror_track_count(&h.host_id)
+                        .lan_mirror_song_count(&h.host_id)
                         .unwrap_or(0);
                     (h, n)
                 })
@@ -1189,7 +1195,12 @@ impl DevCtl {
         self.reload_hosts();
         std::thread::spawn(move || {
             let res = service.receiver().refresh(&host_id);
-            post_ctl(move |c| c.host_refreshed(host_id, connect_gen, res));
+            let count = service
+                .receiver()
+                .store()
+                .lan_mirror_song_count(&host_id)
+                .ok();
+            post_ctl(move |c| c.host_refreshed(host_id, connect_gen, res, count));
         });
     }
 
@@ -1198,6 +1209,7 @@ impl DevCtl {
         host_id: String,
         connect_gen: Option<u64>,
         res: Result<flowy_lan::RefreshReport, LanError>,
+        count: Option<u64>,
     ) {
         self.host_busy.remove(&host_id);
         match &res {
@@ -1208,7 +1220,10 @@ impl DevCtl {
                 {
                     self.set_connect(
                         2,
-                        &tn("Bağlandı. {n} şarkı eşitlendi.", report.tracks as usize),
+                        &tn(
+                            "Bağlandı. {n} şarkı eşitlendi.",
+                            count.unwrap_or(report.tracks) as usize,
+                        ),
                     );
                 }
             }

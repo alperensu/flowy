@@ -287,6 +287,59 @@ export component PhoneNowPlaying inherits Rectangle {
                 clicked => { AppState.cycle-repeat(); }
             }
         }
+        VerticalLayout {
+            spacing: 0px;
+            HorizontalLayout {
+                Text {
+                    text: @tr("Ses");
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: round(volume.shown * 200) + "%";
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+            }
+            volume := Slider {
+                height: 48px;
+                value: AppState.volume;
+                label: @tr("Ses");
+                percent-max: 200;
+                detent: 0.5;
+                key-step: 0.005;
+                always-knob: true;
+                thickness: 6px;
+                moved(v) => { AppState.set-volume(v); }
+                released(v) => { AppState.commit-volume(v); }
+            }
+            Rectangle {
+                height: 16px;
+                Text {
+                    x: 0px;
+                    width: self.preferred-width;
+                    text: "0%";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-3;
+                }
+                Text {
+                    x: (parent.width - self.width) / 2;
+                    width: self.preferred-width;
+                    text: "100%";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                }
+                Text {
+                    x: parent.width - self.width;
+                    width: self.preferred-width;
+                    text: "200%";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-3;
+                }
+            }
+        }
         HorizontalLayout {
             alignment: center;
             spacing: 32px;

@@ -278,13 +278,16 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
     let tx = store_tx.clone();
     s.on_commit_volume(move |v| {
         with_shell(|sh| sh.commit_volume(v));
-        persist(&tx, keys::VOLUME, v.clamp(0.0, 1.0));
+        // The core's normalized 0..1 position represents 0..200% on Android.
+        // Keep the persisted value in percentage units so old 0..1 settings
+        // still mean the same percentage and new boost settings survive restart.
+        persist(&tx, keys::VOLUME, v.clamp(0.0, 1.0) * 2.0);
     });
     let tx = store_tx.clone();
     s.on_toggle_mute(move || {
         let mut v = 0.0;
         with_shell(|sh| v = sh.toggle_mute());
-        persist(&tx, keys::VOLUME, v);
+        persist(&tx, keys::VOLUME, v * 2.0);
     });
     s.on_toggle_shuffle(|| with_shell(|sh| sh.toggle_shuffle()));
     s.on_cycle_repeat(|| with_shell(|sh| sh.cycle_repeat()));
@@ -654,7 +657,8 @@ pub fn run(paths: AndroidPaths) {
     let volume: f32 = store
         .get::<f32>(keys::VOLUME)
         .unwrap_or(0.6)
-        .clamp(0.0, 1.0);
+        .clamp(0.0, 2.0)
+        / 2.0;
     let ui = match AppWindow::new() {
         Ok(ui) => ui,
         Err(e) => {

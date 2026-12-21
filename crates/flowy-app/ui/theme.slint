@@ -231,6 +231,7 @@ export global Phone {
     in-out property <bool> active: false;
     // Tam ekran "Şimdi çalıyor" açık mı.
     in-out property <bool> now-open: false;
+    callback now-visibility(bool);
     // Alt gezinme + mini çalar yüksekliği (sayfa alanı bunu düşer).
     out property <length> nav-h: 64px;
     out property <length> mini-h: 64px;

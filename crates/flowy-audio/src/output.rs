@@ -302,6 +302,11 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     mono += *sample;
                 }
                 let sample = *sample * *volume;
+                let sample = if cfg!(target_os = "android") {
+                    crate::gain::soft_limit(sample)
+                } else {
+                    sample
+                };
                 *output = convert_sample(sample);
             }
             if let Some(writer) = tap.as_deref_mut() {

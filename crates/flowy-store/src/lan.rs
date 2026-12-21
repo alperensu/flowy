@@ -442,6 +442,30 @@ impl Store {
 
     // ----- host: projection of the published scope -----
 
+    /// Distinct songs in the configured published catalog: available files from shared
+    /// folders plus references in shared playlists and likes. A local file referenced
+    /// by a playlist is already counted through its folder; mirrors are never re-exported.
+    pub fn lan_published_song_count(&self) -> anyhow::Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT ?1 AS provider, id FROM local_tracks
+                WHERE availability = 'available'
+                  AND root_id IN (SELECT root_id FROM lan_published_roots)
+                UNION
+                SELECT provider, id FROM playlist_tracks
+                WHERE playlist_id IN (SELECT playlist_id FROM lan_published_playlists)
+                  AND provider NOT IN (?1, ?2)
+                UNION
+                SELECT provider, id FROM liked
+                WHERE (SELECT publish_likes FROM lan_host_state WHERE id = 1) = 1
+                  AND provider NOT IN (?1, ?2)
+             )",
+            params![LOCAL_PROVIDER, LAN_PROVIDER],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u64)
+    }
+
     /// Available tracks of published folders with id above `after`, ordered by id.
     pub fn lan_published_tracks_page(
         &self,
@@ -1142,6 +1166,39 @@ impl Store {
         Ok(n.max(0) as u64)
     }
 
+    /// Counts distinct songs in the active mirror, including references in lists and
+    /// likes. Only a scalar leaves SQLite, even for a large catalog. The file-only
+    /// count remains available for callers that page the local-file catalog.
+    pub fn lan_mirror_song_count(&self, host_id: &str) -> anyhow::Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "WITH active AS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1),
+             entries AS (
+                SELECT entry_json FROM lan_mirror_entries
+                WHERE host_id = ?1 AND snapshot_id IS (SELECT active_snapshot FROM active)
+                UNION ALL
+                SELECT entry_json FROM lan_mirror_likes
+                WHERE host_id = ?1 AND snapshot_id IS (SELECT active_snapshot FROM active)
+             ), refs AS (
+                SELECT json_extract(entry, '$.provider') AS provider,
+                       json_extract(entry, '$.id') AS id
+                FROM (SELECT CASE WHEN json_valid(entry_json) THEN entry_json ELSE '{}' END AS entry
+                      FROM entries)
+                WHERE json_extract(entry, '$.kind') = 'ref' AND json_type(entry, '$.id') = 'text'
+             )
+             SELECT COUNT(*) FROM (
+                SELECT ?2 AS provider, track_id AS id FROM lan_mirror_tracks
+                WHERE host_id = ?1 AND snapshot_id IS (SELECT active_snapshot FROM active)
+                UNION
+                SELECT provider, id FROM refs
+                WHERE provider = 'ytmusic' AND length(id) = 11
+                  AND id NOT GLOB '*[^A-Za-z0-9_-]*'
+             )",
+            params![host_id, LOCAL_PROVIDER],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u64)
+    }
+
     // ----- receiver: offline copies -----
 
     pub fn lan_offline_put(&self, row: &LanOfflineRow) -> anyhow::Result<()> {
@@ -1322,6 +1379,102 @@ mod tests {
             media_rev: "r".into(),
             has_cover: false,
         }
+    }
+
+    #[test]
+    fn published_song_count_deduplicates_refs_and_respects_scope() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_state(HOST).unwrap();
+        let root = "root";
+        s.add_local_root(root, "C:/Music", "Music", None).unwrap();
+        let file = LocalTrackRecord {
+            id: T1.into(),
+            root_id: root.into(),
+            rel_path: "a.mp3".into(),
+            size_bytes: 10,
+            mtime_ms: 1,
+            container: "mp3".into(),
+            duration_ms: Some(1000),
+            title: "A".into(),
+            artists: vec![],
+            album: None,
+            album_artist: None,
+            disc_no: None,
+            track_no: None,
+            year: None,
+            tag_sig: "s".into(),
+            cover_key: None,
+            native_file_key: None,
+            available: true,
+        };
+        s.local_upsert_tracks(std::slice::from_ref(&file)).unwrap();
+        let local = file.to_track();
+        let mirrored = mt(T1, "Mirror").to_track(HOST);
+        let mut yt = mirrored.clone();
+        yt.provider = "ytmusic".into();
+        yt.id = "abcdefghijk".into();
+        let mut liked = yt.clone();
+        liked.id = "lmnopqrstuv".into();
+        let playlist = s
+            .create_playlist_with_tracks("Shared", None, &[local, mirrored, yt.clone()])
+            .unwrap();
+        let other = s
+            .create_playlist_with_tracks("Also shared", None, std::slice::from_ref(&yt))
+            .unwrap();
+        s.like(&yt).unwrap();
+        s.like(&liked).unwrap();
+        assert_eq!(s.lan_published_song_count().unwrap(), 0);
+        s.lan_set_playlist_published(playlist, "p1", true).unwrap();
+        s.lan_set_playlist_published(other, "p2", true).unwrap();
+        assert_eq!(s.lan_published_song_count().unwrap(), 1);
+        s.lan_set_publish_likes(true).unwrap();
+        assert_eq!(s.lan_published_song_count().unwrap(), 2);
+        s.lan_set_root_published(root, true).unwrap();
+        assert_eq!(s.lan_published_song_count().unwrap(), 3);
+        s.lan_set_root_published(root, false).unwrap();
+        assert_eq!(s.lan_published_song_count().unwrap(), 2);
+    }
+
+    #[test]
+    fn mirror_song_count_includes_distinct_refs_only_in_active_snapshot() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "Local")])
+            .unwrap();
+        let reference = |id: &str| {
+            serde_json::to_string(&LanEntry::Ref {
+                provider: "ytmusic".into(),
+                id: id.into(),
+                title: "Song".into(),
+                artists: vec![],
+                album: None,
+                duration_ms: None,
+            })
+            .unwrap()
+        };
+        let first = reference("abcdefghijk");
+        let second = reference("lmnopqrstuv");
+        let local = serde_json::to_string(&LanEntry::Local {
+            track_id: T1.into(),
+        })
+        .unwrap();
+        s.lan_mirror_put_entry(HOST, a, "P1", 0, &first).unwrap();
+        s.lan_mirror_put_entry(HOST, a, "P2", 0, &first).unwrap();
+        s.lan_mirror_put_like(HOST, a, 0, &first).unwrap();
+        s.lan_mirror_put_like(HOST, a, 1, &second).unwrap();
+        s.lan_mirror_put_like(HOST, a, 2, &local).unwrap();
+        s.lan_mirror_put_like(HOST, a, 3, "invalid json").unwrap();
+        assert_eq!(s.lan_mirror_song_count(HOST).unwrap(), 0);
+        s.lan_mirror_activate(HOST, a, 1, "dev").unwrap();
+        assert_eq!(s.lan_mirror_track_count(HOST).unwrap(), 1);
+        assert_eq!(s.lan_mirror_song_count(HOST).unwrap(), 3);
+        assert_eq!(s.lan_mirror_song_count("other").unwrap(), 0);
+        let b = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_like(HOST, b, 0, &second).unwrap();
+        assert_eq!(s.lan_mirror_song_count(HOST).unwrap(), 3);
+        s.lan_mirror_activate(HOST, b, 2, "dev").unwrap();
+        assert_eq!(s.lan_mirror_song_count(HOST).unwrap(), 1);
     }
 
     #[test]
