@@ -4,9 +4,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.io.FileOutputStream
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -17,11 +19,14 @@ import javax.crypto.spec.GCMParameterSpec
  * Rust (`flowy-android::secrets`) bunu `keyring` kimlik bilgisi arka ucu olarak kullanır.
  *
  *  - Anahtar: AndroidKeyStore'da AES-256-GCM, dışa aktarılamaz (uygulama yalnız şifreler/çözer).
- *  - Değerler: `filesDir/secrets/<sha256(servis NUL hesap)>.sec`, biçim `[1][IV 12][şifreli+etiket]`.
- *    Girdinin kimliği GCM ek verisine (AAD) bağlanır: dosyalar birbirinin yerine konamaz.
+ *  - Değerler: `filesDir/secrets/<sha256(AAD)>.sec`, biçim `[SÜRÜM][IV 12][şifreli+etiket]`.
+ *    Kimlik (AAD) kanonik ve NUL'dan bağımsızdır: `[SÜRÜM][u32be len][servis][u32be len][hesap]`;
+ *    GCM ek verisi olarak bağlanır, dosyalar birbirinin yerine konamaz, sürüm baytı da korunur.
  *  - Düz metin diske hiç yazılmaz; değer ve kimlik günlüğe yazılmaz (yalnız hata sınıfı adı).
- *  - Anahtar yok/geçersiz ya da dosya bozuksa girdi "yok" sayılır ve dosya silinir (oturum
- *    yeniden açılır); G/Ç hataları istisna olarak Rust'a döner (geçici hata, silme yok).
+ *  - KALICI anahtar kaybı (alias yok, `KeyPermanentlyInvalidatedException`,
+ *    `UnrecoverableKeyException`): şifreli kayıtlar çözülemez; alias silinir, çözülemeyen dosyalar
+ *    sır içermeyen bir günlük notuyla silinir ve bir sonraki yazma yeni anahtar üretir.
+ *  - GEÇİCİ hata (KeyStore/IPC kesintisi, G/Ç): istisna olarak Rust'a döner, hiçbir veri silinmez.
  */
 object SecretBridge {
     private const val PROVIDER = "AndroidKeyStore"
@@ -34,8 +39,14 @@ object SecretBridge {
     private const val MAX_VALUE = 256 * 1024
     private const val MAX_NAME = 512
 
+    /** Dosya boyutu üst sınırı: sürüm + IV + en büyük değer + GCM etiketi. */
+    private const val MAX_FILE = 1L + IV_BYTES + MAX_VALUE + TAG_BITS / 8
+
     private val lock = Any()
     private val random = SecureRandom()
+
+    /** Anahtar kalıcı olarak kaybolmuş (geçici hata DEĞİL). */
+    private class KeyLost(cause: Throwable?) : Exception(cause)
 
     private fun dir(): File {
         val base = MediaBridge.context()?.filesDir ?: throw IllegalStateException("bağlam yok")
@@ -44,11 +55,18 @@ object SecretBridge {
         return d
     }
 
-    private fun entryId(service: String, account: String): String =
-        service + "\u0000" + account
+    private fun u32(n: Int): ByteArray =
+        byteArrayOf((n ushr 24).toByte(), (n ushr 16).toByte(), (n ushr 8).toByte(), n.toByte())
 
-    private fun fileFor(id: String): File {
-        val hash = MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8))
+    /** Kanonik, belirsizliksiz kimlik baytları (AAD ve dosya adı karması için). */
+    internal fun entryId(service: String, account: String): ByteArray {
+        val s = service.toByteArray(Charsets.UTF_8)
+        val a = account.toByteArray(Charsets.UTF_8)
+        return byteArrayOf(VERSION) + u32(s.size) + s + u32(a.size) + a
+    }
+
+    private fun fileFor(id: ByteArray): File {
+        val hash = MessageDigest.getInstance("SHA-256").digest(id)
         val hex = hash.joinToString("") { "%02x".format(it) }
         return File(dir(), "$hex.sec")
     }
@@ -56,15 +74,30 @@ object SecretBridge {
     private fun checkNames(service: String, account: String) {
         require(service.isNotEmpty() && account.isNotEmpty()) { "boş ad" }
         require(service.length <= MAX_NAME && account.length <= MAX_NAME) { "ad çok uzun" }
+        require('\u0000' !in service && '\u0000' !in account) { "adda NUL var" }
     }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-    /** Var olan anahtar; `create` ise yoksa üretir. */
+    /**
+     * Var olan anahtar; yoksa `create` ise üretir, değilse `null`. Kalıcı kayıp [KeyLost] fırlatır;
+     * geçici KeyStore hataları (KeyStoreException vb.) olduğu gibi yukarı çıkar.
+     */
     private fun key(create: Boolean): SecretKey? {
         val ks = keyStore()
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        if (!create) return null
+        if (!ks.containsAlias(ALIAS)) {
+            if (!create) return null
+            return generate()
+        }
+        val k = try {
+            ks.getKey(ALIAS, null)
+        } catch (e: UnrecoverableKeyException) {
+            throw KeyLost(e)
+        }
+        return k as? SecretKey ?: throw KeyLost(null)
+    }
+
+    private fun generate(): SecretKey {
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -80,6 +113,39 @@ object SecretBridge {
         return gen.generateKey()
     }
 
+    /**
+     * Kalıcı anahtar kaybı: geçersiz alias'ı siler, çözülemeyen tüm kayıtları siler. Alias
+     * silinemezse (geçici hata) istisna fırlar ve dosyalara dokunulmaz.
+     */
+    private fun resetStore(why: String) {
+        val ks = keyStore()
+        if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+        var dropped = 0
+        dir().listFiles()?.forEach {
+            if ((it.name.endsWith(".sec") || it.name.endsWith(".tmp")) && it.delete()) dropped++
+        }
+        android.util.Log.w("flowy", "gizli depo sıfırlandı ($why); çözülemeyen $dropped kayıt silindi")
+    }
+
+    /** Şifreleme için hazır GCM çarkı; kalıcı anahtar kaybında depoyu sıfırlayıp bir kez yeniden dener. */
+    private fun encryptCipher(): Cipher {
+        for (attempt in 0..1) {
+            try {
+                val k = key(true) ?: throw KeyLost(null)
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.ENCRYPT_MODE, k) // IV'yi Keystore üretir (rastgele, tekrar etmez)
+                return c
+            } catch (e: KeyLost) {
+                if (attempt == 1) throw e
+                resetStore("anahtar kayıp")
+            } catch (e: KeyPermanentlyInvalidatedException) {
+                if (attempt == 1) throw e
+                resetStore("anahtar geçersiz")
+            }
+        }
+        throw IllegalStateException("ulaşılamaz")
+    }
+
     /** Değeri şifreleyip kalıcı yazar (önce geçici dosya, sonra yeniden adlandırma). */
     @JvmStatic
     fun put(service: String, account: String, value: ByteArray): Boolean {
@@ -87,11 +153,9 @@ object SecretBridge {
         require(value.size <= MAX_VALUE) { "değer çok büyük" }
         synchronized(lock) {
             val id = entryId(service, account)
-            val k = key(true) ?: return false
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, k) // IV'yi Keystore üretir (rastgele, tekrar etmez)
-            cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
-            val iv = cipher.iv
+            val cipher = encryptCipher()
+            cipher.updateAAD(id)
+            val iv = cipher.iv ?: return false
             if (iv.size != IV_BYTES) return false
             val sealed = cipher.doFinal(value)
             val target = fileFor(id)
@@ -111,7 +175,10 @@ object SecretBridge {
         }
     }
 
-    /** Çözülmüş değer; girdi yoksa (ya da kurtarılamıyorsa) `null`. G/Ç hatasında istisna. */
+    /**
+     * Çözülmüş değer; girdi yoksa ya da kalıcı olarak kurtarılamıyorsa (bozuk dosya, kayıp anahtar)
+     * `null`. Geçici hatada (KeyStore/G/Ç) istisna: veri silinmez.
+     */
     @JvmStatic
     fun get(service: String, account: String): ByteArray? {
         checkNames(service, account)
@@ -119,12 +186,14 @@ object SecretBridge {
             val id = entryId(service, account)
             val f = fileFor(id)
             if (!f.isFile) return null
+            if (f.length() > MAX_FILE) return discard(f, "boyut")
             val raw = f.readBytes()
             if (raw.size < 1 + IV_BYTES + TAG_BITS / 8 || raw[0] != VERSION) return discard(f, "biçim")
             val k = try {
                 key(false)
-            } catch (e: java.security.GeneralSecurityException) {
-                null
+            } catch (e: KeyLost) {
+                resetStore("anahtar kayıp")
+                return null
             } ?: return discard(f, "anahtar yok")
             return try {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -132,13 +201,15 @@ object SecretBridge {
                     Cipher.DECRYPT_MODE, k,
                     GCMParameterSpec(TAG_BITS, raw, 1, IV_BYTES)
                 )
-                cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
+                cipher.updateAAD(id)
                 cipher.doFinal(raw, 1 + IV_BYTES, raw.size - 1 - IV_BYTES)
             } catch (e: javax.crypto.AEADBadTagException) {
                 discard(f, "etiket")
-            } catch (e: java.security.InvalidKeyException) {
-                discard(f, "anahtar geçersiz")
+            } catch (e: KeyPermanentlyInvalidatedException) {
+                resetStore("anahtar geçersiz")
+                null
             }
+            // Diğer InvalidKeyException/ProviderException: geçici sayılır, istisna yukarı çıkar.
         }
     }
 
@@ -156,13 +227,14 @@ object SecretBridge {
 
     /**
      * Hata ayıklama: `filesDir/secret-selftest` işaret dosyası varsa siler ve `true` döner
-     * (Rust sahte değerle bir yazma/okuma/silme turu yapar). İşareti yalnız bu uygulamanın
-     * kullanıcısı (`adb run-as`) koyabilir.
+     * (Rust sahte değerle bir yazma/okuma/silme turu yapar). Yayın derlemesinde (debuggable
+     * değil) hiçbir şey yapmaz.
      */
     @JvmStatic
     fun takeSelfTestMarker(): Boolean {
-        val base = MediaBridge.context()?.filesDir ?: return false
-        val marker = File(base, "secret-selftest")
+        val c = MediaBridge.context() ?: return false
+        if (!PlatformBridge.isDebuggable(c)) return false
+        val marker = File(c.filesDir, "secret-selftest")
         return marker.isFile && marker.delete()
     }
 

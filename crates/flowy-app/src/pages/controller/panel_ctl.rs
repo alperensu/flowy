@@ -402,9 +402,24 @@ impl PagesCtl {
             .as_ref()
             .and_then(|t| crate::pages::share::track_url(&t.id));
         use crate::pages::share::{Shared, share_link};
+        // Android: `share_link` Kotlin'in arayüz iş parçacığını (en çok 3 sn) bekler; Slint
+        // iş parçacığında değil, arka planda çalışır ve bildirim geri postalanır.
+        #[cfg(target_os = "android")]
+        {
+            let Some(url) = url else {
+                toast(t("Bağlantı kopyalanamadı"));
+                return;
+            };
+            std::thread::spawn(move || match share_link(&url) {
+                Shared::Copied => post_pages(|_| toast(t("Bağlantı kopyalandı"))),
+                // Sistem paylaşım sayfası açıldı; ayrıca bildirim gerekmez.
+                Shared::Sheet => {}
+                Shared::Failed => post_pages(|_| toast(t("Bağlantı kopyalanamadı"))),
+            });
+        }
+        #[cfg(not(target_os = "android"))]
         match url.map_or(Shared::Failed, |url| share_link(&url)) {
             Shared::Copied => toast(t("Bağlantı kopyalandı")),
-            // Android: sistem paylaşım sayfası açıldı; ayrıca bildirim gerekmez.
             Shared::Sheet => {}
             Shared::Failed => toast(t("Bağlantı kopyalanamadı")),
         }

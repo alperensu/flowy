@@ -2,12 +2,17 @@ package app.flowy
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Looper
+import android.os.PersistableBundle
 import android.view.HapticFeedbackConstants
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,19 +31,26 @@ object PlatformBridge {
     /** Pano / paylaşım metni için üst sınır (UTF-16 birimi). */
     private const val MAX_TEXT = 64 * 1024
 
-    /** Açılacak adres için üst sınır. */
-    private const val MAX_URL = 2048
-
     private fun ctx(): Context? = MediaBridge.context()
 
-    /** Metni panoya yazar. */
+    /**
+     * Metni panoya yazar. `sensitive` ise (eşleşme kodu, MCP anahtarı gibi gizli metin) Android 13+
+     * `EXTRA_IS_SENSITIVE` işaretlenir: pano önizlemesinde içerik gizlenir. Bağlantılar gizli
+     * değildir (herkese açık YouTube Music adresleri): `sensitive=false`.
+     */
     @JvmStatic
-    fun copyText(text: String): Boolean {
+    fun copyText(text: String, sensitive: Boolean): Boolean {
         if (text.length > MAX_TEXT) return false
         val c = ctx() ?: return false
         return try {
             val cm = c.getSystemService(ClipboardManager::class.java) ?: return false
-            cm.setPrimaryClip(ClipData.newPlainText("Flowy", text))
+            val clip = ClipData.newPlainText("Flowy", text)
+            if (sensitive && Build.VERSION.SDK_INT >= 33) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            cm.setPrimaryClip(clip)
             true
         } catch (e: Exception) {
             android.util.Log.w("flowy", "pano yazılamadı: ${e.javaClass.simpleName}")
@@ -83,28 +95,40 @@ object PlatformBridge {
         }
     }
 
+    /** Uygulama hata ayıklanabilir derleme mi (öz sınama kancaları yalnız orada çalışır). */
+    internal fun isDebuggable(c: Context): Boolean =
+        (c.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     /**
      * Hata ayıklama: `filesDir/platform-selftest` işaret dosyası varsa siler ve `true` döner
-     * (Rust sahte değerlerle pano/paylaşım/tarayıcı/dokunsal köprüleri dener). İşareti yalnız
-     * bu uygulamanın kullanıcısı (`adb run-as`) koyabilir.
+     * (Rust sahte değerlerle pano/paylaşım/tarayıcı/dokunsal köprüleri dener). Yayın
+     * derlemesinde (debuggable değil) hiçbir şey yapmaz ve `false` döner.
      */
     @JvmStatic
     fun takeSelfTestMarker(): Boolean {
-        val base = MediaBridge.context()?.filesDir ?: return false
-        val marker = java.io.File(base, "platform-selftest")
+        val c = ctx() ?: return false
+        if (!isDebuggable(c)) return false
+        val marker = java.io.File(c.filesDir, "platform-selftest")
         return marker.isFile && marker.delete()
     }
 
+    /** Hata ayıklama öz sınaması: adres kuralı tablosunda uyuşmayan satır sayısı (-1: yayın). */
+    @JvmStatic
+    fun selfTestUrlRules(): Int {
+        val c = ctx() ?: return -1
+        if (!isDebuggable(c)) return -1
+        return UrlRules.selfTestMismatches()
+    }
+
     /**
-     * Adres açılabilir mi: yalnız `http`/`https`, ana makine adı var, denetim/boşluk karakteri
-     * yok, makul uzunlukta. Başarısızsa `null`.
+     * Adres açılabilir mi: [UrlRules] (Rust ile aynı kural) + ayrıştırıcı da ana makine adı
+     * görmeli ve kullanıcı bilgisi bulmamalı. Başarısızsa `null`.
      */
     internal fun safeHttpUri(url: String): Uri? {
-        if (url.isEmpty() || url.length > MAX_URL) return null
-        if (url.any { it.isISOControl() || it.isWhitespace() }) return null
+        if (!UrlRules.isSafeHttpUrl(url)) return null
         val uri = Uri.parse(url)
-        if (uri.isOpaque) return null
-        val scheme = uri.scheme?.lowercase()
+        if (uri.isOpaque || uri.userInfo != null) return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if (scheme != "http" && scheme != "https") return null
         if (uri.host.isNullOrEmpty()) return null
         return uri
@@ -112,7 +136,8 @@ object PlatformBridge {
 
     /** `startActivity` arayüz iş parçacığında çalışır; sonuç (bulunamadı/izin) beklenir. */
     private fun launch(intent: Intent): Boolean {
-        val act = MediaBridge.currentActivity()
+        // Kapanmakta/yok edilmiş etkinlikte `runOnUiThread` işe yaramaz: uygulama bağlamıyla aç.
+        val act = MediaBridge.currentActivity()?.takeUnless { it.isFinishing || it.isDestroyed }
         val c = ctx() ?: return false
         val run = {
             try {

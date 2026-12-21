@@ -605,7 +605,7 @@ pub fn install(ui: &AppWindow, store: &Store, tx: &Sender<StoreJob>, dir: PathBu
         });
     }
     c.on_copy_mcp_config(move || {
-        if crate::pages::share::copy_text(&config_snippet()) {
+        if crate::pages::share::copy_text_sensitive(&config_snippet()) {
             show_toast(t("Yapılandırma kopyalandı"));
         } else {
             show_toast(t("Panoya kopyalanamadı"));

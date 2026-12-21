@@ -23,13 +23,27 @@ object DocBridge {
     /** Kopyalanacak dosya için üst sınır. */
     private const val MAX_BYTES = 256L * 1024 * 1024
 
+    /** Okuma ilerlemesi bu kadar süre durursa (takılan sağlayıcı) kopya iptal edilir. */
+    internal const val STALL_MS = 30_000L
+
+    /** Tüm kopya için üst süre. */
+    internal const val TOTAL_MS = 10L * 60 * 1000
+
+    /** Süreç başında silinmeyen, çalışan içe aktarmanın dosyasını korumak için bayat eşiği. */
+    private const val STALE_MS = 60L * 60 * 1000
+
     private const val DIR = "doc-import"
 
-    /** Sistem belge seçicisini açar; sonuç [nativeDocPicked] ile gelir. */
+    /** Tek seferde tek seçici: sonuç teslim edilene kadar `true`. */
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Sistem belge seçicisini açar; sonuç [nativeDocPicked] ile gelir. Meşgulse/etkinlik yoksa `false`. */
     @JvmStatic
     fun pick(): Boolean {
-        val act = MediaBridge.currentActivity() ?: return false
-        clear()
+        val act = MediaBridge.currentActivity()?.takeUnless { it.isFinishing || it.isDestroyed }
+            ?: return false
+        if (!busy.compareAndSet(false, true)) return false
+        clearStale()
         act.runOnUiThread {
             try {
                 act.startActivity(android.content.Intent(act, DocActivity::class.java))
@@ -41,7 +55,15 @@ object DocBridge {
         return true
     }
 
+    /**
+     * Sonucu tam bir kez Rust'a iletir (ikinci çağrı, ör. yok edilen etkinlik, sessizce yutulur ve
+     * varsa dosyayı siler). Rust tarafı geri çağrıyı kendi iş parçacığında çalıştırır.
+     */
     internal fun deliver(code: Int, path: String?) {
+        if (!busy.getAndSet(false)) {
+            if (path != null) java.io.File(path).delete()
+            return
+        }
         try {
             nativeDocPicked(code, path)
         } catch (e: UnsatisfiedLinkError) {
@@ -49,15 +71,41 @@ object DocBridge {
         }
     }
 
-    /** Önceki seçimlerin geçici dosyalarını siler. */
+    /** Süreç başında (bağlam hazırken) önceki oturumdan kalan tüm içe aktarma kopyalarını siler. */
     @JvmStatic
     fun clear() {
         val c = MediaBridge.context() ?: return
         File(c.cacheDir, DIR).listFiles()?.forEach { it.delete() }
     }
 
-    /** `uri` içeriğini sınırlı olarak önbelleğe kopyalar; olmazsa `null` (kısmi dosya silinir). */
-    internal fun copyToCache(ctx: Context, uri: Uri): File? {
+    /** Yeni seçimde yalnız bayat kopyaları siler (az önce teslim edilen dosya hâlâ okunuyor olabilir). */
+    private fun clearStale() {
+        val c = MediaBridge.context() ?: return
+        val limit = System.currentTimeMillis() - STALE_MS
+        File(c.cacheDir, DIR).listFiles()?.forEach { if (it.lastModified() < limit) it.delete() }
+    }
+
+    /** Devam eden bir kopyanın iptali ve ilerleme izleyicisi. */
+    internal class Copy {
+        @Volatile var cancelled = false
+        @Volatile var progressAt = System.currentTimeMillis()
+        @Volatile var stream: java.io.Closeable? = null
+        val startedAt = System.currentTimeMillis()
+
+        /** İptal eder ve takılı okumayı çözmek için akışı kapatır. */
+        fun abort() {
+            cancelled = true
+            try { stream?.close() } catch (_: Exception) {}
+        }
+
+        fun stalled(now: Long) = now - progressAt > STALL_MS || now - startedAt > TOTAL_MS
+    }
+
+    /**
+     * `uri` içeriğini sınırlı olarak önbelleğe kopyalar; olmazsa/iptal edilirse `null` (kısmi
+     * dosya silinir). Boyut üst sınırı, ilerleme izleme ([Copy.stalled]) ve iptal ([Copy.abort]) vardır.
+     */
+    internal fun copyToCache(ctx: Context, uri: Uri, job: Copy): File? {
         val dir = File(ctx.cacheDir, DIR)
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return null
         val out = File(dir, UUID.randomUUID().toString().take(8) + "-" + safeName(displayName(ctx, uri)))
@@ -65,19 +113,28 @@ object DocBridge {
             val size = size(ctx, uri)
             if (size != null && size > MAX_BYTES) return null
             var total = 0L
-            ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val input = ctx.contentResolver.openInputStream(uri) ?: return null
+            job.stream = input
+            input.use {
                 FileOutputStream(out).use { sink ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        if (job.cancelled) throw java.io.IOException("iptal")
                         val n = input.read(buf)
                         if (n < 0) break
+                        job.progressAt = System.currentTimeMillis()
                         total += n
                         if (total > MAX_BYTES) throw java.io.IOException("çok büyük")
                         sink.write(buf, 0, n)
                     }
                 }
-            } ?: return null
-            out
+            }
+            if (job.cancelled) {
+                out.delete()
+                null
+            } else {
+                out
+            }
         } catch (e: Exception) {
             android.util.Log.w("flowy", "belge kopyalanamadı: ${e.javaClass.simpleName}")
             out.delete()

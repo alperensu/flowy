@@ -33,8 +33,10 @@ pub enum DocPick {
 
 /// Kotlin köprüsünün Rust'a sunduğu iş (`flowy-android`, JNI).
 pub trait Platform: Send + Sync {
-    /// Metni panoya yazar.
-    fn copy_text(&self, text: &str) -> bool;
+    /// Metni panoya yazar; `sensitive` ise Android 13+ pano önizlemesinde gizlenir
+    /// (`EXTRA_IS_SENSITIVE`). Bağlantılar gizli değildir: `false`; eşleşme kodu, MCP
+    /// yapılandırması (anahtar içerir) gibi metinler `true`.
+    fn copy_text(&self, text: &str, sensitive: bool) -> bool;
     /// Doğrulanmış bir http/https adresini tarayıcıda açar.
     fn open_url(&self, url: &str) -> bool;
     /// Sistem paylaşım sayfasını açar (`text/plain`).
@@ -58,39 +60,91 @@ pub fn platform() -> Option<Arc<dyn Platform>> {
     PLATFORM.get().cloned()
 }
 
-/// Adres tarayıcıda açılabilir mi: yalnız `http`/`https`, ana makine adı var, kullanıcı bilgisi
-/// (`@`) yok, boşluk/denetim karakteri yok, makul uzunlukta. `file:`, `content:`, `intent:`,
-/// `javascript:` gibi şemalar ve şemasız metin reddedilir.
+/// Adres tarayıcıda açılabilir mi. Kotlin `UrlRules.isSafeHttpUrl` ile BİREBİR aynı kural:
+///  - 1..2048 bayt, her bayt ASCII görünür (0x21..=0x7E): boşluk, denetim, ASCII dışı yok;
+///  - ters eğik çizgi yok; şema yalnız `http://` ya da `https://` (büyük/küçük harf fark etmez);
+///  - otorite (ilk `/ ? #` öncesi) boş değil, `@` (kullanıcı bilgisi) yok;
+///  - ana makine: etiketler boş değil (tek sondaki nokta serbest), yalnız harf/rakam/`-`/`.`, ya da
+///    köşeli parantezli IPv6 (hex, `:`, `.`); port varsa 1..=65535 rakam, boş port yok.
+///
+/// `file:`, `content:`, `intent:`, `javascript:` gibi şemalar ve şemasız metin reddedilir.
 pub fn is_safe_http_url(url: &str) -> bool {
-    if url.is_empty() || url.len() > MAX_URL_BYTES || !url.bytes().all(|b| b.is_ascii_graphic()) {
+    if url.is_empty()
+        || url.len() > MAX_URL_BYTES
+        || !url.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        || url.contains('\\')
+    {
         return false;
     }
-    let lower = url.to_ascii_lowercase();
-    let Some(rest) = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-    else {
-        return false;
+    let rest = match (url.get(..8), url.get(..7)) {
+        (Some(p), _) if p.eq_ignore_ascii_case("https://") => &url[8..],
+        (_, Some(p)) if p.eq_ignore_ascii_case("http://") => &url[7..],
+        _ => return false,
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit_once(':').map_or(authority, |(h, port)| {
-        if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) {
-            h
-        } else {
-            authority
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let port: Option<&str>;
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some(end) = bracketed.find(']') else {
+            return false;
+        };
+        let inner = &bracketed[..end];
+        if inner.is_empty()
+            || !inner.contains(':')
+            || !inner
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        {
+            return false;
         }
-    });
-    !authority.contains('@')
-        && !host.is_empty()
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'[' | b']' | b':'))
-        && !host.starts_with('.')
+        port = match &bracketed[end + 1..] {
+            "" => None,
+            tail => match tail.strip_prefix(':') {
+                Some(p) => Some(p),
+                None => return false,
+            },
+        };
+    } else {
+        let host;
+        match authority.rsplit_once(':') {
+            Some((h, p)) => {
+                host = h;
+                port = Some(p);
+            }
+            None => {
+                host = authority;
+                port = None;
+            }
+        }
+        let h = host.strip_suffix('.').unwrap_or(host);
+        if h.is_empty()
+            || !h
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            || h.split('.').any(str::is_empty)
+        {
+            return false;
+        }
+    }
+    port.is_none_or(|p| {
+        !p.is_empty()
+            && p.len() <= 5
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n))
+    })
 }
 
 /// Metni panoya yazar (Android). Köprü yoksa ya da metin sınırı aşılıyorsa `false`.
 pub fn copy_text(text: &str) -> bool {
-    text.len() <= MAX_TEXT_BYTES && platform().is_some_and(|p| p.copy_text(text))
+    text.len() <= MAX_TEXT_BYTES && platform().is_some_and(|p| p.copy_text(text, false))
+}
+
+/// Gizli metni panoya yazar (eşleşme kodu, anahtar içeren yapılandırma): Android 13+ pano
+/// önizlemesinde gizlenir.
+pub fn copy_text_sensitive(text: &str) -> bool {
+    text.len() <= MAX_TEXT_BYTES && platform().is_some_and(|p| p.copy_text(text, true))
 }
 
 /// Adresi sistem tarayıcısında açar; güvenli bir http/https adresi değilse açmaz.
@@ -127,10 +181,15 @@ mod tests {
             "https://music.youtube.com/watch?v=abc",
             "http://example.com",
             "HTTPS://Example.com/Path",
+            "HtTp://example.com",
             "https://www.last.fm/api/auth/?api_key=k&token=t",
             "https://localhost:8080/x",
             "https://[::1]/x",
+            "https://[::1]:8443/x",
             "https://example.com?q=1",
+            "https://example.com#f",
+            "https://example.com./x",
+            "https://192.168.1.1:65535/",
         ] {
             assert!(is_safe_http_url(ok), "{ok}");
         }
@@ -146,16 +205,37 @@ mod tests {
             "ftp://example.com/x",
             "example.com",
             "https:/example.com",
+            "https:example.com",
             "https://",
             "https:///path",
             "https://:80/x",
             "https://user@example.com/",
             "https://example.com@evil.test/",
+            "https://music.youtube.com@evil.test/",
             "https://exa mple.com/",
             "https://example.com/\n",
+            "https://example.com/\t",
+            "https://example.com/\u{0}",
             "https://example.com/ü",
+            "https://example.com/\u{202e}",
             "https://.example.com/",
+            "https://a..b/",
             "https://exa_mple.com/",
+            "https://example.com:abc/",
+            "https://example.com:/",
+            "https://:::/",
+            "https://[::1]evil.com/",
+            "https://example.com:65536/",
+            "https://example.com:0/",
+            "https://example.com:123456/",
+            "https://example.com\\@evil.test/",
+            "https://[]/",
+            "https://[zz::1]/",
+            "https://[abc]/",
+            " https://example.com",
+            "https://example.com ",
+            "xhttps://example.com",
+            "https\u{212a}://example.com",
         ] {
             assert!(!is_safe_http_url(bad), "{bad:?}");
         }

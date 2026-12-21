@@ -9,10 +9,12 @@ use std::sync::Arc;
 
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
+#[cfg(debug_assertions)]
+use keyring::Entry;
 use keyring::credential::{
     Credential, CredentialApi, CredentialBuilder, CredentialBuilderApi, CredentialPersistence,
 };
-use keyring::{Entry, Error, Result};
+use keyring::{Error, Result};
 
 /// Servis/hesap adı için üst sınır (Kotlin tarafıyla aynı).
 const MAX_NAME: usize = 512;
@@ -49,9 +51,8 @@ impl Store {
         // SAFETY: genel başvuru bir `Class`; yalnız ödünç görünüm.
         let cls = unsafe { JClass::from_raw(self.class.as_obj().as_raw()) };
         let out = env.with_local_frame(16, |env| f(env, &cls));
-        if env.exception_check().unwrap_or(false) {
-            // Özel durum metni değer içermez ama günlüğe de yazılmaz.
-            let _ = env.exception_clear();
+        // Özel durum metni değer içermez ama günlüğe de yazılmaz (`exception_describe` yok).
+        if crate::media::clear_pending(&mut env) {
             return Err(platform("anahtar deposu hatası"));
         }
         out.map_err(|_| platform("JNI çağrısı başarısız"))
@@ -162,6 +163,10 @@ impl CredentialBuilderApi for AndroidBuilder {
             if v.len() > MAX_NAME {
                 return Err(Error::TooLong(what.into(), MAX_NAME as u32));
             }
+            // NUL kimlikte belirsizliğe yol açmasın (Kotlin tarafı da reddeder).
+            if v.contains('\0') {
+                return Err(Error::Invalid(what.into(), "NUL içeremez".into()));
+            }
         }
         Ok(Box::new(AndroidCredential {
             store: self.store.clone(),
@@ -188,6 +193,15 @@ impl std::fmt::Debug for AndroidBuilder {
 /// `android_main` iş parçacığından, uygulama çekirdeği başlamadan ÖNCE: `SecretBridge` sınıfını
 /// yükler ve `keyring`'in varsayılan kimlik bilgisi oluşturucusu yapar.
 pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> std::result::Result<(), String> {
+    let r = setup_inner(env, vm, loader);
+    if r.is_err() {
+        // Başarısız JNI çağrısından kalan Java özel durumu sonraki köprüleri bozmasın.
+        crate::media::clear_pending(env);
+    }
+    r
+}
+
+fn setup_inner(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> std::result::Result<(), String> {
     let name = env
         .new_string("app.flowy.SecretBridge")
         .map_err(|e| e.to_string())?;
@@ -213,6 +227,7 @@ pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> std::result::Re
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 /// Hata ayıklama: uygulama özel klasöründe `secret-selftest` işaret dosyası varsa (yalnız
 /// `adb run-as` ile konabilir) sahte bir değerle yazma/okuma/üzerine yazma/silme turu yapar,
 /// yalnız sonucu günlüğe yazar. Sahte değer gerçek bir gizli değil. Uygulama bağlamı hazır
@@ -250,8 +265,10 @@ pub fn self_test_if_requested() {
     );
 }
 
+#[cfg(debug_assertions)]
 const PERSIST_DUMMY: &[u8] = b"flowy-persist-dummy-PLAINTEXT-CHECK";
 
+#[cfg(debug_assertions)]
 fn round_trip() -> std::result::Result<(), String> {
     const DUMMY: &[u8] = b"flowy-selftest-dummy-value-0000";
     let e = Entry::new("Flowy-selftest", "dummy").map_err(|e| e.to_string())?;
@@ -272,6 +289,10 @@ fn round_trip() -> std::result::Result<(), String> {
     e.set_secret(&big).map_err(|e| e.to_string())?;
     if e.get_secret().map_err(|e| e.to_string())? != big {
         return Err("büyük değer farklı".into());
+    }
+    // NUL'lu ad reddedilir (kimlik çakışması olmaz).
+    if Entry::new("a\0b", "c").is_ok() || Entry::new("a", "b\0c").is_ok() {
+        return Err("NUL'lu ad kabul edildi".into());
     }
     e.delete_credential().map_err(|e| e.to_string())?;
     if !matches!(e.get_secret(), Err(Error::NoEntry)) {

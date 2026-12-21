@@ -33,9 +33,9 @@ impl Plat {
         // SAFETY: genel başvuru bir `Class`; yalnız ödünç görünüm.
         let cls = unsafe { JClass::from_raw(class.as_obj().as_raw()) };
         let out = env.with_local_frame(16, |env| f(env, &cls));
-        if env.exception_check().unwrap_or(false) {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+        // Bekleyen Java özel durumu her yolda temizlenir; `exception_describe` ÇAĞRILMAZ (metin ya
+        // da adres içeren özel durum iletisi günlüğe sızmasın).
+        if crate::media::clear_pending(&mut env) {
             return None;
         }
         out.ok()
@@ -49,11 +49,25 @@ impl Plat {
         })
         .unwrap_or(false)
     }
+
+    fn copy(&self, text: &str, sensitive: bool) -> bool {
+        self.run(&self.bridge, |env, cls| {
+            let s = env.new_string(text)?;
+            env.call_static_method(
+                cls,
+                "copyText",
+                "(Ljava/lang/String;Z)Z",
+                &[JValue::Object(&s), JValue::Bool(sensitive.into())],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
 }
 
 impl Platform for Plat {
-    fn copy_text(&self, text: &str) -> bool {
-        self.string_to_bool("copyText", text)
+    fn copy_text(&self, text: &str, sensitive: bool) -> bool {
+        self.copy(text, sensitive)
     }
 
     fn open_url(&self, url: &str) -> bool {
@@ -76,7 +90,14 @@ impl Platform for Plat {
     }
 
     fn pick_document(&self, done: Done) -> bool {
-        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
+        // Tek bekleyen seçici: doluysa mevcut geri çağrı ezilmez, yeni istek reddedilir.
+        {
+            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.is_some() {
+                return false;
+            }
+            *pending = Some(done);
+        }
         let opened = self
             .run(&self.docs, |env, cls| {
                 env.call_static_method(cls, "pick", "()Z", &[])?.z()
@@ -100,7 +121,10 @@ pub extern "system" fn Java_app_flowy_DocBridge_nativeDocPicked(
     let pick = match code {
         0 if !path.is_null() => match env.get_string(&JString::from(path)) {
             Ok(p) => DocPick::Picked(PathBuf::from(String::from(p))),
-            Err(_) => DocPick::Failed,
+            Err(_) => {
+                crate::media::clear_pending(&mut env);
+                DocPick::Failed
+            }
         },
         0 | 2 => DocPick::Failed,
         _ => DocPick::Cancelled,
@@ -113,8 +137,25 @@ pub extern "system" fn Java_app_flowy_DocBridge_nativeDocPicked(
             DocPick::Failed => "başarısız",
         }
     );
-    if let Some(done) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        done(pick);
+    let Some(done) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    // Geri çağrı (büyük ZIP açma, JSON ayrıştırma) Android ana iş parçacığını TUTMASIN: ayrı
+    // iş parçacığında çalışır, `nativeDocPicked` hemen döner ve `DocActivity` kapanır.
+    let slot = Arc::new(Mutex::new(Some((done, pick))));
+    let worker = slot.clone();
+    let spawned = std::thread::Builder::new()
+        .name("flowy-doc-done".into())
+        .spawn(move || {
+            if let Some((done, pick)) = worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                done(pick);
+            }
+        });
+    if spawned.is_err() {
+        // İş parçacığı açılamadı: sonucu yutmamak için burada çalıştır.
+        if let Some((done, pick)) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            done(pick);
+        }
     }
 }
 
@@ -132,9 +173,22 @@ fn load_class(env: &mut JNIEnv, loader: &JObject, name: &str) -> Result<GlobalRe
     env.new_global_ref(&cls).map_err(|e| e.to_string())
 }
 
+/// Süreç başında, `MediaBridge.init` SONRASI çağrılır (bağlam hazır): önceki oturumdan kalan belge
+/// içe aktarma kopyalarını (Spotify verisi) önbellekten siler.
+pub fn cleanup_stale_docs() {
+    let Some(plat) = PLAT_REF.get() else {
+        return;
+    };
+    let _ = plat.run(&plat.docs, |env, cls| {
+        env.call_static_method(cls, "clear", "()V", &[])?;
+        Ok(())
+    });
+}
+
 /// Hata ayıklama: `filesDir/platform-selftest` işareti varsa (yalnız `adb run-as` koyabilir)
 /// sahte değerlerle köprüleri sırayla dener ve yalnız sonuçları günlüğe yazar. Bağlam hazır
 /// olduktan sonra çağrılır; arayüzü bloklamamak için ayrı iş parçacığında koşar.
+#[cfg(debug_assertions)]
 pub fn self_test_if_requested() {
     let Some(p) = flowy_app::android_platform::platform() else {
         return;
@@ -149,12 +203,23 @@ pub fn self_test_if_requested() {
     if !asked {
         return;
     }
+    let mismatches = plat
+        .run(&plat.bridge, |env, cls| {
+            env.call_static_method(cls, "selfTestUrlRules", "()I", &[])?
+                .i()
+        })
+        .unwrap_or(-2);
+    log::info!("öz sınama: Kotlin adres kuralı uyuşmayan={mismatches}");
     let _ = std::thread::Builder::new()
         .name("flowy-platform-selftest".into())
         .spawn(move || {
             use flowy_app::android_platform as ap;
             std::thread::sleep(std::time::Duration::from_secs(5));
             log::info!("öz sınama: pano={}", ap::copy_text("flowy-selftest-pano"));
+            log::info!(
+                "öz sınama: gizli pano={}",
+                ap::copy_text_sensitive("flowy-selftest-gizli")
+            );
             p.haptic(HapticKind::Click);
             p.haptic(HapticKind::LongPress);
             for bad in [
@@ -180,8 +245,18 @@ pub fn self_test_if_requested() {
 }
 
 /// `android_main` iş parçacığından: `PlatformBridge` ve `DocBridge` sınıflarını yükler, yerel
-/// yöntemi kaydeder ve köprüyü kurar. Eski seçim kopyalarını da temizler.
+/// yöntemi kaydeder ve köprüyü kurar. Uygulama bağlamı bu noktada HENÜZ yoktur (`MediaBridge.init`
+/// sonra çalışır): eski seçim kopyalarını silmek için bağlam hazır olunca [cleanup_stale_docs].
 pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> Result<(), String> {
+    let r = setup_inner(env, vm, loader);
+    if r.is_err() {
+        // Başarısız JNI çağrısından kalan Java özel durumu sonraki köprüleri bozmasın.
+        crate::media::clear_pending(env);
+    }
+    r
+}
+
+fn setup_inner(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> Result<(), String> {
     if PLAT.get().is_some() {
         return Ok(());
     }
@@ -205,11 +280,6 @@ pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> Result<(), Stri
         vm: vm2,
         bridge,
         docs: docs.clone(),
-    });
-    // Önceki oturumdan kalan içe aktarma kopyalarını sil (Spotify verisi önbellekte kalmasın).
-    let _ = plat.run(&docs, |env, cls| {
-        env.call_static_method(cls, "clear", "()V", &[])?;
-        Ok(())
     });
     if PLAT.set(()).is_ok() {
         let _ = PLAT_REF.set(plat.clone());
