@@ -1770,6 +1770,13 @@ impl Controller {
                     self.queue_mutated();
                 }
             }
+            AppCommand::ClearManual => {
+                let before = self.queue.clone();
+                self.queue.clear_manual();
+                self.record_queue_edit(before);
+                self.release_unplayed();
+                self.queue_mutated();
+            }
             AppCommand::ClearUpcoming => {
                 let before = self.queue.clone();
                 self.queue.clear_upcoming();

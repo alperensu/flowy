@@ -1,7 +1,7 @@
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
-import { DetailState, Pages, AppState, Page, MenuState, OptionSheet } from "../state.slint";
-import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos } from "../components/page_parts.slint";
+import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState } from "../state.slint";
+import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos, TextField } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { LikedTile } from "../components/cards.slint";
 import { SmartCoverOverlay } from "../components/smart_cover.slint";
@@ -11,6 +11,7 @@ import { LocalFilesState } from "local_files.slint";
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
     in property <bool> compact;
+    out property <length> play-edge: play.absolute-position.y + play.height;
     property <length> art: root.compact ? 140px : 192px;
     // Eylem düğmelerine ayrılan genişlik (kapağın yanındaki sütun).
     property <length> avail: max(0px, root.width - root.art - Theme.sp-24);
@@ -46,6 +47,10 @@ export component DetailHeader inherits Rectangle {
     property <length> actions-h: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap;
     // Eylem satırı sarılırsa başlık da onunla büyür.
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
+    property <bool> gradient: !Phone.active && DetailState.kind != "artist";
+    background: root.gradient ? @linear-gradient(180deg, DetailState.tint.mix(Theme.light ? #ffffff : #000000, 0.85) 0%, Theme.bg 100%) : transparent;
+    border-radius: Theme.r-panel;
+
 
     // Genişlik ölçümü için gizli metinler (düğmelerle aynı yazı tipi).
     probe-shuffle := Text { text: @tr("Karıştır"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
@@ -135,7 +140,7 @@ export component DetailHeader inherits Rectangle {
                 text: DetailState.eyebrow;
                 font-size: Theme.fs-12;
                 font-weight: 600;
-                color: Theme.text-2;
+                color: root.gradient ? Theme.text : Theme.text-2;
             }
             Text {
                 text: DetailState.title;
@@ -157,7 +162,7 @@ export component DetailHeader inherits Rectangle {
                     text: DetailState.subtitle;
                     font-size: Theme.fs-15;
                     font-weight: 600;
-                    color: sub-ta.has-hover && DetailState.artist-id != "" && DetailState.kind == "album" ? Theme.text : Theme.text-2;
+                    color: root.gradient || (sub-ta.has-hover && DetailState.artist-id != "" && DetailState.kind == "album") ? Theme.text : Theme.text-2;
                     overflow: elide;
                     sub-ta := TouchArea {
                         enabled: DetailState.artist-id != "" && DetailState.kind == "album";
@@ -174,7 +179,7 @@ export component DetailHeader inherits Rectangle {
             if DetailState.meta != "": Text {
                 text: DetailState.meta;
                 font-size: Theme.fs-13;
-                color: Theme.text-2;
+                color: root.gradient ? Theme.text : Theme.text-2;
                 overflow: elide;
             }
             // "Bu liste zevkimi etkilemesin" açıkken: dinlemeler geçmişe yazılır, zevk profiline yazılmaz.
@@ -202,7 +207,7 @@ export component DetailHeader inherits Rectangle {
                         height: 100%;
                         text: @tr("Zevkimi etkilemiyor");
                         font-size: Theme.fs-12;
-                        color: Theme.text-2;
+                        color: root.gradient ? Theme.text : Theme.text-2;
                         vertical-alignment: center;
                     }
                 }
@@ -574,6 +579,8 @@ export component TrackListPage inherits Rectangle {
     callback empty-act;
     property <bool> narrow: root.width < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
+    property <length> scroll-offset;
+    property <length> play-threshold: root.compact ? 200px : 252px;
 
     if DetailState.status == 0: DetailSkeleton {
         round: false;
@@ -608,6 +615,9 @@ export component TrackListPage inherits Rectangle {
 
     if DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         x: Phone.active ? 0px : Theme.sp-16;
+        changed content-y => { root.scroll-offset = self.content-y; }
+        property <bool> filter-open: DetailState.filter-open;
+        changed filter-open => { if self.filter-open { self.ensure-row-visible(0, ScrollBehavior.instant); } }
         property <int> focus-tick: Pages.focus-tick;
         changed focus-tick => {
             if Pages.focus-pending && Pages.focus-list == "detail" {
@@ -620,16 +630,22 @@ export component TrackListPage inherits Rectangle {
             padding-right: Phone.active ? Theme.sp-8 : Theme.sp-16;
             if i == 0: DetailHeader {
                 compact: root.compact;
+                changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }
             if i == 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked"): LocalPlaylistActions {}
             if i == 0 && DetailState.kind == "locallib": LocalLibActions {}
+            if i == 0 && !Phone.active && DetailState.filter-open: TextField {
+                placeholder: @tr("Kitaplığı filtrele");
+                text <=> DetailState.filter-query;
+                init => { self.focus-input(); }
+            }
             if i == 0: TableHeader {
                 show-plays: !root.narrow && DetailState.has-plays;
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
             }
             if i == 0: Rectangle { height: Theme.sp-8; }
-            TrackTableRow {
+            if Phone.active || !DetailState.filter-open || LibraryState.sidebar-matches(t.title, t.artist + " " + t.album, DetailState.filter-query): TrackTableRow {
                 track: t;
                 list: "detail";
                 index: i;
@@ -637,13 +653,30 @@ export component TrackListPage inherits Rectangle {
                 show-plays: !root.narrow && DetailState.has-plays;
                 selectable: DetailState.selectable;
                 selected: DetailState.selectable && i < DetailState.selected.length && DetailState.selected[i];
-                reorderable: DetailState.reorderable;
+                reorderable: DetailState.reorderable && (Phone.active || !DetailState.filter-open);
                 clip-top: lv.absolute-position.y;
                 clip-bottom: lv.absolute-position.y + lv.visible-height;
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: Phone.active || DetailState.kind != "album";
             }
             if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }
+        }
+    }
+    if !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px): Rectangle {
+        y: 0px;
+        height: 64px;
+        width: root.width;
+        background: Theme.popup;
+        border-radius: Theme.r-panel;
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+            ActionButton {
+                icon: DetailState.source-active && AppState.now.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+                text: DetailState.source-active && AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
+                clicked => { DetailState.play-all(); }
+            }
+            Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; vertical-alignment: center; }
         }
     }
 }

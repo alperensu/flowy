@@ -127,11 +127,26 @@ pub fn clear_dir(dir: &Path) -> u64 {
 }
 
 /// Şimdi çalan panelinin en az ve en çok genişliği.
-pub const PANEL_MIN_W: u32 = 300;
-pub const PANEL_MAX_W: u32 = 480;
+pub const PANEL_MIN_W: u32 = 280;
+pub const PANEL_MAX_W: u32 = 420;
 
 pub fn clamp_panel_width(w: u32) -> u32 {
     w.clamp(PANEL_MIN_W, PANEL_MAX_W)
+}
+
+pub const SIDEBAR_WIDTH: &str = "ui.sidebar_width";
+pub const LIBRARY_DENSITY: &str = "ui.library_density";
+
+pub fn clamp_sidebar_width(w: u32) -> u32 {
+    match w {
+        0..=199 => 72,
+        200..=500 => w.clamp(280, 420),
+        _ => 584,
+    }
+}
+
+pub fn library_density(n: u32) -> u32 {
+    n.min(3)
 }
 
 /// Kayıtlı görünüm, hareket ve ses tercihleri (açılışta ve "Ayarları sıfırla"dan sonra okunur).
@@ -159,6 +174,8 @@ pub struct UiPrefs {
     /// Sağdaki "Şimdi çalan" paneli açık mı ve genişliği (mantıksal piksel).
     pub now_panel_open: bool,
     pub now_panel_width: u32,
+    pub sidebar_width: u32,
+    pub library_density: u32,
     pub chords_panel: bool,
     pub chords_instrument: i32,
 }
@@ -214,6 +231,8 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         waveform: st.get(keys::WAVEFORM).unwrap_or(false),
         now_panel_open: st.get(keys::NOW_PANEL_OPEN).unwrap_or(false),
         now_panel_width: clamp_panel_width(st.get::<u32>(keys::NOW_PANEL_WIDTH).unwrap_or(360)),
+        sidebar_width: clamp_sidebar_width(st.get(SIDEBAR_WIDTH).unwrap_or(280)),
+        library_density: library_density(st.get(LIBRARY_DENSITY).unwrap_or(3)),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
         chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
     }
@@ -267,6 +286,9 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_waveform(p.waveform);
     let a = ui.global::<crate::AppState>();
     a.set_panel_width(p.now_panel_width as f32);
+    a.set_sidebar_width(p.sidebar_width as f32);
+    ui.global::<crate::LibraryState>()
+        .set_density(p.library_density as i32);
     a.set_panel_open(p.now_panel_open);
     s.set_chords_panel(p.chords_panel);
     s.set_chords_instrument(p.chords_instrument);
@@ -462,6 +484,55 @@ mod tests {
         st.remove_settings(keys::RESETTABLE).unwrap();
         let p = load_ui_prefs(&st);
         assert!(!p.waveform && !p.now_panel_open && p.now_panel_width == 360);
+    }
+
+    #[test]
+    fn desktop_header_gradient_contrast() {
+        fn luminance(rgb: [f64; 3]) -> f64 {
+            let [r, g, b] = rgb.map(|v| {
+                let s = v / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        for (ink, base, bg) in [
+            ([242., 241., 238.], 0., [14., 15., 19.]),
+            ([36., 37., 45.], 255., [244., 241., 235.]),
+        ] {
+            for c in [0., 255.] {
+                for step in 0..=10 {
+                    let t = f64::from(step) / 10.;
+                    let mixed = 0.85 * base + 0.15 * c;
+                    let l = luminance(bg.map(|v| v * t + mixed * (1. - t)));
+                    let ink = luminance(ink);
+                    assert!((l.max(ink) + 0.05) / (l.min(ink) + 0.05) >= 4.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_sidebar_and_density_round_trip() {
+        let st = Store::open_in_memory().unwrap();
+        for (input, expected) in [
+            (0, 72),
+            (199, 72),
+            (200, 280),
+            (350, 350),
+            (490, 420),
+            (510, 584),
+        ] {
+            st.set(SIDEBAR_WIDTH, &input).unwrap();
+            assert_eq!(load_ui_prefs(&st).sidebar_width, expected);
+        }
+        for n in 0..=5 {
+            st.set(LIBRARY_DENSITY, &n).unwrap();
+            assert_eq!(load_ui_prefs(&st).library_density, n.min(3));
+        }
     }
 
     #[test]

@@ -34,6 +34,7 @@ export component Card inherits Rectangle {
     // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
     in property <bool> play-hint: false;
     in property <bool> playing;
+    in property <bool> invalid-target;
     // Listedeki sıra: ilk 8 kart kademeli girer (<0 ya da ≥8: girişsiz).
     in property <int> order: -1;
     // Albüm ve liste kartları: basınca kapak sayfa başlığına uçar (Flight).
@@ -56,8 +57,11 @@ export component Card inherits Rectangle {
     border-radius: Theme.r-card;
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
-    opacity: root.entered ? 1 : 0;
-    animate opacity { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.enter; }
+    property <float> entry-opacity: root.entered ? 1 : 0;
+    animate entry-opacity { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.enter; }
+    property <float> drop-opacity: root.invalid-target ? 0.3 : 1;
+    animate drop-opacity { duration: Drag.active ? Motion.short-2 : 0ms; easing: Motion.ease; }
+    opacity: self.entry-opacity * self.drop-opacity;
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => { root.clicked(); }

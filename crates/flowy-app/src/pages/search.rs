@@ -10,6 +10,44 @@ use crate::{CardItem, TrackRow};
 /// Öneri isteği yazmayı bu kadar bekler.
 pub const DEBOUNCE: Duration = Duration::from_millis(250);
 
+pub fn spotlight_track(track: flowy_plugin_api::Track, mode: i32) -> flowy_core::AppCommand {
+    if mode == 1 {
+        flowy_core::AppCommand::AddLast(track)
+    } else {
+        flowy_core::AppCommand::PlayTrack(track)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn spotlight_key_routing() {
+        let track = flowy_plugin_api::Track {
+            provider: "test".into(),
+            id: "1".into(),
+            title: "Test".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        assert!(matches!(
+            super::spotlight_track(track.clone(), 0),
+            flowy_core::AppCommand::PlayTrack(_)
+        ));
+        assert!(matches!(
+            super::spotlight_track(track.clone(), 1),
+            flowy_core::AppCommand::AddLast(_)
+        ));
+        assert!(matches!(
+            super::spotlight_track(track, 2),
+            flowy_core::AppCommand::PlayTrack(_)
+        ));
+    }
+}
+
 /// Debounce/istek anahtarı: `flowy_ytmusic::normalize_query` ile aynı kural (kırp, boşsa
 /// `None`, 200 karakterde kes). Boş sorguda istek yapılmaz.
 pub fn debounce_key(q: &str) -> Option<String> {

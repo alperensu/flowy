@@ -157,6 +157,10 @@ impl Store {
     }
 
     pub fn add_search(&self, q: &str) -> anyhow::Result<()> {
+        self.add_search_with_limit(q, MAX_SEARCHES as usize)
+    }
+
+    pub fn add_search_with_limit(&self, q: &str, limit: usize) -> anyhow::Result<()> {
         let q = q.trim();
         if q.is_empty() {
             return Ok(());
@@ -168,7 +172,7 @@ impl Store {
         tx.execute(
             "DELETE FROM searches WHERE seq NOT IN
              (SELECT seq FROM searches ORDER BY seq DESC LIMIT ?1)",
-            params![MAX_SEARCHES],
+            params![limit.min(MAX_SEARCHES as usize) as i64],
         )?;
         tx.commit()?;
         Ok(())
@@ -179,6 +183,12 @@ impl Store {
         let mut stmt = conn.prepare("SELECT q FROM searches ORDER BY seq DESC")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn remove_search(&self, q: &str) -> anyhow::Result<()> {
+        self.conn()
+            .execute("DELETE FROM searches WHERE q = ?1", params![q])?;
+        Ok(())
     }
 
     pub fn clear_searches(&self) -> anyhow::Result<()> {

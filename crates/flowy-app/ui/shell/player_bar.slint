@@ -1,3 +1,4 @@
+import { Drag } from "../components/drag.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "../components/save_button.slint";
 import { NowState, Pages } from "../state.slint";
@@ -398,7 +399,12 @@ export component PlayerBar inherits GlassPanel {
                 icon: @image-url("../icons/list-music.svg");
                 active: AppState.queue-open;
                 label: @tr("Sıradakiler");
-                clicked => { AppState.queue-open = !AppState.queue-open; }
+                clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
+                Timer {
+                    interval: 600ms;
+                    running: !Phone.active && Drag.active && !AppState.queue-open && Drag.inside(parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                    triggered => { AppState.devices-open = false; AppState.queue-open = true; }
+                }
             }
             // Ses simgesi: dalga sayısı seviyeye göre (0, 1, 2), dalgalar büyüyerek belirir.
             vol-btn := IconButton {

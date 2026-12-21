@@ -461,6 +461,26 @@ export component ArtCard inherits Card {
     in property <CardItem> item;
     // Kaydırma kabı söyler: kart görünür alanın en çok bir ekran ötesinde mi?
     in property <bool> near: true;
+    property <bool> accepts-drop: root.item.kind == "local" || root.item.kind == "liked";
+    property <bool> valid-drop: root.accepts-drop && Drag.valid-target(Drag.kind, Drag.list, root.item.kind == "local" ? "playlist" : "liked", false)
+        && !(Drag.kind == "card" && Drag.card.kind == root.item.kind && Drag.card.id == root.item.id);
+    invalid-target: !Phone.active && Drag.active && !root.valid-drop && root.item.kind != "folder";
+    if !Phone.active && Drag.active && root.accepts-drop: DropZone {
+        width: root.width;
+        height: root.height;
+        enabled: root.valid-drop;
+        owner: "card-" + root.item.kind + root.item.id;
+        target: root.item.kind == "local" ? "playlist" : "liked";
+        target-id: root.item.kind == "local" ? "local:" + root.item.id : "liked";
+        target-name: root.item.title;
+        radius: Theme.r-card;
+    }
+    Timer {
+        interval: 600ms;
+        running: !Phone.active && root.item.kind == "folder" && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        triggered => { Drag.spring-route = true; Pages.open-card(root.item); }
+    }
+
     cover: root.item.art;
     title: root.item.title;
     subtitle: root.item.subtitle;
@@ -617,14 +637,17 @@ export component CardGrid inherits AutoFlickable {
     in property <[CardItem]> items;
     // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek ve dokunma kaydırır).
     mouse-drag-pan-enabled: false;
-    property <length> cell-w: 176px;
-    property <length> cell-h: 228px;
-    property <int> cols: max(1, floor((self.width + 8px) / root.cell-w));
+    in property <bool> dense: false;
+    property <length> min-cell: root.dense ? 128px : 188px;
+    property <int> cols: Phone.active ? max(1, floor((self.width + 8px) / 176px)) : clamp(floor((self.width + 8px) / root.min-cell), 2, 9);
+    property <length> cell-w: Phone.active ? 176px : (self.width + 8px) / root.cols;
+    property <length> cell-h: Phone.active ? 228px : root.cell-w + 52px;
     content-height: ceil(root.items.length / root.cols) * root.cell-h + Theme.sp-16;
 
     for it[i] in root.items: ArtCard {
         x: mod(i, root.cols) * root.cell-w;
         y: floor(i / root.cols) * root.cell-h;
+        width: root.cell-w - 8px;
         item: it;
         order: i;
         near: self.y + root.content-y < 2 * root.height

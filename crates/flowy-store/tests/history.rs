@@ -29,6 +29,13 @@ fn searches_dedupe_and_cap() {
     assert_eq!(r.len(), 20);
     assert_eq!(r[0], "q24");
     assert_eq!(r[19], "q5");
+    s.remove_search("q24").unwrap();
+    assert_eq!(s.recent_searches().unwrap()[0], "q23");
+    s.remove_search("olmayan").unwrap();
+    assert_eq!(s.recent_searches().unwrap().len(), 19);
+    s.add_search_with_limit("latest", 15).unwrap();
+    assert_eq!(s.recent_searches().unwrap().len(), 15);
+    assert_eq!(s.recent_searches().unwrap()[0], "latest");
     s.clear_searches().unwrap();
     assert!(s.recent_searches().unwrap().is_empty());
 }

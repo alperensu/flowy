@@ -1601,6 +1601,7 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
             | AppCommand::SetShuffleMode(_)
             | AppCommand::CycleShuffle { .. }
             | AppCommand::ClearUpcoming
+            | AppCommand::ClearManual
             | AppCommand::RemoveUpcoming(_)
             | AppCommand::RemoveUpcomingGroup { .. }
             | AppCommand::RestoreUpcomingGroup { .. }

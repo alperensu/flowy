@@ -389,6 +389,10 @@ msgstr "Arabesque"
 msgid "Arama henüz hazır değil"
 msgstr "La recherche n’est pas encore prête"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Arama kutusuna odaklan"
+msgstr "Activer la recherche"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/now_panel.rs
 msgid "Arama sonuçları"
 msgstr "Résultats de recherche"
@@ -1893,6 +1897,10 @@ msgstr "{0} caractères maximum. Ctrl+Entrée envoie."
 msgid "En iyi"
 msgstr "Meilleure"
 
+#: crates/flowy-app/ui/pages/search.slint
+msgid "En iyi sonuç"
+msgstr "Meilleur résultat"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "En iyi tahminler"
 msgstr "Meilleures correspondances"
@@ -2208,6 +2216,10 @@ msgstr "Restaurer"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Geri yüklemeden önceki hâl"
 msgstr "État avant une restauration"
+
+#: crates/flowy-app/ui/app.slint
+msgid "Gezinme"
+msgstr "Navigation"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Geç"
@@ -2761,6 +2773,10 @@ msgstr "Ouvrir ou fermer la recherche rapide"
 msgid "Hızı hatırla"
 msgstr "Mémoriser la vitesse"
 
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Izgara"
+msgstr "Grille"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Jöle (varsayılan)"
 msgstr "Gelée (par défaut)"
@@ -2785,7 +2801,7 @@ msgstr "Copier le reste depuis Spotify"
 msgid "Kalbin büyümesi ve yalpalaması."
 msgstr "Le cœur qui grossit et oscille."
 
-#: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller.rs
 msgid "Kaldır"
 msgstr "Retirer"
 
@@ -3101,6 +3117,14 @@ msgstr "Importer depuis la bibliothèque"
 msgid "Kitaplıktan kaldır"
 msgstr "Retirer de la bibliothèque"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Kitaplığı daralt veya aç"
+msgstr "Réduire ou développer la bibliothèque"
+
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
+msgid "Kitaplığı filtrele"
+msgstr "Filtrer la bibliothèque"
+
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığın"
 msgstr "Votre bibliothèque"
@@ -3180,6 +3204,14 @@ msgstr "Codec"
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
 msgstr "Collection trop volumineuse ; 5000 titres maximum peuvent être téléchargés"
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Kompakt liste"
+msgstr "Liste compacte"
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Kompakt ızgara"
+msgstr "Grille compacte"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Konum çubuğunda dalga biçimi"
@@ -3373,7 +3405,7 @@ msgstr "Connecter avec Last.fm"
 msgid "Last.fm’e dinlediklerimi gönder"
 msgstr "Scrobbler sur Last.fm"
 
-#: crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
 msgid "Liste"
 msgstr "Playlist"
 
@@ -3772,6 +3804,10 @@ msgid "Oluştur ve taşı"
 msgstr "Créer et déplacer"
 
 #: crates/flowy-app/ui/pages/library.slint
+msgid "Oluşturan"
+msgstr "Créateur"
+
+#: crates/flowy-app/ui/pages/library.slint
 msgid "Oluşturulma"
 msgstr "Date de création"
 
@@ -3879,7 +3915,7 @@ msgstr "Quitter la session"
 msgid "Oynat"
 msgstr "Lire"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oynatma"
 msgstr "Lecture"
 
@@ -4301,6 +4337,10 @@ msgstr "Style de transition entre les pages."
 msgid "Sayfalar ve sekmeler arasındaki geçiş."
 msgstr "Transitions entre les pages et les onglets."
 
+#: crates/flowy-app/ui/app.slint
+msgid "Sağ paneli boyutlandır"
+msgstr "Redimensionner le panneau droit"
+
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Sağlayıcı"
 msgstr "Fournisseur"
@@ -4501,6 +4541,10 @@ msgstr "Langue du système (automatique)"
 msgid "Sistem kurulumu reddetti: imza ya da sürüm uyuşmuyor."
 msgstr "Le système a refusé l’installation : la signature ou la version ne correspond pas."
 
+#: crates/flowy-app/ui/app.slint
+msgid "Sol paneli boyutlandır"
+msgstr "Redimensionner le panneau gauche"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sol ve sağ kanalı hafifçe karıştırarak kulaklıkta stereo görüntüyü doğala yaklaştırır, uzun dinlemede yorgunluğu azaltır. Hoparlörde kapalı bırak."
 msgstr "Mélange légèrement les voies gauche et droite pour que la stéréo au casque paraisse plus naturelle et fatigue moins lors des longues écoutes. À laisser désactivé sur haut-parleurs."
@@ -4569,7 +4613,7 @@ msgstr "La dernière actualisation n’a pas abouti. Affichage de la dernière l
 msgid "Son yenileme tamamlanamadı; son bilinen liste gösteriliyor"
 msgstr "Actualisation incomplète. Affichage de la dernière liste connue"
 
-#: crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/src/pages/home.rs
 msgid "Son çalınanlar"
 msgstr "Écoutés récemment"
 
@@ -4825,6 +4869,10 @@ msgstr "Compacte"
 msgid "Sıkı yoğunlukta şarkı satırları daha alçaktır, ekrana daha çok şarkı sığar."
 msgstr "La densité compacte réduit la hauteur des lignes pour afficher plus de titres à l’écran."
 
+#: crates/flowy-app/ui/shell/queue_drawer.slint
+msgid "Sıra"
+msgstr "File d’attente"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Sıra geri alınamadı"
 msgstr "Impossible d’annuler la modification de la file d’attente"
@@ -4873,6 +4921,10 @@ msgstr "Précharger le titre suivant"
 msgid "Sıradakiler"
 msgstr "À suivre"
 
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Sıradakiler temizlensin mi?"
+msgstr "Effacer les titres à suivre ?"
+
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Sıradakilerin sonuna ekle"
 msgstr "Ajouter à la fin de la file d’attente"
@@ -4889,7 +4941,7 @@ msgstr "Trier"
 msgid "Sıranın sonunda benzer şarkılardan otomatik radyo başlatır."
 msgstr "Lance une radio automatique avec des titres similaires à la fin de la file."
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
 msgid "Sıraya ekle"
 msgstr "Ajouter à la file d’attente"
 
@@ -5029,6 +5081,10 @@ msgstr "Sur votre téléphone, scannez ce code QR depuis Flowy → Paramètres �
 msgid "Tema"
 msgstr "Thème"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Temel"
+msgstr "Bases"
+
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Temizle"
 msgstr "Effacer"
@@ -5057,6 +5113,10 @@ msgstr "Avant une suppression groupée"
 msgid "Transpoze"
 msgstr "Transposer"
 
+#: crates/flowy-app/ui/pages/search.slint
+msgid "Tüm aramalar silinsin mi?"
+msgstr "Effacer toutes les recherches ?"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Tüm dinleme kayıtları, en çok dinlenenler ve dinleme süreleri silinir; çalan şarkının bu ana kadarki dinlemesi de sayılmaz. Kütüphane, beğeniler ve çalma listeleri korunur. Bu işlem geri alınamaz."
 msgstr "Efface définitivement tous les enregistrements d’écoute, tops et temps d’écoute, y compris l’écoute en cours. Votre bibliothèque, vos titres aimés et vos playlists sont conservés. Cette action est irréversible."
@@ -5069,7 +5129,7 @@ msgstr "Depuis toujours"
 msgid "Tüm şarkılar"
 msgstr "Tous les titres"
 
-#: crates/flowy-app/ui/pages/library.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/search.slint
 msgid "Tümü"
 msgstr "Tout"
 
@@ -5080,6 +5140,10 @@ msgstr "Tout mettre en pause"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/downloads.rs
 msgid "Tümünü sürdür"
 msgstr "Tout reprendre"
+
+#: crates/flowy-app/ui/pages/search.slint
+msgid "Tümünü temizle"
+msgstr "Tout effacer"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Türk rock"
@@ -5161,7 +5225,7 @@ msgstr "Revenir à l’original"
 msgid "Varsayılana döndür"
 msgstr "Rétablir par défaut"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
 msgid "Vazgeç"
 msgstr "Annuler"
 
@@ -5524,6 +5588,10 @@ msgstr "La radio est indisponible pour les titres locaux"
 #: crates/flowy-core/src/downloads.rs
 msgid "Yerel şarkılar zaten bu cihazda, indirilmez"
 msgstr "Les titres locaux sont déjà sur cet appareil et ne sont pas téléchargés"
+
+#: crates/flowy-app/ui/app.slint
+msgid "Yerleşim"
+msgstr "Disposition"
 
 #: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Yine de ekle"
@@ -6155,7 +6223,7 @@ msgstr "{v} sera installé à la fermeture de Flowy."
 msgid "{year} senin ritminle"
 msgstr "{year} à ton rythme"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
 msgid "Çal"
 msgstr "Lire"
 
@@ -6337,7 +6405,7 @@ msgstr "Envoyer les rapports de plantage"
 msgid "Çıkış"
 msgstr "Quitter"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/src/prefs.rs
 msgid "Çıkış aygıtı"
 msgstr "Périphérique de sortie"
 
@@ -6449,7 +6517,7 @@ msgstr "Personnalisé"
 msgid "Özel gün efektleri"
 msgstr "Effets des jours spéciaux"
 
-#: crates/flowy-app/ui/pages/album.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint
 msgid "Özel sıra"
 msgstr "Ordre personnalisé"
 
@@ -6849,6 +6917,10 @@ msgstr "Installer maintenant et redémarrer"
 msgid "Şimdi Çalıyor açıldığında sözler sütununu göster."
 msgstr "Afficher la colonne des paroles à l’ouverture de « En cours de lecture »."
 
+#: crates/flowy-app/ui/app.slint
+msgid "Şimdi çal"
+msgstr "Lire maintenant"
+
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Şimdi çalan paneli"
 msgstr "Panneau En cours de lecture"
@@ -6856,6 +6928,10 @@ msgstr "Panneau En cours de lecture"
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Şimdi çalan panelini aç"
 msgstr "Ouvrir le panneau En cours de lecture"
+
+#: crates/flowy-app/ui/app.slint
+msgid "Şimdi çalan panelini aç veya kapat"
+msgstr "Afficher ou masquer la lecture en cours"
 
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Şimdi çalan panelini kapat"

@@ -233,6 +233,7 @@ pub enum AppCommand {
         redo: bool,
     },
     ClearUpcoming,
+    ClearManual,
     /// "Bu sanatçıyı çalma": drops the upcoming tracks (and pooled recommendations) of every
     /// hidden artist from the queue; the playing track stays.
     DropHiddenArtistTracks,

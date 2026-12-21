@@ -1124,3 +1124,32 @@ mod tests {
         assert_eq!(added_text(1, "Mix!"), "1 şarkı “Mix!” listesine eklendi");
     }
 }
+
+/// Bırakma hedefinin yük türüyle uyumu.
+pub fn valid_target(kind: &str, list: &str, target: &str, same_list: bool) -> bool {
+    match target {
+        "gap" => {
+            same_list
+                && matches!(
+                    (kind, list),
+                    ("track", "detail") | ("queue", "queue") | ("sidebar", "sidebar")
+                )
+        }
+        "playlist" | "liked" => matches!(kind, "track" | "queue" | "card" | "download"),
+        "queue" | "player" => matches!(kind, "track" | "card" | "download"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+    #[test]
+    fn drag_target_validity() {
+        assert!(valid_target("track", "detail", "gap", true));
+        assert!(!valid_target("track", "search", "gap", false));
+        assert!(valid_target("card", "", "playlist", false));
+        assert!(!valid_target("sidebar", "sidebar", "queue", false));
+        assert!(!valid_target("queue", "queue", "player", false));
+    }
+}

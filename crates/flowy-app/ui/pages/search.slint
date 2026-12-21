@@ -1,9 +1,9 @@
-import { ListView } from "../components/autoscroll.slint";
+import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
 import { SearchState, Pages } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
-import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TableHeader, TextField, SectionTitle } from "../components/page_parts.slint";
+import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TableHeader, TextField, SectionTitle, ShelfView } from "../components/page_parts.slint";
 
 component SuggestionRow inherits Rectangle {
     in property <string> text;
@@ -14,6 +14,8 @@ component SuggestionRow inherits Rectangle {
     in property <int> count;
     out property <bool> focused: kf.has-focus;
     callback clicked;
+    in property <bool> removable;
+    callback remove;
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
     init => { root.take-focus(); }
@@ -39,7 +41,7 @@ component SuggestionRow inherits Rectangle {
     }
     Text {
         x: 40px;
-        width: root.width - 52px;
+        width: root.width - (root.removable ? 88px : 52px);
         text: root.text;
         font-size: Theme.fs-13;
         color: Theme.text;
@@ -49,6 +51,12 @@ component SuggestionRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+    if root.removable: IconButton {
+        x: root.width - 36px;
+        icon: @image-url("../icons/x.svg");
+        label: @tr("Kaldır");
+        clicked => { root.remove(); }
     }
     kf := KeyFocus {
         arrows: true;
@@ -64,6 +72,7 @@ component SuggestionRow inherits Rectangle {
 // Ara: yazarken öneriler (250 ms gecikmeli), Enter ile sonuçlar, son aramalar.
 export component SearchPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
+    property <bool> clear-confirm;
     // Öneriler metin kutusu ya da bir öneri satırı odaktayken görünür (Tab/ok ile önerilere inilir).
     // Odaktaki öneri satırının sırası (-1: yok). Tek değer: satırların odak değişimi hangi
     // sırayla işlenirse işlensin, eskisinin "kaybettim"i yenisinin "aldım"ını silmez.
@@ -77,6 +86,8 @@ export component SearchPage inherits Rectangle {
     changed focus-seq => { field.focus-input(); }
 
     VerticalLayout {
+        x: Phone.active ? 0px : max(0px, (root.width - 1200px) / 2);
+        width: Phone.active ? root.width : min(root.width, 1200px);
         padding-left: Theme.sp-32;
         padding-right: Theme.sp-16;
         padding-top: Theme.sp-32;
@@ -129,9 +140,14 @@ export component SearchPage inherits Rectangle {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Chip {
-                    text: @tr("Temizle");
-                    clicked => { SearchState.clear-recent(); }
+                    text: Phone.active ? @tr("Temizle") : @tr("Tümünü temizle");
+                    clicked => { if Phone.active { SearchState.clear-recent(); } else { root.clear-confirm = true; } }
                 }
+            }
+            if root.clear-confirm: HorizontalLayout {
+                Text { text: @tr("Tüm aramalar silinsin mi?"); color: Theme.text; vertical-alignment: center; }
+                Chip { text: @tr("Vazgeç"); clicked => { root.clear-confirm = false; } }
+                Chip { text: @tr("Temizle"); clicked => { root.clear-confirm = false; SearchState.clear-recent(); } }
             }
             if SearchState.recent.length > 0: recent-list := ListView {
                 vertical-stretch: 1;
@@ -143,6 +159,8 @@ export component SearchPage inherits Rectangle {
                 }
                 for r[i] in SearchState.recent: SuggestionRow {
                     text: r;
+                    removable: !Phone.active;
+                    remove => { SearchState.remove-recent(r); }
                     icon: @image-url("../icons/history.svg");
                     list: "recent";
                     index: i;
@@ -185,8 +203,8 @@ export component SearchPage inherits Rectangle {
             spacing: Theme.sp-12;
             tabs := Rectangle {
               height: 40px;
-              property <length> sel-x: SearchState.tab == 0 ? t0.x : SearchState.tab == 1 ? t1.x : SearchState.tab == 2 ? t2.x : SearchState.tab == 4 ? t4.x : t3.x;
-              property <length> sel-w: SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : SearchState.tab == 4 ? t4.width : t3.width;
+              property <length> sel-x: SearchState.tab == 5 ? 0px : SearchState.tab == 0 ? t0.x : SearchState.tab == 1 ? t1.x : SearchState.tab == 2 ? t2.x : SearchState.tab == 4 ? t4.x : t3.x;
+              property <length> sel-w: SearchState.tab == 5 ? 72px : SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : SearchState.tab == 4 ? t4.width : t3.width;
               // Seçili sekmenin altındaki çizgi seçilen sekmeye kayar.
               Rectangle {
                 x: tabs.sel-x + 14px;
@@ -202,6 +220,11 @@ export component SearchPage inherits Rectangle {
                 height: 32px;
                 spacing: Theme.sp-8;
                 alignment: start;
+                if !Phone.active: Chip {
+                    text: @tr("Tümü");
+                    selected: SearchState.tab == 5;
+                    clicked => { SearchState.tab = 5; }
+                }
                 t0 := Chip {
                     text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
@@ -234,8 +257,61 @@ export component SearchPage inherits Rectangle {
               }
             }
 
+            if !Phone.active && SearchState.tab == 5: AutoFlickable {
+                vertical-stretch: 1;
+                content-height: overview.preferred-height;
+                overview := VerticalLayout {
+                    width: parent.width;
+                    spacing: 16px;
+                    if SearchState.tracks.length > 0: Rectangle {
+                        property <bool> split: self.width >= 650px;
+                        property <length> top-w: self.split ? min(280px, self.width * 0.38) : self.width;
+                        height: self.split ? max(top.preferred-height, songs.preferred-height) : top.preferred-height + songs.preferred-height + 12px;
+                        top := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.top-w;
+                            height: self.preferred-height;
+                            spacing: 8px;
+                            SectionTitle { text: @tr("En iyi sonuç"); }
+                            Rectangle {
+                                height: 196px;
+                                border-radius: Theme.r-card;
+                                background: Theme.hover;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    alignment: start;
+                                    Image { source: SearchState.tracks[0].art; width: 90px; height: 90px; image-fit: cover; }
+                                    Text { text: SearchState.tracks[0].title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; }
+                                    Text { text: SearchState.tracks[0].artist; color: Theme.text-2; overflow: elide; }
+                                    PillButton { text: @tr("Çal"); clicked => { Pages.play-row("search", 0); } }
+                                }
+                            }
+                        }
+                        songs := VerticalLayout {
+                            x: parent.split ? parent.top-w + 16px : 0px;
+                            y: parent.split ? 0px : top.height + 12px;
+                            width: parent.width - self.x;
+                            height: self.preferred-height;
+                            SectionTitle { text: @tr("Şarkılar"); }
+                            for i in min(4, SearchState.tracks.length): TrackTableRow {
+                                track: SearchState.tracks[i];
+                                list: "search";
+                                index: i;
+                                count: min(4, SearchState.tracks.length);
+                                show-album: false;
+                            }
+                        }
+                    }
+                    if SearchState.artists.length > 0: ShelfView { title: @tr("Sanatçılar"); items: SearchState.artists; }
+                    if SearchState.albums.length > 0: ShelfView { title: @tr("Albümler"); items: SearchState.albums; }
+                    if SearchState.playlists.length > 0: ShelfView { title: @tr("Listeler"); items: SearchState.playlists; }
+                }
+            }
             if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := ListView {
                 vertical-stretch: 1;
+                property <bool> more-near: !Phone.active && SearchState.more-status == 1 && self.content-y < -1px && self.content-height + self.content-y < self.visible-height + 120px;
+                changed more-near => { if self.more-near { SearchState.more(); } }
                 property <int> focus-tick: Pages.focus-tick;
                 changed focus-tick => {
                     if Pages.focus-pending && Pages.focus-list == "search" {
@@ -313,7 +389,7 @@ export component SearchPage inherits Rectangle {
                 vertical-stretch: 1;
                 items: SearchState.playlists;
             }
-            if SearchState.tab != 4 && SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
+            if SearchState.tab < 4 && SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../icons/search-x.svg");
                 title: @tr("Bu sekmede sonuç yok");

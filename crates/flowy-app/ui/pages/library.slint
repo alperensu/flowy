@@ -1,3 +1,4 @@
+import { TextField } from "../components/page_parts.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { LibraryState, DownloadsState, DownloadItem, Pages, OptionSheet } from "../state.slint";
@@ -349,7 +350,7 @@ export component LibraryPage inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if LibraryState.filter < 4: Chip {
-                    text: @tr("Son");
+                    text: @tr("Son çalınanlar");
                     selected: LibraryState.sort == 0;
                     clicked => { LibraryState.set-sort(0); }
                 }
@@ -363,6 +364,17 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.sort == 2;
                     clicked => { LibraryState.set-sort(2); }
                 }
+                if LibraryState.filter < 4: Chip {
+                    text: @tr("Oluşturan");
+                    selected: LibraryState.sort == 3;
+                    clicked => { LibraryState.set-sort(3); }
+                }
+                if LibraryState.filter < 4: Chip {
+                    text: @tr("Özel sıra");
+                    selected: LibraryState.sort == 4;
+                    clicked => { LibraryState.set-sort(4); }
+                }
+
             }
         }
 
@@ -503,9 +515,57 @@ export component LibraryPage inherits Rectangle {
                 if i == LibraryState.tag-tracks.length - 1: Rectangle { height: Theme.sp-32; }
             }
         }
-        if !root.downloads && !root.tagview && LibraryState.status == 1: CardGrid {
+        if !Phone.active && !root.downloads && !root.tagview: HorizontalLayout {
+            spacing: 4px;
+            IconButton {
+                icon: @image-url("../icons/search.svg");
+                label: @tr("Kitaplığı filtrele");
+                clicked => { LibraryState.filter-open = !LibraryState.filter-open; if !LibraryState.filter-open { LibraryState.query = ""; LibraryState.filter-items(); } }
+            }
+            if LibraryState.filter-open: TextField {
+                width: 188px;
+                text <=> LibraryState.query;
+                placeholder: @tr("Kitaplığı filtrele");
+                edited(t) => { LibraryState.filter-items(); }
+                init => { self.focus-input(); }
+            }
+            if LibraryState.sort != 4: Chip {
+                text: LibraryState.descending ? "↓" : "↑";
+                clicked => { LibraryState.descending = !LibraryState.descending; LibraryState.filter-items(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            for label[i] in [@tr("Kompakt liste"), @tr("Liste"), @tr("Kompakt ızgara"), @tr("Izgara")]: Chip {
+                text: label;
+                selected: LibraryState.density == i;
+                clicked => { LibraryState.density = i; LibraryState.density-committed(i); }
+            }
+        }
+        if !Phone.active && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density < 2: ListView {
+            vertical-stretch: 1;
+            for card in LibraryState.items: Rectangle {
+                height: LibraryState.density == 0 ? 32px : 64px;
+                border-radius: Theme.r-card;
+                background: row-hit.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding: 4px;
+                    spacing: 10px;
+                    if LibraryState.density == 1: Image { width: 48px; height: 48px; source: card.art; image-fit: cover; }
+                    Text { text: card.title; color: Theme.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: card.subtitle; color: Theme.text-2; font-size: Theme.fs-12; overflow: elide; vertical-alignment: center; }
+                }
+                init => { if card.art-url != "" { Pages.want-art(card.art-url, 160); } }
+                row-hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { Pages.open-card(card); }
+                    pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { Pages.card-menu(card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
+                }
+                KeyFocus { activate => { Pages.open-card(card); } }
+            }
+        }
+        if !root.downloads && !root.tagview && LibraryState.status == 1 && (Phone.active || LibraryState.density >= 2): CardGrid {
             vertical-stretch: 1;
             items: LibraryState.items;
+            dense: !Phone.active && LibraryState.density == 2;
         }
         if !root.downloads && !root.tagview && LibraryState.status == 3: EmptyState {
             vertical-stretch: 1;

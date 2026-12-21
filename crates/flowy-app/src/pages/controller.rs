@@ -1402,7 +1402,11 @@ impl PagesCtl {
         self.publish_multi_selection();
         self.lists.insert("search", r.tracks);
         s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
-        s.set_tab(tabs.first_tab());
+        s.set_tab(if focus_first || ui.global::<crate::Phone>().get_active() {
+            tabs.first_tab()
+        } else {
+            5
+        });
         s.set_status(if tabs.is_empty() { 3 } else { 2 });
         self.search_more_pages = 0;
         s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
@@ -1536,6 +1540,7 @@ impl PagesCtl {
             return;
         }
         tr(ui.global::<SearchState>().get_tracks());
+        tr(ui.global::<AppState>().get_queue_recent());
         tr(ui.global::<DetailState>().get_tracks());
         dl_ctl::fill_download_art(&ui, url, img);
         fill(
@@ -2463,7 +2468,15 @@ impl PagesCtl {
             post_pages(move |p| {
                 if let Some(ui) = p.ui() {
                     ui.global::<SearchState>().set_recent(vec_model(
-                        recent.into_iter().map(SharedString::from).collect(),
+                        recent
+                            .into_iter()
+                            .take(if ui.global::<crate::Phone>().get_active() {
+                                20
+                            } else {
+                                15
+                            })
+                            .map(SharedString::from)
+                            .collect(),
                     ));
                 }
             });
@@ -2545,8 +2558,13 @@ impl PagesCtl {
             return;
         };
         let q2 = q.clone();
+        let limit = if ui.global::<crate::Phone>().get_active() {
+            20
+        } else {
+            15
+        };
         self.store(move |st| {
-            if let Err(e) = st.add_search(&q2) {
+            if let Err(e) = st.add_search_with_limit(&q2, limit) {
                 warn(format!("arama geçmişi yazılamadı: {e:#}"));
             }
         });
@@ -2805,16 +2823,19 @@ impl PagesCtl {
         ));
     }
 
-    fn palette_activate(&mut self, i: i32) {
+    fn palette_activate(&mut self, i: i32, mode: i32) {
         let Some(target) = usize::try_from(i)
             .ok()
             .and_then(|i| self.palette_targets.get(i).cloned())
         else {
             return;
         };
+        if mode != 0 && !matches!(target, PaletteTarget::Play(_)) {
+            return;
+        }
         self.palette_close();
         match target {
-            PaletteTarget::Play(t) => self.send(AppCommand::PlayTrack(t)),
+            PaletteTarget::Play(t) => self.send(super::search::spotlight_track(t, mode)),
             PaletteTarget::Open(page, id) => self.navigate(page, &id),
             // Sayfa durumu şu an ödünç alınmış: pencere bir sonraki turda açılır.
             PaletteTarget::Import(input) => {
@@ -2847,6 +2868,11 @@ impl PagesCtl {
         let l = ui.global::<LibraryState>();
         let filter = LibraryFilter::from_index(l.get_filter());
         let sort = sort_from_index(l.get_sort());
+        let desktop_sort = if ui.global::<crate::Phone>().get_active() {
+            -1
+        } else {
+            l.get_sort()
+        };
         let folder = self.lib_folder;
         let seq = self.route_gen;
         // İndirilenler sekmesi (filtre 4): kartlar yerine indirme listesi.
@@ -2876,7 +2902,16 @@ impl PagesCtl {
             } else {
                 st.liked().unwrap_or_default()
             };
-            let playlists = st.playlists_sorted(sort).unwrap_or_default();
+            let playlists = if desktop_sort == 4 {
+                st.sidebar_playlists().unwrap_or_default()
+            } else {
+                st.playlists_sorted(sort).unwrap_or_default()
+            };
+            let played = if desktop_sort == 0 {
+                st.played_sources().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let folders = st.folders().unwrap_or_default();
             let pins = st.pinned().unwrap_or_default();
             let mut pin_meta = HashMap::new();
@@ -2921,7 +2956,7 @@ impl PagesCtl {
                     return;
                 }
                 let Some(ui) = p.ui() else { return };
-                let cards = library_cards(&LibraryInput {
+                let mut cards = library_cards(&LibraryInput {
                     liked: &liked,
                     liked_count,
                     playlists: &playlists,
@@ -2938,6 +2973,27 @@ impl PagesCtl {
                 });
                 let l = ui.global::<LibraryState>();
                 l.set_in_folder(folder.is_some());
+                if !ui.global::<crate::Phone>().get_active() {
+                    let query = l.get_query().trim().to_lowercase();
+                    cards.retain(|c| {
+                        c.title.to_lowercase().contains(&query)
+                            || c.subtitle.to_lowercase().contains(&query)
+                    });
+                    if desktop_sort == 0 {
+                        cards.sort_by_key(|c| {
+                            played
+                                .iter()
+                                .position(|s| s.kind == c.kind.as_str() && s.key == c.id.as_str())
+                                .unwrap_or(usize::MAX)
+                        });
+                    } else if desktop_sort == 3 {
+                        cards.sort_by_key(|c| c.subtitle.to_lowercase());
+                    }
+                    if desktop_sort != 4 && l.get_descending() {
+                        cards.reverse();
+                    }
+                }
+
                 l.set_folder_name(super::ui_text(&folder_name.unwrap_or_default()));
                 p.lib_folder_parent = folder_parent;
                 l.set_folder_nested(folder_depth > 1);
@@ -3074,6 +3130,8 @@ impl PagesCtl {
             _ => "playlist",
         };
         d.set_kind(kind.into());
+        d.set_filter_open(false);
+        d.set_filter_query(SharedString::new());
         self.detail_sort = PlaylistSort::default();
         self.unsorted_detail = None;
         d.set_sort_field(0);
@@ -3879,7 +3937,8 @@ impl PagesCtl {
         d.set_sort_field(view.sort.field as i32);
         d.set_sort_descending(view.sort.descending);
         // Satırlar yalnız Eklenme sırasında sürüklenerek sıralanır (diğer sıralamalar türetilmiş).
-        let reorderable = matches!(view.sort.field, SortField::Added);
+        let reorderable = matches!(view.sort.field, SortField::Added)
+            && (ui.global::<crate::Phone>().get_active() || !view.sort.descending);
         let sorted = sorted_entries(&view.entries, view.sort);
         view.positions = sorted.iter().map(|entry| entry.position).collect();
         let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();
@@ -4368,6 +4427,15 @@ impl PagesCtl {
                 index,
                 tags,
             } => {
+                if action == menu_ctl::CARD_HIDE_ARTIST && list == "home-card" {
+                    self.hide_card_artist(&CardItem {
+                        kind: "track".into(),
+                        id: track_key(&track).into(),
+                        title: track.title.clone().into(),
+                        ..Default::default()
+                    });
+                    return;
+                }
                 if self.personal_menu_action(&track, &tags, action) {
                     return;
                 }
@@ -6441,6 +6509,10 @@ pub fn restart_app() {
 }
 
 fn wire(ui: &AppWindow) {
+    ui.global::<crate::Drag>()
+        .on_valid_target(|kind, list, target, same| {
+            crate::drag::valid_target(&kind, &list, &target, same)
+        });
     drag_ctl::wire(ui);
     ui.global::<crate::Phone>()
         .on_now_visibility(|open| with_pages(|p| p.phone_now_visibility(open)));
@@ -6569,27 +6641,53 @@ fn wire(ui: &AppWindow) {
     s.on_edited(|t| with_pages(|p| p.search_edited(t)));
     s.on_submit(|t| with_pages(|p| p.search_submit(t)));
     s.on_more(|| with_pages(|p| p.search_more()));
+    s.on_remove_recent(|q| {
+        with_pages(|p| {
+            p.store(move |st| {
+                if let Err(e) = st.remove_search(&q) {
+                    warn(format!("arama geçmişi silinemedi: {e:#}"));
+                }
+                post_pages(|p| p.load_recent_searches());
+            });
+        })
+    });
+
     s.on_clear_recent(|| {
         with_pages(|p| {
             p.store(|st| {
                 if let Err(e) = st.clear_searches() {
                     warn(format!("arama geçmişi silinemedi: {e:#}"));
                 }
+                post_pages(|p| p.load_recent_searches());
             });
-            if let Some(ui) = p.ui() {
-                ui.global::<SearchState>().set_recent(vec_model(Vec::new()));
-            }
         })
     });
 
     let ps = ui.global::<PaletteState>();
     ps.on_show(|| with_pages(|p| p.palette_show()));
     ps.on_edited(|t| with_pages(|p| p.palette_edited(t)));
-    ps.on_activate(|i| with_pages(|p| p.palette_activate(i)));
+    ps.on_activate(|i| with_pages(|p| p.palette_activate(i, 0)));
+    ps.on_activate_mode(|i, mode| with_pages(|p| p.palette_activate(i, mode)));
     ps.on_move(|d| with_pages(|p| p.palette_move(d)));
     ps.on_close(|| with_pages(|p| p.palette_close()));
 
     let l = ui.global::<LibraryState>();
+    l.on_sidebar_matches(|title, subtitle, query| {
+        let q = query.to_lowercase();
+        title.to_lowercase().contains(&q) || subtitle.to_lowercase().contains(&q)
+    });
+    l.on_density_committed(|n| {
+        with_pages(|p| {
+            let n = crate::pages::settings::library_density(n.max(0) as u32);
+            p.persist(crate::pages::settings::LIBRARY_DENSITY, n);
+        })
+    });
+    l.on_filter_items(|| {
+        with_pages(|p| {
+            let id = p.route.1.clone();
+            p.load_library(&id);
+        })
+    });
     l.on_set_filter(|i| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {

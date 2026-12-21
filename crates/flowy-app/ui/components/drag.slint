@@ -1,4 +1,4 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { CardItem } from "../state.slint";
 
 // Sürükle-bırak durumu (Slint'te yerel sürükle-bırak yok). Mantık Rust'ta (`src/drag.rs`):
@@ -8,6 +8,8 @@ import { CardItem } from "../state.slint";
 export global Drag {
     // Rust yazar: sürükleme sürüyor, imleç (pencere mantıksal koordinatı).
     in-out property <bool> active;
+    in-out property <bool> spring-route;
+    changed active => { if !self.active { self.spring-route = false; } }
     in-out property <length> x;
     in-out property <length> y;
     // İmleç kuyruk çekmecesinin üstünde (sayfa hedefleri o zaman sahiplenmez).
@@ -63,6 +65,12 @@ export global Drag {
     callback started() -> bool;
     callback dropped();
     callback cancel();
+    pure callback valid-target(string, string, string, bool) -> bool;
+    valid-target(kind, list, target, same) => {
+        if target == "gap" { return same && ((kind == "track" && list == "detail") || kind == "queue" || kind == "sidebar"); }
+        if target == "playlist" || target == "liked" { return kind != "sidebar"; }
+        return (target == "queue" || target == "player") && kind != "sidebar" && kind != "queue";
+    }
 
     public function arm(kind: string, list: string, index: int, title: string, subtitle: string, art: image) {
         self.armed = true;
@@ -128,7 +136,7 @@ export component DropZone inherits Rectangle {
     // Bütün alanı vurgula (aralık kipinde çizgi satırlar tarafından çizilir).
     in property <bool> highlight: true;
     in property <length> radius: 8px;
-    out property <bool> over: root.enabled && Drag.over-queue == root.in-queue
+    out property <bool> over: root.enabled && (Phone.active || Drag.valid-target(Drag.kind, Drag.list, root.target, root.target-id == Drag.list)) && Drag.over-queue == root.in-queue
         && Drag.y >= root.clip-top && Drag.y < root.clip-bottom
         && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
     property <int> gap: !root.over || root.row-index < 0 ? -1
@@ -167,10 +175,10 @@ export component DropZone inherits Rectangle {
     border-radius: root.radius;
     property <bool> lit: root.highlight && root.over && Drag.owner == root.owner;
     Rectangle {
-        property <bool> swell: root.lit && Animations.jelly && Animations.drag-ms > 0;
+        property <bool> swell: Phone.active && root.lit && Animations.jelly && Animations.drag-ms > 0;
         border-radius: root.radius;
         background: root.lit ? Theme.accent.transparentize(0.86) : transparent;
-        border-width: root.lit ? 1.5px : 0px;
+        border-width: root.lit ? (Phone.active ? 1.5px : 2px) : 0px;
         border-color: root.lit ? Theme.accent : transparent;
         x: self.swell ? -3px : 0px;
         y: self.swell ? -3px : 0px;
@@ -196,7 +204,7 @@ export component DropLine inherits Rectangle {
     height: 2px;
     Rectangle {
         width: parent.width * (root.grown ? 1 : 0.35);
-        height: root.grown ? 3px : 1px;
+        height: Phone.active ? (root.grown ? 3px : 1px) : 2px;
         border-radius: self.height / 2;
         background: Theme.accent;
         animate width, height { duration: Motion.drag; easing: Motion.spring; }

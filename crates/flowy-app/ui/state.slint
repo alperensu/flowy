@@ -228,6 +228,20 @@ export global AppState {
     // Sağdaki "Şimdi çalan" paneli: açık mı ve genişliği (Rust kaydeder, açılışta geri yükler).
     in-out property <bool> panel-open;
     in-out property <length> panel-width: 360px;
+    in-out property <length> sidebar-width: 280px;
+    in-out property <string> sidebar-tip;
+    in-out property <length> sidebar-tip-y;
+    in-out property <string> sidebar-query;
+    in-out property <bool> sidebar-filter-open;
+
+    callback sidebar-width-committed(length);
+    in-out property <bool> devices-open;
+    in-out property <[TrackRow]> queue-recent;
+    callback load-queue-recent();
+    in-out property <bool> queue-clear-confirm;
+    in-out property <int> queue-filter-focus;
+    callback queue-clear-manual();
+
     callback toggle-panel();
     // Panel açıldı/kapandı (her yoldan): Rust kalıcı yazar ve tembel yükler.
     callback panel-toggled(bool);
@@ -434,6 +448,7 @@ export global SearchState {
     callback edited(string);
     callback submit(string);
     callback clear-recent();
+    callback remove-recent(string);
 }
 
 export global PaletteState {
@@ -446,11 +461,20 @@ export global PaletteState {
     callback show();
     callback edited(string);
     callback activate(int);
+    callback activate-mode(int, int);
     callback move(int);
     callback close();
 }
 
 export global LibraryState {
+    in-out property <int> density: 3;
+    callback density-committed(int);
+    in-out property <bool> filter-open;
+    in-out property <string> query;
+    in-out property <bool> descending;
+    callback filter-items();
+    pure callback sidebar-matches(string, string, string) -> bool;
+
     // 0 hepsi, 1 listeler, 2 sanatçılar, 3 albümler
     in-out property <int> filter: 0;
     // 0 son, 1 alfabetik, 2 oluşturulma
@@ -495,6 +519,8 @@ export global DownloadsState {
 }
 
 export global DetailState {
+    in-out property <bool> filter-open;
+    in-out property <string> filter-query;
     callback export-menu(length, length);
     // "album" | "artist" | "playlist" | "liked"
     in-out property <string> kind;

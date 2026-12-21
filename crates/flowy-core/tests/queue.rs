@@ -138,6 +138,16 @@ fn prev_over_a_manual_track_keeps_it_queued() {
 }
 
 #[test]
+fn clear_manual_preserves_context() {
+    let mut q = Queue::new();
+    ctx(&mut q, 4, 0);
+    q.add_last(track("m"));
+    q.clear_manual();
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2", "t3"]);
+    assert_eq!(q.current().unwrap().id, "t0");
+}
+
+#[test]
 fn remove_move_and_clear_upcoming() {
     let mut q = Queue::new();
     ctx(&mut q, 5, 0);

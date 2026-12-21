@@ -1338,6 +1338,13 @@ impl Queue {
         self.touch();
     }
 
+    pub fn clear_manual(&mut self) {
+        if !self.manual.is_empty() {
+            self.touch();
+            self.manual.clear();
+        }
+    }
+
     pub fn clear_upcoming(&mut self) {
         if self.upcoming_len() == 0 {
             return;

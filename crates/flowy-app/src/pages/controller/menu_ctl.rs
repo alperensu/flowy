@@ -557,6 +557,48 @@ impl PagesCtl {
     /// Kart / kenar çubuğu satırı menüsü: bilgiler Store'dan okunur, menü hazır olunca açılır.
     pub(super) fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
         let kind = card.kind.to_string();
+        if kind == "track"
+            && self
+                .ui()
+                .is_some_and(|ui| ui.global::<crate::Phone>().get_active())
+            && let Some(track) = self
+                .card_tracks
+                .get(card.id.as_str())
+                .and_then(|(tracks, i)| tracks.get(*i))
+                .cloned()
+        {
+            let liked = self.is_hearted(&flowy_core::track_key(&track));
+            let dl = self.menu_dl_code(&track);
+            let (mut entries, subs) = super::menu_entries_with(&track, liked, false, dl, None);
+            if self
+                .home_card_artists
+                .contains_key(&format!("track|{}", card.id))
+            {
+                entries.push(MenuEntry {
+                    label: t("İlgilenmiyorum").into(),
+                    action: CARD_HIDE_ARTIST,
+                    enabled: true,
+                    icon: "x".into(),
+                    group: 9,
+                    ..Default::default()
+                });
+            }
+            self.open_menu_with_subs(
+                super::MenuCtx::Track {
+                    track,
+                    list: "home-card".into(),
+                    index: 0,
+                    tags: Vec::new(),
+                },
+                card.title.to_string(),
+                entries,
+                subs,
+                x,
+                y,
+            );
+            return;
+        }
+
         let (id, title, pinned) = (card.id.to_string(), card.title.to_string(), card.pinned);
         let art = card.art_url.to_string();
         let home_hide = self.route.0 == Page::Home

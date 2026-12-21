@@ -501,6 +501,46 @@ pub(super) fn wire(ui: &crate::AppWindow) {
     st.on_queue_play(|i| with_pages(|p| p.queue_play(i)));
     st.on_panel_toggled(|open| with_pages(|p| p.panel_toggled(open)));
     st.on_panel_width_committed(|w| with_pages(|p| p.panel_width_committed(w)));
+    st.on_queue_clear_manual(|| with_pages(|p| p.send(AppCommand::ClearManual)));
+    st.on_sidebar_width_committed(|w| {
+        with_pages(|p| {
+            let w = crate::pages::settings::clamp_sidebar_width(w.round().max(0.0) as u32);
+            if let Some(ui) = p.ui() {
+                ui.global::<AppState>().set_sidebar_width(w as f32);
+            }
+            p.persist(crate::pages::settings::SIDEBAR_WIDTH, w);
+        })
+    });
+    st.on_load_queue_recent(|| {
+        with_pages(|p| {
+            p.store(|st| {
+                let tracks = st
+                    .play_history(None, 100)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_, t, _)| t)
+                    .collect::<Vec<_>>();
+                post_pages(move |p| {
+                    let Some(ui) = p.ui() else { return };
+                    let rows = tracks
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| {
+                            crate::pages::track_row(
+                                t,
+                                i + 1,
+                                p.is_hearted(&flowy_core::track_key(t)),
+                            )
+                        })
+                        .collect();
+                    p.lists.insert("queue-recent", tracks);
+                    ui.global::<AppState>()
+                        .set_queue_recent(super::vec_model(rows));
+                });
+            });
+        })
+    });
+
     let n = ui.global::<NowState>();
     n.on_toggle_about_follow(|| with_pages(|p| p.toggle_about_follow()));
     n.on_play_related(|i| with_pages(|p| p.play_related(i)));

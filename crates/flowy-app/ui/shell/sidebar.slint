@@ -8,6 +8,8 @@ import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
 import { Drag, DropZone, DropLine } from "../components/drag.slint";
+import { LibraryState } from "../state.slint";
+import { TextField } from "../components/page_parts.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -15,6 +17,14 @@ component NavItem inherits Rectangle {
     in property <bool> active;
     in property <bool> compact;
     callback clicked;
+    out property <bool> hovered: ta.has-hover;
+    changed hovered => {
+        if root.compact && root.hovered {
+            AppState.sidebar-tip = root.label;
+            AppState.sidebar-tip-y = root.absolute-position.y;
+        } else if AppState.sidebar-tip == root.label { AppState.sidebar-tip = ""; }
+    }
+
 
     height: 36px;
     border-radius: 10px;
@@ -85,9 +95,18 @@ component LibraryRowBody inherits Rectangle {
     callback clicked;
     // Sol tuş basışı: sürükleme hazırlığı (yalnız sıralanabilir satırda, LibraryRow).
     callback pressed-left;
-    property <length> thumb: root.compact ? 40px : 48px;
+    property <length> thumb: root.compact ? 40px : root.dense ? 20px : 48px;
+    property <bool> dense: !Phone.active && LibraryState.density == 0 && !root.compact;
+    property <bool> hovered: ta.has-hover;
+    changed hovered => {
+        if root.compact && self.hovered {
+            AppState.sidebar-tip = root.item.title + " · " + root.item.subtitle;
+            AppState.sidebar-tip-y = root.absolute-position.y;
+        } else if AppState.sidebar-tip == root.item.title + " · " + root.item.subtitle { AppState.sidebar-tip = ""; }
+    }
 
-    height: root.thumb + 12px;
+
+    height: root.compact || root.dense ? root.thumb + 12px : 64px;
     border-radius: 8px;
     background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
@@ -172,7 +191,7 @@ component LibraryRowBody inherits Rectangle {
             animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;
         }
-        HorizontalLayout {
+        if !root.dense: HorizontalLayout {
             spacing: 0px;
             Rectangle {
                 width: root.item.pinned ? 16px : 0px;
@@ -293,7 +312,8 @@ component LibraryRow inherits Rectangle {
         y: root.gap-h + (root.shifted ? body.height : 0px);
         animate y { duration: Motion.drag; easing: Motion.spring; }
         width: root.width;
-        opacity: root.moving ? 0.4 : 1;
+        opacity: root.moving ? 0.4 : Drag.active && !root.accepts && !(root.reorder && Drag.kind == "sidebar") ? 0.3 : 1;
+        animate opacity { duration: Drag.active ? Motion.short-2 : 0ms; easing: Motion.ease; }
         item: root.item;
         active: root.active;
         compact: root.compact;
@@ -337,6 +357,14 @@ component LibraryRow inherits Rectangle {
 // Dar pencerede (compact) 68 px ikon rayına daralır.
 export component Sidebar inherits GlassPanel {
     in property <bool> compact;
+    property <bool> filter-open: AppState.sidebar-filter-open;
+
+    Timer {
+        interval: 600ms;
+        running: root.compact && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        triggered => { AppState.sidebar-width = 280px; AppState.sidebar-width-committed(280px); }
+    }
+
 
     VerticalLayout {
         padding: Theme.sp-12;
@@ -352,6 +380,14 @@ export component Sidebar inherits GlassPanel {
                 : Theme.accent;
             accessible-role: text;
             accessible-label: @tr("Flowy");
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    AppState.sidebar-width = root.compact ? 280px : 72px;
+                    AppState.sidebar-width-committed(AppState.sidebar-width);
+                }
+            }
+
             lockup := Rectangle {
                 x: 12px;
                 y: (parent.height - self.height) / 2;
@@ -445,9 +481,32 @@ export component Sidebar inherits GlassPanel {
                 clicked => { ImportState.show(""); }
             }
         }
+        if !root.compact: HorizontalLayout {
+            spacing: 4px;
+            IconButton {
+                icon: @image-url("../icons/search.svg");
+                label: @tr("Kitaplığı filtrele");
+                clicked => {
+                    AppState.sidebar-filter-open = !AppState.sidebar-filter-open;
+                    if !AppState.sidebar-filter-open { AppState.sidebar-query = ""; }
+                }
+            }
+            field := TextField {
+                visible: AppState.sidebar-filter-open;
+                property <bool> opened: AppState.sidebar-filter-open;
+                changed opened => { if self.opened { self.focus-input(); } }
+                width: AppState.sidebar-filter-open ? min(188px, root.width - 72px) : 0px;
+                animate width { duration: Motion.medium; easing: Motion.ease; }
+                text <=> AppState.sidebar-query;
+                placeholder: @tr("Kitaplığı filtrele");
+                init => { if AppState.sidebar-filter-open { self.focus-input(); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
         side-list := ListView {
             vertical-stretch: 1;
-            for item[i] in AppState.library: LibraryRow {
+            for item[i] in AppState.library: VerticalLayout {
+              if AppState.sidebar-query == "" || LibraryState.sidebar-matches(item.title, item.subtitle, AppState.sidebar-query): LibraryRow {
                 item: item;
                 compact: root.compact;
                 // Sabitlenenler kendi aralarında sürüklenerek sıralanır (Beğenilenler ve akıllı
@@ -469,6 +528,7 @@ export component Sidebar inherits GlassPanel {
                     }
                 }
             }
+        }
         }
         if !root.compact && AppState.library.length <= 1: Text {
             text: @tr("Henüz çalma listen yok");
@@ -492,6 +552,32 @@ export component Sidebar inherits GlassPanel {
             compact: root.compact;
             active: AppState.page == Page.settings;
             clicked => { AppState.navigate(Page.settings, ""); }
+        }
+    }
+
+    resize := Rectangle {
+        x: root.width - 4px;
+        width: 8px;
+        height: root.height;
+        background: handle.has-hover || handle.pressed ? Theme.accent.with-alpha(0.5) : transparent;
+        property <length> start-x;
+        property <length> start-w;
+        handle := TouchArea {
+            mouse-cursor: MouseCursor.ew-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    resize.start-x = self.absolute-position.x + self.mouse-x;
+                    resize.start-w = root.width;
+                } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    AppState.sidebar-width-committed(AppState.sidebar-width);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    let w = resize.start-w + self.absolute-position.x + self.mouse-x - resize.start-x;
+                    AppState.sidebar-width = w < 200px ? 72px : w > 500px ? 584px : clamp(w, 280px, 420px);
+                }
+            }
         }
     }
 }

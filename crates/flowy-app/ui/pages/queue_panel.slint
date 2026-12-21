@@ -1,6 +1,6 @@
 import { ListView, AutoScroll } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
-import { AppState, Pages, QueueItem } from "../state.slint";
+import { AppState, Pages, QueueItem, NowState } from "../state.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "../components/save_button.slint";
 import { IconButton, SmartBadge } from "../components/buttons.slint";
@@ -135,7 +135,7 @@ component QueueRow inherits Rectangle {
         x: root.swipe-dx;
         animate x { duration: root.swipe-active ? 0ms : Motion.base; easing: Motion.spring; }
         y: root.shifted ? DragGap.size : 0px;
-        animate y { duration: Motion.drag; easing: Motion.spring; }
+        animate y { duration: Phone.active || (Drag.count <= 16 && abs(Drag.gap - Drag.index) <= 16) ? Motion.drag : 0ms; easing: Motion.spring; }
         height: root.height;
         border-radius: 10px;
         opacity: root.dragging ? 0.4 : 1;
@@ -413,6 +413,11 @@ export component QueuePanel inherits VerticalLayout {
 
     spacing: Theme.sp-8;
 
+    if !Phone.active && AppState.queue-clear-confirm: HorizontalLayout {
+        Text { text: @tr("Sıradakiler temizlensin mi?"); color: Theme.text; wrap: word-wrap; }
+        IconButton { icon: @image-url("../icons/x.svg"); label: @tr("Vazgeç"); clicked => { AppState.queue-clear-confirm = false; } }
+        IconButton { icon: @image-url("../icons/check.svg"); label: @tr("Temizle"); clicked => { AppState.queue-clear-confirm = false; AppState.queue-clear-manual(); } }
+    }
     if AppState.now.has-track: VerticalLayout {
         spacing: 2px;
         SectionHead {
@@ -496,7 +501,7 @@ export component QueuePanel inherits VerticalLayout {
                 activate => { AppState.queue-save-list(); }
             }
         }
-        if AppState.queue.length > 0: Rectangle {
+        if (Phone.active ? AppState.queue.length : AppState.queue-manual) > 0: Rectangle {
             width: clear-label.preferred-width + 20px;
             border-radius: 14px;
             height: 28px;
@@ -511,14 +516,14 @@ export component QueuePanel inherits VerticalLayout {
             }
             clear-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { AppState.queue-clear(); }
+                clicked => { if Phone.active { AppState.queue-clear(); } else { AppState.queue-clear-confirm = true; } }
             }
             accessible-role: button;
             accessible-label: @tr("Kuyruğu temizle");
-            accessible-action-default => { AppState.queue-clear(); }
+            accessible-action-default => { if Phone.active { AppState.queue-clear(); } else { AppState.queue-clear-confirm = true; } }
             KeyFocus {
                 radius: 14px;
-                activate => { AppState.queue-clear(); }
+                activate => { if Phone.active { AppState.queue-clear(); } else { AppState.queue-clear-confirm = true; } }
             }
         }
     }
@@ -528,6 +533,8 @@ export component QueuePanel inherits VerticalLayout {
     if AppState.queue.length > 1: search := TextField {
         height: 36px;
         text <=> root.filter-text;
+        property <int> focus-tick: AppState.queue-filter-focus;
+        changed focus-tick => { self.focus-input(); }
         placeholder: @tr("Kuyrukta ara");
         icon: @image-url("../icons/search.svg");
         edited(text) => { AppState.queue-filter(text); }
@@ -536,6 +543,7 @@ export component QueuePanel inherits VerticalLayout {
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => {
         if !root.drawer-open {
+            AppState.queue-clear-confirm = false;
             root.filter-text = "";
             AppState.queue-filter("");
         }
@@ -589,7 +597,7 @@ export component QueuePanel inherits VerticalLayout {
                 text: @tr("Sıradakiler");
             }
             if i == AppState.queue-manual && !AppState.queue-filter-active: SectionHead {
-                text: AppState.queue-manual > 0 ? @tr("Sonra çalacaklar") : @tr("Sıradakiler");
+                text: Phone.active ? (AppState.queue-manual > 0 ? @tr("Sonra çalacaklar") : @tr("Sıradakiler")) : @tr("Sonra çalacaklar") + (NowState.context-title != "" ? " · " + NowState.context-title : "");
             }
             if !(AppState.queue-filter-active && i < AppState.queue-hidden.length && AppState.queue-hidden[i]): QueueRow {
                 item: item;

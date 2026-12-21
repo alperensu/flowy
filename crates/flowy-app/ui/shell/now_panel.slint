@@ -1,3 +1,4 @@
+import { Phone } from "../theme.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "../components/save_button.slint";
 import { Theme, Motion, Animations } from "../theme.slint";
@@ -149,7 +150,12 @@ export component NowPanel inherits GlassPanel {
                     tip: @tr("Tam sayfa aç");
                     clicked => { AppState.navigate(Page.now-playing, ""); }
                 }
-                IconButton {
+                if !Phone.active: IconButton {
+                icon: @image-url("../icons/monitor.svg");
+                label: @tr("Çıkış aygıtı");
+                clicked => { AppState.queue-open = false; AppState.devices-open = true; }
+            }
+            IconButton {
                     icon: @image-url("../icons/x.svg");
                     size: 28px;
                     icon-size: 16px;
@@ -481,7 +487,7 @@ export component NowPanel inherits GlassPanel {
             }
             moved => {
                 if self.pressed {
-                    AppState.panel-width = max(300px, min(480px, handle.start-w + handle.start-x - (self.absolute-position.x + self.mouse-x)));
+                    AppState.panel-width = max(280px, min(420px, handle.start-w + handle.start-x - (self.absolute-position.x + self.mouse-x)));
                 }
             }
         }

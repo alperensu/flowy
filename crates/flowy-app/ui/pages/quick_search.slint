@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { PaletteState, Pages, PaletteItem } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { TextField } from "../components/page_parts.slint";
@@ -114,7 +114,7 @@ export component QuickSearch inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Return {
-                PaletteState.activate(PaletteState.selected);
+                if Phone.active { PaletteState.activate(PaletteState.selected); } else { PaletteState.activate-mode(PaletteState.selected, e.modifiers.control ? 2 : e.modifiers.shift ? 1 : 0); }
                 return accept;
             }
             reject

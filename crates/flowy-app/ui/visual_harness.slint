@@ -9,6 +9,8 @@ import { EmptyState } from "components/page_parts.slint";
 import { NowPanel } from "shell/now_panel.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { SearchPage } from "pages/search.slint";
+import { QuickSearch } from "pages/quick_search.slint";
+import { QueueDrawer } from "shell/queue_drawer.slint";
 import { DevicesSection, DeviceApprovalDialog, DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
 import { LibraryPage } from "pages/library.slint";
 import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
@@ -16,6 +18,7 @@ export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow,
 export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { LibraryState, CardItem } from "state.slint";
+export { PaletteState, PaletteItem } from "state.slint";
 export { ImportCandidate, ImportRow, ImportState } from "pages/import.slint";
 export { Settings }
 
@@ -101,4 +104,6 @@ export component VisualHarness inherits Window {
         }
     }
     if root.scene == 14: LibraryPage { }
+    if root.scene == 15: QuickSearch { }
+    if root.scene == 16: QueueDrawer { }
 }

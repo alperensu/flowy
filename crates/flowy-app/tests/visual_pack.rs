@@ -934,6 +934,58 @@ fn visual_pack_screens() {
     assert_eq!(submitted.get(), 1, "Ctrl+Enter göndermeli");
     press(&window, Key::Escape.into());
     assert!(cancelled.get(), "Esc geri bildirimi kapatmalı");
+    // Masaüstü 3/4: dört yoğunluk, arama vitrini, geçmiş, hızlı arama ve kuyruk.
+    let library = ui.global::<LibraryState>();
+    library.set_filter(0);
+    library.set_status(1);
+    library.set_items(model(
+        (0..8)
+            .map(|i| CardItem {
+                title: format!("Örnek liste {}", i + 1).into(),
+                subtitle: "Çalma listesi · 8 şarkı".into(),
+                kind: "local".into(),
+                art: cover(i),
+                ..Default::default()
+            })
+            .collect(),
+    ));
+    ui.set_scene(14);
+    window.set_size(PhysicalSize::new(1100, 800));
+    for density in 0..4 {
+        library.set_density(density);
+        render(&window, 1100, 800, &format!("p34-kitaplik-{density}"));
+    }
+    let search = ui.global::<SearchState>();
+    search.set_status(2);
+    search.set_tab(5);
+    search.set_tracks(model(sample_rows()));
+    search.set_tab_counts(model(vec![8, 0, 0, 0]));
+    ui.set_scene(11);
+    render(&window, 1100, 800, "p34-arama-tumu");
+    search.set_status(0);
+    search.set_recent(model(vec!["Örnek arama".into(), "Akşam müziği".into()]));
+    render(&window, 1100, 800, "p34-son-aramalar");
+    let palette = ui.global::<PaletteState>();
+    palette.set_status(2);
+    palette.set_selected(0);
+    palette.set_items(model(vec![PaletteItem {
+        kind: "Şarkı".into(),
+        title: "Örnek şarkı".into(),
+        subtitle: "Örnek sanatçı".into(),
+        art: cover(3),
+        ..Default::default()
+    }]));
+    ui.set_scene(15);
+    render(&window, 1100, 800, "p34-spotlight");
+    ui.set_scene(16);
+    window.set_size(PhysicalSize::new(360, 800));
+    render(&window, 360, 800, "p34-sira");
+    ui.set_scene(2);
+    window.set_size(PhysicalSize::new(800, 800));
+    for w in [72., 280., 420., 584.] {
+        ui.set_side_w(w);
+        render(&window, 800, 800, &format!("p34-kenar-{w}"));
+    }
 }
 
 // Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir

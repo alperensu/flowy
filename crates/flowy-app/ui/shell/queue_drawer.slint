@@ -4,12 +4,16 @@ import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
 import { QueuePanel } from "../pages/queue_panel.slint";
 import { Drag, DropZone } from "../components/drag.slint";
+import { Chip, TrackTableRow } from "../components/page_parts.slint";
+import { ListView } from "../components/autoscroll.slint";
 
 // Kuyruk çekmecesi (QueueChanged ile beslenir): şimdi çalan, Sıradakiler, bağlamdan
 // sonrakiler; sürükle-bırak sıralama, kaldır, temizle. Listelerden sürüklenen şarkılar
 // çekmeceye bırakılınca sıranın sonuna eklenir.
 export component QueueDrawer inherits GlassPanel {
     elevated: true;
+    background: !Phone.active ? Theme.popup : Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
+    property <bool> recent;
 
     VerticalLayout {
         padding: Theme.sp-16;
@@ -33,8 +37,23 @@ export component QueueDrawer inherits GlassPanel {
             }
         }
 
-        QueuePanel {
+        if !Phone.active: HorizontalLayout {
+            Chip { text: @tr("Sıra"); selected: !root.recent; clicked => { root.recent = false; } }
+            Chip { text: @tr("Son çalınanlar"); selected: root.recent; clicked => { root.recent = true; AppState.load-queue-recent(); } }
+        }
+        if Phone.active || !root.recent: QueuePanel {
             vertical-stretch: 1;
+        }
+        if !Phone.active && root.recent: ListView {
+            vertical-stretch: 1;
+            for track[i] in AppState.queue-recent: TrackTableRow {
+                height: 64px;
+                track: track;
+                index: i;
+                count: AppState.queue-recent.length;
+                list: "queue-recent";
+                show-album: false;
+            }
         }
     }
 

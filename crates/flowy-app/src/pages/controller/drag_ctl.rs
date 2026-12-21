@@ -191,6 +191,17 @@ impl PagesCtl {
         let d = ui.global::<Drag>();
         let target = d.get_target();
         let target_id = d.get_target_id().to_string();
+        if !ui.global::<crate::Phone>().get_active()
+            && !crate::drag::valid_target(
+                &d.get_kind(),
+                &d.get_list(),
+                &target,
+                target_id == d.get_list().as_str(),
+            )
+        {
+            return;
+        }
+
         let name = d.get_target_name().to_string();
         let gap = usize::try_from(d.get_gap()).ok();
         let add = match target.as_str() {

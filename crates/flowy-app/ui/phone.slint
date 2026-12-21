@@ -559,7 +559,8 @@ export component PhoneNowPlaying inherits Rectangle {
         titles := Rectangle {
             height: 68px;
             Rectangle {
-                width: parent.width - 56px;
+                x: (cover-box.width - cover-box.side) / 2;
+                width: min(cover-box.side, parent.width - 56px - self.x);
                 clip: true;
                 NpTitleFace {
                     x: deck.dx;

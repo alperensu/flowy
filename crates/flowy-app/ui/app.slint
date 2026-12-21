@@ -42,7 +42,7 @@ import { QueueDrawer } from "shell/queue_drawer.slint";
 import { NowPanel } from "shell/now_panel.slint";
 import { Flight } from "components/flight.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
-import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
+import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscroll.slint";
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
@@ -91,8 +91,8 @@ export component AppWindow inherits Window {
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
     property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : 72px;
-    property <length> side-w: root.phone ? 0px : root.compact ? 68px : 232px;
-    animate side-w { duration: Motion.sidebar; easing: Motion.ease; }
+    property <length> side-w: root.phone ? 0px : root.width < 880px ? 72px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
     property <length> top-y: root.phone ? root.safe-top : Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
@@ -103,7 +103,7 @@ export component AppWindow inherits Window {
     property <bool> shortcuts-help-open: false;
     // Sağdaki "Şimdi çalan" paneli: açık, şarkı var, tam sayfa Şimdi Çalıyor ya da tam ekran
     // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
-    property <bool> panel-shown: AppState.panel-open && !root.phone && AppState.now.has-track && !NowState.fullscreen && AppState.page != Page.now-playing;
+    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && AppState.page != Page.now-playing;
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
     property <length> panel-w: max(260px, min(AppState.panel-width, root.width * 0.42));
@@ -192,16 +192,16 @@ export component AppWindow inherits Window {
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => {
         AutoScroll.cancel-session();
-        Drag.cancel();
-        // Kuyruk çekmecesi ve Şimdi çalan paneli aynı anda açık kalmaz: sonradan açılan öncekini kapatır.
-        if self.drawer-open { AppState.panel-open = false; }
+        if root.phone || !self.drawer-open { Drag.cancel(); }
+        if root.phone && self.drawer-open { AppState.panel-open = false; }
+        if !root.phone && self.drawer-open && AppState.now.has-track { AppState.panel-open = true; }
         if !self.drawer-open { root.restore-focus(); }
     }
     property <bool> panel-open: AppState.panel-open;
     changed panel-open => {
         AutoScroll.cancel-session();
-        Drag.cancel();
-        if self.panel-open { AppState.queue-open = false; }
+        if root.phone || !Drag.active { Drag.cancel(); }
+        if root.phone && self.panel-open { AppState.queue-open = false; }
         AppState.panel-toggled(self.panel-open);
     }
     property <bool> fullscreen: NowState.fullscreen;
@@ -213,13 +213,13 @@ export component AppWindow inherits Window {
     property <Page> page: AppState.page;
     changed page => {
         AutoScroll.cancel-session();
-        Drag.cancel();
+        if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
         AutoScroll.cancel-session();
-        Drag.cancel();
+        if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
     }
 
@@ -261,7 +261,42 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if AccountLibraryState.open { return reject; }
+            if !root.phone && !root.any-modal && e.modifiers.control && !e.modifiers.alt {
+                if e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                    AppState.sidebar-width = clamp(AppState.sidebar-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
+                    AppState.sidebar-width-committed(AppState.sidebar-width);
+                    return accept;
+                }
+                if e.modifiers.shift && (e.text == "b" || e.text == "B" || e.text == "\u{2}") {
+                    AppState.sidebar-width = AppState.sidebar-width == 72px ? 280px : 72px;
+                    AppState.sidebar-width-committed(AppState.sidebar-width);
+                    return accept;
+                }
+                if e.modifiers.shift && (e.text == "n" || e.text == "N" || e.text == "\u{e}") {
+                    AppState.toggle-panel();
+                    return accept;
+                }
+
+                if e.text == "l" || e.text == "L" || e.text == "\u{c}" {
+                    AppState.navigate(Page.search, "");
+                    SearchState.focus-seq += 1;
+                    return accept;
+                }
+                if e.text == "f" || e.text == "F" || e.text == "\u{6}" {
+                    if AppState.queue-open { AppState.queue-filter-focus += 1; }
+                    else if AppState.page == Page.playlist || AppState.page == Page.album { DetailState.filter-open = true; }
+                    else if AppState.page == Page.library { LibraryState.filter-open = true; }
+                    else { AppState.sidebar-filter-open = true; if root.side-w < 100px { AppState.sidebar-width = 280px; } }
+                    return accept;
+                }
+            }
             // Alt+← geri, Alt+→ ileri (tarayıcı gibi). Modal katmanlar açıkken çalışmaz.
+            if !root.phone && !root.any-modal && e.modifiers.alt && e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                AppState.panel-width = clamp(AppState.panel-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
+                AppState.panel-width-committed(AppState.panel-width);
+                return accept;
+            }
+
             if e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift && !e.modifiers.meta
                 && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
                 if !PaletteState.open && !DialogState.open && !FeedbackState.open && !MenuState.open && !ImportState.open && !AccountLibraryState.open {
@@ -343,6 +378,21 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
+                if AppState.devices-open { AppState.devices-open = false; return accept; }
+                if !root.phone && DetailState.filter-open {
+                    DetailState.filter-open = false;
+                    DetailState.filter-query = "";
+                    return accept;
+                }
+                if !root.phone && (AppState.sidebar-filter-open || LibraryState.filter-open) {
+                    AppState.sidebar-filter-open = false;
+                    AppState.sidebar-query = "";
+                    LibraryState.filter-open = false;
+                    LibraryState.query = "";
+                    if AppState.page == Page.library { LibraryState.filter-items(); }
+                    return accept;
+                }
+
                 if AudioState.tune-open {
                     AudioState.tune-open = false;
                     return accept;
@@ -369,6 +419,10 @@ export component AppWindow inherits Window {
         key-pressed(e) => {
             // Genel oynatma kısayolları. Metin kutusu odaktayken tuş (boşluk, M, Ctrl/Shift+ok)
             // kutuya gider ve kabul edilir; buraya yalnız kutu dışı odakta ulaşır. Modal açıkken kapalı.
+            if !root.phone && !root.any-modal && e.text == "?" {
+                root.shortcuts-help-open = true;
+                return accept;
+            }
             if !root.any-modal && !root.shortcuts-help-open && !e.modifiers.alt {
                 if !e.modifiers.control && e.text == " " {
                     if !e.repeat {
@@ -576,15 +630,26 @@ export component AppWindow inherits Window {
             nav := NavButtons { }
         }
 
-        Sidebar {
+        sidebar := Sidebar {
             visible: !NowState.fullscreen && !root.phone;
             x: root.inset;
             y: root.top-y;
             width: root.side-w;
             height: root.top-h;
-            compact: root.compact;
+            compact: root.side-w < 100px;
         }
 
+        if !root.phone && root.side-w < 100px && AppState.sidebar-tip != "": Rectangle {
+            x: root.content-x;
+            y: AppState.sidebar-tip-y;
+            width: tip-label.preferred-width + 24px;
+            height: 36px;
+            border-radius: Theme.r-card;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            background: Theme.popup;
+            tip-label := Text { text: AppState.sidebar-tip; color: Theme.text; font-size: Theme.fs-13; }
+        }
         now-panel := NowPanel {
             x: root.width - root.inset - root.panel-w + (1 - root.panel-t) * (root.panel-w + root.inset + 8px);
             y: root.top-y;
@@ -605,15 +670,47 @@ export component AppWindow inherits Window {
         }
 
         drawer := QueueDrawer {
-            property <length> w: root.phone ? root.width : min(340px, root.width * 0.36);
-            x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
-            y: root.top-y;
+            property <length> w: root.phone ? root.width : root.panel-w;
+            x: root.phone && !AppState.queue-open ? root.width + 8px : root.width - self.w - root.inset;
+            y: root.top-y + (!root.phone && !AppState.queue-open ? 200px : 0px);
             width: self.w;
             height: root.phone ? root.height - root.safe-top - root.safe-bottom : root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
             visible: !NowState.fullscreen && self.opacity > 0.001;
             animate x { duration: Motion.panels; easing: Motion.spring; }
-            animate opacity { duration: Motion.panels; easing: Motion.ease; }
+            animate y, opacity { duration: root.phone ? Motion.panels : AppState.queue-open ? Motion.short-3 : Motion.medium; easing: Motion.ease; }
+        }
+
+        if !root.phone: device-stack := GlassPanel {
+            x: root.width - root.inset - root.panel-w;
+            y: root.top-y + (AppState.devices-open ? 0px : 200px);
+            width: root.panel-w;
+            height: root.top-h;
+            opacity: AppState.devices-open ? 1 : 0;
+            visible: self.opacity > 0.001 && !NowState.fullscreen;
+            elevated: true;
+            background: Theme.popup;
+            animate y, opacity { duration: AppState.devices-open ? Motion.short-3 : Motion.medium; easing: Motion.ease; }
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    Text { text: @tr("Çıkış aygıtı"); font-size: Theme.fs-20; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    IconButton { icon: @image-url("icons/x.svg"); label: @tr("Kapat"); clicked => { AppState.devices-open = false; } }
+                }
+                for label[i] in SettingsState.output-options: PillButton {
+                    text: label;
+                    enabled: !device-stack.cooldown;
+                    clicked => {
+                        device-stack.cooldown = true;
+                        SettingsState.select-output(i);
+                        SettingsState.output-index = i;
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+            property <bool> cooldown;
+            Timer { interval: 1000ms; running: device-stack.cooldown; triggered => { device-stack.cooldown = false; } }
         }
 
         // Birlikte dinle çubuğu: çalar çubuğuyla aynı cam panel dili (GlassPanel, tema boşlukları,
@@ -992,8 +1089,8 @@ export component AppWindow inherits Window {
                     changed y => { self.snapshot(); }
                     changed width => { self.snapshot(); }
                     changed height => { self.snapshot(); }
-                    width: 480px;
-                    height: help.preferred-height;
+                    width: min(560px, root.width - 32px);
+                    height: min(help.preferred-height, root.height - 48px);
                     x: (root.width - self.width) / 2 + self.offset-x;
                     y: (root.height - self.height) / 2 + self.offset-y;
                     border-radius: Theme.r-panel;
@@ -1003,7 +1100,13 @@ export component AppWindow inherits Window {
                     accessible-role: groupbox;
                     accessible-label: @tr("Klavye kısayolları");
                     TouchArea { }
-                    help := VerticalLayout {
+                    AutoFlickable {
+                        zone-modal: true;
+                        zone-priority: 2;
+                        content-height: help.preferred-height;
+                        help := VerticalLayout {
+                        width: parent.width;
+                        height: self.preferred-height;
                         padding: Theme.sp-24;
                         spacing: Theme.sp-12;
                         Text {
@@ -1012,12 +1115,19 @@ export component AppWindow inherits Window {
                             font-size: Theme.fs-20;
                             font-weight: 600;
                         }
-                        for entry in [
+                        for entry[i] in [
+                            { keys: "", action: @tr("Temel") },
                             { keys: "Ctrl + K", action: @tr("Hızlı aramayı aç veya kapat") },
+                            { keys: "Ctrl + L", action: @tr("Arama kutusuna odaklan") },
+                            { keys: "Ctrl + F", action: @tr("Kitaplığı filtrele") },
+                            { keys: "Shift + Enter", action: @tr("Sıraya ekle") },
+                            { keys: "Ctrl + Enter", action: @tr("Şimdi çal") },
                             { keys: "F1 / Ctrl + /", action: @tr("Kısayolları aç veya kapat") },
+                            { keys: "", action: @tr("Gezinme") },
                             { keys: "Alt + ←", action: @tr("Önceki sayfaya dön (fare geri tuşu da)") },
                             { keys: "Alt + →", action: @tr("Sonraki sayfaya git (fare ileri tuşu da)") },
                             { keys: "Esc", action: @tr("Açık menüyü veya pencereyi kapat") },
+                            { keys: "", action: @tr("Oynatma") },
                             { keys: "Boşluk", action: @tr("Çal / duraklat") },
                             { keys: "Enter", action: @tr("Odaktaki düğmeyi çalıştır, satırı çal") },
                             { keys: "Ctrl + → / ←", action: @tr("Sonraki / önceki şarkı") },
@@ -1031,7 +1141,15 @@ export component AppWindow inherits Window {
                             { keys: "Menü / Shift + F10", action: @tr("Odaktaki öğenin menüsünü aç") },
                             { keys: "Alt + ↑ / ↓", action: @tr("Odaktaki kuyruk öğesini taşı") },
                             { keys: "Delete / Backspace", action: @tr("Odaktaki kuyruk öğesini kaldır") },
-                        ]: HorizontalLayout {
+                            { keys: "", action: @tr("Yerleşim") },
+                            { keys: "Ctrl + Shift + B", action: @tr("Kitaplığı daralt veya aç") },
+                            { keys: "Ctrl + Shift + ←/→", action: @tr("Sol paneli boyutlandır") },
+                            { keys: "Ctrl + Shift + N", action: @tr("Şimdi çalan panelini aç veya kapat") },
+                            { keys: "Alt + Shift + ←/→", action: @tr("Sağ paneli boyutlandır") },
+
+                        ]: VerticalLayout {
+                            if entry.keys == "": Text { text: entry.action; font-size: Theme.fs-15; color: Theme.text; font-weight: 600; }
+                            if entry.keys != "": HorizontalLayout {
                             spacing: Theme.sp-12;
                             Text {
                                 text: entry.keys;
@@ -1042,6 +1160,8 @@ export component AppWindow inherits Window {
                             Text {
                                 text: entry.action;
                                 color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
                             }
                         }
                         HorizontalLayout {
@@ -1051,6 +1171,7 @@ export component AppWindow inherits Window {
                                 primary: true;
                                 clicked => { root.shortcuts-help-open = false; }
                             }
+                    }
                         }
                     }
                 }

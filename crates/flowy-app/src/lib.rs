@@ -166,6 +166,8 @@ pub mod keys {
         WAVEFORM,
         NOW_PANEL_OPEN,
         NOW_PANEL_WIDTH,
+        crate::pages::settings::SIDEBAR_WIDTH,
+        crate::pages::settings::LIBRARY_DENSITY,
         PRELOAD,
         RESTORE_QUEUE,
         SMART_SHUFFLE,
