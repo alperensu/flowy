@@ -257,8 +257,13 @@ export component SearchPage inherits Rectangle {
               }
             }
 
-            if !Phone.active && SearchState.tab == 5: AutoFlickable {
-                vertical-stretch: 1;
+            if !Phone.active && SearchState.tab == 5: Rectangle {
+              vertical-stretch: 1;
+              min-height: 0px;
+              preferred-height: 0px;
+              AutoFlickable {
+                width: parent.width;
+                height: parent.height;
                 content-height: overview.preferred-height;
                 overview := VerticalLayout {
                     width: parent.width;
@@ -307,6 +312,7 @@ export component SearchPage inherits Rectangle {
                     if SearchState.albums.length > 0: ShelfView { title: @tr("Albümler"); items: SearchState.albums; }
                     if SearchState.playlists.length > 0: ShelfView { title: @tr("Listeler"); items: SearchState.playlists; }
                 }
+              }
             }
             if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := ListView {
                 vertical-stretch: 1;
