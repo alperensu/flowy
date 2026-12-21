@@ -342,7 +342,13 @@ pub(crate) fn launch_browser(url: &str) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+/// Android: `Intent.ACTION_VIEW` (yalnız http/https; bkz. `android_platform::open_url`).
+#[cfg(target_os = "android")]
+pub(crate) fn launch_browser(url: &str) -> bool {
+    crate::android_platform::open_url(url)
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub(crate) fn launch_browser(url: &str) -> bool {
     use std::process::{Command, Stdio};
 

@@ -86,6 +86,14 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
         let saf_vm =
             unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }.map_err(|e| e.to_string())?;
         crate::saf::install(saf_vm, saf_global);
+        // Kalıcı gizli depo (keyring arka ucu): çekirdek başlamadan önce kurulmalı.
+        if let Err(e) = crate::secrets::setup(&mut env, &vm, &loader) {
+            log::warn!("gizli depo köprüsü kurulamadı: {e}");
+        }
+        // Pano, tarayıcı, paylaşım sayfası, dokunsal geri bildirim, belge seçici.
+        if let Err(e) = crate::platform::setup(&mut env, &vm, &loader) {
+            log::warn!("sistem köprüleri kurulamadı: {e}");
+        }
         // Uygulama içi güncelleyici köprüsü: başarısızlık çalmayı etkilemez.
         if let Err(e) = crate::update::setup(&mut env, &vm, &loader) {
             log::warn!("güncelleme köprüsü kurulamadı: {e}");
@@ -125,6 +133,9 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
     let _ = BRIDGE.set(Bridge { vm, class });
     set_sink(Box::new(push));
     log::info!("medya köprüsü hazır");
+    // Bağlam artık hazır: istenmişse gizli depo öz sınaması.
+    crate::secrets::self_test_if_requested();
+    crate::platform::self_test_if_requested();
     Ok(())
 }
 

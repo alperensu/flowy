@@ -1,0 +1,220 @@
+//! Sistem köprüleri (pano, tarayıcı, paylaşım sayfası, dokunsal geri bildirim, belge seçici):
+//! `flowy_app::android_platform::Platform`'u Kotlin `PlatformBridge`/`DocBridge` ile karşılar.
+//! Metinler ve adresler günlüğe yazılmaz; yalnız sonuç türü yazılır.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use flowy_app::android_platform::{DocPick, HapticKind, Platform, set_platform};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::{JNIEnv, JavaVM};
+
+type Done = Box<dyn FnOnce(DocPick) + Send>;
+
+struct Plat {
+    vm: JavaVM,
+    bridge: GlobalRef,
+    docs: GlobalRef,
+}
+
+static PENDING: Mutex<Option<Done>> = Mutex::new(None);
+static PLAT: OnceLock<()> = OnceLock::new();
+static PLAT_REF: OnceLock<Arc<Plat>> = OnceLock::new();
+
+impl Plat {
+    /// Çağıran iş parçacığını bağlar; `class` üzerinde `f`'yi yerel çerçevede çalıştırır.
+    /// Java özel durumu `false`/`None` sonucuna çevrilir (günlüğe yalnız tanım yazılır).
+    fn run<R>(
+        &self,
+        class: &GlobalRef,
+        f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<R>,
+    ) -> Option<R> {
+        let mut env = self.vm.attach_current_thread().ok()?;
+        // SAFETY: genel başvuru bir `Class`; yalnız ödünç görünüm.
+        let cls = unsafe { JClass::from_raw(class.as_obj().as_raw()) };
+        let out = env.with_local_frame(16, |env| f(env, &cls));
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            return None;
+        }
+        out.ok()
+    }
+
+    fn string_to_bool(&self, name: &str, text: &str) -> bool {
+        self.run(&self.bridge, |env, cls| {
+            let s = env.new_string(text)?;
+            env.call_static_method(cls, name, "(Ljava/lang/String;)Z", &[JValue::Object(&s)])?
+                .z()
+        })
+        .unwrap_or(false)
+    }
+}
+
+impl Platform for Plat {
+    fn copy_text(&self, text: &str) -> bool {
+        self.string_to_bool("copyText", text)
+    }
+
+    fn open_url(&self, url: &str) -> bool {
+        self.string_to_bool("openUrl", url)
+    }
+
+    fn share_text(&self, text: &str) -> bool {
+        self.string_to_bool("shareText", text)
+    }
+
+    fn haptic(&self, kind: HapticKind) {
+        let code = match kind {
+            HapticKind::Click => 0,
+            HapticKind::LongPress => 1,
+        };
+        let _ = self.run(&self.bridge, |env, cls| {
+            env.call_static_method(cls, "haptic", "(I)V", &[JValue::Int(code)])?;
+            Ok(())
+        });
+    }
+
+    fn pick_document(&self, done: Done) -> bool {
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
+        let opened = self
+            .run(&self.docs, |env, cls| {
+                env.call_static_method(cls, "pick", "()Z", &[])?.z()
+            })
+            .unwrap_or(false);
+        if !opened {
+            PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
+        opened
+    }
+}
+
+/// Kotlin `DocBridge.nativeDocPicked(code, path)`: 0 seçildi, 1 vazgeçildi, 2 başarısız.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_DocBridge_nativeDocPicked(
+    mut env: JNIEnv,
+    _class: JClass,
+    code: jni::sys::jint,
+    path: JObject,
+) {
+    let pick = match code {
+        0 if !path.is_null() => match env.get_string(&JString::from(path)) {
+            Ok(p) => DocPick::Picked(PathBuf::from(String::from(p))),
+            Err(_) => DocPick::Failed,
+        },
+        0 | 2 => DocPick::Failed,
+        _ => DocPick::Cancelled,
+    };
+    log::info!(
+        "belge seçici sonucu: {}",
+        match &pick {
+            DocPick::Picked(_) => "seçildi",
+            DocPick::Cancelled => "vazgeçildi",
+            DocPick::Failed => "başarısız",
+        }
+    );
+    if let Some(done) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        done(pick);
+    }
+}
+
+fn load_class(env: &mut JNIEnv, loader: &JObject, name: &str) -> Result<GlobalRef, String> {
+    let n = env.new_string(name).map_err(|e| e.to_string())?;
+    let cls = env
+        .call_method(
+            loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[(&n).into()],
+        )
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+    env.new_global_ref(&cls).map_err(|e| e.to_string())
+}
+
+/// Hata ayıklama: `filesDir/platform-selftest` işareti varsa (yalnız `adb run-as` koyabilir)
+/// sahte değerlerle köprüleri sırayla dener ve yalnız sonuçları günlüğe yazar. Bağlam hazır
+/// olduktan sonra çağrılır; arayüzü bloklamamak için ayrı iş parçacığında koşar.
+pub fn self_test_if_requested() {
+    let Some(p) = flowy_app::android_platform::platform() else {
+        return;
+    };
+    let Some(plat) = PLAT_REF.get() else { return };
+    let asked = plat
+        .run(&plat.bridge, |env, cls| {
+            env.call_static_method(cls, "takeSelfTestMarker", "()Z", &[])?
+                .z()
+        })
+        .unwrap_or(false);
+    if !asked {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("flowy-platform-selftest".into())
+        .spawn(move || {
+            use flowy_app::android_platform as ap;
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            log::info!("öz sınama: pano={}", ap::copy_text("flowy-selftest-pano"));
+            p.haptic(HapticKind::Click);
+            p.haptic(HapticKind::LongPress);
+            for bad in [
+                "file:///sdcard/x",
+                "content://media/x",
+                "intent://x#Intent;end",
+                "javascript:alert(1)",
+            ] {
+                log::info!("öz sınama: kötü adres reddi={}", !ap::open_url(bad));
+            }
+            log::info!(
+                "öz sınama: tarayıcı={}",
+                ap::open_url("https://example.com/flowy-selftest")
+            );
+            std::thread::sleep(std::time::Duration::from_secs(6));
+            log::info!(
+                "öz sınama: paylaşım sayfası={}",
+                ap::share_text(
+                    "Flowy öz sınama bağlantısı https://music.youtube.com/watch?v=dQw4w9WgXcQ"
+                )
+            );
+        });
+}
+
+/// `android_main` iş parçacığından: `PlatformBridge` ve `DocBridge` sınıflarını yükler, yerel
+/// yöntemi kaydeder ve köprüyü kurar. Eski seçim kopyalarını da temizler.
+pub fn setup(env: &mut JNIEnv, vm: &JavaVM, loader: &JObject) -> Result<(), String> {
+    if PLAT.get().is_some() {
+        return Ok(());
+    }
+    let bridge = load_class(env, loader, "app.flowy.PlatformBridge")?;
+    let docs = load_class(env, loader, "app.flowy.DocBridge")?;
+    let reg = env
+        .new_local_ref(docs.as_obj())
+        .map_err(|e| e.to_string())?;
+    env.register_native_methods(
+        JClass::from(reg),
+        &[jni::NativeMethod {
+            name: "nativeDocPicked".into(),
+            sig: "(ILjava/lang/String;)V".into(),
+            fn_ptr: Java_app_flowy_DocBridge_nativeDocPicked as *mut std::ffi::c_void,
+        }],
+    )
+    .map_err(|e| e.to_string())?;
+    // SAFETY: aynı süreçteki geçerli JavaVM işaretçisi.
+    let vm2 = unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }.map_err(|e| e.to_string())?;
+    let plat = Arc::new(Plat {
+        vm: vm2,
+        bridge,
+        docs: docs.clone(),
+    });
+    // Önceki oturumdan kalan içe aktarma kopyalarını sil (Spotify verisi önbellekte kalmasın).
+    let _ = plat.run(&docs, |env, cls| {
+        env.call_static_method(cls, "clear", "()V", &[])?;
+        Ok(())
+    });
+    if PLAT.set(()).is_ok() {
+        let _ = PLAT_REF.set(plat.clone());
+        set_platform(plat);
+        log::info!("sistem köprüleri hazır");
+    }
+    Ok(())
+}

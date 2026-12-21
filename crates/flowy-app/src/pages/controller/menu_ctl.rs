@@ -65,6 +65,9 @@ const CARD_TASTE_OFF: i32 = 127;
 const CARD_SUBFOLDER: i32 = 128;
 /// Yerel liste / beğenilenler: "Arkadaşa gönder" (`.flowy-share`, ayar açıkken).
 const CARD_SHARE_FILE: i32 = 129;
+/// Android: bağlantıyı sistem paylaşım sayfasıyla paylaş (`ACTION_SEND`).
+#[cfg(target_os = "android")]
+const CARD_SHARE_SHEET: i32 = 135;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
 const CARD_LIST_NEW: i32 = 999_998;
@@ -271,6 +274,8 @@ fn move_sub(f: &CardFacts) -> Vec<MenuEntry> {
 fn share_sub(f: &CardFacts) -> Vec<MenuEntry> {
     let mut v = Vec::new();
     if f.link.is_some() {
+        #[cfg(target_os = "android")]
+        v.push(it(t("Paylaş"), CARD_SHARE_SHEET, "share-2", 0));
         v.push(it(t("Bağlantıyı kopyala"), CARD_COPY_LINK, "link", 0));
         v.push(it(
             t("YouTube Music'te aç"),
@@ -866,6 +871,15 @@ impl PagesCtl {
             CARD_COPY_LINK => match subs.link {
                 Some(url) if share::copy_text(&url) => toast(t("Bağlantı kopyalandı")),
                 _ => toast(t("Bağlantı kopyalanamadı")),
+            },
+            #[cfg(target_os = "android")]
+            CARD_SHARE_SHEET => match subs.link {
+                Some(url) => {
+                    if share::share_link(&url) == share::Shared::Failed {
+                        toast(t("Bağlantı kopyalanamadı"));
+                    }
+                }
+                None => toast(t("Bağlantı kopyalanamadı")),
             },
             CARD_OPEN_WEB => {
                 if let Some(url) = subs.link {

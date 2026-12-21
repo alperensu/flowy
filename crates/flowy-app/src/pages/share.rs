@@ -78,9 +78,40 @@ pub fn copy_text(text: &str) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+/// Android: Kotlin `ClipboardManager` köprüsü (`android_platform`).
+#[cfg(target_os = "android")]
+pub fn copy_text(text: &str) -> bool {
+    crate::android_platform::copy_text(text)
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn copy_text(_text: &str) -> bool {
     false
+}
+
+/// Bağlantı paylaşımının sonucu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// Panoya kopyalandı ("Bağlantı kopyalandı" bildirimi gösterilir).
+    Copied,
+    /// Sistem paylaşım sayfası açıldı (sayfanın kendisi geri bildirimdir).
+    Sheet,
+    /// Ne paylaşılabildi ne kopyalandı.
+    Failed,
+}
+
+/// Bağlantıyı paylaşır: Android'de sistem paylaşım sayfası (`ACTION_SEND`), olmazsa (ya da
+/// masaüstünde) panoya kopyalama.
+pub fn share_link(url: &str) -> Shared {
+    #[cfg(target_os = "android")]
+    if crate::android_platform::share_text(url) {
+        return Shared::Sheet;
+    }
+    if copy_text(url) {
+        Shared::Copied
+    } else {
+        Shared::Failed
+    }
 }
 
 /// Kabuğa verilebilir mi: yalnız `https://music.youtube.com/` altında, boşluk ya da denetim

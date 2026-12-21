@@ -525,7 +525,27 @@ fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathB
     Ok(Some(std::ffi::OsString::from_wide(&path[..len]).into()))
 }
 
-#[cfg(not(windows))]
+/// Android: yalnız dosya AÇMA (SAF `ACTION_OPEN_DOCUMENT`; belge önbelleğe kopyalanır). Kaydetme
+/// (`ACTION_CREATE_DOCUMENT`) henüz yok: çağıran hata bildirimi gösterir.
+#[cfg(target_os = "android")]
+fn pick(write: bool, _ext: &str, _suggestion: &str) -> anyhow::Result<Option<PathBuf>> {
+    use crate::android_platform::{DocPick, pick_document};
+    ensure!(!write, "Android'de dosya kaydetme henüz desteklenmiyor");
+    let (tx, rx) = std::sync::mpsc::channel();
+    ensure!(
+        pick_document(move |pick| {
+            let _ = tx.send(pick);
+        }),
+        "Belge seçici açılamadı"
+    );
+    match rx.recv() {
+        Ok(DocPick::Picked(path)) => Ok(Some(path)),
+        Ok(DocPick::Cancelled) | Err(_) => Ok(None),
+        Ok(DocPick::Failed) => bail!("Belge okunamadı"),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 fn pick(_: bool, _: &str, _: &str) -> anyhow::Result<Option<PathBuf>> {
     bail!("Yerel dosya seçimi Windows gerektirir")
 }

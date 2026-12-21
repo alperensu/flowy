@@ -458,7 +458,23 @@ pub fn pick_file(
             .spawn(move || done(pick_file_blocking(owner, &title, label, pattern, false)))
             .is_ok()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    {
+        // Sistem belge seçicisi (SAF ACTION_OPEN_DOCUMENT): seçilen belge uygulama önbelleğine
+        // kopyalanır ve normal bir dosya yolu olarak verilir. Tür filtresi yok (sağlayıcılar
+        // `.flowy-share` için tür bilmez); içe aktarıcı içeriği doğrular.
+        let _ = (window, title, label, pattern);
+        crate::android_platform::pick_document(move |pick| match pick {
+            crate::android_platform::DocPick::Picked(path) => done(Some(path)),
+            crate::android_platform::DocPick::Cancelled => done(None),
+            // Kopyalanamadı: var olmayan bir yol ver; içe aktarıcı "okunamadı" hatasını gösterir
+            // (sessiz iptal gibi görünmesin).
+            crate::android_platform::DocPick::Failed => done(Some(std::path::PathBuf::from(
+                "/nonexistent/flowy-doc-import",
+            ))),
+        })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = (window, title, label, pattern, done);
         false
