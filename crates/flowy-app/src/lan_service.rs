@@ -178,10 +178,7 @@ impl LanService {
         let to = replacement_address(*now.ip(), interfaces)?;
         // Kullanıcı ayarı (açık) korunur: yalnız dinleyici yeni adrese geçer.
         self.host.shutdown();
-        match self.host.start(to, None) {
-            Ok(a) => Some(a),
-            Err(_) => None,
-        }
+        self.host.start(to, None).ok()
     }
 
     fn restore_inner(&self, available: &[Ipv4Addr], interfaces: &[LanInterface]) -> Restore {

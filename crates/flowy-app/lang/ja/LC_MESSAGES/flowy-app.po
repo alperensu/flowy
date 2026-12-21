@@ -133,6 +133,14 @@ msgstr "0.0 秒"
 msgid "1 şarkı kuyruktan çıkarıldı"
 msgstr "1曲をキューから削除しました"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "10 saniye geri"
+msgstr "10秒戻る"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "10 saniye ileri"
+msgstr "10秒進む"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "15 dk"
 msgstr "15分"
@@ -561,6 +569,10 @@ msgstr "オンにすると、Flowy は新しいバージョンを1日に最大1�
 msgid "Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır."
 msgstr "共有を有効にすると、同じネットワーク上にある承認済みのデバイスで、選択した音楽を聴けます。初期設定ではオフです。"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açıkken bağlı olduğun bilgisayar bu cihazdaki müziği duraklatabilir, atlayabilir ve sesini ayarlayabilir. Kitaplığına hiçbir şey yazılmaz."
+msgstr "オンにすると、接続中のパソコンがこのデバイスの音楽を一時停止・スキップ・音量変更できます。ライブラリには何も書き込まれません。"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır."
 msgstr "オンにすると、この PC でよく聴くアーティストのページを YouTube Music から取得してホームのセクションを作成します。オフの場合は初期設定で選んだジャンルやアーティスト、接続済みアカウントのいいねのみを使用します。再生履歴を消去すると、過去の再生はホームのおすすめからも除外されます。"
@@ -596,6 +608,10 @@ msgstr "オンにすると、曲の行と再生中の曲に5段階の個人評�
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr "起動時に前回のキューを復元"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Ağ adresi değişti ({from} → {to}); paylaşım yeni adreste sürüyor."
+msgstr "ネットワークアドレスが変わりました（{from} → {to}）。共有は新しいアドレスで続きます。"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Ağ hatası"
@@ -908,6 +924,10 @@ msgstr "通知を閉じる"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Bildirimler"
 msgstr "通知"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
+msgstr "このパソコンは再生の操作を許可していません。"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -1617,6 +1637,10 @@ msgstr "別のコンピューターの利用者が接続を許可しませんで
 msgid "Diğer bilgisayarın kimliği doğrulanamadı. Eşleşme metnini yeniden al."
 msgstr "別のコンピューターの識別情報を確認できませんでした。ペアリング用テキストを再取得してください。"
 
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Diğer cihazlar bu telefonda çalmayı yönetebilsin"
+msgstr "他のデバイスがこのスマートフォンの再生を操作できるようにする"
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Diğer sekmelere göz at."
 msgstr "他のタブも確認してください。"
@@ -1681,7 +1705,7 @@ msgstr "認証ページをブラウザーで開く"
 msgid "Doğrulanıyor…"
 msgstr "確認中…"
 
-#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Duraklat"
 msgstr "一時停止"
 
@@ -4261,7 +4285,7 @@ msgstr "オーディオキャッシュを消去"
 msgid "Sesi artır / azalt"
 msgstr "音量を上げる／下げる"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Sesi aç"
 msgstr "ミュートを解除"
 
@@ -4272,6 +4296,10 @@ msgstr "ミュート"
 #: crates/flowy-app/ui/app.slint
 msgid "Sesi kapat / aç"
 msgstr "ミュートを切り替え"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Sesi kıs"
+msgstr "音量を下げる"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sessize alınca duraklat"
@@ -4473,7 +4501,7 @@ msgstr "あとで再生"
 msgid "Sonra çalacaklar"
 msgstr "次に再生"
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Sonraki"
 msgstr "次へ"
 
@@ -5694,6 +5722,14 @@ msgstr "{base}（{left} 曲はファイルに含められませんでした）"
 msgid "{created} liste oluşturuldu, {updated} liste güncellendi"
 msgstr "{created}件のプレイリストを作成、{updated}件を更新"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{device} üzerinde çalıyor"
+msgstr "{device}で再生中"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{device} üzerinde çalıyor: {track}"
+msgstr "{device}で再生中: {track}"
+
 #: crates/flowy-app/src/transfer.rs
 msgid "{ext} dosyası"
 msgstr "{ext} ファイル"
@@ -5976,7 +6012,7 @@ msgstr "{v} は Flowy の終了時にインストールされます。"
 msgid "{year} senin ritminle"
 msgstr "{year}年、あなたのリズムで"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
 msgid "Çal"
 msgstr "再生"
 
@@ -6064,6 +6100,10 @@ msgstr "プレイリストをエクスポート"
 #: crates/flowy-app/src/listen_together.rs
 msgid "Çalma, duraklatma ve atlama herkes için geçerli"
 msgstr "再生・一時停止・スキップは全員に反映されます"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Çalmayı yönetebilir"
+msgstr "再生を操作できる"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Çalınabilir şarkı bulunamadı"
@@ -6193,7 +6233,7 @@ msgstr "先にリンクを貼り付けてください。"
 msgid "Önce paylaşım için bir ağ seç."
 msgstr "先に共有に使うネットワークを選んでください。"
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Önceki"
 msgstr "前へ"
 

@@ -21,7 +21,9 @@ use flowy_lan::wire::{
     CmdOutcome, LanRemoteOp, LiveEvent, PresenceReport, PresenceTrack, RemoteRequestOut, RepeatWire,
 };
 use flowy_lan::{
-    LanError, RemoteExec, RemoteHandler, discovery::{Discovery, LISTEN_PORT}, execute_at_core,
+    LanError, RemoteExec, RemoteHandler,
+    discovery::{Discovery, LISTEN_PORT},
+    execute_at_core,
 };
 use flowy_plugin_api::Track;
 

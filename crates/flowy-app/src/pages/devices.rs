@@ -342,7 +342,9 @@ pub fn op_from_button(
             ms: pos.saturating_sub(10_000),
         },
         4 => O::Seek {
-            ms: r.duration_ms.map_or(pos + 10_000, |d| (pos + 10_000).min(d)),
+            ms: r
+                .duration_ms
+                .map_or(pos + 10_000, |d| (pos + 10_000).min(d)),
         },
         5 => O::SetVolume {
             percent: r.volume_pct.saturating_sub(10).min(100) as u8,
@@ -1133,7 +1135,11 @@ impl DevCtl {
                 let (now, playing, can_send) = match &live {
                     Some((p, online)) => {
                         let (line, playing) = now_line(&d.label, &p.report, p.age);
-                        (line, playing, *online && d.allow_control && !p.report.private)
+                        (
+                            line,
+                            playing,
+                            *online && d.allow_control && !p.report.private,
+                        )
                     }
                     None => (String::new(), false, false),
                 };
@@ -1536,11 +1542,21 @@ impl DevCtl {
             };
             match crate::lan_live::send_to_host(&service, &id, cmd, Some(report.playback_gen)) {
                 Ok(flowy_lan::wire::CmdOutcome::Denied) => {
-                    post_ctl(|c| c.notice(t("Bilgisayar çalmayı yönetmene izin vermiyor.").to_string(), true));
+                    post_ctl(|c| {
+                        c.notice(
+                            t("Bilgisayar çalmayı yönetmene izin vermiyor.").to_string(),
+                            true,
+                        )
+                    });
                 }
                 Ok(_) => {}
                 Err(LanError::Refused(code)) if code == "control_off" => {
-                    post_ctl(|c| c.notice(t("Bilgisayar çalmayı yönetmene izin vermiyor.").to_string(), true));
+                    post_ctl(|c| {
+                        c.notice(
+                            t("Bilgisayar çalmayı yönetmene izin vermiyor.").to_string(),
+                            true,
+                        )
+                    });
                 }
                 Err(e) => {
                     post_ctl(move |c| c.notice(connect_error_text(&e), true));

@@ -135,6 +135,14 @@ msgstr ""
 msgid "1 şarkı kuyruktan çıkarıldı"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "10 saniye geri"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "10 saniye ileri"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "15 dk"
 msgstr ""
@@ -563,6 +571,10 @@ msgstr ""
 msgid "Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açıkken bağlı olduğun bilgisayar bu cihazdaki müziği duraklatabilir, atlayabilir ve sesini ayarlayabilir. Kitaplığına hiçbir şey yazılmaz."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır."
 msgstr ""
@@ -597,6 +609,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Ağ adresi değişti ({from} → {to}); paylaşım yeni adreste sürüyor."
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
@@ -913,6 +929,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Bildirimler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/local_files.slint
@@ -1623,6 +1643,10 @@ msgstr ""
 msgid "Diğer bilgisayarın kimliği doğrulanamadı. Eşleşme metnini yeniden al."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Diğer cihazlar bu telefonda çalmayı yönetebilsin"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Diğer sekmelere göz at."
 msgstr ""
@@ -1687,7 +1711,7 @@ msgstr ""
 msgid "Doğrulanıyor…"
 msgstr ""
 
-#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Duraklat"
 msgstr ""
 
@@ -4271,7 +4295,7 @@ msgstr ""
 msgid "Sesi artır / azalt"
 msgstr ""
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Sesi aç"
 msgstr ""
 
@@ -4281,6 +4305,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/app.slint
 msgid "Sesi kapat / aç"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Sesi kıs"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
@@ -4483,7 +4511,7 @@ msgstr ""
 msgid "Sonra çalacaklar"
 msgstr ""
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Sonraki"
 msgstr ""
 
@@ -5705,6 +5733,14 @@ msgstr ""
 msgid "{created} liste oluşturuldu, {updated} liste güncellendi"
 msgstr ""
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{device} üzerinde çalıyor"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{device} üzerinde çalıyor: {track}"
+msgstr ""
+
 #: crates/flowy-app/src/transfer.rs
 msgid "{ext} dosyası"
 msgstr ""
@@ -6021,7 +6057,7 @@ msgstr ""
 msgid "{year} senin ritminle"
 msgstr ""
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
 msgid "Çal"
 msgstr ""
 
@@ -6109,6 +6145,10 @@ msgstr ""
 
 #: crates/flowy-app/src/listen_together.rs
 msgid "Çalma, duraklatma ve atlama herkes için geçerli"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Çalmayı yönetebilir"
 msgstr ""
 
 #: crates/flowy-core/src/controller.rs
@@ -6239,7 +6279,7 @@ msgstr ""
 msgid "Önce paylaşım için bir ağ seç."
 msgstr ""
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Önceki"
 msgstr ""
 

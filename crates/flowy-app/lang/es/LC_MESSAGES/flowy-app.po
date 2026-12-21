@@ -137,6 +137,14 @@ msgstr "0,0 s"
 msgid "1 şarkı kuyruktan çıkarıldı"
 msgstr "1 canción eliminada de la cola"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "10 saniye geri"
+msgstr "Retroceder 10 segundos"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "10 saniye ileri"
+msgstr "Avanzar 10 segundos"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "15 dk"
 msgstr "15 min"
@@ -565,6 +573,10 @@ msgstr "Si está activado, Flowy busca una versión nueva como máximo una vez a
 msgid "Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır."
 msgstr "Al activar esta opción, los dispositivos de la misma red que autorices podrán escuchar la música que elijas. Está desactivada de forma predeterminada."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açıkken bağlı olduğun bilgisayar bu cihazdaki müziği duraklatabilir, atlayabilir ve sesini ayarlayabilir. Kitaplığına hiçbir şey yazılmaz."
+msgstr "Si está activado, el ordenador al que te has conectado puede pausar, saltar y cambiar el volumen de la música de este dispositivo. Nunca se escribe nada en tu biblioteca."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır."
 msgstr "Flowy consulta en YouTube Music las páginas de los artistas que más escuchas en este equipo para crear las secciones de Inicio. Si lo desactivas, solo se usarán los géneros y artistas elegidos al inicio y los Me gusta de tu cuenta conectada. Al borrar el historial también se eliminan las reproducciones pasadas de las recomendaciones de Inicio."
@@ -600,6 +612,10 @@ msgstr "Si está activado, tu puntuación personal de 5 estrellas aparece en las
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr "Restaurar la última cola al iniciar"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Ağ adresi değişti ({from} → {to}); paylaşım yeni adreste sürüyor."
+msgstr "La dirección de red ha cambiado ({from} → {to}); se sigue compartiendo en la nueva dirección."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Ağ hatası"
@@ -916,6 +932,10 @@ msgstr "Cerrar notificación"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Bildirimler"
 msgstr "Notificaciones"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
+msgstr "El ordenador no te permite controlar la reproducción."
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -1625,6 +1645,10 @@ msgstr "La persona del otro equipo no dio permiso."
 msgid "Diğer bilgisayarın kimliği doğrulanamadı. Eşleşme metnini yeniden al."
 msgstr "No se pudo verificar la identidad del otro equipo. Vuelve a obtener el texto de emparejamiento."
 
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Diğer cihazlar bu telefonda çalmayı yönetebilsin"
+msgstr "Permitir que otros dispositivos controlen la reproducción en este teléfono"
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Diğer sekmelere göz at."
 msgstr "Prueba las otras pestañas."
@@ -1689,7 +1713,7 @@ msgstr "Abrir página de verificación en el navegador"
 msgid "Doğrulanıyor…"
 msgstr "Verificando…"
 
-#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Duraklat"
 msgstr "Pausar"
 
@@ -4273,7 +4297,7 @@ msgstr "Vaciar caché de audio"
 msgid "Sesi artır / azalt"
 msgstr "Subir o bajar el volumen"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Sesi aç"
 msgstr "Activar sonido"
 
@@ -4284,6 +4308,10 @@ msgstr "Silenciar"
 #: crates/flowy-app/ui/app.slint
 msgid "Sesi kapat / aç"
 msgstr "Silenciar o activar sonido"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Sesi kıs"
+msgstr "Bajar el volumen"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sessize alınca duraklat"
@@ -4485,7 +4513,7 @@ msgstr "Reproducir más tarde"
 msgid "Sonra çalacaklar"
 msgstr "A continuación"
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Sonraki"
 msgstr "Siguiente"
 
@@ -5707,6 +5735,14 @@ msgstr "{base} (canciones sin incluir: {left})"
 msgid "{created} liste oluşturuldu, {updated} liste güncellendi"
 msgstr "{created} playlists creadas, {updated} playlists actualizadas"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{device} üzerinde çalıyor"
+msgstr "Reproduciendo en {device}"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{device} üzerinde çalıyor: {track}"
+msgstr "Reproduciendo en {device}: {track}"
+
 #: crates/flowy-app/src/transfer.rs
 msgid "{ext} dosyası"
 msgstr "Archivo {ext}"
@@ -6023,7 +6059,7 @@ msgstr "{v} se instalará al cerrar Flowy."
 msgid "{year} senin ritminle"
 msgstr "{year} a tu ritmo"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
 msgid "Çal"
 msgstr "Reproducir"
 
@@ -6112,6 +6148,10 @@ msgstr "Exportar lista de reproducción"
 #: crates/flowy-app/src/listen_together.rs
 msgid "Çalma, duraklatma ve atlama herkes için geçerli"
 msgstr "Reproducir, pausar y saltar se aplican a todos"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Çalmayı yönetebilir"
+msgstr "Puede controlar la reproducción"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Çalınabilir şarkı bulunamadı"
@@ -6241,7 +6281,7 @@ msgstr "Pega un enlace primero."
 msgid "Önce paylaşım için bir ağ seç."
 msgstr "Elige primero una red para compartir."
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Önceki"
 msgstr "Anterior"
 

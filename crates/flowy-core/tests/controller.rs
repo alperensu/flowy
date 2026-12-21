@@ -3754,9 +3754,10 @@ fn a_guarded_command_is_judged_on_the_player_thread_with_the_current_generation(
     });
     // A plain command after it is processed in order, so the guard has run by now.
     r.handle.send(AppCommand::SetVolume(0.5));
-    r.wait_event("volume", |e| {
-        matches!(e, CoreEvent::NowPlaying(np) if (np.volume - 0.5).abs() < 1e-6)
-    });
+    r.wait_event(
+        "volume",
+        |e| matches!(e, CoreEvent::NowPlaying(np) if (np.volume - 0.5).abs() < 1e-6),
+    );
     assert_eq!(*seen.lock().unwrap(), vec![first_gen]);
     assert_eq!(r.handle.playback_gen(), first_gen, "refused: same track");
 
