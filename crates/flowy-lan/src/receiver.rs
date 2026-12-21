@@ -281,6 +281,46 @@ impl LanReceiver {
             .lan_host_set_endpoint(host_id, &address.to_string(), port)
     }
 
+    /// Verifies a candidate address for a paired host and only then stores it. The candidate
+    /// must present the certificate pinned at pairing (the handshake fails otherwise and no
+    /// token is sent) and answer `GET /v2/hello` with this host's own id. `Ok(true)`: the
+    /// stored address changed; `Ok(false)`: it already was this one.
+    pub fn verify_and_set_endpoint(
+        &self,
+        host_id: &str,
+        address: IpAddr,
+        port: u16,
+    ) -> Result<bool, LanError> {
+        self.check_address(address)?;
+        let host = self
+            .store
+            .lan_host(host_id)
+            .map_err(other)?
+            .ok_or(LanError::NotFound)?;
+        if host.address == address.to_string() && host.port == port {
+            return Ok(false);
+        }
+        let token = self
+            .tokens
+            .get(host_id)
+            .map_err(other)?
+            .ok_or(LanError::Unauthorized)?;
+        let client = LanClient::with_timeout(
+            &Endpoint {
+                address,
+                port,
+                fingerprint: host.fingerprint.clone(),
+            },
+            Some(token),
+            Duration::from_secs(6),
+        )?;
+        let hello = client.hello()?;
+        if hello.host_id != host_id || hello.proto < crate::wire::PROTO_V2 {
+            return Err(LanError::Protocol("cihaz kimliği eşleşmedi".into()));
+        }
+        self.set_endpoint(host_id, address, port).map_err(other)
+    }
+
     /// Forgets a host: token, mirror and offline copies are removed.
     pub fn forget(&self, host_id: &str) -> anyhow::Result<()> {
         // The download lock is held across the cancel scan, the row removal and the file

@@ -4,10 +4,13 @@
 
 mod audio;
 mod client;
+pub mod discovery;
 mod gateway;
+mod hub;
 mod interfaces;
 mod pairing;
 mod receiver;
+pub mod remote;
 mod server;
 mod stream;
 mod tls;
@@ -17,7 +20,7 @@ pub mod wire;
 pub use audio::LanAudio;
 pub use client::{Endpoint, LanClient, LanError};
 pub use gateway::{GATEWAY_HEADER, LanGateway, upstream_readers};
-pub use interfaces::{LanInterface, private_interfaces};
+pub use interfaces::{LanInterface, broadcast_of, private_interfaces};
 pub use pairing::{
     ApprovalRequest, Attempt, ChannelApprover, FixedApprover, PairApproval, PairApprover,
     PairingOffer,
@@ -26,7 +29,8 @@ pub use receiver::{
     DEFAULT_OFFLINE_QUOTA, LanReceiver, MAX_OFFLINE_TRACK_BYTES, PairCancel, ReceiverConfig,
     RefreshReport, mirror_entries_to_tracks, ref_thumbnails,
 };
-pub use server::{HostConfig, LanHost};
+pub use remote::{CoreCheck, RemoteExec, RemoteHandler, execute_at_core};
+pub use server::{DevicePresence, HostConfig, LanHost, PresenceCallback, SendError};
 pub use tls::{HostIdentity, ensure_private, fingerprint_of, write_private};
 pub use token::{FileTokenStore, MemoryTokenStore, TokenStore};
 pub use wire::{PairingString, is_private_lan_ipv4};

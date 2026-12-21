@@ -2085,3 +2085,674 @@ fn cancelling_a_re_pairing_keeps_the_existing_connection() {
         "the old token still works"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// S1: live events, presence, remote control, rediscovery
+
+mod live {
+    use super::*;
+    use flowy_lan::discovery::Discovery;
+    use flowy_lan::wire::{
+        CmdOutcome, EventsResponse, LanRemoteOp, LiveEvent, PresenceReport, PresenceTrack,
+        RemoteRequestOut,
+    };
+    use flowy_lan::{CoreCheck, RemoteExec, RemoteHandler, execute_at_core};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+    use std::sync::mpsc;
+
+    /// A stand-in for the application's player thread: it judges every command at its own
+    /// pace, with its own playback generation, exactly where the real core does.
+    struct SimCore {
+        tx: Mutex<mpsc::Sender<CoreCheck>>,
+        executed: Arc<AtomicUsize>,
+        delay_ms: Arc<AtomicU64>,
+        gen_now: Arc<AtomicU64>,
+        requesters: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl SimCore {
+        fn new() -> Arc<Self> {
+            let (tx, rx) = mpsc::channel::<CoreCheck>();
+            let core = Arc::new(Self {
+                tx: Mutex::new(tx),
+                executed: Arc::default(),
+                delay_ms: Arc::default(),
+                gen_now: Arc::new(AtomicU64::new(1)),
+                requesters: Arc::default(),
+            });
+            let (ex, dl, g, rq) = (
+                core.executed.clone(),
+                core.delay_ms.clone(),
+                core.gen_now.clone(),
+                core.requesters.clone(),
+            );
+            std::thread::spawn(move || {
+                for check in rx {
+                    std::thread::sleep(Duration::from_millis(dl.load(Ordering::SeqCst)));
+                    rq.lock().unwrap().push(check.requester().to_string());
+                    if check.run(g.load(Ordering::SeqCst)) {
+                        ex.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+            core
+        }
+
+        fn executed(&self) -> usize {
+            self.executed.load(Ordering::SeqCst)
+        }
+    }
+
+    impl RemoteHandler for SimCore {
+        fn execute(&self, exec: RemoteExec) -> CmdOutcome {
+            execute_at_core(exec, Duration::from_secs(3), |c| {
+                self.tx.lock().unwrap().send(c).is_ok()
+            })
+        }
+    }
+
+    struct Live {
+        fx: Fixture,
+        core: Arc<SimCore>,
+        client: LanClient,
+        device: String,
+    }
+
+    fn live() -> Live {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let core = SimCore::new();
+        fx.host.set_remote_handler(core.clone());
+        let client = fx.receiver.client(&rec.host_id).unwrap();
+        Live {
+            device: rec.device_id.clone(),
+            fx,
+            core,
+            client,
+        }
+    }
+
+    fn session() -> String {
+        uuid()
+    }
+
+    fn remote(
+        client: &LanClient,
+        session: &str,
+        n: u64,
+        ttl: u64,
+        expect_gen: Option<u64>,
+        op: LanRemoteOp,
+    ) -> Result<CmdOutcome, LanError> {
+        client
+            .post_remote(&RemoteRequestOut {
+                session: session.into(),
+                n,
+                expires_in_ms: ttl,
+                target: "host".into(),
+                expect_gen,
+                op,
+            })
+            .map(|r| r.outcome)
+    }
+
+    fn post_raw(client: &LanClient, path: &str, body: &str) -> u16 {
+        client
+            .raw(
+                "POST",
+                path,
+                &[("Content-Type", "application/json")],
+                body.as_bytes().to_vec(),
+                true,
+            )
+            .unwrap()
+            .0
+    }
+
+    fn playing(title: &str) -> PresenceReport {
+        PresenceReport {
+            private: false,
+            track: Some(PresenceTrack {
+                provider: "ytmusic".into(),
+                id: "ytvideo0001".into(),
+                title: title.into(),
+                artist: "Sanatçı".into(),
+            }),
+            position_ms: 12_000,
+            duration_ms: Some(200_000),
+            playing: true,
+            playback_gen: 3,
+            volume_pct: 80,
+            shuffle: false,
+            repeat: "off".into(),
+            accepting_control: true,
+            sent_at_ms: 1,
+        }
+    }
+
+    fn only_hint_or_keepalive(r: &EventsResponse) -> bool {
+        r.events
+            .iter()
+            .all(|e| matches!(e, LiveEvent::CatalogHint { .. } | LiveEvent::Keepalive))
+    }
+
+    #[test]
+    fn hello_reports_permissions_and_old_paths_still_work() {
+        let l = live();
+        let h = l.client.hello().unwrap();
+        assert_eq!(h.proto, 2);
+        assert_eq!(h.host_id, l.fx.host_id());
+        assert!(h.perms.control && !h.perms.edits);
+        // v1 is untouched.
+        assert!(l.client.catalog(None, None, 10).is_ok());
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        assert!(!l.client.hello().unwrap().perms.control);
+    }
+
+    #[test]
+    fn control_off_refuses_presence_and_remote_and_filters_events() {
+        let l = live();
+        // The queue exists before anything is pushed.
+        l.client.poll_events(0, 1).unwrap();
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        assert_eq!(
+            l.client.post_presence(&playing("x")),
+            Err(LanError::Refused("control_off".into()))
+        );
+        assert_eq!(
+            remote(&l.client, &session(), 1, 5000, None, LanRemoteOp::Next),
+            Err(LanError::Refused("control_off".into()))
+        );
+        assert_eq!(post_raw(&l.client, "/v2/presence", "{}"), 403);
+        l.fx.host.publish_host_presence(playing("Gizli çalan"));
+        l.fx.host.notify_catalog_changed();
+        let r = l.client.poll_events(0, 1).unwrap();
+        assert!(only_hint_or_keepalive(&r), "{r:?}");
+        assert_eq!(l.core.executed(), 0);
+        // Back on: the same device now sees the player and may post.
+        l.fx.host.set_device_control(&l.device, true).unwrap();
+        l.client.post_presence(&playing("y")).unwrap();
+        let r = l.client.poll_events(0, 1).unwrap();
+        assert!(
+            r.events
+                .iter()
+                .any(|e| matches!(e, LiveEvent::Player { .. }))
+                || r.resync
+        );
+    }
+
+    #[test]
+    fn a_revoke_or_control_off_while_a_command_is_in_flight_executes_nothing() {
+        for revoke in [true, false] {
+            let l = live();
+            l.core.delay_ms.store(500, Ordering::SeqCst);
+            let (c, s) = (l.client.clone(), session());
+            let t = std::thread::spawn(move || remote(&c, &s, 1, 8000, None, LanRemoteOp::Next));
+            std::thread::sleep(Duration::from_millis(150));
+            if revoke {
+                assert!(l.fx.host.revoke_device(&l.device).unwrap());
+            } else {
+                l.fx.host.set_device_control(&l.device, false).unwrap();
+            }
+            let out = t.join().unwrap();
+            assert_eq!(out, Ok(CmdOutcome::Denied), "revoke={revoke}");
+            std::thread::sleep(Duration::from_millis(700));
+            assert_eq!(l.core.executed(), 0, "revoke={revoke}");
+            // Afterwards the door stays shut.
+            assert!(remote(&l.client, &session(), 1, 5000, None, LanRemoteOp::Next).is_err());
+        }
+    }
+
+    #[test]
+    fn a_revoke_closes_an_open_long_poll_at_once() {
+        let l = live();
+        let c = l.client.clone();
+        let t = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            (c.poll_events(0, 20), start.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        l.fx.host.revoke_device(&l.device).unwrap();
+        let (res, took) = t.join().unwrap();
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        // The poll was cut by the revoke: refused or an empty answer, never news.
+        if let Ok(r) = res {
+            assert!(only_hint_or_keepalive(&r));
+        }
+    }
+
+    #[test]
+    fn the_requester_is_the_authenticated_device_and_bad_bodies_are_refused() {
+        let l = live();
+        let s = session();
+        let body = |extra: &str, op: &str| {
+            format!(
+                r#"{{"session":"{s}","n":{n},"target":"host","op":{op}{extra}}}"#,
+                n = 1 + l.core.executed() as u64 + COUNTER.fetch_add(1, Ordering::SeqCst),
+            )
+        };
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        // A spoofed requester field is accepted and thrown away.
+        let ok = body(r#","requester":"somebody-else""#, r#"{"kind":"next"}"#);
+        assert_eq!(post_raw(&l.client, "/v2/remote", &ok), 200);
+        assert_eq!(l.core.requesters.lock().unwrap().last(), Some(&l.device));
+        // Unknown op, unknown envelope field, extra field on every op shape, missing field,
+        // out-of-range values: all 400.
+        for bad in [
+            body("", r#"{"kind":"launch_missiles"}"#),
+            body(r#","admin":true"#, r#"{"kind":"next"}"#),
+            body("", r#"{"kind":"next","ms":1}"#),
+            body("", r#"{"kind":"play","x":1}"#),
+            body("", r#"{"kind":"pause","x":1}"#),
+            body("", r#"{"kind":"toggle_play","x":1}"#),
+            body("", r#"{"kind":"prev","x":1}"#),
+            body("", r#"{"kind":"seek"}"#),
+            body("", r#"{"kind":"seek","ms":1,"x":1}"#),
+            body("", r#"{"kind":"seek","ms":99999999999}"#),
+            body("", r#"{"kind":"set_volume","percent":101}"#),
+            body("", r#"{"kind":"set_volume","percent":50,"x":1}"#),
+            body("", r#"{"kind":"set_shuffle"}"#),
+            body("", r#"{"kind":"set_repeat","mode":"sometimes"}"#),
+            body("", r#"{"kind":"set_repeat","mode":"all","x":1}"#),
+            body("", r#""next""#),
+            body("", r#"{"kind":"next"}"#).replace(&s, "not-a-uuid"),
+            body("", r#"{"kind":"next"}"#).replace("\"host\"", "\"other-device\""),
+        ] {
+            assert_eq!(post_raw(&l.client, "/v2/remote", &bad), 400, "{bad}");
+        }
+        // Every accepted op shape.
+        for op in [
+            r#"{"kind":"play"}"#,
+            r#"{"kind":"pause"}"#,
+            r#"{"kind":"toggle_play"}"#,
+            r#"{"kind":"prev"}"#,
+            r#"{"kind":"seek","ms":5000}"#,
+            r#"{"kind":"set_volume","percent":100}"#,
+            r#"{"kind":"set_shuffle","on":true}"#,
+            r#"{"kind":"set_repeat","mode":"one"}"#,
+        ] {
+            assert_eq!(
+                post_raw(&l.client, "/v2/remote", &body("", op)),
+                200,
+                "{op}"
+            );
+        }
+        assert_eq!(post_raw(&l.client, "/v2/remote", "not json"), 400);
+    }
+
+    #[test]
+    fn replays_out_of_order_stale_and_expired_commands() {
+        let l = live();
+        let s = session();
+        assert_eq!(
+            remote(&l.client, &s, 2, 5000, None, LanRemoteOp::Next),
+            Ok(CmdOutcome::Applied)
+        );
+        assert_eq!(l.core.executed(), 1);
+        // The same n again: the recorded answer, no second execution.
+        assert_eq!(
+            remote(&l.client, &s, 2, 5000, None, LanRemoteOp::Next),
+            Ok(CmdOutcome::Applied)
+        );
+        // An older n arriving late never runs.
+        assert_eq!(
+            remote(&l.client, &s, 1, 5000, None, LanRemoteOp::Prev),
+            Ok(CmdOutcome::Stale)
+        );
+        assert_eq!(l.core.executed(), 1);
+        // The sender saw another track.
+        assert_eq!(
+            remote(&l.client, &s, 3, 5000, Some(99), LanRemoteOp::Next),
+            Ok(CmdOutcome::Stale)
+        );
+        assert_eq!(
+            remote(&l.client, &s, 4, 5000, Some(1), LanRemoteOp::Next),
+            Ok(CmdOutcome::Applied)
+        );
+        // The player is slow and the deadline passes before it judges the command.
+        l.core.delay_ms.store(300, Ordering::SeqCst);
+        let before = l.core.executed();
+        assert_eq!(
+            remote(&l.client, &s, 5, 20, None, LanRemoteOp::Next),
+            Ok(CmdOutcome::Expired)
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(l.core.executed(), before);
+    }
+
+    #[test]
+    fn private_presence_leaks_no_track_information() {
+        let l = live();
+        let mut p = playing("Gizli şarkı");
+        p.private = true;
+        l.client.post_presence(&p).unwrap();
+        let stored = l.fx.host.device_presence(&l.device).unwrap().report;
+        assert!(stored.private && stored.track.is_none());
+        assert_eq!(stored.position_ms, 0);
+        assert!(!stored.playing && stored.duration_ms.is_none());
+        // The host's own report is stripped the same way before it is relayed.
+        l.client.poll_events(0, 1).unwrap();
+        l.fx.host.publish_host_presence(p);
+        let r = l.client.poll_events(0, 1).unwrap();
+        let text = serde_json::to_string(&r).unwrap();
+        assert!(
+            !text.contains("Gizli şarkı") && !text.contains("ytvideo0001"),
+            "{text}"
+        );
+        assert!(text.contains("\"private\":true"));
+        // Text from a device is cleaned and bounded; a foreign provider loses its track.
+        let mut q = playing(&format!("A\u{7}{}", "b".repeat(2000)));
+        q.track.as_mut().unwrap().id = "../etc".into();
+        l.client.post_presence(&q).unwrap();
+        assert!(
+            l.fx.host
+                .device_presence(&l.device)
+                .unwrap()
+                .report
+                .track
+                .is_none()
+        );
+        let mut q = playing(&format!("A\u{7}{}", "b".repeat(2000)));
+        q.volume_pct = 9999;
+        l.client.post_presence(&q).unwrap();
+        let rep = l.fx.host.device_presence(&l.device).unwrap().report;
+        let t = rep.track.unwrap();
+        assert!(t.title.chars().count() <= 512 && !t.title.contains('\u{7}'));
+        assert_eq!(rep.volume_pct, 200);
+    }
+
+    #[test]
+    fn oversized_and_malformed_bodies_are_refused() {
+        let l = live();
+        let big = format!(r#"{{"private":false,"x":"{}"}}"#, "a".repeat(40 * 1024));
+        assert_eq!(post_raw(&l.client, "/v2/presence", &big), 413);
+        let big = format!(r#"{{"session":"{}"}}"#, "a".repeat(20 * 1024));
+        assert_eq!(post_raw(&l.client, "/v2/remote", &big), 413);
+        assert_eq!(
+            post_raw(&l.client, "/v2/presence", r#"{"surprise":1}"#),
+            400
+        );
+        // Wrong method.
+        let (st, _) = l
+            .client
+            .raw("GET", "/v2/remote", &[], vec![], true)
+            .unwrap();
+        assert_eq!(st, 405);
+        // No token, no answer.
+        let (st, _) = l
+            .client
+            .raw("GET", "/v2/events", &[], vec![], false)
+            .unwrap();
+        assert_eq!(st, 401);
+    }
+
+    #[test]
+    fn a_library_write_reaches_the_device_as_a_catalog_hint_without_any_notify() {
+        let fx = Fixture::new();
+        fx.host_store.lan_set_publish_likes(true).unwrap();
+        fx.start();
+        let rec = fx.pair();
+        let client = fx.receiver.client(&rec.host_id).unwrap();
+        let first = client.poll_events(0, 1).unwrap();
+        let since = first.seq;
+        let c = client.clone();
+        let t = std::thread::spawn(move || {
+            let at = std::time::Instant::now();
+            loop {
+                let r = c.poll_events(since, 5).unwrap();
+                if r.events
+                    .iter()
+                    .any(|e| matches!(e, LiveEvent::CatalogHint { .. }))
+                {
+                    return at.elapsed();
+                }
+                if at.elapsed() > Duration::from_secs(12) {
+                    return at.elapsed();
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        // A store-only write: no host call, no event, like the MCP or an import would do.
+        let rev = fx.host.catalog_revision().unwrap();
+        fx.host_store.like(&yt_track("ytvideo0009")).unwrap();
+        let took = t.join().unwrap();
+        assert!(took < Duration::from_secs(4), "{took:?}");
+        assert!(fx.host.catalog_revision().unwrap() > rev);
+    }
+
+    #[test]
+    fn a_since_the_host_does_not_know_gets_an_explicit_resync() {
+        let l = live();
+        l.fx.host.publish_host_presence(playing("Şimdi"));
+        let r = l.client.poll_events(987_654, 1).unwrap();
+        assert!(r.resync);
+        assert!(
+            r.events
+                .iter()
+                .any(|e| matches!(e, LiveEvent::CatalogHint { .. }))
+        );
+    }
+
+    #[test]
+    fn long_polls_are_capped_and_leave_room_for_media_and_catalog() {
+        let fx = Fixture::new();
+        fx.start();
+        fx.pair();
+        let mut clients = vec![fx.receiver.client(&fx.host_id()).unwrap()];
+        for _ in 0..5 {
+            let rx = Arc::new(LanReceiver::new(
+                Store::open_in_memory().unwrap(),
+                Arc::new(MemoryTokenStore::default()),
+                fx._dir.path().join(uuid()),
+                ReceiverConfig {
+                    allow_loopback: true,
+                    ..ReceiverConfig::default()
+                },
+            ));
+            let (_o, s) = fx.host.open_pairing().unwrap();
+            let rec = rx.pair(&s, "Başka").unwrap();
+            clients.push(rx.client(&rec.host_id).unwrap());
+        }
+        let mut threads = Vec::new();
+        for c in clients.iter().take(4) {
+            let c = c.clone();
+            threads.push(std::thread::spawn(move || c.poll_events(0, 3)));
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        // The fifth long poll finds no slot.
+        assert_eq!(
+            clients[4].poll_events(0, 1),
+            Err(LanError::Refused("busy".into()))
+        );
+        // Media and catalog requests still get through while four polls are open.
+        assert!(clients[5].catalog(None, None, 10).is_ok());
+        let id = fx.published[0].0.clone();
+        assert!(clients[5].head_audio(&id).is_ok());
+        for t in threads {
+            assert!(t.join().unwrap().is_ok());
+        }
+    }
+
+    #[test]
+    fn the_host_can_queue_commands_for_a_connected_device_only() {
+        let l = live();
+        // Nobody polls yet.
+        assert_eq!(
+            l.fx.host.send_command(&l.device, LanRemoteOp::Next, None),
+            Err(flowy_lan::SendError::Offline)
+        );
+        l.client.poll_events(0, 1).unwrap();
+        l.fx.host
+            .send_command(&l.device, LanRemoteOp::SetVolume { percent: 40 }, Some(2))
+            .unwrap();
+        let r = l.client.poll_events(0, 1).unwrap();
+        assert!(r.events.iter().any(|e| matches!(
+            e,
+            LiveEvent::Command {
+                op: LanRemoteOp::SetVolume { percent: 40 },
+                expect_gen: Some(2),
+                ..
+            }
+        )));
+        // The queue is bounded.
+        let mut busy = false;
+        for _ in 0..40 {
+            if l.fx.host.send_command(&l.device, LanRemoteOp::Next, None)
+                == Err(flowy_lan::SendError::Busy)
+            {
+                busy = true;
+            }
+        }
+        assert!(busy);
+        // Control off: nothing more can be sent, and what was queued is gone.
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        assert_eq!(
+            l.fx.host.send_command(&l.device, LanRemoteOp::Next, None),
+            Err(flowy_lan::SendError::Denied)
+        );
+        let r = l.client.poll_events(r.seq, 1).unwrap();
+        assert!(only_hint_or_keepalive(&r));
+    }
+
+    // ----- rediscovery -----
+
+    fn other_host(data_dir: PathBuf, device: Option<(&str, [u8; 32])>) -> (Arc<LanHost>, Store) {
+        let store = Store::open_in_memory().unwrap();
+        let lib = LocalLibrary::new(store.clone(), data_dir.join("covers"));
+        if let Some((id, digest)) = device {
+            store.lan_add_device(id, "kopya", &digest).unwrap();
+        }
+        let h = Arc::new(
+            LanHost::new(
+                store.clone(),
+                lib,
+                data_dir.join("host-data"),
+                Arc::new(FixedApprover(true)),
+                HostConfig {
+                    allow_loopback: true,
+                    ..HostConfig::default()
+                },
+            )
+            .unwrap(),
+        );
+        h.start(LOCALHOST, Some(0)).unwrap();
+        (h, store)
+    }
+
+    #[test]
+    fn a_candidate_is_believed_only_after_pinned_tls_and_the_host_id_match() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let real_port = fx.host.local_addr().unwrap().port();
+        // The stored address is stale (the host moved).
+        fx.receiver.set_endpoint(&hid, LOCALHOST.into(), 1).unwrap();
+        let stored = || fx.receiver.hosts().unwrap()[0].clone();
+
+        // 1. A different certificate (an impostor) at the announced address.
+        let dir_b = tempfile::tempdir().unwrap();
+        let (b, _) = other_host(dir_b.path().to_path_buf(), None);
+        let bp = b.local_addr().unwrap().port();
+        assert_eq!(
+            fx.receiver
+                .verify_and_set_endpoint(&hid, LOCALHOST.into(), bp),
+            Err(LanError::FingerprintMismatch)
+        );
+        assert_eq!((stored().address.as_str(), stored().port), ("127.0.0.1", 1));
+
+        // 2. The right certificate but another host id (a copy of the identity files).
+        let dir_c = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir_c.path().join("host-data")).unwrap();
+        for e in std::fs::read_dir(fx._dir.path().join("host-data")).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_file() {
+                std::fs::copy(e.path(), dir_c.path().join("host-data").join(e.file_name()))
+                    .unwrap();
+            }
+        }
+        let digest = fx.host_store.lan_active_device_digests().unwrap()[0].1;
+        let (c, _) = other_host(
+            dir_c.path().to_path_buf(),
+            Some((rec.device_id.as_str(), digest)),
+        );
+        let cp = c.local_addr().unwrap().port();
+        assert_ne!(c.host_id(), hid);
+        assert!(matches!(
+            fx.receiver
+                .verify_and_set_endpoint(&hid, LOCALHOST.into(), cp),
+            Err(LanError::Protocol(_))
+        ));
+        assert_eq!(stored().port, 1);
+
+        // 3. A public address is refused before any connection.
+        assert!(
+            fx.receiver
+                .verify_and_set_endpoint(&hid, "8.8.8.8".parse().unwrap(), 4000)
+                .is_err()
+        );
+
+        // 4. The real host: verified, then stored.
+        assert_eq!(
+            fx.receiver
+                .verify_and_set_endpoint(&hid, LOCALHOST.into(), real_port),
+            Ok(true)
+        );
+        assert_eq!(stored().port, real_port);
+        assert_eq!(
+            fx.receiver
+                .verify_and_set_endpoint(&hid, LOCALHOST.into(), real_port),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_udp_announcement_moves_the_address_only_when_it_is_the_real_host() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let real_port = fx.host.local_addr().unwrap().port();
+        fx.receiver.set_endpoint(&hid, LOCALHOST.into(), 1).unwrap();
+        let changed = Arc::new(AtomicUsize::new(0));
+        let c2 = changed.clone();
+        let d = Discovery::start(
+            fx.receiver.clone(),
+            LOCALHOST,
+            0,
+            true,
+            Arc::new(move |_| {
+                c2.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap();
+        let sock = std::net::UdpSocket::bind((LOCALHOST, 0)).unwrap();
+        let send = |host: &str, port: u16| {
+            let a = serde_json::json!({"v":1,"host_id":host,"port":port}).to_string();
+            sock.send_to(a.as_bytes(), (LOCALHOST, d.port())).unwrap();
+        };
+        // A spoof: right id, a port nobody (or somebody else) serves. Then oversized junk.
+        send(&hid, 2);
+        sock.send_to(&vec![b'x'; 2000], (LOCALHOST, d.port()))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(fx.receiver.hosts().unwrap()[0].port, 1);
+        assert_eq!(changed.load(Ordering::SeqCst), 0);
+        // The real one (the gate lets the next verification through after its spacing).
+        std::thread::sleep(Duration::from_millis(2200));
+        send(&hid, real_port);
+        let mut ok = false;
+        for _ in 0..40 {
+            if fx.receiver.hosts().unwrap()[0].port == real_port {
+                ok = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(ok);
+        assert_eq!(changed.load(Ordering::SeqCst), 1);
+        d.stop();
+    }
+}

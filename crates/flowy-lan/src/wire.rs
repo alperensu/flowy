@@ -177,6 +177,393 @@ impl PairingString {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// v2 (S1): live events, presence and basic remote control. Nothing here writes to a library.
+
+pub const PROTO_V2: u32 = 2;
+/// Largest `POST /v2/presence` body.
+pub const MAX_PRESENCE_BYTES: usize = 32 * 1024;
+/// Largest `POST /v2/remote` body.
+pub const MAX_REMOTE_BODY: usize = 16 * 1024;
+/// Largest `GET /v2/events` response, and its event count.
+pub const MAX_EVENTS_BYTES: usize = 256 * 1024;
+pub const MAX_EVENTS_PER_POLL: usize = 64;
+/// Commands waiting for one target device.
+pub const MAX_QUEUED_COMMANDS_PER_TARGET: usize = 32;
+/// Long polls open at the same time over all devices (the rest of the 16 connections stay free
+/// for media and catalog requests).
+pub const MAX_LONG_POLLS: usize = 4;
+pub const MAX_WAIT_SECS: u64 = 20;
+/// A command is dead this long after the host accepted it.
+pub const MAX_COMMAND_TTL_MS: u64 = 10_000;
+pub const DEFAULT_COMMAND_TTL_MS: u64 = 5_000;
+/// UDP announcement: never more than this many bytes.
+pub const MAX_UDP_ANNOUNCE: usize = 512;
+/// UDP port of the announcement (directed broadcast on the shared interface's subnet).
+pub const UDP_ANNOUNCE_PORT: u16 = 47_615;
+/// `target` of a command for the host itself.
+pub const TARGET_HOST: &str = "host";
+/// Device name used in events for the host.
+pub const FROM_HOST: &str = "host";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloPerms {
+    /// This device may use presence and remote control.
+    pub control: bool,
+    /// Always false in S1 (no remote library writes).
+    pub edits: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloLimits {
+    pub max_presence_bytes: usize,
+    pub max_remote_body: usize,
+    pub max_events_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloResponse {
+    pub proto: u32,
+    pub host_id: String,
+    pub catalog_revision: i64,
+    pub perms: HelloPerms,
+    pub caps: Vec<String>,
+    pub server_now_ms: u64,
+    pub limits: HelloLimits,
+}
+
+/// What a device is playing. A `private` report carries nothing else about the track.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceReport {
+    #[serde(default)]
+    pub private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<PresenceTrack>,
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub playing: bool,
+    /// Playback generation: changes whenever another track starts.
+    #[serde(default, rename = "gen")]
+    pub playback_gen: u64,
+    /// Volume in whole percent as the sender's own scale (0..=200: a phone may boost above 100).
+    #[serde(default)]
+    pub volume_pct: u32,
+    #[serde(default)]
+    pub shuffle: bool,
+    /// `"off"`, `"all"` or `"one"`.
+    #[serde(default = "repeat_off")]
+    pub repeat: String,
+    /// The sender lets other devices drive its playback.
+    #[serde(default)]
+    pub accepting_control: bool,
+    #[serde(default)]
+    pub sent_at_ms: u64,
+}
+
+fn repeat_off() -> String {
+    "off".to_string()
+}
+
+/// A track as presence names it: provider and id only decide the cover (derived locally by the
+/// reader), the text is for display. No URL ever travels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceTrack {
+    pub provider: String,
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+}
+
+/// Highest volume a remote command may set; presence may report up to the phone's boost.
+pub const MAX_REMOTE_VOLUME_PCT: u64 = 100;
+pub const MAX_PRESENCE_VOLUME_PCT: u32 = 200;
+pub const MAX_PRESENCE_TITLE: usize = 512;
+pub const MAX_PRESENCE_ARTIST: usize = 256;
+
+fn clean_text(s: &str, max: usize) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn ident_ok(provider: &str, id: &str) -> bool {
+    match provider {
+        "ytmusic" => flowy_ytmusic::is_valid_video_id(id),
+        "local" => flowy_store::is_uuid_like(id),
+        // `lan:<host>:<track>` style ids of a mirrored track.
+        "lan" => {
+            id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+        }
+        _ => false,
+    }
+}
+
+impl PresenceReport {
+    /// A report that says nothing but "private".
+    pub fn private_only(accepting_control: bool) -> Self {
+        Self {
+            private: true,
+            track: None,
+            position_ms: 0,
+            duration_ms: None,
+            playing: false,
+            playback_gen: 0,
+            volume_pct: 0,
+            shuffle: false,
+            repeat: repeat_off(),
+            accepting_control,
+            sent_at_ms: 0,
+        }
+    }
+
+    /// The report as the host may store and relay it. A private report is stripped to
+    /// `{private: true}`; text is cleaned and bounded; an unknown provider or a malformed id
+    /// drops the track. `None` is never returned for a well-formed body: a bad track only
+    /// loses the track.
+    pub fn sanitized(mut self) -> Self {
+        if self.private {
+            return Self::private_only(self.accepting_control);
+        }
+        self.track = self.track.take().and_then(|t| {
+            ident_ok(&t.provider, &t.id).then(|| PresenceTrack {
+                title: clean_text(&t.title, MAX_PRESENCE_TITLE),
+                artist: clean_text(&t.artist, MAX_PRESENCE_ARTIST),
+                provider: t.provider,
+                id: t.id,
+            })
+        });
+        if let Some(d) = self.duration_ms {
+            self.duration_ms = Some(d.min(86_400_000));
+        }
+        self.position_ms = self.position_ms.min(86_400_000);
+        self.volume_pct = self.volume_pct.min(MAX_PRESENCE_VOLUME_PCT);
+        if !matches!(self.repeat.as_str(), "off" | "all" | "one") {
+            self.repeat = repeat_off();
+        }
+        self
+    }
+}
+
+/// Playback commands a paired device may send. A closed set: nothing here can queue, play a
+/// chosen track or touch a library.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LanRemoteOp {
+    Play,
+    Pause,
+    TogglePlay,
+    Next,
+    Prev,
+    Seek {
+        ms: u64,
+    },
+    /// Whole percent, 0..=100: a remote device can never raise the volume above 100%.
+    SetVolume {
+        percent: u8,
+    },
+    SetShuffle {
+        on: bool,
+    },
+    SetRepeat {
+        mode: RepeatWire,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatWire {
+    Off,
+    All,
+    One,
+}
+
+impl LanRemoteOp {
+    /// Strict parse: the object must hold exactly the fields of its kind. Unknown kinds,
+    /// unknown or missing fields and out-of-range values are refused.
+    pub fn parse(v: &serde_json::Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let kind = o.get("kind")?.as_str()?;
+        let only = |extra: &[&str]| {
+            o.keys().all(|k| k == "kind" || extra.contains(&k.as_str()))
+                && extra.iter().all(|e| o.contains_key(*e))
+        };
+        Some(match kind {
+            "play" if only(&[]) => Self::Play,
+            "pause" if only(&[]) => Self::Pause,
+            "toggle_play" if only(&[]) => Self::TogglePlay,
+            "next" if only(&[]) => Self::Next,
+            "prev" if only(&[]) => Self::Prev,
+            "seek" if only(&["ms"]) => Self::Seek {
+                ms: o.get("ms")?.as_u64().filter(|m| *m <= 86_400_000)?,
+            },
+            "set_volume" if only(&["percent"]) => Self::SetVolume {
+                percent: u8::try_from(
+                    o.get("percent")?
+                        .as_u64()
+                        .filter(|p| *p <= MAX_REMOTE_VOLUME_PCT)?,
+                )
+                .ok()?,
+            },
+            "set_shuffle" if only(&["on"]) => Self::SetShuffle {
+                on: o.get("on")?.as_bool()?,
+            },
+            "set_repeat" if only(&["mode"]) => Self::SetRepeat {
+                mode: match o.get("mode")?.as_str()? {
+                    "off" => RepeatWire::Off,
+                    "all" => RepeatWire::All,
+                    "one" => RepeatWire::One,
+                    _ => return None,
+                },
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// `POST /v2/remote` body as a client builds it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RemoteRequestOut {
+    pub session: String,
+    pub n: u64,
+    pub expires_in_ms: u64,
+    pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expect_gen: Option<u64>,
+    pub op: LanRemoteOp,
+}
+
+/// `POST /v2/remote` body as the host reads it. The sender's identity is never read from it:
+/// a `requester` field is accepted and discarded; the host stamps the authenticated device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteRequestIn {
+    pub session: String,
+    pub n: u64,
+    pub ttl_ms: u64,
+    pub target: String,
+    pub expect_gen: Option<u64>,
+    pub op: LanRemoteOp,
+}
+
+impl RemoteRequestIn {
+    /// Strict parse of the envelope (any field other than the known ones is a refusal).
+    pub fn parse(v: &serde_json::Value) -> Option<Self> {
+        let o = v.as_object()?;
+        const KNOWN: [&str; 7] = [
+            "session",
+            "n",
+            "expires_in_ms",
+            "target",
+            "expect_gen",
+            "op",
+            "requester",
+        ];
+        if !o.keys().all(|k| KNOWN.contains(&k.as_str())) {
+            return None;
+        }
+        let session = o.get("session")?.as_str()?.to_string();
+        if !flowy_store::is_uuid_like(&session) {
+            return None;
+        }
+        let ttl_ms = match o.get("expires_in_ms") {
+            None | Some(serde_json::Value::Null) => DEFAULT_COMMAND_TTL_MS,
+            Some(v) => v.as_u64()?.clamp(1, MAX_COMMAND_TTL_MS),
+        };
+        let expect_gen = match o.get("expect_gen") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => Some(v.as_u64()?),
+        };
+        let target = o.get("target")?.as_str()?.to_string();
+        if target.is_empty() || target.len() > 64 {
+            return None;
+        }
+        Some(Self {
+            session,
+            n: o.get("n")?.as_u64()?,
+            ttl_ms,
+            target,
+            expect_gen,
+            op: LanRemoteOp::parse(o.get("op")?)?,
+        })
+    }
+}
+
+/// How a command ended at its execution point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CmdOutcome {
+    Applied,
+    /// The playing track is not the one the sender saw, or an older `n` arrived late.
+    Stale,
+    /// The deadline passed before the command could run.
+    Expired,
+    /// Permission was gone, the target does not accept control, or a guest lock applies.
+    Denied,
+    TargetOffline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteReply {
+    pub outcome: CmdOutcome,
+    #[serde(default, rename = "gen", skip_serializing_if = "Option::is_none")]
+    pub playback_gen: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LiveEvent {
+    /// The host's catalog changed: refresh the mirror.
+    CatalogHint {
+        revision: i64,
+    },
+    /// What the host (`from == "host"`) is playing.
+    Player {
+        from: String,
+        presence: PresenceReport,
+    },
+    /// The host asks this device to run a command. `ttl_ms` is what was left of the deadline
+    /// when the event was written; the receiver counts it from the moment it arrives.
+    Command {
+        session: String,
+        n: u64,
+        ttl_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expect_gen: Option<u64>,
+        op: LanRemoteOp,
+    },
+    Keepalive,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventsResponse {
+    /// Pass this as `since` next time.
+    pub seq: u64,
+    /// `since` was older than what the host still holds (or newer than it knows): the events
+    /// are a fresh snapshot, not a continuation.
+    #[serde(default)]
+    pub resync: bool,
+    pub events: Vec<LiveEvent>,
+}
+
+/// The UDP announcement a host broadcasts: who it is and where its server listens. It is only a
+/// hint; the receiver verifies the candidate over pinned TLS before it believes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Announce {
+    pub v: u32,
+    pub host_id: String,
+    pub port: u16,
+}
+
 /// Content type of a served audio file by container.
 pub fn audio_mime(container: &str) -> &'static str {
     match container {

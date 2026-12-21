@@ -9,8 +9,9 @@ use reqwest::redirect::Policy;
 
 use crate::tls::{FINGERPRINT_MISMATCH, pinned_client_config};
 use crate::wire::{
-    CatalogPage, ErrorBody, MAX_CATALOG_BYTES, MAX_COVER_BYTES, MAX_PAGE, MAX_PAIR_BODY,
-    PairRequest, PairResponse,
+    CatalogPage, ErrorBody, EventsResponse, HelloResponse, MAX_CATALOG_BYTES, MAX_COVER_BYTES,
+    MAX_EVENTS_BYTES, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY, PairRequest,
+    PairResponse, PresenceReport, RemoteReply, RemoteRequestOut,
 };
 
 /// Reads at most `limit` bytes of a response body (a longer one is refused before parsing).
@@ -204,6 +205,72 @@ impl LanClient {
             return Err(LanError::Protocol("sayfa çok uzun".into()));
         }
         Ok(page)
+    }
+
+    /// `GET /v2/hello`. An older host (v0.4.2) answers 404: [`LanError::NotFound`], and the
+    /// caller stays in v1 mode.
+    pub fn hello(&self) -> Result<HelloResponse, LanError> {
+        let resp = self
+            .authed(self.http.get(format!("{}/v2/hello", self.base)))
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, 16 * 1024)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+    }
+
+    /// `GET /v2/events`: waits up to `wait` seconds (1..=20) for news after `since`.
+    pub fn poll_events(&self, since: u64, wait: u64) -> Result<EventsResponse, LanError> {
+        let resp = self
+            .authed(self.http.get(format!("{}/v2/events", self.base)))
+            .query(&[("since", since.to_string()), ("wait", wait.to_string())])
+            .timeout(Duration::from_secs(wait.min(20) + 15))
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, MAX_EVENTS_BYTES)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+    }
+
+    /// `POST /v2/presence`: what this device plays (bounded to what the host accepts).
+    pub fn post_presence(&self, report: &PresenceReport) -> Result<(), LanError> {
+        let body = serde_json::to_vec(report).map_err(|e| LanError::Other(e.to_string()))?;
+        if body.len() > MAX_PRESENCE_BYTES {
+            return Err(LanError::Protocol("durum çok büyük".into()));
+        }
+        let resp = self
+            .authed(self.http.post(format!("{}/v2/presence", self.base)))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        Ok(())
+    }
+
+    /// `POST /v2/remote`: a playback command for the host.
+    pub fn post_remote(&self, req: &RemoteRequestOut) -> Result<RemoteReply, LanError> {
+        let body = serde_json::to_vec(req).map_err(|e| LanError::Other(e.to_string()))?;
+        if body.len() > MAX_REMOTE_BODY {
+            return Err(LanError::Protocol("komut çok büyük".into()));
+        }
+        let resp = self
+            .authed(self.http.post(format!("{}/v2/remote", self.base)))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, 4 * 1024)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
     }
 
     /// Opens the audio stream; the caller reads the body. `range` is a `Range` header value,
@@ -434,16 +501,25 @@ mod limit_tests {
 /// is replaced by `"unknown"`: remote text is never kept, logged or shown.
 const KNOWN_ERROR_CODES: &[&str] = &[
     "bad_cursor",
+    "bad_record",
     "bad_request",
+    "batch_conflict",
     "busy",
+    "clock_skew",
+    "control_off",
     "denied",
+    "edits_off",
+    "expired",
+    "generation",
     "forbidden",
     "internal",
     "invalid_code",
     "method",
     "not_found",
     "pairing_closed",
+    "quota",
     "rate_limited",
+    "stale",
     "stale_cursor",
     "stopped",
     "timeout",

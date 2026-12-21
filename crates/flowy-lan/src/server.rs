@@ -33,18 +33,53 @@ use rand::rngs::StdRng;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 
+use crate::hub::{Begin, LiveHub, QueueError, RateKind};
 use crate::pairing::{Attempt, PairApproval, PairApprover, Pairing, PairingOffer};
+use crate::remote::{RemoteExec, RemoteHandler};
 use crate::stream::{HostBody, TimedIo, pump_reader};
 use crate::tls::HostIdentity;
 use crate::wire::{
-    CatalogPage, CatalogRow, DEFAULT_PAGE, ErrorBody, MAX_CONNECTIONS, MAX_COVER_BYTES,
-    MAX_HEADER_BYTES, MAX_PAGE, MAX_PAIR_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE,
-    PAIR_WINDOW_SECS, PairRequest, PairResponse, PairingString, audio_mime, clean_label,
+    CatalogPage, CatalogRow, CmdOutcome, DEFAULT_COMMAND_TTL_MS, DEFAULT_PAGE, ErrorBody,
+    EventsResponse, FROM_HOST, HelloLimits, HelloPerms, HelloResponse, LanRemoteOp, LiveEvent,
+    MAX_CONNECTIONS, MAX_COVER_BYTES, MAX_EVENTS_BYTES, MAX_HEADER_BYTES, MAX_LONG_POLLS, MAX_PAGE,
+    MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE,
+    MAX_WAIT_SECS, PAIR_WINDOW_SECS, PROTO_V2, PairRequest, PairResponse, PairingString,
+    PresenceReport, RemoteReply, RemoteRequestIn, TARGET_HOST, audio_mime, clean_label,
     is_private_lan_ipv4,
 };
+
+/// Called (on a host worker thread) with the device id whenever a device's presence changed.
+pub type PresenceCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// How often the library watcher looks at the store, and how long a burst of writes may
+/// settle before the catalog revision is recomputed.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(500);
+/// A device that polled this recently is reachable for a command.
+const ONLINE_WITHIN: Duration = Duration::from_secs(45);
+/// The watcher only works while some device polled this recently.
+const WATCH_WHILE_POLLED: Duration = Duration::from_secs(60);
+
+/// Why the host could not queue a command for a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SendError {
+    #[error("cihazın çalmayı yönetme izni kapalı")]
+    Denied,
+    #[error("cihaz şu an bağlı değil")]
+    Offline,
+    #[error("cihazın komut kuyruğu dolu")]
+    Busy,
+}
+
+/// A device's last presence as the host holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevicePresence {
+    pub report: PresenceReport,
+    pub age: Duration,
+}
 
 /// Host tuning. The defaults are the product values; tests shorten the timers.
 #[derive(Debug, Clone)]
@@ -100,6 +135,20 @@ struct Shared {
     scope_epoch: Arc<AtomicU64>,
     /// Set on stop: every live stream ends.
     stopped: Mutex<Arc<AtomicBool>>,
+    /// Live events, presences and replay windows (S1).
+    hub: LiveHub,
+    /// Bumped after the store write (under the gate) whenever a device's permission changes or
+    /// the host stops; a command that sees it move re-reads the permission before it runs.
+    perm_epoch: AtomicU64,
+    /// Long polls open at once (the rest of the connection pool stays free for media).
+    lp_slots: Arc<Semaphore>,
+    handler: Mutex<Option<Arc<dyn RemoteHandler>>>,
+    on_presence: Mutex<Option<PresenceCallback>>,
+    /// Wakes the library watcher at once.
+    kick: Notify,
+    /// Session id and counter of the commands the host itself sends to devices.
+    cmd_session: String,
+    cmd_seq: AtomicU64,
 }
 
 struct Running {
@@ -107,6 +156,7 @@ struct Running {
     stop: Arc<AtomicBool>,
     shutdown: watch::Sender<bool>,
     thread: std::thread::JoinHandle<()>,
+    announcer: Option<std::thread::JoinHandle<()>>,
 }
 
 /// The LAN host. Cheap to share behind an `Arc`.
@@ -142,6 +192,14 @@ impl LanHost {
                 revision: Mutex::default(),
                 scope_epoch: Arc::new(AtomicU64::new(0)),
                 stopped: Mutex::new(Arc::new(AtomicBool::new(false))),
+                hub: LiveHub::new(),
+                perm_epoch: AtomicU64::new(0),
+                lp_slots: Arc::new(Semaphore::new(MAX_LONG_POLLS)),
+                handler: Mutex::new(None),
+                on_presence: Mutex::new(None),
+                kick: Notify::new(),
+                cmd_session: uuid::Uuid::new_v4().to_string(),
+                cmd_seq: AtomicU64::new(0),
             }),
             data_dir: data_dir.into(),
             run: Mutex::new(None),
@@ -225,11 +283,19 @@ impl LanHost {
                 rt.shutdown_timeout(Duration::from_secs(2));
             })
             .context("LAN sunucu iş parçacığı başlatılamadı")?;
+        let announcer = crate::discovery::spawn_announcer(
+            self.shared.store.clone(),
+            self.shared.host_id.clone(),
+            bind,
+            addr.port(),
+            stop.clone(),
+        );
         *run = Some(Running {
             addr,
             stop,
             shutdown,
             thread,
+            announcer,
         });
         Ok(addr)
     }
@@ -252,9 +318,14 @@ impl LanHost {
                 // this (and the session is over right after) or sees the stop flag.
                 let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
                 r.stop.store(true, Ordering::SeqCst);
+                self.shared.perm_epoch.fetch_add(1, Ordering::SeqCst);
             }
             let _ = r.shutdown.send(true);
+            self.shared.hub.notify.notify_waiters();
             let _ = r.thread.join();
+            if let Some(a) = r.announcer {
+                let _ = a.join();
+            }
         }
     }
 
@@ -298,6 +369,9 @@ impl LanHost {
         // this (and is cancelled below) or sees the revoked device afterwards.
         let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
         let done = self.shared.store.lan_revoke_device(device_id)?;
+        // After the store write: a command that sees the new epoch re-reads the permission.
+        self.shared.perm_epoch.fetch_add(1, Ordering::SeqCst);
+        self.shared.hub.drop_device(device_id);
         if let Some(flag) = self
             .shared
             .cancel
@@ -321,6 +395,7 @@ impl LanHost {
             .revision
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
+        self.shared.kick.notify_one();
     }
 
     fn bump_scope(&self) {
@@ -374,6 +449,109 @@ impl LanHost {
             .revision
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
+        self.shared.kick.notify_one();
+    }
+
+    /// The library changed (a like, a playlist edit, an import): recompute the catalog revision
+    /// soon and, if it moved, tell the connected devices. Cheap and never blocks; unlike
+    /// [`LanHost::invalidate_catalog`] it does not touch the publish scope, so responses that
+    /// are on their way are not cut. The host also notices store writes by itself (the watcher),
+    /// so a caller that cannot reach this still gets the hint within a second or two.
+    pub fn notify_catalog_changed(&self) {
+        self.shared.kick.notify_one();
+    }
+
+    /// Turns "may drive playback" on or off for a device. Off: its presence, its queued
+    /// commands and its open long poll's player events go at once, and a command that is on
+    /// its way finds the permission gone at its execution point.
+    pub fn set_device_control(&self, device_id: &str, allow: bool) -> anyhow::Result<bool> {
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        let done = self.shared.store.lan_set_device_control(device_id, allow)?;
+        self.shared.perm_epoch.fetch_add(1, Ordering::SeqCst);
+        if !allow {
+            self.shared.hub.drop_control_state(device_id);
+        } else {
+            self.shared.hub.notify.notify_waiters();
+        }
+        Ok(done)
+    }
+
+    /// Installs what runs a remote command on the application's player thread.
+    pub fn set_remote_handler(&self, handler: Arc<dyn RemoteHandler>) {
+        *self
+            .shared
+            .handler
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(handler);
+    }
+
+    /// Called whenever a device posts a presence.
+    pub fn on_presence(&self, cb: PresenceCallback) {
+        *self
+            .shared
+            .on_presence
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(cb);
+    }
+
+    /// Publishes what this computer plays to every device that may see it. A private report
+    /// is reduced to `{private: true}` here, whatever the caller built.
+    pub fn publish_host_presence(&self, report: PresenceReport) {
+        self.shared.hub.push_host_presence(report.sanitized());
+    }
+
+    /// The last presence a device posted (none after it was revoked or control was turned
+    /// off).
+    pub fn device_presence(&self, device_id: &str) -> Option<DevicePresence> {
+        self.shared
+            .hub
+            .presence_of(device_id)
+            .map(|(report, at)| DevicePresence {
+                report,
+                age: at.elapsed(),
+            })
+    }
+
+    /// The device has a long poll open or had one a moment ago.
+    pub fn device_online(&self, device_id: &str) -> bool {
+        self.shared
+            .hub
+            .polled_within(device_id, ONLINE_WITHIN, Instant::now())
+    }
+
+    /// Asks a device to run a playback command. It is queued for the device's long poll; the
+    /// host cannot see the result (the device's next presence shows it). The command is dead
+    /// after five seconds.
+    pub fn send_command(
+        &self,
+        device_id: &str,
+        op: LanRemoteOp,
+        expect_gen: Option<u64>,
+    ) -> Result<(), SendError> {
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        match self.shared.store.lan_device_permissions(device_id) {
+            Ok(Some((true, true))) => {}
+            _ => return Err(SendError::Denied),
+        }
+        let now = Instant::now();
+        if !self.shared.hub.polled_within(device_id, ONLINE_WITHIN, now) {
+            return Err(SendError::Offline);
+        }
+        let n = self.shared.cmd_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.shared
+            .hub
+            .push_command(
+                device_id,
+                &self.shared.cmd_session,
+                n,
+                now + Duration::from_millis(DEFAULT_COMMAND_TTL_MS),
+                expect_gen,
+                op,
+            )
+            .map_err(|e| match e {
+                QueueError::Busy => SendError::Busy,
+                QueueError::Full => SendError::Offline,
+            })
     }
 
     /// The current catalog revision (recomputed now).
@@ -458,9 +636,14 @@ async fn serve(
     };
     let acceptor = TlsAcceptor::from(tls);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    // The watcher lives and dies with the listener.
+    let watcher = tokio::spawn(watch_library(shared.clone(), shutdown.clone()));
     loop {
         tokio::select! {
-            _ = shutdown.changed() => break,
+            _ = shutdown.changed() => {
+                watcher.abort();
+                break;
+            }
             accepted = listener.accept() => {
                 let Ok((tcp, peer)) = accepted else {
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -549,11 +732,20 @@ async fn route(
         }
         return pair(shared, peer, req).await;
     }
-    let known = path == "/v1/catalog" || path.starts_with("/v1/tracks/");
+    let v2_method = match path.as_str() {
+        "/v2/hello" | "/v2/events" => Some(Method::GET),
+        "/v2/presence" | "/v2/remote" => Some(Method::POST),
+        _ => None,
+    };
+    let known = path == "/v1/catalog" || path.starts_with("/v1/tracks/") || v2_method.is_some();
     if !known {
         return err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found"));
     }
-    if req.method() != Method::GET && req.method() != Method::HEAD {
+    if let Some(m) = &v2_method {
+        if req.method() != m {
+            return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
+        }
+    } else if req.method() != Method::GET && req.method() != Method::HEAD {
         return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
     }
     // Authorization comes before anything else is looked at.
@@ -567,6 +759,15 @@ async fn route(
         slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         return err_resp(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
     };
+    match path.as_str() {
+        "/v2/hello" => return hello_route(shared, device_id).await,
+        "/v2/events" => {
+            return events_route(shared, device_id, req.uri().query().map(str::to_string)).await;
+        }
+        "/v2/presence" => return presence_route(shared, device_id, req).await,
+        "/v2/remote" => return remote_route(shared, device_id, req).await,
+        _ => {}
+    }
     if path == "/v1/catalog" {
         if req.method() != Method::GET {
             return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
@@ -1120,6 +1321,458 @@ async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),
         Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// v2: live events, presence, remote control (S1)
+
+/// Reads a request body of at most `max` bytes (a longer one is refused before it is read when
+/// it declares its length, and while reading when it does not).
+async fn read_body(req: Request<Incoming>, max: usize) -> Result<Bytes, ApiErr> {
+    let too_big = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > max);
+    if too_big {
+        return Err(ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large"));
+    }
+    let body = Limited::new(req.into_body(), max);
+    match tokio::time::timeout(Duration::from_secs(10), body.collect()).await {
+        Ok(Ok(c)) => Ok(c.to_bytes()),
+        Ok(Err(_)) => Err(ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large")),
+        Err(_) => Err(ApiErr::new(StatusCode::REQUEST_TIMEOUT, "timeout")),
+    }
+}
+
+/// `(active, control)` of a device, read under the gate (so a permission change is either
+/// before or after this answer, never in the middle).
+fn permissions(shared: &Shared, device: &str) -> Result<(u64, bool), ApiErr> {
+    let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+    let epoch = shared.perm_epoch.load(Ordering::SeqCst);
+    match shared.store.lan_device_permissions(device) {
+        Ok(Some((true, control))) => Ok((epoch, control)),
+        Ok(_) => Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized")),
+        Err(_) => Err(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+fn control_off() -> ApiErr {
+    ApiErr::new(StatusCode::FORBIDDEN, "control_off")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn hello_route(shared: Arc<Shared>, device: String) -> Resp {
+    let work = tokio::task::spawn_blocking(move || -> Result<HelloResponse, ApiErr> {
+        let (_, control) = permissions(&shared, &device)?;
+        let revision = current_revision(&shared, false).map_err(internal_err)?;
+        Ok(HelloResponse {
+            proto: PROTO_V2,
+            host_id: shared.host_id.clone(),
+            catalog_revision: revision,
+            perms: HelloPerms {
+                control,
+                edits: false,
+            },
+            caps: ["events", "presence", "remote_basic"]
+                .iter()
+                .map(|c| c.to_string())
+                .collect(),
+            server_now_ms: now_ms(),
+            limits: HelloLimits {
+                max_presence_bytes: MAX_PRESENCE_BYTES,
+                max_remote_body: MAX_REMOTE_BODY,
+                max_events_bytes: MAX_EVENTS_BYTES,
+            },
+        })
+    })
+    .await;
+    match work {
+        Ok(Ok(h)) => json_resp(StatusCode::OK, &h),
+        Ok(Err(e)) => err_resp(e),
+        Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+fn parse_events_query(q: Option<&str>) -> Result<(u64, u64), ApiErr> {
+    let bad = || ApiErr::new(StatusCode::BAD_REQUEST, "bad_request");
+    let (mut since, mut wait) = (0u64, MAX_WAIT_SECS);
+    for pair in q.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if v.len() > 24 {
+            return Err(bad());
+        }
+        match k {
+            "since" => since = v.parse().map_err(|_| bad())?,
+            "wait" => wait = v.parse::<u64>().map_err(|_| bad())?.clamp(1, MAX_WAIT_SECS),
+            _ => {}
+        }
+    }
+    Ok((since, wait))
+}
+
+/// What a resync starts from: the catalog revision now and, when the device may see it, what the
+/// host is playing.
+fn snapshot(shared: &Shared, control: bool) -> Vec<LiveEvent> {
+    let mut out = Vec::new();
+    if let Ok(revision) = current_revision(shared, false) {
+        out.push(LiveEvent::CatalogHint { revision });
+    }
+    if control && let Some(presence) = shared.hub.host_presence() {
+        out.push(LiveEvent::Player {
+            from: FROM_HOST.to_string(),
+            presence,
+        });
+    }
+    out
+}
+
+/// `GET /v2/events`: the long poll. Waits without holding the gate or a store lock; takes one of
+/// the few long-poll slots (the connection pool keeps room for media and catalog requests);
+/// a newer poll of the same device replaces this one; a revoke or a change of the device's
+/// control permission ends it at once.
+async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>) -> Resp {
+    let (since, wait) = match parse_events_query(query.as_deref()) {
+        Ok(v) => v,
+        Err(e) => return err_resp(e),
+    };
+    if !shared.hub.allow(&device, RateKind::Poll, Instant::now()) {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    let Ok(_permit) = shared.lp_slots.clone().try_acquire_owned() else {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "busy"));
+    };
+    let perms = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+    };
+    let (mut epoch, mut control) = match perms {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    };
+    let Ok(poll_gen) = shared.hub.begin_poll(&device, Instant::now()) else {
+        return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"));
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
+    let mut closed_by_permission = false;
+    loop {
+        // Interest is registered before the state is read: a push in between wakes us.
+        let notified = shared.hub.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if shared.perm_epoch.load(Ordering::SeqCst) != epoch {
+            let (sh, dev) = (shared.clone(), device.clone());
+            match tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await {
+                Ok(Ok((e, c))) => {
+                    closed_by_permission = c != control;
+                    epoch = e;
+                    control = c;
+                }
+                Ok(Err(e)) => return err_resp(e),
+                Err(_) => {
+                    return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"));
+                }
+            }
+        }
+        let now = Instant::now();
+        let replaced = !shared.hub.poll_current(&device, poll_gen);
+        let stopped = shared
+            .stopped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .load(Ordering::SeqCst);
+        if closed_by_permission
+            || replaced
+            || stopped
+            || shared.hub.has_news(&device, since, control, now)
+        {
+            break;
+        }
+        match tokio::time::timeout_at(deadline, notified).await {
+            Ok(()) => {}
+            Err(_) => break,
+        }
+    }
+    shared.hub.touch_poll(&device, Instant::now());
+    let delivery = shared
+        .hub
+        .events_for(&device, since, control, Instant::now());
+    let Ok(delivery) = delivery else {
+        return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"));
+    };
+    let mut events = delivery.events;
+    let resync = delivery.resync;
+    if resync {
+        let sh = shared.clone();
+        events = tokio::task::spawn_blocking(move || snapshot(&sh, control))
+            .await
+            .unwrap_or_default();
+    }
+    if events.is_empty() {
+        events.push(LiveEvent::Keepalive);
+    }
+    let mut resp = EventsResponse {
+        seq: delivery.seq,
+        resync,
+        events,
+    };
+    // A response never exceeds the byte budget; what does not fit is dropped and the client
+    // is told to resync.
+    while serde_json::to_vec(&resp).map_or(0, |v| v.len()) > MAX_EVENTS_BYTES
+        && resp.events.len() > 1
+    {
+        resp.events.pop();
+        resp.resync = true;
+    }
+    json_resp(StatusCode::OK, &resp)
+}
+
+async fn presence_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
+    // Permission first: a device with control off learns nothing and sends nothing.
+    let allowed = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+    };
+    match allowed {
+        Ok(Ok((_, true))) => {}
+        Ok(Ok((_, false))) => return err_resp(control_off()),
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+    let bytes = match read_body(req, MAX_PRESENCE_BYTES).await {
+        Ok(b) => b,
+        Err(e) => return err_resp(e),
+    };
+    let Ok(report) = serde_json::from_slice::<PresenceReport>(&bytes) else {
+        return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    };
+    if !shared
+        .hub
+        .allow(&device, RateKind::Presence, Instant::now())
+    {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    let report = report.sanitized();
+    let stored = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || -> Result<(), ApiErr> {
+            // Re-checked under the gate together with the store: a control-off that landed
+            // since the first check cannot leave a presence behind.
+            let _gate = sh.gate.lock().unwrap_or_else(|e| e.into_inner());
+            match sh.store.lan_device_permissions(&dev) {
+                Ok(Some((true, true))) => {}
+                Ok(Some((true, false))) => return Err(control_off()),
+                _ => return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized")),
+            }
+            sh.hub
+                .set_presence(&dev, report)
+                .map_err(|_| ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"))
+        })
+        .await
+    };
+    match stored {
+        Ok(Ok(())) => {
+            let cb = shared
+                .on_presence
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(cb) = cb {
+                cb(&device);
+            }
+            json_resp(StatusCode::OK, &serde_json::json!({ "ok": true }))
+        }
+        Ok(Err(e)) => err_resp(e),
+        Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+fn reply(outcome: CmdOutcome) -> Resp {
+    json_resp(
+        StatusCode::OK,
+        &RemoteReply {
+            outcome,
+            playback_gen: None,
+        },
+    )
+}
+
+/// `POST /v2/remote`. The requester is the authenticated device; a `requester` in the body is
+/// discarded. The command is judged again by its execution point (see `remote.rs`).
+async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
+    let perms = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+    };
+    let epoch = match perms {
+        Ok(Ok((epoch, true))) => epoch,
+        Ok(Ok((_, false))) => return err_resp(control_off()),
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    };
+    let bytes = match read_body(req, MAX_REMOTE_BODY).await {
+        Ok(b) => b,
+        Err(e) => return err_resp(e),
+    };
+    let bad = || err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return bad();
+    };
+    let Some(cmd) = RemoteRequestIn::parse(&value) else {
+        return bad();
+    };
+    // Only the host itself can be the target here; a command for another device goes through
+    // the host's own `send_command`.
+    if cmd.target != TARGET_HOST {
+        return bad();
+    }
+    let now = Instant::now();
+    if !shared.hub.allow(&device, RateKind::Command, now) {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    match shared.hub.begin_command(&device, &cmd.session, cmd.n) {
+        Begin::Replay(o) => return reply(o),
+        Begin::Stale => return reply(CmdOutcome::Stale),
+        Begin::Run => {}
+    }
+    let handler = shared
+        .handler
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(handler) = handler else {
+        shared
+            .hub
+            .finish_command(&device, &cmd.session, cmd.n, CmdOutcome::TargetOffline);
+        return reply(CmdOutcome::TargetOffline);
+    };
+    let permitted: Arc<dyn Fn() -> bool + Send + Sync> = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        Arc::new(move || {
+            let stopped = sh
+                .stopped
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .load(Ordering::SeqCst);
+            if stopped {
+                return false;
+            }
+            // Nothing changed since the command was accepted: still allowed. Anything changed:
+            // read the permission again (no gate, no wait).
+            sh.perm_epoch.load(Ordering::SeqCst) == epoch
+                || matches!(
+                    sh.store.lan_device_permissions(&dev),
+                    Ok(Some((true, true)))
+                )
+        })
+    };
+    let exec = RemoteExec {
+        requester: device.clone(),
+        op: cmd.op,
+        expect_gen: cmd.expect_gen,
+        deadline: now + Duration::from_millis(cmd.ttl_ms),
+        permitted,
+    };
+    // No gate, no store lock and no reactor time while the player decides.
+    let outcome = tokio::task::spawn_blocking(move || handler.execute(exec))
+        .await
+        .unwrap_or(CmdOutcome::TargetOffline);
+    shared
+        .hub
+        .finish_command(&device, &cmd.session, cmd.n, outcome);
+    reply(outcome)
+}
+
+/// Notices library writes (whoever made them: UI, MCP, import, sync) and tells the connected
+/// devices when the catalog really changed. Only works while a device is connected. Cheap
+/// first (the store's change counter, then a fingerprint of the catalog tables), the real
+/// revision only after the writes settled.
+async fn watch_library(shared: Arc<Shared>, mut shutdown: watch::Receiver<bool>) {
+    #[derive(Default, Clone)]
+    struct Watch {
+        changes: u64,
+        stamp: Option<u64>,
+        rev: Option<i64>,
+        primed: bool,
+    }
+    fn detect(sh: &Shared, mut w: Watch, forced: bool) -> (Watch, bool) {
+        if !w.primed {
+            w.changes = sh.store.lan_total_changes();
+            w.stamp = sh.store.lan_library_stamp().ok();
+            w.rev = current_revision(sh, true).ok();
+            w.primed = true;
+            return (w, false);
+        }
+        let mut check = forced;
+        let changes = sh.store.lan_total_changes();
+        if changes != w.changes {
+            w.changes = changes;
+            if let Ok(st) = sh.store.lan_library_stamp()
+                && Some(st) != w.stamp
+            {
+                w.stamp = Some(st);
+                check = true;
+            }
+        }
+        (w, check)
+    }
+    fn recompute(sh: &Shared, mut w: Watch) -> (Watch, Option<i64>) {
+        *sh.revision.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let Ok(rev) = current_revision(sh, true) else {
+            return (w, None);
+        };
+        let moved = w.rev != Some(rev);
+        w.rev = Some(rev);
+        (w, moved.then_some(rev))
+    }
+    // Baseline first: what was there when the host started is not a change.
+    let sh = shared.clone();
+    let Ok((mut w, _)) =
+        tokio::task::spawn_blocking(move || detect(&sh, Watch::default(), false)).await
+    else {
+        return;
+    };
+    loop {
+        let forced = tokio::select! {
+            _ = shutdown.changed() => return,
+            _ = shared.kick.notified() => true,
+            _ = tokio::time::sleep(WATCH_EVERY) => false,
+        };
+        if !forced
+            && !shared
+                .hub
+                .anyone_polled_within(WATCH_WHILE_POLLED, Instant::now())
+        {
+            continue;
+        }
+        let sh = shared.clone();
+        let Ok((next, changed)) = tokio::task::spawn_blocking(move || detect(&sh, w, forced)).await
+        else {
+            return;
+        };
+        w = next;
+        if !changed {
+            continue;
+        }
+        // Let a burst of writes settle, then look at the real revision once.
+        tokio::time::sleep(WATCH_DEBOUNCE).await;
+        let sh = shared.clone();
+        let Ok((next, moved)) = tokio::task::spawn_blocking(move || recompute(&sh, w)).await else {
+            return;
+        };
+        w = next;
+        if let Some(rev) = moved {
+            shared.hub.push_catalog(rev);
+        }
     }
 }
 
