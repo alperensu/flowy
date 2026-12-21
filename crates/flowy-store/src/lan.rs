@@ -74,6 +74,8 @@ pub struct LanDevice {
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
     pub revoked_at: Option<i64>,
+    /// The device may see what plays here and drive playback (S1 presence and remote control).
+    pub allow_control: bool,
 }
 
 /// A published playlist.
@@ -549,6 +551,59 @@ impl Store {
             .collect())
     }
 
+    /// Number of rows this connection has changed so far (any table). The host watches it
+    /// first: while it stands still, nothing was written and the stamp is not computed.
+    pub fn lan_total_changes(&self) -> u64 {
+        self.conn().total_changes()
+    }
+
+    /// A cheap fingerprint of every table a catalog is built from (likes, playlists and their
+    /// entries, the local index, the publish scope). It changes on any write that can change
+    /// the catalog, whichever code path made it (UI, MCP, import, sync), so the host can watch
+    /// it without a hook in each writer. It never claims the catalog is unchanged: a changed
+    /// stamp is only a reason to recompute the real revision.
+    pub fn lan_library_stamp(&self) -> anyhow::Result<u64> {
+        let conn = self.conn();
+        let mut h = Sha256::new();
+        let mut line = |parts: &[String]| {
+            for p in parts {
+                h.update((p.len() as u64).to_le_bytes());
+                h.update(p.as_bytes());
+            }
+        };
+        let row: Vec<String> = conn.query_row(
+            "SELECT
+               (SELECT COUNT(*) || ':' || COALESCE(MAX(seq), 0) || ':' || TOTAL(seq) || ':' ||
+                       TOTAL(liked_at) FROM liked),
+               (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid), 0) || ':' || TOTAL(position) || ':' ||
+                       TOTAL(position * rowid) || ':' || TOTAL(length(id)) || ':' ||
+                       TOTAL(unicode(id) * (position + 1)) || ':' ||
+                       TOTAL(unicode(substr(id, -1)) * (position + 3)) FROM playlist_tracks),
+               (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), 0) || ':' ||
+                       TOTAL(updated_at) FROM local_tracks),
+               (SELECT COUNT(*) || ':' || TOTAL(playlist_id) FROM lan_published_playlists),
+               (SELECT COUNT(*) || '' FROM lan_published_roots),
+               (SELECT COALESCE(publish_likes, 0) || '' FROM lan_host_state WHERE id = 1)",
+            [],
+            |r| (0..6).map(|i| r.get::<_, String>(i)).collect(),
+        )?;
+        line(&row);
+        // Names are compared as text: a rename that keeps the length still moves the stamp.
+        let mut stmt = conn.prepare("SELECT id, name, folder FROM playlists ORDER BY id")?;
+        let lists = stmt.query_map([], |r| {
+            Ok(vec![
+                r.get::<_, i64>(0)?.to_string(),
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?.unwrap_or(-1).to_string(),
+            ])
+        })?;
+        for l in lists {
+            line(&l?);
+        }
+        let d = h.finalize();
+        Ok(u64::from_le_bytes(d[..8].try_into().expect("8 bytes")))
+    }
+
     /// Recomputes the digest of everything a receiver can see and bumps the revision when it
     /// changed (a changed scope, track, playlist, like or the likes toggle). Returns the
     /// current revision.
@@ -622,8 +677,9 @@ impl Store {
         token_digest: &[u8; 32],
     ) -> anyhow::Result<()> {
         self.conn().execute(
-            "INSERT INTO lan_devices (device_id, label, token_digest, state, created_at)
-             VALUES (?1, ?2, ?3, 'active', ?4)",
+            "INSERT INTO lan_devices
+                 (device_id, label, token_digest, state, created_at, allow_control)
+             VALUES (?1, ?2, ?3, 'active', ?4, 1)",
             params![device_id, label, &token_digest[..], self.now()],
         )?;
         Ok(())
@@ -660,7 +716,7 @@ impl Store {
     pub fn lan_devices(&self) -> anyhow::Result<Vec<LanDevice>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT device_id, label, state, created_at, last_seen_at, revoked_at
+            "SELECT device_id, label, state, created_at, last_seen_at, revoked_at, allow_control
              FROM lan_devices ORDER BY created_at, device_id",
         )?;
         Ok(stmt
@@ -672,6 +728,7 @@ impl Store {
                     created_at: r.get(3)?,
                     last_seen_at: r.get(4)?,
                     revoked_at: r.get(5)?,
+                    allow_control: r.get::<_, i64>(6)? != 0,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -689,6 +746,28 @@ impl Store {
             )
             .optional()?
             .is_some())
+    }
+
+    /// `(active, allow_control)` of a device; `None` when it is unknown.
+    pub fn lan_device_permissions(&self, device_id: &str) -> anyhow::Result<Option<(bool, bool)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT (state = 'active' AND token_digest IS NOT NULL), allow_control
+                 FROM lan_devices WHERE device_id = ?1",
+                [device_id],
+                |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0)),
+            )
+            .optional()?)
+    }
+
+    /// Turns "may drive playback" on or off for an active device. False when no active device
+    /// has that id.
+    pub fn lan_set_device_control(&self, device_id: &str, allow: bool) -> anyhow::Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE lan_devices SET allow_control = ?1 WHERE device_id = ?2 AND state = 'active'",
+            params![i64::from(allow), device_id],
+        )? > 0)
     }
 
     /// Revokes a device and clears its digest, so the token stops working at once. False when
@@ -1379,6 +1458,92 @@ mod tests {
             media_rev: "r".into(),
             has_cover: false,
         }
+    }
+
+    fn yt(id: &str) -> Track {
+        Track {
+            id: id.into(),
+            provider: "ytmusic".into(),
+            title: format!("T {id}"),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    /// Every kind of library write moves the watcher stamp, also inside one clock second.
+    #[test]
+    fn the_library_stamp_follows_every_kind_of_write() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_state(HOST).unwrap();
+        // The watcher compares each stamp with the one before it.
+        let mut last = s.lan_library_stamp().unwrap();
+        let mut step = |what: &str, s: &Store| {
+            let now = s.lan_library_stamp().unwrap();
+            assert_ne!(last, now, "stamp did not move: {what}");
+            last = now;
+        };
+        s.like(&yt("aaaaaaaaaaa")).unwrap();
+        step("like", &s);
+        s.unlike("ytmusic", "aaaaaaaaaaa").unwrap();
+        step("unlike", &s);
+        let pl = s.create_playlist("Liste", None).unwrap();
+        step("create", &s);
+        s.rename_playlist(pl, "Listf").unwrap();
+        step("rename", &s);
+        s.add_to_playlist(pl, &[yt("bbbbbbbbbbb"), yt("ccccccccccc")])
+            .unwrap();
+        step("add", &s);
+        let positions: Vec<i64> = {
+            let c = s.conn();
+            let mut st = c
+                .prepare("SELECT position FROM playlist_tracks ORDER BY position")
+                .unwrap();
+            st.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let rev: Vec<i64> = positions.iter().rev().copied().collect();
+        s.reorder_playlist(pl, &rev).unwrap();
+        step("reorder", &s);
+        // Remove the last entry and add another one of the same shape in the same second.
+        s.remove_from_playlist(pl, positions[1] as usize).unwrap();
+        step("remove", &s);
+        s.add_to_playlist(pl, &[yt("ddddddddddd")]).unwrap();
+        step("remove-then-add", &s);
+        s.delete_playlist(pl).unwrap();
+        step("delete", &s);
+        // Reading changes nothing.
+        let before = s.lan_library_stamp().unwrap();
+        let _ = s.liked();
+        assert_eq!(before, s.lan_library_stamp().unwrap());
+    }
+
+    #[test]
+    fn device_control_defaults_and_toggles() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_add_device("d1", "Telefon", &[1u8; 32]).unwrap();
+        assert!(s.lan_devices().unwrap()[0].allow_control);
+        assert_eq!(s.lan_device_permissions("d1").unwrap(), Some((true, true)));
+        assert!(s.lan_set_device_control("d1", false).unwrap());
+        assert_eq!(s.lan_device_permissions("d1").unwrap(), Some((true, false)));
+        // An older pairing (column added by the ensure step) starts closed.
+        s.conn()
+            .execute(
+                "INSERT INTO lan_devices (device_id, label, token_digest, state, created_at)
+                 VALUES ('old', 'Eski', x'00', 'active', 1)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(s.lan_device_permissions("old").unwrap(), Some((true, false)));
+        s.lan_revoke_device("d1").unwrap();
+        assert_eq!(s.lan_device_permissions("d1").unwrap(), Some((false, false)));
+        assert!(!s.lan_set_device_control("d1", true).unwrap());
+        assert_eq!(s.lan_device_permissions("nobody").unwrap(), None);
     }
 
     #[test]

@@ -273,6 +273,9 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ("local_roots", "identity", "TEXT"),
     ("local_roots", "scan_gen", "INTEGER NOT NULL DEFAULT 0"),
     ("local_tracks", "native_file_key", "TEXT"),
+    // LAN device sync S1: 1 when a paired device may see and drive playback (presence and
+    // remote control). Existing pairings get 0 (no silent upgrade); new pairings write 1.
+    ("lan_devices", "allow_control", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
@@ -460,7 +463,8 @@ const ENSURED_TABLES: &[&str] = &[
         state TEXT NOT NULL DEFAULT 'active',
         created_at INTEGER NOT NULL,
         last_seen_at INTEGER,
-        revoked_at INTEGER
+        revoked_at INTEGER,
+        allow_control INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;",
     // LAN device sync, receiver side: paired hosts, the staged/active mirror of their published
     // library (keyed by host and snapshot) and explicit offline copies.
