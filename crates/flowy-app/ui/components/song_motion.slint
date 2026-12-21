@@ -1,4 +1,4 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { AppState, NowPlayingView } from "../state.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { SmartBadge } from "buttons.slint";
@@ -52,12 +52,12 @@ export component SongCover inherits Rectangle {
         height: root.placeholder-size;
         colorize: Theme.text-3;
         opacity: root.art.width == 0 ? 1 : 0;
-        animate opacity { duration: Motion.song; easing: Motion.ease; }
+        animate opacity { duration: Phone.active ? Motion.song : Motion.cover-fade; easing: Motion.ease; }
     }
 
     for i in 2: Image {
         property <bool> current: (i == 1) == root.show-b && root.art.width > 0;
-        property <bool> elastic: Animations.jelly && Animations.song-ms > 0;
+        property <bool> elastic: Phone.active && Animations.jelly && Animations.song-ms > 0;
         source: i == 0 ? root.a : root.b;
         width: parent.width * (self.current || !self.elastic ? 1 : 0.78);
         height: parent.height * (self.current || !self.elastic ? 1 : 0.50);
@@ -67,7 +67,7 @@ export component SongCover inherits Rectangle {
         opacity: self.current && self.source.width > 0 ? 1 : 0;
         image-fit: ImageFit.cover;
         animate width, height, drift { duration: Motion.song; easing: self.current ? Motion.spring : Motion.squash; }
-        animate opacity { duration: Motion.song; easing: Motion.ease; }
+        animate opacity { duration: Phone.active ? Motion.song : Motion.cover-fade; easing: Motion.ease; }
     }
 }
 

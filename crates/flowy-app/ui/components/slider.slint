@@ -45,6 +45,7 @@ export component Slider inherits Rectangle {
     // Tutamak hep görünsün (ayar kaydırıcıları: 0'da düz çizgi gibi okunmasın).
     in property <bool> always-knob: false;
     in property <bool> wobble: false;
+    in property <bool> immediate: false;
     // İmleç ilerlerken tutamağın görseli arkadan yaylanır; değer ve işaretçi gecikmez.
     property <float> elastic-value: root.shown;
     animate elastic-value { duration: ta.pressed && root.wobble && Animations.jelly ? Motion.quick(Motion.controls) : 0ms; easing: Motion.spring; }
@@ -101,8 +102,8 @@ export component Slider inherits Rectangle {
 
     rail := Rectangle {
         visible: !root.show-wave;
-        height: root.hot ? root.thickness + 2px : root.thickness;
-        animate height { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+        height: root.hot && !root.immediate ? root.thickness + 2px : root.thickness;
+        animate height { duration: root.immediate && ta.pressed ? 0ms : Motion.quick(Motion.controls); easing: Motion.ease; }
         border-radius: self.height / 2;
         background: Theme.track;
         clip: true;
@@ -132,9 +133,9 @@ export component Slider inherits Rectangle {
         drop-shadow-blur: 6px;
         drop-shadow-color: #00000080;
         opacity: root.hot || root.always-knob ? 1 : 0;
-        transform-scale: ta.pressed ? 1.25 : (root.hot || root.always-knob ? 1.0 : 0.5);
-        animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
-        animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
+        transform-scale: root.immediate ? 1 : ta.pressed ? 1.25 : (root.hot || root.always-knob ? 1.0 : 0.5);
+        animate opacity { duration: root.immediate && ta.pressed ? 0ms : Motion.quick(Motion.controls); easing: Motion.ease; }
+        animate transform-scale { duration: root.immediate && ta.pressed ? 0ms : Motion.controls; easing: Motion.spring; }
         transform-rotation: clamp(root.shown - root.elastic-value, -0.2, 0.2) * 125deg;
         y: (root.height - self.height) / 2 + min(3px, abs(root.shown - root.elastic-value) * 14px);
     }
@@ -165,8 +166,8 @@ export component Slider inherits Rectangle {
         drop-shadow-color: #00000080;
         opacity: ta.pressed ? 1 : 0;
         transform-scale: ta.pressed ? 1 : 0.85;
-        animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
-        animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
+        animate opacity { duration: root.immediate && ta.pressed ? 0ms : Motion.quick(Motion.controls); easing: Motion.ease; }
+        animate transform-scale { duration: root.immediate && ta.pressed ? 0ms : Motion.controls; easing: Motion.spring; }
         bubble := Text {
             text: root.bubble-text;
             font-size: Theme.fs-12;
@@ -179,7 +180,7 @@ export component Slider inherits Rectangle {
         rippling when ta.pressed && Animations.controls-ms > 0: {
             ripple: 1;
             in {
-                animate ripple { duration: Motion.controls; easing: Motion.exit; }
+                animate ripple { duration: root.immediate && ta.pressed ? 0ms : Motion.controls; easing: Motion.exit; }
             }
             out {
                 animate ripple { duration: 0ms; }
@@ -195,7 +196,7 @@ export component Slider inherits Rectangle {
             if e.kind == PointerEventKind.cancel {
                 if root.armed {
                     root.armed = false;
-                    root.released(root.drag-value);
+                    if !root.immediate { root.released(root.drag-value); }
                 }
                 return;
             }

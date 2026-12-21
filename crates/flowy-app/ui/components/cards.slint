@@ -33,6 +33,7 @@ export component Card inherits Rectangle {
     in property <string> smart-id: "";
     // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
     in property <bool> play-hint: false;
+    in property <bool> playing;
     // Listedeki sıra: ilk 8 kart kademeli girer (<0 ya da ≥8: girişsiz).
     in property <int> order: -1;
     // Albüm ve liste kartları: basınca kapak sayfa başlığına uçar (Flight).
@@ -44,6 +45,7 @@ export component Card inherits Rectangle {
         triggered => { root.entered = true; }
     }
     callback clicked;
+    callback play;
     // Sağ tık: pencere koordinatları.
     callback context(length, length);
     // Sol tuş basışı (sürükle-bırak kaynağı kendini bildirir).
@@ -116,9 +118,9 @@ export component Card inherits Rectangle {
             width: 36px;
             height: 36px;
             x: parent.width - self.width - 8px;
-            y: ta.has-hover ? parent.height - self.height - 8px : parent.height - self.height + 4px;
-            opacity: ta.has-hover ? 1 : 0;
-            animate y { duration: Motion.cards; easing: Motion.spring; }
+            y: ta.has-hover || (!Phone.active && (kf.has-focus || play-hot.has-hover || root.playing)) ? parent.height - self.height - 8px : parent.height - self.height;
+            opacity: ta.has-hover || (!Phone.active && (kf.has-focus || play-hot.has-hover || root.playing)) ? 1 : 0;
+            animate y { duration: Motion.cards == 0ms ? 0ms : Motion.short-3; easing: Motion.enter; }
             animate opacity { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
             border-radius: 18px;
             background: Theme.accent;
@@ -127,7 +129,7 @@ export component Card inherits Rectangle {
             drop-shadow-color: #00000080;
             Image {
                 x: (parent.width - self.width) / 2 + 1px;
-                source: @image-url("../icons/play-fill.svg");
+                source: root.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play-fill.svg");
                 width: 16px;
                 height: 16px;
                 colorize: Theme.bg;
@@ -244,7 +246,15 @@ export component Card inherits Rectangle {
         root.context(art.absolute-position.x + art.width - 44px, art.absolute-position.y + 44px);
     }
 
-    KeyFocus {
+    play-hot := TouchArea {
+        enabled: !Phone.active && root.play-hint;
+        x: art.x + art.width - 44px;
+        y: art.y + art.height - 44px;
+        width: 36px;
+        height: 36px;
+        clicked => { root.play(); }
+    }
+    kf := KeyFocus {
         radius: Theme.r-card;
         has-menu: true;
         activate => { root.clicked(); }

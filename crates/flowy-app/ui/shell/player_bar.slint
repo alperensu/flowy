@@ -1,3 +1,5 @@
+import { PlaylistPicker } from "../state.slint";
+import { SaveButton } from "../components/save_button.slint";
 import { NowState, Pages } from "../state.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AppState, Page, Pages, SettingsState, AudioState } from "../state.slint";
@@ -19,10 +21,11 @@ component TimeLabel inherits Text {
 export component PlayerBar inherits GlassPanel {
     in property <bool> narrow;
     property <image> empty-cover;
+    property <length> side-width: root.narrow ? max(root.width * 0.29, 210px) : max(root.width * 0.30, 348px);
     property <bool> has: AppState.now.has-track;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
 
-    height: 80px;
+    height: 72px;
     elevated: true;
 
     // Bağlantı koptuğunda (çevrimdışı) kapak ve ilerleme çubuğu yavaşça "nefes alır"; saat yalnız
@@ -65,11 +68,11 @@ export component PlayerBar inherits GlassPanel {
 
         // Sol: kapak, başlık, sanatçı, beğen
         HorizontalLayout {
-            width: root.width * (root.narrow ? 0.30 : 0.28);
+            width: root.side-width;
             spacing: Theme.sp-12;
             alignment: start;
-            padding-top: Theme.sp-12;
-            padding-bottom: Theme.sp-12;
+            padding-top: Theme.sp-8;
+            padding-bottom: Theme.sp-8;
 
             SongCover {
                 width: 56px;
@@ -165,19 +168,15 @@ export component PlayerBar inherits GlassPanel {
                             y: (like.height - self.height) / 2 + self.r * sin(self.a);
                             opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
                         }
-                        IconButton {
-                            icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                            active: AppState.now.liked;
-                            enabled: root.has && !AppState.now.recommended;
-                            tab-stop: !AppState.now.recommended;
-                            label: AppState.now.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
-                            transform-scale: 1 + (Animations.jelly ? 0.35 : 0.10) * sin(like.p * 180deg);
-                            transform-rotation: Animations.jelly ? 22deg * (1 - like.p) * sin(like.p * 900deg) : 0deg;
+                        SaveButton {
+                            size: 32px;
+                            icon-size: 22px;
+                            saved: AppState.now.liked;
+                            enabled: AppState.now.has-track && !AppState.now.recommended;
                             clicked => {
-                                if !AppState.now.liked && like.burst-enabled {
-                                    like.bursting = true;
-                                }
-                                AppState.toggle-like();
+                                if AppState.now.liked {
+                                    PlaylistPicker.open-now(self.absolute-position.x, self.absolute-position.y);
+                                } else { AppState.save-toast-key = AppState.now.track-key; AppState.save-toast-art = AppState.cover; AppState.toggle-like(); }
                             }
                         }
                     }
@@ -286,6 +285,8 @@ export component PlayerBar inherits GlassPanel {
                     horizontal-alignment: right;
                 }
                 progress-slider := Slider {
+                    height: 12px;
+                    immediate: !Phone.active;
                     value: root.progress;
                     opacity: 1 - 0.35 * root.breath;
                     wave: SettingsState.waveform ? NowState.wave-peaks : [];
@@ -304,12 +305,12 @@ export component PlayerBar inherits GlassPanel {
 
         // Sağ: uyku, sözler, kuyruk, ses
         HorizontalLayout {
-            width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 210px : 184px) : root.width * 0.28;
+            width: root.side-width;
             animate width { duration: Motion.controls; easing: Motion.ease; }
             alignment: end;
             spacing: Theme.sp-4;
-            padding-top: 24px;
-            padding-bottom: 24px;
+            padding-top: 20px;
+            padding-bottom: 20px;
 
             HorizontalLayout {
                 spacing: 0px;
@@ -428,7 +429,7 @@ export component PlayerBar inherits GlassPanel {
                 alignment: center;
                 padding-left: Theme.sp-4;
                 volume-slider := Slider {
-                width: 96px;
+                width: 125px;
                 value: AppState.volume;
                 key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
                 percent-max: Phone.enabled ? 200 : 100;
@@ -480,6 +481,65 @@ export component PlayerBar inherits GlassPanel {
                 font-size: 11px;
                 color: Theme.text-2;
                 vertical-alignment: center;
+            }
+        }
+    }
+
+    property <bool> volume-popup: false;
+    property <bool> volume-hot: root.narrow && (vol-btn.hovered || vol-btn.focused || volume-area.has-hover || volume-area.pressed);
+    Timer {
+        interval: 100ms;
+        running: root.volume-hot && !root.volume-popup;
+        triggered => { root.volume-popup = true; }
+    }
+    Timer {
+        interval: 400ms;
+        running: !root.volume-hot && root.volume-popup;
+        triggered => { root.volume-popup = false; }
+    }
+    volume-panel := Rectangle {
+        visible: root.narrow && root.volume-popup && !Phone.active;
+        x: vol-btn.absolute-position.x - root.absolute-position.x - 5px;
+        y: vol-btn.absolute-position.y - root.absolute-position.y - self.height + 4px;
+        width: 42px;
+        height: 144px;
+        border-radius: Theme.r-card;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        accessible-role: slider;
+        accessible-label: @tr("Ses");
+        accessible-value: round(AppState.volume * 100) + "%";
+        Rectangle {
+            x: 19px;
+            y: 12px;
+            width: 4px;
+            height: parent.height - 24px;
+            border-radius: 2px;
+            background: Theme.track;
+            Rectangle {
+                y: parent.height * (1 - AppState.volume);
+                height: parent.height * AppState.volume;
+                width: parent.width;
+                background: Theme.accent;
+                border-radius: 2px;
+            }
+            Rectangle {
+                y: parent.height * (1 - AppState.volume) - 6px;
+                width: 12px;
+                height: 12px;
+                x: -4px;
+                border-radius: 6px;
+                background: Theme.text;
+            }
+        }
+        volume-area := TouchArea {
+            enabled: volume-panel.visible;
+            function position() -> float { return clamp(1 - (self.mouse-y - 12px) / (self.height - 24px), 0, 1); }
+            moved => { if self.pressed { AppState.set-volume(self.position()); } }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { AppState.set-volume(self.position()); }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { AppState.commit-volume(self.position()); }
             }
         }
     }

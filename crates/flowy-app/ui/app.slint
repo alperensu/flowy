@@ -32,6 +32,8 @@ import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, Account
 import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { PhoneNav, PhoneMini, PhoneNowHost } from "phone.slint";
+import { PlaylistPickerPopover } from "components/playlist_picker.slint";
+import { PlaylistPicker } from "state.slint";
 import { SaveSheetLayer, OptionSheetLayer } from "components/save_sheet.slint";
 export { MiniPlayer } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
@@ -46,7 +48,7 @@ import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
 export { Phone }
-export { SaveSheet, OptionSheet }
+export { SaveSheet, OptionSheet, PlaylistPicker }
 export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
@@ -87,8 +89,8 @@ export component AppWindow inherits Window {
     property <length> rail-w: root.phone && root.landscape ? Phone.rail-w : 0px;
     property <length> inset: root.phone ? 0px : Theme.sp-12;
     property <bool> compact: root.width < 1100px;
-    property <bool> narrow: root.width < 1000px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : 80px;
+    property <bool> narrow: root.width < 1024px;
+    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : 72px;
     property <length> side-w: root.phone ? 0px : root.compact ? 68px : 232px;
     animate side-w { duration: Motion.sidebar; easing: Motion.ease; }
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
@@ -156,7 +158,7 @@ export component AppWindow inherits Window {
     property <bool> menu-open: MenuState.open;
     changed menu-open => { if !self.menu-open { root.restore-focus(); } }
     // Palet, menü, iletişim kutusu, geri bildirim, aktarma ve hesap kitaplığı: çal/duraklat kısayolları kapalı.
-    property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || SaveSheet.open || OptionSheet.open;
+    property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || PlaylistPicker.open || SaveSheet.open || OptionSheet.open;
     changed any-modal => { ModalState.open = self.any-modal; }
     // Shift+ok sarmada bekleyen hedef (ms); -1: yok. Kısa süre sonra düşer, konum çubuğuna döner.
     property <int> seek-pending-ms: -1;
@@ -284,6 +286,8 @@ export component AppWindow inherits Window {
                     } else {
                         MenuState.close();
                     }
+                } else if PlaylistPicker.open {
+                    PlaylistPicker.open = false;
                 } else if SaveSheet.open {
                     SaveSheet.open = false;
                 } else if OptionSheet.open {
@@ -439,13 +443,17 @@ export component AppWindow inherits Window {
                     return accept;
                 }
             }
+            if !root.any-modal && !Phone.active && e.modifiers.control && (e.text == "z" || e.text == "Z" || e.text == "\u{1a}") {
+                Pages.edit-history(AppState.queue-open, e.modifiers.shift);
+                return accept;
+            }
             if !MenuState.open && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open && !AccountLibraryState.open && !NowState.fullscreen {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                     if AppState.queue-open {
                         AppState.queue-select-all();
                         return accept;
                     }
-                    if AppState.page == Page.playlist && DetailState.selectable {
+                    if (AppState.page == Page.playlist || AppState.page == Page.album) && DetailState.selectable {
                         DetailState.select-all();
                         return accept;
                     }
@@ -810,6 +818,7 @@ export component AppWindow inherits Window {
         }
 
         // Telefon alt sayfaları: "Kaydedildiği çalma listesi" ve seçenek seçici.
+        if PlaylistPicker.open && !Phone.active: PlaylistPickerPopover { width: root.width; height: root.height; x: 0; y: 0; }
         if SaveSheet.open: SaveSheetLayer {
             x: 0;
             y: 0;
@@ -895,6 +904,7 @@ export component AppWindow inherits Window {
             y: root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height - Theme.sp-4;
             max-w: root.width - 32px;
             text: AppState.toast-text;
+            art: AppState.toast-art;
             shown: AppState.toast-shown;
             serial: AppState.toast-serial;
         }

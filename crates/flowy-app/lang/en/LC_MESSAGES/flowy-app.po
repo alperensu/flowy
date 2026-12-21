@@ -305,6 +305,10 @@ msgstr "Alphabetical"
 msgid "Alt klasör oluştur"
 msgstr "Create subfolder"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Alta taşı"
+msgstr "Move to bottom"
+
 #: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Ana sayfa"
 msgstr "Home"
@@ -673,6 +677,10 @@ msgstr "Holiday shimmer"
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Some global shortcuts are in use by another application and couldn’t be registered: {keys}"
 
+#: crates/flowy-app/ui/components/playlist_picker.slint
+msgid "Bazı şarkılar bu çalma listesinde zaten var."
+msgstr "Some songs are already in this playlist."
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Bağlan"
 msgstr "Connect"
@@ -841,7 +849,7 @@ msgstr "Similar"
 msgid "Benzer sanatçılar"
 msgstr "Similar artists"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Beğen"
 msgstr "Like"
 
@@ -919,6 +927,10 @@ msgstr "Create playlist from liked songs"
 msgid "Beğenilenlere ekle"
 msgstr "Add to liked songs"
 
+#: crates/flowy-app/src/bridge.rs
+msgid "Beğenilenlere eklendi"
+msgstr "Added to Liked Songs"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Beğenilenlere eklenemedi"
 msgstr "Couldn’t add to liked songs"
@@ -937,7 +949,7 @@ msgstr "Likes"
 msgid "Beğenileri paylaş"
 msgstr "Share likes"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
 msgstr "Unlike"
 
@@ -2773,7 +2785,7 @@ msgstr "Copy the rest from Spotify"
 msgid "Kalbin büyümesi ve yalpalaması."
 msgstr "The heart growing and wobbling."
 
-#: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
+#: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller.rs
 msgid "Kaldır"
 msgstr "Remove"
 
@@ -3449,7 +3461,7 @@ msgstr "Couldn’t create the playlist. Try again."
 msgid "Liste silinsin mi?"
 msgstr "Delete playlist?"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Couldn’t save playlist order"
 
@@ -3555,7 +3567,7 @@ msgstr "For the full playlist, open it in Spotify, press Ctrl+A then Ctrl+C, and
 msgid "Listeye bir ad ver."
 msgstr "Enter a playlist name."
 
-#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
 msgid "Listeye ekle"
 msgstr "Add to playlist"
 
@@ -4877,7 +4889,7 @@ msgstr "Sort"
 msgid "Sıranın sonunda benzer şarkılardan otomatik radyo başlatır."
 msgstr "Starts an automatic radio from similar songs at the end of the queue."
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
 msgid "Sıraya ekle"
 msgstr "Add to queue"
 
@@ -5149,7 +5161,7 @@ msgstr "Back to default"
 msgid "Varsayılana döndür"
 msgstr "Restore defaults"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
 msgid "Vazgeç"
 msgstr "Cancel"
 
@@ -5289,6 +5301,10 @@ msgstr "Flowy sends only artist and song IDs. It leaves out your account and son
 msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."
 msgstr "Flowy sends only artist and song IDs. It leaves out your account and song name and doesn’t store your IP address. Change this anytime in Settings > Privacy."
 
+#: crates/flowy-app/ui/components/playlist_picker.slint
+msgid "Yalnızca yenileri ekle"
+msgstr "Add only new songs"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Yapay zekâ ajanları"
 msgstr "AI agents"
@@ -5397,7 +5413,7 @@ msgstr "New version available: {v}."
 msgid "Yeni sürümler."
 msgstr "New versions."
 
-#: crates/flowy-app/ui/components/save_sheet.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/components/save_sheet.slint crates/flowy-app/src/pages/controller.rs
 msgid "Yeni çalma listesi"
 msgstr "New playlist"
 
@@ -5508,6 +5524,10 @@ msgstr "No radio for local songs"
 #: crates/flowy-core/src/downloads.rs
 msgid "Yerel şarkılar zaten bu cihazda, indirilmez"
 msgstr "Local songs are already on this device, so they aren't downloaded"
+
+#: crates/flowy-app/ui/components/playlist_picker.slint
+msgid "Yine de ekle"
+msgstr "Add anyway"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yinelenen şarkı bulunamadı"
@@ -6195,6 +6215,10 @@ msgstr "Couldn’t get playlists."
 msgid "Çalma listeleri alınıyor…"
 msgstr "Fetching playlists…"
 
+#: crates/flowy-app/ui/components/playlist_picker.slint
+msgid "Çalma listelerinde ara"
+msgstr "Search playlists"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Çalma listen"
 msgstr "Your playlist"
@@ -6425,6 +6449,10 @@ msgstr "Custom"
 msgid "Özel gün efektleri"
 msgstr "Special day effects"
 
+#: crates/flowy-app/ui/pages/album.slint
+msgid "Özel sıra"
+msgstr "Custom order"
+
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Özet kartı görüntülenemedi"
 msgstr "The summary card could not be displayed"
@@ -6444,6 +6472,10 @@ msgstr "Title bar"
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Üst klasöre dön"
 msgstr "Back to parent folder"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Üste taşı"
+msgstr "Move to top"
 
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "çalmayı sürdür"
@@ -6709,7 +6741,7 @@ msgstr "Your ratings, notes and tags; kept only on this computer."
 msgid "Şarkı sayısı bilinmiyor"
 msgstr "Song count unknown"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs
 msgid "Şarkı seçenekleri"
 msgstr "Song options"
 

@@ -4,7 +4,8 @@ import { Theme, Motion, Animations } from "../theme.slint";
 export component JellyPopup inherits Rectangle {
     in property <length> origin-x: self.width / 2;
     in property <length> origin-y: self.height / 2;
-    property <bool> entered: Animations.menus-ms == 0;
+    in property <bool> immediate: false;
+    property <bool> entered: root.immediate || Animations.menus-ms == 0;
     Timer {
         interval: 16ms;
         running: !root.entered && Animations.menus-ms > 0;

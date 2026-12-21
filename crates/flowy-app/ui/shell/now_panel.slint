@@ -1,3 +1,5 @@
+import { PlaylistPicker } from "../state.slint";
+import { SaveButton } from "../components/save_button.slint";
 import { Theme, Motion, Animations } from "../theme.slint";
 import { AppState, NowState, Page, Pages, RelatedItem, QueueItem } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -199,12 +201,16 @@ export component NowPanel inherits GlassPanel {
                 }
                 VerticalLayout {
                     alignment: center;
-                    IconButton {
-                        icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                        active: AppState.now.liked;
+                    SaveButton {
+                        size: 32px;
+                        icon-size: 22px;
+                        saved: AppState.now.liked;
                         enabled: AppState.now.has-track && !AppState.now.recommended;
-                        label: AppState.now.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
-                        clicked => { AppState.toggle-like(); }
+                        clicked => {
+                            if AppState.now.liked {
+                                PlaylistPicker.open-now(self.absolute-position.x, self.absolute-position.y);
+                            } else { AppState.save-toast-key = AppState.now.track-key; AppState.save-toast-art = AppState.cover; AppState.toggle-like(); }
+                        }
                     }
                 }
                 VerticalLayout {
@@ -252,7 +258,7 @@ export component NowPanel inherits GlassPanel {
                             property <bool> ka: self.live && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
                             property <float> kf: self.ka
                                 ? Karaoke.fraction(self.idx, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, self.text.character-count) : 0;
-                            animate kf { duration: 260ms; easing: linear; }
+                            animate kf { duration: Motion.short-4; easing: linear; }
                             fill: self.kf;
                             fill-color: #ffffff;
                             text: NowState.lines[self.idx];

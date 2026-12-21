@@ -354,9 +354,9 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p1.x;
         y: root.p1.row * (root.row-h + root.gap);
         width: Phone.active ? root.fit(self.natural) : 0px;
-        text: @tr("Sırala") + ": " + [@tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")][clamp(DetailState.sort-field, 0, 4)] + (DetailState.sort-descending ? " ↓" : " ↑");
+        text: @tr("Sırala") + ": " + [DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")][clamp(DetailState.sort-field, 0, 4)] + (DetailState.sort-descending ? " ↓" : " ↑");
         clicked => {
-            OptionSheet.show-split("detail-sort", @tr("Sırala"), [@tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 5, DetailState.sort-descending ? 1 : 0);
+            OptionSheet.show-split("detail-sort", @tr("Sırala"), [DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 5, DetailState.sort-descending ? 1 : 0);
         }
     }
     property <int> pick-seq: OptionSheet.pick-seq;
@@ -385,7 +385,7 @@ component LocalPlaylistActions inherits Rectangle {
         y: root.p1.row * (root.row-h + root.gap);
         visible: !Phone.active;
         width: Phone.active ? 0px : root.fit(self.natural);
-        text: @tr("Eklenme tarihi");
+        text: DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi");
         selected: DetailState.sort-field == 0;
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
     }
@@ -436,7 +436,8 @@ component LocalPlaylistActions inherits Rectangle {
     dup := Chip {
         x: root.p7.x;
         y: root.p7.row * (root.row-h + root.gap);
-        width: root.fit(self.natural);
+        visible: DetailState.local;
+        width: DetailState.local ? root.fit(self.natural) : 0px;
         text: @tr("Yinelenenleri bul");
         clicked => { DetailState.find-duplicates(); }
     }
@@ -620,7 +621,7 @@ export component TrackListPage inherits Rectangle {
             if i == 0: DetailHeader {
                 compact: root.compact;
             }
-            if i == 0 && DetailState.local: LocalPlaylistActions {}
+            if i == 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked"): LocalPlaylistActions {}
             if i == 0 && DetailState.kind == "locallib": LocalLibActions {}
             if i == 0: TableHeader {
                 show-plays: !root.narrow && DetailState.has-plays;

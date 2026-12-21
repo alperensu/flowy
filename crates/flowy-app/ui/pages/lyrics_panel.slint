@@ -142,7 +142,7 @@ export component LyricsPanel inherits Rectangle {
                 property <color> hi: Theme.text.mix(Theme.accent, 0.82);
                 property <float> kf: self.ka
                     ? Karaoke.fraction(i, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, line.character-count) : 0;
-                animate kf { duration: 260ms; easing: linear; }
+                animate kf { duration: Motion.short-4; easing: linear; }
                 fill: self.kf;
                 fill-color: self.hi;
                 text: line;

@@ -16,15 +16,13 @@ pub fn effective_level(
     system_animations: bool,
     light: bool,
 ) -> u8 {
+    if follow_system && !system_animations {
+        return LEVEL_OFF;
+    }
     if light {
         return stored.min(LEVEL_CALM);
     }
-    let l = stored.min(LEVEL_RICH);
-    if follow_system && !system_animations {
-        l.min(LEVEL_CALM)
-    } else {
-        l
-    }
+    stored.min(LEVEL_RICH)
 }
 
 /// İşaretçinin hızından beslenen, sönümlü harmonik yay. Kapalı çözüm, geciken
@@ -99,8 +97,8 @@ mod tests {
     }
 
     #[test]
-    fn system_setting_caps_at_calm() {
-        assert_eq!(effective_level(3, true, false, false), 1);
+    fn system_setting_disables_motion() {
+        assert_eq!(effective_level(3, true, false, false), 0);
         assert_eq!(effective_level(0, true, false, false), 0);
         assert_eq!(effective_level(3, false, false, false), 3);
         assert_eq!(effective_level(2, true, true, false), 2);

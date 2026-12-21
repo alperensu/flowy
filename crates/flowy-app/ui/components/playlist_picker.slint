@@ -1,0 +1,90 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { PlaylistPicker } from "../state.slint";
+import { TextField } from "page_parts.slint";
+import { PillButton } from "buttons.slint";
+
+export component PlaylistPickerPopover inherits Rectangle {
+    TouchArea { clicked => { PlaylistPicker.open = false; } }
+    panel := Rectangle {
+        width: min(350px, root.width - 24px);
+        height: min(490px, root.height - 24px);
+        x: clamp(PlaylistPicker.x, 12px, root.width - self.width - 12px);
+        y: PlaylistPicker.y + self.height + 12px <= root.height ? max(12px, PlaylistPicker.y) : max(12px, PlaylistPicker.y - self.height);
+        background: Theme.popup;
+        border-radius: Theme.r-panel;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #00000080;
+        TouchArea {}
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text {
+                text: @tr("Listeye ekle");
+                color: Theme.text;
+                font-size: Theme.fs-17;
+                font-weight: 600;
+            }
+            if !PlaylistPicker.duplicate: VerticalLayout {
+                spacing: 8px;
+                search := TextField {
+                    placeholder: @tr("Çalma listelerinde ara");
+                    text <=> PlaylistPicker.query;
+                    edited(t) => { PlaylistPicker.search(t); }
+                    init => { self.focus-input(); }
+                }
+                PillButton {
+                    text: @tr("Yeni çalma listesi");
+                    enabled: !PlaylistPicker.busy;
+                    clicked => { PlaylistPicker.open = false; PlaylistPicker.new-list(); }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for r in PlaylistPicker.rows: Rectangle {
+                        height: 40px;
+                        border-radius: Theme.r-card;
+                        background: row-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: checkbox;
+                        accessible-label: r.name;
+                        accessible-checkable: true;
+                        accessible-checked: r.contains;
+                        accessible-action-default => { if !PlaylistPicker.busy { PlaylistPicker.toggle(r.index); } }
+                        HorizontalLayout {
+                            padding: 8px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: r.name; color: Theme.text; overflow: elide; font-size: Theme.fs-15; }
+                                Text { text: r.detail; color: Theme.text-2; overflow: elide; font-size: Theme.fs-12; }
+                            }
+                            Image {
+                                width: 20px;
+                                height: 20px;
+                                source: r.contains ? @image-url("../icons/circle-check-fill.svg") : @image-url("../icons/circle-plus.svg");
+                                colorize: r.contains ? Theme.accent : Theme.text-2;
+                            }
+                        }
+                        row-ta := TouchArea {
+                            enabled: !PlaylistPicker.busy;
+                            clicked => { PlaylistPicker.toggle(r.index); }
+                        }
+                    }
+                }
+            }
+            if PlaylistPicker.duplicate: VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                Text {
+                    text: @tr("Bazı şarkılar bu çalma listesinde zaten var.");
+                    wrap: word-wrap;
+                    color: Theme.text;
+                }
+                PillButton { text: @tr("Yine de ekle"); clicked => { PlaylistPicker.decide(1); } }
+                if PlaylistPicker.has-new: PillButton { text: @tr("Yalnızca yenileri ekle"); clicked => { PlaylistPicker.decide(2); } }
+                PillButton { text: @tr("Vazgeç"); clicked => { PlaylistPicker.decide(0); } }
+            }
+        }
+    }
+}

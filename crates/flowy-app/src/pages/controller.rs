@@ -150,6 +150,12 @@ const AUDIO_CACHE_PRESETS: [u64; 5] = [1 << 28, 1 << 30, 2 << 30, 5 << 30, 10 <<
 
 #[derive(Clone)]
 enum MenuCtx {
+    Bulk {
+        tracks: Vec<Track>,
+        positions: Vec<i64>,
+        playlist: Option<i64>,
+        queue: Option<usize>,
+    },
     PlaylistExport {
         title: String,
         tracks: Vec<Track>,
@@ -433,6 +439,10 @@ pub struct PagesCtl {
     /// "Kaldığın yerden devam et" çipinin şarkısı (`list_tools_ctl.rs`).
     resume_track: Option<Track>,
     playlist_selection: Selection,
+    multi_selection: Selection,
+    multi_list: String,
+    detail_sort: PlaylistSort,
+    unsorted_detail: Option<DetailVm>,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
     /// Son ağ detay isteği hata verdi (çevrimdışı olası): indirilmiş koleksiyonlar ağı
@@ -973,6 +983,10 @@ impl PagesCtl {
             local_search_gen: 0,
             resume_track: None,
             playlist_selection: Selection::default(),
+            multi_selection: Selection::default(),
+            multi_list: String::new(),
+            detail_sort: PlaylistSort::default(),
+            unsorted_detail: None,
             detail_waiting: false,
             detail_net_down: false,
             detail_net_done: 0,
@@ -1384,6 +1398,8 @@ impl PagesCtl {
         let s = ui.global::<SearchState>();
         let mut tabs = search_tabs(&r, |t| self.is_hearted(&track_key(t)));
         self.decorate_rows(&mut tabs.tracks);
+        self.multi_selection.clear();
+        self.publish_multi_selection();
         self.lists.insert("search", r.tracks);
         s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
         s.set_tab(tabs.first_tab());
@@ -3058,6 +3074,10 @@ impl PagesCtl {
             _ => "playlist",
         };
         d.set_kind(kind.into());
+        self.detail_sort = PlaylistSort::default();
+        self.unsorted_detail = None;
+        d.set_sort_field(0);
+        d.set_sort_descending(false);
         d.set_has_art(false);
         self.clear_dl_target();
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
@@ -3328,7 +3348,24 @@ impl PagesCtl {
         });
     }
 
-    fn show_detail(&mut self, page: Page, id: &str, vm: DetailVm) {
+    fn show_detail(&mut self, page: Page, id: &str, mut vm: DetailVm) {
+        if page == Page::Album || (page == Page::Playlist && id == super::LIKED_ROUTE) {
+            self.unsorted_detail = Some(vm.clone());
+            let entries = vm
+                .tracks
+                .iter()
+                .enumerate()
+                .map(|(i, track)| PlaylistEntry {
+                    position: i as i64,
+                    track: track.clone(),
+                    added_at: None,
+                })
+                .collect::<Vec<_>>();
+            vm.tracks = sorted_entries(&entries, self.detail_sort)
+                .into_iter()
+                .map(|e| e.track.clone())
+                .collect();
+        }
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
         let route = PlaylistRoute::parse(id);
@@ -3411,7 +3448,7 @@ impl PagesCtl {
             self.refresh_taste_badge(*n);
         }
         d.set_selectable(
-            page == Page::Playlist
+            (page == Page::Album || page == Page::Playlist)
                 && !matches!(
                     &route,
                     Some(PlaylistRoute::Smart(_) | PlaylistRoute::LocalLibrary)
@@ -3862,6 +3899,31 @@ impl PagesCtl {
         self.publish_playlist_selection();
     }
 
+    fn publish_multi_selection(&self) {
+        if let Some(ui) = self.ui() {
+            let pg = ui.global::<crate::Pages>();
+            pg.set_multi_list(self.multi_list.as_str().into());
+            pg.set_multi_selected(vec_model(
+                self.multi_selection
+                    .mask(self.lists.get(self.multi_list.as_str()).map_or(0, Vec::len)),
+            ));
+        }
+    }
+
+    fn select_multi(&mut self, list: &str, index: Option<usize>, control: bool, shift: bool) {
+        if self.multi_list != list {
+            self.multi_selection.clear();
+            self.multi_list = list.to_owned();
+        }
+        let count = self.lists.get(list).map_or(0, Vec::len);
+        if let Some(index) = index {
+            self.multi_selection.click(index, count, control, shift);
+        } else {
+            self.multi_selection.select_all(count);
+        }
+        self.publish_multi_selection();
+    }
+
     fn publish_playlist_selection(&self) {
         if let Some(ui) = self.ui() {
             let d = ui.global::<DetailState>();
@@ -3873,7 +3935,7 @@ impl PagesCtl {
     }
 
     fn playlist_row_count(&self) -> usize {
-        if self.route.0 == Page::Playlist {
+        if matches!(self.route.0, Page::Album | Page::Playlist) {
             self.ui()
                 .filter(|ui| ui.global::<DetailState>().get_status() == 1)
                 .and_then(|_| self.lists.get("detail"))
@@ -3884,6 +3946,9 @@ impl PagesCtl {
     }
 
     fn clear_playlist_selection(&mut self) {
+        self.multi_selection.clear();
+        self.multi_list.clear();
+        self.publish_multi_selection();
         self.playlist_selection.clear();
         self.publish_playlist_selection();
     }
@@ -3895,6 +3960,20 @@ impl PagesCtl {
         ) && self.route.0 == Page::Playlist
         {
             self.change_local_library_sort(index, descending);
+            return;
+        }
+        if let (Some(vm), Some(field)) =
+            (self.unsorted_detail.clone(), SortField::from_index(index))
+        {
+            self.detail_sort = PlaylistSort { field, descending };
+            self.clear_playlist_selection();
+            if let Some(ui) = self.ui() {
+                let d = ui.global::<DetailState>();
+                d.set_sort_field(index);
+                d.set_sort_descending(descending);
+            }
+            let (page, id) = self.route.clone();
+            self.show_detail(page, &id, vm);
             return;
         }
         let (Some(id), Some(field)) = (self.local_playlist_id(), SortField::from_index(index))
@@ -3939,20 +4018,27 @@ impl PagesCtl {
             return;
         }
         self.store(move |st| {
+            let before = st.playlist_entries(id).ok();
             match st.remove_playlist_entries(id, &positions, snapshot.as_deref()) {
-                Ok(entries) => post_pages(move |p| {
-                    let count = entries.len();
-                    p.refresh_playlist_after_edit(id);
-                    with_shell(|sh| {
-                        sh.show_undo_toast(
-                            &tn("{n} şarkı listeden çıkarıldı", count),
-                            move || {
-                                // The toast runs inside Shell's borrow; restore on the next event-loop turn.
-                                post_pages(move |p| p.restore_playlist_rows(id, entries));
-                            },
-                        )
-                    });
-                }),
+                Ok(entries) => {
+                    let after = st.playlist_entries(id).ok();
+                    post_pages(move |p| {
+                        if let (Some(before), Some(after)) = (before, after) {
+                            p.record_list_edit(id, before, after);
+                        }
+                        let count = entries.len();
+                        p.refresh_playlist_after_edit(id);
+                        with_shell(|sh| {
+                            sh.show_undo_toast(
+                                &tn("{n} şarkı listeden çıkarıldı", count),
+                                move || {
+                                    // The toast runs inside Shell's borrow; restore on the next event-loop turn.
+                                    post_pages(move |p| p.restore_playlist_rows(id, entries));
+                                },
+                            )
+                        });
+                    })
+                }
                 Err(err) => {
                     warn(format!("listeden çıkarılamadı: {err:#}"));
                     toast(t("Şarkılar listeden çıkarılamadı"));
@@ -4042,6 +4128,43 @@ impl PagesCtl {
         else {
             return;
         };
+        if list.as_str() == "detail"
+            && self.playlist_selection.rows().contains(&i)
+            && self.playlist_selection.rows().len() > 1
+        {
+            let tracks = self
+                .playlist_selection
+                .rows()
+                .iter()
+                .filter_map(|&i| self.lists.get("detail")?.get(i).cloned())
+                .collect();
+            let positions = self
+                .local_view
+                .as_ref()
+                .map(|v| {
+                    self.playlist_selection
+                        .rows()
+                        .iter()
+                        .filter_map(|&i| v.positions.get(i).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.bulk_menu(tracks, positions, self.local_playlist_id(), None, x, y);
+            return;
+        }
+        if self.multi_list == list.as_str()
+            && self.multi_selection.rows().contains(&i)
+            && self.multi_selection.rows().len() > 1
+        {
+            let tracks = self
+                .multi_selection
+                .rows()
+                .iter()
+                .filter_map(|&i| self.lists.get(list.as_str())?.get(i).cloned())
+                .collect();
+            self.bulk_menu(tracks, Vec::new(), None, None, x, y);
+            return;
+        }
         let liked = self.is_hearted(&track_key(&track));
         let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
         let dl = self.menu_dl_code(&track);
@@ -4068,6 +4191,80 @@ impl PagesCtl {
             x,
             y,
         );
+    }
+
+    fn bulk_menu(
+        &mut self,
+        tracks: Vec<Track>,
+        positions: Vec<i64>,
+        playlist: Option<i64>,
+        queue: Option<usize>,
+        x: f32,
+        y: f32,
+    ) {
+        let editable = playlist.is_some() || queue.is_some();
+        let can_move = queue.is_some()
+            || self
+                .local_view
+                .as_ref()
+                .is_some_and(|v| matches!(v.sort.field, SortField::Added));
+        let entries = [
+            (t("Sıraya ekle"), "list-plus", 0),
+            (t("Listeye ekle"), "plus", 1),
+            (t("Kaldır"), "trash-2", 2),
+            (t("Üste taşı"), "chevron-up", 3),
+            (t("Alta taşı"), "chevron-down", 4),
+        ]
+        .into_iter()
+        .filter(|(_, _, action)| *action < 2 || (editable && (*action == 2 || can_move)))
+        .map(|(label, icon, action)| MenuEntry {
+            label: label.into(),
+            icon: icon.into(),
+            action,
+            enabled: true,
+            ..Default::default()
+        })
+        .collect();
+        self.open_menu(
+            MenuCtx::Bulk {
+                tracks,
+                positions,
+                playlist,
+                queue,
+            },
+            t("Şarkı seçenekleri").into(),
+            entries,
+            x,
+            y,
+        );
+    }
+
+    fn move_playlist_bulk(&self, id: i64, positions: Vec<i64>, top: bool) {
+        let top = top ^ self.local_view.as_ref().is_some_and(|v| v.sort.descending);
+        self.store(move |st| {
+            let result = (|| -> anyhow::Result<_> {
+                let before = st.playlist_entries(id)?;
+                let (mut selected, mut rest): (Vec<_>, Vec<_>) = before
+                    .iter()
+                    .map(|e| e.position)
+                    .partition(|pos| positions.contains(pos));
+                if top {
+                    selected.append(&mut rest);
+                } else {
+                    rest.append(&mut selected);
+                    selected = rest;
+                }
+                st.reorder_playlist(id, &selected)?;
+                Ok((before, st.playlist_entries(id)?))
+            })();
+            match result {
+                Ok((before, after)) => post_pages(move |p| {
+                    p.record_list_edit(id, before, after);
+                    p.refresh_playlist_after_edit(id);
+                }),
+                Err(e) => warn(format!("liste sırası: {e:#}")),
+            }
+        });
     }
 
     fn playlist_export_menu(&mut self, x: f32, y: f32) {
@@ -4141,6 +4338,30 @@ impl PagesCtl {
             .unwrap_or_default();
         self.close_menu();
         match ctx {
+            MenuCtx::Bulk {
+                tracks,
+                positions,
+                playlist,
+                queue,
+            } => match action {
+                0 => self.send(AppCommand::AddLastMany(tracks)),
+                1 => self.pick_playlist(tracks, x, y),
+                2 => {
+                    if let Some(id) = playlist {
+                        self.remove_playlist_rows(id, positions, None);
+                    } else if let Some(i) = queue {
+                        with_shell(|sh| sh.delete_queue_selection(i));
+                    }
+                }
+                3 | 4 => {
+                    if let Some(id) = playlist {
+                        self.move_playlist_bulk(id, positions, action == 3);
+                    } else if let Some(i) = queue {
+                        with_shell(|sh| sh.move_queue_edge(i, action == 3));
+                    }
+                }
+                _ => {}
+            },
             MenuCtx::Track {
                 track,
                 list,
@@ -4255,6 +4476,13 @@ impl PagesCtl {
     }
 
     fn pick_playlist(&mut self, tracks: Vec<Track>, x: f32, y: f32) {
+        if self
+            .ui()
+            .is_some_and(|ui| !ui.global::<crate::Phone>().get_active())
+        {
+            self.desktop_picker(tracks, x, y, false);
+            return;
+        }
         self.store(move |st| {
             let lists: Vec<(i64, String)> = st
                 .playlists_sorted(flowy_store::LibrarySort::Recent)
@@ -5094,6 +5322,7 @@ impl PagesCtl {
                 p.liked = keys;
                 p.liked_mirror = mirror;
                 p.refresh_row_hearts();
+                p.publish_queue_likes();
                 p.refresh_now_heart();
                 // Kalp kümeleri gerçek durumla tazelendi: uzlaştırılan şarkıların kapısı ancak
                 // şimdi açılır (öncesinde ikinci dokunuş eski kümelere bakıp komut gönderirdi).
@@ -5137,6 +5366,25 @@ impl PagesCtl {
     }
 
     /// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi.
+    fn publish_queue_likes(&self) {
+        if let Some(ui) = self.ui() {
+            let pg = ui.global::<crate::Pages>();
+            if let Some(tracks) = self.lists.get("queue") {
+                pg.set_queue_liked(vec_model(
+                    tracks
+                        .iter()
+                        .map(|t| self.is_hearted(&track_key(t)))
+                        .collect(),
+                ));
+                pg.set_queue_keys(vec_model(
+                    tracks
+                        .iter()
+                        .map(|t| SharedString::from(track_key(t)))
+                        .collect(),
+                ));
+            }
+        }
+    }
     fn is_hearted(&self, key: &str) -> bool {
         self.liked.contains(key) || self.liked_mirror.contains(key)
     }
@@ -5521,6 +5769,20 @@ impl PagesCtl {
                         .set_playing_key(key.as_str().into());
                 }
                 self.now_source = np.track.as_ref().and(np.source.clone());
+                if let Some(ui) = self.ui() {
+                    let pg = ui.global::<crate::Pages>();
+                    let (kind, id) = match &self.now_source {
+                        Some(QueueSource::Album(id)) => ("album", id.as_str()),
+                        Some(QueueSource::Playlist(id)) if id.starts_with("local:") => {
+                            ("local", &id[6..])
+                        }
+                        Some(QueueSource::Playlist(id)) => ("playlist", id.as_str()),
+                        Some(QueueSource::Liked) => ("liked", ""),
+                        _ => ("", ""),
+                    };
+                    pg.set_playing_card_kind(kind.into());
+                    pg.set_playing_card_id(id.into());
+                }
                 self.panel_now_playing(np);
                 self.now_state = np.state;
                 self.sync_source_active();
@@ -5581,6 +5843,10 @@ impl PagesCtl {
                     self.publish_chords();
                 }
             }
+            CoreEvent::QueueChanged { tracks, .. } => {
+                self.lists.insert("queue", tracks.clone());
+                self.publish_queue_likes();
+            }
             CoreEvent::LikedChanged { key, liked } => {
                 if *liked {
                     self.liked.insert(key.clone());
@@ -5594,6 +5860,7 @@ impl PagesCtl {
                 // satır Beğenilenler'de durur.
                 let hearted = *liked || self.liked_mirror.contains(key);
                 self.set_liked_rows(key, hearted);
+                self.publish_queue_likes();
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
                     if *liked || hearted {
                         // Eklenen ya da yalnız yerel kaydı kalkıp bilgisayar beğenisi süren
@@ -6213,7 +6480,57 @@ fn wire(ui: &AppWindow) {
     });
     save.on_toggle(|row| with_pages(|p| p.save_toggle(row)));
     save.on_new_list(|| with_pages(|p| p.save_new_list()));
+    let picker = ui.global::<crate::PlaylistPicker>();
+    picker.on_open_now(|x, y| {
+        with_pages(|p| {
+            if let Some(track) = p.now_track.clone() {
+                p.desktop_picker(vec![track], x, y, true);
+            }
+        })
+    });
+    picker.on_open_row(|list, i, x, y| {
+        with_pages(|p| {
+            if let Some(track) = usize::try_from(i)
+                .ok()
+                .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
+                .cloned()
+            {
+                p.desktop_picker(vec![track], x, y, true);
+            }
+        })
+    });
+    picker.on_search(|q| with_pages(|p| p.picker_search(q.as_str())));
+    picker.on_toggle(|i| with_pages(|p| p.picker_toggle(i)));
+    picker.on_decide(|i| with_pages(|p| p.picker_decide(i)));
+    picker.on_new_list(|| with_pages(|p| p.picker_new()));
     pg.on_now_menu(|x, y| with_pages(|p| p.now_menu(x, y)));
+    pg.on_multi_select(|list, i, control, shift| {
+        with_pages(|p| {
+            if let Ok(i) = usize::try_from(i) {
+                p.select_multi(list.as_str(), Some(i), control, shift);
+            }
+        })
+    });
+    pg.on_multi_all(|list| with_pages(|p| p.select_multi(list.as_str(), None, false, false)));
+    pg.on_edit_history(|queue, redo| {
+        if queue {
+            with_shell(|sh| sh.send(AppCommand::QueueEditHistory { redo }));
+        } else {
+            with_pages(|p| p.list_history(redo));
+        }
+    });
+    pg.on_queue_menu(|i, x, y| {
+        let mut tracks = None;
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| {
+                tracks = sh.queue_drag_rows(i).map(|(_, t)| t);
+            });
+            if let Some(tracks) = tracks {
+                with_pages(|p| p.bulk_menu(tracks, Vec::new(), None, Some(i), x, y));
+            }
+        }
+    });
+    pg.on_play_card(|card| with_pages(|p| p.play_desktop_card(card)));
     pg.on_open_card(|card| {
         with_pages(|p| {
             if card.kind.as_str() == "track" {

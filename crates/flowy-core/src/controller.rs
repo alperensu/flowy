@@ -249,6 +249,9 @@ enum Internal {
 
 pub struct Controller {
     queue_revision: u64,
+    queue_edit_undo: Vec<(Queue, Queue)>,
+    queue_edit_redo: Vec<(Queue, Queue)>,
+    queue_edit_revision: u64,
     /// See [`ControllerHandle::playback_gen`], and the key of the track it was last bumped for.
     playback_gen: Arc<AtomicU64>,
     playback_gen_key: std::cell::RefCell<Option<String>>,
@@ -715,6 +718,9 @@ impl Controller {
         let sponsorblock = store.get(SPONSORBLOCK_KEY).unwrap_or(false);
         let core = Controller {
             queue_revision: 0,
+            queue_edit_undo: Vec::new(),
+            queue_edit_redo: Vec::new(),
+            queue_edit_revision: 0,
             playback_gen: playback_gen.clone(),
             playback_gen_key: std::cell::RefCell::new(None),
             queue_undos: VecDeque::new(),
@@ -1315,24 +1321,32 @@ impl Controller {
                 }
             }
             AppCommand::AddNext(t) => {
+                let before = self.queue.clone();
                 self.queue.add_next(t);
+                self.record_queue_edit(before);
                 self.queue_mutated();
             }
             AppCommand::AddLast(t) => {
+                let before = self.queue.clone();
                 self.queue.add_last(t);
+                self.record_queue_edit(before);
                 self.queue_mutated();
             }
             AppCommand::AddNextMany(tracks) => {
                 let tracks = Self::without_hidden_artists(tracks, 0, &self.hidden_set()).0;
                 if !tracks.is_empty() {
+                    let before = self.queue.clone();
                     self.queue.add_next_many(tracks);
+                    self.record_queue_edit(before);
                     self.queue_mutated();
                 }
             }
             AppCommand::AddLastMany(tracks) => {
                 let tracks = Self::without_hidden_artists(tracks, 0, &self.hidden_set()).0;
                 if !tracks.is_empty() {
+                    let before = self.queue.clone();
                     self.queue.add_last_many(tracks);
+                    self.record_queue_edit(before);
                     self.queue_mutated();
                 }
             }
@@ -1411,6 +1425,8 @@ impl Controller {
                 self.start_radio(seed, false)
             }
             AppCommand::Preview(t) => {
+                self.queue_edit_undo.clear();
+                self.queue_edit_redo.clear();
                 self.queue_undos.clear();
                 if self.preview.is_none() {
                     self.preview = Some(PreviewSnapshot {
@@ -1684,13 +1700,20 @@ impl Controller {
                 self.emit_audio_settings();
             }
             AppCommand::RequestAudioSettings => self.emit_audio_settings(),
+            AppCommand::QueueEditHistory { redo } => {
+                self.apply_queue_edit_history(redo);
+            }
             AppCommand::RemoveUpcoming(i) => {
+                let before = self.queue.clone();
                 self.queue.remove_upcoming(i);
+                self.record_queue_edit(before);
                 self.release_unplayed();
                 self.queue_mutated();
             }
             AppCommand::MoveUpcoming(from, to) => {
+                let before = self.queue.clone();
                 self.queue.move_upcoming(from, to);
+                self.record_queue_edit(before);
                 self.queue_mutated();
             }
             AppCommand::RemoveUpcomingGroup {
@@ -1706,7 +1729,9 @@ impl Controller {
                 if items.is_empty() {
                     self.emit(CoreEvent::QueueRemoveRejected { op_id });
                 } else {
+                    let before = self.queue.clone();
                     self.queue.remove_upcoming_group(&indices);
+                    self.record_queue_edit(before);
                     self.release_unplayed();
                     self.queue_mutated();
                     self.queue_undos
@@ -1739,12 +1764,16 @@ impl Controller {
                 to,
             } => {
                 if revision == self.queue_revision {
+                    let before = self.queue.clone();
                     self.queue.move_upcoming_group(&indices, from, to);
+                    self.record_queue_edit(before);
                     self.queue_mutated();
                 }
             }
             AppCommand::ClearUpcoming => {
+                let before = self.queue.clone();
                 self.queue.clear_upcoming();
+                self.record_queue_edit(before);
                 self.release_unplayed();
                 self.queue_mutated();
             }
@@ -1921,6 +1950,8 @@ impl Controller {
         self.sink.send(PlayerCommand::Stop);
         self.queue_undos.clear();
         let floor = self.queue.next_entry_id();
+        self.queue_edit_undo.clear();
+        self.queue_edit_redo.clear();
         self.queue = snap.queue;
         self.queue.raise_entry_id_floor(floor);
         self.smart_reset();
@@ -3960,6 +3991,47 @@ impl Controller {
     }
 
     /// The upcoming list changed: tell the UI and fix the engine's preload slot if needed.
+    fn record_queue_edit(&mut self, before: Queue) {
+        if before.revision() == self.queue.revision() {
+            return;
+        }
+        if self.queue_edit_revision != before.revision() {
+            self.queue_edit_undo.clear();
+        }
+        self.queue_edit_redo.clear();
+        self.queue_edit_revision = self.queue.revision();
+        self.queue_edit_undo.push((before, self.queue.clone()));
+        if self.queue_edit_undo.len() > 32 {
+            self.queue_edit_undo.remove(0);
+        }
+    }
+
+    fn apply_queue_edit_history(&mut self, redo: bool) {
+        if self.queue_edit_revision != self.queue.revision() {
+            self.queue_edit_undo.clear();
+            self.queue_edit_redo.clear();
+            return;
+        }
+        let item = if redo {
+            self.queue_edit_redo.pop()
+        } else {
+            self.queue_edit_undo.pop()
+        };
+        if let Some((before, after)) = item {
+            self.queue
+                .restore_edit(if redo { after.clone() } else { before.clone() });
+            self.queue_edit_revision = self.queue.revision();
+            if redo {
+                self.queue_edit_undo.push((before, after));
+            } else {
+                self.queue_edit_redo.push((before, after));
+            }
+            self.queue_undos.clear();
+            self.release_unplayed();
+            self.queue_mutated();
+        }
+    }
+
     fn queue_mutated(&mut self) {
         self.emit_queue();
         if self.incoming.is_some() {

@@ -101,7 +101,7 @@ export global Animations {
     out property <bool> snowfall: self.snow && self.jelly && Settings.seasonal-effect == 1;
     out property <bool> holiday-glow: self.holiday && self.jelly && Settings.seasonal-effect == 2;
 
-    pure function scaled(ms: int) -> int {
+    public pure function scaled(ms: int) -> int {
         return self.level <= 0 || ms <= 0 ? 0 : min(450, round(ms * 100.0 / max(75, min(150, self.speed))));
     }
 }
@@ -156,6 +156,10 @@ export global Theme {
     out property <length> fs-40: 40px * Settings.text-scale;
 
     // Boşluk
+    out property <length> sp-2: 2px;
+    out property <length> sp-6: 6px;
+    out property <length> sp-48: 48px;
+    out property <length> sp-64: 64px;
     out property <length> sp-4: 4px;
     out property <length> sp-8: 8px;
     out property <length> sp-12: 12px;
@@ -180,6 +184,16 @@ export global Theme {
 // Seviye 0'da bütün süreler sıfır. Rust zamanlayıcıları da Animations sürelerini okur.
 export global Motion {
     out property <int> level: Animations.level;
+    out property <duration> instant: 0ms;
+    out property <duration> hover-in: self.buttons == 0ms ? 0ms : Animations.scaled(50) * 1ms;
+    out property <duration> hover-out: self.buttons == 0ms ? 0ms : Animations.scaled(150) * 1ms;
+    out property <duration> short-1: Animations.scaled(100) * 1ms;
+    out property <duration> short-2: Animations.scaled(150) * 1ms;
+    out property <duration> short-3: Animations.scaled(200) * 1ms;
+    out property <duration> short-4: Animations.scaled(250) * 1ms;
+    out property <duration> medium: Animations.scaled(300) * 1ms;
+    out property <duration> cover-fade: self.song == 0ms ? 0ms : self.short-4;
+    out property <duration> shimmer: self.level == 0 ? 0ms : 2000ms;
     // Üzerine gelme, basma, renk.
     out property <duration> fast: Animations.fast-ms * 1ms;
     // Sayfa, panel, bildirim.

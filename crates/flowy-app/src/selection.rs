@@ -67,6 +67,23 @@ mod tests {
     }
 
     #[test]
+    fn shift_range_after_select_all_and_ctrl_click() {
+        let mut selection = Selection::default();
+        selection.select_all(7);
+        selection.click(4, 7, true, false);
+        selection.click(2, 7, false, true);
+        assert_eq!(
+            selection.rows().iter().copied().collect::<Vec<_>>(),
+            [2, 3, 4]
+        );
+        selection.click(6, 7, true, true);
+        assert_eq!(
+            selection.rows().iter().copied().collect::<Vec<_>>(),
+            [2, 3, 4, 5, 6]
+        );
+    }
+
+    #[test]
     fn select_all_clear_and_validate_indices() {
         let mut selection = Selection::default();
         selection.select_all(3);

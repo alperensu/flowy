@@ -261,6 +261,9 @@ export global AppState {
     // Toast
     in-out property <string> toast-text;
     in-out property <bool> toast-shown;
+    in-out property <image> toast-art;
+    in-out property <string> save-toast-key;
+    in-out property <image> save-toast-art;
     // Her yeni bildirimde artar: süre şeridi baştan başlar.
     in-out property <int> toast-serial;
 
@@ -356,6 +359,17 @@ export global Pages {
     callback now-menu(length, length);
     // Kart aç (gezin ya da çal).
     callback open-card(CardItem);
+    callback play-card(CardItem);
+    in-out property <string> playing-card-kind;
+    in-out property <string> playing-card-id;
+    in-out property <[bool]> queue-liked;
+    in-out property <[string]> queue-keys;
+    in-out property <string> multi-list;
+    in-out property <[bool]> multi-selected;
+    callback multi-select(string, int, bool, bool);
+    callback multi-all(string);
+    callback queue-menu(int, length, length);
+    callback edit-history(bool, bool);
     // Kart sağ tık menüsü.
     callback card-menu(CardItem, length, length);
 }
@@ -671,6 +685,28 @@ export struct SaveRow {
     contains: bool,
 }
 
+export struct PickerRow {
+    name: string,
+    detail: string,
+    contains: bool,
+    index: int,
+}
+export global PlaylistPicker {
+    in-out property <bool> open;
+    in-out property <bool> busy;
+    in-out property <bool> duplicate;
+    in-out property <string> query;
+    in-out property <bool> has-new;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <[PickerRow]> rows;
+    callback search(string);
+    callback toggle(int);
+    callback decide(int);
+    callback new-list();
+    callback open-now(length, length);
+    callback open-row(string, int, length, length);
+}
 export global SaveSheet {
     in-out property <bool> open;
     in-out property <[SaveRow]> rows;

@@ -525,6 +525,62 @@ impl Store {
         Ok(())
     }
 
+    /// Replace a playlist only if the exact observed entries still match.
+    pub fn replace_playlist_entries_checked(
+        &self,
+        id: i64,
+        expected: &[PlaylistEntry],
+        wanted: &[PlaylistEntry],
+    ) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM playlists WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        let actual = {
+            let mut stmt = tx.prepare("SELECT position, json, added_at FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position")?;
+            stmt.query_map([id], |r| {
+                Ok(PlaylistEntry {
+                    position: r.get(0)?,
+                    track: track_from_json(r.get(1)?)?,
+                    added_at: r.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        if !exists || actual != expected {
+            bail!("liste değişti: {id}");
+        }
+        auto_snapshot_in(&tx, id, now, None)?;
+        preserve_next_position(&tx, id)?;
+        let gone: Vec<_> = actual
+            .iter()
+            .filter(|e| {
+                !wanted
+                    .iter()
+                    .any(|w| w.track.provider == e.track.provider && w.track.id == e.track.id)
+            })
+            .map(|e| (e.track.provider.clone(), e.track.id.clone()))
+            .collect();
+        tx.execute("DELETE FROM playlist_tracks WHERE playlist_id=?1", [id])?;
+        record_yt_removed(&tx, id, &gone)?;
+        for e in wanted {
+            tx.execute("INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, e.position, e.track.provider, e.track.id, serde_json::to_string(&e.track)?, e.added_at])?;
+            clear_yt_removed(&tx, id, &e.track.provider, &e.track.id)?;
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at=?1 WHERE id=?2",
+            params![now, id],
+        )?;
+        preserve_next_position(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn playlists(&self) -> anyhow::Result<Vec<LocalPlaylist>> {
         self.playlists_sorted(LibrarySort::Recent)
     }

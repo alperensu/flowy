@@ -15,15 +15,16 @@ export component IconButton inherits Rectangle {
     // Tab sırasına girsin mi (satır kendi tuşlarını sunuyorsa kapatılır).
     in property <bool> tab-stop: true;
     out property <bool> focused: kf.has-focus;
+    out property <bool> hovered: ta.has-hover;
     callback clicked;
 
     width: root.size;
     height: root.size;
     border-radius: self.height / 2;
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
-    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.92 : (ta.has-hover && root.enabled && root.hover-scale ? 1.06 : 1.0);
-    animate transform-scale { duration: ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons; easing: ta.pressed ? Motion.ease : Motion.spring; }
+    animate transform-scale { duration: Phone.active ? (ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: ta.pressed ? Motion.ease : Motion.spring; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -116,9 +117,9 @@ export component ModeButton inherits Rectangle {
     height: 32px;
     border-radius: self.height / 2;
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
-    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.9 : 1.0;
-    animate transform-scale { duration: ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons; easing: ta.pressed ? Motion.ease : Motion.spring; }
+    animate transform-scale { duration: Phone.active ? (ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: ta.pressed ? Motion.ease : Motion.spring; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-checkable: true;
@@ -245,9 +246,9 @@ export component ShuffleButton inherits Rectangle {
     height: 32px;
     border-radius: self.height / 2;
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
-    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.92 : 1.0;
-    animate transform-scale { duration: ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons; easing: ta.pressed ? Motion.ease : Motion.spring; }
+    animate transform-scale { duration: Phone.active ? (ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: ta.pressed ? Motion.ease : Motion.spring; }
     accessible-role: button;
     accessible-label: root.tip;
     accessible-checkable: true;
@@ -367,9 +368,9 @@ export component PlayButton inherits Rectangle {
     height: 40px;
     border-radius: 20px;
     background: !root.enabled ? Theme.text.with-alpha(0.251) : (ta.has-hover ? Theme.inverse-hover : Theme.text);
-    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
-    transform-scale: ta.pressed && root.enabled ? 0.9 : (ta.has-hover && root.enabled ? 1.05 : 1.0);
-    animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    transform-scale: ta.pressed && root.enabled ? (Phone.active ? 0.9 : 1.0) : (ta.has-hover && root.enabled ? (Phone.active ? 1.05 : 1.04) : 1.0);
+    animate transform-scale { duration: Phone.active ? Motion.buttons : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.playing ? @tr("Duraklat") : @tr("Oynat");
     accessible-enabled: root.enabled;
@@ -433,9 +434,9 @@ export component PillButton inherits Rectangle {
     background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
-    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed ? 0.96 : 1.0;
-    animate transform-scale { duration: ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons; easing: ta.pressed ? Motion.ease : Motion.spring; }
+    animate transform-scale { duration: Phone.active ? (ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: ta.pressed ? Motion.ease : Motion.spring; }
     opacity: root.enabled ? 1 : 0.45;
     animate opacity, border-color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: button;

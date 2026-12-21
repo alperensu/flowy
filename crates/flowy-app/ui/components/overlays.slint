@@ -30,10 +30,10 @@ component MenuItemRow inherits Rectangle {
     // Satır klavye odağı aldı: panel onu görünür alana kaydırır.
     callback focused;
     // Telefon: dokunma hedefi en az 48 dp.
-    height: Phone.active ? 52px : 34px;
+    height: Phone.active ? 52px : 40px;
     border-radius: 8px;
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
-    animate background { duration: Motion.quick(Motion.menus); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.menus) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.entry.label + (root.entry.shortcut != "" ? @tr(", kısayol ") + root.entry.shortcut : "") + (root.entry.submenu ? @tr(", alt menü") : "");
     accessible-enabled: root.enabled;
@@ -190,6 +190,7 @@ component MenuItemRow inherits Rectangle {
 
 // Menü paneli: başlık, giriş satırları, gruplar arasında ayırıcı. Uzun listede kayar.
 component MenuPanel inherits JellyPopup {
+    immediate: !Phone.active;
     in property <[MenuEntry]> entries;
     in property <string> group: "menu";
     in property <string> title;

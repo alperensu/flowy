@@ -1,6 +1,8 @@
 import { ListView, AutoScroll } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
+import { PlaylistPicker } from "../state.slint";
+import { SaveButton } from "../components/save_button.slint";
 import { IconButton, SmartBadge } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { TextField } from "../components/page_parts.slint";
@@ -75,6 +77,10 @@ component QueueRow inherits Rectangle {
             }
         }
         other(e) => {
+            if !Phone.active && e.modifiers.control && (e.text == "z" || e.text == "Z" || e.text == "\u{1a}") {
+                Pages.edit-history(true, e.modifiers.shift);
+                return accept;
+            }
             if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                 AppState.queue-select-all();
                 return accept;
@@ -135,7 +141,7 @@ component QueueRow inherits Rectangle {
         opacity: root.dragging ? 0.4 : 1;
         background: root.dragging ? Theme.popup
             : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover && !Drag.active ? Theme.hover : transparent;
-        animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
+        animate background, opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         drop-shadow-blur: !Theme.lite && root.dragging ? 16px : 0px;
         drop-shadow-color: #00000080;
 
@@ -169,6 +175,10 @@ component QueueRow inherits Rectangle {
                 AppState.queue-select(root.index, self.control-click, self.shift-click);
             }
             pointer-event(e) => {
+                if !Phone.active && e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    if !root.selected { AppState.queue-select(root.index, false, false); }
+                    Pages.queue-menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
                 if Phone.active && e.button == PointerEventButton.left {
                     if e.kind == PointerEventKind.down {
                         root.swipe-active = false;
@@ -341,6 +351,21 @@ component QueueRow inherits Rectangle {
                         clicked => { root.moved(root.index, root.index + 1); }
                     }
                 }
+                if !Phone.active: SaveButton {
+                    size: 28px;
+                    icon-size: 20px;
+                    saved: root.index < Pages.queue-liked.length && Pages.queue-liked[root.index];
+                    opacity: self.saved || row-ta.has-hover || kf.has-focus ? 1 : 0;
+                    enabled: self.opacity > 0;
+                    clicked => {
+                        if self.saved { PlaylistPicker.open-row("queue", root.index, self.absolute-position.x, self.absolute-position.y); }
+                        else {
+                            AppState.save-toast-key = Pages.queue-keys[root.index];
+                            AppState.save-toast-art = root.item.art;
+                            Pages.row-like("queue", root.index);
+                        }
+                    }
+                }
                 Rectangle {
                     width: Phone.active ? 44px : 32px;
                     IconButton {
@@ -452,7 +477,7 @@ export component QueuePanel inherits VerticalLayout {
             height: 28px;
             y: 2px;
             background: save-ta.has-hover ? Theme.hover : transparent;
-            animate background { duration: Motion.fast; easing: Motion.ease; }
+            animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             save-label := Text {
                 text: @tr("Listeye kaydet");
                 font-size: Theme.fs-12;
@@ -477,7 +502,7 @@ export component QueuePanel inherits VerticalLayout {
             height: 28px;
             y: 2px;
             background: clear-ta.has-hover ? Theme.hover : transparent;
-            animate background { duration: Motion.fast; easing: Motion.ease; }
+            animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             clear-label := Text {
                 text: @tr("Temizle");
                 font-size: Theme.fs-12;

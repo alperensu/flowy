@@ -688,6 +688,36 @@ impl PagesCtl {
         false
     }
 
+    pub(super) fn play_desktop_card(&mut self, card: CardItem) {
+        if self.ui().is_some_and(|ui| {
+            let pg = ui.global::<Pages>();
+            pg.get_playing_card_kind() == card.kind
+                && (card.kind == "liked" || pg.get_playing_card_id() == card.id)
+        }) {
+            self.send(AppCommand::TogglePlay);
+            return;
+        }
+        if card.kind == "track" {
+            if let Some((tracks, i)) = self.card_tracks.get(card.id.as_str()).cloned() {
+                self.send(AppCommand::PlayContext {
+                    tracks,
+                    start: i,
+                    source: QueueSource::Single,
+                });
+            }
+        } else if card.kind == "playlist" {
+            let source = QueueSource::Playlist(card.id.to_string());
+            self.resolve_card(
+                card,
+                Add::Play {
+                    shuffle: false,
+                    source,
+                },
+            );
+        } else {
+            self.card_action(card, CardSubs::default(), CARD_PLAY, 0., 0.);
+        }
+    }
     /// Kart menüsünden seçilen eylem.
     pub(super) fn card_action(
         &mut self,

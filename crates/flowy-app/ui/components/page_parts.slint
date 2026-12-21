@@ -3,6 +3,7 @@ import { Phone, Theme, Motion, Animations } from "../theme.slint";
 import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
+import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "save_button.slint";
 import { KeyFocus } from "focus.slint";
 import { ArtistLinks } from "artist_links.slint";
@@ -122,7 +123,7 @@ export component ActionButton inherits Rectangle {
                 tint: root.primary ? Theme.bg : Theme.accent;
                 opacity: root.ring >= 0 ? 1 : 0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             }
         }
         if root.text != "": Text {
@@ -166,7 +167,7 @@ export component Chip inherits Rectangle {
     min-width: label.preferred-width + 28px;
     border-radius: 16px;
     background: root.selected ? Theme.text : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-checked: root.selected;
@@ -452,7 +453,7 @@ export component DetailSkeleton inherits VerticalLayout {
 // Ortak parıltı zamanlaması (tüm iskelet kartlar aynı fazda).
 global Shimmer {
     // Hareket kapalıyken animasyon saati okunmaz (sürekli yeniden çizim yok).
-    out property <float> t: Motion.level > 0 ? mod(animation-tick() / 1400ms, 1.0) : 0.3;
+    out property <float> t: Motion.level > 0 ? mod(animation-tick() / Motion.shimmer, 1.0) : 0.3;
 }
 
 // Kapağı tembel yüklenen kart: görünür alana (+ bir ekran tampon) girince küçük resmini ister.
@@ -466,7 +467,9 @@ export component ArtCard inherits Card {
     round-cover: root.item.round;
     liked-tile: root.item.kind == "liked";
     smart-id: root.item.kind == "smart" ? root.item.id : "";
-    play-hint: root.item.kind == "track";
+    play-hint: root.item.kind == "track" || (!Phone.active && (root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist"));
+    playing: !Phone.active && AppState.now.playing && Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
+    play => { Pages.play-card(root.item); }
     flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local";
     placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "locallib" ? @image-url("../icons/folder-open.svg") : root.item.kind == "lanhost" || root.item.kind == "lanlist" || root.item.kind == "lanlikes" ? @image-url("../icons/monitor.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
@@ -533,7 +536,7 @@ export component ShelfView inherits VerticalLayout {
             background: @linear-gradient(90deg, transparent 0%, Theme.bg.with-alpha(0.60) 100%);
             opacity: frame.more-right ? 1 : 0;
             visible: self.opacity > 0.01;
-            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
         Rectangle {
             x: 0;
@@ -542,7 +545,7 @@ export component ShelfView inherits VerticalLayout {
             background: @linear-gradient(90deg, Theme.bg.with-alpha(0.50) 0%, transparent 100%);
             opacity: frame.more-left ? 1 : 0;
             visible: self.opacity > 0.01;
-            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
@@ -558,7 +561,7 @@ export component ShelfView inherits VerticalLayout {
             opacity: frame.more-left ? 1 : 0;
             visible: self.opacity > 0.01;
             transform-scale: Animations.jelly ? (frame.more-left ? 1.0 : 0.85) : 1.0;
-            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
             IconButton {
                 icon: @image-url("../icons/chevron-left.svg");
@@ -588,7 +591,7 @@ export component ShelfView inherits VerticalLayout {
             opacity: frame.more-right ? 1 : 0;
             visible: self.opacity > 0.01;
             transform-scale: Animations.jelly ? (frame.more-right ? 1.0 : 0.85) : 1.0;
-            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
             IconButton {
                 icon: @image-url("../icons/chevron-left.svg");
@@ -838,7 +841,7 @@ component TrackRowBody inherits Rectangle {
     changed note-hot => { if !root.note-hot { root.note-tip-on = false; } }
     background: root.selected ? Theme.accent.transparentize(0.78)
         : Drag.active ? transparent : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist
         + (root.track.dl == 2 ? @tr(", indirildi") : root.track.dl == 1 ? @tr(", indiriliyor") : root.track.dl == 3 ? @tr(", indirme duraklatıldı") : root.track.dl == 4 ? @tr(", indirme hatası") : "")
@@ -907,22 +910,23 @@ component TrackRowBody inherits Rectangle {
                 return;
             }
             // Sürükleme bırakması tıklama sayılmaz.
-            if root.selectable && !Drag.blocks-click {
+            if (root.selectable || !Phone.active) && !Drag.blocks-click {
                 kf.focus();
-                DetailState.select-row(root.index, self.control-click, self.shift-click);
+                if root.selectable { DetailState.select-row(root.index, self.control-click, self.shift-click); }
+                else { Pages.multi-select(root.list, root.index, self.control-click, self.shift-click); }
             }
         }
         double-clicked => {
             if Drag.blocks-click {
                 return;
             }
-            if !root.selectable || (!self.control-click && !self.shift-click) {
+            if Phone.active || (!self.control-click && !self.shift-click) {
                 Pages.play-row(root.list, root.index);
             }
         }
         pointer-event(e) => {
-            if root.selectable && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                self.control-click = e.modifiers.control;
+            if (root.selectable || !Phone.active) && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.control-click = e.modifiers.control || e.modifiers.meta;
                 self.shift-click = e.modifiers.shift;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -942,7 +946,7 @@ component TrackRowBody inherits Rectangle {
 
     // Üzerine gelince içerik 1 px kalkar (ucuz kaydırma; hareket kapalıyken anında).
     Rectangle {
-    y: root.hot ? -1px : 0px;
+    y: Phone.active && root.hot ? -1px : 0px;
     animate y { duration: Motion.fast; easing: Motion.ease; }
     opacity: root.track.unavailable ? 0.6 : root.dimmed ? 0.4 : 1;
     animate opacity { duration: Motion.base; easing: Motion.ease; }
@@ -964,13 +968,13 @@ component TrackRowBody inherits Rectangle {
                 vertical-alignment: center;
                 opacity: !root.hot && !root.playing ? 1 : 0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             }
             EqBars {
                 active: root.playing && AppState.now.playing;
                 opacity: root.playing && !root.hot ? 1 : 0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             }
             // Çalan satırda oynat simgesi duraklat olur; basınca duraklatır/sürdürür (Rust).
             IconButton {
@@ -983,7 +987,7 @@ component TrackRowBody inherits Rectangle {
                 visible: self.opacity > 0.01;
                 enabled: root.hot;
                 tab-stop: false;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 clicked => { Pages.play-row(root.list, root.index); }
             }
         }
@@ -1162,7 +1166,7 @@ component TrackRowBody inherits Rectangle {
                 opacity: root.track.dl == 1 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 transform-scale: Animations.jelly ? (root.track.dl == 1 ? 1.0 : 0.4) : 1.0;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
             }
             Image {
@@ -1174,7 +1178,7 @@ component TrackRowBody inherits Rectangle {
                 opacity: root.track.dl == 2 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 transform-scale: Animations.jelly ? (root.track.dl == 2 ? 1.0 : 0.4) : 1.0;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
             Image {
@@ -1186,7 +1190,7 @@ component TrackRowBody inherits Rectangle {
                 colorize: Theme.text-2;
                 opacity: root.track.dl == 3 ? 1 : 0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             }
             Image {
                 source: @image-url("../icons/circle-alert.svg");
@@ -1196,7 +1200,7 @@ component TrackRowBody inherits Rectangle {
                 colorize: Theme.danger;
                 opacity: root.track.dl == 4 ? 1 : 0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             }
         }
 
@@ -1224,8 +1228,8 @@ component TrackRowBody inherits Rectangle {
                 opacity: root.track.liked || root.hot || Phone.active ? 1 : 0;
                 visible: self.opacity > 0.01;
                 transform-scale: Animations.jelly && !root.phone-detail ? (root.track.liked || root.hot ? 1.0 : 0.75) : 1.0;
-                animate opacity { duration: Motion.likes; easing: Motion.ease; }
-                animate transform-scale { duration: Motion.likes; easing: Motion.spring; }
+                animate opacity { duration: Phone.active ? Motion.likes : Motion.instant; easing: Motion.ease; }
+                animate transform-scale { duration: Phone.active ? Motion.likes : Motion.instant; easing: Motion.spring; }
                 // Telefon: kalbin yerine "+" (kaydet) düğmesi; dokununca beğenir ve "Kaydedildiği
                 // çalma listesi" sayfasını açar, onay işaretine dokunmak sayfayı yeniden açar.
                 if Phone.active: SaveButton {
@@ -1239,19 +1243,19 @@ component TrackRowBody inherits Rectangle {
                         SaveSheet.open-row(root.list, root.index);
                     }
                 }
-                if !Phone.active: IconButton {
-                    size: root.phone-detail ? 48px : 32px;
-                    icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                    icon-size: 16px;
-                    active: root.track.liked;
-                    enabled: root.track.liked || root.hot || Phone.active;
-                    tab-stop: root.track.liked || root.hot;
-                    label: root.track.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
+                if !Phone.active: SaveButton {
+                    size: 32px;
+                    icon-size: 20px;
+                    saved: root.track.liked;
+                    enabled: root.track.liked || root.hot;
                     clicked => {
-                        if !root.track.liked && Animations.likes-ms > 0 && Animations.jelly && !AppState.window-minimized {
-                            heart-slot.popping = true;
+                        if root.track.liked {
+                            PlaylistPicker.open-row(root.list, root.index, self.absolute-position.x, self.absolute-position.y);
+                        } else {
+                            AppState.save-toast-key = root.track.key;
+                            AppState.save-toast-art = root.track.art;
+                            Pages.row-like(root.list, root.index);
                         }
-                        Pages.row-like(root.list, root.index);
                     }
                 }
             }
@@ -1276,7 +1280,7 @@ component TrackRowBody inherits Rectangle {
                 opacity: root.hot || Phone.active ? 1 : 0;
                 visible: self.opacity > 0.01;
                 enabled: root.hot || Phone.active;
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 tab-stop: false;
                 clicked => {
                     MenuState.keyboard = false;
@@ -1361,6 +1365,14 @@ component TrackRowBody inherits Rectangle {
             }
         }
         other(e) => {
+            if !Phone.active && !root.selectable && (e.modifiers.control || e.modifiers.meta) && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
+                Pages.multi-all(root.list);
+                return accept;
+            }
+            if !Phone.active && e.modifiers.control && (e.text == "z" || e.text == "Z" || e.text == "\u{1a}") {
+                Pages.edit-history(false, e.modifiers.shift);
+                return accept;
+            }
             if root.selectable {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                     DetailState.select-all();
@@ -1430,7 +1442,7 @@ export component TrackTableRow inherits Rectangle {
             show-art: root.show-art;
             show-plays: root.show-plays;
             selectable: root.selectable;
-            selected: root.selected;
+            selected: root.selected || (!Phone.active && !root.selectable && Pages.multi-list == root.list && root.index < Pages.multi-selected.length && Pages.multi-selected[root.index]);
         }
     }
 

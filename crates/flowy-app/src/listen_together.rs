@@ -1604,6 +1604,7 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
             | AppCommand::RemoveUpcoming(_)
             | AppCommand::RemoveUpcomingGroup { .. }
             | AppCommand::RestoreUpcomingGroup { .. }
+            | AppCommand::QueueEditHistory { .. }
             | AppCommand::MoveUpcoming(..)
             | AppCommand::MoveUpcomingGroup { .. }
             | AppCommand::DropHiddenArtistTracks

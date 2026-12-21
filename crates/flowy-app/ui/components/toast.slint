@@ -1,9 +1,11 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { PillButton } from "buttons.slint";
 
 // Üstten kısa bir yayla inen kısa bildirim. Görünürlüğü Rust 3 sn sonra kapatır.
 export component Toast inherits Rectangle {
     in property <string> text;
+    in property <image> art;
+    property <length> art-w: root.art.width > 0 ? 32px : 0px;
     in property <bool> shown;
     // Yeni bildirimde değişir; açık bildirimin yerine gelen bildirimin şeridi doludan başlar.
     in property <int> serial;
@@ -18,17 +20,17 @@ export component Toast inherits Rectangle {
 
     height: 56px;
     property <length> action-width: root.can-undo ? 94px : 0px;
-    width: min(label.preferred-width + 40px + root.action-width, min(520px, root.max-w));
+    width: min(label.preferred-width + 40px + root.action-width + root.art-w, min(Phone.active ? 520px : 384px, root.max-w));
 
     pill := Rectangle {
         y: root.shown ? 0px : -24px;
         width: root.width;
         height: 40px;
         opacity: root.shown ? 1 : 0;
-        animate y { duration: Motion.toasts; easing: Motion.spring; }
-        animate opacity { duration: Motion.toasts; easing: Motion.enter; }
+        animate y { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.spring; }
+        animate opacity { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.enter; }
         transform-scale: root.shown ? 1 : 0.91;
-        animate transform-scale { duration: Motion.toasts; easing: Motion.spring; }
+        animate transform-scale { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.spring; }
         visible: self.opacity > 0.001;
         border-radius: 20px;
         background: Theme.popup;
@@ -40,9 +42,13 @@ export component Toast inherits Rectangle {
         accessible-role: AccessibleRole.text;
         accessible-label: root.text;
 
+        if root.art.width > 0: Image {
+            x: 12px; width: 24px; height: 24px;
+            source: root.art; image-fit: cover;
+        }
         label := Text {
-            x: 20px;
-            width: parent.width - 40px - root.action-width;
+            x: 20px + root.art-w;
+            width: parent.width - 40px - root.action-width - root.art-w;
             text: root.text;
             font-family: Theme.font-text;
             font-size: Theme.fs-13;
@@ -69,7 +75,7 @@ export component Toast inherits Rectangle {
             border-radius: 1px;
             background: Theme.accent;
             opacity: 0.7;
-            width: (pill.width - 40px) * clamp(1 - (animation-tick() - root.started) / 3000ms, 0, 1);
+            width: (pill.width - 40px) * clamp(1 - (animation-tick() - root.started) / 3500ms, 0, 1);
         }
     }
 }

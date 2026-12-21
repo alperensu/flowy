@@ -233,7 +233,7 @@ impl PositionThrottle {
     }
 }
 
-const TOAST_MS: u64 = 3000;
+const TOAST_MS: u64 = 3500;
 
 /// Zemin çapraz geçiş süresi (background.slint `Motion.slow` ile aynı).
 /// Kaydedilen kuyruğun en çok şarkı sayısı.
@@ -654,6 +654,7 @@ impl Shell {
         let seq = self.toast_seq;
         self.state(|s| {
             s.set_toast_text(text.into());
+            s.set_toast_art(Image::default());
             // Açık bildirimin yerine gelen bildirimin süre şeridi baştan başlar.
             s.set_toast_serial((seq % i32::MAX as u64) as i32);
             s.set_toast_shown(true);
@@ -668,7 +669,7 @@ impl Shell {
     }
 
     pub fn show_undo_toast(&mut self, text: &str, undo: impl FnOnce() + 'static) {
-        let duration = Duration::from_secs(6);
+        let duration = Duration::from_secs(7);
         self.undo_toasts.push(UndoToast {
             until: Instant::now() + duration,
             text: text.to_string(),
@@ -802,6 +803,15 @@ impl Shell {
         }
     }
 
+    pub fn move_queue_edge(&self, index: usize, top: bool) {
+        if crate::queue_tools::is_active(&self.queue_filter) {
+            return;
+        }
+        let Some((rows, _)) = self.queue_drag_rows(index) else {
+            return;
+        };
+        self.drop_queue_rows(rows, index, if top { 0 } else { self.queue_size });
+    }
     pub fn move_queue_selection(&self, from: usize, to: usize) {
         let indices = if self.queue_selection.rows().contains(&from) {
             self.queue_selection.rows().iter().copied().collect()
@@ -1216,6 +1226,19 @@ impl Shell {
             // Sayfalar tarafında (pages::controller).
             CoreEvent::PlaylistChanged { .. } => {}
             CoreEvent::LikedChanged { key, liked } => {
+                let art = self.ui.upgrade().and_then(|ui| {
+                    let s = ui.global::<AppState>();
+                    if liked && s.get_save_toast_key() == key.as_str() {
+                        s.set_save_toast_key("".into());
+                        Some(s.get_save_toast_art())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(art) = art {
+                    self.show_toast(t("Beğenilenlere eklendi"));
+                    self.state(|s| s.set_toast_art(art));
+                }
                 self.state(|s| {
                     let mut now = s.get_now();
                     if now.track_key == key.as_str() {

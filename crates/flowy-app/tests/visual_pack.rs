@@ -520,8 +520,8 @@ fn visual_pack_screens() {
             );
         }
         assert!(
-            !by_label(&ui, "Beğeniyi kaldır").is_empty(),
-            "çalar {width}px: öneri değilken beğeni düğmesi"
+            !by_label(&ui, "Kaydedildi, çalma listelerini aç").is_empty(),
+            "çalar {width}px: öneri değilken kaydetme düğmesi"
         );
         // Karıştır üç durumlu ShuffleButton (akilli-karistir-modu), tekrar ModeButton.
         let modes = by_type(&ui, "ModeButton");
@@ -560,8 +560,9 @@ fn visual_pack_screens() {
                 "öneri çalar {width}px: ekle düğmesi ({add_label})"
             );
             assert!(
-                by_label(&ui, "Beğeniyi kaldır").is_empty() && by_label(&ui, "Beğen").is_empty(),
-                "öneri çalar {width}px: beğeni gizli"
+                by_label(&ui, "Kaydedildi, çalma listelerini aç").is_empty()
+                    && by_label(&ui, "Kaydet").is_empty(),
+                "öneri çalar {width}px: kaydetme düğmesi gizli"
             );
         }
     }

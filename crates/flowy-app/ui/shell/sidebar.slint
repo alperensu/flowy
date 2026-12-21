@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Settings, Animations } from "../theme.slint";
+import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AppState, Page, SidebarItem, FeedbackState, Pages, MenuState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { LikedTile } from "../components/cards.slint";
@@ -19,7 +19,7 @@ component NavItem inherits Rectangle {
     height: 36px;
     border-radius: 10px;
     background: root.active ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
-    animate background { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -41,7 +41,7 @@ component NavItem inherits Rectangle {
         height: 20px;
         source: root.icon;
         colorize: root.active ? Theme.text : (ta.has-hover ? Theme.text : Theme.text-2);
-        animate colorize { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+        animate colorize { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     }
 
     Text {
@@ -55,7 +55,7 @@ component NavItem inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
         opacity: root.compact ? 0 : 1;
-        animate opacity { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+        animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
         visible: self.opacity > 0.01;
     }
 
@@ -90,7 +90,7 @@ component LibraryRowBody inherits Rectangle {
     height: root.thumb + 12px;
     border-radius: 8px;
     background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
-    animate background { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+    animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.item.title + (root.item.subtitle != "" ? ", " + root.item.subtitle : "") + (root.item.pinned ? @tr(", sabitlendi") : "");
     accessible-action-default => { root.clicked(); }
@@ -112,7 +112,7 @@ component LibraryRowBody inherits Rectangle {
         background: Theme.accent;
         opacity: root.active ? 1 : 0;
         animate height { duration: Motion.sidebar; easing: Motion.spring; }
-        animate opacity { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+        animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     }
 
     art := Rectangle {
@@ -169,7 +169,7 @@ component LibraryRowBody inherits Rectangle {
             font-size: Theme.fs-13;
             font-weight: root.active ? 600 : 400;
             color: root.active ? Theme.accent : Theme.text;
-            animate color { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+            animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;
         }
         HorizontalLayout {
@@ -180,7 +180,7 @@ component LibraryRowBody inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 opacity: root.item.pinned ? 1 : 0;
                 visible: self.opacity > 0.01;
-                animate width, opacity { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+                animate width, opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
                 Image {
                     x: 0px;
                     y: (parent.height - self.height) / 2;
@@ -358,7 +358,7 @@ export component Sidebar inherits GlassPanel {
                 height: 30px;
                 width: self.height * 1661 / 523;
                 opacity: root.compact ? 0 : 1;
-                animate opacity { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
                 // Açılışta dalga işareti soldan sağa çizilir (bir kez, Motion.sidebar ≤ 600 ms).
                 property <bool> drawn: Motion.level == 0;
                 init => { self.drawn = true; }
@@ -391,7 +391,7 @@ export component Sidebar inherits GlassPanel {
                 height: 28px;
                 colorize: logo.holiday-ink;
                 opacity: root.compact ? 1 : 0;
-                animate opacity { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+                animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             }
         }
 

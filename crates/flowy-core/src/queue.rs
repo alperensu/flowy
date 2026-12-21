@@ -364,6 +364,12 @@ impl Queue {
         self.rev
     }
 
+    pub(crate) fn restore_edit(&mut self, mut snapshot: Self) {
+        snapshot.rev = self.rev.wrapping_add(1);
+        snapshot.next_id = snapshot.next_id.max(self.next_id);
+        *self = snapshot;
+    }
+
     fn touch(&mut self) {
         self.rev += 1;
     }

@@ -1,4 +1,6 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
+
+import { KeyFocus } from "focus.slint";
 
 // Telefon "kaydet" düğmesi: kalbin yerini alır. Kaydedilmemişken "+", kaydedilince dolu onay
 // işareti (küçük ölçek "pop"u ile). Dokununca Rust beğeniyi ekler ve "Kaydedildiği çalma
@@ -17,7 +19,8 @@ export component SaveButton inherits Rectangle {
     animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.saved ? @tr("Kaydedildi, çalma listelerini aç") : @tr("Kaydet");
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
 
     property <bool> popping: false;
     property <float> p: 0;
@@ -46,9 +49,10 @@ export component SaveButton inherits Rectangle {
         height: root.icon-size;
         source: root.saved ? @image-url("../icons/circle-check-fill.svg") : @image-url("../icons/circle-plus.svg");
         colorize: root.saved ? Theme.accent : Theme.text-2;
-        transform-scale: (ta.pressed ? 0.9 : 1.0) * (1 + 0.3 * sin(root.p * 180deg));
+        transform-scale: (ta.pressed ? 0.9 : 1.0) * (1 + (Phone.active ? 0.3 : 0.1) * sin(root.p * 180deg));
         animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
+    KeyFocus { enabled: root.enabled && !Phone.active; radius: root.size / 2; activate => { root.clicked(); } }
     ta := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }
