@@ -30,12 +30,18 @@ pub(crate) const WINDOW_LEN: usize = 128;
 pub(crate) const COMMANDS_PER_SEC: usize = 10;
 pub(crate) const POLLS_PER_MIN: usize = 300;
 pub(crate) const PRESENCE_PER_MIN: usize = 120;
+pub(crate) const OPS_BATCHES_PER_MIN: usize = 30;
+pub(crate) const OPS_PER_MIN: usize = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RateKind {
     Command,
     Poll,
     Presence,
+    /// `POST /v2/library/ops` requests (weight 1 each).
+    LibraryOpsBatch,
+    /// Ops inside those requests (weight = op count).
+    LibraryOpsCount,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,11 +218,21 @@ impl LiveHub {
     // ----- pushes -----
 
     /// Tells every known device the catalog moved. A newer hint replaces the older one.
+    #[cfg(test)]
     pub(crate) fn push_catalog(&self, revision: i64) {
+        self.push_catalog_with(revision, None);
+    }
+
+    /// [`LiveHub::push_catalog`] with the account change counter (shown only to devices that
+    /// may edit, see `events_for_edits`).
+    pub(crate) fn push_catalog_with(&self, revision: i64, account_revision: Option<i64>) {
         let mut g = self.lock();
         g.seq += 1;
         let seq = g.seq;
-        let ev = LiveEvent::CatalogHint { revision };
+        let ev = LiveEvent::CatalogHint {
+            revision,
+            account_revision,
+        };
         let bytes = size_of(&ev);
         for q in g.queues.values_mut() {
             q.remove_kind(Kind::Catalog);
@@ -312,11 +328,25 @@ impl LiveHub {
     /// What a device's long poll may return now. Events the client already has (`seq <= since`)
     /// are dropped from the queue; commands past their deadline never go out; `control` false
     /// hides player and command events (they are not removed: the permission may come back).
+    #[cfg(test)]
     pub(crate) fn events_for(
         &self,
         device: &str,
         since: u64,
         control: bool,
+        now: Instant,
+    ) -> Result<Delivery, QueueError> {
+        self.events_for_edits(device, since, control, false, now)
+    }
+
+    /// [`LiveHub::events_for`]; `edits` says whether the device may see the account counter of
+    /// a catalog hint (a device without the edit permission never learns it).
+    pub(crate) fn events_for_edits(
+        &self,
+        device: &str,
+        since: u64,
+        control: bool,
+        edits: bool,
         now: Instant,
     ) -> Result<Delivery, QueueError> {
         let mut g = self.lock();
@@ -380,6 +410,10 @@ impl LiveHub {
                     expect_gen: *expect_gen,
                     perm_epoch: *perm_epoch,
                     op: *op,
+                },
+                (LiveEvent::CatalogHint { revision, .. }, _) if !edits => LiveEvent::CatalogHint {
+                    revision: *revision,
+                    account_revision: None,
                 },
                 (other, _) => other.clone(),
             });
@@ -601,7 +635,20 @@ impl LiveHub {
 
     /// Counts one use of `kind` by `device`; false when it is over its budget.
     pub(crate) fn allow(&self, device: &str, kind: RateKind, now: Instant) -> bool {
+        self.allow_n(device, kind, 1, now)
+    }
+
+    /// Counts `weight` uses at once; false (and nothing counted) when that would pass the budget.
+    pub(crate) fn allow_n(
+        &self,
+        device: &str,
+        kind: RateKind,
+        weight: usize,
+        now: Instant,
+    ) -> bool {
         let (limit, span) = match kind {
+            RateKind::LibraryOpsBatch => (OPS_BATCHES_PER_MIN, Duration::from_secs(60)),
+            RateKind::LibraryOpsCount => (OPS_PER_MIN, Duration::from_secs(60)),
             RateKind::Command => (COMMANDS_PER_SEC, Duration::from_secs(1)),
             RateKind::Poll => (POLLS_PER_MIN, Duration::from_secs(60)),
             RateKind::Presence => (PRESENCE_PER_MIN, Duration::from_secs(60)),
@@ -614,10 +661,12 @@ impl LiveHub {
         {
             hits.pop_front();
         }
-        if hits.len() >= limit {
+        if hits.len() + weight > limit {
             return false;
         }
-        hits.push_back(now);
+        for _ in 0..weight {
+            hits.push_back(now);
+        }
         true
     }
 
@@ -661,7 +710,13 @@ mod tests {
         hub.push_catalog(1);
         hub.push_catalog(2);
         let d = hub.events_for("d", 0, true, now()).unwrap();
-        assert_eq!(d.events, vec![LiveEvent::CatalogHint { revision: 2 }]);
+        assert_eq!(
+            d.events,
+            vec![LiveEvent::CatalogHint {
+                revision: 2,
+                account_revision: None
+            }]
+        );
         assert!(!d.resync);
         // Acknowledged by `since`: nothing is delivered twice.
         let d2 = hub.events_for("d", d.seq, true, now()).unwrap();
@@ -676,7 +731,13 @@ mod tests {
         cmd(&hub, "d", 1).unwrap();
         hub.push_catalog(3);
         let d = hub.events_for("d", 0, false, now()).unwrap();
-        assert_eq!(d.events, vec![LiveEvent::CatalogHint { revision: 3 }]);
+        assert_eq!(
+            d.events,
+            vec![LiveEvent::CatalogHint {
+                revision: 3,
+                account_revision: None
+            }]
+        );
         let d = hub.events_for("d", 0, true, now()).unwrap();
         assert_eq!(d.events.len(), 3);
     }

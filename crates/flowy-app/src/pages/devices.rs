@@ -161,6 +161,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_cancel_forget(|| with_ctl(|c| c.cancel_forget()));
     s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
+    s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
     s.on_device_op(|i, op| with_ctl(|c| c.device_op(i, op)));
     s.on_host_op(|i, op| with_ctl(|c| c.host_op(i, op)));
 
@@ -941,8 +942,7 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            let public = uuid::Uuid::new_v4().to_string();
-            if let Err(e) = service.host().set_playlist_published(id, &public, on) {
+            if let Err(e) = service.host().set_playlist_published(id, on) {
                 crate::warn(format!("liste yayını değiştirilemedi: {e:#}"));
             }
             post_ctl(|c| c.reload_publish());
@@ -1054,6 +1054,7 @@ impl DevCtl {
         if first && let Some(ui) = self.ui() {
             // Her yeni soru varsayılanla (kumanda açık) başlar.
             ui.global::<DevicesState>().set_approval_allow_control(true);
+            ui.global::<DevicesState>().set_approval_allow_edit(false);
         }
         self.show_approval();
         self.sync_ticker();
@@ -1085,9 +1086,14 @@ impl DevCtl {
             .ui()
             .is_none_or(|ui| ui.global::<DevicesState>().get_approval_allow_control());
         // Kutudaki "İzin ver" / "Reddet" ile aynı çağrı; anahtarın değeri cihazın kumanda iznidir.
-        req.respond_with(allow, control);
+        // Kitaplık düzenleme izni varsayılan KAPALI; yalnız sahibi açarsa verilir.
+        let edit = self
+            .ui()
+            .is_some_and(|ui| ui.global::<DevicesState>().get_approval_allow_edit());
+        req.respond_with_edit(allow, control, edit);
         if let Some(ui) = self.ui() {
             ui.global::<DevicesState>().set_approval_allow_control(true);
+            ui.global::<DevicesState>().set_approval_allow_edit(false);
         }
         self.show_approval();
         if allow {
@@ -1168,6 +1174,7 @@ impl DevCtl {
                     seen: seen_text(d.last_seen_at).as_str().into(),
                     confirm: self.revoke_confirm.as_deref() == Some(d.device_id.as_str()),
                     allow_control: d.allow_control,
+                    allow_edit: d.allow_edit,
                     now: crate::pages::ui_text(&now),
                     playing,
                     can_send: can_send && !now.is_empty(),
@@ -1414,6 +1421,7 @@ impl DevCtl {
                     tracks: tn("{n} şarkı", *n as usize).as_str().into(),
                     busy: self.host_busy.contains(&h.host_id),
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
+                    unsent: self.unsent_text(&h.host_id).as_str().into(),
                 }
             })
             .collect();
@@ -1507,6 +1515,28 @@ impl DevCtl {
         }
     }
 
+    /// Bu bilgisayara gönderilmemiş değişiklik sayısını anlatır; yoksa boş.
+    fn unsent_text(&self, host_id: &str) -> String {
+        if self.forget_confirm.as_deref() != Some(host_id) {
+            return String::new();
+        }
+        let Some(service) = self.service.as_ref() else {
+            return String::new();
+        };
+        let s = service
+            .store()
+            .lan_outbox_summary(host_id)
+            .unwrap_or_default();
+        let n = s.waiting + s.paused + s.failed;
+        if n == 0 {
+            return String::new();
+        }
+        tf(
+            "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur.",
+            &[("n", &n.to_string())],
+        )
+    }
+
     fn ask_forget(&mut self, i: i32) {
         self.forget_confirm = usize::try_from(i)
             .ok()
@@ -1572,6 +1602,23 @@ impl DevCtl {
         std::thread::spawn(move || {
             if let Err(e) = service.host().set_device_control(&id, on) {
                 crate::warn(format!("cihaz izni değiştirilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.reload_devices());
+        });
+    }
+
+    /// Düzenleme izni cihaz kimliğiyle verilir: satır sırası liste yenilenirken kayabilir.
+    fn set_device_edit(&mut self, id: &str, on: bool) {
+        let (Some(service), true) = (
+            self.service.clone(),
+            self.device_ids.iter().any(|d| d == id),
+        ) else {
+            return;
+        };
+        let id = id.to_string();
+        std::thread::spawn(move || {
+            if let Err(e) = service.host().set_device_edit(&id, on) {
+                crate::warn(format!("cihaz düzenleme izni değiştirilemedi: {e:#}"));
             }
             post_ctl(|c| c.reload_devices());
         });

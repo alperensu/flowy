@@ -276,6 +276,38 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // LAN device sync S1: 1 when a paired device may see and drive playback (presence and
     // remote control). Existing pairings get 0 (no silent upgrade); new pairings write 1.
     ("lan_devices", "allow_control", "INTEGER NOT NULL DEFAULT 0"),
+    // Ortak hesap (shared account): the computer is the account home, the phone a replica with
+    // a durable outbox. Every column below is ALSO in the CREATE TABLE of its table (see
+    // `ENSURED_TABLES`): `ensure_columns` skips a table that does not exist yet.
+    // Stable cross-device playlist id (single source; `lan_published_playlists` copies it).
+    ("playlists", "public_id", "TEXT"),
+    // Stable id of one playlist entry (survives reorder and restore).
+    ("playlist_tracks", "entry_uid", "TEXT"),
+    // 1 when the device may edit the library (likes, playlists). Existing pairings get 0.
+    ("lan_devices", "allow_edit", "INTEGER NOT NULL DEFAULT 0"),
+    // Persistent phone identity (survives re-pairing); NULL on pairings from older builds.
+    ("lan_devices", "client_id", "TEXT"),
+    (
+        "lan_host_state",
+        "library_seq",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("lan_host_state", "library_gen", "TEXT NOT NULL DEFAULT ''"),
+    (
+        "lan_hosts",
+        "device_applied_seq",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("lan_hosts", "confirmed_seq", "INTEGER NOT NULL DEFAULT 0"),
+    ("lan_hosts", "library_gen", "TEXT NOT NULL DEFAULT ''"),
+    ("lan_hosts", "account_home", "INTEGER NOT NULL DEFAULT 0"),
+    (
+        "lan_hosts",
+        "mirror_scope",
+        "TEXT NOT NULL DEFAULT 'published' CHECK (mirror_scope IN ('published', 'account'))",
+    ),
+    ("lan_mirror_entries", "entry_uid", "TEXT"),
+    ("playlist_snapshots", "entry_uids_json", "TEXT"),
 ];
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
@@ -296,6 +328,16 @@ const ENSURED_INDEXES: &[&str] = &[
         played_at INTEGER NOT NULL,
         PRIMARY KEY (kind, key)
     ) WITHOUT ROWID;",
+    // Ortak hesap: one id per playlist and per entry, one active device per phone identity, one
+    // account home per phone. Created after the backfill (see `migrate`).
+    "CREATE UNIQUE INDEX IF NOT EXISTS playlists_public_id_uq
+        ON playlists(public_id) WHERE public_id IS NOT NULL;",
+    "CREATE UNIQUE INDEX IF NOT EXISTS playlist_tracks_uid_uq
+        ON playlist_tracks(playlist_id, entry_uid) WHERE entry_uid IS NOT NULL;",
+    "CREATE UNIQUE INDEX IF NOT EXISTS lan_devices_active_client_uq
+        ON lan_devices(client_id) WHERE state = 'active' AND client_id IS NOT NULL;",
+    "CREATE UNIQUE INDEX IF NOT EXISTS lan_hosts_account_home_uq
+        ON lan_hosts(account_home) WHERE account_home = 1;",
 ];
 
 /// Tables created outside the numbered migrations, for the same reason as the columns above
@@ -314,7 +356,8 @@ const ENSURED_TABLES: &[&str] = &[
         taken_at INTEGER NOT NULL,
         reason TEXT NOT NULL,
         track_count INTEGER NOT NULL,
-        tracks_json TEXT NOT NULL
+        tracks_json TEXT NOT NULL,
+        entry_uids_json TEXT
     );
     CREATE INDEX IF NOT EXISTS playlist_snapshots_playlist
         ON playlist_snapshots(playlist_id, id DESC);",
@@ -447,7 +490,9 @@ const ENSURED_TABLES: &[&str] = &[
         port INTEGER NOT NULL DEFAULT 0,
         publish_likes INTEGER NOT NULL DEFAULT 0,
         catalog_revision INTEGER NOT NULL DEFAULT 0,
-        catalog_digest TEXT NOT NULL DEFAULT ''
+        catalog_digest TEXT NOT NULL DEFAULT '',
+        library_seq INTEGER NOT NULL DEFAULT 0,
+        library_gen TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS lan_published_roots (
         root_id TEXT PRIMARY KEY REFERENCES local_roots(id) ON DELETE CASCADE
@@ -464,7 +509,9 @@ const ENSURED_TABLES: &[&str] = &[
         created_at INTEGER NOT NULL,
         last_seen_at INTEGER,
         revoked_at INTEGER,
-        allow_control INTEGER NOT NULL DEFAULT 0
+        allow_control INTEGER NOT NULL DEFAULT 0,
+        allow_edit INTEGER NOT NULL DEFAULT 0,
+        client_id TEXT
     ) WITHOUT ROWID;",
     // LAN device sync, receiver side: paired hosts, the staged/active mirror of their published
     // library (keyed by host and snapshot) and explicit offline copies.
@@ -480,7 +527,13 @@ const ENSURED_TABLES: &[&str] = &[
         catalog_revision INTEGER NOT NULL DEFAULT 0,
         refreshed_at INTEGER,
         stale INTEGER NOT NULL DEFAULT 0,
-        next_snapshot INTEGER NOT NULL DEFAULT 1
+        next_snapshot INTEGER NOT NULL DEFAULT 1,
+        device_applied_seq INTEGER NOT NULL DEFAULT 0,
+        confirmed_seq INTEGER NOT NULL DEFAULT 0,
+        library_gen TEXT NOT NULL DEFAULT '',
+        account_home INTEGER NOT NULL DEFAULT 0,
+        mirror_scope TEXT NOT NULL DEFAULT 'published'
+            CHECK (mirror_scope IN ('published', 'account'))
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS lan_mirror_tracks (
         host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
@@ -510,6 +563,7 @@ const ENSURED_TABLES: &[&str] = &[
         playlist_id TEXT NOT NULL,
         position INTEGER NOT NULL,
         entry_json TEXT NOT NULL,
+        entry_uid TEXT,
         PRIMARY KEY (host_id, snapshot_id, playlist_id, position)
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS lan_mirror_likes (
@@ -535,7 +589,116 @@ const ENSURED_TABLES: &[&str] = &[
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (host_id, track_id)
     ) WITHOUT ROWID;",
+    // Ortak hesap, host side: per-client monotonic apply counter (never pruned), the op log
+    // (idempotency; pruned only by what the phone confirmed) and the audit log that also feeds
+    // the 10-minute destructive-rate warning. Slice 2 tables are created here too so one schema
+    // serves every slice (they stay empty until their ops exist).
+    "CREATE TABLE IF NOT EXISTS lan_client_state (
+        client_id TEXT PRIMARY KEY,
+        applied_seq INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_client_uid_map (
+        client_id TEXT NOT NULL,
+        client_uid TEXT NOT NULL,
+        public_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (client_id, client_uid)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_op_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        client_id TEXT NOT NULL,
+        op_id TEXT NOT NULL,
+        applied_at INTEGER NOT NULL,
+        status_json TEXT NOT NULL,
+        UNIQUE (client_id, op_id)
+    );
+    CREATE INDEX IF NOT EXISTS lan_op_log_client_seq ON lan_op_log(client_id, seq);
+    CREATE TABLE IF NOT EXISTS lan_deleted_playlist_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        public_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        device_label TEXT NOT NULL,
+        taken_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        restored_at INTEGER,
+        track_count INTEGER NOT NULL,
+        tracks_json TEXT NOT NULL,
+        entry_uids_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS lan_deleted_pl_pub
+        ON lan_deleted_playlist_snapshots(public_id, restored_at, expires_at);
+    CREATE TABLE IF NOT EXISTS lan_audit_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        client_id TEXT NOT NULL,
+        device_label TEXT NOT NULL,
+        summary_code TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        removed_count INTEGER NOT NULL DEFAULT 0,
+        deleted_playlists_count INTEGER NOT NULL DEFAULT 0,
+        playlist_public_id TEXT,
+        target_name TEXT
+    );",
+    // Ortak hesap, phone side: the durable outbox of edits the computer has not confirmed yet.
+    "CREATE TABLE IF NOT EXISTS lan_outbox (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        op_id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'acked', 'paused', 'failed')),
+        acked_host_seq INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_retry_at INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS lan_outbox_host_state_seq ON lan_outbox(host_id, state, seq);",
 ];
+
+/// SQL expression of a random RFC 4122 version-4 UUID (lower case).
+pub(crate) const SQL_UUID4: &str = "lower(
+       hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-'||
+       substr('89ab',1+(abs(random())%4),1)||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))
+     )";
+
+/// Versioned triggers (a faulty trigger can be fixed later: every migration drops the old
+/// names and creates the current version). Run after the tables and columns exist.
+fn versioned_triggers_sql() -> String {
+    format!(
+        "DROP TRIGGER IF EXISTS playlists_public_id_ai;
+         DROP TRIGGER IF EXISTS playlists_public_id_ai_v1;
+         CREATE TRIGGER playlists_public_id_ai_v1
+         AFTER INSERT ON playlists WHEN NEW.public_id IS NULL
+         BEGIN
+           UPDATE playlists SET public_id = {SQL_UUID4} WHERE id = NEW.id;
+         END;
+         DROP TRIGGER IF EXISTS playlist_tracks_uid_ai;
+         DROP TRIGGER IF EXISTS playlist_tracks_uid_ai_v1;
+         CREATE TRIGGER playlist_tracks_uid_ai_v1
+         AFTER INSERT ON playlist_tracks WHEN NEW.entry_uid IS NULL
+         BEGIN
+           UPDATE playlist_tracks SET entry_uid = {SQL_UUID4}
+           WHERE playlist_id = NEW.playlist_id AND position = NEW.position;
+         END;"
+    )
+}
+
+/// Fills the ids the new columns lack (idempotent). `public_id` first adopts the id a
+/// published playlist already shows its receivers, so published lists keep their identity.
+fn backfill_sql() -> String {
+    format!(
+        "UPDATE playlists SET public_id = (
+             SELECT public_id FROM lan_published_playlists WHERE playlist_id = playlists.id)
+         WHERE public_id IS NULL
+           AND EXISTS (SELECT 1 FROM lan_published_playlists WHERE playlist_id = playlists.id);
+         UPDATE playlists SET public_id = {SQL_UUID4} WHERE public_id IS NULL;
+         UPDATE playlist_tracks SET entry_uid = {SQL_UUID4} WHERE entry_uid IS NULL;
+         UPDATE lan_host_state SET library_gen = {SQL_UUID4} WHERE library_gen = '';"
+    )
+}
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
 /// second process opening the same database waits for the write lock instead of racing.
@@ -584,6 +747,8 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
     }
+    tx.execute_batch(&versioned_triggers_sql())?;
+    tx.execute_batch(&backfill_sql())?;
     if !had_fts {
         // The index was just created: index rows that were already there.
         tx.execute_batch("INSERT INTO local_search(local_search) VALUES ('rebuild');")?;
@@ -872,7 +1037,10 @@ mod tests {
             for sql in ENSURED_TABLES.iter().filter(|s| !s.contains("local_")) {
                 tx.execute_batch(sql).unwrap();
             }
-            for sql in ENSURED_INDEXES.iter().filter(|s| !s.contains("local_")) {
+            for sql in ENSURED_INDEXES
+                .iter()
+                .filter(|s| !s.contains("local_") && !s.contains("lan_devices"))
+            {
                 tx.execute_batch(sql).unwrap();
             }
             tx.commit().unwrap();

@@ -39,6 +39,10 @@ pub const PAIR_PREFIX: &str = "flowy-pair:v1:";
 pub struct PairRequest {
     pub code: String,
     pub label: String,
+    /// The phone identity (a UUID the phone keeps); an active device with the same identity
+    /// makes the host answer 409 `client_id_in_use`. Old phones send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -79,11 +83,17 @@ pub enum CatalogRow {
         id: String,
         name: String,
         count: u32,
+        /// Account scope only: when the list last changed on the host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        updated_at: Option<i64>,
     },
     PlaylistEntry {
         playlist: String,
         pos: u32,
         entry: LanEntry,
+        /// Account scope only: the entry's stable id (what a remove op names).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uid: Option<String>,
     },
     Like {
         pos: u32,
@@ -101,6 +111,17 @@ pub struct CatalogPage {
     pub rows: Vec<CatalogRow>,
     /// Cursor of the next page; `None` after the last one.
     pub next: Option<String>,
+    /// Account scope only: the host's library generation (changes when the host's account
+    /// state was reset, e.g. restored from a backup).
+    #[serde(default, rename = "gen", skip_serializing_if = "Option::is_none")]
+    pub library_gen: Option<String>,
+    /// Account scope only: the highest op sequence of this phone the host has applied, read
+    /// before the rows of this page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_applied_seq: Option<i64>,
+    /// Account scope only: the host cut the list of playlists at its limit.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// A parsed `flowy-pair:v1:<ip>:<port>:<host_id>:<fingerprint>:<code>` string.
@@ -210,7 +231,7 @@ pub const FROM_HOST: &str = "host";
 pub struct HelloPerms {
     /// This device may use presence and remote control.
     pub control: bool,
-    /// Always false in S1 (no remote library writes).
+    /// The device may edit the shared account (`POST /v2/library/ops`).
     pub edits: bool,
     /// The device's permission epoch on this host: it moves whenever the host changes or
     /// revokes the device's control permission. Commands carry the epoch they were queued under.
@@ -234,6 +255,20 @@ pub struct HelloResponse {
     pub caps: Vec<String>,
     pub server_now_ms: u64,
     pub limits: HelloLimits,
+    /// Only for devices that may edit: the account change counter and the library generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_revision: Option<i64>,
+    #[serde(
+        default,
+        rename = "library_gen",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub library_gen: Option<String>,
+    /// `conflict` / `mismatch` when this phone's identity could not be bound to this device
+    /// (another active device holds it, or the device is bound to a different one). Everything
+    /// but the account edits keeps working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_state: Option<String>,
 }
 
 /// What a device is playing. A `private` report carries nothing else about the track.
@@ -529,6 +564,9 @@ pub enum LiveEvent {
     /// The host's catalog changed: refresh the mirror.
     CatalogHint {
         revision: i64,
+        /// Only sent to devices that may edit: the account change counter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_revision: Option<i64>,
     },
     /// What the host (`from == "host"`) is playing.
     Player {
@@ -567,6 +605,43 @@ pub struct EventsResponse {
     /// Whether the device may drive playback right now (the receiver's cached permission).
     #[serde(default)]
     pub control: bool,
+    /// Whether the device may edit the shared account right now.
+    #[serde(default)]
+    pub edits: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared account ("ortak hesap"): `POST /v2/library/ops`.
+
+pub use flowy_store::{
+    Anchor, LibraryOp, MAX_ITEMS_PER_OP, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PACK_BYTES,
+    MAX_SINGLE_OP_BYTES, OpEntryAdd, OpResult, OpStatus, OpTrack, OpTrackKey, RawOp,
+};
+
+/// Capability name of the account ops in `hello.caps`.
+pub const CAP_LIBRARY_OPS: &str = "library_ops_v1";
+/// Header a phone sends its identity in on `hello`.
+pub const CLIENT_ID_HEADER: &str = "x-flowy-client-id";
+/// Playlists one account catalog holds at most.
+pub const MAX_ACCOUNT_PLAYLISTS: usize = 10_000;
+
+/// `POST /v2/library/ops` body as a phone builds it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpsRequestBody {
+    pub client_id: String,
+    /// Highest `host_seq` the phone has seen answered; the host forgets log rows up to it.
+    #[serde(default)]
+    pub acked_through: i64,
+    pub ops: Vec<RawOp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpsResponseBody {
+    pub results: Vec<OpResult>,
+    pub device_applied_seq: i64,
+    #[serde(rename = "gen")]
+    pub library_gen: String,
+    pub account_revision: i64,
 }
 
 /// The UDP announcement a host broadcasts: who it is and where its server listens. It is only a
@@ -631,6 +706,7 @@ mod tests {
         let q = PairRequest {
             code: "12345678".into(),
             label: "T".into(),
+            client_id: None,
         };
         let text = format!("{r:?} {q:?}");
         assert!(!text.contains("SECRET-TOKEN") && !text.contains("12345678"));

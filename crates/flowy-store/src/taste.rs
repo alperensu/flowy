@@ -309,7 +309,7 @@ impl Store {
         Ok(acc.finish())
     }
 
-    pub(crate) fn invalidate_taste(&self) {
+    pub fn invalidate_taste(&self) {
         self.taste
             .lock()
             .unwrap_or_else(|e| e.into_inner())

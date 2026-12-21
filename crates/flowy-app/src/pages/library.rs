@@ -766,6 +766,12 @@ pub fn heart_filled(key: &str, core_liked: bool) -> bool {
     core_liked || hearts().1.contains(key)
 }
 
+/// Kalp kümelerinde şarkının durumu: (telefonun kendi beğenisi, hesabın/bilgisayarın beğenisi).
+pub fn hearts_state(key: &str) -> (bool, bool) {
+    let h = hearts();
+    (h.0.contains(key), h.1.contains(key))
+}
+
 /// Yalnız bilgisayarın beğendiği şarkı mı (telefonda beğeni kaydı yok)?
 pub fn pc_only_liked(key: &str) -> bool {
     let h = hearts();

@@ -9,9 +9,10 @@ use reqwest::redirect::Policy;
 
 use crate::tls::{FINGERPRINT_MISMATCH, pinned_client_config};
 use crate::wire::{
-    CatalogPage, ErrorBody, EventsResponse, HelloResponse, MAX_CATALOG_BYTES, MAX_COVER_BYTES,
-    MAX_EVENTS_BYTES, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY, PairRequest,
-    PairResponse, PresenceReport, RemoteReply, RemoteRequestOut,
+    CLIENT_ID_HEADER, CatalogPage, ErrorBody, EventsResponse, HelloResponse, MAX_CATALOG_BYTES,
+    MAX_COVER_BYTES, MAX_EVENTS_BYTES, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES,
+    MAX_REMOTE_BODY, OpsRequestBody, OpsResponseBody, PairRequest, PairResponse, PresenceReport,
+    RemoteReply, RemoteRequestOut,
 };
 
 /// Reads at most `limit` bytes of a response body (a longer one is refused before parsing).
@@ -148,6 +149,7 @@ impl LanClient {
             409 if code == "stale_cursor" => {
                 LanError::StaleCursor(body.and_then(|b| b.revision).unwrap_or(0))
             }
+            409 if code.starts_with("client_id_") => LanError::Refused(safe_error_code(&code)),
             409 => LanError::Changed,
             _ => LanError::Refused(if code.is_empty() {
                 format!("HTTP {}", status.as_u16())
@@ -160,6 +162,17 @@ impl LanClient {
     /// Sends the pairing code. The host asks its owner before it answers, so this can take up
     /// to a minute.
     pub fn pair(&self, code: &str, label: &str) -> Result<PairResponse, LanError> {
+        self.pair_with(code, label, None)
+    }
+
+    /// [`LanClient::pair`] with the phone identity (`client_id`): an active device on the host
+    /// with the same identity makes the host refuse with `client_id_in_use`.
+    pub fn pair_with(
+        &self,
+        code: &str,
+        label: &str,
+        client_id: Option<&str>,
+    ) -> Result<PairResponse, LanError> {
         let resp = self
             .http
             .post(format!("{}/v1/pair", self.base))
@@ -167,6 +180,7 @@ impl LanClient {
             .json(&PairRequest {
                 code: code.to_string(),
                 label: label.to_string(),
+                client_id: client_id.map(str::to_string),
             })
             .send()
             .map_err(LanError::from_reqwest)?;
@@ -205,6 +219,79 @@ impl LanClient {
             return Err(LanError::Protocol("sayfa çok uzun".into()));
         }
         Ok(page)
+    }
+
+    /// `GET /v1/catalog?scope=account`: the whole account (edit-enabled devices only; `edits_off`
+    /// otherwise). `gen` is the library generation the phone last saw.
+    pub fn catalog_account(
+        &self,
+        since: Option<i64>,
+        gen_known: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<CatalogPage, LanError> {
+        let mut query = vec![
+            ("scope", "account".to_string()),
+            ("limit", limit.to_string()),
+        ];
+        if let Some(s) = since {
+            query.push(("since", s.to_string()));
+        }
+        if let Some(g) = gen_known {
+            query.push(("gen", g.to_string()));
+        }
+        if let Some(c) = cursor {
+            query.push(("cursor", c.to_string()));
+        }
+        let resp = self
+            .authed(self.http.get(format!("{}/v1/catalog", self.base)))
+            .query(&query)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, MAX_CATALOG_BYTES)?;
+        let page: CatalogPage =
+            serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))?;
+        if page.rows.len() > MAX_PAGE {
+            return Err(LanError::Protocol("sayfa çok uzun".into()));
+        }
+        Ok(page)
+    }
+
+    /// `POST /v2/library/ops`: a batch of account edits.
+    pub fn post_ops(&self, body: &OpsRequestBody) -> Result<OpsResponseBody, LanError> {
+        let bytes = serde_json::to_vec(body).map_err(|e| LanError::Other(e.to_string()))?;
+        if bytes.len() > crate::wire::MAX_OPS_BODY {
+            return Err(LanError::Protocol("işlem paketi çok büyük".into()));
+        }
+        let resp = self
+            .authed(self.http.post(format!("{}/v2/library/ops", self.base)))
+            .header("Content-Type", "application/json")
+            .body(bytes)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, 256 * 1024)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+    }
+
+    /// [`LanClient::hello`] that also tells the host this phone's identity (it binds on first
+    /// use; a different identity on the same device is refused).
+    pub fn hello_as(&self, client_id: &str) -> Result<HelloResponse, LanError> {
+        let resp = self
+            .authed(self.http.get(format!("{}/v2/hello", self.base)))
+            .header(CLIENT_ID_HEADER, client_id)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, 16 * 1024)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
     }
 
     /// `GET /v2/hello`. An older host (v0.4.2) answers 404: [`LanError::NotFound`], and the
@@ -520,6 +607,9 @@ const KNOWN_ERROR_CODES: &[&str] = &[
     "bad_request",
     "batch_conflict",
     "busy",
+    "client_id_conflict",
+    "client_id_in_use",
+    "client_id_mismatch",
     "clock_skew",
     "control_off",
     "denied",

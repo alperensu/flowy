@@ -142,6 +142,8 @@ const HOME_FAIL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60
 /// Liste seçici: 200 + dizin; 199 yeni liste.
 const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
+/// Ortak hesap listelerinin menü eylemleri `PICK_ACCOUNT_BASE + sıra`.
+const PICK_ACCOUNT_BASE: i32 = 5000;
 /// "Başka kayıt seç" menüsü: "Varsayılana dön" girişi ve aday satırları.
 const ALT_RESET: i32 = 199;
 const ALT_BASE: i32 = 200;
@@ -171,6 +173,8 @@ enum MenuCtx {
     PickPlaylist {
         tracks: Vec<Track>,
         lists: Vec<(i64, String)>,
+        /// Ortak hesap bilgisayarının listeleri (kimlik, ad); menüde telefon listelerinden sonra.
+        account: Vec<(String, String)>,
     },
     /// "Başka kayıt seç": aynı şarkının adayları (aday sırası = menü sırası).
     OtherRecording {
@@ -3922,6 +3926,23 @@ impl PagesCtl {
         });
     }
 
+    /// Açık sayfa ortak hesap bilgisayarının bir listesiyse (bilgisayar kimliği, liste kimliği).
+    fn account_playlist_route(&self) -> Option<(String, String)> {
+        if self.route.0 != Page::Playlist {
+            return None;
+        }
+        let Some(PlaylistRoute::Lan {
+            host,
+            view: super::LanView::Playlist(id),
+        }) = PlaylistRoute::parse(&self.route.1)
+        else {
+            return None;
+        };
+        let service = super::devices::service()?;
+        crate::account_edit::playlist_editable(service.receiver().store(), &host)
+            .then_some((host, id))
+    }
+
     fn local_playlist_id(&self) -> Option<i64> {
         match (self.route.0, PlaylistRoute::parse(&self.route.1)) {
             (Page::Playlist, Some(PlaylistRoute::Local(n))) => Some(n),
@@ -4225,7 +4246,8 @@ impl PagesCtl {
             return;
         }
         let liked = self.is_hearted(&track_key(&track));
-        let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
+        let in_local = list.as_str() == "detail"
+            && (self.local_playlist_id().is_some() || self.account_playlist_route().is_some());
         let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
@@ -4499,6 +4521,28 @@ impl PagesCtl {
                     }
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
+                            && let Some((_, playlist)) = self.account_playlist_route()
+                            && let Some(service) = super::devices::service()
+                        {
+                            let occurrence = self.lists.get("detail").map_or(0, |rows| {
+                                rows.iter()
+                                    .take(index)
+                                    .filter(|r| r.id == track.id && r.provider == track.provider)
+                                    .count()
+                            });
+                            match crate::account_edit::remove_from_playlist(
+                                service.receiver().store(),
+                                &playlist,
+                                &track,
+                                occurrence,
+                            ) {
+                                Ok(()) => {
+                                    toast(t("Listeden çıkarıldı"));
+                                    self.lan_changed();
+                                }
+                                Err(msg) => toast_owned(msg),
+                            }
+                        } else if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
                             && let Some(&position) = self
                                 .local_view
@@ -4511,8 +4555,30 @@ impl PagesCtl {
                     None => {}
                 }
             }
-            MenuCtx::PickPlaylist { tracks, lists } => {
-                if action == PICK_NEW {
+            MenuCtx::PickPlaylist {
+                tracks,
+                lists,
+                account,
+            } => {
+                if action >= PICK_ACCOUNT_BASE {
+                    if let Some((pid, name)) = usize::try_from(action - PICK_ACCOUNT_BASE)
+                        .ok()
+                        .and_then(|i| account.get(i).cloned())
+                        && let Some(service) = super::devices::service()
+                    {
+                        match crate::account_edit::add_to_playlist(
+                            service.receiver().store(),
+                            &pid,
+                            &tracks,
+                        ) {
+                            Ok(_) => {
+                                toast_owned(tf("“{name}” listesine eklendi", &[("name", &name)]));
+                                self.lan_changed();
+                            }
+                            Err(msg) => toast_owned(msg),
+                        }
+                    }
+                } else if action == PICK_NEW {
                     self.new_playlist_dialog(tracks);
                 } else if let Some((id, name)) = usize::try_from(action - PICK_BASE)
                     .ok()
@@ -4558,6 +4624,9 @@ impl PagesCtl {
                 .into_iter()
                 .map(|p| (p.id, p.name))
                 .collect();
+            let account: Vec<(String, String)> = super::devices::service()
+                .map(|s| crate::account_edit::account_playlists(s.receiver().store()))
+                .unwrap_or_default();
             post_pages(move |p| {
                 let mut entries = vec![MenuEntry {
                     label: t("Yeni çalma listesi…").into(),
@@ -4577,8 +4646,21 @@ impl PagesCtl {
                     danger: false,
                     ..Default::default()
                 }));
+                entries.extend(account.iter().enumerate().map(|(i, (_, n))| MenuEntry {
+                    label: tf("{name} (bilgisayar)", &[("name", n)]).into(),
+                    action: PICK_ACCOUNT_BASE + i as i32,
+                    enabled: true,
+                    icon: "list-music".into(),
+                    group: 2,
+                    danger: false,
+                    ..Default::default()
+                }));
                 p.open_menu(
-                    MenuCtx::PickPlaylist { tracks, lists },
+                    MenuCtx::PickPlaylist {
+                        tracks,
+                        lists,
+                        account,
+                    },
                     t("Listeye ekle").into(),
                     entries,
                     x,
@@ -5465,6 +5547,27 @@ impl PagesCtl {
             return false;
         };
         let key = track_key(tr);
+        // Ortak hesap bilgisayarı varsa beğeni giden kutusuna yazılır (kilit kalkar).
+        if let Some(service) = super::devices::service() {
+            use crate::account_edit::{LikeRoute, route_like};
+            let (route, msg) = route_like(
+                service.receiver().store(),
+                tr,
+                self.liked.contains(&key),
+                self.liked_mirror.contains(&key),
+            );
+            if let Some(msg) = msg {
+                toast_owned(msg);
+            }
+            match route {
+                LikeRoute::Local => {}
+                LikeRoute::Account | LikeRoute::Refused => {
+                    self.load_liked();
+                    return true;
+                }
+                LikeRoute::AccountAndLocal => self.load_liked(),
+            }
+        }
         if self.liked_mirror.contains(&key) && !self.liked.contains(&key) {
             toast(t(
                 "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır",

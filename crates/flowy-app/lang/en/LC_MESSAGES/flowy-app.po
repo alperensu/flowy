@@ -677,6 +677,10 @@ msgstr "Press and play/pause transition."
 msgid "Bayram parıltısı"
 msgstr "Holiday shimmer"
 
+#: crates/flowy-app/src/lan_live.rs
+msgid "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalkmış)"
+msgstr "Some changes no longer applied (the song or list was removed)"
+
 #: crates/flowy-app/src/system/shell.rs
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Some global shortcuts are in use by another application and couldn’t be registered: {keys}"
@@ -836,6 +840,10 @@ msgstr "Title"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Beklemeyi bırak"
 msgstr "Stop waiting"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bekleyen değişiklik çok fazla; bilgisayara bağlanınca devam eder"
+msgstr "Too many pending changes; they continue once the computer is reachable"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur."
@@ -1117,6 +1125,10 @@ msgstr "That link isn’t supported. Paste a Spotify playlist or album link, or 
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "This like comes from your computer; remove it on the computer"
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu bilgisayar ortak hesap değil"
+msgstr "This computer is not the shared account"
+
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bu bilgisayar şu an paylaşılan şarkı göstermiyor"
 msgstr "This computer is not showing any shared songs right now"
@@ -1164,6 +1176,10 @@ msgstr "There is no APK for this device’s processor ({abi})."
 #: crates/flowy-app/src/update.rs
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
 msgstr "Automatic updates aren’t configured in this build."
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu değişiklik çok büyük"
+msgstr "This change is too large"
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1312,6 +1328,14 @@ msgstr "This suggestion won't be shown in this private session"
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bu öneriyi kaldır"
 msgstr "Remove this suggestion"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu şarkı bilgisayardaki listeden çıkarılamaz"
+msgstr "This song can't be removed from the computer's list"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu şarkı bilgisayardaki listeye eklenemez"
+msgstr "This song can't be added to the computer's list"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu şarkı indirilemez"
@@ -1512,6 +1536,10 @@ msgstr "Next"
 #: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/home.slint
 msgid "Devam et"
 msgstr "Continue"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Değişiklik kaydedilemedi"
+msgstr "The change couldn't be saved"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
@@ -3121,6 +3149,10 @@ msgstr "Remove from library"
 msgid "Kitaplığı daralt veya aç"
 msgstr "Collapse or expand library"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kitaplığı düzenleyebilir"
+msgstr "Can edit the library"
+
 #: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığı filtrele"
 msgstr "Filter library"
@@ -3545,6 +3577,10 @@ msgstr "Remove from playlist"
 msgid "Listeden çıkarılamadı"
 msgstr "Could not remove from the list"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Listeden çıkarıldı"
+msgstr "Removed from the list"
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Listeler"
 msgstr "Playlists"
@@ -3842,6 +3878,10 @@ msgstr "Medium"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Orta · 300 MB"
 msgstr "Medium · 300 MB"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Ortak hesap bağlı değil"
+msgstr "No shared account is connected"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Ortak kuyruk"
@@ -4312,6 +4352,10 @@ msgstr "Go to artist: "
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Sanatçıyı sabitle"
 msgstr "Pin artist"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Satır bulunamadı; liste yenileniyor"
+msgstr "Row not found; refreshing the list"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Satırlar ve kartlar kısa aralıklarla yükselerek belirir."
@@ -5060,6 +5104,10 @@ msgstr "Find duplicates"
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarı kapat"
 msgstr "Turn repeat off"
+
+#: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
+msgid "Telefon düzenlemesi öncesi"
+msgstr "Before the phone's edit"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -5919,6 +5967,10 @@ msgstr "{h} hr {m} min"
 msgid "{kind} · {done}/{total} şarkı{status}"
 msgstr "{kind} · {done}/{total} downloaded{status}"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "{name} (bilgisayar)"
+msgstr "{name} (computer)"
+
 #: crates/flowy-app/src/pages/now_panel.rs
 msgid "{name} çalınıyor"
 msgstr "Playing {name}"
@@ -5966,6 +6018,34 @@ msgid "{n} ayar bulundu."
 msgid_plural "{n} ayar bulundu."
 msgstr[0] "{n} setting found."
 msgstr[1] "{n} settings found."
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik bilgisayara gönderilecek"
+msgstr "{n} changes will be sent to the computer"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş"
+msgstr "{n} changes paused; remove this phone's old entry on the computer or pair again"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli"
+msgstr "{n} changes paused; the computer must allow library editing"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş"
+msgstr "{n} changes paused; pair with this computer again"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu"
+msgstr "{n} changes could not be sent; the list on the computer is full"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir"
+msgstr "{n} changes couldn't be sent; they are retried when the page refreshes"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
+msgstr "{n} changes have not been sent to the computer yet; they are lost if you remove the connection."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"
@@ -7069,6 +7149,10 @@ msgstr "Tag “{tag}” will be removed from {n} tracks. The tracks and their ot
 msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
 msgstr "“{who}” is blocked: to follow, first choose “Play this artist again”"
 
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” kitaplığı düzenledi"
+msgstr "“{who}” edited the library"
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” takip ediliyor, kenar çubuğunda görünür"
 msgstr "Following “{who}”; it appears in the sidebar"
@@ -7076,6 +7160,10 @@ msgstr "Following “{who}”; it appears in the sidebar"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” takipten çıkarıldı"
 msgstr "“{who}” unfollowed"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"
+msgstr "“{who}” removed many songs ({n}) from “{name}”; see the list's history to undo"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "… {more} giriş daha: aramayla bul"

@@ -9,7 +9,10 @@ mod history;
 mod home;
 mod images;
 mod lan;
+mod lan_account;
+mod lan_outbox;
 mod library;
+mod library_ops;
 mod list_tools;
 mod listening;
 mod local_library;
@@ -22,6 +25,7 @@ mod smart;
 mod smart_playlists;
 mod stats;
 mod taste;
+mod text;
 mod worker;
 mod yt_sync;
 
@@ -37,14 +41,24 @@ pub use home::{
 pub use images::ImageCache;
 pub use lan::{
     DEVICE_ACTIVE, DEVICE_REVOKED, LAN_COVER_URL_PREFIX, LAN_PROVIDER, LAN_STREAM_HEADER,
-    LanDevice, LanEntry, LanHostPlaylist, LanHostRecord, LanHostState, LanOfflineRow, LanReserve,
-    MirrorPlaylist, MirrorTrack, OFFLINE_COMPLETE, OFFLINE_PARTIAL, is_uuid_like, lan_track_id,
-    media_rev, split_lan_track_id,
+    LanDevice, LanDevicePerms, LanEntry, LanHostPlaylist, LanHostRecord, LanHostState,
+    LanOfflineRow, LanReserve, MirrorPlaylist, MirrorTrack, OFFLINE_COMPLETE, OFFLINE_PARTIAL,
+    is_uuid_like, lan_track_id, media_rev, split_lan_track_id,
 };
 
+pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
+pub use lan_outbox::{
+    AppliedBatch, BACKOFF_SECS, EffectiveEntry, EnqueueError, LanHostSync, MAX_ATTEMPTS,
+    MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, backoff_secs,
+};
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
     PlayedSource, PlaylistEntry, folder_depth, folder_path,
+};
+pub use library_ops::{
+    Anchor, DestructiveWarning, LibraryEditSummary, LibraryOp, MAX_ITEMS_PER_OP, MAX_OPS_BODY,
+    MAX_OPS_PER_BATCH, MAX_PACK_BYTES, MAX_SINGLE_OP_BYTES, OpEntryAdd, OpEnv, OpResult, OpStatus,
+    OpTrack, OpTrackKey, OpsError, OpsOutcome, OpsRequest, RawOp,
 };
 pub use list_tools::{
     DUPLICATE_DURATION_TOLERANCE_MS, DuplicateGroup, DuplicateScan, HISTORY_PLAYLIST_MAX,
@@ -75,6 +89,7 @@ pub use stats::{
     YearSummary, format_local, month_name_tr, weekday_name_tr,
 };
 pub use taste::{TasteProfile, normalize_name};
+pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};
 pub use worker::{JobError, JobResult, StoreWorker};
 pub use yt_sync::{LikeMerge, PlaylistMerge};
 

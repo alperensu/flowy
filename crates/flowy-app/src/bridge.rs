@@ -973,7 +973,11 @@ impl Shell {
 
     pub fn toggle_like(&self) {
         if let Some(tr) = &self.track {
-            if crate::pages::library::pc_only_liked(&track_key(tr)) {
+            if let Some(done) = self.account_like(tr) {
+                if done {
+                    return;
+                }
+            } else if crate::pages::library::pc_only_liked(&track_key(tr)) {
                 let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
                     .to_string();
                 post(move |sh| sh.show_toast(&msg));
@@ -994,6 +998,31 @@ impl Shell {
             // sonucu hiç gelmeyecek: kapı hemen bırakılır, kalp takılı kalmaz.
             if !self.try_send(AppCommand::ToggleLike(tr.clone())) {
                 crate::pages::library::like_done(&key);
+            }
+        }
+    }
+
+    /// Ortak hesap varsa kalp dokunuşunu giden kutusuna yazar. `Some(true)`: işlendi, başka bir
+    /// şey yapılmaz; `Some(false)`: hesaba yazıldı ama telefonun kendi beğenisi de değişmeli;
+    /// `None`: ortak hesap yolu yok (eski davranış).
+    fn account_like(&self, tr: &Track) -> Option<bool> {
+        use crate::account_edit::{LikeRoute, route_like};
+        let service = crate::pages::devices::service()?;
+        let key = track_key(tr);
+        let (local, mirror) = crate::pages::library::hearts_state(&key);
+        let (route, msg) = route_like(service.receiver().store(), tr, local, mirror);
+        if let Some(msg) = msg {
+            post(move |sh| sh.show_toast(&msg));
+        }
+        match route {
+            LikeRoute::Local => None,
+            LikeRoute::Account | LikeRoute::Refused => {
+                crate::pages::controller::post_pages(|p| p.reconcile_liked());
+                Some(true)
+            }
+            LikeRoute::AccountAndLocal => {
+                crate::pages::controller::post_pages(|p| p.reconcile_liked());
+                Some(false)
             }
         }
     }

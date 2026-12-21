@@ -95,6 +95,7 @@ fn host(label: &str, level: i32, status: &str, busy: bool, confirm: bool) -> Hos
         now: "".into(),
         playing: false,
         can_control: false,
+        unsent: "".into(),
     }
 }
 
@@ -111,6 +112,7 @@ fn sample_devices() -> ModelRc<DeviceRow> {
             seen: "Son görülme: 2026-12-19 08:12".into(),
             confirm: false,
             allow_control: true,
+            allow_edit: true,
             now: "Pixel üzerinde çalıyor: Şarkı — Sanatçı".into(),
             playing: true,
             can_send: true,
@@ -121,6 +123,7 @@ fn sample_devices() -> ModelRc<DeviceRow> {
             seen: "Henüz bağlanmadı".into(),
             confirm: true,
             allow_control: false,
+            allow_edit: false,
             now: "".into(),
             playing: false,
             can_send: false,

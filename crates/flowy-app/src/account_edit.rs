@@ -1,0 +1,297 @@
+//! Telefondan ortak hesabı (bilgisayar) düzenleme: beğeni, listeye ekleme ve listeden çıkarma.
+//!
+//! Telefon ortak hesap bilgisayarının (`account_home`) aynasını gösterir; değişiklikler önce
+//! kalıcı giden kutusuna yazılır (ekranda hemen görünür), sonra `lan_live` döngüsü bilgisayara
+//! yollar. Bu modül yalnız karar ve dönüşüm yapar; ağ işi `flowy_lan` alıcısındadır.
+
+use flowy_plugin_api::Track;
+use flowy_store::{
+    EnqueueError, LibraryOp, OpEntryAdd, OpTrack, OpTrackKey, OutboxSummary, Store,
+    split_lan_track_id,
+};
+
+use crate::i18n::{t, tf};
+
+/// Bir beğeni dokunuşunun nereye gideceği.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LikeRoute {
+    /// Eski yol: telefonun kendi beğenisi (ortak hesap yok ya da şarkı hesaba yazılamaz).
+    Local,
+    /// Yalnız hesaba yazıldı; telefonda ayrıca bir şey yapılmaz.
+    Account,
+    /// Hesaba yazıldı VE telefonun kendi beğenisi de kaldırılmalı (çift beğeni kaldırma).
+    AccountAndLocal,
+    /// Yazılamadı; kullanıcıya mesaj gösterildi.
+    Refused,
+}
+
+/// Ortak hesap bilgisayarının kimliği (varsa).
+pub fn home_host(store: &Store) -> Option<String> {
+    store.lan_account_home().ok().flatten()
+}
+
+fn clip(s: &str, max: usize) -> String {
+    flowy_store::safe_text(s, max)
+}
+
+/// Şarkıyı hesaba yazılabilir biçime çevirir. YouTube Music şarkıları geçerli kimlikle,
+/// bilgisayarın kendi dosyaları (`lan`) yalnız AYNI bilgisayardan geliyorsa kabul edilir;
+/// telefonun yerel dosyaları hesaba yazılamaz.
+pub fn op_track(home: &str, t: &Track) -> Option<OpTrack> {
+    if t.provider == flowy_ytmusic::PROVIDER_ID {
+        if !flowy_ytmusic::is_valid_video_id(&t.id) {
+            return None;
+        }
+        return Some(OpTrack::Ytmusic {
+            id: t.id.clone(),
+            title: clip(&t.title, 200),
+            artists: t.artists.iter().map(|a| clip(&a.name, 120)).collect(),
+            album: t.album.as_ref().map(|a| clip(&a.name, 200)),
+            duration_ms: t.duration_ms,
+        });
+    }
+    if t.provider == flowy_store::LAN_PROVIDER {
+        let (host, track) = split_lan_track_id(&t.id)?;
+        if host == home {
+            return Some(OpTrack::HostLocal {
+                track_id: track.to_string(),
+            });
+        }
+    }
+    None
+}
+
+fn op_key(home: &str, t: &Track) -> Option<OpTrackKey> {
+    op_track(home, t).map(|o| o.key())
+}
+
+/// Gösterilecek hata metni.
+fn enqueue_message(e: &EnqueueError) -> String {
+    match e {
+        EnqueueError::Full => t("Bekleyen değişiklik çok fazla; bilgisayara bağlanınca devam eder"),
+        EnqueueError::TooLarge => t("Bu değişiklik çok büyük"),
+        EnqueueError::NotAccountHome => t("Bu bilgisayar ortak hesap değil"),
+    }
+    .to_string()
+}
+
+/// Bir kalp dokunuşunu yönlendirir. `local` telefonun kendi beğenisi, `mirror` hesabın (etkin
+/// görünümün) beğenisidir. İleti gerekiyorsa ikinci değerde döner.
+pub fn route_like(
+    store: &Store,
+    track: &Track,
+    local: bool,
+    mirror: bool,
+) -> (LikeRoute, Option<String>) {
+    let Some(home) = home_host(store) else {
+        return (LikeRoute::Local, None);
+    };
+    let Some(op) = op_track(&home, track) else {
+        // Hesaba yazılamayan şarkı: telefonun kendi beğenisi. Yalnız hesapta beğenilmişse
+        // (başka kaynaktan) kaldırma yolu yoktur.
+        return (LikeRoute::Local, None);
+    };
+    // `mirror` is the union over every connected computer; only the account home's own like
+    // can be removed through the outbox. A like that comes from another computer only keeps the
+    // old "it comes from the computer" notice (the caller handles `Local`).
+    let key = op.key();
+    let in_home = mirror
+        && store
+            .lan_effective_likes(&home, usize::MAX)
+            .unwrap_or_default()
+            .iter()
+            .any(|j| entry_key(j).as_ref() == Some(&key));
+    if mirror && !in_home && !local {
+        return (LikeRoute::Local, None);
+    }
+    let hearted = local || mirror;
+    let ops = if hearted {
+        if in_home {
+            vec![LibraryOp::LikeUnset { track: op.key() }]
+        } else {
+            Vec::new()
+        }
+    } else {
+        vec![LibraryOp::LikeSet { track: op }]
+    };
+    if !ops.is_empty() {
+        match store.lan_outbox_enqueue(&home, ops) {
+            Ok(Ok(_)) => crate::lan_live::kick(),
+            Ok(Err(e)) => return (LikeRoute::Refused, Some(enqueue_message(&e))),
+            Err(e) => {
+                crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
+                return (
+                    LikeRoute::Refused,
+                    Some(t("Değişiklik kaydedilemedi").to_string()),
+                );
+            }
+        }
+    }
+    match (hearted, local) {
+        (true, true) => (LikeRoute::AccountAndLocal, None),
+        _ => (LikeRoute::Account, None),
+    }
+}
+
+/// Hesap listelerine eklemek için seçilebilecek listeler (`(kimlik, ad)`), ad sırasıyla.
+pub fn account_playlists(store: &Store) -> Vec<(String, String)> {
+    let Some(home) = home_host(store) else {
+        return Vec::new();
+    };
+    let mut lists: Vec<(String, String)> = store
+        .lan_mirror_playlists(&home)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.playlist_id, p.name))
+        .collect();
+    lists.sort_by_key(|(_, n)| n.to_lowercase());
+    lists
+}
+
+/// `tracks` şarkılarını hesabın `playlist_id` listesinin sonuna ekler. Hesaba yazılamayan
+/// (telefonun yerel dosyası) şarkılar atlanır; kaç tanesi eklendiği döner.
+pub fn add_to_playlist(
+    store: &Store,
+    playlist_id: &str,
+    tracks: &[Track],
+) -> Result<usize, String> {
+    let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
+    let mut items = Vec::new();
+    for tr in tracks {
+        if let Some(op) = op_track(&home, tr) {
+            items.push(OpEntryAdd {
+                entry_uid: uuid::Uuid::new_v4().to_string(),
+                track: op,
+            });
+        }
+    }
+    if items.is_empty() {
+        return Err(t("Bu şarkı bilgisayardaki listeye eklenemez").to_string());
+    }
+    let n = items.len();
+    // Büyük eklemeler 25'lik işlemlere bölünür (tek işlem boyut sınırı).
+    let ops: Vec<LibraryOp> = items
+        .chunks(25)
+        .map(|c| LibraryOp::EntriesAdd {
+            playlist_id: playlist_id.to_string(),
+            items: c.to_vec(),
+            anchor: Default::default(),
+        })
+        .collect();
+    match store.lan_outbox_enqueue(&home, ops) {
+        Ok(Ok(_)) => {
+            crate::lan_live::kick();
+            Ok(n)
+        }
+        Ok(Err(e)) => Err(enqueue_message(&e)),
+        Err(e) => {
+            crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
+            Err(t("Değişiklik kaydedilemedi").to_string())
+        }
+    }
+}
+
+/// Hesap listesinde `track` şarkısının dokunulan satırını çıkarır. `occurrence`, aynı şarkının
+/// görünen listede bu satırdan önce kaç kez geçtiğidir: aynı şarkı iki kez varsa dokunulan
+/// satır gider, ilki değil. Satır kimliği etkin görünümden bulunur.
+pub fn remove_from_playlist(
+    store: &Store,
+    playlist_id: &str,
+    track: &Track,
+    occurrence: usize,
+) -> Result<(), String> {
+    let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
+    let key = op_key(&home, track)
+        .ok_or_else(|| t("Bu şarkı bilgisayardaki listeden çıkarılamaz").to_string())?;
+    let entries = store
+        .lan_mirror_playlist_entries_effective(&home, playlist_id)
+        .map_err(|e| format!("{e:#}"))?;
+    let uid = entries
+        .iter()
+        .filter(|e| entry_key(&e.json).as_ref() == Some(&key))
+        .nth(occurrence)
+        .and_then(|e| e.uid.clone())
+        .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?;
+    let op = LibraryOp::EntryRemove {
+        playlist_id: playlist_id.to_string(),
+        entry_uid: uid,
+        track_hint: Some(key),
+    };
+    match store.lan_outbox_enqueue(&home, vec![op]) {
+        Ok(Ok(_)) => {
+            crate::lan_live::kick();
+            Ok(())
+        }
+        Ok(Err(e)) => Err(enqueue_message(&e)),
+        Err(e) => {
+            crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
+            Err(t("Değişiklik kaydedilemedi").to_string())
+        }
+    }
+}
+
+fn entry_key(json: &str) -> Option<OpTrackKey> {
+    match serde_json::from_str::<flowy_store::LanEntry>(json).ok()? {
+        flowy_store::LanEntry::Local { track_id } => Some(OpTrackKey::HostLocal { track_id }),
+        flowy_store::LanEntry::Ref { provider, id, .. } => {
+            (provider == flowy_ytmusic::PROVIDER_ID).then_some(OpTrackKey::Ytmusic { id })
+        }
+    }
+}
+
+/// Bu hesap listesi (bilgisayar + liste kimliği) telefondan düzenlenebilir mi?
+pub fn playlist_editable(store: &Store, host_id: &str) -> bool {
+    home_host(store).as_deref() == Some(host_id)
+}
+
+/// Bekleyen/duraklayan/başarısız değişiklikleri anlatan kısa durum satırı; hiçbiri yoksa boş.
+pub fn status_line(store: &Store, host_id: &str) -> String {
+    if home_host(store).as_deref() != Some(host_id) {
+        return String::new();
+    }
+    let s: OutboxSummary = store.lan_outbox_summary(host_id).unwrap_or_default();
+    if s.paused > 0 {
+        let n = s.paused.to_string();
+        // The reason the waiting edits stopped decides what the owner is told to do.
+        return match store
+            .lan_outbox_pause_reason(host_id)
+            .ok()
+            .flatten()
+            .as_deref()
+        {
+            Some("revoked") => tf(
+                "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş",
+                &[("n", &n)],
+            ),
+            Some("client_id_conflict") | Some("client_id_mismatch") => tf(
+                "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş",
+                &[("n", &n)],
+            ),
+            _ => tf(
+                "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli",
+                &[("n", &n)],
+            ),
+        };
+    }
+    if s.failed > 0 {
+        let n = s.failed.to_string();
+        return if s.failed_quota {
+            tf(
+                "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu",
+                &[("n", &n)],
+            )
+        } else {
+            tf(
+                "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir",
+                &[("n", &n)],
+            )
+        };
+    }
+    if s.waiting > 0 {
+        return tf(
+            "{n} değişiklik bilgisayara gönderilecek",
+            &[("n", &s.waiting.to_string())],
+        );
+    }
+    String::new()
+}

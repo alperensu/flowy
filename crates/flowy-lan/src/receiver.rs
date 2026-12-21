@@ -18,7 +18,10 @@ use flowy_store::{
 
 use crate::client::{Endpoint, LanClient, LanError};
 use crate::token::TokenStore;
-use crate::wire::{CatalogRow, MAX_PAGE, PairingString, is_private_lan_ipv4};
+use crate::wire::{
+    CatalogRow, HelloResponse, MAX_OPS_PER_BATCH, MAX_PACK_BYTES, MAX_PAGE, OpsRequestBody,
+    PairingString, is_private_lan_ipv4,
+};
 
 /// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
 pub const MAX_MIRROR_TRACKS: u64 = 500_000;
@@ -81,6 +84,33 @@ pub struct RefreshReport {
     pub unchanged: bool,
     pub tracks: u64,
     pub playlists: u64,
+}
+
+/// What a hello told about the shared account.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HelloOutcome {
+    /// The host lets this phone edit.
+    pub edits: bool,
+    /// The host is this phone's account home.
+    pub is_home: bool,
+    /// Paused ops went back to pending.
+    pub resumed: usize,
+    /// Waiting ops were paused (edits turned off).
+    pub paused: usize,
+    /// The account mirror is out of date (new scope, newer counter or another generation).
+    pub refresh_needed: bool,
+}
+
+/// What one `flush_outbox` did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FlushReport {
+    pub sent: usize,
+    pub acked: usize,
+    pub dropped: usize,
+    pub failed: usize,
+    pub paused: usize,
+    /// The account mirror was refreshed at the end of the cycle.
+    pub refreshed: bool,
 }
 
 /// Offline downloads in flight, by (host, track), with their "removed" flags.
@@ -204,7 +234,8 @@ impl LanReceiver {
         let lock = self.host_lock(&p.host_id);
         let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
         let client = LanClient::new(&endpoint, None)?;
-        let resp = client.pair(&p.code, device_label)?;
+        let client_id = self.store.lan_client_id(&p.host_id).map_err(other)?;
+        let resp = client.pair_with(&p.code, device_label, Some(&client_id))?;
         if resp.host_id != p.host_id {
             return Err(LanError::Protocol("cihaz kimliği eşleşmedi".into()));
         }
@@ -375,12 +406,49 @@ impl LanReceiver {
         // result (usually "unchanged").
         let lock = self.host_lock(host_id);
         let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.refresh_locked(host_id)
+    }
+
+    /// [`LanReceiver::refresh`] for a caller that already holds the host lock (the outbox
+    /// sender refreshes right after an acknowledgement).
+    fn refresh_locked(&self, host_id: &str) -> Result<RefreshReport, LanError> {
         let client = self.client(host_id)?;
         let host = self
             .store
             .lan_host(host_id)
             .map_err(other)?
             .ok_or(LanError::NotFound)?;
+        // The scope comes from this phone's own record, never from what the host answers.
+        let sync = self
+            .store
+            .lan_host_sync(host_id)
+            .map_err(other)?
+            .unwrap_or_default();
+        if sync.mirror_scope == "account" {
+            return match self.refresh_account(&client, &host, &sync) {
+                Err(LanError::Refused(code)) if code == "edits_off" => {
+                    // The computer turned editing off: the account mirror stays readable
+                    // (never downgraded to the published view) and waiting edits are paused.
+                    let _ = self.store.lan_outbox_pause(host_id, "edits_off");
+                    let _ = self.store.lan_host_mark_stale(host_id, false);
+                    Ok(RefreshReport {
+                        revision: host.catalog_revision,
+                        unchanged: true,
+                        tracks: self.store.lan_mirror_track_count(host_id).map_err(other)?,
+                        playlists: self
+                            .store
+                            .lan_mirror_playlists(host_id)
+                            .map_err(other)?
+                            .len() as u64,
+                    })
+                }
+                Err(e) => {
+                    let _ = self.store.lan_host_mark_stale(host_id, true);
+                    Err(e)
+                }
+                Ok(r) => Ok(r),
+            };
+        }
         let mut restarts = 0;
         loop {
             match self.refresh_once(&client, &host) {
@@ -390,6 +458,74 @@ impl LanReceiver {
                     return Err(e);
                 }
                 Ok(r) => return Ok(r),
+            }
+        }
+    }
+
+    /// Pulls the whole account (every playlist, every like, entries with their ids). The paging
+    /// is tolerant: the host never answers `stale_cursor` for it, and a change between two
+    /// pages only shows up in the next refresh (the account counter moved again).
+    fn refresh_account(
+        &self,
+        client: &LanClient,
+        host: &LanHostRecord,
+        sync: &flowy_store::LanHostSync,
+    ) -> Result<RefreshReport, LanError> {
+        let host_id = host.host_id.as_str();
+        let since = host.active_snapshot.map(|_| host.catalog_revision);
+        let gen_known = (!sync.library_gen.is_empty()).then_some(sync.library_gen.as_str());
+        let mut page = client.catalog_account(since, gen_known, None, MAX_PAGE)?;
+        if page.host_id != host_id {
+            return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
+        }
+        let applied = page.device_applied_seq.unwrap_or(0).max(0);
+        let generation = page.library_gen.clone().unwrap_or_default();
+        if page.unchanged && host.active_snapshot.is_some() {
+            let reset = self
+                .store
+                .lan_account_rebase(host_id, applied, &generation)
+                .map_err(other)?;
+            if !reset {
+                return Ok(RefreshReport {
+                    revision: page.revision,
+                    unchanged: true,
+                    tracks: self.store.lan_mirror_track_count(host_id).map_err(other)?,
+                    playlists: self
+                        .store
+                        .lan_mirror_playlists(host_id)
+                        .map_err(other)?
+                        .len() as u64,
+                });
+            }
+            // The generation moved under an `unchanged` answer: take a full copy.
+            page = client.catalog_account(None, None, None, MAX_PAGE)?;
+        }
+        let applied = page.device_applied_seq.unwrap_or(applied).max(0);
+        let generation = page.library_gen.clone().unwrap_or(generation);
+        let snapshot = self.store.lan_mirror_begin(host_id).map_err(other)?;
+        let revision = page.revision;
+        match self.stage(client, host_id, snapshot, &mut page, true) {
+            Ok((tracks, playlists)) => {
+                self.store
+                    .lan_account_activate(
+                        host_id,
+                        snapshot,
+                        revision,
+                        &host.device_id,
+                        applied,
+                        &generation,
+                    )
+                    .map_err(other)?;
+                Ok(RefreshReport {
+                    revision,
+                    unchanged: false,
+                    tracks,
+                    playlists,
+                })
+            }
+            Err(e) => {
+                let _ = self.store.lan_mirror_abort(host_id, snapshot);
+                Err(e)
             }
         }
     }
@@ -422,7 +558,7 @@ impl LanReceiver {
         }
         let snapshot = self.store.lan_mirror_begin(host_id).map_err(other)?;
         let revision = page.revision;
-        let staged = self.stage(client, host_id, snapshot, &mut page);
+        let staged = self.stage(client, host_id, snapshot, &mut page, false);
         match staged {
             Ok((tracks, playlists)) => {
                 self.store
@@ -448,6 +584,7 @@ impl LanReceiver {
         host_id: &str,
         snapshot: i64,
         first: &mut crate::wire::CatalogPage,
+        account: bool,
     ) -> Result<(u64, u64), LanError> {
         let revision = first.revision;
         let (mut tracks, mut playlists, mut rows_total) = (0u64, 0u64, 0u64);
@@ -467,11 +604,15 @@ impl LanReceiver {
                 unchanged: false,
                 rows: Vec::new(),
                 next: None,
+                library_gen: None,
+                device_applied_seq: None,
+                truncated: false,
             },
         );
         loop {
             page_count += 1;
-            if current.revision != revision {
+            // The account scope is tolerant: its pages never go stale.
+            if !account && current.revision != revision {
                 return Err(LanError::StaleCursor(current.revision));
             }
             rows_total += current.rows.len() as u64;
@@ -522,9 +663,20 @@ impl LanReceiver {
                             has_cover: cover,
                         });
                     }
-                    CatalogRow::Playlist { id, name, count } => {
-                        if id.is_empty() || id.len() > 64 || known_playlists.len() >= MAX_PLAYLISTS
-                        {
+                    CatalogRow::Playlist {
+                        id,
+                        name,
+                        count,
+                        updated_at: _,
+                    } => {
+                        if id.is_empty() || id.len() > 64 {
+                            return Err(LanError::Protocol("geçersiz liste".into()));
+                        }
+                        if known_playlists.len() >= MAX_PLAYLISTS {
+                            // The account scope cuts at the limit instead of failing.
+                            if account {
+                                continue;
+                            }
                             return Err(LanError::Protocol("geçersiz liste".into()));
                         }
                         playlists += 1;
@@ -545,8 +697,12 @@ impl LanReceiver {
                         playlist,
                         pos,
                         entry,
+                        uid,
                     } => {
                         if !known_playlists.contains(&playlist) {
+                            if account {
+                                continue;
+                            }
                             return Err(LanError::Protocol("bilinmeyen liste girdisi".into()));
                         }
                         // Fazla liste girdileri ve geçersiz başvurular sessizce atılır.
@@ -555,13 +711,15 @@ impl LanReceiver {
                             && let Some(json) = entry_json(&entry, &staged_tracks)?
                         {
                             *stored += 1;
+                            let uid = uid.filter(|u| is_uuid_like(u));
                             self.store
-                                .lan_mirror_put_entry(
+                                .lan_mirror_put_entry_uid(
                                     host_id,
                                     snapshot,
                                     &playlist,
                                     i64::from(pos),
                                     &json,
+                                    uid.as_deref(),
                                 )
                                 .map_err(other)?;
                         }
@@ -585,9 +743,235 @@ impl LanReceiver {
             let Some(next) = current.next.clone() else {
                 break;
             };
-            current = client.catalog(None, Some(&next), MAX_PAGE)?;
+            current = if account {
+                client.catalog_account(None, None, Some(&next), MAX_PAGE)?
+            } else {
+                client.catalog(None, Some(&next), MAX_PAGE)?
+            };
         }
         Ok((tracks, playlists))
+    }
+
+    // ----- shared account: hello, sending edits -----
+
+    /// `GET /v2/hello` as this phone (it tells the host its identity) and what that means for
+    /// the account: the first host that lets this phone edit becomes the account home, edits on
+    /// again resume paused ops, edits off pauses the waiting ones (they stay visible).
+    pub fn hello(&self, host_id: &str) -> Result<(HelloResponse, HelloOutcome), LanError> {
+        let client = self.client(host_id)?;
+        let client_id = self.store.lan_client_id(host_id).map_err(other)?;
+        let hello = client.hello_as(&client_id)?;
+        if hello.host_id != host_id {
+            return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
+        }
+        let outcome = self.note_hello(host_id, &hello)?;
+        Ok((hello, outcome))
+    }
+
+    /// What a `hello` answer (or an events answer carrying `edits`) means for the account.
+    pub fn note_hello(
+        &self,
+        host_id: &str,
+        hello: &HelloResponse,
+    ) -> Result<HelloOutcome, LanError> {
+        // A phone identity the host could not bind is told apart from "edits are off": the
+        // paused edits show what to do about it.
+        let code = match hello.client_state.as_deref() {
+            Some("conflict") => "client_id_conflict",
+            Some("mismatch") => "client_id_mismatch",
+            _ => "edits_off",
+        };
+        self.note_edits_with(
+            host_id,
+            hello.perms.edits,
+            hello.account_revision,
+            hello.library_gen.as_deref(),
+            code,
+        )
+    }
+
+    /// See [`LanReceiver::note_hello`]; `revision` and `generation` are the host's account
+    /// counter and generation when it told them.
+    pub fn note_edits(
+        &self,
+        host_id: &str,
+        edits: bool,
+        revision: Option<i64>,
+        generation: Option<&str>,
+    ) -> Result<HelloOutcome, LanError> {
+        self.note_edits_with(host_id, edits, revision, generation, "edits_off")
+    }
+
+    fn note_edits_with(
+        &self,
+        host_id: &str,
+        edits: bool,
+        revision: Option<i64>,
+        generation: Option<&str>,
+        pause_code: &str,
+    ) -> Result<HelloOutcome, LanError> {
+        let mut out = HelloOutcome::default();
+        let host = self
+            .store
+            .lan_host(host_id)
+            .map_err(other)?
+            .ok_or(LanError::NotFound)?;
+        let sync = self
+            .store
+            .lan_host_sync(host_id)
+            .map_err(other)?
+            .unwrap_or_default();
+        if edits {
+            if !sync.account_home && self.store.lan_account_home().map_err(other)?.is_none() {
+                self.store.lan_set_account_home(host_id).map_err(other)?;
+            }
+            let is_home = self.store.lan_account_home().map_err(other)?.as_deref() == Some(host_id);
+            if is_home {
+                if sync.mirror_scope != "account" {
+                    self.store
+                        .lan_set_mirror_scope(host_id, "account")
+                        .map_err(other)?;
+                    out.refresh_needed = true;
+                }
+                // A resume trigger: the host says edits are allowed.
+                out.resumed = self.store.lan_outbox_resume(host_id).map_err(other)?;
+                out.edits = true;
+                out.is_home = true;
+                let newer = revision.is_some_and(|r| r != host.catalog_revision);
+                let other_gen = generation.is_some_and(|g| g != sync.library_gen);
+                out.refresh_needed |= newer || other_gen;
+            }
+        } else if sync.account_home {
+            out.is_home = true;
+            out.paused = self
+                .store
+                .lan_outbox_pause(host_id, pause_code)
+                .map_err(other)?;
+        }
+        Ok(out)
+    }
+
+    /// Sends what waits in the outbox and, when the computer acknowledged something, refreshes
+    /// the account mirror (under the same host lock, so the send, the acknowledgement and the
+    /// refresh are one cycle no other refresh can interleave with).
+    pub fn flush_outbox(&self, host_id: &str) -> Result<FlushReport, LanError> {
+        let lock = self.host_lock(host_id);
+        let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.flush_locked(host_id)
+    }
+
+    fn flush_locked(&self, host_id: &str) -> Result<FlushReport, LanError> {
+        let mut report = FlushReport::default();
+        let sync = self
+            .store
+            .lan_host_sync(host_id)
+            .map_err(other)?
+            .unwrap_or_default();
+        if !sync.account_home {
+            return Ok(report);
+        }
+        let client = self.client(host_id)?;
+        let client_id = self.store.lan_client_id(host_id).map_err(other)?;
+        let mut need_refresh = false;
+        for _ in 0..20 {
+            let confirmed = self
+                .store
+                .lan_host_sync(host_id)
+                .map_err(other)?
+                .map_or(0, |s| s.confirmed_seq);
+            let batch = self
+                .store
+                .lan_outbox_take_batch(host_id, MAX_OPS_PER_BATCH, MAX_PACK_BYTES)
+                .map_err(other)?;
+            if batch.is_empty() {
+                break;
+            }
+            let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+            let body = OpsRequestBody {
+                client_id: client_id.clone(),
+                acked_through: confirmed,
+                ops: batch.into_iter().map(|o| o.raw).collect(),
+            };
+            match client.post_ops(&body) {
+                Ok(resp) => {
+                    if resp.results.len() != ids.len() {
+                        self.store
+                            .lan_outbox_retry_later(host_id, &ids, true)
+                            .map_err(other)?;
+                        return Err(LanError::Protocol("işlem yanıtı eksik".into()));
+                    }
+                    let applied = self
+                        .store
+                        .lan_outbox_apply_response(
+                            host_id,
+                            &ids,
+                            &resp.results,
+                            resp.device_applied_seq,
+                            &resp.library_gen,
+                            resp.account_revision,
+                        )
+                        .map_err(other)?;
+                    report.sent += ids.len();
+                    report.acked += applied.acked;
+                    report.dropped += applied.dropped;
+                    report.failed += applied.failed;
+                    report.paused += applied.paused;
+                    if applied.gen_reset {
+                        need_refresh = true;
+                        break;
+                    }
+                    if applied.acked > 0 && !applied.cleaned {
+                        need_refresh = true;
+                    }
+                    if applied.paused > 0 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    match &e {
+                        LanError::Refused(code) if code == "edits_off" => {
+                            self.store
+                                .lan_outbox_pause(host_id, "edits_off")
+                                .map_err(other)?;
+                        }
+                        LanError::Unauthorized => {
+                            self.store
+                                .lan_outbox_pause(host_id, "revoked")
+                                .map_err(other)?;
+                        }
+                        LanError::Refused(code) if code.starts_with("client_id_") => {
+                            self.store.lan_outbox_pause(host_id, code).map_err(other)?;
+                        }
+                        LanError::Refused(code)
+                            if matches!(code.as_str(), "rate_limited" | "busy") =>
+                        {
+                            self.store
+                                .lan_outbox_retry_later(host_id, &ids, false)
+                                .map_err(other)?;
+                        }
+                        LanError::Network(_) | LanError::Cancelled | LanError::Other(_) => {
+                            self.store
+                                .lan_outbox_retry_later(host_id, &ids, false)
+                                .map_err(other)?;
+                        }
+                        _ => {
+                            self.store
+                                .lan_outbox_retry_later(host_id, &ids, true)
+                                .map_err(other)?;
+                        }
+                    }
+                    if report.acked > 0 {
+                        let _ = self.refresh_locked(host_id);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        if need_refresh {
+            self.refresh_locked(host_id)?;
+            report.refreshed = true;
+        }
+        Ok(report)
     }
 
     // ----- reading the mirror -----

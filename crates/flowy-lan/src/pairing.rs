@@ -33,6 +33,7 @@ pub trait PairApprover: Send + Sync + 'static {
         PairDecision {
             approved: self.approve(request),
             allow_control: true,
+            allow_edit: false,
         }
     }
 }
@@ -43,6 +44,8 @@ pub struct PairDecision {
     pub approved: bool,
     /// The device may drive playback (the "Çalmayı yönetebilir" switch of the dialog).
     pub allow_control: bool,
+    /// The device may edit the shared account ("Kitaplığı düzenleyebilir", off unless chosen).
+    pub allow_edit: bool,
 }
 
 /// Approves or refuses every request (tests, or a headless host).
@@ -69,9 +72,15 @@ impl ApprovalRequest {
 
     /// Approves or refuses, with the owner's choice for the control permission.
     pub fn respond_with(self, allow: bool, allow_control: bool) {
+        self.respond_with_edit(allow, allow_control, false);
+    }
+
+    /// Approves or refuses, with the owner's choices for the control and the edit permission.
+    pub fn respond_with_edit(self, allow: bool, allow_control: bool, allow_edit: bool) {
         let _ = self.reply.send(PairDecision {
             approved: allow,
             allow_control: allow && allow_control,
+            allow_edit: allow && allow_edit,
         });
     }
 }
@@ -115,6 +124,7 @@ impl PairApprover for ChannelApprover {
         let refused = PairDecision {
             approved: false,
             allow_control: false,
+            allow_edit: false,
         };
         if !sent {
             return refused;
