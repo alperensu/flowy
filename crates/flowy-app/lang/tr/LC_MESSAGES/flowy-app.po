@@ -1097,9 +1097,17 @@ msgstr "Bu bilgisayarı paylaş"
 msgid "Bu bilgisayarın erişimi kaldırılmış."
 msgstr "Bu bilgisayarın erişimi kaldırılmış."
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu bir Flowy eşleşme kodu değil."
+msgstr "Bu bir Flowy eşleşme kodu değil."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu bölümde akor yok"
 msgstr "Bu bölümde akor yok"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
+msgstr "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu cihazda kullanılamıyor."
@@ -1622,12 +1630,16 @@ msgid "Diğer bilgisayarda Ayarlar → Cihazlar → “Neler paylaşılsın?” 
 msgstr "Diğer bilgisayarda Ayarlar → Cihazlar → “Neler paylaşılsın?” bölümünden klasör ya da liste işaretlenmemiş olabilir. Ayarlar → Cihazlar → Bağlı bilgisayarlar’dan yenile."
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
-msgstr "Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
-
-#: crates/flowy-app/ui/pages/devices.slint
 msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
 msgstr "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan karekodu “QR kodu okut” ile okut. Okutamıyorsan eşleşme metnini aşağıya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
+msgstr "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan karekodu “QR kodu okut” ile okut. Okutamıyorsan eşleşme metnini aşağıya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayardaki eşleşme karekodunu çerçevenin içine al."
+msgstr "Diğer bilgisayardaki eşleşme karekodunu çerçevenin içine al."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Diğer bilgisayardaki kişi izin vermedi."
@@ -2752,6 +2764,10 @@ msgstr "Kaldırdığın engellerden sonra şarkıyı yeniden çalabilirsin."
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "Kaldığın yerden devam et: {title}"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
+msgstr "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Kanal"
@@ -4008,6 +4024,10 @@ msgstr "Puan, not ve etiketler silinsin mi?"
 msgid "Puanı kaldır"
 msgstr "Puanı kaldır"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "QR kodu okut"
+msgstr "QR kodu okut"
+
 #: crates/flowy-app/src/pages/now_panel.rs
 msgid "Radyo"
 msgstr "Radyo"
@@ -4933,6 +4953,10 @@ msgstr "Telefonundaki müzik klasörünü ekle; MP3, FLAC, M4A, OGG, Opus ve WAV
 msgid "Telefonundaki müzikler"
 msgstr "Telefonundaki müzikler"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu okut” ile okutabilirsin. Başka bir bilgisayardan bağlanıyorsan “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
+msgstr "Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu okut” ile okutabilirsin. Başka bir bilgisayardan bağlanıyorsan “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema"
 msgstr "Tema"
@@ -5065,7 +5089,7 @@ msgstr "Varsayılana dön"
 msgid "Varsayılana döndür"
 msgstr "Varsayılana döndür"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
 msgid "Vazgeç"
 msgstr "Vazgeç"
 

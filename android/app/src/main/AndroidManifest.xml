@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Uygulama içi güncelleme: APK'yı PackageInstaller ile kurar (kullanıcı sistem penceresinde onaylar). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- QR ile eşleşme: kamera izni yalnız tarayıcı ekranı açılınca istenir; kamerasız cihazlar da kurabilir. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
         android:label="Flowy"
@@ -35,6 +39,14 @@
             android:excludeFromRecents="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Eşleşme karekodu tarayıcısı (CameraX + zxing; Google Play Hizmetleri gerekmez). -->
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- PackageInstaller oturum sonucu (yalnız bu uygulamanın PendingIntent'i erişir). -->
         <receiver

@@ -81,6 +81,12 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-datasource:1.5.1")
     implementation("androidx.core:core-ktx:1.15.0")
+    // QR ile eslesme (Google Play Hizmetleri/ML Kit YOK): CameraX 1.4.1 + zxing core 3.5.3.
+    implementation("androidx.activity:activity:1.9.3")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.zxing:core:3.5.3")
 }
 
 // Surum derlemesi imza degiskenleri olmadan baslamaz (sessizce imzasiz APK uretilmez).

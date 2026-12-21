@@ -6,6 +6,7 @@ pub mod accent_tween;
 #[cfg(target_os = "android")]
 pub mod android_entry;
 pub mod android_media;
+pub mod android_qr;
 pub mod android_update;
 pub mod android_update_record;
 pub mod audio_ui;

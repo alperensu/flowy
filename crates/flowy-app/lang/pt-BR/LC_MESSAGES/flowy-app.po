@@ -1105,9 +1105,17 @@ msgstr "Compartilhar este computador"
 msgid "Bu bilgisayarın erişimi kaldırılmış."
 msgstr "O acesso deste computador foi removido."
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu bir Flowy eşleşme kodu değil."
+msgstr "Este não é um código de pareamento do Flowy."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu bölümde akor yok"
 msgstr "Sem acordes nesta seção"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
+msgstr "Não foi possível abrir o leitor de QR neste dispositivo. Cole o texto de pareamento."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu cihazda kullanılamıyor."
@@ -1630,12 +1638,16 @@ msgid "Diğer bilgisayarda Ayarlar → Cihazlar → “Neler paylaşılsın?” 
 msgstr "Pode ser que nenhuma pasta ou playlist esteja selecionada no outro computador em Configurações → Dispositivos → “O que compartilhar?”. Atualize em Configurações → Dispositivos → Computadores conectados."
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
-msgstr "Abra o Flowy no outro computador e cole o texto abaixo em Configurações → Dispositivos → “Conectar a outro computador”. Os dois computadores devem estar na mesma rede Wi-Fi."
-
-#: crates/flowy-app/ui/pages/devices.slint
 msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
 msgstr "No outro computador, clique em “Adicionar dispositivo” e cole aqui o texto de pareamento. Quando a outra pessoa permitir, as músicas aparecerão em Biblioteca → Dos meus dispositivos."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan karekodu “QR kodu okut” ile okut. Okutamıyorsan eşleşme metnini aşağıya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
+msgstr "No outro computador, clique em “Adicionar dispositivo” e leia o código QR exibido com “Ler código QR”. Se não conseguir ler, cole o texto de pareamento abaixo. Quando a outra pessoa permitir, as músicas aparecerão em Biblioteca → Dos meus dispositivos."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayardaki eşleşme karekodunu çerçevenin içine al."
+msgstr "Enquadre o código QR de pareamento do outro computador dentro da moldura."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Diğer bilgisayardaki kişi izin vermedi."
@@ -2760,6 +2772,10 @@ msgstr "Depois de remover os bloqueios, você poderá tocar a música novamente.
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "Continuar de onde parou: {title}"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
+msgstr "A permissão da câmera não foi concedida. Permita o acesso à câmera para ler o código QR ou cole o texto de pareamento."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Kanal"
@@ -4019,6 +4035,10 @@ msgstr "Excluir notas, anotações e etiquetas?"
 msgid "Puanı kaldır"
 msgstr "Remover nota"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "QR kodu okut"
+msgstr "Ler código QR"
+
 #: crates/flowy-app/src/pages/now_panel.rs
 msgid "Radyo"
 msgstr "Rádio"
@@ -4945,6 +4965,10 @@ msgstr "Adicione a pasta de música do seu celular; seus arquivos MP3, FLAC, M4A
 msgid "Telefonundaki müzikler"
 msgstr "Músicas do seu celular"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu okut” ile okutabilirsin. Başka bir bilgisayardan bağlanıyorsan “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
+msgstr "No celular, leia este código QR em Flowy → Configurações → Dispositivos → “Ler código QR”. Se estiver conectando de outro computador, cole o texto abaixo em “Conectar a outro computador”. Vocês precisam estar na mesma rede Wi-Fi."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema"
 msgstr "Tema"
@@ -5077,7 +5101,7 @@ msgstr "Voltar ao padrão"
 msgid "Varsayılana döndür"
 msgstr "Restaurar padrões"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
 msgid "Vazgeç"
 msgstr "Cancelar"
 

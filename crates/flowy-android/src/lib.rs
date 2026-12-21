@@ -2,6 +2,7 @@
 #![cfg(target_os = "android")]
 
 mod media;
+mod qr;
 mod saf;
 mod update;
 
