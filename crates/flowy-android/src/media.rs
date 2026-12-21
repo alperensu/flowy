@@ -90,6 +90,10 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
         if let Err(e) = crate::update::setup(&mut env, &vm, &loader) {
             log::warn!("güncelleme köprüsü kurulamadı: {e}");
         }
+        // QR eşleşme tarayıcısı köprüsü: başarısızlık çalmayı etkilemez.
+        if let Err(e) = crate::qr::setup(&mut env, &vm, &loader) {
+            log::warn!("QR tarayıcı köprüsü kurulamadı: {e}");
+        }
         // NativeActivity kitaplığı bu sınıf yükleyicisine System.loadLibrary ile kaydedilmediği
         // için ada göre arama başarısız olur; yerel yöntemi açıkça kaydet.
         let reg_cls = env.new_local_ref(&cls).map_err(|e| e.to_string())?;

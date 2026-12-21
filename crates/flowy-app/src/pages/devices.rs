@@ -151,6 +151,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_cancel_revoke(|| with_ctl(|c| c.cancel_revoke()));
     s.on_connect(|text| with_ctl(|c| c.connect(text.to_string())));
     s.on_cancel_connect(|| with_ctl(|c| c.cancel_connect()));
+    s.on_scan_qr(|| with_ctl(|c| c.scan_qr()));
     s.on_refresh_host(|i| with_ctl(|c| c.refresh_host(i)));
     s.on_ask_forget(|i| with_ctl(|c| c.ask_forget(i)));
     s.on_confirm_forget(|i| with_ctl(|c| c.confirm_forget(i)));
@@ -1065,6 +1066,67 @@ impl DevCtl {
             drop(text);
             post_ctl(move |c| c.connected(gen_id, res));
         });
+    }
+
+    /// "QR kodu okut": kamera ekranını açar. Okunan metin doğrulanır; geçerliyse yapıştırılmış
+    /// gibi aynı bağlanma akışına girer (aynı parmak izi sabitleme, aynı tek kullanımlık kod,
+    /// aynı onay).
+    fn scan_qr(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        // Süren bir bağlanma varken ikinci bir tarama başlatılmaz.
+        if ui.global::<DevicesState>().get_connect_state() == 1 {
+            return;
+        }
+        let Some(scanner) = crate::android_qr::scanner() else {
+            self.set_connect(
+                3,
+                t("Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."),
+            );
+            return;
+        };
+        let labels = crate::android_qr::ScanLabels {
+            hint: t("Diğer bilgisayardaki eşleşme karekodunu çerçevenin içine al.").to_string(),
+            cancel: t("Vazgeç").to_string(),
+        };
+        let opened = scanner.scan(
+            &labels,
+            Box::new(|outcome| post_ctl(move |c| c.scanned(outcome))),
+        );
+        if opened {
+            self.set_connect(0, "");
+        } else {
+            self.set_connect(
+                3,
+                t("Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."),
+            );
+        }
+    }
+
+    fn scanned(&mut self, outcome: crate::android_qr::ScanOutcome) {
+        use crate::android_qr::ScanOutcome;
+        match outcome {
+            ScanOutcome::Cancelled => {}
+            ScanOutcome::PermissionDenied => self.set_connect(
+                3,
+                t("Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."),
+            ),
+            ScanOutcome::Unavailable => self.set_connect(
+                3,
+                t("Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."),
+            ),
+            ScanOutcome::Text(text) => match crate::android_qr::validate_scanned(&text) {
+                Ok(valid) => {
+                    // Metin gizli kod içerir: yalnız bu sabit ifade günlüğe yazılır.
+                    crate::diag::log("qr", "QR okundu");
+                    drop(text);
+                    self.connect(valid);
+                }
+                Err(why) => {
+                    crate::diag::log("qr", format!("QR reddedildi: {}", why.kind()));
+                    self.set_connect(3, t("Bu bir Flowy eşleşme kodu değil."));
+                }
+            },
+        }
     }
 
     fn cancel_connect(&mut self) {

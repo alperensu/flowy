@@ -1077,9 +1077,17 @@ msgstr "このコンピューターを共有"
 msgid "Bu bilgisayarın erişimi kaldırılmış."
 msgstr "このコンピューターのアクセス権は取り消されています。"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu bir Flowy eşleşme kodu değil."
+msgstr "これは Flowy のペアリングコードではありません。"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu bölümde akor yok"
 msgstr "このセクションにコードはありません"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
+msgstr "このデバイスでは QR リーダーを開けませんでした。ペアリング用テキストを貼り付けてください。"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu cihazda kullanılamıyor."
@@ -1602,12 +1610,16 @@ msgid "Diğer bilgisayarda Ayarlar → Cihazlar → “Neler paylaşılsın?” 
 msgstr "別のコンピューターの「設定 → デバイス → 共有する項目」で、フォルダーやプレイリストが選択されていない可能性があります。「設定 → デバイス → 接続済みのコンピューター」から更新してください。"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
-msgstr "別のコンピューターで Flowy を開き、「設定 → デバイス → 別のコンピューターに接続」に下のテキストを貼り付けてください。両方のコンピューターが同じ Wi-Fi ネットワークに接続している必要があります。"
-
-#: crates/flowy-app/ui/pages/devices.slint
 msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
 msgstr "別のコンピューターで「デバイスを追加」を押し、表示されたペアリング用テキストをここに貼り付けてください。相手が許可すると、「ライブラリ → 自分のデバイスから」に音楽が表示されます。"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan karekodu “QR kodu okut” ile okut. Okutamıyorsan eşleşme metnini aşağıya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
+msgstr "別のコンピューターで「デバイスを追加」を押し、表示された QR コードを「QRコードを読み取る」で読み取ってください。読み取れない場合は、ペアリング用テキストを下に貼り付けてください。相手が許可すると、「ライブラリ → 自分のデバイスから」に音楽が表示されます。"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayardaki eşleşme karekodunu çerçevenin içine al."
+msgstr "別のコンピューターのペアリング用 QR コードを枠の中に収めてください。"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Diğer bilgisayardaki kişi izin vermedi."
@@ -2728,6 +2740,10 @@ msgstr "ブロックを解除すると、曲を再生できるようになりま
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "前回の続きから再生: {title}"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
+msgstr "カメラの許可が与えられませんでした。QRコードを読み取るにはカメラへのアクセスを許可するか、ペアリング用テキストを貼り付けてください。"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Kanal"
@@ -3984,6 +4000,10 @@ msgstr "評価・メモ・タグを削除しますか？"
 msgid "Puanı kaldır"
 msgstr "評価を外す"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "QR kodu okut"
+msgstr "QRコードを読み取る"
+
 #: crates/flowy-app/src/pages/now_panel.rs
 msgid "Radyo"
 msgstr "ラジオ"
@@ -4905,6 +4925,10 @@ msgstr "スマートフォン内の音楽フォルダーを追加すると、MP3
 msgid "Telefonundaki müzikler"
 msgstr "スマートフォンの音楽"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu okut” ile okutabilirsin. Başka bir bilgisayardan bağlanıyorsan “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
+msgstr "スマートフォンの Flowy →「設定 → デバイス → QRコードを読み取る」で、この QR コードを読み取れます。別のコンピューターから接続する場合は、下のテキストを「別のコンピューターに接続」に貼り付けてください。同じ Wi-Fi ネットワークに接続している必要があります。"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema"
 msgstr "テーマ"
@@ -5037,7 +5061,7 @@ msgstr "既定に戻す"
 msgid "Varsayılana döndür"
 msgstr "既定値に戻す"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/devices.rs
 msgid "Vazgeç"
 msgstr "キャンセル"
 

@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { SettingsState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -101,6 +101,8 @@ export global DevicesState {
     in-out property <[HostRow]> hosts;
     callback connect(string);
     callback cancel-connect();
+    // Telefonda kamerayla eşleşme karekodunu okutur (Android).
+    callback scan-qr();
     callback refresh-host(int);
     callback ask-forget(int);
     callback confirm-forget(int);
@@ -337,7 +339,7 @@ component PairingPanel inherits Rectangle {
                 min-width: 0px;
                 spacing: 8px;
                 Text {
-                    text: @tr("Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir.");
+                    text: @tr("Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu okut” ile okutabilirsin. Başka bir bilgisayardan bağlanıyorsan “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir.");
                     font-size: Theme.fs-12;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -405,7 +407,7 @@ component PairingPanel inherits Rectangle {
                 accessible-label: @tr("Eşleşme karekodu");
             }
             Text {
-                text: @tr("Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir.");
+                text: @tr("Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu okut” ile okutabilirsin. Başka bir bilgisayardan bağlanıyorsan “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir.");
                 font-size: Theme.fs-12;
                 color: Theme.text-2;
                 wrap: word-wrap;
@@ -760,10 +762,19 @@ export component DevicesSection inherits VerticalLayout {
     if SettingsState.shown("lan-connect", 14): Card {
         sid: "lan-connect";
         title: @tr("Başka bir bilgisayara bağlan");
-        hint: @tr("Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür.");
+        hint: Phone.enabled ? @tr("Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan karekodu “QR kodu okut” ile okut. Okutamıyorsan eşleşme metnini aşağıya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür.") : @tr("Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür.");
         eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
         VerticalLayout {
             spacing: 10px;
+            // Telefonda birincil yol: kamerayla karekodu okut. Yapıştırma alanı yedek olarak kalır.
+            if Phone.enabled && DevicesState.connect-state != 1: HorizontalLayout {
+                alignment: start;
+                PillButton {
+                    text: @tr("QR kodu okut");
+                    primary: true;
+                    clicked => { DevicesState.scan-qr(); }
+                }
+            }
             Rectangle {
                 height: 36px;
                 border-radius: 8px;
@@ -807,7 +818,7 @@ export component DevicesSection inherits VerticalLayout {
                 alignment: start;
                 if DevicesState.connect-state != 1: PillButton {
                     text: @tr("Bağlan");
-                    primary: true;
+                    primary: !Phone.enabled;
                     enabled: pair-input.text != "";
                     clicked => { DevicesState.connect(pair-input.text); }
                 }
