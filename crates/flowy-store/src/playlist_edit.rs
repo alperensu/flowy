@@ -37,6 +37,15 @@ impl PlaylistEntry {
     }
 }
 
+/// A row an addition made: its entry id and the track it holds (provider and id). Undoing the
+/// addition removes the row only while it still holds that track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedEntry {
+    pub entry_uid: String,
+    pub provider: String,
+    pub track_id: String,
+}
+
 /// An edit's result together with the playlist right before and right after it, both read in
 /// the edit's own transaction (nothing another connection wrote is in between).
 #[derive(Debug, Clone, PartialEq)]
@@ -220,15 +229,28 @@ impl Store {
         })
     }
 
-    /// Removes the rows with these entry ids wherever they are now (an addition's undo: rows a
-    /// phone moved are still found, rows already gone are skipped).
-    pub fn remove_playlist_uids(
+    /// Undoes an addition: removes the added rows wherever they are now (rows a phone moved
+    /// are still found). A row already gone is skipped, and so is a row whose entry id now
+    /// holds another track (an id is never trusted alone: a faulty peer could have given a
+    /// removed id to a different song).
+    pub fn remove_added_entries(
         &self,
         id: i64,
-        uids: &[String],
+        added: &[AddedEntry],
     ) -> anyhow::Result<PlaylistChange<Vec<PlaylistEntry>>> {
-        self.observed(id, |tx, _, now| {
-            let uids: Vec<&str> = uids.iter().map(String::as_str).collect();
+        self.observed(id, |tx, before, now| {
+            let holds: HashMap<&str, (&str, &str)> = before
+                .iter()
+                .filter_map(|e| Some((e.entry_uid.as_deref()?, track_key(&e.track))))
+                .collect();
+            let uids: Vec<&str> = added
+                .iter()
+                .filter(|a| {
+                    holds.get(a.entry_uid.as_str())
+                        == Some(&(a.provider.as_str(), a.track_id.as_str()))
+                })
+                .map(|a| a.entry_uid.as_str())
+                .collect();
             remove_uids_in(tx, id, &uids, None, now)
         })
     }
@@ -507,6 +529,7 @@ mod tests {
         let added = s.append_to_playlist(id, &[yt(3), yt(4)]).unwrap();
         let entries = s.playlist_entries(id).unwrap();
         assert_eq!(added[0].entry_uid, uid_of(&entries, 3));
+        assert_eq!(added[0].track_id, yt(3).id);
         // The phone moves the added C to the start and A to the end: positions shift.
         let list = public_id(&s, id);
         phone(
@@ -519,14 +542,45 @@ mod tests {
             2,
             json!({"kind":"entry_move","playlist_id":list,"entry_uid":uid_of(&entries, 1),"anchor":{"pos":"end"}}),
         );
-        let uids: Vec<String> = added.iter().map(|r| r.entry_uid.clone()).collect();
-        let change = s.remove_playlist_uids(id, &uids).unwrap();
+        let change = s.remove_added_entries(id, &added).unwrap();
         let mut gone = ids(&change.value);
         gone.sort();
         assert_eq!(gone, [yt(3).id, yt(4).id]);
         assert_eq!(ids(&s.playlist_entries(id).unwrap()), [yt(2).id, yt(1).id]);
         // A second undo finds nothing to remove.
-        assert!(s.remove_playlist_uids(id, &uids).unwrap().value.is_empty());
+        assert!(s.remove_added_entries(id, &added).unwrap().value.is_empty());
+    }
+
+    #[test]
+    fn undoing_an_addition_never_removes_another_song_that_reuses_the_entry_id() {
+        let s = Store::open_in_memory().unwrap();
+        with_device(&s);
+        let id = s
+            .create_playlist_with_tracks("Yol", None, &[yt(1)])
+            .unwrap();
+        let added = s.append_to_playlist(id, &[yt(3)]).unwrap();
+        // The added row goes; a faulty peer then gives its id to another song.
+        let row = s
+            .playlist_entries(id)
+            .unwrap()
+            .iter()
+            .find(|e| e.track.id == yt(3).id)
+            .and_then(PlaylistEntry::entry_ref)
+            .unwrap();
+        s.remove_playlist_rows(id, &[row]).unwrap();
+        let list = public_id(&s, id);
+        phone(
+            &s,
+            1,
+            json!({"kind":"entries_add","playlist_id":list,
+                   "items":[{"entry_uid":added[0].entry_uid,
+                             "track":{"kind":"ytmusic","id":yt(9).id,"title":"Başka"}}],
+                   "anchor":{"pos":"end"}}),
+        );
+        assert_eq!(ids(&s.playlist_entries(id).unwrap()), [yt(1).id, yt(9).id]);
+        let change = s.remove_added_entries(id, &added).unwrap();
+        assert!(change.value.is_empty());
+        assert_eq!(ids(&s.playlist_entries(id).unwrap()), [yt(1).id, yt(9).id]);
     }
 
     #[test]

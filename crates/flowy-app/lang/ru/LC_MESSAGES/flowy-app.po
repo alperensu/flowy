@@ -3618,6 +3618,10 @@ msgstr "Импорт плейлиста"
 msgid "Liste bağlantısı ya da Spotify şarkı bağlantıları"
 msgstr "Ссылка на плейлист или ссылки на треки Spotify"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Liste başka bir cihazda değişti; yenilendi, tekrar dene."
+msgstr "Плейлист изменён на другом устройстве; он обновлён, попробуйте ещё раз."
+
 #: crates/flowy-core/src/controller.rs
 msgid "Liste bilgisi okunamadı"
 msgstr "Не удалось прочитать сведения о плейлисте"

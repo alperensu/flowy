@@ -1029,6 +1029,30 @@ impl Store {
         Some((title, tracks))
     }
 
+    /// The member tracks (provider, id) of a collection recorded as downloaded, in collection
+    /// order; `None` when it was not recorded. The download state of each comes from the
+    /// download rows (a recorded collection may still be queued, paused or failed).
+    pub fn download_collection_members(
+        &self,
+        kind: CollectionKind,
+        id: &str,
+    ) -> Option<Vec<(String, String)>> {
+        if !self.download_collection_exists(kind, id) {
+            return None;
+        }
+        let conn = self.conn();
+        let mut st = conn
+            .prepare(
+                "SELECT provider, track_id FROM download_collection_tracks
+                 WHERE kind = ?1 AND id = ?2 ORDER BY position",
+            )
+            .ok()?;
+        st.query_map(params![kind.as_str(), id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok()?
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+    }
+
     /// True if the collection was recorded as downloaded.
     pub fn download_collection_exists(&self, kind: CollectionKind, id: &str) -> bool {
         self.conn()

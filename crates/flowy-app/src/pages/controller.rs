@@ -182,6 +182,9 @@ enum MenuCtx {
         index: usize,
         /// Etiket alt menüsündeki etiketler (giriş sırasıyla; menü açılırken anlık görüntü).
         tags: Vec<String>,
+        /// Yerel listede: menü açılırken listenin kimliği ve satırın referansı. Kaldırma bu
+        /// satırı hedefler (dizin sonradan yenilenen listede başka satırı gösterebilir).
+        row: Option<(i64, EntryRef)>,
     },
     Card(CardItem, Box<menu_ctl::CardSubs>),
     PickPlaylist {
@@ -588,6 +591,21 @@ pub fn post_pages(f: impl FnOnce(&mut PagesCtl) + Send + 'static) {
 
 fn toast(msg: &'static str) {
     post(move |sh| sh.show_toast(msg));
+}
+
+/// Satır düzenlemesi reddedildiyse (başka cihaz listeyi değiştirdi: [`flowy_store::ListChanged`])
+/// kendi uyarısı, başka bir hatada `fallback` gösterilir. Çağıran listeyi yeniler.
+pub(super) fn list_edit_toast(err: &anyhow::Error, fallback: &'static str) {
+    if err.downcast_ref::<flowy_store::ListChanged>().is_some() {
+        toast(list_changed_text());
+    } else {
+        toast(fallback);
+    }
+}
+
+/// "Liste başka cihazda değişti" uyarısı.
+pub(super) fn list_changed_text() -> &'static str {
+    t("Liste başka bir cihazda değişti; yenilendi, tekrar dene.")
 }
 
 fn toast_owned(msg: String) {
@@ -4401,7 +4419,7 @@ impl PagesCtl {
                 }
                 Err(err) => {
                     warn(format!("listeden çıkarılamadı: {err:#}"));
-                    toast(t("Şarkılar listeden çıkarılamadı"));
+                    list_edit_toast(&err, t("Şarkılar listeden çıkarılamadı"));
                     post_pages(move |p| p.refresh_playlist_after_edit(id));
                 }
             }
@@ -4583,12 +4601,20 @@ impl PagesCtl {
             .map(|t| t.label.clone())
             .collect();
         let title = track.title.clone();
+        let row = (list == "detail")
+            .then(|| {
+                let pid = self.local_playlist_id()?;
+                let row = self.local_view.as_ref()?.rows.get(i)?.clone();
+                Some((pid, row))
+            })
+            .flatten();
         self.open_menu_with_subs(
             MenuCtx::Track {
                 track,
                 list: list.to_string(),
                 index: i,
                 tags,
+                row,
             },
             title,
             entries,
@@ -4653,7 +4679,7 @@ impl PagesCtl {
             }),
             Err(e) => {
                 warn(format!("liste sırası: {e:#}"));
-                toast(t("Liste sıralanamadı"));
+                list_edit_toast(&e, t("Liste sıralanamadı"));
                 post_pages(move |p| p.refresh_playlist_after_edit(id));
             }
         });
@@ -4778,6 +4804,7 @@ impl PagesCtl {
                 list,
                 index,
                 tags,
+                row,
             } => {
                 if matches!(action, ACCT_MOVE_TOP | ACCT_MOVE_UP | ACCT_MOVE_DOWN) {
                     self.account_move_row(index, action);
@@ -4877,22 +4904,17 @@ impl PagesCtl {
                                 Err(msg) => toast_owned(msg),
                             }
                         } else if list == "detail"
-                            && let Some(pid) = self.local_playlist_id()
-                            && let Some(row) = self.local_view.as_ref().and_then(|v| {
-                                // Menü açıldıktan sonra liste yenilendiyse dizin başka şarkıyı
-                                // gösterebilir: satır yalnız menünün şarkısıysa kaldırılır.
-                                let row = v.rows.get(index)?;
-                                v.entries
-                                    .iter()
-                                    .any(|e| {
-                                        e.entry_uid.as_deref() == Some(row.entry_uid.as_str())
-                                            && e.track.provider == track.provider
-                                            && e.track.id == track.id
-                                    })
-                                    .then(|| row.clone())
-                            })
+                            && let Some((pid, row)) = row
                         {
-                            self.remove_playlist_rows(pid, vec![row]);
+                            // Menü açılırken yakalanan satır: liste arada yenilendiyse depo
+                            // konum + kimliği doğrular, uyuşmazsa hiçbir satır silinmez ve
+                            // kullanıcı uyarılır. Başka listeye geçildiyse hiç gönderilmez.
+                            if self.local_playlist_id() == Some(pid) {
+                                self.remove_playlist_rows(pid, vec![row]);
+                            } else {
+                                toast(list_changed_text());
+                                self.reload_detail();
+                            }
                         }
                     }
                     None => {}
@@ -5064,6 +5086,7 @@ impl PagesCtl {
                 list: "now".to_string(),
                 index: 0,
                 tags,
+                row: None,
             },
             title,
             entries,
@@ -5751,13 +5774,14 @@ impl PagesCtl {
         let changed = matches!(ctx, DialogCtx::Delete(_) | DialogCtx::Rename(_));
         self.store(move |st| {
             let res = match ctx {
-                DialogCtx::NewPlaylist { add } => st.create_playlist(&name, None).and_then(|id| {
-                    if add.is_empty() {
-                        Ok(())
-                    } else {
-                        st.add_to_playlist(id, &add)
-                    }
-                }),
+                // Liste ve şarkıları tek işlemde: ekleme başarısız olursa boş liste kalmaz
+                // (akıllı listeyi dönüştürme, seçimden yeni liste).
+                DialogCtx::NewPlaylist { add } => if add.is_empty() {
+                    st.create_playlist(&name, None)
+                } else {
+                    st.create_playlist_with_tracks(&name, None, &add)
+                }
+                .map(|_| ()),
                 DialogCtx::NewFolder => st.create_folder(&name, None).map(|_| ()),
                 DialogCtx::NewSubfolder(parent) => {
                     st.create_folder(&name, Some(parent)).map(|_| ())

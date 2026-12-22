@@ -3596,6 +3596,10 @@ msgstr "Liste aktar"
 msgid "Liste bağlantısı ya da Spotify şarkı bağlantıları"
 msgstr "Liste bağlantısı ya da Spotify şarkı bağlantıları"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Liste başka bir cihazda değişti; yenilendi, tekrar dene."
+msgstr "Liste başka bir cihazda değişti; yenilendi, tekrar dene."
+
 #: crates/flowy-core/src/controller.rs
 msgid "Liste bilgisi okunamadı"
 msgstr "Liste bilgisi okunamadı"

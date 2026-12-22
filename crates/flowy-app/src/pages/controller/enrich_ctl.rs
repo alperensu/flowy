@@ -301,7 +301,6 @@ impl PagesCtl {
         self.store(move |st| match st.append_to_playlist(id, &tracks) {
             Ok(added) => post_pages(move |p| {
                 p.refresh_playlist_after_edit(id);
-                let uids: Vec<String> = added.into_iter().map(|r| r.entry_uid).collect();
                 let text = if count == 1 {
                     tf("“{name}” listeye eklendi", &[("name", &first)])
                 } else {
@@ -309,7 +308,7 @@ impl PagesCtl {
                 };
                 crate::bridge::with_shell(|sh| {
                     sh.show_undo_toast(&text, move || {
-                        post_pages(move |p| p.enrich_undo(id, uids));
+                        post_pages(move |p| p.enrich_undo(id, added));
                     })
                 });
             }),
@@ -320,10 +319,10 @@ impl PagesCtl {
         });
     }
 
-    /// Eklenen satırları kimlikleriyle kaldırır: telefon arada satır taşıdıysa konumlar başka
-    /// satırlara geçmiştir, kimlikler eklenenlerde kalır.
-    fn enrich_undo(&self, id: i64, uids: Vec<String>) {
-        self.store(move |st| match st.remove_playlist_uids(id, &uids) {
+    /// Eklenen satırları kimlik + şarkı anahtarıyla kaldırır: telefon arada satır taşıdıysa
+    /// konumlar başka satırlara geçmiştir, kimlikler eklenenlerde kalır.
+    fn enrich_undo(&self, id: i64, added: Vec<flowy_store::AddedEntry>) {
+        self.store(move |st| match st.remove_added_entries(id, &added) {
             Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
             Err(e) => {
                 warn(format!("ekleme geri alınamadı: {e:#}"));

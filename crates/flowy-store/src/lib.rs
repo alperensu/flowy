@@ -94,7 +94,7 @@ pub use personal::{
     MAX_NOTE_CHARS, MAX_PERSONAL_TRACKS, MAX_RATING, MAX_TAG_CHARS, MAX_TAGS_PER_TRACK,
     PersonalEntry, TagCount, TrackPersonal, clean_note, clean_tag, clean_tags, tag_key,
 };
-pub use playlist_edit::{AddMode, AddOutcome, EntryRef, ListChanged, PlaylistChange};
+pub use playlist_edit::{AddMode, AddOutcome, AddedEntry, EntryRef, ListChanged, PlaylistChange};
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use settings::keys;
 pub use stats::{

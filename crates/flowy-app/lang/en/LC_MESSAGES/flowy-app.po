@@ -3607,6 +3607,10 @@ msgstr "Import playlist"
 msgid "Liste bağlantısı ya da Spotify şarkı bağlantıları"
 msgstr "Playlist link or Spotify song links"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Liste başka bir cihazda değişti; yenilendi, tekrar dene."
+msgstr "The list changed on another device; it was refreshed, try again."
+
 #: crates/flowy-core/src/controller.rs
 msgid "Liste bilgisi okunamadı"
 msgstr "Playlist information could not be read"

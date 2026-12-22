@@ -4202,8 +4202,28 @@ mod account {
         enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
         let batch = store.lan_outbox_take_batch(&hid, 50, 100_000).unwrap();
         let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+        // A well-formed answer (one result per sent op): a reply that does not match the sent
+        // ops is refused before anything, the reset included.
+        let results: Vec<flowy_lan::wire::OpResult> = ids
+            .iter()
+            .map(|id| flowy_lan::wire::OpResult {
+                op_id: id.clone(),
+                status: OpStatus::Applied,
+                host_seq: Some(1),
+                added: None,
+                skipped: None,
+                reason: None,
+                code: None,
+                mapped_playlist_id: None,
+            })
+            .collect();
+        assert!(
+            store
+                .lan_outbox_apply_response(&hid, &ids, &[], 0, &sync.library_gen, 0)
+                .is_err()
+        );
         let applied = store
-            .lan_outbox_apply_response(&hid, &ids, &[], 0, &sync.library_gen, 0)
+            .lan_outbox_apply_response(&hid, &ids, &results, 0, &sync.library_gen, 0)
             .unwrap();
         assert!(applied.gen_reset);
         let after = store.lan_host_sync(&hid).unwrap().unwrap();

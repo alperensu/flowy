@@ -225,8 +225,7 @@ fn append_returns_entry_ids_that_undo_the_addition() {
     let added = s.append_to_playlist(id, &[track("b"), track("c")]).unwrap();
     assert_eq!(added.len(), 2);
     assert_eq!(ids(&s, id), ["a", "b", "c"]);
-    let uids: Vec<String> = added.iter().map(|r| r.entry_uid.clone()).collect();
-    s.remove_playlist_uids(id, &uids).unwrap();
+    s.remove_added_entries(id, &added).unwrap();
     assert_eq!(ids(&s, id), ["a"]);
     assert!(s.append_to_playlist(id + 99, &[track("x")]).is_err());
 }

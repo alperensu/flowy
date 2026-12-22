@@ -399,15 +399,15 @@ impl Store {
         Ok(())
     }
 
-    /// Like [`Store::add_to_playlist`], and returns the new rows (position and entry id, in
-    /// `tracks` order), read in the same transaction. The addition is undone by entry id with
-    /// [`Store::remove_playlist_uids`]: a phone that moves rows meanwhile hands these positions
+    /// Like [`Store::add_to_playlist`], and returns the new rows (entry id and track, in
+    /// `tracks` order), read in the same transaction. The addition is undone with
+    /// [`Store::remove_added_entries`]: a phone that moves rows meanwhile hands the positions
     /// to other rows, the ids stay with the added ones.
     pub fn append_to_playlist(
         &self,
         id: i64,
         tracks: &[Track],
-    ) -> anyhow::Result<Vec<crate::EntryRef>> {
+    ) -> anyhow::Result<Vec<crate::AddedEntry>> {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -417,11 +417,12 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT entry_uid FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
             )?;
-            for position in positions {
+            for (position, track) in positions.zip(tracks) {
                 let entry_uid: String = stmt.query_row(params![id, position], |r| r.get(0))?;
-                added.push(crate::EntryRef {
-                    position,
+                added.push(crate::AddedEntry {
                     entry_uid,
+                    provider: track.provider.clone(),
+                    track_id: track.id.clone(),
                 });
             }
         }
@@ -594,8 +595,11 @@ impl Store {
             |r| r.get(0),
         )?;
         let actual = entries_in(&tx, id)?;
-        if !exists || actual != expected {
-            bail!("liste değişti: {id}");
+        if !exists {
+            bail!("liste bulunamadı: {id}");
+        }
+        if actual != expected {
+            return Err(crate::ListChanged.into());
         }
         auto_snapshot_in(&tx, id, now, None)?;
         preserve_next_position(&tx, id)?;

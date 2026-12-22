@@ -463,11 +463,10 @@ impl PagesCtl {
                 p.save.history_busy = false;
                 let id = edit.id;
                 p.save.history.complete(edit, redo, result.is_ok());
-                if result.is_ok() {
-                    p.refresh_playlist_after_edit(id);
-                } else {
-                    toast(t("Liste sıralaması kaydedilemedi"));
+                if let Err(e) = &result {
+                    super::list_edit_toast(e, t("Liste sıralaması kaydedilemedi"));
                 }
+                p.refresh_playlist_after_edit(id);
             });
         });
     }

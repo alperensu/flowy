@@ -3605,6 +3605,10 @@ msgstr ""
 msgid "Liste bağlantısı ya da Spotify şarkı bağlantıları"
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Liste başka bir cihazda değişti; yenilendi, tekrar dene."
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Liste bilgisi okunamadı"
 msgstr ""

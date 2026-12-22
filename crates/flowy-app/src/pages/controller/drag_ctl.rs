@@ -273,7 +273,9 @@ impl PagesCtl {
         let Some(id) = self.local_playlist_id() else {
             return;
         };
-        let Some(view) = &self.local_view else { return };
+        let Some(view) = &mut self.local_view else {
+            return;
+        };
         if !matches!(view.sort.field, SortField::Added) {
             return;
         }
@@ -287,11 +289,13 @@ impl PagesCtl {
             return;
         }
         let new = moved_order(len, &rows, gap);
-        let mut order: Vec<flowy_store::EntryRef> =
-            new.iter().map(|&i| positions[i].clone()).collect();
-        if view.sort.descending {
-            order.reverse();
-        }
+        let (visible, order) = drag_plan(&positions, &new, view.sort.descending);
+        // Satır referansları görünen modelle aynı permütasyonla taşınır: depo yanıtından önce
+        // seçilip silinen satır gerçekten ekranda görülen satırdır. Sıralama sonra kabul
+        // edilirse bu referansların konumu eskir ve depo silmeyi reddeder; reddedilirse
+        // satırlar yerinde kalır ve aynı referans doğru satırı bulur. İki durumda da başka
+        // bir satır silinmez.
+        view.rows = visible;
         // Hemen görünsün: model satırları yeni sırada (depo yanıtıyla yeniden yüklenir).
         if let Some(ui) = self.ui() {
             reorder_rows(&ui.global::<DetailState>().get_tracks(), &new, true);
@@ -320,7 +324,8 @@ impl PagesCtl {
                                 Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
                                 Err(e) => {
                                     warn(format!("sıra geri alınamadı: {e:#}"));
-                                    toast(t("Sıra geri alınamadı"));
+                                    super::list_edit_toast(&e, t("Sıra geri alınamadı"));
+                                    post_pages(move |p| p.refresh_playlist_after_edit(id));
                                 }
                             });
                         });
@@ -329,7 +334,7 @@ impl PagesCtl {
             }),
             Err(e) => {
                 warn(format!("liste sıralanamadı: {e:#}"));
-                toast(t("Liste sıralanamadı"));
+                super::list_edit_toast(&e, t("Liste sıralanamadı"));
                 post_pages(move |p| p.refresh_playlist_after_edit(id));
             }
         });
@@ -645,10 +650,9 @@ impl PagesCtl {
                     Ok(added) => post_pages(move |p| {
                         p.refresh_playlist_after_edit(id);
                         let text = added_text(n, &name);
-                        let uids = added.into_iter().map(|r| r.entry_uid).collect();
                         with_shell(|sh| {
                             sh.show_undo_toast(&text, move || {
-                                post_pages(move |p| p.undo_append(id, uids));
+                                post_pages(move |p| p.undo_append(id, added));
                             })
                         });
                     }),
@@ -732,9 +736,10 @@ impl PagesCtl {
         }
     }
 
-    /// Eklenen satırları kimlikleriyle geri alır (telefon arada taşıdıysa da doğru satırlar).
-    fn undo_append(&self, id: i64, uids: Vec<String>) {
-        self.store(move |st| match st.remove_playlist_uids(id, &uids) {
+    /// Eklenen satırları kimlik + şarkı anahtarıyla geri alır (telefon arada taşıdıysa da
+    /// doğru satırlar; kimliği başka şarkıya geçmiş satır silinmez).
+    fn undo_append(&self, id: i64, added: Vec<flowy_store::AddedEntry>) {
+        self.store(move |st| match st.remove_added_entries(id, &added) {
             Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
             Err(e) => {
                 warn(format!("ekleme geri alınamadı: {e:#}"));
@@ -1201,4 +1206,100 @@ fn undo_rows(
             })
         })
         .collect()
+}
+
+/// Sürükleyerek sıralamanın planı: `new` permütasyonuyla görünen satırların yeni referans sırası
+/// (görünüm modeliyle aynı) ve depoya gidecek eklenme sırası (azalan görünümde ters).
+pub(super) fn drag_plan(
+    view_rows: &[flowy_store::EntryRef],
+    new: &[usize],
+    descending: bool,
+) -> (Vec<flowy_store::EntryRef>, Vec<flowy_store::EntryRef>) {
+    let visible: Vec<flowy_store::EntryRef> = new
+        .iter()
+        .filter_map(|&i| view_rows.get(i).cloned())
+        .collect();
+    let mut order = visible.clone();
+    if descending {
+        order.reverse();
+    }
+    (visible, order)
+}
+
+#[cfg(test)]
+mod tests {
+    use flowy_plugin_api::Track;
+    use flowy_store::{EntryRef, ListChanged, PlaylistEntry, Store};
+
+    use super::drag_plan;
+    use crate::drag::moved_order;
+
+    fn track(id: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn ids(s: &Store, id: i64) -> Vec<String> {
+        s.playlist_tracks(id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Masaüstü A,B gösteriyor; kullanıcı B'yi başa sürüklüyor ve depo yanıtından önce ilk
+    /// satırı (ekranda B) siliyor. Depo işleri sırayla: önce sıralama, sonra silme.
+    fn drag_b_to_top_then_delete_first_row(concurrent_append: bool) -> (Store, i64) {
+        let s = Store::open_in_memory().unwrap();
+        let id = s
+            .create_playlist_with_tracks("Yol", None, &[track("A"), track("B")])
+            .unwrap();
+        let view: Vec<EntryRef> = s
+            .playlist_entries(id)
+            .unwrap()
+            .iter()
+            .filter_map(PlaylistEntry::entry_ref)
+            .collect();
+        let new = moved_order(view.len(), &[1], 0);
+        let (visible, order) = drag_plan(&view, &new, false);
+        // Ekranda ilk satır B: silme isteği B'nin referansını taşır (A'nınkini değil).
+        let first = visible[0].clone();
+        assert_eq!(first, view[1]);
+        if concurrent_append {
+            // Telefon bu arada sona C ekler: sıralama tam liste denetiminde reddedilir.
+            s.add_to_playlist(id, &[track("C")]).unwrap();
+            let err = s.reorder_playlist_rows(id, &order).unwrap_err();
+            assert!(err.downcast_ref::<ListChanged>().is_some());
+        } else {
+            s.reorder_playlist_rows(id, &order).unwrap();
+        }
+        match s.remove_playlist_rows(id, &[first]) {
+            Ok(change) => assert_eq!(change.value[0].track.id, "B"),
+            Err(e) => assert!(e.downcast_ref::<ListChanged>().is_some(), "{e:#}"),
+        }
+        (s, id)
+    }
+
+    #[test]
+    fn delete_after_an_unsaved_drag_never_removes_a_when_the_reorder_succeeds() {
+        let (s, id) = drag_b_to_top_then_delete_first_row(false);
+        // Sıralama oldu, B'nin eski konumu artık A'nın: silme reddedildi, A duruyor.
+        assert_eq!(ids(&s, id), ["B", "A"]);
+    }
+
+    #[test]
+    fn delete_after_an_unsaved_drag_never_removes_a_when_the_reorder_is_refused() {
+        let (s, id) = drag_b_to_top_then_delete_first_row(true);
+        // Sıralama reddedildi, B yerinde kaldı: ekrandaki B silindi, A ve C duruyor.
+        assert_eq!(ids(&s, id), ["A", "C"]);
+    }
 }

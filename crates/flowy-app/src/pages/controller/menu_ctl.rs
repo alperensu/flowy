@@ -647,6 +647,7 @@ impl PagesCtl {
                     list: "home-card".into(),
                     index: 0,
                     tags: Vec::new(),
+                    row: None,
                 },
                 card.title.to_string(),
                 entries,
@@ -1459,19 +1460,11 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
         "album" => {
             f.pinned = is_pinned(PinKind::Album, id);
             f.link = share::album_url(id);
-            f.dl = if st.download_collection_exists(CollectionKind::Album, id) {
-                DlFact::Done
-            } else {
-                DlFact::Idle
-            };
+            (f.dl, keys) = remote_dl(st, CollectionKind::Album, id);
             f.lists = lists(None);
         }
         "playlist" => {
-            f.dl = if st.download_collection_exists(CollectionKind::Playlist, id) {
-                DlFact::Done
-            } else {
-                DlFact::Idle
-            };
+            (f.dl, keys) = remote_dl(st, CollectionKind::Playlist, id);
             f.lists = lists(None);
         }
         "artist" => {
@@ -1483,6 +1476,30 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
         _ => {}
     }
     Read { facts: f, keys }
+}
+
+/// Uzak (albüm / hesap listesi) kartın indirme durumu: kayıt yoksa "İndir". Kayıt varsa
+/// "İndirildi" yalnız üyelerin gerçek indirme durumundan gelir (`keys` arayüzde indirme
+/// takipçisiyle okunur): kuyrukta, duraklatılmış ya da hatalı koleksiyon "İndirildi" sayılmaz.
+fn remote_dl(
+    st: &flowy_store::Store,
+    kind: CollectionKind,
+    id: &str,
+) -> (DlFact, Option<Vec<String>>) {
+    match st.download_collection_members(kind, id) {
+        None => (DlFact::Idle, None),
+        // Üyesi olmayan kayıt: indirilecek bir şey yok.
+        Some(members) if members.is_empty() => (DlFact::Done, None),
+        Some(members) => (
+            DlFact::Idle,
+            Some(
+                members
+                    .into_iter()
+                    .map(|(p, t)| format!("{p}:{t}"))
+                    .collect(),
+            ),
+        ),
+    }
 }
 
 /// Whether new liked songs are downloaded: by the automatic liked source, or because the

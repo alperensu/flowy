@@ -110,7 +110,15 @@ fn short(name: &str) -> String {
 
 /// Tekrar kutusunun satırları: her grup için bir başlık, ardından kopyalar. Varsayılan:
 /// gruptaki ilk kopya işaretli (kalır), diğerleri işaretsiz (kaldırılır).
+/// Depo işçisinde hazırlanır (büyük listede arayüzü bekletmez); sıra numarası tek geçişte
+/// kurulan konum → sıra eşlemesinden okunur.
 fn duplicate_rows(scan: &DuplicateScan) -> (Vec<DialogRow>, Vec<DupRow>) {
+    let rank_of: std::collections::HashMap<i64, usize> = scan
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.position, i + 1))
+        .collect();
     let mut model = Vec::new();
     let mut map = Vec::new();
     for (g, group) in scan.groups.iter().enumerate() {
@@ -124,11 +132,7 @@ fn duplicate_rows(scan: &DuplicateScan) -> (Vec<DialogRow>, Vec<DupRow>) {
         model.push(header(title));
         map.push(DupRow::Header);
         for (k, e) in group.entries.iter().enumerate() {
-            let rank = scan
-                .rows
-                .iter()
-                .position(|r| r.position == e.position)
-                .map_or(0, |i| i + 1);
+            let rank = rank_of.get(&e.position).copied().unwrap_or(0);
             let mut detail = vec![tf("Listede {n}. sırada", &[("n", &rank)])];
             detail.extend(dur_text(e.track.duration_ms));
             detail.extend(e.track.album.as_ref().map(|a| a.name.clone()));
@@ -189,7 +193,10 @@ impl PagesCtl {
 
     pub(super) fn open_duplicates_dialog(&mut self, id: i64) {
         self.store(move |st| match st.duplicate_scan(id) {
-            Ok(scan) => post_pages(move |p| p.show_duplicates(id, scan)),
+            Ok(scan) => {
+                let (model, map) = duplicate_rows(&scan);
+                post_pages(move |p| p.show_duplicates(id, scan, model, map));
+            }
             Err(e) => {
                 warn(format!("tekrarlar aranamadı: {e:#}"));
                 toast(t("Tekrarlar aranamadı"));
@@ -197,12 +204,17 @@ impl PagesCtl {
         });
     }
 
-    fn show_duplicates(&mut self, id: i64, scan: DuplicateScan) {
+    fn show_duplicates(
+        &mut self,
+        id: i64,
+        scan: DuplicateScan,
+        model: Vec<DialogRow>,
+        map: Vec<DupRow>,
+    ) {
         if scan.groups.is_empty() {
             toast(t("Yinelenen şarkı bulunamadı"));
             return;
         }
-        let (model, map) = duplicate_rows(&scan);
         let removing = removals(&map, &model.iter().map(|r| r.checked).collect::<Vec<_>>()).len();
         self.open_dialog(
             DialogCtx::Tool(ToolDialog::Duplicates {
@@ -567,7 +579,7 @@ impl PagesCtl {
                 }),
                 Err(err) => {
                     warn(format!("tekrarlar kaldırılamadı: {err:#}"));
-                    toast(t("Şarkılar listeden çıkarılamadı"));
+                    list_edit_toast(&err, t("Şarkılar listeden çıkarılamadı"));
                     post_pages(move |p| p.refresh_playlist_after_edit(id));
                 }
             },
