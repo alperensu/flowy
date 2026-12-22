@@ -96,6 +96,8 @@ export global DevicesState {
     in-out property <bool> approval-open;
     in-out property <string> approval-label;
     in-out property <string> approval-peer;
+    // Boş değilse: bu eşleşme bu adlı cihazın yerini alır (o cihazın erişimi kaldırılır).
+    in-out property <string> approval-replaces;
     // Yeni cihaz çalmayı uzaktan yönetebilsin mi (onay penceresindeki anahtar; varsayılan açık).
     in-out property <bool> approval-allow-control: true;
     in-out property <bool> approval-allow-edit: false;
@@ -1039,6 +1041,13 @@ export component DeviceApprovalDialog inherits Rectangle {
                     text: @tr("Adres: {}", DevicesState.approval-peer);
                     font-size: Theme.fs-12;
                     color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                if DevicesState.approval-replaces != "": Text {
+                    text: @tr("Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver.", DevicesState.approval-replaces);
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.danger;
                     wrap: word-wrap;
                 }
                 Text {

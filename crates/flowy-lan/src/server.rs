@@ -164,10 +164,6 @@ struct Shared {
     write_store: Store,
     /// The library stamp the host last accounted for in `library_seq`.
     last_stamp: Mutex<Option<u64>>,
-    /// Pairings the owner approved whose phone identity an older active device still holds:
-    /// `device_id -> client_id`. The new device's first hello with exactly that identity takes
-    /// it over (and revokes the older record); nothing else ever does.
-    pending_claims: Mutex<HashMap<String, String>>,
     edit_handler: Mutex<Option<Arc<dyn LibraryEditHandler>>>,
     on_presence: Mutex<Option<PresenceCallback>>,
     /// Wakes the library watcher at once.
@@ -226,7 +222,6 @@ impl LanHost {
                 handler: Mutex::new(None),
                 write_store,
                 last_stamp: Mutex::new(None),
-                pending_claims: Mutex::default(),
                 edit_handler: Mutex::new(None),
                 on_presence: Mutex::new(None),
                 kick: Notify::new(),
@@ -914,9 +909,25 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
     }
     // The owner now decides.
     let label = clean_label(&request.label, "Cihaz");
+    // A phone identity an active device already holds: the owner is told which device the
+    // new pairing replaces. Only the owner's approval of that dialog revokes it, and only
+    // that very device, in the write that registers the new one.
+    let holder = match request.client_id.as_deref() {
+        Some(c) => {
+            let sh = shared.clone();
+            let c = c.to_string();
+            tokio::task::spawn_blocking(move || sh.store.lan_client_holder(&c))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+        }
+        None => None,
+    };
     let approval = PairApproval {
         label: label.clone(),
         peer: peer.ip(),
+        replaces: holder.as_ref().map(|(_, l)| clean_label(l, "Cihaz")),
     };
     let approver = shared.approver.clone();
     let asked = tokio::task::spawn_blocking(move || approver.decide(&approval));
@@ -950,12 +961,13 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
         shared: shared.clone(),
         device_id: device_id.clone(),
         slot: slot.clone(),
-        client_id: request.client_id.clone(),
         armed: true,
     };
     let host_label = {
         let sh = shared.clone();
         let (did, lbl) = (device_id.clone(), label.clone());
+        let client_id = request.client_id.clone();
+        let replace = holder.as_ref().map(|(id, _)| id.clone());
         let slot = slot.clone();
         let stored = tokio::task::spawn_blocking(move || {
             let _gate = sh.gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -964,19 +976,46 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
             }
             // The owner's choice for the control permission is part of the same write: the device
             // never exists with a permission the owner did not give.
-            sh.store.lan_add_device_with_perms(
+            // One write: the device, its phone identity and (when the owner approved the
+            // dialog naming it) the revoke of the older device holding that identity.
+            let revoked = match sh.store.lan_pair_device(
                 &did,
                 &lbl,
                 &digest,
                 allow_control,
                 allow_edit,
-                None,
-            )?;
-            sh.store.lan_host_state(&sh.host_id).map(Some)
+                client_id.as_deref(),
+                replace.as_deref(),
+            )? {
+                Ok(r) => r,
+                Err(_) => return Ok(Some(Err(()))),
+            };
+            if !revoked.is_empty() {
+                // Same effects as a revoke by the owner: live connections of the replaced
+                // device are cut, a command that sees the new epoch re-reads the permission.
+                sh.perm_epoch.fetch_add(1, Ordering::SeqCst);
+                for old in &revoked {
+                    sh.hub.drop_device(old);
+                    if let Some(flag) = sh
+                        .cancel
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(old)
+                    {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            sh.store.lan_host_state(&sh.host_id).map(|st| Some(Ok(st)))
         })
         .await;
         match stored {
-            Ok(Ok(Some(state))) => state.label,
+            Ok(Ok(Some(Ok(state)))) => state.label,
+            Ok(Ok(Some(Err(())))) => {
+                // The identity moved under the dialog (or the shown device changed): nothing
+                // was written; the owner has to start again.
+                return err_resp(ApiErr::new(StatusCode::CONFLICT, "client_id_conflict"));
+            }
             Ok(Ok(None)) => {
                 return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "stopped"));
             }
@@ -1015,37 +1054,12 @@ struct PairGuard {
     shared: Arc<Shared>,
     device_id: String,
     slot: Arc<PairSlot>,
-    /// The phone identity to bind once the pairing is certain.
-    client_id: Option<String>,
     armed: bool,
 }
 
 impl crate::stream::Hold for PairGuard {
     fn handed_over(&mut self) {
         self.armed = false;
-        if let Some(c) = &self.client_id {
-            let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
-            // A failure leaves the device unbound; the first hello binds it lazily.
-            let bound = self
-                .shared
-                .store
-                .lan_claim_client_id(&self.device_id, c)
-                .unwrap_or(false);
-            if !bound && self.shared.store.lan_client_id_in_use(c).unwrap_or(false) {
-                // The owner approved this pairing and an older record still holds the identity:
-                // the phone is the same one. The older record goes when the new device proves
-                // it received its token by sending exactly this identity in its first hello.
-                let mut claims = self
-                    .shared
-                    .pending_claims
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if claims.len() >= 64 {
-                    claims.clear();
-                }
-                claims.insert(self.device_id.clone(), c.clone());
-            }
-        }
     }
 }
 
@@ -1577,44 +1591,12 @@ async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<
                 if !is_uuid_like(&c) {
                     return Err(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
                 }
-                let take_over = shared
-                    .pending_claims
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&device)
-                    .is_some_and(|p| *p == c);
                 match shared
                     .write_store
-                    .lan_bind_client(&device, &c, take_over)
+                    .lan_bind_client(&device, &c)
                     .map_err(internal_err)?
                 {
-                    Ok((_, revoked)) => {
-                        if take_over {
-                            shared
-                                .pending_claims
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .remove(&device);
-                        }
-                        if !revoked.is_empty() {
-                            // Same effects as a revoke by the owner: live connections of the
-                            // older device are cut, a command that sees the new epoch re-reads
-                            // the permission.
-                            let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
-                            shared.perm_epoch.fetch_add(1, Ordering::SeqCst);
-                            for old in &revoked {
-                                shared.hub.drop_device(old);
-                                if let Some(flag) = shared
-                                    .cancel
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .remove(old)
-                                {
-                                    flag.store(true, Ordering::SeqCst);
-                                }
-                            }
-                        }
-                    }
+                    Ok(_) => {}
                     Err(OpsError::ClientConflict) => client_state = Some("conflict"),
                     Err(OpsError::ClientMismatch) => client_state = Some("mismatch"),
                     Err(e) => return Err(ops_error(e)),
@@ -2899,7 +2881,6 @@ mod tests {
                     shared: host.shared.clone(),
                     device_id: id.to_string(),
                     slot: Arc::new(PairSlot::default()),
-                    client_id: None,
                     armed: true,
                 })),
             }

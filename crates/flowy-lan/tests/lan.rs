@@ -2081,7 +2081,12 @@ fn cancelling_a_re_pairing_keeps_the_existing_connection() {
     let (fx, waiting, release) = gated_fixture_pre_paired();
     let hid = fx.host_id();
     let before = fx.tokens.get(&hid).unwrap().unwrap();
-    // A second pairing with the same host is started and given up before it is approved.
+    // A second pairing with the same host is started and given up before it is approved. (It
+    // announces another phone identity, so it replaces nobody: an approved pairing that DOES
+    // announce a held identity revokes that device, see the replacement tests.)
+    fx.recv_store
+        .set("lan.client_secret", &"ab".repeat(32))
+        .unwrap();
     let (_o, s) = fx.host.open_pairing().unwrap();
     let receiver = fx.receiver.clone();
     let cancel = flowy_lan::PairCancel::default();
@@ -3284,7 +3289,7 @@ mod account {
     }
 
     #[test]
-    fn pairing_again_moves_the_identity_to_the_new_device_and_hello_works() {
+    fn pairing_again_with_owner_approval_moves_the_identity_in_one_write() {
         let (fx, hid, first) = editable();
         let cid = fx.recv_store.lan_client_id(&hid).unwrap();
         let bound = |id: &str| {
@@ -3298,19 +3303,11 @@ mod account {
             bound(&first).unwrap().client_id.as_deref(),
             Some(cid.as_str())
         );
-        // The phone pairs again (the owner approves it). Until the new device proves it has
-        // its token the older record stays.
+        // The phone pairs again and the owner approves the dialog (which names the older
+        // record): in that one write the older record is revoked and the identity moves.
         let (_o, s) = fx.host.open_pairing().unwrap();
         let again = fx.receiver.pair(&s, "Telefon").unwrap();
         assert_ne!(first, again.device_id);
-        assert_eq!(bound(&first).unwrap().state, "active");
-        assert!(bound(&again.device_id).unwrap().client_id.is_none());
-        fx.host.set_device_edit(&again.device_id, true).unwrap();
-        // Its first hello with the approved identity takes the identity over: the older record
-        // is revoked, the live channel works at once.
-        fx.host.set_device_edit(&again.device_id, true).unwrap();
-        let (hello, out) = fx.receiver.hello(&hid).unwrap();
-        assert!(hello.perms.edits && out.edits && hello.client_state.is_none());
         let old = bound(&first).unwrap();
         assert_eq!(old.state, "revoked");
         assert!(!old.allow_edit);
@@ -3318,6 +3315,9 @@ mod account {
             bound(&again.device_id).unwrap().client_id.as_deref(),
             Some(cid.as_str())
         );
+        fx.host.set_device_edit(&again.device_id, true).unwrap();
+        let (hello, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(hello.perms.edits && out.edits && hello.client_state.is_none());
         assert_eq!(
             fx.host_store
                 .lan_devices()
@@ -3738,7 +3738,7 @@ mod account {
         // A changed identity (the host holds another for this device) pauses instead of
         // looping; hello keeps working and names the reason.
         let first_id = store.lan_client_id(&hid).unwrap();
-        store.set("lan.client_id", &uuid()).unwrap();
+        store.set("lan.client_secret", &"cd".repeat(32)).unwrap();
         assert_ne!(store.lan_client_id(&hid).unwrap(), first_id);
         enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(6) }]);
         assert_eq!(
@@ -4082,5 +4082,128 @@ mod account {
         }
         assert!(truncated);
         assert_eq!(lists, 10_000);
+    }
+
+    /// Records what the owner was shown and answers as told.
+    struct Rec {
+        answer: AtomicBool,
+        seen: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl PairApprover for Rec {
+        fn approve(&self, r: &flowy_lan::PairApproval) -> bool {
+            self.seen.lock().unwrap().push(r.replaces.clone());
+            self.answer.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn a_stolen_client_id_revokes_nobody_unless_the_owner_approves_a_dialog_naming_the_victim() {
+        let rec = Arc::new(Rec {
+            answer: AtomicBool::new(true),
+            seen: Default::default(),
+        });
+        let fx = Fixture::with(
+            HostConfig {
+                allow_loopback: true,
+                revision_recheck: Duration::ZERO,
+                pair_window: Duration::from_secs(60),
+                approve_timeout: Duration::from_secs(5),
+                stall_timeout: Duration::from_secs(5),
+                admit_delay: Duration::ZERO,
+            },
+            rec.clone(),
+            &[10],
+        );
+        fx.start();
+        let victim = fx.pair();
+        let stolen = fx.recv_store.lan_client_id(&victim.host_id).unwrap();
+        assert_eq!(rec.seen.lock().unwrap().as_slice(), &[None]);
+        let state = |id: &str| {
+            fx.host_store
+                .lan_devices()
+                .unwrap()
+                .into_iter()
+                .find(|d| d.device_id == id)
+                .unwrap()
+        };
+        let attacker = |label: &str| {
+            let (_o, s) = fx.host.open_pairing().unwrap();
+            let p = flowy_lan::wire::PairingString::parse(&s).unwrap();
+            LanClient::new(&fx.endpoint(), None)
+                .unwrap()
+                .pair_with(&p.code, label, Some(&stolen))
+        };
+        // The owner declines: nothing changes, and no pending state is left behind.
+        rec.answer.store(false, Ordering::SeqCst);
+        assert!(attacker("Saldırgan").is_err());
+        assert_eq!(
+            rec.seen.lock().unwrap().last().unwrap().as_deref(),
+            Some(victim_label(&fx, &victim.device_id).as_str()),
+            "the dialog names the device that would be replaced"
+        );
+        assert_eq!(state(&victim.device_id).state, "active");
+        assert_eq!(fx.host_store.lan_devices().unwrap().len(), 1);
+        // A new device that announces the identity, hello or not, takes nothing either.
+        rec.answer.store(true, Ordering::SeqCst);
+        let resp = attacker("Saldırgan").unwrap();
+        // The owner approved a dialog that named the victim: only then is it revoked, in the
+        // same write that registered the new device (which holds the identity at once).
+        assert_eq!(state(&victim.device_id).state, "revoked");
+        assert_eq!(
+            state(&resp.device_id).client_id.as_deref(),
+            Some(stolen.as_str())
+        );
+        assert!(rec.seen.lock().unwrap().last().unwrap().is_some());
+    }
+
+    fn victim_label(fx: &Fixture, id: &str) -> String {
+        fx.host_store
+            .lan_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.device_id == id)
+            .unwrap()
+            .label
+    }
+
+    #[test]
+    fn the_client_identity_comes_from_a_fresh_secret_and_differs_per_host_and_install() {
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        let (h1, h2) = (uid_n(1), uid_n(2));
+        assert_ne!(a.lan_client_id(&h1).unwrap(), a.lan_client_id(&h2).unwrap());
+        assert_ne!(a.lan_client_id(&h1).unwrap(), b.lan_client_id(&h1).unwrap());
+        assert_eq!(a.lan_client_id(&h1).unwrap(), a.lan_client_id(&h1).unwrap());
+        // An id an older version once sent (the old setting) is never the secret.
+        let old = uid_n(99);
+        a.set("lan.client_id", &old).unwrap();
+        let derived = a.lan_client_id(&h1).unwrap();
+        assert_ne!(derived, old);
+        let c = Store::open_in_memory().unwrap();
+        c.set("lan.client_id", &old).unwrap();
+        assert_ne!(c.lan_client_id(&h1).unwrap(), derived);
+    }
+
+    #[test]
+    fn pausing_again_updates_the_reason_of_rows_that_are_already_paused() {
+        let (fx, hid, _) = editable();
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        fx.recv_store.lan_outbox_pause(&hid, "edits_off").unwrap();
+        assert_eq!(
+            fx.recv_store
+                .lan_outbox_pause_reason(&hid)
+                .unwrap()
+                .as_deref(),
+            Some("edits_off")
+        );
+        fx.recv_store.lan_outbox_pause(&hid, "revoked").unwrap();
+        assert_eq!(
+            fx.recv_store
+                .lan_outbox_pause_reason(&hid)
+                .unwrap()
+                .as_deref(),
+            Some("revoked")
+        );
     }
 }

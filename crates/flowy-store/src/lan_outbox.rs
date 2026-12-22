@@ -28,7 +28,7 @@ pub const MAX_SINGLE_OP_BYTES: usize = 64 * 1024;
 pub const BACKOFF_SECS: [i64; 5] = [2, 5, 15, 30, 60];
 /// Tries after which an op that keeps failing for a protocol reason is given up.
 pub const MAX_ATTEMPTS: i64 = 8;
-const ACCOUNT_SETTING_CLIENT_ID: &str = "lan.client_id";
+const ACCOUNT_SETTING_CLIENT_SECRET: &str = "lan.client_secret";
 
 /// How this phone relates to one host's account.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -144,17 +144,33 @@ pub fn backoff_secs(attempts: i64) -> i64 {
 impl Store {
     // ----- identity and per-host sync state -----
 
-    /// This phone's secret (created on first use, kept in the settings). It never leaves the
-    /// phone; hosts only see [`Store::lan_client_id`], derived per host.
+    /// This phone's secret (random, created on first use, kept in its own setting). It never
+    /// leaves the phone; hosts only see [`Store::lan_client_id`], derived per host. It is NOT
+    /// derived from, or equal to, any identity an older version sent to hosts.
     fn lan_client_secret(&self) -> anyhow::Result<String> {
-        if let Some(id) = self.get::<String>(ACCOUNT_SETTING_CLIENT_ID)
-            && crate::lan::is_uuid_like(&id)
+        let valid = |s: &str| s.len() >= 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        if let Some(s) = self.get::<String>(ACCOUNT_SETTING_CLIENT_SECRET)
+            && valid(&s)
         {
-            return Ok(id);
+            return Ok(s);
         }
-        let id = uuid_in(&self.conn())?;
-        self.set(ACCOUNT_SETTING_CLIENT_ID, &id)?;
-        Ok(id)
+        let fresh: String = {
+            let conn = self.conn();
+            let a: String =
+                conn.query_row("SELECT lower(hex(randomblob(32)))", [], |r| r.get(0))?;
+            a
+        };
+        // First writer wins (two threads never end with different secrets).
+        self.conn().execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params![
+                ACCOUNT_SETTING_CLIENT_SECRET,
+                serde_json::to_string(&fresh)?
+            ],
+        )?;
+        self.get::<String>(ACCOUNT_SETTING_CLIENT_SECRET)
+            .filter(|s| valid(s))
+            .ok_or_else(|| anyhow::anyhow!("telefon kimliği yazılamadı"))
     }
 
     /// This phone's identity toward one host: a different, unguessable value per host, so a
@@ -164,7 +180,7 @@ impl Store {
         use sha2::{Digest, Sha256};
         let secret = self.lan_client_secret()?;
         let mut h = Sha256::new();
-        h.update(b"flowy-client-id-v1");
+        h.update(b"flowy-client-id-v2");
         h.update(secret.as_bytes());
         h.update([0u8]);
         h.update(host_id.as_bytes());
@@ -711,7 +727,7 @@ impl Store {
     pub fn lan_outbox_pause(&self, host_id: &str, code: &str) -> anyhow::Result<usize> {
         Ok(self.conn().execute(
             "UPDATE lan_outbox SET state = 'paused', last_error = ?1
-             WHERE host_id = ?2 AND state IN ('pending', 'sending')",
+             WHERE host_id = ?2 AND state IN ('pending', 'sending', 'paused')",
             params![code, host_id],
         )?)
     }

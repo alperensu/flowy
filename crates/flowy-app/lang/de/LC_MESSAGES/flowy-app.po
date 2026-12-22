@@ -1193,6 +1193,10 @@ msgstr "Die Datei ist keine Flowy-Freigabedatei oder sie ist beschädigt."
 msgid "Bu etiket şarkıda zaten var"
 msgstr "Dieser Titel hat den Tag bereits"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
+msgstr ""
+
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu güncelleme cihazınla uyumlu değil."
 msgstr "Dieses Update ist mit deinem Gerät nicht kompatibel."

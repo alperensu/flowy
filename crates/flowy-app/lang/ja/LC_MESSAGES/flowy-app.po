@@ -1185,6 +1185,10 @@ msgstr "Flowy の共有ファイルではないか、ファイルが破損して
 msgid "Bu etiket şarkıda zaten var"
 msgstr "この曲にはすでにこのタグがあります"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
+msgstr ""
+
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu güncelleme cihazınla uyumlu değil."
 msgstr "このアップデートはお使いのデバイスに対応していません。"

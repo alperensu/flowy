@@ -943,7 +943,10 @@ impl LanReceiver {
                             self.store.lan_outbox_pause(host_id, code).map_err(other)?;
                         }
                         LanError::Refused(code)
-                            if matches!(code.as_str(), "rate_limited" | "busy") =>
+                            if matches!(
+                                code.as_str(),
+                                "rate_limited" | "busy" | "internal" | "stopped"
+                            ) || code.starts_with("HTTP 5") =>
                         {
                             self.store
                                 .lan_outbox_retry_later(host_id, &ids, false)

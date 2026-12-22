@@ -1067,12 +1067,20 @@ impl DevCtl {
             Some((req, _)) => {
                 s.set_approval_label(crate::pages::ui_text(&req.info.label));
                 s.set_approval_peer(req.info.peer.to_string().as_str().into());
+                s.set_approval_replaces(
+                    req.info
+                        .replaces
+                        .as_deref()
+                        .map(crate::pages::ui_text)
+                        .unwrap_or_default(),
+                );
                 s.set_approval_open(true);
             }
             None => {
                 s.set_approval_open(false);
                 s.set_approval_label(SharedString::new());
                 s.set_approval_peer(SharedString::new());
+                s.set_approval_replaces(SharedString::new());
             }
         }
     }

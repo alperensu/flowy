@@ -19,6 +19,9 @@ pub struct PairApproval {
     /// The label the device gave itself (cleaned).
     pub label: String,
     pub peer: IpAddr,
+    /// The pairing announces a phone identity an existing active device holds: that device's
+    /// label. Approving means the owner agrees it is replaced (revoked) by the new pairing.
+    pub replaces: Option<String>,
 }
 
 /// Asks the owner whether a device may pair. Called on a blocking thread; return `false` to
@@ -326,6 +329,7 @@ mod tests {
         let info = PairApproval {
             label: "T".into(),
             peer: ip(6),
+            replaces: None,
         };
         assert!(!a.approve(&info));
         let (a, rx) = ChannelApprover::new(Duration::from_secs(5));

@@ -715,7 +715,16 @@ fn poll_until_broken(
         }
         // The edit permission follows the events too: turned on again, the paused edits go on at
         // once (not only after the next reconnect); turned off, they pause.
-        if resp.edits != edits {
+        // Also when the flag did not change but edits are on and ops still sit paused (a
+        // transition between two answers was missed, or a pause happened meanwhile).
+        let stuck = resp.edits
+            && ctx
+                .service
+                .receiver()
+                .store()
+                .lan_outbox_summary(&ctx.host_id)
+                .is_ok_and(|s| s.paused > 0);
+        if resp.edits != edits || stuck {
             edits = resp.edits;
             if let Ok(outcome) = ctx
                 .service

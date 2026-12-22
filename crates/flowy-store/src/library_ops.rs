@@ -281,66 +281,60 @@ pub struct OpsRequest<'a> {
     pub ops: &'a [RawOp],
 }
 
+/// A pairing that would take a phone identity an active device holds, without the owner having
+/// been shown that device (or it changed meanwhile): nothing is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairConflict;
+
 // ---- client binding -----------------------------------------------------------------------
 
 /// Binds (or checks) the phone identity of a device inside the caller's transaction; returns
 /// the key every client table uses (the `client_id` once bound, else the device id).
 ///
-/// `take_over`: the owner approved this device's pairing with exactly this identity, so an
-/// older active device holding it is the same phone's earlier pairing: it is revoked (its record
-/// and the history stay) and the identity moves here. The ids of the revoked devices come back
-/// with the key so the caller can cut their live connections. Without `take_over` a held
-/// identity is a conflict.
+/// The binding device must be active with a valid token inside this same transaction (a
+/// device revoked a moment ago can never complete a bind). An identity an older active device
+/// holds is always a conflict here: moving it to a new pairing needs the owner's approval at
+/// pairing time ([`Store::lan_pair_device`]).
 pub(crate) fn bind_client_in(
     tx: &rusqlite::Transaction<'_>,
     device_id: &str,
     claimed: Option<&str>,
     now: i64,
-    take_over: bool,
-) -> Result<(String, Vec<String>), OpsError> {
+) -> Result<String, OpsError> {
     let db = |_: rusqlite::Error| OpsError::Internal;
-    let stored: Option<Option<String>> = tx
+    let stored: Option<(Option<String>, bool)> = tx
         .query_row(
-            "SELECT client_id FROM lan_devices WHERE device_id = ?1",
+            "SELECT client_id, (state = 'active' AND token_digest IS NOT NULL)
+             FROM lan_devices WHERE device_id = ?1",
             [device_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
         )
         .optional()
         .map_err(db)?;
-    let Some(stored) = stored else {
+    let Some((stored, valid)) = stored else {
         return Err(OpsError::Unauthorized);
     };
+    if !valid {
+        return Err(OpsError::Unauthorized);
+    }
     match (stored, claimed) {
         (Some(s), Some(c)) if s != c => Err(OpsError::ClientMismatch),
-        (Some(s), _) => Ok((s, Vec::new())),
-        (None, None) => Ok((device_id.to_string(), Vec::new())),
+        (Some(s), _) => Ok(s),
+        (None, None) => Ok(device_id.to_string()),
         (None, Some(c)) => {
             if !is_uuid_like(c) {
                 return Err(OpsError::ClientMismatch);
             }
-            let holders: Vec<String> = {
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT device_id FROM lan_devices
-                         WHERE client_id = ?1 AND state = 'active' AND device_id != ?2",
-                    )
-                    .map_err(db)?;
-                stmt.query_map(params![c, device_id], |r| r.get(0))
-                    .map_err(db)?
-                    .collect::<Result<_, _>>()
-                    .map_err(db)?
-            };
-            if !holders.is_empty() && !take_over {
-                return Err(OpsError::ClientConflict);
-            }
-            for old in &holders {
-                tx.execute(
-                    "UPDATE lan_devices SET state = 'revoked', token_digest = NULL,
-                            revoked_at = ?1, allow_edit = 0
-                     WHERE device_id = ?2 AND state = 'active'",
-                    params![now, old],
+            let held: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM lan_devices
+                     WHERE client_id = ?1 AND state = 'active' AND device_id != ?2)",
+                    params![c, device_id],
+                    |r| r.get(0),
                 )
                 .map_err(db)?;
+            if held {
+                return Err(OpsError::ClientConflict);
             }
             tx.execute(
                 "UPDATE lan_devices SET client_id = ?1 WHERE device_id = ?2 AND client_id IS NULL",
@@ -389,7 +383,7 @@ pub(crate) fn bind_client_in(
                 )
                 .map_err(db)?;
             }
-            Ok((c.to_string(), holders))
+            Ok(c.to_string())
         }
     }
 }
@@ -754,16 +748,89 @@ impl Store {
         &self,
         device_id: &str,
         claimed: &str,
-        take_over: bool,
-    ) -> anyhow::Result<Result<(String, Vec<String>), OpsError>> {
+    ) -> anyhow::Result<Result<String, OpsError>> {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let r = bind_client_in(&tx, device_id, Some(claimed), now, take_over);
+        let r = bind_client_in(&tx, device_id, Some(claimed), now);
         if r.is_ok() {
             tx.commit()?;
         }
         Ok(r)
+    }
+
+    /// The active device that holds a phone identity: `(device_id, label)`.
+    pub fn lan_client_holder(&self, client_id: &str) -> anyhow::Result<Option<(String, String)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT device_id, label FROM lan_devices
+                 WHERE client_id = ?1 AND state = 'active' LIMIT 1",
+                [client_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Registers a newly approved device in ONE write transaction. `client_id` is the phone
+    /// identity it announced. When an active device holds it, the pairing goes through only if
+    /// the owner was shown exactly that device (`replace` = its id) and it still is the holder
+    /// and active now: it is revoked and the identity moves to the new device. Otherwise
+    /// nothing is written and the answer is `Err(PairConflict)`. Returns the ids revoked.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lan_pair_device(
+        &self,
+        device_id: &str,
+        label: &str,
+        token_digest: &[u8; 32],
+        allow_control: bool,
+        allow_edit: bool,
+        client_id: Option<&str>,
+        replace: Option<&str>,
+    ) -> anyhow::Result<Result<Vec<String>, PairConflict>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut revoked = Vec::new();
+        if let Some(c) = client_id {
+            let holders: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT device_id FROM lan_devices WHERE client_id = ?1 AND state = 'active'",
+                )?;
+                stmt.query_map([c], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?
+            };
+            match (holders.as_slice(), replace) {
+                ([], _) => {}
+                ([one], Some(shown)) if one == shown => {
+                    tx.execute(
+                        "UPDATE lan_devices SET state = 'revoked', token_digest = NULL,
+                                revoked_at = ?1, allow_edit = 0
+                         WHERE device_id = ?2 AND state = 'active' AND client_id = ?3",
+                        params![now, one, c],
+                    )?;
+                    revoked.push(one.clone());
+                }
+                _ => return Ok(Err(PairConflict)),
+            }
+        }
+        tx.execute(
+            "INSERT INTO lan_devices
+                 (device_id, label, token_digest, state, created_at, allow_control, allow_edit,
+                  client_id)
+             VALUES (?1, ?2, ?3, 'active', ?4, ?5, ?6, ?7)",
+            params![
+                device_id,
+                label,
+                &token_digest[..],
+                now,
+                i64::from(allow_control),
+                i64::from(allow_edit),
+                client_id
+            ],
+        )?;
+        tx.commit()?;
+        Ok(Ok(revoked))
     }
 
     /// Applies a batch (see the module doc). Never panics on hostile input; a database error
@@ -845,8 +912,8 @@ impl Store {
                 results.push(OpResult::not_processed(&raw.op_id, code));
                 continue;
             }
-            client_key = match bind_client_in(&tx, req.device_id, req.client_id, now, false) {
-                Ok((k, _)) => k,
+            client_key = match bind_client_in(&tx, req.device_id, req.client_id, now) {
+                Ok(k) => k,
                 Err(e) => {
                     drop(tx);
                     drop(conn);
@@ -1856,5 +1923,56 @@ mod tests {
             &[raw(900, json!({"kind":"like_set","track":optrack(900)}))],
         );
         assert!(likes.summary.destructive.is_none());
+    }
+
+    #[test]
+    fn a_pairing_replaces_an_identity_holder_only_when_the_shown_device_is_still_the_holder() {
+        let s = store_with_device(true);
+        assert_eq!(
+            s.lan_bind_client(DEV, CLIENT).unwrap(),
+            Ok(CLIENT.to_string())
+        );
+        let new = "99999999-9999-4999-8999-999999999999";
+        let digest = [9u8; 32];
+        // No approval for a replacement (or the wrong device shown): nothing is written.
+        assert_eq!(
+            s.lan_pair_device(new, "Yeni", &digest, true, false, Some(CLIENT), None)
+                .unwrap(),
+            Err(PairConflict)
+        );
+        assert_eq!(
+            s.lan_pair_device(new, "Yeni", &digest, true, false, Some(CLIENT), Some(new))
+                .unwrap(),
+            Err(PairConflict)
+        );
+        assert_eq!(s.lan_devices().unwrap().len(), 1);
+        assert!(s.lan_client_id_in_use(CLIENT).unwrap());
+        // The shown device is the holder: revoked and replaced in one write.
+        assert_eq!(
+            s.lan_pair_device(new, "Yeni", &digest, true, false, Some(CLIENT), Some(DEV))
+                .unwrap(),
+            Ok(vec![DEV.to_string()])
+        );
+        let devices = s.lan_devices().unwrap();
+        assert_eq!(devices.iter().filter(|d| d.state == "active").count(), 1);
+        assert_eq!(s.lan_client_holder(CLIENT).unwrap().unwrap().0, new);
+    }
+
+    #[test]
+    fn a_revoked_device_can_never_complete_a_bind() {
+        let s = store_with_device(true);
+        s.lan_revoke_device(DEV).unwrap();
+        assert_eq!(
+            s.lan_bind_client(DEV, CLIENT).unwrap(),
+            Err(OpsError::Unauthorized)
+        );
+        assert!(!s.lan_client_id_in_use(CLIENT).unwrap());
+        let r = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(1, json!({"kind":"like_set","track":optrack(1)}))],
+        );
+        assert_eq!(r.error, Some(OpsError::Unauthorized));
     }
 }

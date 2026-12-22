@@ -58,7 +58,7 @@ pub use library::{
 pub use library_ops::{
     Anchor, DestructiveWarning, LibraryEditSummary, LibraryOp, MAX_ITEMS_PER_OP, MAX_OPS_BODY,
     MAX_OPS_PER_BATCH, MAX_PACK_BYTES, MAX_SINGLE_OP_BYTES, OpEntryAdd, OpEnv, OpResult, OpStatus,
-    OpTrack, OpTrackKey, OpsError, OpsOutcome, OpsRequest, RawOp,
+    OpTrack, OpTrackKey, OpsError, OpsOutcome, OpsRequest, PairConflict, RawOp,
 };
 pub use list_tools::{
     DUPLICATE_DURATION_TOLERANCE_MS, DuplicateGroup, DuplicateScan, HISTORY_PLAYLIST_MAX,

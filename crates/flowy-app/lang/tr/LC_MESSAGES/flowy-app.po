@@ -1185,6 +1185,10 @@ msgstr "Bu dosya bir Flowy paylaşım dosyası değil ya da bozuk."
 msgid "Bu etiket şarkıda zaten var"
 msgstr "Bu etiket şarkıda zaten var"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
+msgstr "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
+
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu güncelleme cihazınla uyumlu değil."
 msgstr "Bu güncelleme cihazınla uyumlu değil."
