@@ -72,6 +72,8 @@ pub struct LanService {
     host: Arc<LanHost>,
     receiver: Arc<LanReceiver>,
     gateway: Mutex<Option<Arc<LanGateway>>>,
+    /// The provider this service installed in the core (cleared only if still the current one).
+    audio: Mutex<Option<Arc<dyn flowy_plugin_api::AudioProvider>>>,
     store: Store,
     /// Serializes restore, enable, disable, shutdown and `remember_address`: the persisted
     /// setting and the running host never disagree because two of them interleaved.
@@ -113,6 +115,7 @@ impl LanService {
             host: Arc::new(host),
             receiver: Arc::new(receiver),
             gateway: Mutex::new(None),
+            audio: Mutex::new(None),
             store,
             lifecycle: Mutex::new(()),
         }))
@@ -137,10 +140,10 @@ impl LanService {
             .reconcile_offline()
             .context("çevrimdışı kopyalar denetlenemedi")?;
         let gateway = Arc::new(LanGateway::start(self.receiver.clone())?);
-        flowy_core::install_lan_audio(Arc::new(LanAudio::new(
-            self.receiver.clone(),
-            gateway.clone(),
-        )));
+        let audio: Arc<dyn flowy_plugin_api::AudioProvider> =
+            Arc::new(LanAudio::new(self.receiver.clone(), gateway.clone()));
+        flowy_core::install_lan_audio(audio.clone());
+        *self.audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
         *g = Some(gateway);
         Ok(())
     }
@@ -278,7 +281,9 @@ impl LanService {
             .take()
         {
             g.stop();
-            flowy_core::clear_lan_audio();
+            if let Some(a) = self.audio.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                flowy_core::clear_lan_audio_if(&a);
+            }
         }
     }
 }

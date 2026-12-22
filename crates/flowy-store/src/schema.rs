@@ -337,6 +337,13 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // was applied (lost reply, network error, interrupted send). Such an op may already be on the
     // computer, so it is never offered as "not applied" for the owner to drop.
     ("lan_outbox", "answer_unknown", "INTEGER NOT NULL DEFAULT 0"),
+    // Phone migration job: the fixed order of the list being sent (row keys), so a reorder
+    // between chunks can neither skip nor repeat a song. Empty: not frozen yet.
+    (
+        "lan_migration_jobs",
+        "frozen_json",
+        "TEXT NOT NULL DEFAULT ''",
+    ),
 ];
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
@@ -734,7 +741,8 @@ const ENSURED_TABLES: &[&str] = &[
         entry_chunk_idx INTEGER NOT NULL DEFAULT 0,
         total_items INTEGER NOT NULL,
         enqueued_items INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        frozen_json TEXT NOT NULL DEFAULT ''
     );",
 ];
 
@@ -818,7 +826,7 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
                 // is unknown (the old build did not tell a refusal from a lost reply).
                 tx.execute_batch(
                     "UPDATE lan_outbox SET answer_unknown = 1
-                     WHERE sent_once = 1 AND state IN ('pending', 'sending', 'paused');",
+                     WHERE sent_once = 1 AND state IN ('pending', 'sending', 'paused', 'failed');",
                 )?;
             }
         }

@@ -40,7 +40,8 @@ pub use listen::{
     LISTEN_COMPLETE_MS, ListenClock, counter_target, is_channel_id, is_video_id, listen_complete,
 };
 pub use local::{
-    LOCAL_PROVIDER, LibraryFiles, LocalFirstAudio, clear_lan_audio, install_lan_audio, is_local,
+    LOCAL_PROVIDER, LibraryFiles, LocalFirstAudio, clear_lan_audio, clear_lan_audio_if,
+    install_lan_audio, is_local,
 };
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
 pub use peaks::{BUCKETS as PEAK_BUCKETS, PEAKS_VERSION, PeakBuilder};

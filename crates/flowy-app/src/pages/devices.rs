@@ -140,13 +140,12 @@ fn post_ctl(f: impl FnOnce(&mut DevCtl) + Send + 'static) {
 
 /// Arayüzü bağlar. `data_dir`: uygulama veri klasörü.
 pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
-    // Yeni arayüz = yeni yaşam döngüsü: eski hizmet hiçbir iş parçacığına sızmaz; kurulum
-    // başarısız olursa `service()` None kalır.
-    set_service(None);
+    // Yeni arayüz (Android'de etkinlik yeniden oluştu): LAN hizmeti süreç başına TEK'tir ve
+    // yeniden kullanılır; eski arayüz denetleyicisi yalnız bırakılır. Hizmet kapatılıp
+    // yeniden kurulmadığı için eski işçi, geç gelen `clear_lan_audio` ya da bayat bir hizmeti
+    // yayımlayan geç kurulum sonucu olamaz.
     let old_ctl = CTL.with(|c| c.borrow_mut().take());
-    if let Some(mut old) = old_ctl {
-        drop_off_thread(old.service.take());
-    }
+    drop(old_ctl);
     CTL.with(|c| {
         *c.borrow_mut() = Some(DevCtl {
             ui: ui.as_weak(),
@@ -232,27 +231,43 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     let data = data_dir.to_path_buf();
     let _ = store_tx.send(Box::new(move |st: &Store| {
         let st = st.clone();
-        // Sahibin onayı: istekler arayüze iletilir, kullanıcı "İzin ver" / "Reddet" der.
-        let (approver, requests) = ChannelApprover::new(APPROVE_FOR);
-        let lib = LocalLibrary::new(st.clone(), crate::pages::local_music::cover_dir(&data));
-        let service = LanService::new(st, lib, &data, Arc::new(approver), ServiceConfig::default());
-        let service = match service {
-            Ok(s) => s,
-            Err(e) => {
-                crate::warn(format!("cihaz paylaşımı kurulamadı: {e:#}"));
-                return;
-            }
-        };
-        std::thread::Builder::new()
-            .name("flowy-lan-approvals".into())
-            .spawn(move || {
-                while let Ok(req) = requests.recv() {
-                    post_ctl(move |c| c.approval_in(req));
-                }
-            })
-            .ok();
-        post_ctl(move |c| c.service_ready(service));
+        let made = service_for_install(|| {
+            // Sahibin onayı: istekler o anki arayüze iletilir (`post_ctl` güncel denetleyiciye
+            // gider), kullanıcı "İzin ver" / "Reddet" der.
+            let (approver, requests) = ChannelApprover::new(APPROVE_FOR);
+            let lib = LocalLibrary::new(st.clone(), crate::pages::local_music::cover_dir(&data));
+            let service =
+                LanService::new(st, lib, &data, Arc::new(approver), ServiceConfig::default())?;
+            std::thread::Builder::new()
+                .name("flowy-lan-approvals".into())
+                .spawn(move || {
+                    while let Ok(req) = requests.recv() {
+                        post_ctl(move |c| c.approval_in(req));
+                    }
+                })
+                .ok();
+            Ok(service)
+        });
+        match made {
+            Ok((service, _)) => post_ctl(move |c| c.service_attach(service)),
+            Err(e) => crate::warn(format!("cihaz paylaşımı kurulamadı: {e:#}")),
+        }
     }));
+}
+
+/// Süreçteki hizmeti verir; yoksa `create` ile kurar. `true`: var olan yeniden kullanıldı.
+/// Kurulum tek kilit altındadır: arka arkaya iki etkinlik iki hizmet kuramaz.
+fn service_for_install(
+    create: impl FnOnce() -> anyhow::Result<Arc<LanService>>,
+) -> anyhow::Result<(Arc<LanService>, bool)> {
+    static INIT: Mutex<()> = Mutex::new(());
+    let _one = INIT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = service() {
+        return Ok((s, true));
+    }
+    let s = create()?;
+    *SERVICE.write().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
+    Ok((s, false))
 }
 
 /// Uygulama çıkışı: dinleyici ve çalma geçidi kapanır; "paylaşım açık" ayarı korunur.
@@ -643,6 +658,31 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
 impl DevCtl {
     fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
+    }
+
+    /// Etkinlik yeniden oluştu, hizmet süreçte yaşıyor: yeni arayüz ona bağlanır; dinleyici,
+    /// çalma geçidi ve canlı döngüler elden geçmez.
+    fn service_attach(&mut self, service: Arc<LanService>) {
+        // Süreçte bir kez: ilk bağlanan arayüz hizmeti ayağa kaldırır (ilk gönderi hangi
+        // arayüze giderse gitsin); sonrakiler yalnız bağlanır.
+        static BOOTED: AtomicBool = AtomicBool::new(false);
+        if !BOOTED.swap(true, Ordering::SeqCst) {
+            return self.service_ready(service);
+        }
+        self.service = Some(service.clone());
+        self.busy = false;
+        if let Some(a) = service.running_addr() {
+            self.running = Some(a);
+            if let SocketAddr::V4(v4) = a {
+                self.selected = Some(*v4.ip());
+            }
+        }
+        self.publish_accept();
+        let adapters = private_interfaces();
+        self.set_adapters(adapters);
+        self.publish_share_state();
+        self.reload_all();
+        Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
     }
 
     fn service_ready(&mut self, service: Arc<LanService>) {
@@ -1408,8 +1448,14 @@ impl DevCtl {
 
     /// `never`: bir daha sorma (taşıma işareti konur); aksi halde yalnız kapanır.
     fn mig_close(&mut self, never: bool) {
-        if never && let (Some(store), Some(m)) = (self.mig_store(), self.mig.as_ref()) {
-            let _ = store.lan_migration_mark(&m.host_id);
+        if let (Some(store), Some(m)) = (self.mig_store(), self.mig.as_ref()) {
+            // "Bir daha sorma": işaret konur. "Şimdi değil": bu bilgisayar için hatırlanır,
+            // uygulama yeniden açılınca sihirbaz kendiliğinden gelmez (ayarlardan açılır).
+            let _ = if never {
+                store.lan_migration_mark(&m.host_id)
+            } else {
+                store.lan_migration_dismiss(&m.host_id)
+            };
         }
         self.mig = None;
         if let Some(ui) = self.ui.upgrade() {
@@ -2021,7 +2067,7 @@ impl DevCtl {
             && self.mig.is_none()
             && self.mig_store().is_some_and(|s| {
                 s.lan_account_home().ok().flatten().as_deref() == Some(host_id.as_str())
-                    && s.lan_migration_due()
+                    && s.lan_migration_due_for(&host_id)
             })
         {
             self.mig_prompted = true;
@@ -2511,6 +2557,23 @@ mod tests {
         assert!(Arc::ptr_eq(&service().unwrap(), &b));
         // `install` başında yaptığı sıfırlama: başarısız kurulum sonrası None.
         set_service(None);
+        assert!(service().is_none());
+    }
+
+    /// 0.5.2 inceleme (P2): etkinlik yeniden oluşunca hizmet kapatılıp yeniden kurulmaz; ikinci
+    /// kurulum aynı hizmeti verir ve yeni bir hizmet kurmaz.
+    #[test]
+    fn a_second_install_reuses_the_one_process_service() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        set_service(None);
+        let (a, reused) = service_for_install(|| Ok(test_service())).unwrap();
+        assert!(!reused);
+        let (b, reused) = service_for_install(|| panic!("ikinci hizmet kurulmamalı")).unwrap();
+        assert!(reused && Arc::ptr_eq(&a, &b));
+        assert!(Arc::ptr_eq(&service().unwrap(), &a));
+        // Kurulum hatası bayat hizmet bırakmaz.
+        set_service(None);
+        assert!(service_for_install(|| anyhow::bail!("olmadı")).is_err());
         assert!(service().is_none());
     }
 

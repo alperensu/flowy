@@ -1031,18 +1031,9 @@ impl Shell {
 
     pub fn toggle_like(&self) {
         if let Some(tr) = &self.track {
-            if let Some(done) = self.account_like(tr) {
-                if done {
-                    return;
-                }
-            } else if crate::pages::library::pc_only_liked(&track_key(tr)) {
-                let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
-                    .to_string();
-                post(move |sh| sh.show_toast(&msg));
-                return;
-            }
-            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi gönderilmez; sonuç çok
-            // geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır.
+            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi hiçbir şey yazmaz; sonuç
+            // çok geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır. Kapı hesap ve yerel
+            // yazımlardan ÖNCE denetlenir.
             let key = track_key(tr);
             match crate::pages::library::like_begin(&key) {
                 crate::pages::library::LikeGate::Go => {}
@@ -1051,6 +1042,19 @@ impl Shell {
                     crate::pages::controller::post_pages(|p| p.reconcile_liked());
                     return;
                 }
+            }
+            if let Some(done) = self.account_like(tr) {
+                if done {
+                    // Yerel komut gönderilmeyecek: kapı hemen açılır.
+                    crate::pages::library::like_done(&key);
+                    return;
+                }
+            } else if crate::pages::library::pc_only_liked(&key) {
+                crate::pages::library::like_done(&key);
+                let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
+                    .to_string();
+                post(move |sh| sh.show_toast(&msg));
+                return;
             }
             // Komut gerçekten gönderilemediyse (konuk engeli, çekirdek yok, kuyruk dolu)
             // sonucu hiç gelmeyecek: kapı hemen bırakılır, kalp takılı kalmaz.

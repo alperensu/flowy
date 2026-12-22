@@ -1051,7 +1051,7 @@ impl LanReceiver {
                     // one twice) must not settle or delete anything.
                     if !flowy_store::ops_reply_matches(&ids, &resp.results) {
                         self.store
-                            .lan_outbox_retry_later(host_id, &ids, true)
+                            .lan_outbox_retry_later(host_id, &ids, true, true)
                             .map_err(other)?;
                         return Err(LanError::Protocol("işlem yanıtı eşleşmiyor".into()));
                     }
@@ -1101,24 +1101,39 @@ impl LanReceiver {
                                 .lan_outbox_pause_refused(host_id, code, &ids)
                                 .map_err(other)?;
                         }
+                        // The computer answered "not processed" (busy, rate limited, stopping):
+                        // nothing was applied by this send; an earlier unknown outcome stays.
                         LanError::Refused(code)
-                            if matches!(
-                                code.as_str(),
-                                "rate_limited" | "busy" | "internal" | "stopped"
-                            ) || code.starts_with("HTTP 5") =>
+                            if matches!(code.as_str(), "rate_limited" | "busy" | "stopped") =>
                         {
                             self.store
-                                .lan_outbox_retry_later(host_id, &ids, false)
+                                .lan_outbox_retry_later(host_id, &ids, false, false)
                                 .map_err(other)?;
                         }
+                        // An internal error or a 5xx may come after the computer applied it; a
+                        // reply that never came back or could not be read says nothing either.
+                        LanError::Refused(code)
+                            if code == "internal" || code.starts_with("HTTP 5") =>
+                        {
+                            self.store
+                                .lan_outbox_retry_later(host_id, &ids, false, true)
+                                .map_err(other)?;
+                        }
+                        LanError::NoAnswer(_) => {
+                            self.store
+                                .lan_outbox_retry_later(host_id, &ids, false, true)
+                                .map_err(other)?;
+                        }
+                        // No connection at all (or cancelled / not serialisable): certainly
+                        // nothing left the phone.
                         LanError::Network(_) | LanError::Cancelled | LanError::Other(_) => {
                             self.store
-                                .lan_outbox_retry_later(host_id, &ids, false)
+                                .lan_outbox_retry_later(host_id, &ids, false, false)
                                 .map_err(other)?;
                         }
                         _ => {
                             self.store
-                                .lan_outbox_retry_later(host_id, &ids, true)
+                                .lan_outbox_retry_later(host_id, &ids, true, false)
                                 .map_err(other)?;
                         }
                     }

@@ -115,16 +115,17 @@ pub fn route_like_with(
     // can be removed through the outbox. A like that comes from another computer only keeps the
     // old "it comes from the computer" notice (the caller handles `Local`).
     let key = op.key();
-    let in_home = mirror
-        && store
-            .lan_effective_likes(&home, usize::MAX)
-            .unwrap_or_default()
-            .iter()
-            .any(|j| entry_key(j).as_ref() == Some(&key));
+    // The home's own like is read from the store (the overlay included), not from the screen's
+    // sets: a quick second tap sees the like the first one queued before the sets refresh.
+    let in_home = store
+        .lan_effective_likes(&home, usize::MAX)
+        .unwrap_or_default()
+        .iter()
+        .any(|j| entry_key(j).as_ref() == Some(&key));
     if mirror && !in_home && !local {
         return (LikeRoute::Local, None);
     }
-    let hearted = local || mirror;
+    let hearted = local || mirror || in_home;
     let ops = if hearted {
         if in_home {
             vec![LibraryOp::LikeUnset { track: op.key() }]
@@ -137,10 +138,10 @@ pub fn route_like_with(
     if !ops.is_empty() {
         // The home is only tied once there is a writable like to queue (a failed tap leaves
         // no home behind).
-        if provisional && let Err(msg) = provisional_home(store, &home) {
+        if provisional && let Err(msg) = provisional_check(store, &home) {
             return (LikeRoute::Refused, Some(msg));
         }
-        match store.lan_outbox_enqueue(&home, ops) {
+        match enqueue_with_home(store, &home, ops) {
             Ok(Ok(_)) => crate::lan_live::kick(),
             Ok(Err(e)) => return (LikeRoute::Refused, Some(enqueue_message(&e))),
             Err(e) => {
@@ -153,15 +154,23 @@ pub fn route_like_with(
         }
     }
     // A home the computer has not confirmed yet (no hello with edits on) may never take the
-    // like: the phone keeps its own like too, so nothing is lost if the outbox is dropped.
+    // like: the phone keeps its own like too, so nothing is lost if the outbox is dropped. That
+    // copy is tracked: once the computer shows the like in its mirror the copy goes, so the
+    // computer's list is the like's only home (a like the user already had is never tracked).
     let unproven = store
         .lan_host_sync(&home)
         .ok()
         .flatten()
         .is_none_or(|s| s.mirror_scope != "account");
+    if hearted {
+        store.lan_temp_like_forget(&track.provider, &track.id);
+    }
     match (hearted, local) {
         (true, true) => (LikeRoute::AccountAndLocal, None),
-        (false, false) if unproven => (LikeRoute::AccountAndLocal, None),
+        (false, false) if unproven => {
+            store.lan_temp_like_note(&track.provider, &track.id);
+            (LikeRoute::AccountAndLocal, None)
+        }
         _ => (LikeRoute::Account, None),
     }
 }
@@ -347,12 +356,13 @@ fn latest_host(store: &Store) -> Option<String> {
         .map(|(_, id)| id)
 }
 
-/// Ortak hesap yoksa, seçicinin gösterdiği `host`u geçici hesap olarak belirler (telefonun
-/// eklemeleri onun giden kutusuna yazılır). Yalnız eşleşmiş ve en az bir kez bağlanılmış
-/// bilgisayar olabilir. Bilgisayar `hello`da düzenlemeye izin verince bu bağ kesinleşir ve
-/// bekleyenler sırayla gider; izin yoksa `edits_off` ile duraklar, hiçbiri düşmez. Başka bir
-/// bilgisayar zaten hesapsa `Err`.
-fn provisional_home(store: &Store, host: &str) -> Result<(), String> {
+/// Ortak hesap yoksa, `host`un geçici hesap olarak kurulabilip kurulamayacağını denetler (hiçbir
+/// şey yazmaz). Yalnız eşleşmiş ve en az bir kez bağlanılmış bilgisayar olabilir; başka bir
+/// bilgisayar zaten hesapsa `Err`. Bağın kendisi, ilk kuyruk yazımıyla AYNI işlemde
+/// (`lan_outbox_enqueue_provisional`) kurulur: yazım başarısız olursa bağ kalmaz. Bilgisayar
+/// `hello`da düzenlemeye izin verince bağ kesinleşir ve bekleyenler sırayla gider; izin yoksa
+/// `edits_off` ile duraklar, hiçbiri düşmez.
+fn provisional_check(store: &Store, host: &str) -> Result<(), String> {
     match home_host(store) {
         Some(h) if h == host => Ok(()),
         Some(_) => Err(t("Bu liste telefondan düzenlenemez").to_string()),
@@ -362,17 +372,25 @@ fn provisional_home(store: &Store, host: &str) -> Result<(), String> {
                 .ok()
                 .flatten()
                 .is_some_and(|h| h.refreshed_at.is_some());
-            if !known {
-                return Err(t("Ortak hesap bağlı değil").to_string());
-            }
-            // One conditional write: a racing path that set the home first wins and is re-read.
-            match store.lan_set_account_home_if_none(host) {
-                Ok(true) => Ok(()),
-                Ok(false) if home_host(store).as_deref() == Some(host) => Ok(()),
-                Ok(false) => Err(t("Bu liste telefondan düzenlenemez").to_string()),
-                Err(_) => Err(t("Değişiklik kaydedilemedi").to_string()),
+            if known {
+                Ok(())
+            } else {
+                Err(t("Ortak hesap bağlı değil").to_string())
             }
         }
+    }
+}
+
+/// Kuyruğa yazar; hesap henüz yoksa `host` aynı işlemde geçici hesap olur.
+fn enqueue_with_home(
+    store: &Store,
+    host: &str,
+    ops: Vec<LibraryOp>,
+) -> anyhow::Result<Result<Vec<String>, EnqueueError>> {
+    if home_host(store).is_none() {
+        store.lan_outbox_enqueue_provisional(host, ops)
+    } else {
+        store.lan_outbox_enqueue(host, ops)
     }
 }
 
@@ -448,8 +466,9 @@ pub fn add_to_playlist(
     if items.is_empty() {
         return Err(t("Bu şarkı bilgisayardaki listeye eklenemez").to_string());
     }
-    // Hesap bağı yalnız yazılabilir bir ekleme varken kurulur (başarısız deneme bağ bırakmaz).
-    provisional_home(store, &home)?;
+    // Hesap bağı yalnız yazılabilir bir ekleme varken ve ilk kuyruk yazımıyla aynı işlemde
+    // kurulur (başarısız deneme bağ bırakmaz).
+    provisional_check(store, &home)?;
     let n = items.len();
     // Büyük eklemeler 25'lik işlemlere bölünür (tek işlem boyut sınırı).
     let ops: Vec<LibraryOp> = items
@@ -460,7 +479,7 @@ pub fn add_to_playlist(
             anchor: Default::default(),
         })
         .collect();
-    match store.lan_outbox_enqueue(&home, ops) {
+    match enqueue_with_home(store, &home, ops) {
         Ok(Ok(_)) => {
             crate::lan_live::kick();
             Ok(n)
@@ -1082,7 +1101,7 @@ mod tests {
         route_like_with(&store, &track, false, false, true);
         let taken = store.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         store
-            .lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false)
+            .lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false, true)
             .unwrap();
         route_like_with(&store, &track, true, true, true);
         let kinds: Vec<String> = store
@@ -1098,6 +1117,67 @@ mod tests {
             store.lan_outbox_pause_reason(HOST).unwrap().as_deref(),
             Some("edits_off")
         );
+    }
+
+    /// 0.5.2 review M2: a second tap made before the screen's heart sets refreshed (they still
+    /// say "empty") reads the like the first tap queued from the store, so it is an unlike and
+    /// never a second pending `like_set`.
+    #[test]
+    fn a_quick_second_tap_with_stale_hearts_is_an_unlike_not_a_second_like() {
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, Some(1));
+        connected(&store, HOST);
+        let track = yt("ytvideo0002");
+        route_like_with(&store, &track, false, false, true);
+        assert_eq!(store.lan_outbox_list(HOST).unwrap().len(), 1);
+        // Stale sets: neither the phone's nor the mirror's heart is known yet.
+        let (route, _) = route_like_with(&store, &track, false, false, true);
+        assert_ne!(route, LikeRoute::Refused);
+        assert!(
+            store.lan_outbox_list(HOST).unwrap().is_empty(),
+            "the second tap took the first one back; no second like_set"
+        );
+        assert!(store.lan_effective_likes(HOST, 10).unwrap().is_empty());
+    }
+
+    /// 0.5.2 review L1: the provisional home and the first queue write are one transaction: a
+    /// write the queue refuses leaves no home behind; a good one makes it.
+    #[test]
+    fn a_refused_first_queue_write_leaves_no_provisional_home() {
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, Some(1));
+        connected(&store, HOST);
+        let huge = LibraryOp::PlaylistRename {
+            playlist_id: LIST.into(),
+            name: "x".repeat(100 * 1024),
+        };
+        let r = store
+            .lan_outbox_enqueue_provisional(HOST, vec![huge])
+            .unwrap();
+        assert_eq!(r.unwrap_err(), EnqueueError::TooLarge);
+        assert!(home_host(&store).is_none(), "no home after a refused write");
+        let ok = LibraryOp::LikeSet {
+            track: op_track(HOST, &yt("ytvideo0002")).unwrap(),
+        };
+        assert!(
+            store
+                .lan_outbox_enqueue_provisional(HOST, vec![ok])
+                .unwrap()
+                .is_ok()
+        );
+        assert_eq!(home_host(&store).as_deref(), Some(HOST));
+        // A host never reached cannot become the home this way.
+        let (s2, _) = (Store::open_in_memory().unwrap(), ());
+        paired_only(&s2, None);
+        let op = LibraryOp::LikeSet {
+            track: op_track(HOST, &yt("ytvideo0003")).unwrap(),
+        };
+        assert!(
+            s2.lan_outbox_enqueue_provisional(HOST, vec![op])
+                .unwrap()
+                .is_err()
+        );
+        assert!(home_host(&s2).is_none());
     }
 
     /// Hiç liste bilinmiyorsa tek gri açıklama satırı; "aynı Wi-Fi'de bağla" yalnız bilgisayara

@@ -454,7 +454,76 @@ impl Store {
             params![host_id, device_applied_seq],
         )?;
         tx.commit()?;
+        drop(conn);
+        // The new mirror may now hold the likes the phone kept a temporary local copy of.
+        let _ = self.lan_temp_likes_settle(host_id);
         Ok(reset)
+    }
+
+    /// Settings key: likes the phone kept a temporary local copy of (see
+    /// [`Store::lan_temp_like_note`]), as `[provider, id]` pairs.
+    const TEMP_LIKES_KEY: &'static str = "lan.temp_likes";
+    const MAX_TEMP_LIKES: usize = 500;
+
+    /// A like was queued for a computer that has not confirmed it may edit yet and the phone
+    /// also keeps its own copy so nothing is lost if the outbox is dropped. Only copies made this
+    /// way are tracked (a like the user already had stays theirs).
+    pub fn lan_temp_like_note(&self, provider: &str, id: &str) {
+        let mut list: Vec<(String, String)> = self.get(Self::TEMP_LIKES_KEY).unwrap_or_default();
+        let key = (provider.to_string(), id.to_string());
+        if !list.contains(&key) {
+            list.push(key);
+            if list.len() > Self::MAX_TEMP_LIKES {
+                list.remove(0);
+            }
+            let _ = self.set(Self::TEMP_LIKES_KEY, &list);
+        }
+    }
+
+    /// The user unliked the track themselves: the copy is no longer temporary.
+    pub fn lan_temp_like_forget(&self, provider: &str, id: &str) {
+        let mut list: Vec<(String, String)> = self.get(Self::TEMP_LIKES_KEY).unwrap_or_default();
+        let before = list.len();
+        list.retain(|(p, i)| !(p == provider && i == id));
+        if list.len() != before {
+            let _ = self.set(Self::TEMP_LIKES_KEY, &list);
+        }
+    }
+
+    /// Once the account home (proven: `account` scope) shows a tracked like in its mirror, the
+    /// temporary local copy goes: from then on the computer's list is the like's only home, and
+    /// removing it there removes it for good. Returns how many local copies were dropped.
+    pub fn lan_temp_likes_settle(&self, host_id: &str) -> anyhow::Result<usize> {
+        let list: Vec<(String, String)> = self.get(Self::TEMP_LIKES_KEY).unwrap_or_default();
+        if list.is_empty() {
+            return Ok(0);
+        }
+        let proven = self
+            .lan_host_sync(host_id)?
+            .is_some_and(|s| s.account_home && s.mirror_scope == "account");
+        if !proven {
+            return Ok(0);
+        }
+        let mirror: Vec<(String, String)> = self
+            .lan_mirror_likes_raw(host_id, usize::MAX)?
+            .iter()
+            .filter_map(|j| key_of_entry(j))
+            .collect();
+        let mut keep = Vec::new();
+        let mut dropped = 0;
+        for (p, i) in list {
+            if !self.is_liked(&p, &i).unwrap_or(false) {
+                continue; // the phone's copy is already gone
+            }
+            if mirror.iter().any(|(mp, mi)| *mp == p && *mi == i) {
+                self.unlike(&p, &i)?;
+                dropped += 1;
+            } else {
+                keep.push((p, i));
+            }
+        }
+        self.set(Self::TEMP_LIKES_KEY, &keep)?;
+        Ok(dropped)
     }
 
     /// The host's `unchanged` answer still carries the applied sequence: record it and let what
@@ -588,6 +657,27 @@ impl Store {
         ops: Vec<LibraryOp>,
         delay_secs: i64,
     ) -> anyhow::Result<Result<Vec<String>, EnqueueError>> {
+        self.enqueue_impl(host_id, ops, delay_secs, false)
+    }
+
+    /// [`Store::lan_outbox_enqueue`] that first makes `host_id` the (unproven) account home if
+    /// none exists yet and the phone has reached it before: the conditional write and the first
+    /// queue write are ONE transaction, so a refused or failed queue write leaves no home behind.
+    pub fn lan_outbox_enqueue_provisional(
+        &self,
+        host_id: &str,
+        ops: Vec<LibraryOp>,
+    ) -> anyhow::Result<Result<Vec<String>, EnqueueError>> {
+        self.enqueue_impl(host_id, ops, 0, true)
+    }
+
+    fn enqueue_impl(
+        &self,
+        host_id: &str,
+        ops: Vec<LibraryOp>,
+        delay_secs: i64,
+        provisional: bool,
+    ) -> anyhow::Result<Result<Vec<String>, EnqueueError>> {
         let now_ms = self.now().saturating_mul(1000);
         let hold_until = if delay_secs > 0 {
             self.now().saturating_add(delay_secs)
@@ -595,7 +685,15 @@ impl Store {
             0
         };
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if provisional {
+            tx.execute(
+                "UPDATE lan_hosts SET account_home = 1 WHERE host_id = ?1
+                   AND refreshed_at IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM lan_hosts WHERE account_home = 1)",
+                [host_id],
+            )?;
+        }
         let home: i64 = tx
             .query_row(
                 "SELECT account_home FROM lan_hosts WHERE host_id = ?1",
@@ -774,11 +872,19 @@ impl Store {
 
     /// The batch did not get through (network): back to pending with a backoff. Ops that failed
     /// for a protocol reason too many times are given up.
+    ///
+    /// `outcome_unknown`: the request may have reached the computer (a lost reply, a 5xx, an
+    /// unreadable answer): the ops become "answer unknown". A failure that is certain to have
+    /// happened before anything was sent (no connection) or an answer that says "not processed"
+    /// (busy, rate limited) leaves the flag as it was: an earlier unknown outcome is kept, a
+    /// clean op stays clean. The flag is never cleared here: a `NotProcessed` or a 403 on a
+    /// resend does not look into the computer's log, so it cannot settle an earlier send.
     pub fn lan_outbox_retry_later(
         &self,
         host_id: &str,
         op_ids: &[String],
         permanent: bool,
+        outcome_unknown: bool,
     ) -> anyhow::Result<()> {
         let now = self.now();
         let mut conn = self.conn();
@@ -821,9 +927,9 @@ impl Store {
                 until = until.max(now + backoff_secs(a));
                 tx.execute(
                     "UPDATE lan_outbox SET state = 'pending', attempts = ?1, next_retry_at = ?2,
-                            answer_unknown = 1
+                            answer_unknown = answer_unknown OR ?4
                      WHERE op_id = ?3",
-                    params![a, now + backoff_secs(a), id],
+                    params![a, now + backoff_secs(a), id, outcome_unknown],
                 )?;
             }
         }
@@ -962,15 +1068,14 @@ impl Store {
                         };
                         tx.execute(
                             "UPDATE lan_outbox SET state = 'paused', last_error = ?1,
-                                    next_retry_at = ?4, answer_unknown = 0
+                                    next_retry_at = ?4
                              WHERE op_id = ?2 AND host_id = ?3",
                             params![code, r.op_id, host_id, retry_at],
                         )?;
                         report.paused += 1;
                     } else {
                         tx.execute(
-                            "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0,
-                                    answer_unknown = 0
+                            "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0
                              WHERE op_id = ?1 AND host_id = ?2",
                             params![r.op_id, host_id],
                         )?;
@@ -1095,7 +1200,8 @@ impl Store {
     pub fn lan_outbox_retry_failed(&self, host_id: &str) -> anyhow::Result<usize> {
         Ok(self.conn().execute(
             "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0, attempts = 0,
-                    last_error = NULL
+                    last_error = NULL,
+                    answer_unknown = answer_unknown OR (last_error = 'protocol')
              WHERE host_id = ?1 AND state = 'failed'
                AND (last_error IS NULL OR last_error = 'protocol')",
             [host_id],
@@ -1112,6 +1218,7 @@ impl Store {
     ) -> anyhow::Result<usize> {
         Ok(self.conn().execute(
             "DELETE FROM lan_outbox WHERE host_id = ?1 AND state = 'failed'
+               AND answer_unknown = 0 AND COALESCE(last_error, '') != 'protocol'
                AND created_at_ms < ?2",
             params![host_id, now_ms - older_than_ms],
         )?)
@@ -1346,8 +1453,23 @@ impl Store {
         let (mut out, touched) = self.lan_effective_playlists_uncounted(host_id)?;
         for pl in &mut out {
             if touched.contains(&pl.playlist_id) {
-                let n = self.lan_effective_entries(host_id, &pl.playlist_id, usize::MAX)?;
-                pl.track_count = u32::try_from(n.len()).unwrap_or(u32::MAX);
+                // The mirror's own count plus what the pending operations change: the stored
+                // rows of a list can be fewer than the host's count (not all fetched yet), and
+                // counting the folded rows alone showed such a list too short.
+                let folded = self.lan_effective_entries(host_id, &pl.playlist_id, usize::MAX)?;
+                let stored = self
+                    .lan_mirror_entries_limited(
+                        host_id,
+                        &pl.playlist_id,
+                        Self::MAX_MIRROR_LIST_ENTRIES,
+                    )?
+                    .len();
+                let delta = i64::try_from(folded.len()).unwrap_or(i64::MAX)
+                    - i64::try_from(stored).unwrap_or(i64::MAX);
+                pl.track_count = u32::try_from(
+                    (i64::from(pl.track_count) + delta).clamp(0, i64::from(u32::MAX)),
+                )
+                .unwrap_or(0);
             }
         }
         Ok(out)
@@ -1857,7 +1979,7 @@ mod tests {
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         assert_eq!(taken.len(), 1);
         // The network failed: the create waits (backoff) ...
-        s.lan_outbox_retry_later(HOST, &[c], false).unwrap();
+        s.lan_outbox_retry_later(HOST, &[c], false, true).unwrap();
         // ... and what is queued meanwhile, for the same list or any other, inherits that
         // backoff: nothing goes before the op whose answer may have been lost.
         put(&s, add(&list, 1));
@@ -1888,7 +2010,7 @@ mod tests {
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         assert_eq!(taken[0].op_id, rename);
         // Answer lost: the rename is unconfirmed, the host may have applied it.
-        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&rename), false)
+        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&rename), false, true)
             .unwrap();
         assert!(s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap());
         // Another chain's op written meanwhile waits too, so the confirmed counter cannot pass
@@ -1919,7 +2041,7 @@ mod tests {
             now.fetch_add(1000, Ordering::SeqCst);
             let taken = s.lan_outbox_take_batch(HOST, 1, 1 << 20).unwrap();
             assert_eq!(taken[0].op_id, c);
-            s.lan_outbox_retry_later(HOST, std::slice::from_ref(&c), true)
+            s.lan_outbox_retry_later(HOST, std::slice::from_ref(&c), true, true)
                 .unwrap();
         }
         let rows = s.lan_outbox_list(HOST).unwrap();
@@ -1945,7 +2067,7 @@ mod tests {
         let b = put(&s, LibraryOp::LikeSet { track: song(2) });
         let taken = s.lan_outbox_take_batch(HOST, 1, 1 << 20).unwrap();
         assert_eq!(taken[0].op_id, a);
-        s.lan_outbox_retry_later(HOST, &[a], false).unwrap();
+        s.lan_outbox_retry_later(HOST, &[a], false, true).unwrap();
         // The other waiting op does not jump the queue while the host is unreachable.
         assert!(
             s.lan_outbox_take_batch(HOST, 50, 1 << 20)
@@ -1973,7 +2095,7 @@ mod tests {
         // Sent once (the answer may have been lost): the unlike is a new op, nothing is folded.
         put(&s, LibraryOp::LikeSet { track: song(2) });
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
-        s.lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false)
+        s.lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false, true)
             .unwrap();
         put(
             &s,
@@ -1999,7 +2121,7 @@ mod tests {
         now.fetch_add(120, Ordering::SeqCst);
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
-        s.lan_outbox_retry_later(HOST, &ids, false).unwrap();
+        s.lan_outbox_retry_later(HOST, &ids, false, true).unwrap();
         put(
             &s,
             LibraryOp::PlaylistRename {
@@ -2069,7 +2191,7 @@ mod tests {
         let c = put(&s, create(&list));
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         assert_eq!(taken.len(), 1);
-        s.lan_outbox_retry_later(HOST, &[c], false).unwrap();
+        s.lan_outbox_retry_later(HOST, &[c], false, true).unwrap();
         let del = s
             .lan_outbox_enqueue_after(
                 HOST,
@@ -2129,7 +2251,7 @@ mod tests {
         // Lost answer: sent, the network failed, then edits went off (hello or events).
         let lost = put(&s, LibraryOp::LikeSet { track: song(1) });
         assert_eq!(s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap().len(), 1);
-        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&lost), false)
+        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&lost), false, true)
             .unwrap();
         s.lan_outbox_pause(HOST, "edits_off").unwrap();
         // Also an op that was in flight when the pause came is unknown.
@@ -2172,10 +2294,102 @@ mod tests {
         // A resumed refused op that is lost afterwards becomes unknown for good.
         s2.lan_outbox_resume(HOST).unwrap();
         let again = s2.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
-        s2.lan_outbox_retry_later(HOST, &[again[0].op_id.clone()], false)
+        s2.lan_outbox_retry_later(HOST, &[again[0].op_id.clone()], false, true)
             .unwrap();
         s2.lan_outbox_pause(HOST, "edits_off").unwrap();
         assert_eq!(s2.lan_outbox_discardable(HOST), 0);
+    }
+
+    /// 0.5.2 review H1: a `NotProcessed` answer on a resend does not look into the computer's
+    /// log, so it cannot settle the unknown outcome of an earlier send.
+    #[test]
+    fn a_not_processed_answer_on_a_resend_keeps_the_earlier_unknown_outcome() {
+        let (s, _now) = setup();
+        let a = put(&s, LibraryOp::LikeSet { track: song(1) });
+        let b = put(&s, LibraryOp::LikeSet { track: song(2) });
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 2);
+        // Both reached the computer, the reply was lost.
+        s.lan_outbox_retry_later(HOST, &[a.clone(), b.clone()], false, true)
+            .unwrap();
+        s.lan_outbox_resume(HOST).unwrap();
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        s.lan_outbox_resume(HOST).unwrap();
+        let again = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        let ids: Vec<String> = again.iter().map(|o| o.op_id.clone()).collect();
+        assert_eq!(ids, [a.clone(), b.clone()]);
+        // A is found in the log, then edits go off before B: the computer says `edits_off`.
+        let results = vec![
+            result(&a, OpStatus::AlreadyApplied, None),
+            result(&b, OpStatus::NotProcessed, Some("edits_off")),
+        ];
+        s.lan_outbox_apply_response(HOST, &ids, &results, 1, "g", 1)
+            .unwrap();
+        let left = s.lan_outbox_list(HOST).unwrap();
+        assert!(left.iter().any(|o| o.op_id == b && o.state == "paused"));
+        assert_eq!(
+            s.lan_outbox_discardable(HOST),
+            0,
+            "B may be on the computer"
+        );
+        assert_eq!(s.lan_outbox_discard_unsent(HOST).unwrap(), 0);
+    }
+
+    /// 0.5.2 review M1: a send that certainly never left (no connection) is no unknown outcome,
+    /// and an earlier unknown outcome survives a later connection failure.
+    #[test]
+    fn a_failed_connection_is_not_an_unknown_outcome_but_keeps_an_earlier_one() {
+        let (s, now) = setup();
+        let clean = put(&s, LibraryOp::LikeSet { track: song(1) });
+        assert_eq!(s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap().len(), 1);
+        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&clean), false, false)
+            .unwrap();
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        assert_eq!(
+            s.lan_outbox_discardable(HOST),
+            1,
+            "nothing ever left the phone"
+        );
+        // An op that really was lost, then a connection failure on its resend: still unknown.
+        let (s2, now2) = setup();
+        let lost = put(&s2, LibraryOp::LikeSet { track: song(2) });
+        s2.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s2.lan_outbox_retry_later(HOST, std::slice::from_ref(&lost), false, true)
+            .unwrap();
+        now2.fetch_add(120, Ordering::SeqCst);
+        s2.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s2.lan_outbox_retry_later(HOST, std::slice::from_ref(&lost), false, false)
+            .unwrap();
+        s2.lan_outbox_pause(HOST, "edits_off").unwrap();
+        assert_eq!(s2.lan_outbox_discardable(HOST), 0);
+        let _ = now;
+    }
+
+    /// 0.5.2 review M4: ops that failed with an unreadable reply (they may be on the computer)
+    /// are unknown when retried, and the one-day clean-up leaves them alone.
+    #[test]
+    fn protocol_failures_stay_unknown_and_are_not_swept() {
+        let (s, _now) = setup();
+        let id = put(&s, LibraryOp::LikeSet { track: song(1) });
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        // A row an older build left: failed/protocol with no unknown flag.
+        s.conn()
+            .execute(
+                "UPDATE lan_outbox SET state = 'failed', last_error = 'protocol',
+                        answer_unknown = 0, created_at_ms = 0 WHERE op_id = ?1",
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(
+            s.lan_outbox_discard_stale_failed(HOST, 10_000_000_000, 86_400_000)
+                .unwrap(),
+            0
+        );
+        assert_eq!(s.lan_outbox_retry_failed(HOST).unwrap(), 1);
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s.lan_outbox_pause_refused(HOST, "edits_off", std::slice::from_ref(&id))
+            .unwrap();
+        assert_eq!(s.lan_outbox_discardable(HOST), 0);
     }
 
     #[test]
@@ -2286,7 +2500,7 @@ mod tests {
             assert_eq!(states(&s), st0, "no row settled or deleted");
         }
         // The receiver sends the batch again: the sent op goes back to waiting.
-        s.lan_outbox_retry_later(HOST, &ids, true).unwrap();
+        s.lan_outbox_retry_later(HOST, &ids, true, true).unwrap();
         assert_eq!(s.lan_outbox_list(HOST).unwrap().len(), 2);
         // A matching reply is applied as before.
         let ok = vec![result(&sent_id, OpStatus::Applied, None)];
@@ -2354,5 +2568,50 @@ mod tests {
         };
         assert_eq!(n(&counted), Some(5));
         assert_eq!(n(&lists), Some(4));
+    }
+
+    /// 0.5.2 emulator note: the count next to a list the host reports with MORE songs than the
+    /// phone stored rows for is the host's count plus the pending change, never the stored rows.
+    #[test]
+    fn a_pending_add_counts_on_top_of_the_hosts_count_not_the_stored_rows() {
+        let (s, _) = setup();
+        let snap = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_playlist(
+            HOST,
+            snap,
+            &crate::MirrorPlaylist {
+                playlist_id: "pl".into(),
+                name: "Liste".into(),
+                track_count: 4,
+            },
+        )
+        .unwrap();
+        s.lan_mirror_put_entry_uid(
+            HOST,
+            snap,
+            "pl",
+            0,
+            r#"{"kind":"ref","provider":"ytmusic","id":"ytvideo0001","title":"a","artists":["A"],"album":null,"duration_ms":null}"#,
+            Some("u0"),
+        )
+        .unwrap();
+        s.lan_mirror_put_entry_uid(
+            HOST,
+            snap,
+            "pl",
+            1,
+            r#"{"kind":"ref","provider":"ytmusic","id":"ytvideo0002","title":"b","artists":["A"],"album":null,"duration_ms":null}"#,
+            Some("u1"),
+        )
+        .unwrap();
+        s.lan_mirror_activate(HOST, snap, 1, &uid(7)).unwrap();
+        let before = s.lan_effective_playlists(HOST).unwrap();
+        assert_eq!(before[0].track_count, 4);
+        put(&s, add("pl", 9));
+        let after = s.lan_effective_playlists(HOST).unwrap();
+        assert_eq!(
+            after[0].track_count, 5,
+            "4 reported + 1 pending, not 2 stored + 1"
+        );
     }
 }

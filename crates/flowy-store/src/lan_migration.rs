@@ -33,6 +33,7 @@ pub const PACER_MAX_PENDING: i64 = 100;
 pub const PACER_MAX_BYTES: i64 = 512 * 1024;
 
 /// Settings: the phone-wide "already migrated or declined" flag and the host it was for.
+const SETTING_DISMISSED: &str = "lan.migration_dismissed_hosts";
 pub const SETTING_MIGRATED: &str = "lan.local_migrated";
 pub const SETTING_MIGRATED_HOST: &str = "lan.local_migrated_host_id";
 /// Settings: local playlists whose every song moved to the account; they are hidden afterwards
@@ -255,6 +256,27 @@ impl Store {
             .unwrap_or(false)
     }
 
+    /// Like [`Store::lan_migration_due`], but a host the user answered "not now" for stays quiet
+    /// across restarts (the wizard is still one tap away in Settings).
+    pub fn lan_migration_due_for(&self, host_id: &str) -> bool {
+        self.lan_migration_due() && !self.lan_migration_dismissed().iter().any(|h| h == host_id)
+    }
+
+    fn lan_migration_dismissed(&self) -> Vec<String> {
+        self.get::<Vec<String>>(SETTING_DISMISSED)
+            .unwrap_or_default()
+    }
+
+    /// "Not now": remembered per host; manual starts are unaffected.
+    pub fn lan_migration_dismiss(&self, host_id: &str) -> anyhow::Result<()> {
+        let mut hosts = self.lan_migration_dismissed();
+        if !hosts.iter().any(|h| h == host_id) {
+            hosts.push(host_id.to_string());
+            hosts.truncate(64);
+        }
+        self.set_settings(&[(SETTING_DISMISSED, serde_json::json!(hosts))])
+    }
+
     /// "Not again by itself": the user declined, or it is done.
     pub fn lan_migration_mark(&self, host_id: &str) -> anyhow::Result<()> {
         self.set_settings(&[
@@ -452,6 +474,11 @@ impl Store {
         }
         // Derived outside the connection lock (it reads the secret through the same lock).
         let client_id = self.lan_client_id(&state.host_id)?;
+        // A job planned by 0.5.1 or older names the songs the computer has by POSITION: those
+        // are re-derived from what the computer holds now (by entry id) before anything is sent.
+        if !self.migrate_legacy_plan(&state.host_id, env)? {
+            return Ok(report);
+        }
         loop {
             match self.pump_step(env, &client_id)? {
                 Step::Queued => report.ops += 1,
@@ -468,6 +495,77 @@ impl Store {
         Ok(report)
     }
 
+    /// Test hook: rewrites the running job's plan the way 0.5.1 stored it (skipped songs by
+    /// POSITION, no frozen order), to check the upgrade path.
+    #[doc(hidden)]
+    pub fn lan_migration_rewrite_as_legacy(&self) -> anyhow::Result<()> {
+        let json: String = self.conn().query_row(
+            "SELECT selected_playlist_ids_json FROM lan_migration_jobs WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut plan: Vec<PlanList> = serde_json::from_str(&json)?;
+        for p in &mut plan {
+            let keys = std::mem::take(&mut p.skip_keys);
+            for e in self.playlist_entries(p.id)? {
+                if keys.contains(&row_key(e.entry_uid.as_deref(), e.position)) {
+                    p.skip.push(e.position);
+                }
+            }
+        }
+        self.conn().execute(
+            "UPDATE lan_migration_jobs SET selected_playlist_ids_json = ?1, frozen_json = ''
+             WHERE id = 1",
+            [serde_json::to_string(&plan)?],
+        )?;
+        Ok(())
+    }
+
+    /// Turns positional `skip` lists of a running job's plan into entry-id keys by comparing
+    /// the local list with what the computer's list holds now (queued ops included). False when
+    /// that cannot be done yet (the computer's list is not readable): nothing is sent then.
+    fn migrate_legacy_plan(&self, host_id: &str, env: &MigEnv) -> anyhow::Result<bool> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT selected_playlist_ids_json FROM lan_migration_jobs
+                 WHERE id = 1 AND state = 'running'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(json) = json else { return Ok(true) };
+        let mut plan: Vec<PlanList> = serde_json::from_str(&json)?;
+        if plan.iter().all(|p| p.skip.is_empty()) {
+            return Ok(true);
+        }
+        for p in plan.iter_mut().filter(|p| !p.skip.is_empty()) {
+            let Ok(entries) = self.lan_mirror_playlist_entries_effective(host_id, &p.target) else {
+                return Ok(false);
+            };
+            let have: HashSet<String> = entries
+                .iter()
+                .filter_map(|e| entry_identity(&e.json))
+                .collect();
+            let mut keys = Vec::new();
+            for e in self.playlist_entries(p.id)? {
+                if let Some(t) = op_track_for(host_id, &e.track, env)
+                    && have.contains(&track_identity(&t))
+                {
+                    keys.push(row_key(e.entry_uid.as_deref(), e.position));
+                }
+            }
+            p.skip_keys = keys;
+            p.skip.clear();
+        }
+        self.conn().execute(
+            "UPDATE lan_migration_jobs SET selected_playlist_ids_json = ?1
+             WHERE id = 1 AND state = 'running' AND selected_playlist_ids_json = ?2",
+            params![serde_json::to_string(&plan)?, json],
+        )?;
+        Ok(true)
+    }
+
     fn pump_step(&self, env: &MigEnv, client_id: &str) -> anyhow::Result<Step> {
         let now_ms = self.now().saturating_mul(1000);
         let mut conn = self.conn();
@@ -476,7 +574,7 @@ impl Store {
             .query_row(
                 "SELECT host_id, state, include_likes, selected_playlist_ids_json,
                         likes_cursor_seq, likes_chunk_idx, next_playlist_idx, next_entry_pos,
-                        entry_chunk_idx, created_at
+                        entry_chunk_idx, created_at, frozen_json
                  FROM lan_migration_jobs WHERE id = 1",
                 [],
                 |r| {
@@ -491,6 +589,7 @@ impl Store {
                         entry_pos: r.get(7)?,
                         entry_chunk: r.get(8)?,
                         created_at: r.get(9)?,
+                        frozen: r.get(10)?,
                     })
                 },
             )
@@ -610,37 +709,68 @@ impl Store {
             tx.commit()?;
             return Ok(Step::Finished);
         };
-        let skip: HashSet<i64> = list.skip.iter().copied().collect();
         let skip_keys: HashSet<&str> = list.skip_keys.iter().map(String::as_str).collect();
-        // The cursor is a POSITION (the next one to look at): songs added, removed or moved in
-        // the local list while the job runs can neither be skipped nor sent twice.
-        let sendable: Vec<(i64, String, OpTrack)> = {
+        // The rows of the list now, by key. The order to send in is FROZEN when the list is
+        // first looked at (and the cursor is an index into it): songs moved, removed or added
+        // in the local list while the job runs can neither be skipped nor sent twice.
+        let mut rows: std::collections::HashMap<String, (i64, String)> =
+            std::collections::HashMap::new();
+        let mut order: Vec<(i64, String)> = Vec::new();
+        {
             let mut stmt = tx.prepare(
                 "SELECT position, json, entry_uid FROM playlist_tracks
-                 WHERE playlist_id = ?1 AND position >= ?2 ORDER BY position ASC",
+                 WHERE playlist_id = ?1 ORDER BY position ASC",
             )?;
-            let rows = stmt.query_map(params![list.id, job.entry_pos], |r| {
+            let it = stmt.query_map(params![list.id], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<String>>(2)?,
                 ))
             })?;
-            let mut v = Vec::new();
-            for row in rows {
+            for row in it {
                 let (pos, json, uid) = row?;
-                if skip.contains(&pos) || skip_keys.contains(row_key(uid.as_deref(), pos).as_str())
-                {
-                    continue;
-                }
-                if let Ok(t) = crate::library::track_from_json(json)
-                    && let Some(op) = op_track_for(&host, &t, env)
-                {
-                    v.push((pos, uid.unwrap_or_else(|| format!("p{pos}")), op));
-                }
+                let key = row_key(uid.as_deref(), pos);
+                order.push((pos, key.clone()));
+                rows.insert(key, (pos, json));
             }
-            v
+        }
+        let mut entry_pos = job.entry_pos;
+        let frozen: Vec<String> = if job.frozen.is_empty() {
+            // A job from an older build is mid-list by POSITION: what is still ahead of it.
+            // (A merge list was re-derived from the computer's content: everything it lacks goes.)
+            let ahead = |pos: i64| !list.create || pos >= entry_pos;
+            let keys: Vec<String> = order
+                .iter()
+                .filter(|(pos, key)| ahead(*pos) && !skip_keys.contains(key.as_str()))
+                .filter(|(_, key)| {
+                    rows.get(key)
+                        .and_then(|(_, json)| crate::library::track_from_json(json.clone()).ok())
+                        .is_some_and(|t| op_track_for(&host, &t, env).is_some())
+                })
+                .map(|(_, key)| key.clone())
+                .collect();
+            entry_pos = 0;
+            tx.execute(
+                "UPDATE lan_migration_jobs SET frozen_json = ?1, next_entry_pos = 0 WHERE id = 1",
+                params![serde_json::to_string(&keys)?],
+            )?;
+            keys
+        } else {
+            serde_json::from_str(&job.frozen)?
         };
+        let start = usize::try_from(entry_pos).unwrap_or(0);
+        let sendable: Vec<(i64, String, OpTrack)> = frozen
+            .iter()
+            .enumerate()
+            .skip(start)
+            .filter_map(|(idx, key)| {
+                let (_, json) = rows.get(key)?;
+                let t = crate::library::track_from_json(json.clone()).ok()?;
+                let op = op_track_for(&host, &t, env)?;
+                Some((i64::try_from(idx).ok()?, key.clone(), op))
+            })
+            .collect();
         let mut take = MAX_ITEMS_PER_OP.min(sendable.len());
         let mut ops: Vec<(String, LibraryOp)> = Vec::new();
         if job.entry_pos == 0 && job.entry_chunk == 0 && list.create {
@@ -696,8 +826,15 @@ impl Store {
         };
         tx.execute(
             "UPDATE lan_migration_jobs SET next_playlist_idx = ?1, next_entry_pos = ?2,
-                    entry_chunk_idx = ?3, enqueued_items = enqueued_items + ?4 WHERE id = 1",
-            params![next_list, next_pos, next_chunk, i64::try_from(sent)?],
+                    entry_chunk_idx = ?3, enqueued_items = enqueued_items + ?4,
+                    frozen_json = CASE WHEN ?1 != ?5 THEN '' ELSE frozen_json END WHERE id = 1",
+            params![
+                next_list,
+                next_pos,
+                next_chunk,
+                i64::try_from(sent)?,
+                job.list_idx
+            ],
         )?;
         tx.commit()?;
         Ok(Step::Queued)
@@ -724,6 +861,8 @@ struct Job {
     entry_pos: i64,
     entry_chunk: i64,
     created_at: i64,
+    /// JSON array of the current list's row keys in sending order; empty until frozen.
+    frozen: String,
 }
 
 /// Queues one op with a fixed id, bypassing compaction (a chunk is never folded away). `false`
@@ -805,7 +944,11 @@ fn finish_in(
         .and_then(|j| serde_json::from_str(&j).ok())
         .unwrap_or_default();
     for p in plan {
-        let skip: HashSet<i64> = p.skip.iter().copied().collect();
+        // A list whose positional plan could not be re-derived is never hidden automatically.
+        if !p.skip.is_empty() {
+            continue;
+        }
+        let skip: HashSet<i64> = HashSet::new();
         let skip_keys: HashSet<&str> = p.skip_keys.iter().map(String::as_str).collect();
         let mut total = 0i64;
         let mut left = 0i64;
@@ -960,6 +1103,30 @@ fn entry_identity(json: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.5.2 emulator note: "Şimdi değil" is remembered per computer; it survives a restart and
+    /// does not silence another computer or a manual start.
+    #[test]
+    fn not_now_is_remembered_per_host() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&Track {
+            provider: "ytmusic".into(),
+            id: "ytvideo0001".into(),
+            title: "T".into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        })
+        .unwrap();
+        assert!(s.lan_migration_due_for("a"));
+        s.lan_migration_dismiss("a").unwrap();
+        assert!(!s.lan_migration_due_for("a"));
+        assert!(s.lan_migration_due_for("b"), "another computer still asks");
+        assert!(s.lan_migration_due(), "the manual path is not silenced");
+    }
 
     #[test]
     fn uuid_v5_matches_the_rfc_vector() {

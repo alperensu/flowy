@@ -305,12 +305,13 @@ impl LanClient {
             .header("Content-Type", "application/json")
             .body(bytes)
             .send()
-            .map_err(LanError::from_reqwest)?;
+            .map_err(LanError::from_reqwest_sent)?;
         if !resp.status().is_success() {
             return Err(Self::fail(resp));
         }
-        let body = read_limited(resp, 256 * 1024)?;
-        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+        // The computer answered success (it acted): an unreadable answer proves nothing.
+        let body = read_limited(resp, 256 * 1024).map_err(|e| LanError::NoAnswer(e.to_string()))?;
+        serde_json::from_slice(&body).map_err(|e| LanError::NoAnswer(e.to_string()))
     }
 
     /// [`LanClient::hello`] that also tells the host this phone's identity (it binds on first

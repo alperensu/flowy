@@ -6125,6 +6125,18 @@ impl PagesCtl {
             return false;
         };
         let key = track_key(tr);
+        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi hiçbir şey
+        // yazmaz: kapı hesap ve yerel yazımlardan ÖNCE denetlenir (hızlı çift dokunuş iki
+        // bekleyen `LikeSet` bırakmasın). Sonuç çok geciktiyse de yenisi gönderilmez, gerçek
+        // durum Store'dan uzlaştırılır.
+        match super::library::like_begin(&key) {
+            super::library::LikeGate::Go => {}
+            super::library::LikeGate::Busy => return true,
+            super::library::LikeGate::Stale => {
+                self.load_liked();
+                return true;
+            }
+        }
         // Ortak hesap bilgisayarı varsa beğeni giden kutusuna yazılır (kilit kalkar).
         if let Some(service) = super::devices::service() {
             use crate::account_edit::{LikeRoute, route_like};
@@ -6140,28 +6152,23 @@ impl PagesCtl {
             match route {
                 LikeRoute::Local => {}
                 LikeRoute::Account | LikeRoute::Refused => {
+                    // Yerel komut gönderilmeyecek: kapı hemen açılır.
+                    super::library::like_done(&key);
                     self.load_liked();
                     return true;
                 }
+                // Yerel komut da gidecek: kapı onun sonucuyla açılır.
                 LikeRoute::AccountAndLocal => self.load_liked(),
             }
         }
         if self.liked_mirror.contains(&key) && !self.liked.contains(&key) {
+            super::library::like_done(&key);
             toast(t(
                 "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır",
             ));
             return true;
         }
-        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi gitmez;
-        // sonuç çok geciktiyse de yenisi gönderilmez, gerçek durum Store'dan uzlaştırılır.
-        match super::library::like_begin(&key) {
-            super::library::LikeGate::Go => false,
-            super::library::LikeGate::Busy => true,
-            super::library::LikeGate::Stale => {
-                self.load_liked();
-                true
-            }
-        }
+        false
     }
 
     fn set_liked_rows(&self, key: &str, liked: bool) {

@@ -4634,7 +4634,7 @@ mod account {
         let taken = store.lan_outbox_take_batch(&hid, 50, 1 << 20).unwrap();
         assert_eq!(taken.len(), 1);
         store
-            .lan_outbox_retry_later(&hid, &[taken[0].op_id.clone()], false)
+            .lan_outbox_retry_later(&hid, &[taken[0].op_id.clone()], false, true)
             .unwrap();
         enqueue(&fx, &hid, vec![LibraryOp::LikeUnset { track: key(2) }]);
         let kinds: Vec<String> = store
@@ -4689,7 +4689,7 @@ mod account {
             .unwrap();
         assert_eq!(fx.host_store.liked().unwrap().len(), 1);
         store
-            .lan_outbox_retry_later(&hid, &[taken[0].op_id.clone()], false)
+            .lan_outbox_retry_later(&hid, &[taken[0].op_id.clone()], false, true)
             .unwrap();
         // The owner turns edits off; the phone's hello pauses the op.
         fx.host.set_device_edit(&rec.device_id, false).unwrap();
@@ -5293,6 +5293,45 @@ mod account {
         assert!(visible(&fx));
     }
 
+    /// 0.5.2 review M3: the temporary local copy of a like queued for a not yet confirmed
+    /// computer goes once the computer's mirror shows the like; a like the user already had
+    /// stays theirs, so a later removal on the computer really removes it.
+    #[test]
+    fn a_temporary_local_like_copy_goes_when_the_computer_shows_the_like() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let store = &fx.recv_store;
+        let (temp, own) = (track(1), track(2));
+        // The user already liked `own` on the phone; `temp` is liked now (queued + local copy).
+        store.like(&own).unwrap();
+        store.like(&temp).unwrap();
+        store.lan_temp_like_note(&temp.provider, &temp.id);
+        assert!(store.lan_set_account_home_if_none(&hid).unwrap());
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (_, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(out.is_home);
+        fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 2);
+        fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(fx.host_store.liked().unwrap().len(), 2);
+        assert!(
+            !store.is_liked(&temp.provider, &temp.id).unwrap(),
+            "temporary copy dropped"
+        );
+        assert!(
+            store.is_liked(&own.provider, &own.id).unwrap(),
+            "the user's own like stays"
+        );
+        // Removed on the computer: the temporary one is gone for good.
+        fx.host_store.unlike(&temp.provider, &temp.id).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        assert!(!store.is_liked(&temp.provider, &temp.id).unwrap());
+    }
+
     /// 0.5.0 review Y-L4: in merge mode the songs the computer already holds are skipped by
     /// their local entry id, not their position: reordering the phone's list while the job runs
     /// cannot make a song the computer lacks vanish or the one it has go twice.
@@ -5341,6 +5380,115 @@ mod account {
         assert_eq!(ids.len(), 2, "{ids:?}");
         assert_eq!(ids.iter().filter(|i| **i == yt_id(5)).count(), 1, "{ids:?}");
         assert_eq!(ids.iter().filter(|i| **i == yt_id(6)).count(), 1, "{ids:?}");
+    }
+
+    /// 0.5.2 review M5: the order of a list is frozen when its sending starts; a song moved to
+    /// the front after the first chunk left (the cursor is past its old place) is still sent
+    /// exactly once.
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16d_a_reorder_between_chunks_neither_skips_nor_repeats_a_song() {
+        let (fx, hid, _) = editable();
+        let tracks: Vec<Track> = (0..6_000).map(track).collect();
+        let local = fx
+            .recv_store
+            .create_playlist_with_tracks("Uzun sıra", None, &tracks)
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(preview.playlists[0].local_id, false)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        let r = fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+        assert!(r.ops > 0 && !r.finished);
+        let mid = fx.recv_store.lan_migration_state().unwrap().unwrap();
+        assert!(mid.enqueued_items > 0 && mid.enqueued_items < mid.total_items);
+        // The last song (not queued yet) goes to the very front.
+        let n = 6_000i64;
+        let mut order: Vec<i64> = vec![n - 1];
+        order.extend(0..n - 1);
+        fx.recv_store.reorder_playlist(local, &order).unwrap();
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+        let made: Vec<_> = fx
+            .host_store
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.name == "Uzun sıra")
+            .collect();
+        assert_eq!(made.len(), 1);
+        let ids: Vec<String> = fx
+            .host_store
+            .playlist_entries(made[0].id)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.track.id)
+            .collect();
+        let unique: std::collections::HashSet<&String> = ids.iter().collect();
+        assert_eq!((ids.len(), unique.len()), (6_000, 6_000));
+        assert!(ids.contains(&yt_id(5_999)));
+    }
+
+    /// 0.5.2 review M6: a merge job a 0.5.1 build planned by position is re-derived from what
+    /// the computer holds before it goes on; the reordered list loses and repeats nothing, and
+    /// the local list is not hidden while a song is missing on the computer.
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16e_a_positional_plan_from_an_older_build_is_rederived_before_it_goes_on() {
+        let (fx, hid, _) = editable();
+        let orta = fx.host_store.create_playlist("Eski", None).unwrap();
+        fx.host_store.add_to_playlist(orta, &[track(5)]).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        let local = fx
+            .recv_store
+            .create_playlist_with_tracks("Eski", None, &[track(5), track(6)])
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        let p = preview
+            .playlists
+            .iter()
+            .find(|p| p.existing.is_some())
+            .unwrap();
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(p.local_id, true)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        // What 0.5.1 stored: "skip position 0". Then the user reordered: B A.
+        fx.recv_store.lan_migration_rewrite_as_legacy().unwrap();
+        fx.recv_store.reorder_playlist(local, &[1, 0]).unwrap();
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+        let ids: Vec<String> = fx
+            .host_store
+            .playlist_entries(orta)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.track.id)
+            .collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(
+            ids.contains(&yt_id(5)) && ids.contains(&yt_id(6)),
+            "{ids:?}"
+        );
     }
 
     /// Records what the owner was shown and answers as told.
