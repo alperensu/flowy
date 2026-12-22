@@ -118,6 +118,11 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
                     fn_ptr: Java_app_flowy_MediaBridge_nativeCommand as *mut std::ffi::c_void,
                 },
                 jni::NativeMethod {
+                    name: "nativeIncoming".into(),
+                    sig: "(Ljava/lang/String;Z)V".into(),
+                    fn_ptr: Java_app_flowy_MediaBridge_nativeIncoming as *mut std::ffi::c_void,
+                },
+                jni::NativeMethod {
                     name: "nativeService".into(),
                     sig: "(Z)V".into(),
                     fn_ptr: Java_app_flowy_MediaBridge_nativeService as *mut std::ffi::c_void,
@@ -191,7 +196,7 @@ fn push(s: &MediaSnapshot) {
         env.call_static_method(
             &cls,
             "update",
-            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZ)V",
+            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZZ)V",
             &[
                 JValue::Bool(s.has_track as u8),
                 JValue::Object(&key),
@@ -204,6 +209,7 @@ fn push(s: &MediaSnapshot) {
                 JValue::Bool(s.playing as u8),
                 JValue::Bool(s.has_next as u8),
                 JValue::Bool(s.has_prev as u8),
+                JValue::Bool(s.liked as u8),
             ],
         )?;
         Ok(())
@@ -242,7 +248,23 @@ pub extern "system" fn Java_app_flowy_MediaBridge_nativeCommand(
         5 => MediaCommand::Seek(arg.max(0) as u64),
         6 => MediaCommand::Stop,
         7 => MediaCommand::Duck(arg != 0),
+        8 => MediaCommand::ToggleLike,
         _ => return,
     };
     command(c);
+}
+
+/// Yalnız metin/URI, başka Intent veya dosya aktarılmaz.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_MediaBridge_nativeIncoming(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: jni::objects::JString,
+    shared: jni::sys::jboolean,
+) {
+    if let Ok(value) = env.get_string(&raw) {
+        let value: String = value.into();
+        flowy_app::android_entry::incoming_link(&value, shared != 0);
+    }
+    clear_pending(&mut env);
 }

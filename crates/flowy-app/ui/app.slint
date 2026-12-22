@@ -850,6 +850,8 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             bottom-y: root.height - root.bar-h - root.inset;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
         }
 
         // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.

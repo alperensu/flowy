@@ -467,6 +467,10 @@ export global PaletteState {
 }
 
 export global LibraryState {
+    in-out property <bool> offline-only;
+    in-out property <[TrackRow]> offline-tracks;
+    in-out property <int> offline-status;
+    callback toggle-offline();
     in-out property <int> density: 3;
     callback density-committed(int);
     in-out property <bool> filter-open;
@@ -756,6 +760,7 @@ export global OptionSheet {
     in-out property <int> split: -1;
     in-out property <int> selected-b: -1;
     in-out property <string> owner;
+    property <string> track-key;
     in-out property <int> pick-seq;
     in-out property <int> pick-index;
     in-out property <string> pick-owner;
@@ -763,6 +768,7 @@ export global OptionSheet {
         self.split = -1;
         self.selected-b = -1;
         self.owner = owner;
+        self.track-key = AppState.now.track-key;
         self.title = title;
         self.options = options;
         self.selected = selected;
@@ -780,6 +786,9 @@ export global OptionSheet {
         self.open = false;
         if self.owner == "sleep" {
             SettingsState.set-sleep(i);
+        } else if self.owner == "now-recommendation" && AppState.now.recommended && self.track-key == AppState.now.track-key {
+            if i == 0 { AppState.accept-current-recommendation(); }
+            if i == 1 { AppState.reject-current-recommendation(); }
         } else {
             self.pick-owner = self.owner;
             self.pick-index = i;

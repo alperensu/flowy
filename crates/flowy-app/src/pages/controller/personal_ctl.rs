@@ -121,6 +121,7 @@ impl PagesCtl {
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
         upd(ui.global::<LibraryState>().get_tag_tracks());
+        upd(ui.global::<LibraryState>().get_offline_tracks());
         self.stamp_now_rating();
         ui.global::<SettingsState>()
             .set_tag_rows(vec_model(tag_rows(&self.tag_counts, &[])));

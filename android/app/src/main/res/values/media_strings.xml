@@ -1,0 +1,10 @@
+<resources>
+    <string name="share_target">Share with Flowy</string>
+    <string name="save">Save</string>
+    <string name="unsave">Remove from liked songs</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="widget_empty">Nothing playing</string>
+    <string name="widget_cover">Cover</string>
+</resources>

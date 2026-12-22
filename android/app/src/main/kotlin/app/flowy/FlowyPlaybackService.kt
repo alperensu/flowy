@@ -8,18 +8,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.MediaSession
+import androidx.media3.session.CommandButton
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import android.os.Bundle
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
 
@@ -34,6 +37,7 @@ class FlowyPlaybackService : MediaSessionService() {
         const val ACTION_PREV = "app.flowy.PREV"
         const val ACTION_NEXT = "app.flowy.NEXT"
         const val ACTION_TOGGLE = "app.flowy.TOGGLE"
+        const val ACTION_LIKE = "app.flowy.LIKE"
         const val ACTION_STOP = "app.flowy.STOP"
         const val EXTRA_TOKEN = "tok"
         /** Durdurma onayı hiç gelmezse (Rust ek durum bildirmezse) yok sayma en geç bu sürede biter. */
@@ -54,9 +58,43 @@ class FlowyPlaybackService : MediaSessionService() {
     /** Bu örnek, uygulamanın kendi (belirteçli ya da eylemsiz) başlatma isteğini aldı mı. */
     private var legit = false
     private val main = Handler(Looper.getMainLooper())
-    private var largeIcon: Bitmap? = null
-    private var largeIconUri = ""
-    private val bitmaps by lazy { DataSourceBitmapLoader(this) }
+    private val likeCommand = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
+    private var lastLike: Pair<Boolean, Boolean>? = null
+
+    private fun likeButton(): CommandButton {
+        val s = MediaBridge.snapshot
+        return CommandButton.Builder()
+            .setSessionCommand(likeCommand)
+            .setIconResId(if (s.liked) R.drawable.ic_saved else R.drawable.ic_save)
+            .setDisplayName(getString(if (s.liked) R.string.unsave else R.string.save))
+            .setEnabled(s.hasTrack)
+            .build()
+    }
+
+    private fun canSave(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+        session.isMediaNotificationController(controller) ||
+            controller.packageName == packageName || controller.isTrusted
+
+    private val callback = object : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val base = super.onConnect(session, controller)
+            if (!canSave(session, controller)) return base
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(base.availableSessionCommands.buildUpon().add(likeCommand).build())
+                .setAvailablePlayerCommands(base.availablePlayerCommands)
+                .setCustomLayout(listOf(likeButton()))
+                .build()
+        }
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+            command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+            if (command == likeCommand && canSave(session, controller) && MediaBridge.snapshot.hasTrack) {
+                MediaBridge.command(MediaBridge.CMD_LIKE)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+        }
+    }
 
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) = onBecomingNoisy()
@@ -83,7 +121,7 @@ class FlowyPlaybackService : MediaSessionService() {
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val p = BridgePlayer(Looper.getMainLooper()) { wantPlay() }
         player = p
-        session = MediaSession.Builder(this, p).setId("flowy").build()
+        session = MediaSession.Builder(this, p).setId("flowy").setCallback(callback).build()
         createChannel()
         registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         MediaBridge.serviceCreated(this)
@@ -137,6 +175,7 @@ class FlowyPlaybackService : MediaSessionService() {
         when (act) {
             ACTION_PREV -> MediaBridge.command(MediaBridge.CMD_PREV)
             ACTION_NEXT -> MediaBridge.command(MediaBridge.CMD_NEXT)
+            ACTION_LIKE -> if (MediaBridge.snapshot.hasTrack) MediaBridge.command(MediaBridge.CMD_LIKE)
             ACTION_TOGGLE -> {
                 // Karar Rust'ta verilir (Oynat/Duraklat son isteği izler): gecikmiş durum ters çevirmez.
                 if (MediaBridge.snapshot.playing) {
@@ -203,48 +242,21 @@ class FlowyPlaybackService : MediaSessionService() {
         return NotificationCompat.Action.Builder(icon, title, pi).build()
     }
 
-    /** Kapak yalnız https ya da uygulamanın kendi yerel kapak önbelleği klasöründeki (`local-covers`) dosyadır. */
-    private fun artAllowed(u: Uri): Boolean = when (u.scheme) {
-        "https" -> true
-        "file" -> try {
-            val base = java.io.File(filesDir, "local-covers").canonicalFile.path + java.io.File.separator
-            java.io.File(u.path ?: "").canonicalFile.path.startsWith(base)
-        } catch (_: Exception) {
-            false
-        }
-        else -> false
-    }
-
-    private fun loadArtwork(uri: String) {
-        if (uri == largeIconUri) return
-        largeIconUri = uri
-        // Kapaksız parçaya geçildiğinde önceki parçanın kapağı kalmasın.
-        largeIcon = null
-        if (uri.isEmpty()) return
-        val parsed = Uri.parse(uri)
-        if (!artAllowed(parsed)) {
-            android.util.Log.w("flowy", "kapak adresi reddedildi (şema)")
-            return
-        }
-        val f = bitmaps.loadBitmap(parsed)
-        f.addListener({
-            try {
-                val bmp = f.get()
-                if (largeIconUri == uri) {
-                    largeIcon = bmp
-                    postNotification()
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("flowy", "kapak yüklenemedi: $e")
-            }
-        }, ContextCompat.getMainExecutor(this))
+    fun artworkChanged() {
+        player?.refresh()
+        postNotification()
     }
 
     private fun postNotification(force: Boolean = false) {
         val sess = session ?: return
         if (stopping && !force) return
         val s = MediaBridge.snapshot
-        loadArtwork(s.artUri)
+        MediaArtwork.refresh(this, s.artUri)
+        val liked = s.hasTrack to s.liked
+        if (lastLike != liked) {
+            lastLike = liked
+            sess.setCustomLayout(listOf(likeButton()))
+        }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val content = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -252,7 +264,7 @@ class FlowyPlaybackService : MediaSessionService() {
             .setContentTitle(s.title.ifEmpty { "Flowy" })
             .setContentText(s.artist)
             .setSubText(s.album.ifEmpty { null })
-            .setLargeIcon(largeIcon)
+            .setLargeIcon(MediaArtwork.bitmapFor(s.artUri))
             .setContentIntent(content)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -265,6 +277,8 @@ class FlowyPlaybackService : MediaSessionService() {
                 else action(2, android.R.drawable.ic_media_play, "Çal", ACTION_TOGGLE)
             )
             .addAction(action(3, android.R.drawable.ic_media_next, "Sonraki", ACTION_NEXT))
+            .addAction(action(5, if (s.liked) R.drawable.ic_saved else R.drawable.ic_save,
+                getString(if (s.liked) R.string.unsave else R.string.save), ACTION_LIKE))
             .addAction(action(4, android.R.drawable.ic_menu_close_clear_cancel, "Kapat", ACTION_STOP))
             .setStyle(MediaStyleNotificationHelper.MediaStyle(sess).setShowActionsInCompactView(0, 1, 2))
             .build()

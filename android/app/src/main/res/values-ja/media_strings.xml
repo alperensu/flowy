@@ -1,0 +1,10 @@
+<resources>
+    <string name="share_target">Flowy で共有</string>
+    <string name="save">保存</string>
+    <string name="unsave">お気に入りから削除</string>
+    <string name="play">再生</string>
+    <string name="pause">一時停止</string>
+    <string name="next">次へ</string>
+    <string name="widget_empty">再生中の曲はありません</string>
+    <string name="widget_cover">カバー</string>
+</resources>

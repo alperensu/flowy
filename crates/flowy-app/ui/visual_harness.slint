@@ -13,6 +13,13 @@ import { QuickSearch } from "pages/quick_search.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { DevicesSection, DeviceApprovalDialog, DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
 import { LibraryPage } from "pages/library.slint";
+import { PhoneNowPlaying } from "phone.slint";
+import { TunePanel } from "shell/tune_panel.slint";
+import { OptionSheetLayer } from "components/save_sheet.slint";
+import { StatisticsPage, StatisticsState, StorySlide } from "pages/statistics.slint";
+import { Phone } from "theme.slint";
+export { Phone, StatisticsState, StorySlide }
+export { AudioState, OptionSheet } from "state.slint";
 import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
 export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem, SearchState, SettingsState } from "state.slint";
 export { LocalFilesState, LocalRootRow }
@@ -106,4 +113,13 @@ export component VisualHarness inherits Window {
     if root.scene == 14: LibraryPage { }
     if root.scene == 15: QuickSearch { }
     if root.scene == 16: QueueDrawer { }
+    if root.scene == 17 || root.scene == 18 || root.scene == 19: PhoneNowPlaying {
+        width: root.width;
+        height: root.height;
+        landscape: root.width > root.height;
+    }
+    if root.scene == 18: TunePanel { bottom-y: root.height; }
+    if root.scene == 19: OptionSheetLayer { }
+    if root.scene == 20: StatisticsPage { }
+    if root.scene == 21: LibraryPage { }
 }

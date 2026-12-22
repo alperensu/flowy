@@ -23,6 +23,7 @@ pub struct MediaSnapshot {
     pub duration_ms: i64,
     pub position_ms: i64,
     pub playing: bool,
+    pub liked: bool,
     pub has_next: bool,
     pub has_prev: bool,
 }
@@ -36,6 +37,7 @@ pub enum MediaCommand {
     Prev,
     Seek(u64),
     Stop,
+    ToggleLike,
     /// Başka bir uygulama sesi geçici kıstırıyor (ses odağı): sesi kıs / eski düzeye döndür.
     Duck(bool),
 }
@@ -53,6 +55,7 @@ const RESYNC: std::time::Duration = std::time::Duration::from_secs(10);
 struct Hub {
     handle: Option<ControllerHandle>,
     snap: MediaSnapshot,
+    track: Option<flowy_plugin_api::Track>,
     /// Sink'e son bildirilen konum ve anı (çalarken ileri sararak tahmin edilir).
     pushed_pos: i64,
     pushed_at: Instant,
@@ -67,6 +70,7 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
     let mut g = HUB.lock().unwrap_or_else(|e| e.into_inner());
     let hub = g.get_or_insert_with(|| Hub {
         handle: None,
+        track: None,
         snap: MediaSnapshot {
             has_prev: true,
             duration_ms: -1,
@@ -150,6 +154,7 @@ pub fn teardown() {
             ..Default::default()
         };
         h.force_position = false;
+        h.track = None;
         (handle, push(h))
     });
     if let Some(handle) = handle {
@@ -181,6 +186,7 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
         CoreEvent::NowPlaying(np) => {
             let before = h.snap.clone();
             let playing = np.state == PlaybackState::Playing;
+            h.track = np.track.clone();
             match np.track.as_ref() {
                 Some(t) => {
                     let key = flowy_core::track_key(t);
@@ -189,6 +195,7 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
                         h.snap.duration_ms = t.duration_ms.map(|d| d as i64).unwrap_or(-1);
                     }
                     h.snap.has_track = true;
+                    h.snap.liked = np.liked;
                     h.snap.key = key;
                     h.snap.title = t.title.clone();
                     h.snap.artist = t.artist_line();
@@ -209,6 +216,13 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
             h.snap.playing = playing && h.snap.has_track;
             if h.snap != before {
                 // Durum/parça değişti: konum tahmini taze değilse de yeniden başlar.
+                return push(h);
+            }
+            None
+        }
+        CoreEvent::LikedChanged { key, liked } if *key == h.snap.key => {
+            if h.snap.liked != *liked {
+                h.snap.liked = *liked;
                 return push(h);
             }
             None
@@ -270,11 +284,16 @@ fn art_for_session(url: &str) -> String {
 /// Oturumdan gelen komut: aynı denetleyiciye gider. Oynat/duraklat/durdur denetleyicinin güncel
 /// durumuna göre karar veren (idempotent) komutlardır; gecikmiş bir anlık görüntü onları ters çevirmez.
 pub fn command(cmd: MediaCommand) {
-    let handle = with(|h| h.handle.clone());
+    let (handle, track) = with(|h| (h.handle.clone(), h.track.clone()));
     let Some(handle) = handle else { return };
     match cmd {
         MediaCommand::Play => handle.send(AppCommand::Play),
         MediaCommand::Pause | MediaCommand::Stop => handle.send(AppCommand::Pause),
+        MediaCommand::ToggleLike => {
+            if let Some(track) = track {
+                handle.send(AppCommand::ToggleLike(track));
+            }
+        }
         MediaCommand::Next => handle.send(AppCommand::Next),
         MediaCommand::Prev => handle.send(AppCommand::Prev),
         MediaCommand::Seek(ms) => {
@@ -296,6 +315,7 @@ mod tests {
     fn hub() -> Hub {
         Hub {
             handle: None,
+            track: None,
             snap: MediaSnapshot {
                 has_prev: true,
                 duration_ms: -1,

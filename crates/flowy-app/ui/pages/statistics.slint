@@ -1,4 +1,5 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { OptionSheet } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { AutoScrollView } from "../components/autoscroll.slint";
 
@@ -254,7 +255,7 @@ component StoryOverlay inherits Rectangle {
                 clicked => { StatisticsState.paused = !StatisticsState.paused; }
             }
             if !root.last: PillButton { primary: true; text: @tr("İleri"); clicked => { root.advance(); } }
-            if root.last: PillButton {
+            if root.last && !Phone.active: PillButton {
                 primary: true;
                 text: @tr("PNG olarak kaydet");
                 clicked => {
@@ -268,13 +269,17 @@ component StoryOverlay inherits Rectangle {
 }
 
 export component StatisticsPage inherits Rectangle {
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "stats-range" { StatisticsState.range-selected(OptionSheet.pick-index); }
+    }
     background: Theme.glass-fill;
     border-radius: Theme.r-panel;
     clip: true;
     VerticalLayout {
         padding-top: Theme.sp-24;
-        padding-left: Theme.sp-24;
-        padding-right: Theme.sp-24;
+        padding-left: Phone.active ? 12px : Theme.sp-24;
+        padding-right: Phone.active ? 12px : Theme.sp-24;
         padding-bottom: Theme.sp-12;
         spacing: Theme.sp-16;
         HorizontalLayout {
@@ -286,13 +291,24 @@ export component StatisticsPage inherits Rectangle {
                 font-weight: 700;
                 horizontal-stretch: 1;
             }
-            PillButton {
+            if !Phone.active: PillButton {
                 text: @tr("Geçmişten liste oluştur");
                 clicked => { StatisticsState.create-history-list(); }
             }
-            PillButton {
+            if !Phone.active: PillButton {
                 text: @tr("Yılın özeti (Wrapped)");
                 clicked => { StatisticsState.open-story(); }
+            }
+        }
+        if Phone.active: VerticalLayout {
+            spacing: Theme.sp-4;
+            PillButton {
+                text: @tr("Yılın özeti");
+                clicked => { StatisticsState.open-story(); }
+            }
+            PillButton {
+                text: @tr("Geçmişten liste oluştur");
+                clicked => { StatisticsState.create-history-list(); }
             }
         }
         HorizontalLayout {
@@ -309,7 +325,11 @@ export component StatisticsPage inherits Rectangle {
                 clicked => { StatisticsState.tab-selected(true); }
             }
         }
-        if !StatisticsState.history-tab: HorizontalLayout {
+        if Phone.active && !StatisticsState.history-tab: PillButton {
+            text: [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")][clamp(StatisticsState.range, 0, 3)];
+            clicked => { OptionSheet.show("stats-range", @tr("Dinleme istatistikleri"), [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")], StatisticsState.range); }
+        }
+        if !Phone.active && !StatisticsState.history-tab: HorizontalLayout {
             spacing: Theme.sp-8;
             alignment: start;
             for label[i] in [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")]: PillButton {

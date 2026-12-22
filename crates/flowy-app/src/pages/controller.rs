@@ -341,6 +341,8 @@ pub struct PagesCtl {
     images_dir: PathBuf,
     /// Veritabanı klasörü ("Veri klasörünü aç").
     data_dir: Option<PathBuf>,
+    offline_cache: Option<Arc<flowy_core::MediaCache>>,
+    offline_seq: u64,
     thumbs: Option<ThumbLoader>,
     art: ArtCache,
     pending: HashSet<(String, u32)>,
@@ -923,6 +925,8 @@ impl PagesCtl {
             statistics: statistics::Statistics::default(),
             images_dir,
             data_dir: None,
+            offline_cache: None,
+            offline_seq: 0,
             thumbs: None,
             art: ArtCache::new(art_cache_bytes),
             pending: HashSet::new(),
@@ -1336,6 +1340,7 @@ impl PagesCtl {
         match link.kind {
             Kind::Artist => self.navigate(Page::Artist, &link.id),
             Kind::Album => self.navigate(Page::Album, &link.id),
+            Kind::Playlist => self.navigate(Page::Playlist, &link.id),
             Kind::Join => {
                 if !crate::listen_together::submit_link_join(&link.id) {
                     toast("Birlikte dinleme bağlantısı geçersiz");
@@ -1429,6 +1434,10 @@ impl PagesCtl {
                 .set_data_dir(dir.display().to_string().into());
         }
         self.data_dir = Some(dir);
+    }
+
+    pub fn set_offline_cache(&mut self, cache: Option<Arc<flowy_core::MediaCache>>) {
+        self.offline_cache = cache;
     }
 
     pub fn set_thumbs(&mut self, t: ThumbLoader) {
@@ -1542,6 +1551,7 @@ impl PagesCtl {
         tr(ui.global::<SearchState>().get_tracks());
         tr(ui.global::<AppState>().get_queue_recent());
         tr(ui.global::<DetailState>().get_tracks());
+        tr(ui.global::<LibraryState>().get_offline_tracks());
         dl_ctl::fill_download_art(&ui, url, img);
         fill(
             &ui.global::<PaletteState>().get_items(),
@@ -1713,6 +1723,9 @@ impl PagesCtl {
     }
 
     fn navigate(&mut self, page: Page, id: &str) {
+        if let Some(ui) = self.ui() {
+            ui.global::<crate::Phone>().set_now_open(false);
+        }
         let (page, id) = (page, id.to_string());
         // Shell ayrı RefCell'de; bu çağrı yalnız arayüz geri çağrılarından gelir.
         with_shell(|sh| sh.navigate(page, &id));
@@ -2860,12 +2873,58 @@ impl PagesCtl {
 
     // --- Kütüphane ---
 
+    fn load_offline_library(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let l = ui.global::<LibraryState>();
+        l.set_offline_status(0);
+        l.set_offline_tracks(vec_model(Vec::new()));
+        self.lists.remove("offline");
+        self.offline_seq += 1;
+        let seq = self.offline_seq;
+        let route = self.route_gen;
+        let cache = self.offline_cache.clone();
+        self.store(move |st| {
+            let tracks = super::library::offline_tracks(st, cache.as_deref());
+            post_pages(move |p| {
+                let Some(ui) = p.ui() else { return };
+                let l = ui.global::<LibraryState>();
+                if seq != p.offline_seq || route != p.route_gen || !l.get_offline_only() {
+                    return;
+                }
+                let mut rows: Vec<_> = tracks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| super::track_row(t, i + 1, p.is_hearted(&track_key(t))))
+                    .collect();
+                p.decorate_rows(&mut rows);
+                for row in &mut rows {
+                    // Süzgeç ağ isteği başlatmaz: yerel kapaklar dışında yer tutucu.
+                    if !row.art_url.starts_with(flowy_store::LOCAL_COVER_URL_PREFIX) {
+                        row.art_url = "".into();
+                    }
+                    row.dimmed = false;
+                }
+                l.set_offline_status(if rows.is_empty() { 3 } else { 1 });
+                l.set_offline_tracks(vec_model(rows));
+                p.lists.insert("offline", tracks);
+            });
+        });
+    }
+
     fn load_library(&mut self, route_id: &str) {
         self.lib_folder = route_id
             .strip_prefix(FOLDER_PREFIX)
             .and_then(|n| n.parse().ok());
         let Some(ui) = self.ui() else { return };
         let l = ui.global::<LibraryState>();
+        if ui.global::<crate::Phone>().get_active()
+            && l.get_offline_only()
+            && self.lib_folder.is_none()
+        {
+            l.set_in_folder(false);
+            self.load_offline_library();
+            return;
+        }
         let filter = LibraryFilter::from_index(l.get_filter());
         let sort = sort_from_index(l.get_sort());
         let desktop_sort = if ui.global::<crate::Phone>().get_active() {
@@ -5431,6 +5490,7 @@ impl PagesCtl {
         };
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+        upd(ui.global::<LibraryState>().get_offline_tracks());
     }
 
     /// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi.
@@ -5498,6 +5558,7 @@ impl PagesCtl {
         };
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+        upd(ui.global::<LibraryState>().get_offline_tracks());
     }
 
     /// Açık detay listesinden `key` şarkısını çıkarır, sonraki satırların sırasını kaydırır
@@ -5958,7 +6019,20 @@ impl PagesCtl {
             CoreEvent::DownloadChanged(_)
             | CoreEvent::DownloadRemoved { .. }
             | CoreEvent::DownloadCollectionsChanged
-            | CoreEvent::OfflineChanged(_) => self.dl_core_event(ev),
+            | CoreEvent::OfflineChanged(_) => {
+                self.dl_core_event(ev);
+                if (matches!(
+                    ev,
+                    CoreEvent::DownloadRemoved { .. } | CoreEvent::DownloadCollectionsChanged
+                ) || matches!(ev, CoreEvent::DownloadChanged(u) if u.state == flowy_store::DownloadState::Done))
+                    && self.route.0 == Page::Library
+                    && self
+                        .ui()
+                        .is_some_and(|ui| ui.global::<LibraryState>().get_offline_only())
+                {
+                    self.load_offline_library();
+                }
+            }
             _ => {}
         }
     }
@@ -6680,6 +6754,17 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             let n = crate::pages::settings::library_density(n.max(0) as u32);
             p.persist(crate::pages::settings::LIBRARY_DENSITY, n);
+        })
+    });
+    l.on_toggle_offline(|| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let l = ui.global::<LibraryState>();
+                l.set_offline_only(!l.get_offline_only());
+                p.offline_seq += 1;
+                let id = p.route.1.clone();
+                p.load_library(&id);
+            }
         })
     });
     l.on_filter_items(|| {

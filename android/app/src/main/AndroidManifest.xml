@@ -23,7 +23,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".FlowyActivity"
             android:exported="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:launchMode="singleTask">
@@ -32,7 +32,38 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="flowy" android:host="sarki" android:pathPrefix="/" />
+                <data android:scheme="flowy" android:host="track" android:pathPrefix="/" />
+                <data android:scheme="flowy" android:host="sanatci" android:pathPrefix="/" />
+                <data android:scheme="flowy" android:host="artist" android:pathPrefix="/" />
+                <data android:scheme="flowy" android:host="album" android:pathPrefix="/" />
+                <data android:scheme="flowy" android:host="liste" android:pathPrefix="/" />
+                <data android:scheme="flowy" android:host="playlist" android:pathPrefix="/" />
+            </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".ShareTarget"
+            android:targetActivity=".FlowyActivity"
+            android:label="@string/share_target"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <receiver android:name=".FlowyWidgetProvider" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/player_widget_info" />
+        </receiver>
+
 
         <!-- Klasör seçici (SAF) için şeffaf yardımcı etkinlik. -->
         <activity

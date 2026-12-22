@@ -986,6 +986,74 @@ fn visual_pack_screens() {
         ui.set_side_w(w);
         render(&window, 800, 800, &format!("p34-kenar-{w}"));
     }
+
+    // Dalga 2: telefon sahneleri, kurgu örnek verilerle.
+    window.set_size(PhysicalSize::new(390, 844));
+    ui.global::<Phone>().set_active(true);
+    let mut now = app.get_now();
+    now.title = "Örnek şarkı".into();
+    now.artist = "Örnek sanatçı".into();
+    now.has_track = true;
+    now.playing = true;
+    now.recommended = true;
+    now.shuffle_mode = 2;
+    now.duration_ms = 180_000;
+    now.duration_text = "3:00".into();
+    app.set_now(now);
+    app.set_sleep_active(true);
+    app.set_sleep_text("14:32".into());
+    ui.set_scene(17);
+    render(&window, 390, 844, "dalga2-simdi-caliyor");
+    ui.global::<AudioState>().set_tune_open(true);
+    ui.set_scene(18);
+    render(&window, 390, 844, "dalga2-hiz-ton-dongu");
+    ui.global::<AudioState>().set_tune_open(false);
+    let option = ui.global::<OptionSheet>();
+    option.set_title("Uyku zamanlayıcısı".into());
+    option.set_options(model(vec![
+        "Kapalı".into(),
+        "15 dk".into(),
+        "30 dk".into(),
+        "45 dk".into(),
+        "60 dk".into(),
+        "Şarkı bitince".into(),
+    ]));
+    option.set_selected(1);
+    option.set_open(true);
+    ui.set_scene(19);
+    render(&window, 390, 844, "dalga2-uyku");
+    option.set_open(false);
+
+    ui.set_scene(21);
+    for density in 0..4 {
+        library.set_density(density);
+        render(&window, 390, 844, &format!("dalga2-kitaplik-{density}"));
+    }
+    library.set_offline_only(true);
+    library.set_offline_status(1);
+    library.set_offline_tracks(model(sample_rows()));
+    render(&window, 390, 844, "dalga2-cevrimdisi");
+    library.set_offline_only(false);
+    ui.set_scene(20);
+    let stats = ui.global::<StatisticsState>();
+    stats.set_minutes("120".into());
+    stats.set_streak("3".into());
+    stats.set_longest("7".into());
+    stats.set_hours(model(vec![0.4; 24]));
+    render(&window, 390, 844, "dalga2-istatistik");
+    stats.set_slides(model(vec![StorySlide {
+        kicker: "2026".into(),
+        title: "Yılın özeti".into(),
+        detail: "Örnek veri".into(),
+        count: 120,
+        count_label: "dakika".into(),
+    }]));
+    stats.set_slide(0);
+    render(&window, 390, 844, "dalga2-yil-ozeti");
+    stats.set_slide(-1);
+    window.set_size(PhysicalSize::new(844, 390));
+    ui.set_scene(17);
+    render(&window, 844, 390, "dalga2-simdi-caliyor-yatay");
 }
 
 // Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir
