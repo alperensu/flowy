@@ -1206,7 +1206,7 @@ msgstr "このデバイスは再生の引き継ぎに対応していません。
 msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
 msgstr "このデバイスでは QR リーダーを開けませんでした。ペアリング用テキストを貼り付けてください。"
 
-#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/handoff.rs
 msgid "Bu cihazda devam et"
 msgstr "このデバイスで続ける"
 
@@ -7553,6 +7553,10 @@ msgstr "「{name}」に接続できませんでした"
 #: crates/flowy-app/src/handoff.rs
 msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
 msgstr "「{name}」に再生できる曲がありません。再生はこのデバイスで続きます"
+
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” devri alıp almadığını bildirmedi; çalma burada sürüyor"
+msgstr "「{name}」が引き継いだかどうかを確認できません。ここで再生を続けています"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"

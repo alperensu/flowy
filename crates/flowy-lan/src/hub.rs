@@ -6,7 +6,7 @@
 //! across an `await`, a store call or the wait for the app (R3).
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
@@ -69,6 +69,26 @@ struct Queued {
     /// Commands only: the device's permission epoch when the command was queued. A command
     /// queued under an older epoch than the current one never goes out.
     epoch: u64,
+    /// Handoffs only: a long poll already took it (it stays queued until the device acks it
+    /// with `since`, but it can no longer be called back).
+    delivered: bool,
+    /// Handoffs only: whether it may still leave (the sender's private session did not start
+    /// meanwhile). Cheap and lock-free; read at every delivery.
+    guard: Option<HandoffGuard>,
+}
+
+/// A handoff's "may it still leave" check (see [`LiveHub::push_handoff`]).
+pub(crate) type HandoffGuard = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// What the host knows about a handoff it sent: the answer is only taken for the session and
+/// number it was sent under, while the device's permission epoch is the one it was queued
+/// under, after a long poll delivered it and before the sender's wait ends.
+struct HandoffSlot {
+    session: String,
+    epoch: u64,
+    delivered: bool,
+    until: Instant,
+    outcome: Option<CmdOutcome>,
 }
 
 #[derive(Default)]
@@ -115,9 +135,9 @@ struct Inner {
     rates: HashMap<(String, RateKind), VecDeque<Instant>>,
     /// Devices that announced the handoff capability on `hello` (bounded like the queues).
     handoff_caps: HashSet<String>,
-    /// Handoffs this host sent to devices and what the device answered (`None`: no answer
-    /// yet). Bounded; the lowest command numbers go first.
-    handoff_results: HashMap<(String, u64), Option<CmdOutcome>>,
+    /// Handoffs this host sent to devices and what the device answered. Bounded; the lowest
+    /// command numbers go first.
+    handoff_results: HashMap<(String, u64), HandoffSlot>,
 }
 
 const MAX_HANDOFF_RESULTS: usize = 64;
@@ -267,6 +287,8 @@ impl LiveHub {
                 kind: Kind::Catalog,
                 expires: None,
                 epoch: 0,
+                delivered: false,
+                guard: None,
             });
         }
         drop(g);
@@ -294,6 +316,8 @@ impl LiveHub {
                 kind: Kind::Player,
                 expires: None,
                 epoch: 0,
+                delivered: false,
+                guard: None,
             });
         }
         drop(g);
@@ -341,6 +365,8 @@ impl LiveHub {
             kind: Kind::Command,
             expires: Some(deadline),
             epoch,
+            delivered: false,
+            guard: None,
         });
         drop(g);
         self.notify.notify_waiters();
@@ -348,14 +374,19 @@ impl LiveHub {
     }
 
     /// Queues a handoff for a device (the host asking the device to continue its playback).
-    /// It counts, expires and dies with the permission epoch like a command.
+    /// It counts, expires and dies with the permission epoch like a command. `guard` is read at
+    /// every delivery (a handoff whose guard says no is dropped, never delivered); `answer_until`
+    /// ends the window in which the device's answer is taken.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_handoff(
         &self,
         device: &str,
         session: &str,
         n: u64,
         deadline: Instant,
+        answer_until: Instant,
         payload: HandoffPayload,
+        guard: HandoffGuard,
     ) -> Result<(), QueueError> {
         let mut g = self.lock();
         let seq_next = g.seq + 1;
@@ -372,8 +403,17 @@ impl LiveHub {
             };
             g.handoff_results.remove(&oldest);
         }
-        g.handoff_results.insert((device.to_string(), n), None);
         let epoch = g.epochs.get(device).copied().unwrap_or(0);
+        g.handoff_results.insert(
+            (device.to_string(), n),
+            HandoffSlot {
+                session: session.to_string(),
+                epoch,
+                delivered: false,
+                until: answer_until,
+                outcome: None,
+            },
+        );
         let ev = LiveEvent::Handoff {
             session: session.to_string(),
             n,
@@ -390,49 +430,93 @@ impl LiveHub {
             kind: Kind::Command,
             expires: Some(deadline),
             epoch,
+            delivered: false,
+            guard: Some(guard),
         });
         drop(g);
         self.notify.notify_waiters();
         Ok(())
     }
 
-    /// Takes back the handoff (`session`, `n`) queued for a device if its poll has not picked
-    /// it up yet; other handoffs of the device stay. True: it was withdrawn (a handoff the
-    /// device already took cannot be called back).
+    /// Takes back the handoff (`session`, `n`) queued for a device if no long poll has
+    /// delivered it yet; other handoffs of the device stay. True: it was withdrawn and will
+    /// never reach the device. A handoff a poll already took is never reported as withdrawn
+    /// (its copy may be on its way), even while it still sits in the queue.
     pub(crate) fn cancel_handoff(&self, device: &str, session: &str, n: u64) -> bool {
         let mut g = self.lock();
-        let removed = g
-            .queues
-            .get_mut(device)
-            .is_some_and(|q| q.remove_handoff(session, n) > 0);
+        let key = (device.to_string(), n);
+        if g.handoff_results.get(&key).is_some_and(|s| s.delivered) {
+            return false;
+        }
+        let Some(q) = g.queues.get_mut(device) else {
+            return false;
+        };
+        let taken = q.events.iter().any(|e| {
+            e.delivered
+                && matches!(&e.event, LiveEvent::Handoff { session: s, n: m, .. } if s == session && *m == n)
+        });
+        if taken {
+            return false;
+        }
+        let removed = q.remove_handoff(session, n) > 0;
         if removed {
-            g.handoff_results.remove(&(device.to_string(), n));
+            g.handoff_results.remove(&key);
         }
         removed
     }
 
-    /// The device answered a handoff this host sent. Only a pending, unanswered one takes it.
-    pub(crate) fn record_handoff_result(&self, device: &str, n: u64, outcome: CmdOutcome) -> bool {
+    /// The device answered a handoff this host sent. Taken only for the session and number it
+    /// was sent under, after a poll delivered it, while the device's permission epoch is still
+    /// the one it was queued under and before the answer window closed. The same answer again
+    /// (a retry after a lost response) is accepted again; a different one is not.
+    pub(crate) fn record_handoff_result(
+        &self,
+        device: &str,
+        session: &str,
+        n: u64,
+        outcome: CmdOutcome,
+        now: Instant,
+    ) -> bool {
         let mut g = self.lock();
-        match g.handoff_results.get_mut(&(device.to_string(), n)) {
-            Some(slot @ None) => {
-                *slot = Some(outcome);
+        let epoch = g.epochs.get(device).copied().unwrap_or(0);
+        let Some(slot) = g.handoff_results.get_mut(&(device.to_string(), n)) else {
+            return false;
+        };
+        if slot.session != session || !slot.delivered || slot.epoch != epoch || now > slot.until {
+            return false;
+        }
+        match slot.outcome {
+            None => {
+                slot.outcome = Some(outcome);
                 true
             }
-            _ => false,
+            Some(o) => o == outcome,
         }
     }
 
-    /// The device's answer to handoff `n`, once; `None` while there is none.
-    pub(crate) fn take_handoff_result(&self, device: &str, n: u64) -> Option<CmdOutcome> {
+    /// The device's answer to handoff `n`, once; `None` while there is none. An answer is only
+    /// handed out under the permission epoch the handoff was queued under and within its
+    /// window; otherwise the handoff is forgotten.
+    pub(crate) fn take_handoff_result(
+        &self,
+        device: &str,
+        session: &str,
+        n: u64,
+        now: Instant,
+    ) -> Option<CmdOutcome> {
         let mut g = self.lock();
+        let epoch = g.epochs.get(device).copied().unwrap_or(0);
         let key = (device.to_string(), n);
-        let answered = matches!(g.handoff_results.get(&key), Some(Some(_)));
-        if answered {
-            g.handoff_results.remove(&key).flatten()
-        } else {
-            None
+        let slot = g.handoff_results.get(&key)?;
+        if slot.session != session {
+            return None;
         }
+        if slot.epoch != epoch || now > slot.until {
+            g.handoff_results.remove(&key);
+            return None;
+        }
+        slot.outcome?;
+        g.handoff_results.remove(&key).and_then(|s| s.outcome)
     }
 
     /// Stops tracking handoff `n` (the sender gave up).
@@ -500,19 +584,28 @@ impl LiveHub {
         // The client has everything up to `since`.
         let mut kept = VecDeque::with_capacity(q.events.len());
         let mut bytes = 0;
+        let mut dropped_handoffs = Vec::new();
         for e in q.events.drain(..) {
             let expired = e.expires.is_some_and(|d| d <= now);
             // A command queued under an older permission epoch is dead for good.
             let stale = e.kind == Kind::Command && e.epoch != epoch;
-            if e.seq > since && !expired && !stale {
+            // A handoff that was not delivered yet and may no longer leave (its sender's
+            // private session started) is dropped, never delivered.
+            let withdrawn = !e.delivered && e.guard.as_ref().is_some_and(|g| !g());
+            if e.seq > since && !expired && !stale && !withdrawn {
                 bytes += e.bytes;
                 kept.push_back(e);
+            } else if let LiveEvent::Handoff { n, .. } = &e.event
+                && !e.delivered
+            {
+                dropped_handoffs.push(*n);
             }
         }
         q.events = kept;
         q.bytes = bytes;
         let mut out = Vec::new();
-        for e in &q.events {
+        let mut delivered_handoffs = Vec::new();
+        for e in q.events.iter_mut() {
             if out.len() >= MAX_EVENTS_PER_POLL {
                 break;
             }
@@ -522,6 +615,11 @@ impl LiveHub {
             };
             if !visible {
                 continue;
+            }
+            if let LiveEvent::Handoff { n, .. } = &e.event {
+                // The first delivery is recorded: from now on it cannot be called back.
+                e.delivered = true;
+                delivered_handoffs.push(*n);
             }
             out.push(match (&e.event, e.expires) {
                 (
@@ -579,6 +677,14 @@ impl LiveHub {
         } else {
             seq_now
         };
+        for n in dropped_handoffs {
+            g.handoff_results.remove(&(device.to_string(), n));
+        }
+        for n in delivered_handoffs {
+            if let Some(slot) = g.handoff_results.get_mut(&(device.to_string(), n)) {
+                slot.delivered = true;
+            }
+        }
         Ok(Delivery {
             seq,
             perm_epoch: epoch,
@@ -694,6 +800,7 @@ impl LiveHub {
             q.remove_kind(Kind::Player);
         }
         g.windows.retain(|(r, _), _| r != device);
+        g.handoff_results.retain(|(d, _), _| d != device);
         drop(g);
         self.notify.notify_waiters();
     }
@@ -707,6 +814,8 @@ impl LiveHub {
         g.epoch_seq += 1;
         let e = g.epoch_seq;
         g.epochs.insert(device.to_string(), e);
+        // Handoffs sent under the old grant: neither a pending nor a recorded answer counts.
+        g.handoff_results.retain(|(d, _), _| d != device);
         drop(g);
         self.notify.notify_waiters();
         e
@@ -879,16 +988,8 @@ mod tests {
         assert!(d2.events.is_empty());
     }
 
-    /// Y4: only the named handoff is withdrawn; another one, commands and hints stay. The
-    /// device's answer is recorded once, for a pending handoff only.
-    #[test]
-    fn a_pending_handoff_is_withdrawn_by_session_and_number_and_answers_are_bound_to_it() {
-        let hub = LiveHub::new();
-        const S1: &str = "11111111-1111-4111-8111-111111111111";
-        const S2: &str = "22222222-2222-4222-8222-222222222222";
-        hub.events_for("d", 0, true, now()).unwrap();
-        cmd(&hub, "d", 1).unwrap();
-        let payload = || HandoffPayload {
+    fn handoff_payload() -> HandoffPayload {
+        HandoffPayload {
             tracks: vec![crate::wire::HandoffTrack {
                 provider: "ytmusic".into(),
                 id: "ytvideo0001".into(),
@@ -900,40 +1001,146 @@ mod tests {
             position_ms: 0,
             playing: true,
             repeat: "off".into(),
-        };
-        let push = |n| {
-            hub.push_handoff("d", S1, n, now() + Duration::from_secs(5), payload())
-                .unwrap()
-        };
-        push(2);
-        push(3);
+        }
+    }
+
+    fn handoffs_in(d: &Delivery) -> Vec<u64> {
+        d.events
+            .iter()
+            .filter_map(|e| match e {
+                LiveEvent::Handoff { n, .. } => Some(*n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const S1: &str = "11111111-1111-4111-8111-111111111111";
+    const S2: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn push_h(hub: &LiveHub, n: u64, guard: HandoffGuard) {
+        hub.push_handoff(
+            "d",
+            S1,
+            n,
+            now() + Duration::from_secs(5),
+            now() + Duration::from_secs(10),
+            handoff_payload(),
+            guard,
+        )
+        .unwrap();
+    }
+
+    fn yes() -> HandoffGuard {
+        Arc::new(|| true)
+    }
+
+    /// Y4/Z5: only the named handoff is withdrawn, and only while no poll has delivered it;
+    /// another one, commands and hints stay.
+    #[test]
+    fn a_pending_handoff_is_withdrawn_by_session_and_number_only_before_delivery() {
+        let hub = LiveHub::new();
+        hub.events_for("d", 0, true, now()).unwrap();
+        cmd(&hub, "d", 1).unwrap();
+        push_h(&hub, 2, yes());
+        push_h(&hub, 3, yes());
         // Wrong session or number withdraws nothing.
         assert!(!hub.cancel_handoff("d", S2, 2));
         assert!(!hub.cancel_handoff("d", S1, 9));
         assert!(hub.cancel_handoff("d", S1, 2));
         assert!(!hub.cancel_handoff("d", S1, 2));
         let d = hub.events_for("d", 0, true, now()).unwrap();
-        let handoffs: Vec<_> = d
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                LiveEvent::Handoff { n, .. } => Some(*n),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(handoffs, [3]);
+        assert_eq!(handoffs_in(&d), [3]);
         assert_eq!(d.events.len(), 2);
-        // Answers: not for a withdrawn or unknown handoff, once for a pending one.
-        assert!(!hub.record_handoff_result("d", 2, CmdOutcome::Applied));
-        assert!(!hub.record_handoff_result("other", 3, CmdOutcome::Applied));
-        assert_eq!(hub.take_handoff_result("d", 3), None);
-        assert!(hub.record_handoff_result("d", 3, CmdOutcome::Unplayable));
-        assert!(!hub.record_handoff_result("d", 3, CmdOutcome::Applied));
+        // Z5: delivered (the poll copied it; it still sits in the queue until the next
+        // `since`): it can no longer be called back.
+        assert!(!hub.cancel_handoff("d", S1, 3));
+        let again = hub.events_for("d", 0, true, now()).unwrap();
+        assert_eq!(handoffs_in(&again), [3]);
+        // Acked: gone from the queue, still not withdrawable.
+        hub.events_for("d", again.seq, true, now()).unwrap();
+        assert!(!hub.cancel_handoff("d", S1, 3));
+    }
+
+    /// Z3: an answer is taken only for a delivered handoff, under the session, number and
+    /// permission epoch it was sent under, inside its window; the same answer again is a
+    /// harmless retry, a different one is refused.
+    #[test]
+    fn a_handoff_answer_is_bound_to_delivery_epoch_and_window() {
+        let hub = LiveHub::new();
+        hub.events_for("d", 0, true, now()).unwrap();
+        push_h(&hub, 3, yes());
+        // Not delivered yet: refused.
+        assert!(!hub.record_handoff_result("d", S1, 3, CmdOutcome::Applied, now()));
+        let d = hub.events_for("d", 0, true, now()).unwrap();
+        assert_eq!(handoffs_in(&d), [3]);
+        // Wrong session, device or number.
+        assert!(!hub.record_handoff_result("d", S2, 3, CmdOutcome::Applied, now()));
+        assert!(!hub.record_handoff_result("other", S1, 3, CmdOutcome::Applied, now()));
+        assert!(!hub.record_handoff_result("d", S1, 4, CmdOutcome::Applied, now()));
+        assert_eq!(hub.take_handoff_result("d", S1, 3, now()), None);
+        // After the window: refused.
+        let late = now() + Duration::from_secs(11);
+        assert!(!hub.record_handoff_result("d", S1, 3, CmdOutcome::Applied, late));
+        assert!(hub.record_handoff_result("d", S1, 3, CmdOutcome::Unplayable, now()));
+        // A retry of the same answer is fine, another answer is not.
+        assert!(hub.record_handoff_result("d", S1, 3, CmdOutcome::Unplayable, now()));
+        assert!(!hub.record_handoff_result("d", S1, 3, CmdOutcome::Applied, now()));
+        assert_eq!(hub.take_handoff_result("d", S2, 3, now()), None);
         assert_eq!(
-            hub.take_handoff_result("d", 3),
+            hub.take_handoff_result("d", S1, 3, now()),
             Some(CmdOutcome::Unplayable)
         );
-        assert_eq!(hub.take_handoff_result("d", 3), None);
+        assert_eq!(hub.take_handoff_result("d", S1, 3, now()), None);
+
+        // The permission epoch moves (control turned off and on again): a pending handoff's
+        // answer is refused, a recorded one is never handed out.
+        push_h(&hub, 5, yes());
+        push_h(&hub, 6, yes());
+        let d = hub.events_for("d", d.seq, true, now()).unwrap();
+        assert_eq!(handoffs_in(&d), [5, 6]);
+        assert!(hub.record_handoff_result("d", S1, 5, CmdOutcome::Applied, now()));
+        hub.bump_epoch("d");
+        assert_eq!(hub.take_handoff_result("d", S1, 5, now()), None);
+        assert!(!hub.record_handoff_result("d", S1, 6, CmdOutcome::Applied, now()));
+        assert_eq!(hub.take_handoff_result("d", S1, 6, now()), None);
+        // Control off clears them too.
+        push_h(&hub, 7, yes());
+        let d = hub.events_for("d", d.seq, true, now()).unwrap();
+        assert_eq!(handoffs_in(&d), [7]);
+        hub.drop_control_state("d");
+        assert!(!hub.record_handoff_result("d", S1, 7, CmdOutcome::Applied, now()));
+    }
+
+    /// Z5: a handoff whose guard says no (the sender's private session started) is dropped
+    /// before its first delivery, never delivered and cannot be answered; one already
+    /// delivered is not called back by it.
+    #[test]
+    fn a_handoff_whose_guard_closes_before_delivery_never_goes_out() {
+        let hub = LiveHub::new();
+        hub.events_for("d", 0, true, now()).unwrap();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let o = open.clone();
+        push_h(
+            &hub,
+            2,
+            Arc::new(move || o.load(std::sync::atomic::Ordering::SeqCst)),
+        );
+        open.store(false, std::sync::atomic::Ordering::SeqCst);
+        let d = hub.events_for("d", 0, true, now()).unwrap();
+        assert!(handoffs_in(&d).is_empty());
+        assert!(!hub.record_handoff_result("d", S1, 2, CmdOutcome::Applied, now()));
+        // Delivered first, then the guard closes: the copy is out; it is not withdrawn.
+        open.store(true, std::sync::atomic::Ordering::SeqCst);
+        let o = open.clone();
+        push_h(
+            &hub,
+            3,
+            Arc::new(move || o.load(std::sync::atomic::Ordering::SeqCst)),
+        );
+        let d = hub.events_for("d", d.seq, true, now()).unwrap();
+        assert_eq!(handoffs_in(&d), [3]);
+        open.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!hub.cancel_handoff("d", S1, 3));
     }
 
     #[test]

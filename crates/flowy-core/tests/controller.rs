@@ -274,6 +274,8 @@ fn the_handoff_snapshot_is_atomic_scoped_to_one_play_and_never_leaves_a_private_
     let s1 = snap(&r).expect("a snapshot while playing");
     assert_eq!(s1.queue.tracks.first().map(|t| t.id.as_str()), Some("a"));
     assert!(allowed(&r, s1.private_epoch));
+    // Z5: the same period is readable without asking the player.
+    assert_eq!(r.handle.private_epoch(), s1.private_epoch);
     // The same track starts again (the queue holds it twice): a new play, a new start id.
     r.handle.send(AppCommand::Next);
     let s2 = snap(&r).unwrap();
@@ -296,9 +298,11 @@ fn the_handoff_snapshot_is_atomic_scoped_to_one_play_and_never_leaves_a_private_
     r.handle.send(AppCommand::SetPrivateSession(true));
     assert!(snap(&r).is_none());
     assert!(!allowed(&r, s2.private_epoch));
+    assert_ne!(r.handle.private_epoch(), s2.private_epoch);
     r.handle.send(AppCommand::SetPrivateSession(false));
     let s3 = snap(&r).expect("a snapshot after the private session");
     assert!(s3.private_epoch > s2.private_epoch);
+    assert_eq!(r.handle.private_epoch(), s3.private_epoch);
     assert!(!allowed(&r, s2.private_epoch));
     r.handle.send(AppCommand::PauseIfHandedOff {
         start_gen: s3.start_gen,

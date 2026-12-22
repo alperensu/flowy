@@ -193,35 +193,20 @@ pub(crate) fn core_handle() -> Option<ControllerHandle> {
 /// Devir için bu cihazın çaldığı: sıra, çalıyor mu, tekrar kipi, bu çalmanın başlangıç kimliği
 /// ve özel oturum dönemi çekirdekte TEK komutla, özel oturum ve önizleme denetimiyle birlikte
 /// okunur (özel oturumda, önizlemede ya da çalan yoksa `None`).
-pub fn playback_snapshot() -> Option<HandoffSnapshot> {
-    let h = handle()?;
+pub fn playback_snapshot(core: &ControllerHandle) -> Option<HandoffSnapshot> {
     let (tx, rx) = crossbeam_channel::bounded(1);
-    h.send(AppCommand::SnapshotHandoff(tx));
+    core.send(AppCommand::SnapshotHandoff(tx));
     rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
-}
-
-/// Çekirdek, devrin okunduğu özel oturum döneminde ve özel oturum dışında mı. Çekirdeğin
-/// kendi sayacına bakar (arayüz olayını beklemez); cevap gelmezse devir yapılmaz.
-pub fn handoff_still_allowed(snap: &HandoffSnapshot) -> bool {
-    let Some(h) = handle() else { return false };
-    let (tx, rx) = crossbeam_channel::bounded(1);
-    h.send(AppCommand::HandoffStillAllowed {
-        private_epoch: snap.private_epoch,
-        reply: tx,
-    });
-    rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
 }
 
 /// Devir karşıda sürünce bu cihaz duraklar: yalnız devredilen çalma (aynı başlangıç) ve aynı
 /// özel oturum dönemi sürüyorsa; bu arada başka bir çalma ya da özel oturum başladıysa
 /// duraklatılmaz.
-pub fn pause_here_if_handed_off(snap: &HandoffSnapshot) {
-    if let Some(h) = handle() {
-        h.send(AppCommand::PauseIfHandedOff {
-            start_gen: snap.start_gen,
-            private_epoch: snap.private_epoch,
-        });
-    }
+pub fn pause_here_if_handed_off(core: &ControllerHandle, snap: &HandoffSnapshot) {
+    core.send(AppCommand::PauseIfHandedOff {
+        start_gen: snap.start_gen,
+        private_epoch: snap.private_epoch,
+    });
 }
 
 /// Bağlı bilgisayar çalma devrini biliyor mu.
@@ -338,12 +323,40 @@ pub fn on_host_forgotten(host_id: &str) {
 
 // ---- Uzaktan komut: çekirdekte yürütme ---------------------------------------------------
 
-/// Uzak komutu çekirdeğin kendi iş parçacığında, uygulanmadan hemen önce denetler.
-pub struct AppHandler;
+/// Uzak komutu çekirdeğin kendi iş parçacığında, uygulanmadan hemen önce denetler. Sunucunun
+/// engellenebilir işçisinde çağrılır: deposu ve çekirdeği kurulurken verilir, arayüz iş
+/// parçacığına ait hiçbir durumu okumaz.
+pub struct AppHandler {
+    store: flowy_store::Store,
+    /// Bu cihazın çekirdeği; `None`: uygulamanın çekirdeği (kurulunca `set_handle` ile gelir).
+    core: Option<ControllerHandle>,
+}
+
+impl AppHandler {
+    /// Uygulamanın kendi çekirdeğiyle.
+    pub fn new(store: flowy_store::Store) -> Self {
+        Self { store, core: None }
+    }
+
+    /// Belirli bir çekirdekle (aynı süreçte birden çok örnek: uçtan uca testler).
+    pub fn with_core(store: flowy_store::Store, core: ControllerHandle) -> Self {
+        Self {
+            store,
+            core: Some(core),
+        }
+    }
+
+    fn core(&self) -> Option<ControllerHandle> {
+        self.core.clone().or_else(handle)
+    }
+}
 
 impl RemoteHandler for AppHandler {
     fn handoff(&self, exec: RemoteExec, payload: HandoffPayload) -> CmdOutcome {
-        crate::handoff::receive_on_host(exec, payload)
+        let Some(core) = self.core() else {
+            return CmdOutcome::TargetOffline;
+        };
+        crate::handoff::receive_on_host(&core, &self.store, exec, payload)
     }
 
     fn execute(&self, exec: RemoteExec) -> CmdOutcome {
@@ -352,7 +365,7 @@ impl RemoteHandler for AppHandler {
         if crate::listen_together::guest_blocks(&cmd) {
             return CmdOutcome::Denied;
         }
-        let Some(handle) = handle() else {
+        let Some(handle) = self.core() else {
             return CmdOutcome::TargetOffline;
         };
         execute_at_core(exec, Duration::from_secs(5), move |check| {
@@ -508,25 +521,29 @@ pub fn send_to_host(
 }
 
 /// Bilgisayara çalma devri gönderir (telefondan masaüstüne). Sonuç: hostun yürütme noktası.
+/// `still_valid` istek yola çıkmadan hemen önce okunur (özel oturum başladıysa hiçbir şey
+/// gönderilmez: `LanError::Cancelled`).
 pub fn send_handoff_to_host(
     service: &LanService,
     host_id: &str,
     payload: HandoffPayload,
+    still_valid: &dyn Fn() -> bool,
 ) -> Result<CmdOutcome, LanError> {
     let client = service.receiver().client(host_id)?;
     let session = SESSION
         .get_or_init(|| uuid::Uuid::new_v4().to_string())
         .clone();
-    let n = CMD_N.fetch_add(1, Ordering::SeqCst) + 1;
-    client
-        .post_handoff(&HandoffRequestOut {
-            session,
-            n,
-            expires_in_ms: 5_000,
-            target: flowy_lan::wire::TARGET_HOST.to_string(),
-            payload,
-        })
-        .map(|r| r.outcome)
+    let req = HandoffRequestOut {
+        session,
+        n: CMD_N.fetch_add(1, Ordering::SeqCst) + 1,
+        expires_in_ms: 5_000,
+        target: flowy_lan::wire::TARGET_HOST.to_string(),
+        payload,
+    };
+    if !still_valid() {
+        return Err(LanError::Cancelled);
+    }
+    client.post_handoff(&req).map(|r| r.outcome)
 }
 
 // ---- Yayıncı ----------------------------------------------------------------------------
@@ -770,6 +787,91 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     }
 }
 
+// ---- Devir sonucu -----------------------------------------------------------------------
+
+/// Bir devir sonucunun gönderilebileceği süre (bilgisayar 8 sn bekler).
+const RESULT_WINDOW: Duration = Duration::from_secs(6);
+/// Tek bir sonuç isteğinin üst sınırı.
+const RESULT_REQUEST: Duration = Duration::from_secs(2);
+/// Bekleyen sonuç sayısı (dolunca yenisi atılır).
+const RESULT_QUEUE: usize = 4;
+
+/// Telefonun bilgisayara bildirdiği sonuç: alındı, çalınacak bir şey yok ya da reddedildi.
+/// Belirsiz sonuç bildirilmez (`None`).
+fn reported_outcome(outcome: CmdOutcome) -> Option<CmdOutcome> {
+    match outcome {
+        CmdOutcome::Applied | CmdOutcome::Unplayable => Some(outcome),
+        CmdOutcome::Uncertain => None,
+        _ => Some(CmdOutcome::Denied),
+    }
+}
+
+/// Bir sonuç isteğinin hatası yeniden denenmeli mi: ağ, hız sınırı, meşgul ve sunucu hataları
+/// geçicidir; yetki, izin ve biçim hataları değildir.
+fn result_retryable(e: &LanError) -> bool {
+    match e {
+        LanError::Network(_) => true,
+        LanError::Refused(code) => {
+            matches!(code.as_str(), "rate_limited" | "busy" | "internal")
+                || code.starts_with("HTTP 5")
+                || code == "HTTP 429"
+        }
+        _ => false,
+    }
+}
+
+/// Devir sonuçlarını bilgisayara götüren sınırlı işçi: her istek kısa zaman aşımlıdır, geçici
+/// hatada sonucun süresi içinde yeniden denenir, `ok=false` yanıtı okunur (bilgisayar almadı).
+fn spawn_result_poster(
+    service: Arc<LanService>,
+    host: String,
+) -> std::sync::mpsc::SyncSender<(flowy_lan::wire::HandoffResult, Instant)> {
+    let (tx, rx) =
+        std::sync::mpsc::sync_channel::<(flowy_lan::wire::HandoffResult, Instant)>(RESULT_QUEUE);
+    std::thread::Builder::new()
+        .name("flowy-lan-handoff-result".into())
+        .spawn(move || {
+            for (res, until) in rx {
+                post_result_until(&service, &host, &res, until);
+            }
+        })
+        .ok();
+    tx
+}
+
+fn post_result_until(
+    service: &LanService,
+    host: &str,
+    res: &flowy_lan::wire::HandoffResult,
+    until: Instant,
+) {
+    let mut attempt = 0u32;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            crate::diag::log("lan", "devir sonucu süresinde iletilemedi");
+            return;
+        }
+        let sent = service
+            .receiver()
+            .client(host)
+            .and_then(|c| c.post_handoff_result(res, left.min(RESULT_REQUEST)));
+        match sent {
+            Ok(true) => return,
+            Ok(false) => {
+                crate::diag::log("lan", "bilgisayar devir sonucunu almadı");
+                return;
+            }
+            Err(e) if result_retryable(&e) => {
+                attempt += 1;
+                let pause = Duration::from_millis(150 * u64::from(attempt.min(4)));
+                std::thread::sleep(pause.min(until.saturating_duration_since(Instant::now())));
+            }
+            Err(_) => return,
+        }
+    }
+}
+
 // ---- Olay döngüsü -----------------------------------------------------------------------
 
 const BACKOFF: [u64; 4] = [1, 2, 5, 15];
@@ -797,34 +899,45 @@ impl LoopCtx {
 /// Bir eşleşmiş bilgisayar için canlı bağlantı. Eski (v0.4.2) host `/v2`'ye 404 dönerse
 /// sessizce biter; v1 çalışmaya devam eder.
 fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
-    // Bu bilgisayarın komutları tek iş parçacığında, sınırlı kuyrukla, sırayla çalışır.
+    // Bu bilgisayarın komutları tek iş parçacığında, sınırlı kuyrukla, sırayla çalışır. Devir
+    // sonuçları ayrı, sınırlı bir işçiyle gider: yavaş bir yanıt arkadaki komutları tutmaz.
     let (queue, jobs) = std::sync::mpsc::sync_channel::<Job>(CMD_QUEUE);
     {
         let (service, host) = (ctx.service.clone(), ctx.host_id.clone());
+        let results = spawn_result_poster(service.clone(), host.clone());
         std::thread::Builder::new()
             .name("flowy-lan-live-cmd".into())
             .spawn(move || {
+                let handler = AppHandler::new(service.store().clone());
                 for job in jobs {
                     match job {
                         Job::Op(exec) => {
-                            AppHandler.execute(exec);
+                            handler.execute(exec);
                         }
                         Job::Handoff(exec, payload, session, n) => {
-                            let outcome =
-                                crate::handoff::receive_on_device(&service, &host, exec, *payload);
+                            let outcome = match handler.core() {
+                                Some(core) => crate::handoff::receive_on_device(
+                                    &core, &service, &host, exec, *payload,
+                                ),
+                                None => CmdOutcome::TargetOffline,
+                            };
                             // Gerçek sonuç bilgisayara bildirilir (devrin oturumuna ve
                             // numarasına bağlı); bilgisayar yalnız eşleşen kabulde duraklar.
-                            let outcome = match outcome {
-                                CmdOutcome::Applied | CmdOutcome::Unplayable => outcome,
-                                _ => CmdOutcome::Denied,
+                            // Belirsiz sonuç bildirilmez: bilgisayar beklemeyi bitirir ve
+                            // çalmayı sürdürür.
+                            let Some(outcome) = reported_outcome(outcome) else {
+                                continue;
                             };
-                            if let Ok(client) = service.receiver().client(&host) {
-                                let _ =
-                                    client.post_handoff_result(&flowy_lan::wire::HandoffResult {
-                                        session,
-                                        n,
-                                        outcome,
-                                    });
+                            let res = flowy_lan::wire::HandoffResult {
+                                session,
+                                n,
+                                outcome,
+                            };
+                            if results
+                                .try_send((res, Instant::now() + RESULT_WINDOW))
+                                .is_err()
+                            {
+                                crate::diag::log("lan", "devir sonucu kuyruğu dolu; atlandı");
                             }
                         }
                     }
@@ -1030,7 +1143,9 @@ pub fn start(service: Arc<LanService>) {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
-    service.host().set_remote_handler(Arc::new(AppHandler));
+    service
+        .host()
+        .set_remote_handler(Arc::new(AppHandler::new(service.store().clone())));
     service
         .host()
         .set_library_edit_handler(Arc::new(EditHandler {
@@ -1326,6 +1441,47 @@ mod tests {
     }
 
     /// F4: sessions per host and queued commands are bounded.
+    /// Z7: only definite answers go back to the computer; transient failures are retried,
+    /// refusals are not.
+    #[test]
+    fn handoff_results_report_definite_answers_and_retry_only_transient_failures() {
+        assert_eq!(
+            reported_outcome(CmdOutcome::Applied),
+            Some(CmdOutcome::Applied)
+        );
+        assert_eq!(
+            reported_outcome(CmdOutcome::Unplayable),
+            Some(CmdOutcome::Unplayable)
+        );
+        assert_eq!(reported_outcome(CmdOutcome::Uncertain), None);
+        for o in [
+            CmdOutcome::Expired,
+            CmdOutcome::Stale,
+            CmdOutcome::Denied,
+            CmdOutcome::TargetOffline,
+        ] {
+            assert_eq!(reported_outcome(o), Some(CmdOutcome::Denied), "{o:?}");
+        }
+        for e in [
+            LanError::Network("timeout".into()),
+            LanError::Refused("rate_limited".into()),
+            LanError::Refused("busy".into()),
+            LanError::Refused("HTTP 503".into()),
+            LanError::Refused("HTTP 429".into()),
+        ] {
+            assert!(result_retryable(&e), "{e:?}");
+        }
+        for e in [
+            LanError::Unauthorized,
+            LanError::Refused("control_off".into()),
+            LanError::Refused("bad_request".into()),
+            LanError::Protocol("x".into()),
+            LanError::FingerprintMismatch,
+        ] {
+            assert!(!result_retryable(&e), "{e:?}");
+        }
+    }
+
     #[test]
     fn host_command_state_and_queue_are_bounded() {
         let _serial = link_guard();

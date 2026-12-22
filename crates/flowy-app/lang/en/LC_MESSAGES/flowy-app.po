@@ -1215,7 +1215,7 @@ msgstr "This device doesn’t support handing off playback; update its app."
 msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
 msgstr "The QR scanner could not be opened on this device. Paste the pairing text instead."
 
-#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/handoff.rs
 msgid "Bu cihazda devam et"
 msgstr "Continue on this device"
 
@@ -7610,6 +7610,10 @@ msgstr "Couldn’t reach “{name}”"
 #: crates/flowy-app/src/handoff.rs
 msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
 msgstr "No playable song on “{name}”; playback continues here"
+
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” devri alıp almadığını bildirmedi; çalma burada sürüyor"
+msgstr "“{name}” didn’t confirm whether it took over; playback continues here"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"

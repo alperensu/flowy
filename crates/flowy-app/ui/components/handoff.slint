@@ -1,8 +1,11 @@
 import { Theme, Motion, Phone } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 
-// "Bu cihazda devam et": eşleşmiş, bağlı ve izinli Flowy cihazları. Rust `refresh` ile listeyi
-// doldurur; `pick` seçilen satırın sırasını alır (anahtar Rust'ta tutulur, arayüze gelmez).
+// "Bu cihazda devam et": eşleşmiş, bağlı ve izinli Flowy cihazları. Rust `refresh` ile masaüstü
+// panelinin listesini doldurur; `pick-key` tıklanan satırı anahtarıyla başlatır (sıra değil:
+// liste bu arada yenilenmiş olabilir). Telefonda `open-sheet` alt sayfayı Rust'a açtırır: liste
+// yenilenince ve donmuş satırlarla açılır; `sheet-pick` seçilen sırayı o donmuş listeden çözer
+// ve son satır ("Cihaz ayarları") seçildiyse `true` döner.
 export struct HandoffTarget {
     key: string,
     label: string,
@@ -10,10 +13,10 @@ export struct HandoffTarget {
 
 export global HandoffState {
     in property <[HandoffTarget]> targets;
-    // Telefon alt sayfası için: hedef adları + en sonda "Cihaz ayarları".
-    in property <[string]> sheet-options;
     callback refresh();
-    callback pick(int);
+    callback pick-key(string);
+    callback open-sheet();
+    callback sheet-pick(int) -> bool;
 }
 
 component TargetRow inherits Rectangle {
@@ -80,6 +83,6 @@ export component HandoffSection inherits VerticalLayout {
     }
     for t[i] in HandoffState.targets: TargetRow {
         text: t.label;
-        clicked => { HandoffState.pick(i); }
+        clicked => { HandoffState.pick-key(t.key); }
     }
 }

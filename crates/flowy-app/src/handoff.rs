@@ -4,9 +4,14 @@
 //! - **Telefon → bilgisayar**: `POST /v2/handoff`; bilgisayar devri kendi çekirdeğinde, korumalı
 //!   komut olarak (izin + son tarih yürütme noktasında yeniden okunur) uygular, yanıt sonuçtur.
 //!   Uygulandıysa telefon kendi çalmasını duraklatır.
-//! - **Bilgisayar → telefon**: `LanHost::send_handoff` devri telefonun uzun yoklamasına koyar;
-//!   bilgisayar sonucu göremez, telefonun bir sonraki durum bildirimini bekler. Telefon devredilen
-//!   şarkıyı çaldığını bildirince bilgisayar duraklar; bildirmezse bilgisayarda çalma sürer.
+//! - **Bilgisayar → telefon**: `LanHost::send_handoff_guarded` devri telefonun uzun yoklamasına
+//!   koyar; telefon gerçek sonucu `POST /v2/handoff/result` ile bildirir. Bilgisayar yalnız
+//!   teslim edilmiş, aynı izin döneminde ve bekleme süresinde gelen `Applied` yanıtında duraklar;
+//!   yanıt gelmezse ya da sonuç belirsizse bilgisayarda çalma sürer.
+//!
+//! Bütün yol açık bağlamla çalışır ([`Ctx`]: LAN hizmeti + bu cihazın çekirdeği); işçiler
+//! arayüz iş parçacığına ait hiçbir durumu okumaz. Özel oturum dönemi kuyruğa alırken, ilk
+//! teslimde ve ters yönde HTTP gönderiminden hemen önce kilitsiz olarak denetlenir.
 //!
 //! Şarkı kimlikleri iki tarafta farklıdır: bilgisayarın yerel şarkısı (`local:<uuid>`) telefonda
 //! `lan:<host>_<uuid>` olarak görünür; telefonun kendi dosyaları bilgisayarda çalınamaz.
@@ -16,7 +21,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use flowy_core::{AppCommand, CommandGuard, HandoffAck, QueueSnapshot, RepeatMode};
+use flowy_core::{
+    AppCommand, CommandGuard, ControllerHandle, HandoffAck, QueueSnapshot, RepeatMode,
+};
 use flowy_lan::wire::{CmdOutcome, HandoffPayload, HandoffTrack};
 use flowy_lan::{RemoteExec, execute_at_core};
 use flowy_plugin_api::{ArtistRef, Track};
@@ -205,8 +212,10 @@ pub fn device_lookup(
 }
 
 /// Çözülmüş devri çekirdekte, korumalı komut olarak uygular: izin ve son tarih uygulanmadan
-/// hemen önce yeniden okunur. Birlikte dinlemede konuk kilidi uygulanır.
+/// hemen önce yeniden okunur. Birlikte dinlemede konuk kilidi uygulanır. `core`: devri alan bu
+/// cihazın çekirdeği (açıkça verilir; hiçbir arayüz durumu okunmaz).
 pub fn apply_at_core(
+    core: &ControllerHandle,
     exec: RemoteExec,
     payload: &HandoffPayload,
     tracks: Vec<Track>,
@@ -226,15 +235,14 @@ pub fn apply_at_core(
     if crate::listen_together::guest_blocks(&probe) {
         return CmdOutcome::Denied;
     }
-    let Some(handle) = crate::lan_live::core_handle() else {
-        return CmdOutcome::TargetOffline;
-    };
+    let handle = core.clone();
     execute_at_core(exec, Duration::from_secs(5), move |check| {
         // Hazırlık (depo okumaları) ile geri dönülemez uygulama ayrıdır: ilk bakış yalnız
-        // reddedileni erkenden bildirir; izin, son tarih ve bekleyenin vazgeçmesi çekirdekte,
-        // sıra değişmeden hemen önce `commit` ile tek geçişte karara bağlanır. Uygulandıysa
-        // gönderen hiçbir zaman "süresi doldu" yanıtı almaz; sonucu (`Applied` ya da
-        // `Unplayable`) çekirdek kabulden sonra bildirir.
+        // reddedileni erkenden bildirir; izin (depo okuyabilir) geri alınabilir evrede, son
+        // tarih ve bekleyenin vazgeçmesi çekirdekte, sıra değişmeden hemen önce `commit` ile tek
+        // geçişte karara bağlanır. Uygulandıysa gönderen hiçbir zaman "süresi doldu" yanıtı
+        // almaz; sonucu (`Applied` ya da `Unplayable`) çekirdek kabulden sonra bildirir, gelmezse
+        // sonuç "belirsiz"dir.
         let (commit, done) = (check.clone(), check.clone());
         let cmd = AppCommand::PlayHandoff {
             tracks,
@@ -261,19 +269,22 @@ pub fn apply_at_core(
 }
 
 /// Bilgisayarda: bir telefonun devrini al. Yerel kitaplık okuması çekirdek dışında yapılır.
-pub fn receive_on_host(exec: RemoteExec, payload: HandoffPayload) -> CmdOutcome {
+/// `store` ve `core` sunucunun işleyicisine kurulurken verilir: bu, sunucunun engellenebilir
+/// işçisinde çalışır ve arayüz iş parçacığına ait hiçbir şeyi okumaz.
+pub fn receive_on_host(
+    core: &ControllerHandle,
+    store: &flowy_store::Store,
+    exec: RemoteExec,
+    payload: HandoffPayload,
+) -> CmdOutcome {
     // İzin önce: izni gitmiş bir gönderen için depo bile okunmaz.
     if !(exec.permitted)() {
         return CmdOutcome::Denied;
     }
-    let Some(service) = crate::pages::devices::service() else {
-        return CmdOutcome::TargetOffline;
-    };
-    let store = service.store().clone();
-    let Some((tracks, start, ms)) = resolve_payload(&payload, |h| host_lookup(&store, h)) else {
+    let Some((tracks, start, ms)) = resolve_payload(&payload, |h| host_lookup(store, h)) else {
         return CmdOutcome::Denied;
     };
-    let outcome = apply_at_core(exec, &payload, tracks, start, ms);
+    let outcome = apply_at_core(core, exec, &payload, tracks, start, ms);
     if outcome == CmdOutcome::Applied {
         toast(crate::i18n::t("Başka bir cihazdaki çalma burada sürüyor").to_string());
     }
@@ -283,6 +294,7 @@ pub fn receive_on_host(exec: RemoteExec, payload: HandoffPayload) -> CmdOutcome 
 /// Telefonda: bağlı bilgisayarın devrini al (komutlarla aynı rıza, tekrar ve izin dönemi
 /// denetiminden geçmiş olarak gelir).
 pub fn receive_on_device(
+    core: &ControllerHandle,
     service: &LanService,
     from_host: &str,
     exec: RemoteExec,
@@ -297,7 +309,7 @@ pub fn receive_on_device(
     else {
         return CmdOutcome::Denied;
     };
-    let outcome = apply_at_core(exec, &payload, tracks, start, ms);
+    let outcome = apply_at_core(core, exec, &payload, tracks, start, ms);
     if outcome == CmdOutcome::Applied {
         toast(crate::i18n::t("Bilgisayardaki çalma burada sürüyor").to_string());
     }
@@ -319,10 +331,8 @@ pub struct TargetRow {
 }
 
 /// Şu an devredilebilecek cihazlar: bağlı ve izinli, devri bilen, çalmayı yönetmeye açık.
-pub fn targets() -> Vec<TargetRow> {
-    let Some(service) = crate::pages::devices::service() else {
-        return Vec::new();
-    };
+/// Herhangi bir iş parçacığında çalışır: hizmet açıkça verilir.
+pub fn targets(service: &LanService) -> Vec<TargetRow> {
     let mut out = Vec::new();
     // Bu cihazın bağlı olduğu bilgisayarlar.
     for h in service.receiver().hosts().unwrap_or_default() {
@@ -359,28 +369,125 @@ pub fn targets() -> Vec<TargetRow> {
     out
 }
 
-thread_local! {
-    /// Arayüzde gösterilen hedefler (sıra = satır); anahtarlar arayüze verilmez.
-    static SHOWN: std::cell::RefCell<Vec<TargetRow>> = const { std::cell::RefCell::new(Vec::new()) };
+/// Telefonun cihaz seçici alt sayfası: her açılış bir yenileme ister; alt sayfa yalnız en son
+/// istenen yenileme bitince açılır ve o anki satırlar (etiket + anahtar + "Cihaz ayarları"
+/// satırının yeri) açık kaldığı sürece donar. Seçim aynı donmuş listeden anahtarla çözülür;
+/// geç dönen eski yenilemeler yok sayılır.
+#[derive(Debug, Default)]
+pub struct SheetState {
+    want: u64,
+    frozen: Option<Vec<TargetRow>>,
 }
 
-/// Cihaz seçiciyi bağlar: `refresh` hedefleri o an okur (bellek + küçük bir depo okuması),
-/// `pick` satır sırasıyla devri başlatır.
+/// Alt sayfada seçilen satırın anlamı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SheetPick {
+    /// Bu hedefe devret (anahtar donmuş listeden).
+    Start(TargetRow),
+    /// Son satır: Cihazlarım ayarı.
+    Settings,
+    /// Açık bir devir alt sayfasına ait olmayan ya da geçersiz seçim.
+    Ignore,
+}
+
+impl SheetState {
+    /// Kullanıcı alt sayfayı istedi: önceki her şey geçersiz, yeni yenilemenin numarası döner.
+    pub fn begin(&mut self) -> u64 {
+        self.want += 1;
+        self.frozen = None;
+        self.want
+    }
+
+    /// Yenileme `request` bitti. En son istenen ve henüz gösterilmemişse satırlar donar ve
+    /// gösterilecek seçenekler (hedef adları + en sonda ayarlar satırı) döner; değilse `None`.
+    pub fn complete(
+        &mut self,
+        request: u64,
+        rows: Vec<TargetRow>,
+        settings_label: &str,
+    ) -> Option<Vec<String>> {
+        if request != self.want || self.frozen.is_some() {
+            return None;
+        }
+        let mut options: Vec<String> = rows.iter().map(|r| r.label.clone()).collect();
+        options.push(settings_label.to_string());
+        self.frozen = Some(rows);
+        Some(options)
+    }
+
+    /// Alt sayfa gösterilemedi (başka bir alt sayfa açık): bu istek biter.
+    pub fn abandon(&mut self) {
+        self.want += 1;
+        self.frozen = None;
+    }
+
+    /// Açık alt sayfada `index` seçildi; seçim bir kez kullanılır.
+    pub fn pick(&mut self, index: i32) -> SheetPick {
+        let Some(rows) = self.frozen.take() else {
+            return SheetPick::Ignore;
+        };
+        match usize::try_from(index) {
+            Ok(i) if i < rows.len() => SheetPick::Start(rows[i].clone()),
+            Ok(i) if i == rows.len() => SheetPick::Settings,
+            _ => SheetPick::Ignore,
+        }
+    }
+}
+
+thread_local! {
+    /// Masaüstü panelinde gösterilen son hedefler (anahtarla çözülür) ve uygulanan son
+    /// yenilemenin numarası: eski bir yenileme yenisinin üstüne yazmaz.
+    static PANEL: std::cell::RefCell<(u64, u64, Vec<TargetRow>)> =
+        const { std::cell::RefCell::new((0, 0, Vec::new())) };
+    static SHEET: std::cell::RefCell<SheetState> = std::cell::RefCell::new(SheetState::default());
+}
+
+/// Hedefleri bir işçide okur, sonucu olay döngüsüne verir. Hizmet arayüz iş parçacığında alınır
+/// ve işçiye taşınır (işçi arayüz durumunu okumaz).
+fn read_targets_then(done: impl FnOnce(Vec<TargetRow>) + Send + 'static) {
+    let Some(service) = crate::pages::devices::service() else {
+        done(Vec::new());
+        return;
+    };
+    std::thread::Builder::new()
+        .name("flowy-handoff-targets".into())
+        .spawn(move || {
+            let rows = targets(&service);
+            done(rows);
+        })
+        .ok();
+}
+
+/// Cihaz seçiciyi bağlar: `refresh` masaüstü panelinin listesini tazeler, `pick-key` paneldeki
+/// satırı anahtarıyla başlatır; telefonda `open-sheet` alt sayfayı yenileme bitince açar,
+/// `sheet-pick` açık alt sayfanın donmuş satırından devri başlatır.
 pub fn install(ui: &crate::AppWindow) {
     use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
     let st = ui.global::<crate::HandoffState>();
     let weak = ui.as_weak();
     st.on_refresh(move || {
-        // Cihaz okumaları (depo + kilitler) arayüz iş parçacığında yapılmaz: hedefler işçide
-        // okunur, model olay döngüsünde kurulur.
+        let request = PANEL.with(|p| {
+            let mut p = p.borrow_mut();
+            p.0 += 1;
+            p.0
+        });
         let weak = weak.clone();
-        std::thread::Builder::new()
-            .name("flowy-handoff-targets".into())
-            .spawn(move || {
-                let rows = targets();
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    let st = ui.global::<crate::HandoffState>();
-                    st.set_targets(ModelRc::new(VecModel::from(
+        read_targets_then(move |rows| {
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let fresh = PANEL.with(|p| {
+                    let mut p = p.borrow_mut();
+                    if request <= p.1 {
+                        return false;
+                    }
+                    p.1 = request;
+                    p.2 = rows.clone();
+                    true
+                });
+                if !fresh {
+                    return;
+                }
+                ui.global::<crate::HandoffState>()
+                    .set_targets(ModelRc::new(VecModel::from(
                         rows.iter()
                             .map(|r| crate::HandoffTarget {
                                 key: r.key.as_str().into(),
@@ -388,46 +495,129 @@ pub fn install(ui: &crate::AppWindow) {
                             })
                             .collect::<Vec<_>>(),
                     )));
-                    let mut options: Vec<SharedString> =
-                        rows.iter().map(|r| r.label.as_str().into()).collect();
-                    options.push(crate::i18n::t("Cihaz ayarları").into());
-                    st.set_sheet_options(ModelRc::new(VecModel::from(options)));
-                    SHOWN.with(|s| *s.borrow_mut() = rows);
-                });
-            })
-            .ok();
-    });
-    st.on_pick(move |i| {
-        let row = SHOWN.with(|s| {
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| s.borrow().get(i).cloned())
+            });
         });
+    });
+    st.on_pick_key(move |key| {
+        let row = PANEL.with(|p| p.borrow().2.iter().find(|r| r.key == key.as_str()).cloned());
         if let Some(r) = row {
             start(r.key, r.label);
         }
     });
+    let weak = ui.as_weak();
+    st.on_open_sheet(move || {
+        let request = SHEET.with(|s| s.borrow_mut().begin());
+        let weak = weak.clone();
+        read_targets_then(move |rows| {
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let sheet = ui.global::<crate::OptionSheet>();
+                if sheet.get_open() {
+                    // Başka bir alt sayfa açıldı: bu istek biter, üstüne açılmaz.
+                    SHEET.with(|s| s.borrow_mut().abandon());
+                    return;
+                }
+                let settings = crate::i18n::t("Cihaz ayarları");
+                let Some(options) =
+                    SHEET.with(|s| s.borrow_mut().complete(request, rows, settings))
+                else {
+                    return;
+                };
+                let options: Vec<SharedString> = options.iter().map(|o| o.into()).collect();
+                sheet.invoke_show(
+                    "handoff".into(),
+                    crate::i18n::t("Bu cihazda devam et").into(),
+                    ModelRc::new(VecModel::from(options)),
+                    -1,
+                );
+            });
+        });
+    });
+    st.on_sheet_pick(move |i| match SHEET.with(|s| s.borrow_mut().pick(i)) {
+        SheetPick::Start(r) => {
+            start(r.key, r.label);
+            false
+        }
+        SheetPick::Settings => true,
+        SheetPick::Ignore => false,
+    });
 }
 
-/// Bir cihaz seçildi: devir arka planda gönderilir, sonuç bildirimle söylenir.
+/// Bir cihaz seçildi (arayüz iş parçacığında): hizmet ve çekirdek burada alınır, devir arka
+/// planda gönderilir, sonuç bildirimle söylenir.
 pub fn start(key: String, label: String) {
+    let ctx = match (
+        crate::pages::devices::service(),
+        crate::lan_live::core_handle(),
+    ) {
+        (Some(service), Some(core)) => Ctx::new(service, core),
+        _ => {
+            toast(crate::i18n::t("Cihazlarım kapalı").to_string());
+            return;
+        }
+    };
     std::thread::Builder::new()
         .name("flowy-handoff".into())
         .spawn(move || {
-            let msg = send(&key, &label);
-            toast(msg);
+            let sent = send(&ctx, &key, &label);
+            toast(sent.message);
         })
         .ok();
 }
 
 /// Konum en çok bu kadar bekler: karşı cihaz devri çaldığını bildirmezse burada sürer.
-const CONFIRM_WAIT: Duration = Duration::from_secs(8);
+pub const CONFIRM_WAIT: Duration = Duration::from_secs(8);
 
-fn send(key: &str, label: &str) -> String {
+/// Bir devrin gönderen tarafı: LAN hizmeti ve bu cihazın çekirdeği açıkça taşınır, hiçbir
+/// arayüz durumu okunmaz (her iş parçacığında çalışır).
+#[derive(Clone)]
+pub struct Ctx {
+    pub service: Arc<LanService>,
+    pub core: ControllerHandle,
+    /// Karşı cihazın gerçek yanıtı en çok bu kadar beklenir.
+    pub confirm_wait: Duration,
+}
+
+impl Ctx {
+    pub fn new(service: Arc<LanService>, core: ControllerHandle) -> Self {
+        Self {
+            service,
+            core,
+            confirm_wait: CONFIRM_WAIT,
+        }
+    }
+}
+
+/// Bir devrin gönderen için sonu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendEnd {
+    /// Karşı cihaz devri gerçekten aldı: bu cihaz (aynı çalma sürüyorsa) duraklatıldı.
+    Applied,
+    /// Karşı cihaz almadı (ya da hiç gönderilmedi): burada çalma sürer.
+    NotApplied,
+    /// Karşı cihazın alıp almadığı bilinmiyor: burada çalma sürer, duraklatılmaz.
+    Uncertain,
+}
+
+/// [`send`] sonucu: ne olduğu ve kullanıcıya söylenecek metin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub end: SendEnd,
+    pub message: String,
+}
+
+fn not_applied(message: impl Into<String>) -> Sent {
+    Sent {
+        end: SendEnd::NotApplied,
+        message: message.into(),
+    }
+}
+
+/// Devri gönderir ve gerçek sonucu bekler. Bu cihaz yalnız karşı cihazın gerçek `Applied`
+/// yanıtında (ve aynı çalma, aynı özel oturum dönemi sürüyorsa) duraklar; belirsiz sonuçta ve
+/// zaman aşımında çalma burada sürer.
+pub fn send(ctx: &Ctx, key: &str, label: &str) -> Sent {
     use crate::i18n::{t, tf};
-    let Some(service) = crate::pages::devices::service() else {
-        return t("Cihazlarım kapalı").to_string();
-    };
+    let service = &ctx.service;
     let peer = if let Some(id) = key.strip_prefix("h:") {
         Peer::Host {
             host_id: id.to_string(),
@@ -438,102 +628,122 @@ fn send(key: &str, label: &str) -> String {
             my_host_id: service.host().host_id().to_string(),
         }
     } else {
-        return t("Cihaz bulunamadı").to_string();
+        return not_applied(t("Cihaz bulunamadı"));
     };
+    let nothing = || not_applied(t("Devredilecek bir şey çalmıyor"));
     // Gizlilik denetimi, sıra, çalma durumu, çalma başlangıcı ve özel oturum dönemi çekirdekte
     // tek komutla alınır.
-    let Some(snap) = crate::lan_live::playback_snapshot() else {
-        return t("Devredilecek bir şey çalmıyor").to_string();
+    let Some(snap) = crate::lan_live::playback_snapshot(&ctx.core) else {
+        return nothing();
     };
     let payload = match build_payload(&snap.queue, snap.playing, snap.repeat, &peer) {
         Ok(p) => p,
-        Err(BuildError::Nothing) => return t("Devredilecek bir şey çalmıyor").to_string(),
+        Err(BuildError::Nothing) => return nothing(),
         Err(BuildError::CurrentCannotTravel) => {
-            return t("Bu şarkı diğer cihazda çalınamaz").to_string();
+            return not_applied(t("Bu şarkı diğer cihazda çalınamaz"));
         }
     };
-    let done = || tf("Çalma “{name}” cihazında sürüyor", &[("name", &label)]);
+    // Devir yalnız okunduğu özel oturum dönemi sürerken yola çıkabilir: kuyruğa alınırken, ilk
+    // teslimde ve ters yönde HTTP gönderiminden hemen önce bu kilitsiz denetim okunur.
+    let still: Arc<dyn Fn() -> bool + Send + Sync> = {
+        let (core, epoch) = (ctx.core.clone(), snap.private_epoch);
+        Arc::new(move || core.private_epoch() == epoch)
+    };
+    let applied = || {
+        // Yalnız gönderdiğimiz çalma hâlâ sürüyorsa (aynı başlangıç, aynı özel oturum dönemi)
+        // duraklar.
+        if snap.playing {
+            crate::lan_live::pause_here_if_handed_off(&ctx.core, &snap);
+        }
+        Sent {
+            end: SendEnd::Applied,
+            message: tf("Çalma “{name}” cihazında sürüyor", &[("name", &label)]),
+        }
+    };
+    let unplayable = || {
+        not_applied(tf(
+            "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor",
+            &[("name", &label)],
+        ))
+    };
+    let uncertain = || Sent {
+        end: SendEnd::Uncertain,
+        message: tf(
+            "“{name}” devri alıp almadığını bildirmedi; çalma burada sürüyor",
+            &[("name", &label)],
+        ),
+    };
     let no_answer = || {
-        tf(
+        not_applied(tf(
             "“{name}” yanıt vermedi; çalma burada sürüyor",
             &[("name", &label)],
-        )
+        ))
     };
-    // Teslimden önce: özel oturum bu arada başladıysa devir hiç gönderilmez.
-    if !crate::lan_live::handoff_still_allowed(&snap) {
-        return t("Devredilecek bir şey çalmıyor").to_string();
+    let unreachable = || not_applied(tf("“{name}” cihazına ulaşılamadı", &[("name", &label)]));
+    if !still() {
+        return nothing();
     }
     match peer {
         Peer::Host { host_id } => {
-            match crate::lan_live::send_handoff_to_host(&service, &host_id, payload) {
-                Ok(CmdOutcome::Applied) => {
-                    // Yalnız gönderdiğimiz çalma hâlâ sürüyorsa (aynı başlangıç, aynı özel
-                    // oturum dönemi) duraklar.
-                    if snap.playing {
-                        crate::lan_live::pause_here_if_handed_off(&snap);
-                    }
-                    done()
-                }
-                Ok(CmdOutcome::Unplayable) => tf(
-                    "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor",
-                    &[("name", &label)],
-                ),
+            match crate::lan_live::send_handoff_to_host(service, &host_id, payload, &*still) {
+                Ok(CmdOutcome::Applied) => applied(),
+                Ok(CmdOutcome::Unplayable) => unplayable(),
                 Ok(CmdOutcome::Denied) => {
-                    t("Bilgisayar çalmayı devralmaya izin vermiyor.").to_string()
+                    not_applied(t("Bilgisayar çalmayı devralmaya izin vermiyor."))
                 }
+                Ok(CmdOutcome::Uncertain) => uncertain(),
                 Ok(_) => no_answer(),
                 Err(flowy_lan::LanError::Refused(code)) if code == "control_off" => {
-                    t("Bilgisayar çalmayı devralmaya izin vermiyor.").to_string()
+                    not_applied(t("Bilgisayar çalmayı devralmaya izin vermiyor."))
                 }
-                Err(_) => tf("“{name}” cihazına ulaşılamadı", &[("name", &label)]),
+                // Özel oturum gönderimden hemen önce başladı: hiçbir şey yola çıkmadı.
+                Err(flowy_lan::LanError::Cancelled) => nothing(),
+                // İstek yola çıkmış olabilir: bilgisayarın alıp almadığı bilinmez, ama burada
+                // çalma sürer (duraklatılmaz).
+                Err(_) => unreachable(),
             }
         }
         Peer::Device { device_id, .. } => {
-            let sent_at = Instant::now();
-            let ticket = match service.host().send_handoff(&device_id, payload) {
+            let host = service.host();
+            let ticket = match host.send_handoff_guarded(&device_id, payload, still.clone()) {
                 Ok(t) => t,
-                Err(e) => {
-                    return match e {
-                        flowy_lan::SendError::Denied => {
-                            t("Cihaz çalmayı devralmaya izin vermiyor.").to_string()
-                        }
-                        flowy_lan::SendError::Unsupported => {
-                            t("Bu cihaz çalma devrini desteklemiyor; uygulamasını güncelleyin.")
-                                .to_string()
-                        }
-                        _ => tf("“{name}” cihazına ulaşılamadı", &[("name", &label)]),
-                    };
+                Err(flowy_lan::SendError::Denied) => {
+                    return not_applied(t("Cihaz çalmayı devralmaya izin vermiyor."));
                 }
+                Err(flowy_lan::SendError::Unsupported) => {
+                    return not_applied(t(
+                        "Bu cihaz çalma devrini desteklemiyor; uygulamasını güncelleyin.",
+                    ));
+                }
+                Err(flowy_lan::SendError::Withdrawn) => return nothing(),
+                Err(_) => return unreachable(),
             };
-            // Telefonun gerçek sonucu (bu devrin oturumuna ve numarasına bağlı) beklenir.
-            while sent_at.elapsed() < CONFIRM_WAIT {
-                std::thread::sleep(Duration::from_millis(250));
-                if let Some(outcome) = service.host().handoff_result(&ticket) {
+            let until = Instant::now() + ctx.confirm_wait;
+            // Telefonun gerçek sonucu (bu devrin oturumuna, numarasına, teslimine ve izin
+            // dönemine bağlı) beklenir.
+            loop {
+                if let Some(outcome) = host.handoff_result(&ticket) {
                     return match outcome {
-                        CmdOutcome::Applied => {
-                            if snap.playing {
-                                crate::lan_live::pause_here_if_handed_off(&snap);
-                            }
-                            done()
-                        }
-                        CmdOutcome::Unplayable => tf(
-                            "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor",
-                            &[("name", &label)],
-                        ),
-                        _ => t("Cihaz çalmayı devralmaya izin vermiyor.").to_string(),
+                        CmdOutcome::Applied => applied(),
+                        CmdOutcome::Unplayable => unplayable(),
+                        _ => not_applied(t("Cihaz çalmayı devralmaya izin vermiyor.")),
                     };
                 }
-                // Özel oturum başladı: yalnız bu devir (cihaz + oturum + numara) geri çekilir;
-                // telefon henüz almadıysa hiç çalmaz, bu cihaz çalmayı sürdürür.
-                if !crate::lan_live::handoff_still_allowed(&snap) {
-                    service.host().cancel_handoff(&ticket);
-                    service.host().forget_handoff(&ticket);
-                    return t("Devredilecek bir şey çalmıyor").to_string();
+                // Özel oturum başladı ya da süre doldu: yalnız bu devir (cihaz + oturum + numara)
+                // geri çekilir. Telefon henüz almadıysa hiç çalmaz; aldıysa geri çağrılamaz ve
+                // sonucu bilinmez. Her iki durumda bu cihaz çalmayı sürdürür.
+                let private = !still();
+                if private || Instant::now() >= until {
+                    let withdrawn = host.cancel_handoff(&ticket);
+                    host.forget_handoff(&ticket);
+                    return match (withdrawn, private) {
+                        (true, true) => nothing(),
+                        (true, false) => no_answer(),
+                        (false, _) => uncertain(),
+                    };
                 }
+                std::thread::sleep(Duration::from_millis(100));
             }
-            service.host().cancel_handoff(&ticket);
-            service.host().forget_handoff(&ticket);
-            no_answer()
         }
     }
 }
@@ -684,6 +894,66 @@ mod tests {
                 .flatten())
             .is_none()
         );
+    }
+
+    fn row(key: &str, label: &str) -> TargetRow {
+        TargetRow {
+            key: key.into(),
+            label: label.into(),
+        }
+    }
+
+    /// Z2: the phone sheet opens only with the rows of the latest refresh; labels, keys and the
+    /// settings row are frozen for that sheet, a pick resolves from them once, and a refresh
+    /// that comes back late never replaces what is shown.
+    #[test]
+    fn the_phone_sheet_shows_and_resolves_one_frozen_list() {
+        let mut sh = SheetState::default();
+        // Nothing to pick before the first list arrived (no empty sheet, no stale rows).
+        let g1 = sh.begin();
+        assert_eq!(sh.pick(0), SheetPick::Ignore);
+        assert_eq!(
+            sh.complete(g1, vec![row("h:A", "A")], "Ayarlar"),
+            Some(vec!["A".to_string(), "Ayarlar".to_string()])
+        );
+        // A second completion for the same request does not reopen or replace it.
+        assert_eq!(sh.complete(g1, vec![row("h:B", "B")], "Ayarlar"), None);
+        // A left, B joined meanwhile: the open sheet still means A at row 0.
+        assert_eq!(sh.pick(0), SheetPick::Start(row("h:A", "A")));
+        // Used once.
+        assert_eq!(sh.pick(0), SheetPick::Ignore);
+
+        // Reopened twice quickly: the first refresh comes back last and is dropped.
+        let g2 = sh.begin();
+        let g3 = sh.begin();
+        assert_eq!(sh.complete(g2, vec![row("h:A", "A")], "Ayarlar"), None);
+        assert_eq!(
+            sh.complete(g3, vec![row("d:B", "B"), row("h:C", "C")], "Ayarlar"),
+            Some(vec!["B".into(), "C".into(), "Ayarlar".into()])
+        );
+        // The settings row is the one after the frozen targets, never a newer target.
+        assert_eq!(sh.pick(2), SheetPick::Settings);
+
+        // No targets: the only row is the settings row.
+        let g4 = sh.begin();
+        assert_eq!(
+            sh.complete(g4, Vec::new(), "Ayarlar"),
+            Some(vec!["Ayarlar".to_string()])
+        );
+        assert_eq!(sh.pick(0), SheetPick::Settings);
+
+        // Another sheet was open: the request ends, its late list is not shown.
+        let g5 = sh.begin();
+        sh.abandon();
+        assert_eq!(sh.complete(g5, vec![row("h:A", "A")], "Ayarlar"), None);
+        assert_eq!(sh.pick(0), SheetPick::Ignore);
+        // Out-of-range and negative picks do nothing.
+        let g6 = sh.begin();
+        sh.complete(g6, vec![row("h:A", "A")], "Ayarlar").unwrap();
+        assert_eq!(sh.pick(-1), SheetPick::Ignore);
+        let g7 = sh.begin();
+        sh.complete(g7, vec![row("h:A", "A")], "Ayarlar").unwrap();
+        assert_eq!(sh.pick(5), SheetPick::Ignore);
     }
 
     #[test]

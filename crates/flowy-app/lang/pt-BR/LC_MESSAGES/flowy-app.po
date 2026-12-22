@@ -1215,7 +1215,7 @@ msgstr "Este dispositivo não suporta transferir a reprodução; atualize o app 
 msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
 msgstr "Não foi possível abrir o leitor de QR neste dispositivo. Cole o texto de pareamento."
 
-#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/handoff.rs
 msgid "Bu cihazda devam et"
 msgstr "Continuar neste dispositivo"
 
@@ -7610,6 +7610,10 @@ msgstr "Não foi possível acessar “{name}”"
 #: crates/flowy-app/src/handoff.rs
 msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
 msgstr "Não há músicas reproduzíveis em “{name}”; a reprodução continua aqui"
+
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” devri alıp almadığını bildirmedi; çalma burada sürüyor"
+msgstr "“{name}” não confirmou se assumiu a reprodução; a reprodução continua aqui"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"

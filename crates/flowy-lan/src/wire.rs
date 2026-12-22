@@ -560,6 +560,10 @@ pub enum CmdOutcome {
     /// A handoff arrived and was allowed, but the player found nothing playable in it (every
     /// track blocked or hidden): nothing started, the sender keeps playing.
     Unplayable,
+    /// A handoff passed its last check and was being applied, but no result came in time: it
+    /// may or may not have been taken. Never a reason for the sender to stop playing. Only a
+    /// handoff's answer carries it (ordinary commands are decided in one step).
+    Uncertain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
