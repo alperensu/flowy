@@ -1111,6 +1111,32 @@ mod lan_dl_tests {
     }
 
     #[test]
+    fn a_followed_computer_list_hands_over_only_downloadable_songs_once() {
+        // N3: what the background follow-up of a LAN list passes to the core.
+        let t = |provider: &str, id: &str| Track {
+            provider: provider.into(),
+            id: id.into(),
+            title: id.into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        };
+        let yt = flowy_ytmusic::PROVIDER_ID;
+        let picked = lan_follow_scope(&[
+            t(yt, "dQw4w9WgXcQ"),
+            t("local", "C:/müzik/a.mp3"),
+            t(yt, "../../etc/pa"),
+            t(yt, "dQw4w9WgXcQ"),
+            t(yt, "9bZkp7q19f0"),
+        ]);
+        let ids: Vec<&str> = picked.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["dQw4w9WgXcQ", "9bZkp7q19f0"]);
+    }
+
+    #[test]
     fn mirrored_playlist_and_likes_get_a_download_target() {
         for v in [LanView::Playlist(LIST.into()), LanView::Likes] {
             let id = route(v);

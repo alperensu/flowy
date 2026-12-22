@@ -297,13 +297,16 @@ impl Store {
             let tx = conn.transaction()?;
             let any: Option<i64> = tx
                 .query_row(
-                    "SELECT 1 FROM downloads WHERE state = 'queued' LIMIT 1",
-                    [],
+                    "SELECT 1 FROM downloads WHERE state = 'queued'
+                       AND CASE WHEN automatic = 1 THEN ?1
+                                WHEN followed = 1 THEN ?2 ELSE 1 END
+                     LIMIT 1",
+                    params![allow_auto, allow_followed],
                     |r| r.get(0),
                 )
                 .optional()?;
             if any.is_none() {
-                return Ok(None); // idle: no write at all
+                return Ok(None); // nothing it may take: no write at all
             }
             // A run number never handed out before (a removed and re-queued row starts over
             // at 0, so the row's own counter would repeat).

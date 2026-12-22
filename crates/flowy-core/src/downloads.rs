@@ -2082,6 +2082,17 @@ mod tests {
         assert_eq!(r.calls(), 1, "one look at B's size");
         assert!(has(&r, "a") && !has(&r, "b"));
         assert_eq!(r.removed_events(), 1, "only B's own queued row went");
+        // The later rounds really judge B again: nothing rests and B is still a candidate,
+        // refused by its learned size alone.
+        assert!(!r.inner.auto_paused() && !r.inner.disk_paused());
+        assert_eq!(r.store.auto_size(&b, "best"), Some(60_000));
+        assert!(
+            r.store
+                .auto_download_candidates("fake", 10)
+                .unwrap()
+                .iter()
+                .any(|c| c.track.id == "b")
+        );
         // Many more rounds at the same state: nothing is queued, asked, fetched or evicted.
         for _ in 0..20 {
             r.drain();
@@ -2110,6 +2121,14 @@ mod tests {
         assert!(calls >= 1);
         assert!(!has(&r, "b") && has(&r, "a"));
         assert_eq!(r.store.auto_size(&track("b"), "best"), Some(60_000));
+        assert!(!r.inner.auto_paused() && !r.inner.disk_paused());
+        assert!(
+            r.store
+                .auto_download_candidates("fake", 10)
+                .unwrap()
+                .iter()
+                .any(|c| c.track.id == "b")
+        );
         let _ = r.removed_events();
         for _ in 0..20 {
             r.drain();
@@ -2132,12 +2151,24 @@ mod tests {
             r.store.record_play(&huge, now() - i).unwrap();
         }
         r.serve("huge", 200_000, true);
-        for _ in 0..10 {
-            r.drain();
-        }
+        r.drain();
         assert_eq!(r.calls(), 1);
         assert!(has(&r, "small") && !has(&r, "huge"));
         assert_eq!(r.removed_events(), 1);
+        assert!(!r.inner.auto_paused());
+        assert!(
+            r.store
+                .auto_download_candidates("fake", 10)
+                .unwrap()
+                .iter()
+                .any(|c| c.track.id == "huge")
+        );
+        for _ in 0..20 {
+            r.drain();
+        }
+        assert_eq!(r.calls(), 1);
+        assert_eq!(r.removed_events(), 0);
+        assert!(has(&r, "small"));
     }
 
     #[test]

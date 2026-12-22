@@ -1407,6 +1407,24 @@ fn liked_auto_download(st: &flowy_store::Store) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_liked_switch_shows_either_way_new_liked_songs_are_downloaded() {
+        // N14: the automatic liked source and the Liked collection's follow-up are one switch.
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        assert!(!liked_auto_download(&st));
+        st.download_collection_add(CollectionKind::Liked, crate::pages::LIKED_ROUTE, "B", &[])
+            .unwrap();
+        assert!(
+            liked_auto_download(&st),
+            "the downloaded Liked list follows"
+        );
+        st.set_download_collection_auto(CollectionKind::Liked, crate::pages::LIKED_ROUTE, false)
+            .unwrap();
+        assert!(!liked_auto_download(&st));
+        st.set(flowy_store::AUTO_LIKED_KEY, &true).unwrap();
+        assert!(liked_auto_download(&st));
+    }
+
     fn base(kind: &str) -> CardFacts {
         CardFacts {
             kind: kind.into(),
