@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_open_title">Open Flowy on your phone once</string>
+    <string name="auto_open_body">Your library will then appear here.</string>
+</resources>

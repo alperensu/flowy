@@ -644,6 +644,13 @@ impl LiveHub {
 
     // ----- replay windows -----
 
+    /// The replay-window key for a `/v2/handoff` session. Handoffs keep their own window so a
+    /// client that numbers its commands and handoffs separately never sees one replayed as the
+    /// other (sessions are UUIDs, so the prefix cannot meet a real `/v2/remote` session).
+    pub(crate) fn handoff_window(session: &str) -> String {
+        format!("handoff:{session}")
+    }
+
     pub(crate) fn begin_command(&self, requester: &str, session: &str, n: u64) -> Begin {
         let mut g = self.lock();
         g.tick += 1;
@@ -883,6 +890,15 @@ mod tests {
         assert_eq!(hub.begin_command("a", s, 3), Begin::Run);
         // Another requester has its own window.
         assert_eq!(hub.begin_command("b", s, 1), Begin::Run);
+        // Handoffs have their own window: the same n as a command still runs.
+        let h = LiveHub::handoff_window(s);
+        assert_eq!(hub.begin_command("a", &h, 3), Begin::Run);
+        hub.finish_command("a", &h, 3, CmdOutcome::Denied);
+        assert_eq!(
+            hub.begin_command("a", &h, 3),
+            Begin::Replay(CmdOutcome::Denied)
+        );
+        assert_eq!(hub.begin_command("a", s, 3), Begin::Stale);
     }
 
     #[test]

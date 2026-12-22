@@ -67,10 +67,8 @@ fn repeat_off() -> String {
 }
 
 fn clean(s: &str, max: usize) -> String {
-    s.chars()
-        .filter(|c| !c.is_control())
-        .take(max)
-        .collect::<String>()
+    // Control characters (tabs too) and bidi/format marks (RTL override etc.) go.
+    flowy_store::safe_text(&s.replace('\t', ""), max)
         .trim()
         .to_string()
 }
@@ -330,6 +328,11 @@ mod tests {
         assert_eq!(v.tracks[0].title.chars().count(), MAX_HANDOFF_TITLE - 2);
         assert_eq!(v.tracks[0].duration_ms, Some(MAX_MS));
         assert_eq!(v.position_ms, MAX_MS);
+        // Bidi overrides and other format marks are stripped too.
+        let mut t = yt("ytvideo0001");
+        t.title = "a\u{202E}b\u{2066}c\u{200B}d\te".into();
+        let v = payload(vec![t], 0).validated().unwrap();
+        assert_eq!(v.tracks[0].title, "abcde");
     }
 
     #[test]

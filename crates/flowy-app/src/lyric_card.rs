@@ -384,8 +384,40 @@ fn copy_image(_card: &image::RgbaImage) -> bool {
     false
 }
 
+/// Paylaşım klasöründe bu süreden eski kartlar silinir. Yeni kartlar kalır: alıcı uygulama
+/// (hızlı ikinci paylaşımda bile) önceki kartı okumayı bitirebilir.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const SHARE_KEEP: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// `dir` içindeki, `keep` süresinden eski sıradan dosyaları siler (alt klasör ve bağlantılara
+/// dokunmaz). Silinen dosya sayısını döner.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn prune_old(dir: &std::path::Path, keep: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age >= keep);
+        if old && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Android: kart uygulamanın önbellek klasöründeki `share/` altına yazılır (yalnız bu klasör
-/// FileProvider ile paylaşılır), sonra sistem paylaşım sayfası açılır. Önceki kartlar silinir.
+/// FileProvider ile paylaşılır), sonra sistem paylaşım sayfası açılır. Bir saatten eski kartlar
+/// silinir.
 #[cfg(target_os = "android")]
 fn share_image(card: image::RgbaImage) {
     let Some(dir) = crate::android_platform::share_dir() else {
@@ -393,7 +425,7 @@ fn share_image(card: image::RgbaImage) {
         return;
     };
     std::thread::spawn(move || {
-        let _ = std::fs::remove_dir_all(&dir);
+        prune_old(&dir, SHARE_KEEP);
         let path = dir.join(format!(
             "flowy-soz-{}.png",
             std::time::SystemTime::now()
@@ -418,6 +450,21 @@ fn share_image(_card: image::RgbaImage) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharing_prunes_only_old_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.png"), b"x").unwrap();
+        std::fs::create_dir(dir.path().join("alt")).unwrap();
+        // Yeni kart kalır.
+        assert_eq!(prune_old(dir.path(), SHARE_KEEP), 0);
+        assert!(dir.path().join("a.png").exists());
+        // Süresi geçen gider; klasörlere dokunulmaz.
+        assert_eq!(prune_old(dir.path(), std::time::Duration::ZERO), 1);
+        assert!(!dir.path().join("a.png").exists());
+        assert!(dir.path().join("alt").is_dir());
+        assert_eq!(prune_old(&dir.path().join("yok"), SHARE_KEEP), 0);
+    }
 
     fn lines(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

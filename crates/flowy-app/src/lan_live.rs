@@ -1124,10 +1124,20 @@ mod tests {
         )
     }
 
+    /// Bağlantı dönemi (`LINK_EPOCH`) süreç genelinde: bir bilgisayarı unutan test onu ilerletir
+    /// ve aynı anda koşan başka testin komutunu "bağlantı değişti" diye düşürür. Bu dönemi
+    /// okuyan ya da ilerleten testler sırayla koşar.
+    static LINK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn link_guard() -> std::sync::MutexGuard<'static, ()> {
+        LINK_TESTS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// C1/F3: a host command runs only while the link, the consent, the host's permission epoch
     /// and the pairing all still stand at the execution point.
     #[test]
     fn a_host_command_dies_with_the_epoch_the_link_and_the_pairing() {
+        let _serial = link_guard();
         let host = "test-host-epoch";
         let stop = AtomicBool::new(false);
         let (tx, rx) = queue();
@@ -1164,6 +1174,7 @@ mod tests {
     /// command, shares its replay window, and an invalid payload never reaches the queue.
     #[test]
     fn a_host_handoff_is_judged_like_a_command() {
+        let _serial = link_guard();
         use flowy_lan::wire::{HandoffPayload, HandoffTrack};
         let host = "test-host-handoff";
         let stop = AtomicBool::new(false);
@@ -1214,6 +1225,7 @@ mod tests {
     /// F4: sessions per host and queued commands are bounded.
     #[test]
     fn host_command_state_and_queue_are_bounded() {
+        let _serial = link_guard();
         let host = "test-host-bounds";
         let stop = AtomicBool::new(false);
         note_host_state(host, &stop, 1, true);

@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -12,6 +13,7 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommands
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -38,6 +40,29 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
             "com.google.android.apps.automotive.media",
         )
         private const val PLAY_STORE = "com.android.vending"
+        /** Göz atma ağacı yokken (çekirdek başlamadı) gösterilen tek bilgi satırının kimliği. */
+        private const val OPEN_HINT = "flowy-open"
+
+        /**
+         * Eski denetleyicinin alabileceği komutların tamamı (açık izin listesi): çalma denetimi
+         * (çal/duraklat, durdur, ileri/geri, şarkı içinde konum; kulaklık ve araç düğmeleri ileri/
+         * geri ister) ve bunları göstermek için gereken salt okunur durum. Kitaplık, öğe değiştirme
+         * ve özel komut yoktur.
+         */
+        private val LEGACY_PLAYER_COMMANDS: Player.Commands = Player.Commands.Builder()
+            .addAll(
+                Player.COMMAND_PLAY_PAUSE,
+                Player.COMMAND_STOP,
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_GET_TIMELINE,
+            )
+            .build()
     }
 
     private val worker = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
@@ -69,31 +94,62 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
     }
 
     /**
-     * Yalnız güvenilen denetleyiciler bağlanır. Tek istisna, platform oturumu üzerinden gelen ve
-     * kimliği bilinmeyen eski denetleyicilerdir (Bluetooth/AVRCP, kilit ekranı, eski sistem
-     * arayüzü; platform oturum belirtecini yalnız sistem ve kullanıcının bildirim erişimi verdiği
-     * uygulamalar alabilir): bunlar yalnız çal/duraklat alır, ağaca göz atamaz ve öğe gönderemez.
-     * Kimliği bilinen ama güvenilmeyen her uygulama reddedilir.
+     * Kimliği bilinmeyen eski denetleyici yalnız gerçekten platformdan geliyorsa kabul edilir:
+     * bağlanan uid bir sistem uid'i olmalı (sistem sunucusu, Bluetooth/AVRCP; uygulamalar bu
+     * aralıkta uid alamaz) ve hiçbir kurulu paket Media3'ün yer tutucu adını taşımamalı. O adı
+     * taşıyan bir uygulama varsa (adını kendisi seçmiş olabilir) bağlantı reddedilir.
+     */
+    private fun platformLegacy(c: MediaSession.ControllerInfo): Boolean {
+        val legacy = MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME
+        if (c.packageName != legacy) return false
+        if (c.uid < 0 || c.uid >= Process.FIRST_APPLICATION_UID) return false
+        val pm = ctx.packageManager
+        return try {
+            val owners = pm.getPackagesForUid(c.uid)
+            if (owners != null && legacy in owners) return false
+            pm.getPackageInfo(legacy, 0)
+            false
+        } catch (_: PackageManager.NameNotFoundException) {
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Yalnız güvenilen denetleyiciler tam bağlanır. Tek istisna platformdan gelen, kimliği
+     * bilinmeyen eski denetleyicidir ([platformLegacy]): yalnız [LEGACY_PLAYER_COMMANDS] alır;
+     * ağaca göz atamaz, öğe gönderemez, özel komut gönderemez. Diğer her denetleyici reddedilir.
      */
     override fun onConnect(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
     ): MediaSession.ConnectionResult {
-        val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-        if (trusted(controller)) return base.build()
-        if (controller.packageName != MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME) {
+        if (trusted(controller)) return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+        if (!platformLegacy(controller)) {
             android.util.Log.w("flowy", "güvenilmeyen medya denetleyicisi reddedildi")
             return MediaSession.ConnectionResult.reject()
         }
-        val player = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
-            .remove(Player.COMMAND_SET_MEDIA_ITEM)
-            .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-            .build()
-        return base
-            .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS)
-            .setAvailablePlayerCommands(player)
+        return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            .setAvailableSessionCommands(SessionCommands.EMPTY)
+            .setAvailablePlayerCommands(LEGACY_PLAYER_COMMANDS)
             .build()
     }
+
+    /** Çekirdek henüz başlamadıysa (Flowy telefonda hiç açılmadı) sürücüye ne yapacağını söyler. */
+    private fun openHint(): ImmutableList<MediaItem> = ImmutableList.of(
+        MediaItem.Builder()
+            .setMediaId(OPEN_HINT)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(ctx.getString(R.string.auto_open_title))
+                    .setSubtitle(ctx.getString(R.string.auto_open_body))
+                    .setIsBrowsable(false)
+                    .setIsPlayable(false)
+                    .build()
+            )
+            .build()
+    )
 
     private fun folder(id: String, title: String): MediaItem = MediaItem.Builder()
         .setMediaId(id)
@@ -155,8 +211,11 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
         }
         return worker.submit<LibraryResult<ImmutableList<MediaItem>>> {
             val json = MediaBridge.browse(parentId)
-            if (json == null) {
-                // Çekirdek kapalı (uygulama hiç açılmadı) ya da bilinmeyen kimlik.
+            if (json == MediaBridge.BROWSE_OFFLINE) {
+                // Çekirdek kapalı: Rust çekirdeği yalnız uygulama açılınca başlar.
+                LibraryResult.ofItemList(openHint(), params)
+            } else if (json == null) {
+                // Bilinmeyen ya da artık geçersiz kimlik.
                 LibraryResult.ofError(LibraryResult.RESULT_ERROR_INVALID_STATE)
             } else {
                 val all = try {

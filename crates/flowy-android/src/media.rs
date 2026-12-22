@@ -272,40 +272,54 @@ fn read_id(env: &mut JNIEnv, s: JObject) -> Option<String> {
     }
 }
 
-/// Kotlin `MediaBridge.nativeBrowse(parent)`: çocukların JSON dizisi; çekirdek yoksa ya da üst
-/// kimlik bilinmiyorsa `null`. Depo okuması çağıranın (arka plan) iş parçacığında yapılır.
+/// Kotlin `MediaBridge.nativeBrowse(parent)`: çocukların JSON dizisi; çekirdek yoksa
+/// `auto_browse::OFFLINE`, üst kimlik bilinmiyorsa `null`. Depo okuması çağıranın (arka plan)
+/// iş parçacığında yapılır. Panik JNI sınırını geçmez: yakalanır ve `null` döner.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_flowy_MediaBridge_nativeBrowse(
     mut env: JNIEnv,
     _class: JClass,
     parent: JObject,
 ) -> jstring {
-    let Some(parent) = read_id(&mut env, parent) else {
-        return std::ptr::null_mut();
-    };
-    match flowy_app::auto_browse::browse(&parent) {
-        Some(json) => match env.new_string(json) {
-            Ok(s) => s.into_raw(),
-            Err(_) => {
-                clear_pending(&mut env);
-                std::ptr::null_mut()
-            }
-        },
-        None => std::ptr::null_mut(),
-    }
+    let run = std::panic::AssertUnwindSafe(|| {
+        let Some(parent) = read_id(&mut env, parent) else {
+            return std::ptr::null_mut();
+        };
+        match flowy_app::auto_browse::browse(&parent) {
+            Some(json) => match env.new_string(json) {
+                Ok(s) => s.into_raw(),
+                Err(_) => {
+                    clear_pending(&mut env);
+                    std::ptr::null_mut()
+                }
+            },
+            None => std::ptr::null_mut(),
+        }
+    });
+    std::panic::catch_unwind(run).unwrap_or_else(|_| {
+        log::warn!("araç göz atma isteği panikledi");
+        std::ptr::null_mut()
+    })
 }
 
-/// Kotlin `MediaBridge.nativePlayItem(mediaId)`: seçilen öğenin klasörü o öğeden çalar.
+/// Kotlin `MediaBridge.nativePlayItem(mediaId)`: seçilen öğenin klasörü o öğeden çalar. Panik
+/// JNI sınırını geçmez: yakalanır ve `false` döner.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_flowy_MediaBridge_nativePlayItem(
     mut env: JNIEnv,
     _class: JClass,
     media_id: JObject,
 ) -> jboolean {
-    let Some(id) = read_id(&mut env, media_id) else {
-        return 0;
-    };
-    let ok = flowy_app::auto_browse::play(&id);
-    log::info!("araç seçimi çalındı: {ok}");
-    ok as jboolean
+    let run = std::panic::AssertUnwindSafe(|| {
+        let Some(id) = read_id(&mut env, media_id) else {
+            return false;
+        };
+        let ok = flowy_app::auto_browse::play(&id);
+        log::info!("araç seçimi çalındı: {ok}");
+        ok
+    });
+    std::panic::catch_unwind(run).unwrap_or_else(|_| {
+        log::warn!("araç seçimi panikledi");
+        false
+    }) as jboolean
 }

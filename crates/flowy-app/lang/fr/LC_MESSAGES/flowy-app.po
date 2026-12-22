@@ -646,8 +646,8 @@ msgid "Aşağı taşı"
 msgstr "Descendre"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
-msgstr "Si le commutateur ci-dessous est activé, cet appareil pourra aussi contrôler à distance la musique jouée sur cet ordinateur (arrêt, piste suivante, volume). Désactivez-le maintenant si vous le souhaitez ; vous pourrez aussi le changer à tout moment depuis la fiche de l’appareil après l’association."
+msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses) ve çalmayı bu bilgisayara devrederek istediği şarkıyı başlatabilir. İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
+msgstr "Si le commutateur ci-dessous est activé, cet appareil pourra aussi contrôler à distance la musique jouée sur cet ordinateur (arrêt, piste suivante, volume) et transférer la lecture vers cet ordinateur en lançant le titre de son choix. Désactivez-le maintenant si vous le souhaitez ; vous pourrez aussi le changer à tout moment depuis la fiche de l’appareil après l’association."
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "B noktası"

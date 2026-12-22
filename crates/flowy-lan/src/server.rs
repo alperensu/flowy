@@ -2376,7 +2376,9 @@ async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incomin
     if cmd.target != TARGET_HOST {
         return bad();
     }
-    match shared.hub.begin_command(&device, &cmd.session, cmd.n) {
+    // Handoffs have their own replay window (see `LiveHub::handoff_window`).
+    let window = LiveHub::handoff_window(&cmd.session);
+    match shared.hub.begin_command(&device, &window, cmd.n) {
         Begin::Replay(o) => return reply(o),
         Begin::Stale => return reply(CmdOutcome::Stale),
         Begin::Run => {}
@@ -2389,7 +2391,7 @@ async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incomin
     let Some(handler) = handler else {
         shared
             .hub
-            .finish_command(&device, &cmd.session, cmd.n, CmdOutcome::TargetOffline);
+            .finish_command(&device, &window, cmd.n, CmdOutcome::TargetOffline);
         return reply(CmdOutcome::TargetOffline);
     };
     let exec = RemoteExec {
@@ -2403,9 +2405,7 @@ async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incomin
     let outcome = tokio::task::spawn_blocking(move || handler.handoff(exec, payload))
         .await
         .unwrap_or(CmdOutcome::TargetOffline);
-    shared
-        .hub
-        .finish_command(&device, &cmd.session, cmd.n, outcome);
+    shared.hub.finish_command(&device, &window, cmd.n, outcome);
     reply(outcome)
 }
 

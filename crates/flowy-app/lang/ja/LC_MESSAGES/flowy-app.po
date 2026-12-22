@@ -642,8 +642,8 @@ msgid "Aşağı taşı"
 msgstr "下へ移動"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses). İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
-msgstr "下のスイッチがオンの場合、このデバイスはこのパソコンで再生中の音楽を遠隔操作（停止、次の曲、音量）することもできます。必要なら今オフにできます。ペアリング後もデバイスのカードからいつでも変更できます。"
+msgid "Aşağıdaki anahtar açıksa bu cihaz ayrıca bu bilgisayarda çalan müziği uzaktan yönetebilir (durdurma, sonraki parça, ses) ve çalmayı bu bilgisayara devrederek istediği şarkıyı başlatabilir. İstersen şimdi kapat; eşleştikten sonra da cihaz kartından istediğin zaman değiştirebilirsin."
+msgstr "下のスイッチがオンの場合、このデバイスはこのパソコンで再生中の音楽を遠隔操作（停止、次の曲、音量）できるほか、再生をこのパソコンに引き継いで好きな曲を再生させることもできます。必要なら今オフにできます。ペアリング後もデバイスのカードからいつでも変更できます。"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "B noktası"

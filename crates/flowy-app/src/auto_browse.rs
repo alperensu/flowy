@@ -21,6 +21,9 @@ pub const ROOT: &str = "root";
 /// Bir klasörde en çok bu kadar öğe gösterilir (araç ekranı için zaten fazlası).
 pub const MAX_CHILDREN: usize = 200;
 const MAX_ID_LEN: usize = 160;
+/// `browse` yanıtı: çekirdek çalışmıyor (depo yok). Kotlin bunu sürücüye "Flowy'yi telefonda
+/// bir kez aç" satırı olarak gösterir; `MediaBridge.BROWSE_OFFLINE` ile aynı olmalı.
+pub const OFFLINE: &str = "{\"offline\":true}";
 
 /// Ağaçtaki klasörler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,7 +284,9 @@ pub fn browse(parent: &str) -> Option<String> {
     if parent.len() > MAX_ID_LEN {
         return None;
     }
-    let store = store()?;
+    let Some(store) = store() else {
+        return Some(OFFLINE.to_string());
+    };
     children(&store, parent)?;
     Some(children_json(&store, parent))
 }
@@ -455,5 +460,14 @@ mod tests {
         let (store, _) = store_with_library();
         assert!(children(&store, "settings").is_none());
         assert!(children(&store, "pl:x").is_none());
+    }
+
+    #[test]
+    fn without_a_running_core_the_car_is_told_to_open_flowy() {
+        // Testler genel depoyu hiç kurmaz: çekirdek kapalı sayılır.
+        assert_eq!(browse(ROOT).as_deref(), Some(OFFLINE));
+        assert!(!play("liked|0|ytmusic:ytvideo0001"));
+        // Çok uzun kimlik depoya bakılmadan reddedilir.
+        assert!(browse(&"a".repeat(MAX_ID_LEN + 1)).is_none());
     }
 }

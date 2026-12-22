@@ -13,6 +13,17 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
+    <!-- Android 11+ paket görünürlüğü: Android Auto güven denetimi bu paketlerin uid, sistem bayrağı
+         ve kurulum kaynağını okuyabilmeli; Media3 yer tutucu adını taşıyan bir uygulama da görünür
+         olmalı ki reddedilebilsin (AutoLibrary.platformLegacy). -->
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.google.android.carassistant" />
+        <package android:name="com.android.car.media" />
+        <package android:name="com.google.android.apps.automotive.media" />
+        <package android:name="android.media.session.MediaController" />
+    </queries>
+
     <application
         android:label="Flowy"
         android:icon="@mipmap/ic_launcher"

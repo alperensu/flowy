@@ -185,15 +185,19 @@ object MediaBridge {
         }
     }
 
+    /** Rust çekirdeği çalışmıyor (`auto_browse::OFFLINE` ile aynı). */
+    internal const val BROWSE_OFFLINE = "{\"offline\":true}"
+
     /**
-     * Android Auto göz atma ağacı: `parent` kimliğinin çocukları (JSON dizi) ya da Rust çekirdeği
-     * yoksa / kimlik bilinmiyorsa `null`. Depo okuması içerir: ana iş parçacığında çağrılmaz.
+     * Android Auto göz atma ağacı: `parent` kimliğinin çocukları (JSON dizi), Rust çekirdeği
+     * yoksa [BROWSE_OFFLINE], kimlik bilinmiyorsa `null`. Depo okuması içerir: ana iş
+     * parçacığında çağrılmaz.
      */
     internal fun browse(parent: String): String? = try {
         nativeBrowse(parent)
     } catch (e: UnsatisfiedLinkError) {
         android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
-        null
+        BROWSE_OFFLINE
     }
 
     /** Araçta seçilen öğe: klasörü o öğeden çalar. Ana iş parçacığında çağrılmaz. */
