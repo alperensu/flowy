@@ -144,6 +144,14 @@ const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
 /// Ortak hesap listelerinin menü eylemleri `PICK_ACCOUNT_BASE + sıra`.
 const PICK_ACCOUNT_BASE: i32 = 5000;
+/// Telefon: bilgisayardaki (ortak hesap) listelerden yeni biri.
+const PICK_NEW_ACCOUNT: i32 = 198;
+/// Hesap listesindeki satırı taşıma eylemleri (şarkı menüsü) ve liste menüsü eylemleri.
+const ACCT_MOVE_TOP: i32 = 6000;
+const ACCT_MOVE_UP: i32 = 6001;
+const ACCT_MOVE_DOWN: i32 = 6002;
+const ACCT_LIST_RENAME: i32 = 6010;
+const ACCT_LIST_DELETE: i32 = 6011;
 /// "Başka kayıt seç" menüsü: "Varsayılana dön" girişi ve aday satırları.
 const ALT_RESET: i32 = 199;
 const ALT_BASE: i32 = 200;
@@ -152,6 +160,10 @@ const AUDIO_CACHE_PRESETS: [u64; 5] = [1 << 28, 1 << 30, 2 << 30, 5 << 30, 10 <<
 
 #[derive(Clone)]
 enum MenuCtx {
+    /// Telefon: açık hesap listesinin "…" menüsü.
+    AccountList {
+        playlist: String,
+    },
     Bulk {
         tracks: Vec<Track>,
         positions: Vec<i64>,
@@ -198,6 +210,12 @@ enum DialogCtx {
     NewPlaylist {
         add: Vec<Track>,
     },
+    /// Telefon: bilgisayardaki (ortak hesap) yeni liste; `add` oluşunca içine konacak şarkılar.
+    NewAccountPlaylist {
+        add: Vec<Track>,
+    },
+    /// Telefon: bilgisayardaki listenin yeni adı (liste kimliği).
+    RenameAccountPlaylist(String),
     NewFolder,
     /// Bu klasörün içinde alt klasör oluştur.
     NewSubfolder(i64),
@@ -3050,6 +3068,142 @@ impl PagesCtl {
         self.reload_detail();
     }
 
+    /// Telefon: bilgisayardaki (ortak hesap) listeler için yeni liste / ad değiştirme kutusu.
+    fn account_dialog_confirm(&mut self, ctx: DialogCtx, text: &str) {
+        let Some(name) = clean_name(text) else {
+            // Boş ad: kutu açık kalır.
+            self.dialog = Some(ctx);
+            return;
+        };
+        self.dialog_close();
+        let Some(service) = super::devices::service() else {
+            return;
+        };
+        let store = service.receiver().store();
+        match ctx {
+            DialogCtx::NewAccountPlaylist { add } => {
+                match crate::account_edit::create_playlist(store, &name) {
+                    Ok(id) => {
+                        if !add.is_empty()
+                            && let Err(msg) = crate::account_edit::add_to_playlist(store, &id, &add)
+                        {
+                            toast_owned(msg);
+                        }
+                        toast_owned(tf("“{name}” oluşturuldu", &[("name", &name)]));
+                        self.lan_changed();
+                    }
+                    Err(msg) => toast_owned(msg),
+                }
+            }
+            DialogCtx::RenameAccountPlaylist(id) => {
+                match crate::account_edit::rename_playlist(store, &id, &name) {
+                    Ok(()) => self.lan_changed(),
+                    Err(msg) => toast_owned(msg),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Açık hesap listesinin "…" menüsü: yeniden adlandır, sil.
+    fn account_list_menu(&mut self, x: f32, y: f32) {
+        let Some((_, playlist)) = self.account_playlist_route() else {
+            return;
+        };
+        let entry = |label: &str, action: i32, icon: &str, danger: bool| MenuEntry {
+            label: label.into(),
+            action,
+            enabled: true,
+            icon: icon.into(),
+            group: i32::from(danger),
+            danger,
+            ..Default::default()
+        };
+        let entries = vec![
+            entry(t("Yeniden adlandır"), ACCT_LIST_RENAME, "pencil", false),
+            entry(t("Listeyi sil"), ACCT_LIST_DELETE, "trash-2", true),
+        ];
+        self.open_menu(
+            MenuCtx::AccountList { playlist },
+            t("Bilgisayardaki liste").to_string(),
+            entries,
+            x,
+            y,
+        );
+    }
+
+    /// Hesap listesini siler: bilgisayara birkaç saniye sonra gider; bu sürede "Geri al" hiç
+    /// göndermeden listeyi geri getirir, sonrasında bilgisayardaki yedek durur.
+    fn account_delete_list(&mut self, playlist: String) {
+        let Some(service) = super::devices::service() else {
+            return;
+        };
+        let store = service.receiver().store().clone();
+        match crate::account_edit::delete_playlist(&store, &playlist) {
+            Ok(op) => {
+                with_shell(|sh| sh.go_back_or(Page::Library, ""));
+                self.route_changed();
+                self.lan_changed();
+                let st = store.clone();
+                post(move |sh| {
+                    sh.show_undo_toast(t("Liste silindi"), move || {
+                        if crate::account_edit::undo_delete_playlist(&st, &op) {
+                            post_pages(|p| p.lan_changed());
+                        } else {
+                            toast(t(
+                                "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)",
+                            ));
+                        }
+                    });
+                });
+            }
+            Err(msg) => toast_owned(msg),
+        }
+    }
+
+    /// Hesap listesindeki `index`. satırı taşır (`ACCT_MOVE_*`).
+    fn account_move_row(&mut self, index: usize, action: i32) {
+        let Some((_, playlist)) = self.account_playlist_route() else {
+            return;
+        };
+        let Some(service) = super::devices::service() else {
+            return;
+        };
+        let Some(rows) = self.lists.get("detail") else {
+            return;
+        };
+        let occ = |i: usize| {
+            rows.iter()
+                .take(i)
+                .filter(|r| r.id == rows[i].id && r.provider == rows[i].provider)
+                .count()
+        };
+        let track = rows[index].clone();
+        let (target, after): (usize, Option<(Track, usize)>) = match action {
+            ACCT_MOVE_TOP => (0, None),
+            ACCT_MOVE_UP if index >= 1 => match index.checked_sub(2) {
+                Some(p) => (index - 1, Some((rows[p].clone(), occ(p)))),
+                None => (0, None),
+            },
+            ACCT_MOVE_DOWN if index + 1 < rows.len() => {
+                (index + 1, Some((rows[index + 1].clone(), occ(index + 1))))
+            }
+            _ => return,
+        };
+        let _ = target;
+        let occurrence = occ(index);
+        match crate::account_edit::move_entry(
+            service.receiver().store(),
+            &playlist,
+            &track,
+            occurrence,
+            after.as_ref().map(|(t, o)| (t, *o)),
+        ) {
+            Ok(()) => self.lan_changed(),
+            Err(msg) => toast_owned(msg),
+        }
+    }
+
     fn new_playlist_dialog(&mut self, add: Vec<Track>) {
         self.open_dialog(
             DialogCtx::NewPlaylist { add },
@@ -3134,6 +3288,7 @@ impl PagesCtl {
             _ => "playlist",
         };
         d.set_kind(kind.into());
+        d.set_account_edit(false);
         d.set_filter_open(false);
         d.set_filter_query(SharedString::new());
         self.detail_sort = PlaylistSort::default();
@@ -4252,7 +4407,36 @@ impl PagesCtl {
         let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
-        let (entries, subs) = menu_entries_with(&track, liked, in_local, dl, Some(&facts));
+        let (mut entries, mut subs) = menu_entries_with(&track, liked, in_local, dl, Some(&facts));
+        if list.as_str() == "detail"
+            && let Some((host, _)) = self.account_playlist_route()
+            && super::devices::service().is_some_and(|s| {
+                crate::account_edit::playlists_supported(s.receiver().store(), &host)
+            })
+        {
+            // Şarkı sırası bilgisayardaki listede de değişir (Başa / Bir yukarı / Bir aşağı).
+            let at = entries
+                .iter()
+                .position(|e| e.danger)
+                .unwrap_or(entries.len());
+            let mv = |label: &str, action: i32, icon: &str| MenuEntry {
+                label: label.into(),
+                action,
+                enabled: true,
+                icon: icon.into(),
+                group: 2,
+                danger: false,
+                ..Default::default()
+            };
+            let moves = vec![
+                mv(t("Başa taşı"), ACCT_MOVE_TOP, "chevrons-up"),
+                mv(t("Bir yukarı taşı"), ACCT_MOVE_UP, "chevron-up"),
+                mv(t("Bir aşağı taşı"), ACCT_MOVE_DOWN, "chevron-down"),
+            ];
+            let n = moves.len();
+            entries.splice(at..at, moves);
+            subs.splice(at..at, vec![Vec::new(); n]);
+        }
         let tags: Vec<String> = facts
             .all_tags
             .iter()
@@ -4444,12 +4628,35 @@ impl PagesCtl {
                 }
                 _ => {}
             },
+            MenuCtx::AccountList { playlist } => match action {
+                ACCT_LIST_RENAME => {
+                    let title = self
+                        .ui()
+                        .map(|ui| ui.global::<DetailState>().get_title().to_string())
+                        .unwrap_or_default();
+                    self.open_dialog(
+                        DialogCtx::RenameAccountPlaylist(playlist),
+                        t("Listeyi yeniden adlandır"),
+                        "",
+                        true,
+                        &title,
+                        t("Kaydet"),
+                        false,
+                    );
+                }
+                ACCT_LIST_DELETE => self.account_delete_list(playlist),
+                _ => {}
+            },
             MenuCtx::Track {
                 track,
                 list,
                 index,
                 tags,
             } => {
+                if matches!(action, ACCT_MOVE_TOP | ACCT_MOVE_UP | ACCT_MOVE_DOWN) {
+                    self.account_move_row(index, action);
+                    return;
+                }
                 if action == menu_ctl::CARD_HIDE_ARTIST && list == "home-card" {
                     self.hide_card_artist(&CardItem {
                         kind: "track".into(),
@@ -4579,6 +4786,16 @@ impl PagesCtl {
                             Err(msg) => toast_owned(msg),
                         }
                     }
+                } else if action == PICK_NEW_ACCOUNT {
+                    self.open_dialog(
+                        DialogCtx::NewAccountPlaylist { add: tracks },
+                        t("Yeni bilgisayar listesi"),
+                        "",
+                        true,
+                        "",
+                        t("Oluştur"),
+                        false,
+                    );
                 } else if action == PICK_NEW {
                     self.new_playlist_dialog(tracks);
                 } else if let Some((id, name)) = usize::try_from(action - PICK_BASE)
@@ -4628,6 +4845,11 @@ impl PagesCtl {
             let account: Vec<(String, String)> = super::devices::service()
                 .map(|s| crate::account_edit::account_playlists(s.receiver().store()))
                 .unwrap_or_default();
+            let can_create = super::devices::service().is_some_and(|s| {
+                let st = s.receiver().store();
+                crate::account_edit::home_host(st)
+                    .is_some_and(|h| crate::account_edit::playlists_supported(st, &h))
+            });
             post_pages(move |p| {
                 let mut entries = vec![MenuEntry {
                     label: t("Yeni çalma listesi…").into(),
@@ -4638,6 +4860,17 @@ impl PagesCtl {
                     danger: false,
                     ..Default::default()
                 }];
+                if can_create {
+                    entries.push(MenuEntry {
+                        label: t("Yeni bilgisayar listesi…").into(),
+                        action: PICK_NEW_ACCOUNT,
+                        enabled: true,
+                        icon: "plus".into(),
+                        group: 0,
+                        danger: false,
+                        ..Default::default()
+                    });
+                }
                 entries.extend(lists.iter().enumerate().map(|(i, (_, n))| MenuEntry {
                     label: n.as_str().into(),
                     action: PICK_BASE + i as i32,
@@ -5279,6 +5512,13 @@ impl PagesCtl {
             }
             return;
         }
+        if matches!(
+            ctx,
+            DialogCtx::NewAccountPlaylist { .. } | DialogCtx::RenameAccountPlaylist(_)
+        ) {
+            self.account_dialog_confirm(ctx, text.as_str());
+            return;
+        }
         match ctx {
             DialogCtx::Tool(tool) => {
                 self.tool_dialog_confirm(tool);
@@ -5411,6 +5651,8 @@ impl PagesCtl {
                 | DialogCtx::DeleteTag(_)
                 | DialogCtx::ClearPersonal
                 | DialogCtx::TrackDetails { .. }
+                | DialogCtx::NewAccountPlaylist { .. }
+                | DialogCtx::RenameAccountPlaylist(_)
                 | DialogCtx::SaveEqPreset
                 | DialogCtx::RenameEqPreset(_)
                 | DialogCtx::DeleteEqPreset(_) => Ok(()),
@@ -6928,6 +7170,19 @@ fn wire(ui: &AppWindow) {
     });
     d.on_rename(|| {
         with_pages(|p| {
+            if let (Some((_, id)), Some(ui)) = (p.account_playlist_route(), p.ui()) {
+                let title = ui.global::<DetailState>().get_title().to_string();
+                p.open_dialog(
+                    DialogCtx::RenameAccountPlaylist(id),
+                    t("Listeyi yeniden adlandır"),
+                    "",
+                    true,
+                    &title,
+                    t("Kaydet"),
+                    false,
+                );
+                return;
+            }
             if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
                 let title = ui.global::<DetailState>().get_title().to_string();
                 p.open_dialog(
@@ -6944,6 +7199,10 @@ fn wire(ui: &AppWindow) {
     });
     d.on_more_menu(|x, y| {
         with_pages(|p| {
+            if p.account_playlist_route().is_some() {
+                p.account_list_menu(x, y);
+                return;
+            }
             if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
                 let d = ui.global::<DetailState>();
                 let card = CardItem {

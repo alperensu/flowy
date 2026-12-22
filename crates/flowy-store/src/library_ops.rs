@@ -19,12 +19,13 @@ use serde_json::Value;
 use crate::Store;
 use crate::lan::is_uuid_like;
 use crate::library::{
-    EntryRemoval, insert_entries_at_end_in, like_in, playlist_by_public_in, playlist_has_track_in,
-    remove_entry_by_uid_in, unlike_in,
+    EntryMove, EntryRemoval, add_entries_with_uids_in, create_playlist_with_id_in,
+    delete_playlist_in, insert_entries_at_in, like_in, move_entry_in, playlist_by_public_in,
+    playlist_has_track_in, remove_entry_by_uid_in, unlike_in,
 };
-use crate::list_tools::SnapshotReason;
+use crate::list_tools::{SnapshotReason, current_json, current_uids_json};
 use crate::local_library::LOCAL_PROVIDER;
-use crate::text::safe_text;
+use crate::text::{clean_playlist_name, safe_text};
 
 pub const MAX_OPS_PER_BATCH: usize = 50;
 /// Largest body of one `POST /v2/library/ops`.
@@ -39,6 +40,19 @@ const MAX_TITLE: usize = 256;
 const MAX_ARTISTS: usize = 8;
 const MAX_ARTIST: usize = 128;
 const MAX_ALBUM: usize = 256;
+/// Playlists the account may hold (a `playlist_create` beyond it is `rejected (quota)`).
+pub const MAX_ACCOUNT_LISTS: i64 = 2_000;
+/// How long a deleted playlist's backup (and its `public_id` reservation) lives.
+pub const DELETED_BACKUP_SECS: i64 = 14 * 86_400;
+/// A playlist under this many entries and younger than [`TEMP_LIST_SECS`] is never backed up.
+const TEMP_LIST_ENTRIES: i64 = 3;
+const TEMP_LIST_SECS: i64 = 60;
+/// Deleted-list backups: per client, in total, and bytes.
+pub const BACKUPS_PER_CLIENT: i64 = 20;
+pub const BACKUPS_TOTAL: i64 = 50;
+pub const BACKUPS_MAX_BYTES: i64 = 16 * 1024 * 1024;
+/// Lists deleted by phones within the window before the owner is warned (host wide).
+pub const DESTRUCTIVE_DELETED_LISTS_LIMIT: i64 = 5;
 /// Window of the destructive-rate warning.
 pub const DESTRUCTIVE_WINDOW_SECS: i64 = 600;
 /// Entries one list may lose from a phone within the window before the owner is warned.
@@ -54,7 +68,7 @@ const MAX_DURATION_MS: u64 = 24 * 3_600_000;
 
 // ---- wire shapes of the ops ---------------------------------------------------------------
 
-/// Where an entry goes. Slice 1 accepts only `End`.
+/// Where an entry goes.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "pos", rename_all = "snake_case")]
 pub enum Anchor {
@@ -109,7 +123,7 @@ pub struct OpEntryAdd {
     pub track: OpTrack,
 }
 
-/// The ops of slice 1. Anything else is answered `rejected (unsupported_kind)`.
+/// The ops. Anything else is answered `rejected (unsupported_kind)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryOp {
@@ -131,6 +145,27 @@ pub enum LibraryOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track_hint: Option<OpTrackKey>,
     },
+    /// Slice 2: a playlist made on the phone. `client_uid` becomes the list's `public_id`.
+    PlaylistCreate {
+        client_uid: String,
+        name: String,
+    },
+    PlaylistDelete {
+        playlist_id: String,
+    },
+    PlaylistRename {
+        playlist_id: String,
+        name: String,
+    },
+    EntryMove {
+        playlist_id: String,
+        entry_uid: String,
+        anchor: Anchor,
+    },
+    /// Slice 3: many likes at once (the local library's migration).
+    LikesImport {
+        items: Vec<OpTrack>,
+    },
 }
 
 impl LibraryOp {
@@ -140,6 +175,11 @@ impl LibraryOp {
             LibraryOp::LikeUnset { .. } => "like_unset",
             LibraryOp::EntriesAdd { .. } => "entries_add",
             LibraryOp::EntryRemove { .. } => "entry_remove",
+            LibraryOp::PlaylistCreate { .. } => "playlist_create",
+            LibraryOp::PlaylistDelete { .. } => "playlist_delete",
+            LibraryOp::PlaylistRename { .. } => "playlist_rename",
+            LibraryOp::EntryMove { .. } => "entry_move",
+            LibraryOp::LikesImport { .. } => "likes_import",
         }
     }
 }
@@ -183,6 +223,9 @@ pub struct OpResult {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// `playlist_create`: the id the list has on the host (its `client_uid`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapped_playlist_id: Option<String>,
 }
 
 impl OpResult {
@@ -195,6 +238,7 @@ impl OpResult {
             skipped: None,
             reason: None,
             code: None,
+            mapped_playlist_id: None,
         }
     }
 
@@ -223,11 +267,27 @@ pub struct LibraryEditSummary {
     pub playlists_changed: Vec<i64>,
     pub entries_added: u32,
     pub entries_removed: u32,
+    /// A playlist was made, renamed, deleted or reordered (the catalog changed).
+    pub lists_changed: bool,
+    /// Playlists a phone deleted in this batch (each with a backup the owner can restore).
+    pub lists_deleted: Vec<DeletedList>,
+    /// A `playlist_delete` was held back because the backup space is full.
+    pub backup_quota_full: bool,
     /// Ops that were valid but whose target is gone.
     pub dropped: u32,
     /// Set when one list lost more than [`DESTRUCTIVE_REMOVED_LIMIT`] entries to a phone in
     /// the last [`DESTRUCTIVE_WINDOW_SECS`].
     pub destructive: Option<DestructiveWarning>,
+    /// Set when phones deleted more than [`DESTRUCTIVE_DELETED_LISTS_LIMIT`] lists within the
+    /// window (the count).
+    pub mass_deleted_lists: Option<i64>,
+}
+
+/// A playlist a phone deleted, with the backup that can bring it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedList {
+    pub backup_id: i64,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -406,7 +466,15 @@ fn parse_op(v: &Value, env: &OpEnv) -> Result<LibraryOp, &'static str> {
     };
     if !matches!(
         kind,
-        "like_set" | "like_unset" | "entries_add" | "entry_remove"
+        "like_set"
+            | "like_unset"
+            | "entries_add"
+            | "entry_remove"
+            | "playlist_create"
+            | "playlist_delete"
+            | "playlist_rename"
+            | "entry_move"
+            | "likes_import"
     ) {
         return Err("unsupported_kind");
     }
@@ -426,6 +494,13 @@ fn parse_op(v: &Value, env: &OpEnv) -> Result<LibraryOp, &'static str> {
             if v.get("items")
                 .and_then(Value::as_array)
                 .is_some_and(|a| a.iter().any(|i| foreign(i.get("track")))) =>
+        {
+            return Err("foreign_lan_track");
+        }
+        "likes_import"
+            if v.get("items")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|i| foreign(Some(i)))) =>
         {
             return Err("foreign_lan_track");
         }
@@ -450,9 +525,7 @@ fn parse_op(v: &Value, env: &OpEnv) -> Result<LibraryOp, &'static str> {
                 }
                 check_track(&i.track, env)?;
             }
-            if *anchor != Anchor::End {
-                return Err("unsupported_anchor");
-            }
+            check_anchor(anchor)?;
         }
         LibraryOp::EntryRemove {
             playlist_id,
@@ -466,8 +539,48 @@ fn parse_op(v: &Value, env: &OpEnv) -> Result<LibraryOp, &'static str> {
                 check_key(h, env)?;
             }
         }
+        LibraryOp::PlaylistCreate { client_uid, name } => {
+            if !is_uuid_like(client_uid) || clean_playlist_name(name).is_none() {
+                return Err("bad_op");
+            }
+        }
+        LibraryOp::PlaylistDelete { playlist_id } => {
+            if !is_uuid_like(playlist_id) {
+                return Err("bad_op");
+            }
+        }
+        LibraryOp::PlaylistRename { playlist_id, name } => {
+            if !is_uuid_like(playlist_id) || clean_playlist_name(name).is_none() {
+                return Err("bad_op");
+            }
+        }
+        LibraryOp::EntryMove {
+            playlist_id,
+            entry_uid,
+            anchor,
+        } => {
+            if !is_uuid_like(playlist_id) || !is_uuid_like(entry_uid) {
+                return Err("bad_op");
+            }
+            check_anchor(anchor)?;
+        }
+        LibraryOp::LikesImport { items } => {
+            if items.is_empty() || items.len() > MAX_ITEMS_PER_OP {
+                return Err("bad_op");
+            }
+            for t in items {
+                check_track(t, env)?;
+            }
+        }
     }
     Ok(op)
+}
+
+fn check_anchor(a: &Anchor) -> Result<(), &'static str> {
+    match a {
+        Anchor::After { entry_uid } if !is_uuid_like(entry_uid) => Err("bad_op"),
+        _ => Ok(()),
+    }
 }
 
 fn check_key(k: &OpTrackKey, env: &OpEnv) -> Result<(), &'static str> {
@@ -549,6 +662,9 @@ fn key_pair(k: &OpTrackKey) -> (&'static str, &str) {
 
 /// What one op did, before it is logged.
 enum Done {
+    /// The op cannot run now (nothing was written for it); the batch stops here and the
+    /// phone pauses this op and the ones behind it.
+    NotProcessed(&'static str),
     /// A change was made.
     Applied {
         added: Option<u32>,
@@ -563,6 +679,8 @@ enum Done {
 struct BatchState {
     snapshotted: HashSet<(i64, &'static str)>,
     summary: LibraryEditSummary,
+    /// `playlist_create`: the id the answer reports.
+    mapped: Option<String>,
 }
 
 fn run_op(
@@ -594,6 +712,7 @@ fn run_op(
             }
             if like_in(tx, &t, now)? {
                 st.summary.likes_changed = true;
+                audit_in(tx, now, key, label, Audit::code("like_set", 1))?;
                 Done::Applied {
                     added: None,
                     skipped: None,
@@ -606,6 +725,7 @@ fn run_op(
             let (provider, id) = key_pair(track);
             if unlike_in(tx, provider, id)? {
                 st.summary.likes_changed = true;
+                audit_in(tx, now, key, label, Audit::code("like_unset", 1))?;
                 Done::Applied {
                     added: None,
                     skipped: None,
@@ -615,7 +735,9 @@ fn run_op(
             }
         }
         LibraryOp::EntriesAdd {
-            playlist_id, items, ..
+            playlist_id,
+            items,
+            anchor,
         } => {
             let Some(pl) = playlist_by_public_in(tx, playlist_id)? else {
                 return Ok(Done::Dropped("playlist_deleted"));
@@ -643,13 +765,21 @@ fn run_op(
             // the ordinary FIFO the desktop's own snapshots live in), one per list and batch.
             let bulk = (tracks.len() > 1 && st.snapshotted.insert((pl, "remote_edit")))
                 .then_some(SnapshotReason::RemoteEdit);
-            let (added, skipped) = insert_entries_at_end_in(tx, pl, &tracks, bulk, now)?;
+            let (added, skipped) = insert_entries_at_in(tx, pl, &tracks, anchor, bulk, now)?;
             let skipped = skipped + unavailable;
             if added > 0 {
                 st.summary.entries_added += added;
                 if !st.summary.playlists_changed.contains(&pl) {
                     st.summary.playlists_changed.push(pl);
                 }
+                audit_in(
+                    tx,
+                    now,
+                    key,
+                    label,
+                    Audit::code("entries_add", i64::from(added))
+                        .list(playlist_id, &list_name(tx, pl)?),
+                )?;
                 Done::Applied {
                     added: Some(added),
                     skipped: Some(skipped),
@@ -719,7 +849,355 @@ fn run_op(
                 }
             }
         }
+        LibraryOp::PlaylistCreate { client_uid, name } => {
+            let Some(name) = clean_playlist_name(name) else {
+                return Ok(Done::Rejected("bad_op"));
+            };
+            let mapped: Option<String> = tx
+                .query_row(
+                    "SELECT public_id FROM lan_client_uid_map WHERE client_id = ?1 AND client_uid = ?2",
+                    params![key, client_uid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let live = playlist_by_public_in(tx, client_uid)?;
+            if live.is_some() {
+                // The same phone asked for it before: nothing to do. Anyone else's list (a
+                // desktop list, another phone's) with this id is a conflict, never a merge.
+                if mapped.is_some() {
+                    st.mapped = Some(client_uid.clone());
+                    return Ok(Done::Already);
+                }
+                return Ok(Done::Rejected("uid_conflict"));
+            }
+            let reserved = tx
+                .query_row(
+                    "SELECT 1 FROM lan_deleted_playlist_snapshots
+                     WHERE public_id = ?1 AND restored_at IS NULL AND expires_at > ?2",
+                    params![client_uid, now],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if reserved {
+                return Ok(Done::Rejected("uid_conflict"));
+            }
+            let lists: i64 = tx.query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))?;
+            if lists >= MAX_ACCOUNT_LISTS {
+                return Ok(Done::Rejected("quota"));
+            }
+            create_playlist_with_id_in(tx, &name, client_uid, now)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO lan_client_uid_map (client_id, client_uid, public_id, created_at)
+                 VALUES (?1, ?2, ?2, ?3)",
+                params![key, client_uid, now],
+            )?;
+            st.mapped = Some(client_uid.clone());
+            st.summary.lists_changed = true;
+            audit_in(
+                tx,
+                now,
+                key,
+                label,
+                Audit::code("playlist_create", 1).list(client_uid, &name),
+            )?;
+            Done::Applied {
+                added: None,
+                skipped: None,
+            }
+        }
+        LibraryOp::PlaylistRename { playlist_id, name } => {
+            let Some(pl) = playlist_by_public_in(tx, playlist_id)? else {
+                return Ok(Done::Dropped("playlist_deleted"));
+            };
+            let Some(name) = clean_playlist_name(name) else {
+                return Ok(Done::Rejected("bad_op"));
+            };
+            if list_name(tx, pl)? == name {
+                return Ok(Done::Already);
+            }
+            crate::library::rename_playlist_in(tx, pl, &name, now)?;
+            st.summary.lists_changed = true;
+            audit_in(
+                tx,
+                now,
+                key,
+                label,
+                Audit::code("playlist_rename", 1).list(playlist_id, &name),
+            )?;
+            Done::Applied {
+                added: None,
+                skipped: None,
+            }
+        }
+        LibraryOp::EntryMove {
+            playlist_id,
+            entry_uid,
+            anchor,
+        } => {
+            let Some(pl) = playlist_by_public_in(tx, playlist_id)? else {
+                return Ok(Done::Dropped("playlist_deleted"));
+            };
+            match move_entry_in(tx, pl, entry_uid, anchor, now)? {
+                EntryMove::Moved => {
+                    if !st.summary.playlists_changed.contains(&pl) {
+                        st.summary.playlists_changed.push(pl);
+                    }
+                    audit_in(
+                        tx,
+                        now,
+                        key,
+                        label,
+                        Audit::code("entry_move", 1).list(playlist_id, &list_name(tx, pl)?),
+                    )?;
+                    Done::Applied {
+                        added: None,
+                        skipped: None,
+                    }
+                }
+                EntryMove::InPlace => Done::Already,
+                EntryMove::Missing => Done::Dropped("entry_deleted"),
+            }
+        }
+        LibraryOp::PlaylistDelete { playlist_id } => {
+            let Some(pl) = playlist_by_public_in(tx, playlist_id)? else {
+                // Already gone: the intent holds.
+                return Ok(Done::Already);
+            };
+            let (name, created_at): (String, i64) = tx.query_row(
+                "SELECT name, created_at FROM playlists WHERE id = ?1",
+                [pl],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let entries: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1",
+                [pl],
+                |r| r.get(0),
+            )?;
+            // A scratch list (a few entries, made a minute ago) is not worth a backup.
+            let scratch =
+                entries < TEMP_LIST_ENTRIES && now.saturating_sub(created_at) < TEMP_LIST_SECS;
+            let mut backup_id = None;
+            if !scratch {
+                // What expired or was restored goes first, and only that: a protected backup is
+                // never pushed out to make room. Nothing is deleted before this check passes.
+                prune_deleted_backups_in(tx, now)?;
+                let tracks = format!("[{}]", current_json(tx, pl)?.join(","));
+                let uids = current_uids_json(tx, pl)?;
+                let size = i64::try_from(tracks.len() + uids.len()).unwrap_or(i64::MAX);
+                let (mine, total, bytes): (i64, i64, i64) = tx.query_row(
+                    "SELECT
+                       COALESCE(SUM(client_id = ?1), 0),
+                       COUNT(*),
+                       COALESCE(SUM(LENGTH(tracks_json) + LENGTH(entry_uids_json)), 0)
+                     FROM lan_deleted_playlist_snapshots",
+                    [key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                if mine >= BACKUPS_PER_CLIENT
+                    || total >= BACKUPS_TOTAL
+                    || bytes.saturating_add(size) > BACKUPS_MAX_BYTES
+                {
+                    return Ok(Done::NotProcessed("backup_quota_full"));
+                }
+                tx.execute(
+                    "INSERT INTO lan_deleted_playlist_snapshots
+                         (public_id, name, client_id, device_label, taken_at, expires_at,
+                          track_count, tracks_json, entry_uids_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        playlist_id,
+                        name,
+                        key,
+                        safe_text(label, 48),
+                        now,
+                        now + DELETED_BACKUP_SECS,
+                        entries,
+                        tracks,
+                        uids
+                    ],
+                )?;
+                backup_id = Some(tx.last_insert_rowid());
+            }
+            delete_playlist_in(tx, pl)?;
+            if scratch {
+                tx.execute(
+                    "DELETE FROM lan_client_uid_map WHERE public_id = ?1",
+                    [playlist_id],
+                )?;
+            }
+            st.summary.lists_changed = true;
+            if let Some(backup_id) = backup_id {
+                st.summary.lists_deleted.push(DeletedList {
+                    backup_id,
+                    name: safe_text(&name, 100),
+                });
+            }
+            audit_in(
+                tx,
+                now,
+                key,
+                label,
+                Audit::code("playlist_delete", 1)
+                    .list(playlist_id, &name)
+                    .deleted_lists(1),
+            )?;
+            Done::Applied {
+                added: None,
+                skipped: None,
+            }
+        }
+        LibraryOp::LikesImport { items } => {
+            let mut tracks = Vec::new();
+            let mut skipped = 0u32;
+            for it in items {
+                match resolve_track(tx, it, env)? {
+                    Resolved::Track(t) => tracks.push(t),
+                    Resolved::Unavailable => skipped += 1,
+                }
+            }
+            if tracks.is_empty() {
+                return Ok(Done::Dropped("track_unavailable"));
+            }
+            let mut count: i64 = tx.query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?;
+            let mut added = 0u32;
+            let mut full = false;
+            for t in &tracks {
+                let exists = tx
+                    .query_row(
+                        "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2",
+                        params![t.provider, t.id],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                if exists {
+                    skipped += 1;
+                } else if count >= Store::MAX_MIRROR_LIKES as i64 {
+                    full = true;
+                    skipped += 1;
+                } else if like_in(tx, t, now)? {
+                    count += 1;
+                    added += 1;
+                }
+            }
+            if added == 0 {
+                return Ok(if full {
+                    Done::Rejected("quota")
+                } else {
+                    Done::Already
+                });
+            }
+            st.summary.likes_changed = true;
+            audit_in(
+                tx,
+                now,
+                key,
+                label,
+                Audit::code("likes_import", i64::from(added)),
+            )?;
+            Done::Applied {
+                added: Some(added),
+                skipped: Some(skipped),
+            }
+        }
     })
+}
+
+fn list_name(tx: &rusqlite::Transaction<'_>, pl: i64) -> anyhow::Result<String> {
+    Ok(
+        tx.query_row("SELECT name FROM playlists WHERE id = ?1", [pl], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// One row of the audit log (what the Devices screen lists and the warnings count).
+struct Audit<'a> {
+    code: &'a str,
+    count: i64,
+    removed: i64,
+    deleted_lists: i64,
+    list: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> Audit<'a> {
+    fn code(code: &'a str, count: i64) -> Self {
+        Self {
+            code,
+            count,
+            removed: 0,
+            deleted_lists: 0,
+            list: None,
+        }
+    }
+
+    fn list(mut self, public_id: &'a str, name: &'a str) -> Self {
+        self.list = Some((public_id, name));
+        self
+    }
+
+    fn deleted_lists(mut self, n: i64) -> Self {
+        self.deleted_lists = n;
+        self
+    }
+}
+
+fn audit_in(
+    tx: &rusqlite::Transaction<'_>,
+    now: i64,
+    key: &str,
+    label: &str,
+    a: Audit<'_>,
+) -> anyhow::Result<()> {
+    let (public, name) = a
+        .list
+        .map_or((None, None), |(p, n)| (Some(p), Some(safe_text(n, 100))));
+    tx.execute(
+        "INSERT INTO lan_audit_log
+             (at, client_id, device_label, summary_code, count, removed_count,
+              deleted_playlists_count, playlist_public_id, target_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            now,
+            key,
+            safe_text(label, 48),
+            a.code,
+            a.count,
+            a.removed,
+            a.deleted_lists,
+            public,
+            name
+        ],
+    )?;
+    Ok(())
+}
+
+/// Backups that expired (14 days) or were restored are dropped, and the `client_uid` rows of
+/// lists that are neither alive nor backed up go with them.
+fn prune_deleted_backups_in(tx: &rusqlite::Transaction<'_>, now: i64) -> anyhow::Result<()> {
+    tx.execute(
+        "DELETE FROM lan_deleted_playlist_snapshots
+         WHERE expires_at <= ?1 OR restored_at IS NOT NULL",
+        [now],
+    )?;
+    tx.execute(
+        "DELETE FROM lan_client_uid_map
+         WHERE public_id NOT IN (SELECT public_id FROM playlists WHERE public_id IS NOT NULL)
+           AND public_id NOT IN (SELECT public_id FROM lan_deleted_playlist_snapshots)",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Lists phones deleted within the window, host wide; `Some(n)` when over the limit.
+fn mass_deleted_in(tx: &rusqlite::Transaction<'_>, now: i64) -> anyhow::Result<Option<i64>> {
+    let n: i64 = tx.query_row(
+        "SELECT COALESCE(SUM(deleted_playlists_count), 0) FROM lan_audit_log WHERE at >= ?1",
+        [now - DESTRUCTIVE_WINDOW_SECS],
+        |r| r.get(0),
+    )?;
+    Ok((n > DESTRUCTIVE_DELETED_LISTS_LIMIT).then_some(n))
 }
 
 fn device_state_in(
@@ -855,6 +1333,7 @@ impl Store {
         let mut st = BatchState {
             snapshotted: HashSet::new(),
             summary: LibraryEditSummary::default(),
+            mapped: None,
         };
         let mut results: Vec<OpResult> = Vec::with_capacity(req.ops.len());
         let mut client_key = req.device_id.to_string();
@@ -961,6 +1440,19 @@ impl Store {
             }
             let done = tri!(run_op(&tx, &parsed, env, &mut st, &client_key, &label, now));
             let (mut result, mutated) = match done {
+                Done::NotProcessed(code) => {
+                    // Nothing was written for it (the check comes before any change); the
+                    // client binding made above is kept. The batch stops: the phone pauses
+                    // this op and the ones behind it.
+                    tri!(tx.commit());
+                    drop(conn);
+                    if code == "backup_quota_full" {
+                        st.summary.backup_quota_full = true;
+                    }
+                    stopped = Some(code);
+                    results.push(OpResult::not_processed(&raw.op_id, code));
+                    continue;
+                }
                 Done::Rejected(code) => {
                     // Nothing was written for it (a rejection returns before any write); the
                     // client binding made above is kept.
@@ -989,6 +1481,7 @@ impl Store {
                     )
                 }
             };
+            result.mapped_playlist_id = st.mapped.take();
             let written = (|| -> anyhow::Result<i64> {
                 tx.execute(
                     "INSERT INTO lan_op_log (client_id, op_id, applied_at, status_json)
@@ -1051,8 +1544,12 @@ impl Store {
                 )?;
             }
             prune_op_log_ceiling_in(&tx, &client_key, now)?;
+            prune_deleted_backups_in(&tx, now)?;
             if st.summary.entries_removed > 0 {
                 st.summary.destructive = destructive_in(&tx, &client_key, now)?;
+            }
+            if !st.summary.lists_deleted.is_empty() {
+                st.summary.mass_deleted_lists = mass_deleted_in(&tx, now)?;
             }
         }
         let applied: i64 = tx
@@ -1072,6 +1569,134 @@ impl Store {
             error,
             db_failed,
         })
+    }
+}
+
+/// One line of the edit history the Devices screen shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub at: i64,
+    pub device_label: String,
+    /// `like_set`, `entries_add`, `playlist_delete` ...
+    pub code: String,
+    pub count: i64,
+    pub target_name: Option<String>,
+}
+
+/// A deleted playlist's backup (alive: not restored, not expired).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedBackup {
+    pub id: i64,
+    pub public_id: String,
+    pub name: String,
+    pub device_label: String,
+    pub taken_at: i64,
+    pub expires_at: i64,
+    pub track_count: i64,
+}
+
+impl Store {
+    /// The newest edits phones made, newest first.
+    pub fn lan_audit_recent(&self, limit: usize) -> anyhow::Result<Vec<AuditEntry>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, at, device_label, summary_code, count, target_name
+             FROM lan_audit_log ORDER BY id DESC LIMIT ?1",
+        )?;
+        Ok(stmt
+            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
+                Ok(AuditEntry {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    device_label: r.get(2)?,
+                    code: r.get(3)?,
+                    count: r.get(4)?,
+                    target_name: r.get(5)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Backups of playlists phones deleted that can still be restored, newest first.
+    pub fn lan_deleted_backups(&self) -> anyhow::Result<Vec<DeletedBackup>> {
+        let now = self.now();
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, public_id, name, device_label, taken_at, expires_at, track_count
+             FROM lan_deleted_playlist_snapshots
+             WHERE restored_at IS NULL AND expires_at > ?1 ORDER BY id DESC",
+        )?;
+        Ok(stmt
+            .query_map([now], |r| {
+                Ok(DeletedBackup {
+                    id: r.get(0)?,
+                    public_id: r.get(1)?,
+                    name: r.get(2)?,
+                    device_label: r.get(3)?,
+                    taken_at: r.get(4)?,
+                    expires_at: r.get(5)?,
+                    track_count: r.get(6)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Brings a deleted playlist back with the very `public_id` and entry ids it had (phones
+    /// that still hold ops for it, or a mirror of it, find it again). The backup row is marked
+    /// restored. This is a desktop write: the host's watcher counts it like any other.
+    pub fn lan_restore_deleted_playlist(&self, backup_id: i64) -> anyhow::Result<i64> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, String, String)> = tx
+            .query_row(
+                "SELECT public_id, name, tracks_json, entry_uids_json
+                 FROM lan_deleted_playlist_snapshots
+                 WHERE id = ?1 AND restored_at IS NULL AND expires_at > ?2",
+                params![backup_id, now],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((public_id, name, tracks_json, uids_json)) = row else {
+            anyhow::bail!("yedek bulunamadı ya da süresi doldu");
+        };
+        if playlist_by_public_in(&tx, &public_id)?.is_some() {
+            anyhow::bail!("bu liste zaten var");
+        }
+        let tracks: Vec<Track> = serde_json::from_str(&tracks_json)?;
+        let uids: Vec<Option<String>> = serde_json::from_str(&uids_json).unwrap_or_default();
+        let id = create_playlist_with_id_in(&tx, &name, &public_id, now)?;
+        if !tracks.is_empty() {
+            add_entries_with_uids_in(&tx, id, &tracks, Some(&uids), now)?;
+        }
+        tx.execute(
+            "UPDATE lan_deleted_playlist_snapshots SET restored_at = ?1 WHERE id = ?2",
+            params![now, backup_id],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Frees the backup space: drops every backup (or the one given) for good.
+    pub fn lan_discard_deleted_backups(&self, only: Option<i64>) -> anyhow::Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let n = match only {
+            Some(id) => tx.execute(
+                "DELETE FROM lan_deleted_playlist_snapshots WHERE id = ?1",
+                [id],
+            )?,
+            None => tx.execute("DELETE FROM lan_deleted_playlist_snapshots", [])?,
+        };
+        tx.execute(
+            "DELETE FROM lan_client_uid_map
+             WHERE public_id NOT IN (SELECT public_id FROM playlists WHERE public_id IS NOT NULL)
+               AND public_id NOT IN (SELECT public_id FROM lan_deleted_playlist_snapshots)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(n)
     }
 }
 
@@ -1414,7 +2039,8 @@ mod tests {
         assert_eq!(noop.results[0].status, OpStatus::AlreadyApplied);
         assert_eq!(s.lan_library_seq_gen().unwrap().0, seq_now);
 
-        // Unknown kinds and unsupported anchors are per-op rejections, the rest goes on.
+        // A malformed op of a known kind (here a create without its uid) and a truly unknown
+        // kind are per-op rejections, the rest goes on; a Start anchor is valid since slice 2.
         let mixed = run(
             &s,
             None,
@@ -1429,8 +2055,10 @@ mod tests {
                 raw(7, json!({"kind":"like_set","track":optrack(4)})),
             ],
         );
-        assert_eq!(mixed.results[0].code.as_deref(), Some("unsupported_kind"));
-        assert_eq!(mixed.results[1].code.as_deref(), Some("unsupported_anchor"));
+        assert_eq!(mixed.results[0].code.as_deref(), Some("bad_op"));
+        assert_eq!(mixed.results[1].status, OpStatus::Applied);
+        let unknown = run(&s, None, 0, &[raw(8, json!({"kind":"teleport"}))]);
+        assert_eq!(unknown.results[0].code.as_deref(), Some("unsupported_kind"));
         assert_eq!(mixed.results[2].status, OpStatus::Applied);
     }
 
@@ -1561,7 +2189,8 @@ mod tests {
         assert_eq!(s.liked_count().unwrap(), 2);
         s.lan_set_device_edit(DEV, true).unwrap();
 
-        // Anchors other than the end are refused per op (slice 1), and a bad item list too.
+        // An anchor entry that is not (or no longer) in the list means the end (slice 2), a
+        // malformed anchor and a bad item list are refused per op.
         let pl = s.create_playlist("L", None).unwrap();
         let public = public_of(&s, pl);
         let bad = run(
@@ -1598,15 +2227,13 @@ mod tests {
             .collect();
         assert_eq!(
             codes,
-            [
-                "unsupported_anchor",
-                "bad_op",
-                "bad_op",
-                "foreign_lan_track",
-                "bad_op"
-            ]
+            ["", "bad_op", "bad_op", "foreign_lan_track", "bad_op"]
         );
-        assert!(s.playlist_entries(pl).unwrap().is_empty());
+        assert_eq!(
+            s.playlist_entries(pl).unwrap().len(),
+            1,
+            "only the valid first add landed"
+        );
         // Over the item cap of one op.
         let many: Vec<Value> = (0..=MAX_ITEMS_PER_OP as u32)
             .map(|n| json!({"entry_uid": uid(100 + n), "track": optrack(n)}))
@@ -1923,6 +2550,402 @@ mod tests {
             &[raw(900, json!({"kind":"like_set","track":optrack(900)}))],
         );
         assert!(likes.summary.destructive.is_none());
+    }
+
+    // ----- slice 2 -----
+
+    fn clocked_store() -> (Store, std::sync::Arc<std::sync::atomic::AtomicI64>) {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let now = std::sync::Arc::new(AtomicI64::new(1_700_000_000));
+        let c = now.clone();
+        let s = store_with_device(true)
+            .with_clock(std::sync::Arc::new(move || c.load(Ordering::SeqCst)));
+        (s, now)
+    }
+
+    fn order(s: &Store, public: &str) -> Vec<String> {
+        let pl: i64 = s
+            .conn()
+            .query_row(
+                "SELECT id FROM playlists WHERE public_id = ?1",
+                [public],
+                |r| r.get(0),
+            )
+            .unwrap();
+        s.playlist_entries(pl)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.entry_uid.unwrap())
+            .collect()
+    }
+
+    fn add_op(list: &str, n: u32, anchor: Value) -> Value {
+        json!({"kind":"entries_add","playlist_id":list,
+               "items":[{"entry_uid":uid(n),"track":optrack(n)}],"anchor":anchor})
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T12_offline_create_add_move_rename_uid_conflict_and_legacy_null_uid_restore() {
+        let s = store_with_device(true);
+        let list = uid(500);
+        // The whole offline chain in one batch: create, adds at every anchor, move, rename.
+        let r = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[
+                raw(
+                    1,
+                    json!({"kind":"playlist_create","client_uid":list,"name":"  Yol  "}),
+                ),
+                raw(2, add_op(&list, 1, json!({"pos":"end"}))),
+                raw(3, add_op(&list, 2, json!({"pos":"end"}))),
+                raw(4, add_op(&list, 3, json!({"pos":"end"}))),
+                raw(5, add_op(&list, 4, json!({"pos":"start"}))),
+                raw(
+                    6,
+                    add_op(&list, 5, json!({"pos":"after","entry_uid":uid(1)})),
+                ),
+                raw(
+                    7,
+                    json!({"kind":"entry_move","playlist_id":list,"entry_uid":uid(3),"anchor":{"pos":"start"}}),
+                ),
+                raw(
+                    8,
+                    json!({"kind":"entry_move","playlist_id":list,"entry_uid":uid(4),"anchor":{"pos":"after","entry_uid":uid(2)}}),
+                ),
+                raw(
+                    9,
+                    json!({"kind":"playlist_rename","playlist_id":list,"name":"Yol 2"}),
+                ),
+            ],
+        );
+        assert!(
+            r.results.iter().all(|x| x.status == OpStatus::Applied),
+            "{:?}",
+            r.results
+        );
+        assert_eq!(
+            r.results[0].mapped_playlist_id.as_deref(),
+            Some(list.as_str())
+        );
+        // [4,1,5,2,3] -> move 3 to start -> [3,4,1,5,2] -> move 4 after 2 -> [3,1,5,2,4]
+        assert_eq!(order(&s, &list), [uid(3), uid(1), uid(5), uid(2), uid(4)]);
+        let name: String = s
+            .conn()
+            .query_row(
+                "SELECT name FROM playlists WHERE public_id = ?1",
+                [&list],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(name, "Yol 2");
+
+        // Same ops again (a retry): nothing moves, nothing doubles.
+        let again = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[
+                raw(
+                    1,
+                    json!({"kind":"playlist_create","client_uid":list,"name":"Yol"}),
+                ),
+                raw(
+                    7,
+                    json!({"kind":"entry_move","playlist_id":list,"entry_uid":uid(3),"anchor":{"pos":"start"}}),
+                ),
+            ],
+        );
+        assert!(
+            again
+                .results
+                .iter()
+                .all(|x| x.status == OpStatus::AlreadyApplied)
+        );
+        assert_eq!(order(&s, &list).len(), 5);
+
+        // A create that names a list somebody else already owns is refused.
+        let other = s.create_playlist("Başkasının", None).unwrap();
+        let theirs = public_of(&s, other);
+        let c = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                20,
+                json!({"kind":"playlist_create","client_uid":theirs,"name":"x"}),
+            )],
+        );
+        assert_eq!(c.results[0].status, OpStatus::Rejected);
+        assert_eq!(c.results[0].code.as_deref(), Some("uid_conflict"));
+
+        // A deleted anchor means the end; a move of a gone entry is dropped.
+        let del = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                21,
+                json!({"kind":"entry_remove","playlist_id":list,"entry_uid":uid(2)}),
+            )],
+        );
+        assert_eq!(del.results[0].status, OpStatus::Applied);
+        let at = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                22,
+                add_op(&list, 6, json!({"pos":"after","entry_uid":uid(2)})),
+            )],
+        );
+        assert_eq!(at.results[0].status, OpStatus::Applied);
+        assert_eq!(order(&s, &list).last().unwrap(), &uid(6));
+        let mv = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                23,
+                json!({"kind":"entry_move","playlist_id":list,"entry_uid":uid(2),"anchor":{"pos":"end"}}),
+            )],
+        );
+        assert_eq!(mv.results[0].status, OpStatus::Dropped);
+        assert_eq!(mv.results[0].reason.as_deref(), Some("entry_deleted"));
+
+        // An old snapshot without entry uids brings every entry back under a new id: an op
+        // naming a pre-restore entry is dropped (`entry_replaced`) when its song is back, and
+        // `Already` when it is not.
+        let pl: i64 = s
+            .conn()
+            .query_row(
+                "SELECT id FROM playlists WHERE public_id = ?1",
+                [&list],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let before = order(&s, &list);
+        assert!(s.snapshot_playlist(pl, SnapshotReason::Daily).unwrap());
+        let snap = s.playlist_snapshots(pl).unwrap()[0].id;
+        s.conn()
+            .execute(
+                "UPDATE playlist_snapshots SET entry_uids_json = NULL WHERE id = ?1",
+                [snap],
+            )
+            .unwrap();
+        s.restore_playlist_snapshot(pl, snap).unwrap();
+        let after = order(&s, &list);
+        assert_eq!(after.len(), before.len());
+        assert!(
+            after.iter().all(|u| !before.contains(u)),
+            "restore gave new entry ids"
+        );
+        let rm = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                24,
+                json!({"kind":"entry_remove","playlist_id":list,"entry_uid":before[0],
+                              "track_hint":{"kind":"ytmusic","id":"abcdefg0003"}}),
+            )],
+        );
+        assert_eq!(rm.results[0].reason.as_deref(), Some("entry_replaced"));
+        assert_eq!(order(&s, &list).len(), before.len(), "nothing was removed");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T13_playlist_delete_undo_preserves_ids_reservation_and_backup_quota_pause() {
+        use std::sync::atomic::Ordering;
+        let (s, now) = clocked_store();
+        let list = uid(600);
+        let mk = |n: u32, name: &str, items: u32| {
+            let mut ops = vec![raw(
+                n,
+                json!({"kind":"playlist_create","client_uid":list_id(n),"name":name}),
+            )];
+            for i in 0..items {
+                ops.push(raw(
+                    n * 10 + i + 100,
+                    add_op(&list_id(n), n * 10 + i, json!({"pos":"end"})),
+                ));
+            }
+            ops
+        };
+        fn list_id(n: u32) -> String {
+            uid(600 + n)
+        }
+        let _ = list;
+        let r = run(&s, Some(CLIENT), 0, &mk(1, "Silinecek", 4));
+        assert!(r.results.iter().all(|x| x.status == OpStatus::Applied));
+        let public = list_id(1);
+        let before = order(&s, &public);
+        now.fetch_add(120, Ordering::SeqCst);
+
+        // Delete: a backup, a destructive-count audit row, the list is gone.
+        let d = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                50,
+                json!({"kind":"playlist_delete","playlist_id":public}),
+            )],
+        );
+        assert_eq!(d.results[0].status, OpStatus::Applied);
+        assert_eq!(d.summary.lists_deleted.len(), 1);
+        assert!(order_missing(&s, &public));
+        // The same id cannot be made again by anyone while the backup lives.
+        let squat = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                51,
+                json!({"kind":"playlist_create","client_uid":public,"name":"Yeni"}),
+            )],
+        );
+        assert_eq!(squat.results[0].code.as_deref(), Some("uid_conflict"));
+
+        // Undo: same public id, same entry ids, same order.
+        let backup = d.summary.lists_deleted[0].backup_id;
+        s.lan_restore_deleted_playlist(backup).unwrap();
+        assert_eq!(order(&s, &public), before);
+        assert!(
+            s.lan_deleted_backups().unwrap().is_empty(),
+            "a restored backup is spent"
+        );
+
+        // After 14 days an unrestored backup expires and the id is free again.
+        let d2 = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                52,
+                json!({"kind":"playlist_delete","playlist_id":public}),
+            )],
+        );
+        assert_eq!(d2.results[0].status, OpStatus::Applied);
+        now.fetch_add(DELETED_BACKUP_SECS + 5, Ordering::SeqCst);
+        let again = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                53,
+                json!({"kind":"playlist_create","client_uid":public,"name":"Yeni"}),
+            )],
+        );
+        assert_eq!(again.results[0].status, OpStatus::Applied);
+    }
+
+    fn order_missing(s: &Store, public: &str) -> bool {
+        s.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM playlists WHERE public_id = ?1",
+                [public],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            == 0
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T13b_backup_quota_full_never_evicts_and_mass_delete_warns() {
+        use std::sync::atomic::Ordering;
+        let (s, now) = clocked_store();
+        // A client may hold at most BACKUPS_PER_CLIENT backups; the next delete is held back,
+        // the list stays, and no older backup is thrown out to make room.
+        let mut ids = Vec::new();
+        for n in 0..=(BACKUPS_PER_CLIENT as u32) {
+            let id = uid(700 + n);
+            let r = run(
+                &s,
+                Some(CLIENT),
+                0,
+                &[
+                    raw(
+                        10 + n * 3,
+                        json!({"kind":"playlist_create","client_uid":id,"name":format!("L{n}")}),
+                    ),
+                    raw(11 + n * 3, add_op(&id, 2000 + n * 3, json!({"pos":"end"}))),
+                    raw(12 + n * 3, add_op(&id, 2001 + n * 3, json!({"pos":"end"}))),
+                ],
+            );
+            assert!(r.results.iter().all(|x| x.status == OpStatus::Applied));
+            // Three entries make it more than a scratch list.
+            let r = run(
+                &s,
+                Some(CLIENT),
+                0,
+                &[raw(400 + n, add_op(&id, 3000 + n, json!({"pos":"end"})))],
+            );
+            assert_eq!(r.results[0].status, OpStatus::Applied);
+            ids.push(id);
+        }
+        now.fetch_add(120, Ordering::SeqCst);
+        let mut last = None;
+        for (n, id) in ids.iter().enumerate() {
+            let r = run(
+                &s,
+                Some(CLIENT),
+                0,
+                &[raw(
+                    900 + n as u32,
+                    json!({"kind":"playlist_delete","playlist_id":id}),
+                )],
+            );
+            last = Some(r);
+            if n < BACKUPS_PER_CLIENT as usize {
+                assert_eq!(
+                    last.as_ref().unwrap().results[0].status,
+                    OpStatus::Applied,
+                    "delete {n}"
+                );
+            }
+            if n == 8 {
+                // More than DESTRUCTIVE_DELETED_LISTS_LIMIT lists inside ten minutes.
+                assert!(
+                    last.as_ref().unwrap().summary.mass_deleted_lists.unwrap()
+                        > DESTRUCTIVE_DELETED_LISTS_LIMIT
+                );
+            }
+        }
+        let last = last.unwrap();
+        assert_eq!(last.results[0].status, OpStatus::NotProcessed);
+        assert_eq!(last.results[0].code.as_deref(), Some("backup_quota_full"));
+        assert!(last.summary.backup_quota_full);
+        assert!(
+            !order_missing(&s, ids.last().unwrap()),
+            "the list was not deleted"
+        );
+        assert_eq!(
+            s.lan_deleted_backups().unwrap().len() as i64,
+            BACKUPS_PER_CLIENT
+        );
+        assert!(
+            s.lan_audit_recent(5)
+                .unwrap()
+                .iter()
+                .any(|a| a.code == "playlist_delete")
+        );
+        // Freeing space lets the held-back delete through.
+        s.lan_discard_deleted_backups(None).unwrap();
+        let r = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[raw(
+                999,
+                json!({"kind":"playlist_delete","playlist_id":ids.last().unwrap()}),
+            )],
+        );
+        assert_eq!(r.results[0].status, OpStatus::Applied);
     }
 
     #[test]

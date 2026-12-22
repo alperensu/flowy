@@ -277,14 +277,14 @@ struct IdOnly {
     id: String,
 }
 
-fn current_json(tx: &rusqlite::Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+pub(crate) fn current_json(tx: &rusqlite::Connection, id: i64) -> rusqlite::Result<Vec<String>> {
     let mut stmt =
         tx.prepare("SELECT json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position")?;
     stmt.query_map([id], |r| r.get::<_, String>(0))?.collect()
 }
 
 /// The entry ids in list order (`null` where a row has none), as a JSON array.
-fn current_uids_json(tx: &rusqlite::Connection, id: i64) -> rusqlite::Result<String> {
+pub(crate) fn current_uids_json(tx: &rusqlite::Connection, id: i64) -> rusqlite::Result<String> {
     let mut stmt = tx.prepare(
         "SELECT entry_uid FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
     )?;

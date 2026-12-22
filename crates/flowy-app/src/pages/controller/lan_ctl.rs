@@ -212,6 +212,7 @@ impl PagesCtl {
                 )],
             ));
         }
+        let view_is_playlist = matches!(view, LanView::Playlist(_));
         // Eski liste uyarısı kısaltılmasın diye başlığın altındaki satırda gösterilir.
         let title = match view {
             LanView::All => rec.label.clone(),
@@ -241,6 +242,14 @@ impl PagesCtl {
         let id = self.route.1.clone();
         ui.global::<DetailState>().set_kind("lanhost".into());
         self.show_detail(Page::Playlist, &id, vm);
+        // Telefondan düzenlenebilen hesap listesi: başlıkta "…" menüsü (ad değiştir, sil).
+        let editable = view_is_playlist
+            && super::super::devices::service().is_some_and(|s| {
+                let st = s.receiver().store();
+                crate::account_edit::playlist_editable(st, &rec.host_id)
+                    && crate::account_edit::playlists_supported(st, &rec.host_id)
+            });
+        ui.global::<DetailState>().set_account_edit(editable);
     }
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.

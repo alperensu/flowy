@@ -3216,21 +3216,16 @@ mod account {
                 op_id: uid_n(1),
                 base_revision: 0,
                 client_ts_ms: 0,
-                op: serde_json::to_value(LibraryOp::EntriesAdd {
-                    playlist_id: public.clone(),
-                    items: vec![OpEntryAdd {
-                        entry_uid: uid_n(5),
-                        track: yt(1),
-                    }],
-                    anchor: Anchor::Start,
-                })
-                .unwrap(),
+                // An anchor that is not an entry id is refused (slice 2 knows every anchor).
+                op: serde_json::json!({"kind":"entries_add","playlist_id":public,
+                    "items":[{"entry_uid":uid_n(5),"track":serde_json::to_value(yt(1)).unwrap()}],
+                    "anchor":{"pos":"after","entry_uid":"junk"}}),
             },
             RawOp {
                 op_id: uid_n(2),
                 base_revision: 0,
                 client_ts_ms: 0,
-                op: serde_json::json!({"kind":"playlist_delete","playlist_id":public}),
+                op: serde_json::json!({"kind":"teleport","playlist_id":public}),
             },
         ];
         let r = client2
@@ -3241,7 +3236,7 @@ mod account {
             })
             .unwrap();
         assert_eq!(r.results[0].status, OpStatus::Rejected);
-        assert_eq!(r.results[0].code.as_deref(), Some("unsupported_anchor"));
+        assert_eq!(r.results[0].code.as_deref(), Some("bad_op"));
         assert_eq!(r.results[1].code.as_deref(), Some("unsupported_kind"));
         assert_eq!(fx2.host_store.playlist_entries(pl).unwrap().len(), 0);
         // Revoked mid-session: the next batch is refused as a whole and nothing is applied.
@@ -3908,6 +3903,7 @@ mod account {
                 skipped: None,
                 reason: None,
                 code: Some("quota".into()),
+                mapped_playlist_id: None,
             },
             flowy_lan::wire::OpResult {
                 op_id: ids[1].clone(),
@@ -3917,6 +3913,7 @@ mod account {
                 skipped: None,
                 reason: None,
                 code: None,
+                mapped_playlist_id: None,
             },
         ];
         let applied = store
@@ -4082,6 +4079,236 @@ mod account {
         }
         assert!(truncated);
         assert_eq!(lists, 10_000);
+    }
+
+    /// A second paired, edit-enabled phone of the same host: `(receiver, its store, host id)`.
+    fn second_phone(fx: &Fixture) -> (Arc<LanReceiver>, Store, String) {
+        let (_offer, pairing) = fx.host.open_pairing().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let receiver = Arc::new(LanReceiver::new(
+            store.clone(),
+            Arc::new(MemoryTokenStore::default()),
+            fx._dir.path().join("offline2"),
+            ReceiverConfig {
+                allow_loopback: true,
+                ..ReceiverConfig::default()
+            },
+        ));
+        let rec = receiver.pair(&pairing, "Telefon 2").unwrap();
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (_, out) = receiver.hello(&rec.host_id).unwrap();
+        assert!(out.edits);
+        receiver.refresh(&rec.host_id).unwrap();
+        (receiver, store, rec.host_id)
+    }
+
+    fn mirror_lists(store: &Store, host: &str) -> Vec<(String, u32)> {
+        let mut v: Vec<(String, u32)> = store
+            .lan_mirror_playlists(host)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.name, p.track_count))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T14_two_phones_concurrent_edits_and_tolerant_refresh_under_load() {
+        let (fx, hid, _) = editable();
+        let (r2, store2, hid2) = second_phone(&fx);
+        let shared = fx.host_store.create_playlist("Ortak", None).unwrap();
+        fx.host_store.add_to_playlist(shared, &[track(1)]).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        r2.refresh(&hid2).unwrap();
+        let shared_public = fx
+            .host_store
+            .lan_account_playlist_public(shared)
+            .unwrap()
+            .unwrap();
+
+        // Both phones edit offline: each makes its own list and both add to the shared one.
+        let (l1, l2) = (uid_n(901), uid_n(902));
+        enqueue(
+            &fx,
+            &hid,
+            vec![
+                LibraryOp::PlaylistCreate {
+                    client_uid: l1.clone(),
+                    name: "Birinci".into(),
+                },
+                LibraryOp::EntriesAdd {
+                    playlist_id: l1.clone(),
+                    items: vec![OpEntryAdd {
+                        entry_uid: uid_n(11),
+                        track: yt(11),
+                    }],
+                    anchor: Anchor::End,
+                },
+                LibraryOp::EntriesAdd {
+                    playlist_id: shared_public.clone(),
+                    items: vec![OpEntryAdd {
+                        entry_uid: uid_n(12),
+                        track: yt(12),
+                    }],
+                    anchor: Anchor::Start,
+                },
+            ],
+        );
+        store2
+            .lan_outbox_enqueue(
+                &hid2,
+                vec![
+                    LibraryOp::PlaylistCreate {
+                        client_uid: l2.clone(),
+                        name: "İkinci".into(),
+                    },
+                    LibraryOp::EntriesAdd {
+                        playlist_id: l2.clone(),
+                        items: vec![OpEntryAdd {
+                            entry_uid: uid_n(21),
+                            track: yt(21),
+                        }],
+                        anchor: Anchor::End,
+                    },
+                    LibraryOp::EntriesAdd {
+                        playlist_id: shared_public.clone(),
+                        items: vec![OpEntryAdd {
+                            entry_uid: uid_n(22),
+                            track: yt(22),
+                        }],
+                        anchor: Anchor::End,
+                    },
+                ],
+            )
+            .unwrap()
+            .unwrap();
+        // The overlay shows each phone its own new list at once, before anything was sent.
+        assert!(
+            mirror_lists(&fx.recv_store, &hid)
+                .iter()
+                .any(|(n, c)| n == "Birinci" && *c == 1)
+        );
+        assert!(
+            !mirror_lists(&fx.recv_store, &hid)
+                .iter()
+                .any(|(n, _)| n == "İkinci")
+        );
+        fx.receiver.flush_outbox(&hid).unwrap();
+        r2.flush_outbox(&hid2).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        r2.refresh(&hid2).unwrap();
+        // Converged: both phones see the same lists with the same sizes, and the host agrees.
+        assert_eq!(
+            mirror_lists(&fx.recv_store, &hid),
+            mirror_lists(&store2, &hid2)
+        );
+        let names: Vec<String> = mirror_lists(&fx.recv_store, &hid)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert!(names.contains(&"Birinci".to_string()) && names.contains(&"İkinci".to_string()));
+        let entries = |s: &Store, h: &str| -> Vec<String> {
+            s.lan_mirror_playlist_entries_effective(h, &shared_public)
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| e.uid)
+                .collect()
+        };
+        let a = entries(&fx.recv_store, &hid);
+        assert_eq!(a, entries(&store2, &hid2));
+        assert_eq!(a.len(), 3);
+        assert_eq!(a.first(), Some(&uid_n(12)), "the Start add is first");
+        assert_eq!(a.last(), Some(&uid_n(22)), "the End add is last");
+        assert_eq!(
+            fx.recv_store.lan_outbox_summary(&hid).unwrap().waiting,
+            0,
+            "nothing is left in the outbox"
+        );
+
+        // A multi-page refresh under heavy writes ends (never a stale cursor, no livelock).
+        let client = fx.receiver.client(&hid).unwrap();
+        for i in 0..30 {
+            fx.host_store
+                .create_playlist_with_tracks(&format!("Yük {i}"), None, &[track(100 + i)])
+                .unwrap();
+        }
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        let mut seen = 0usize;
+        loop {
+            let page = client
+                .catalog_account(None, None, cursor.as_deref(), 4)
+                .unwrap();
+            pages += 1;
+            assert!(pages < 200, "the walk must end");
+            // Every page a write lands: a new list and a removed one.
+            let pl = fx
+                .host_store
+                .create_playlist(&format!("Yazım {pages}"), None)
+                .unwrap();
+            fx.host_store
+                .add_to_playlist(pl, &[track(300 + pages)])
+                .unwrap();
+            seen += page
+                .rows
+                .iter()
+                .filter(|r| matches!(r, flowy_lan::wire::CatalogRow::Playlist { .. }))
+                .count();
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(seen >= 30);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T14b_incremental_refresh_copies_untouched_lists_and_falls_back_to_full() {
+        let (fx, hid, _) = editable();
+        for i in 0..6u32 {
+            let tracks: Vec<Track> = (0..3).map(|k| track(i * 10 + k)).collect();
+            fx.host_store
+                .create_playlist_with_tracks(&format!("Liste {i}"), None, &tracks)
+                .unwrap();
+        }
+        // Lists must be older than the refresh that records the token.
+        std::thread::sleep(Duration::from_millis(1100));
+        let first = fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(first.copied_lists, 0, "the first refresh is a full one");
+        std::thread::sleep(Duration::from_millis(1100));
+        // One list changes, the rest stays: the next refresh copies the others.
+        let touched = fx.host_store.playlists().unwrap()[2].id;
+        fx.host_store
+            .add_to_playlist(touched, &[track(900)])
+            .unwrap();
+        let before = mirror_lists(&fx.recv_store, &hid);
+        let second = fx.receiver.refresh(&hid).unwrap();
+        assert!(!second.unchanged);
+        assert_eq!(second.copied_lists, 5, "{second:?}");
+        let after = mirror_lists(&fx.recv_store, &hid);
+        assert_ne!(before, after);
+        assert_eq!(after.iter().map(|(_, c)| *c).sum::<u32>(), 19);
+        // Every list still has all its entries after the copy.
+        for p in fx.recv_store.lan_mirror_playlists(&hid).unwrap() {
+            let n = fx
+                .recv_store
+                .lan_mirror_playlist_entries_effective(&hid, &p.playlist_id)
+                .unwrap()
+                .len();
+            assert_eq!(n as u32, p.track_count, "{}", p.name);
+        }
+        // A token that does not belong to this host state is treated as a full refresh.
+        fx.recv_store
+            .lan_scan_token_put(&hid, "1-999999", false, 1_700_000_000);
+        std::thread::sleep(Duration::from_millis(1100));
+        fx.host_store
+            .add_to_playlist(touched, &[track(901)])
+            .unwrap();
+        let third = fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(third.copied_lists, 0, "{third:?}");
     }
 
     /// Records what the owner was shown and answers as told.

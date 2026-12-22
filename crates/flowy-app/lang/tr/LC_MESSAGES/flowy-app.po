@@ -783,6 +783,10 @@ msgstr "Bağlı hesap: "
 msgid "Başa dön"
 msgstr "Başa dön"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Başa taşı"
+msgstr "Başa taşı"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Başarısız şarkıları tekrar dene"
 msgstr "Başarısız şarkıları tekrar dene"
@@ -969,6 +973,14 @@ msgstr "Bildirimler"
 msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
 msgstr "Bilgisayar çalmayı yönetmene izin vermiyor."
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
+msgstr "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bilgisayardaki liste"
+msgstr "Bilgisayardaki liste"
+
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
 msgstr "Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -988,6 +1000,10 @@ msgstr "Bilinmiyor"
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin."
 msgstr "Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bir aşağı taşı"
+msgstr "Bir aşağı taşı"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bir bant elle değişince seçim “Özel”e geçer."
@@ -1024,6 +1040,10 @@ msgstr "Bir tür ya da sanatçı seç; istersen “Geç” de diyebilirsin"
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Bir ya da birkaç etiket seç; hepsine sahip şarkılar burada listelenir."
 msgstr "Bir ya da birkaç etiket seç; hepsine sahip şarkılar burada listelenir."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bir yukarı taşı"
+msgstr "Bir yukarı taşı"
 
 #: crates/flowy-app/ui/components/song_motion.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
@@ -2213,13 +2233,17 @@ msgstr "Geri"
 msgid "Geri (Alt+←)"
 msgstr "Geri (Alt+←)"
 
-#: crates/flowy-app/ui/components/toast.slint
+#: crates/flowy-app/ui/components/toast.slint crates/flowy-app/ui/pages/devices.slint
 msgid "Geri al"
 msgstr "Geri al"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Geri alınamadı"
 msgstr "Geri alınamadı"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)"
+msgstr "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geri bildirim"
@@ -3146,8 +3170,8 @@ msgid "Kitaplığı daralt veya aç"
 msgstr "Kitaplığı daralt veya aç"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Kitaplığı düzenleyebilir"
-msgstr "Kitaplığı düzenleyebilir"
+msgid "Kitaplığı düzenleyebilir (liste silme dahil)"
+msgstr "Kitaplığı düzenleyebilir (liste silme dahil)"
 
 #: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığı filtrele"
@@ -3439,6 +3463,10 @@ msgstr "Liste"
 msgid "Liste adı"
 msgstr "Liste adı"
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Liste adı boş olamaz"
+msgstr "Liste adı boş olamaz"
+
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Liste aktar"
 msgstr "Liste aktar"
@@ -3514,6 +3542,10 @@ msgstr "Liste oluşturulamadı"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Liste oluşturulamadı; tekrar dene."
 msgstr "Liste oluşturulamadı; tekrar dene."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Liste silindi"
+msgstr "Liste silindi"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste silinsin mi?"
@@ -3659,6 +3691,10 @@ msgstr "Listeyi oluştur"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Listeyi oluşturmadan önce ve sonra da değiştirebilirsin."
 msgstr "Listeyi oluşturmadan önce ve sonra da değiştirebilirsin."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Listeyi sil"
+msgstr "Listeyi sil"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Listeyi yeniden adlandır"
@@ -4557,6 +4593,10 @@ msgstr "Sil: "
 msgid "Silinecek indirme yok"
 msgstr "Silinecek indirme yok"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Silinen liste yedeklerini temizle"
+msgstr "Silinen liste yedeklerini temizle"
+
 #: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
 msgstr "Single"
@@ -5097,6 +5137,10 @@ msgstr "Tekrarları bul"
 msgid "Tekrarı kapat"
 msgstr "Tekrarı kapat"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefon düzenleme geçmişi"
+msgstr "Telefon düzenleme geçmişi"
+
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Telefon düzenlemesi öncesi"
 msgstr "Telefon düzenlemesi öncesi"
@@ -5465,6 +5509,14 @@ msgstr "Yeni ad, etiketin bulunduğu bütün şarkılarda değişir. Var olan bi
 msgid "Yeni alt klasör"
 msgstr "Yeni alt klasör"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Yeni bilgisayar listesi"
+msgstr "Yeni bilgisayar listesi"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Yeni bilgisayar listesi…"
+msgstr "Yeni bilgisayar listesi…"
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Yeni etiket"
 msgstr "Yeni etiket"
@@ -5529,7 +5581,7 @@ msgstr "Yeni çalma listesi…"
 msgid "Yeni çıkanlar"
 msgstr "Yeni çıkanlar"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden adlandır"
 msgstr "Yeniden adlandır"
 
@@ -5793,9 +5845,25 @@ msgstr "aynı süre"
 msgid "beğen"
 msgstr "beğen"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğeni ekledi"
+msgstr "beğeni ekledi"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğeni kaldırdı"
+msgstr "beğeni kaldırdı"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğenilerini taşıdı"
+msgstr "beğenilerini taşıdı"
+
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "beğeniyi kaldır"
 msgstr "beğeniyi kaldır"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "bir şarkıyı taşıdı"
+msgstr "bir şarkıyı taşıdı"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
@@ -5821,6 +5889,10 @@ msgstr "duraklat"
 msgid "flowy-pair:v1:… metnini buraya yapıştır"
 msgstr "flowy-pair:v1:… metnini buraya yapıştır"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "kitaplığı düzenledi"
+msgstr "kitaplığı düzenledi"
+
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "kuyruğa ekle"
 msgstr "kuyruğa ekle"
@@ -5837,6 +5909,10 @@ msgstr "liste adını değiştir"
 msgid "liste oluştur"
 msgstr "liste oluştur"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "liste oluşturdu"
+msgstr "liste oluşturdu"
+
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "liste çal"
 msgstr "liste çal"
@@ -5845,6 +5921,10 @@ msgstr "liste çal"
 msgid "listeden çıkar"
 msgstr "listeden çıkar"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "listeden şarkı çıkardı"
+msgstr "listeden şarkı çıkardı"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır."
 msgstr "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır."
@@ -5852,6 +5932,14 @@ msgstr "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapışt
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "listeye ekle"
 msgstr "listeye ekle"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "listeye şarkı ekledi"
+msgstr "listeye şarkı ekledi"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "listeyi yeniden adlandırdı"
+msgstr "listeyi yeniden adlandırdı"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "macOS tarzı"
@@ -6080,6 +6168,10 @@ msgstr "{n} kb/sn"
 msgid "{n} kişi seninle dinliyor"
 msgid_plural "{n} kişi seninle dinliyor"
 msgstr[0] "{n} kişi seninle dinliyor"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
+msgstr "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} parça tanınmadı"
@@ -7101,6 +7193,10 @@ msgstr "“{tag}” etiketi silindi"
 msgid "“{tag}” etiketi {n} şarkıdan kaldırılır. Şarkıların kendisi ve diğer etiketleri kalır."
 msgstr "“{tag}” etiketi {n} şarkıdan kaldırılır. Şarkıların kendisi ve diğer etiketleri kalır."
 
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin"
+msgstr "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin"
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
 msgstr "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
@@ -7108,6 +7204,10 @@ msgstr "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal�
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” kitaplığı düzenledi"
 msgstr "“{who}” kitaplığı düzenledi"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” kısa sürede {n} liste sildi; Cihazlar sayfasındaki geçmişten geri alabilirsin"
+msgstr "“{who}” kısa sürede {n} liste sildi; Cihazlar sayfasındaki geçmişten geri alabilirsin"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” takip ediliyor, kenar çubuğunda görünür"
@@ -7120,6 +7220,14 @@ msgstr "“{who}” takipten çıkarıldı"
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"
 msgstr "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” “{name}” listesini sildi"
+msgstr "“{who}” “{name}” listesini sildi"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” “{name}” listesini sildi — {n} şarkı, yedek 14 gün saklanır"
+msgstr "“{who}” “{name}” listesini sildi — {n} şarkı, yedek 14 gün saklanır"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "… {more} giriş daha: aramayla bul"

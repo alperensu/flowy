@@ -1280,6 +1280,66 @@ impl Store {
         Ok(())
     }
 
+    /// Copies the entries of one playlist from the snapshot `old` into the staged `new` one
+    /// (an incremental refresh: the host sent only the header). `None` when the old copy is
+    /// not what the new header describes (missing, or another entry count): the caller then
+    /// asks for everything.
+    pub fn lan_mirror_copy_playlist(
+        &self,
+        host_id: &str,
+        old: i64,
+        new: i64,
+        playlist_id: &str,
+        expected_count: u32,
+    ) -> anyhow::Result<Option<usize>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let stored: Option<i64> = tx
+            .query_row(
+                "SELECT track_count FROM lan_mirror_playlists
+                 WHERE host_id = ?1 AND snapshot_id = ?2 AND playlist_id = ?3",
+                params![host_id, old, playlist_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if stored != Some(i64::from(expected_count)) {
+            return Ok(None);
+        }
+        let n = tx.execute(
+            "INSERT OR REPLACE INTO lan_mirror_entries
+                 (host_id, snapshot_id, playlist_id, position, entry_json, entry_uid)
+             SELECT host_id, ?3, playlist_id, position, entry_json, entry_uid
+             FROM lan_mirror_entries WHERE host_id = ?1 AND snapshot_id = ?2 AND playlist_id = ?4",
+            params![host_id, old, new, playlist_id],
+        )?;
+        tx.commit()?;
+        Ok(Some(n))
+    }
+
+    /// The `scan` token of the host's last refresh, while it may still be used for an
+    /// incremental one (a full refresh ran less than six hours ago).
+    pub fn lan_scan_token(&self, host_id: &str, now: i64) -> Option<String> {
+        const FULL_EVERY_SECS: i64 = 6 * 3600;
+        let v: String = self.get(&format!("lan.scan.{host_id}"))?;
+        let (token, full_at) = v.split_once('|')?;
+        let full_at: i64 = full_at.parse().ok()?;
+        (now.saturating_sub(full_at) < FULL_EVERY_SECS && now >= full_at).then(|| token.to_string())
+    }
+
+    /// Remembers the `scan` token of a refresh that was activated. `full`: it was a full one
+    /// (the clock of the next forced full refresh starts again).
+    pub fn lan_scan_token_put(&self, host_id: &str, token: &str, full: bool, now: i64) {
+        let key = format!("lan.scan.{host_id}");
+        let full_at = if full {
+            now
+        } else {
+            self.get::<String>(&key)
+                .and_then(|v| v.split_once('|').and_then(|(_, f)| f.parse().ok()))
+                .unwrap_or(now)
+        };
+        let _ = self.set(&key, &format!("{token}|{full_at}"));
+    }
+
     /// Drops a staged snapshot after a failed refresh and marks the active one stale.
     pub fn lan_mirror_abort(&self, host_id: &str, snapshot: i64) -> anyhow::Result<()> {
         let mut conn = self.conn();

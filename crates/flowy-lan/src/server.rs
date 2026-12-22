@@ -46,14 +46,15 @@ use crate::remote::{RemoteExec, RemoteHandler};
 use crate::stream::{HostBody, TimedIo, pump_reader};
 use crate::tls::HostIdentity;
 use crate::wire::{
-    CAP_LIBRARY_OPS, CLIENT_ID_HEADER, CatalogPage, CatalogRow, CmdOutcome, DEFAULT_COMMAND_TTL_MS,
-    DEFAULT_PAGE, ErrorBody, EventsResponse, FROM_HOST, HelloLimits, HelloPerms, HelloResponse,
-    LanRemoteOp, LiveEvent, MAX_ACCOUNT_PLAYLISTS, MAX_CONNECTIONS, MAX_COVER_BYTES,
-    MAX_EVENTS_BYTES, MAX_HEADER_BYTES, MAX_LONG_POLLS, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PAGE,
-    MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE,
-    MAX_WAIT_SECS, OpsRequestBody, OpsResponseBody, PAIR_WINDOW_SECS, PROTO_V2, PairRequest,
-    PairResponse, PairingString, PresenceReport, RemoteReply, RemoteRequestIn, TARGET_HOST,
-    audio_mime, clean_label, is_private_lan_ipv4,
+    CAP_LIBRARY_LIKES_IMPORT, CAP_LIBRARY_OPS, CAP_LIBRARY_PLAYLISTS, CLIENT_ID_HEADER,
+    CatalogPage, CatalogRow, CmdOutcome, DEFAULT_COMMAND_TTL_MS, DEFAULT_PAGE, ErrorBody,
+    EventsResponse, FROM_HOST, HelloLimits, HelloPerms, HelloResponse, LanRemoteOp, LiveEvent,
+    MAX_ACCOUNT_PLAYLISTS, MAX_CONNECTIONS, MAX_COVER_BYTES, MAX_EVENTS_BYTES, MAX_HEADER_BYTES,
+    MAX_LONG_POLLS, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES,
+    MAX_REMOTE_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE, MAX_WAIT_SECS, OpsRequestBody,
+    OpsResponseBody, PAIR_WINDOW_SECS, PROTO_V2, PairRequest, PairResponse, PairingString,
+    PresenceReport, RemoteReply, RemoteRequestIn, TARGET_HOST, audio_mime, clean_label,
+    is_private_lan_ipv4,
 };
 
 /// What the application does when a paired phone changed the library (the host has already
@@ -1099,6 +1100,8 @@ struct CatalogQuery {
     account: bool,
     /// The library generation the phone last saw (account scope).
     gen_known: Option<String>,
+    /// `mode=incremental&inc=<scan>`: the previous refresh's token (account scope).
+    inc: Option<String>,
 }
 
 fn parse_query(q: Option<&str>) -> Result<CatalogQuery, ApiErr> {
@@ -1109,6 +1112,7 @@ fn parse_query(q: Option<&str>) -> Result<CatalogQuery, ApiErr> {
         limit: DEFAULT_PAGE,
         account: false,
         gen_known: None,
+        inc: None,
     };
     for pair in q.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -1127,6 +1131,19 @@ fn parse_query(q: Option<&str>) -> Result<CatalogQuery, ApiErr> {
                     return Err(bad());
                 }
                 out.gen_known = Some(v.to_string());
+            }
+            "mode" => match v {
+                "incremental" | "full" | "" => {}
+                _ => return Err(bad()),
+            },
+            "inc" => {
+                if !v
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b == b'-' || b == b'.')
+                {
+                    return Err(bad());
+                }
+                out.inc = Some(v.to_string());
             }
             "limit" => out.limit = v.parse::<usize>().map_err(|_| bad())?.clamp(1, MAX_PAGE),
             "cursor" => {
@@ -1317,6 +1334,7 @@ fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr>
             library_gen: None,
             device_applied_seq: None,
             truncated: false,
+            scan: None,
         });
     }
     let mut rows = Vec::new();
@@ -1391,6 +1409,7 @@ fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr>
         library_gen: None,
         device_applied_seq: None,
         truncated: false,
+        scan: None,
     })
 }
 
@@ -1440,6 +1459,7 @@ fn account_catalog(shared: &Shared, device: &str, q: &CatalogQuery) -> Result<Ca
         observe_library(shared);
     }
     let key = perms.client_id.unwrap_or_else(|| device.to_string());
+    let pub_rev = current_revision(shared, false).map_err(internal_err)?;
     account_page(
         &shared.store,
         &shared.host_id,
@@ -1449,6 +1469,9 @@ fn account_catalog(shared: &Shared, device: &str, q: &CatalogQuery) -> Result<Ca
             gen_known: q.gen_known.clone(),
             cursor: q.cursor.clone(),
             limit: q.limit,
+            inc: q.inc.clone(),
+            pub_rev,
+            now: now_secs(),
         },
         MAX_ACCOUNT_PLAYLISTS,
     )
@@ -1561,6 +1584,10 @@ fn control_off() -> ApiErr {
     ApiErr::new(StatusCode::FORBIDDEN, "control_off")
 }
 
+fn now_secs() -> i64 {
+    i64::try_from(now_ms() / 1000).unwrap_or(0)
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1629,10 +1656,17 @@ async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<
                 edits: may_edit,
                 epoch,
             },
-            caps: ["events", "presence", "remote_basic", CAP_LIBRARY_OPS]
-                .iter()
-                .map(|c| c.to_string())
-                .collect(),
+            caps: [
+                "events",
+                "presence",
+                "remote_basic",
+                CAP_LIBRARY_OPS,
+                CAP_LIBRARY_PLAYLISTS,
+                CAP_LIBRARY_LIKES_IMPORT,
+            ]
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
             server_now_ms: now_ms(),
             limits: HelloLimits {
                 max_presence_bytes: MAX_PRESENCE_BYTES,
@@ -2054,7 +2088,8 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
 /// and every device is told the account moved. The watcher must not count the batch again, so
 /// the stamp it compares against is brought up to date here.
 fn after_ops(shared: &Shared, summary: &LibraryEditSummary, stamp_before: Option<u64>) {
-    let changed = summary.likes_changed || !summary.playlists_changed.is_empty();
+    let changed =
+        summary.likes_changed || summary.lists_changed || !summary.playlists_changed.is_empty();
     if changed {
         shared.store.invalidate_taste();
         let mut last = shared.last_stamp.lock().unwrap_or_else(|e| e.into_inner());
@@ -2074,7 +2109,11 @@ fn after_ops(shared: &Shared, summary: &LibraryEditSummary, stamp_before: Option
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     if let Some(h) = handler
-        && (changed || summary.destructive.is_some() || summary.dropped > 0)
+        && (changed
+            || summary.destructive.is_some()
+            || summary.mass_deleted_lists.is_some()
+            || summary.backup_quota_full
+            || summary.dropped > 0)
     {
         h.on_library_edit(summary);
     }

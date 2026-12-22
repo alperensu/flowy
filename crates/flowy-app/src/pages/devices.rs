@@ -29,7 +29,9 @@ use slint::{
 
 use crate::i18n::{t, tf, tn};
 use crate::lan_service::{LanService, PairingView, Restore, ServiceConfig};
-use crate::{AdapterRow, AppWindow, DeviceRow, DevicesState, HostRow, PublishRow, StoreJob};
+use crate::{
+    AdapterRow, AppWindow, DeviceRow, DevicesState, EditHistoryRow, HostRow, PublishRow, StoreJob,
+};
 
 /// Eşleşme isteğine sahibin cevap süresi (host tarafındaki zaman aşımıyla aynı).
 const APPROVE_FOR: Duration = Duration::from_secs(60);
@@ -162,6 +164,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
     s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
+    s.on_restore_backup(|id| with_ctl(|c| c.restore_backup(i64::from(id))));
+    s.on_clear_backups(|| with_ctl(|c| c.clear_backups()));
     s.on_device_op(|i, op| with_ctl(|c| c.device_op(i, op)));
     s.on_host_op(|i, op| with_ctl(|c| c.host_op(i, op)));
 
@@ -1136,7 +1140,76 @@ impl DevCtl {
         };
         std::thread::spawn(move || {
             let devices = service.host().devices().unwrap_or_default();
-            post_ctl(move |c| c.devices_loaded(devices));
+            let store = service.receiver().store().clone();
+            let audit = store.lan_audit_recent(12).unwrap_or_default();
+            let backups = store.lan_deleted_backups().unwrap_or_default();
+            post_ctl(move |c| {
+                c.history_loaded(&audit, &backups);
+                c.devices_loaded(devices)
+            });
+        });
+    }
+
+    /// Telefonların son düzenlemeleri; silinen listelerin yedeği duruyorsa "Geri al" ile.
+    fn history_loaded(
+        &self,
+        audit: &[flowy_store::AuditEntry],
+        backups: &[flowy_store::DeletedBackup],
+    ) {
+        let Some(ui) = self.ui() else { return };
+        let mut rows: Vec<EditHistoryRow> = backups
+            .iter()
+            .map(|b| EditHistoryRow {
+                id: i32::try_from(b.id).unwrap_or(0),
+                text: crate::pages::ui_text(&crate::i18n::tf(
+                    "“{who}” “{name}” listesini sildi — {n} şarkı, yedek 14 gün saklanır",
+                    &[
+                        ("who", &flowy_store::safe_text(&b.device_label, 40)),
+                        ("name", &flowy_store::safe_text(&b.name, 60)),
+                        ("n", &b.track_count),
+                    ],
+                ))
+                .as_str()
+                .into(),
+                restorable: true,
+            })
+            .collect();
+        rows.extend(
+            audit
+                .iter()
+                .filter(|a| a.code != "playlist_delete")
+                .map(|a| EditHistoryRow {
+                    id: 0,
+                    text: crate::pages::ui_text(&audit_line(a)).as_str().into(),
+                    restorable: false,
+                }),
+        );
+        ui.global::<DevicesState>().set_edit_history(model(rows));
+    }
+
+    fn restore_backup(&mut self, id: i64) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let store = service.receiver().store().clone();
+            if let Err(e) = store.lan_restore_deleted_playlist(id) {
+                crate::warn(format!("silinen liste geri alınamadı: {e:#}"));
+            }
+            if let Some(h) = crate::lan_live::controller_handle() {
+                h.send(flowy_core::AppCommand::LocalPlaylistChanged);
+            }
+            post_ctl(|c| c.reload_devices());
+        });
+    }
+
+    fn clear_backups(&mut self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let _ = service.receiver().store().lan_discard_deleted_backups(None);
+            post_ctl(|c| c.reload_devices());
         });
     }
 
@@ -1884,6 +1957,32 @@ pub fn remove_offline(track: &Track) -> bool {
         crate::pages::controller::post_pages(move |p| p.lan_dl_set(&key, DL_NONE, 0.0));
     });
     true
+}
+
+/// Bir geçmiş satırı: "“Telefon” 3 şarkı ekledi — Liste".
+fn audit_line(a: &flowy_store::AuditEntry) -> String {
+    let who = flowy_store::safe_text(&a.device_label, 40);
+    let name = a
+        .target_name
+        .as_deref()
+        .map(|n| flowy_store::safe_text(n, 60))
+        .unwrap_or_default();
+    let what = match a.code.as_str() {
+        "like_set" => crate::i18n::t("beğeni ekledi"),
+        "like_unset" => crate::i18n::t("beğeni kaldırdı"),
+        "entries_add" => crate::i18n::t("listeye şarkı ekledi"),
+        "entry_remove" => crate::i18n::t("listeden şarkı çıkardı"),
+        "entry_move" => crate::i18n::t("bir şarkıyı taşıdı"),
+        "playlist_create" => crate::i18n::t("liste oluşturdu"),
+        "playlist_rename" => crate::i18n::t("listeyi yeniden adlandırdı"),
+        "likes_import" => crate::i18n::t("beğenilerini taşıdı"),
+        _ => crate::i18n::t("kitaplığı düzenledi"),
+    };
+    if name.is_empty() {
+        format!("“{who}” {what} ({})", a.count)
+    } else {
+        format!("“{who}” {what} ({}) — {name}", a.count)
+    }
 }
 
 #[cfg(test)]
