@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Animations } from "../theme.slint";
 import { Pages } from "../state.slint";
@@ -108,6 +109,17 @@ export global ImportState {
     in property <[string]> export-lists;
     in-out property <int> export-pick;
     callback pick-export();
+    // Dosyadan aktar (CSV, XML, M3U, metin, ZIP/JSON) ve yapıştırılan metin liste.
+    callback pick-file();
+    callback read-list-text(string);
+    in-out property <bool> list-open;
+    in-out property <string> list-text;
+    // Yarım kalan aktarma kartı.
+    in property <bool> has-draft;
+    in property <string> draft-title;
+    in property <string> draft-meta;
+    callback resume-draft();
+    callback discard-draft();
     in-out property <bool> share-file;
     callback pick-share();
     callback play-share();
@@ -139,6 +151,100 @@ component Radio inherits Rectangle {
         border-radius: 3px;
         background: Theme.bg;
         opacity: root.on ? 1 : 0;
+    }
+}
+
+// Çok satırlı metin kutusu: yapıştırılan liste (her satır "Sanatçı - Şarkı").
+component ListTextBox inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    height: 140px;
+    border-radius: Theme.r-card;
+    background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
+    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+    if input.text == "": Text {
+        x: 14px;
+        y: 12px;
+        width: root.width - 28px;
+        text: root.placeholder;
+        font-size: Theme.fs-13;
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    scroll := ScrollView {
+        x: 10px;
+        y: 10px;
+        width: root.width - 20px;
+        height: root.height - 20px;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, input.preferred-height);
+        input := TextInput {
+            x: 4px;
+            width: scroll.visible-width - 8px;
+            height: max(self.preferred-height, scroll.visible-height);
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            selection-background-color: Theme.accent.with-alpha(0.40);
+            selection-foreground-color: Theme.text;
+            wrap: word-wrap;
+            single-line: false;
+            accessible-role: AccessibleRole.text-input;
+            accessible-label: root.placeholder;
+        }
+    }
+}
+
+// Yarım kalan aktarma: sürdür ya da sil.
+component DraftNotice inherits Rectangle {
+    border-radius: Theme.r-card;
+    background: Theme.accent.with-alpha(0.08);
+    border-width: 1px;
+    border-color: Theme.accent.with-alpha(0.22);
+    height: col.preferred-height + 2 * Theme.sp-12;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: @tr("Yarım kalan aktarma");
+    col := VerticalLayout {
+        padding: Theme.sp-12;
+        padding-left: Theme.sp-16;
+        padding-right: Theme.sp-16;
+        spacing: Theme.sp-8;
+        Text {
+            text: @tr("Yarım kalan aktarma var");
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: ImportState.draft-title;
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: ImportState.draft-meta;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            ActionButton {
+                primary: true;
+                icon: @image-url("../icons/import.svg");
+                text: @tr("Sürdür");
+                enabled: !ImportState.inspecting;
+                clicked => { ImportState.resume-draft(); }
+            }
+            ActionButton {
+                icon: @image-url("../icons/x.svg");
+                text: @tr("Sil");
+                clicked => { ImportState.discard-draft(); }
+            }
+        }
     }
 }
 
@@ -675,7 +781,7 @@ export component ImportDialog inherits Rectangle {
                     }
                   }
                   Text {
-                      text: ImportState.step == 3 ? ImportState.created-title : ImportState.step == 2 ? ImportState.list-title : @tr("Spotify veya YouTube’daki herkese açık bir listeyi hesap gerekmeden Flowy’ye taşı.");
+                      text: ImportState.step == 3 ? ImportState.created-title : ImportState.step == 2 ? ImportState.list-title : @tr("Listeni hesap gerekmeden Flowy’ye taşı: bağlantıyla ya da dışa aktarma dosyasıyla.");
                       font-size: Theme.fs-13;
                       color: Theme.text-2;
                       overflow: elide;
@@ -834,6 +940,7 @@ export component ImportDialog inherits Rectangle {
                         }
                     }
 
+                    if ImportState.has-draft && !ImportState.has-source && !ImportState.inspecting && ImportState.export-lists.length == 0: DraftNotice { }
                     if ImportState.warning != "": Notice {
                         text: ImportState.warning;
                     }
@@ -877,13 +984,55 @@ export component ImportDialog inherits Rectangle {
                             color: Theme.text-3;
                             wrap: word-wrap;
                         }
+                        Text {
+                            text: @tr("Dosyayla aktarma: bağlantı yerine dışa aktarılmış bir dosya seçebilirsin.");
+                            font-size: Theme.fs-13;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON).");
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Spotify: Exportify ile listeni CSV olarak dışa aktar. Apple Music ya da iTunes: Dosya → Kitaplık → Kitaplığı dışa aktar. Dosya yalnız bu cihazda okunur; içindeki yollara ve bağlantılara dokunulmaz.");
+                            font-size: Theme.fs-12;
+                            color: Theme.text-3;
+                            wrap: word-wrap;
+                        }
                     }
 
                     ActionButton {
                         icon: @image-url("../icons/import.svg");
-                        text: @tr("Spotify veri dosyandan aktar (ZIP/JSON)");
+                        text: @tr("Dosyadan aktar");
                         enabled: !ImportState.inspecting;
-                        clicked => { ImportState.pick-export(); }
+                        clicked => { ImportState.pick-file(); }
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/list-plus.svg");
+                        text: ImportState.list-open ? @tr("Metin listesini kapat") : @tr("Metin listesi yapıştır");
+                        enabled: !ImportState.inspecting;
+                        clicked => { ImportState.list-open = !ImportState.list-open; }
+                    }
+                    if ImportState.list-open && ImportState.export-lists.length == 0: VerticalLayout {
+                        spacing: Theme.sp-8;
+                        ListTextBox {
+                            text <=> ImportState.list-text;
+                            placeholder: @tr("Her satıra bir şarkı yaz ya da yapıştır: Sanatçı - Şarkı (sıra fark etmez)");
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ActionButton {
+                                primary: self.enabled;
+                                icon: @image-url("../icons/import.svg");
+                                text: @tr("Listeyi oku");
+                                enabled: !ImportState.inspecting && ImportState.list-text != "";
+                                clicked => { ImportState.read-list-text(ImportState.list-text); }
+                            }
+                        }
                     }
                     ActionButton {
                         icon: @image-url("../icons/import.svg");
