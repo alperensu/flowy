@@ -2883,8 +2883,10 @@ impl PagesCtl {
         let seq = self.offline_seq;
         let route = self.route_gen;
         let cache = self.offline_cache.clone();
+        // LAN hizmeti thread-local'dır: arayüz iş parçacığında alınır, depo işine taşınır.
+        let lan = super::devices::service();
         self.store(move |st| {
-            let tracks = super::library::offline_tracks(st, cache.as_deref());
+            let tracks = super::library::offline_tracks(st, cache.as_deref(), lan);
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
                 let l = ui.global::<LibraryState>();

@@ -16,6 +16,8 @@ class FlowyWidgetProvider : AppWidgetProvider() {
         private const val TOGGLE = "app.flowy.widget.TOGGLE"
         private const val NEXT = "app.flowy.widget.NEXT"
         private const val SAVE = "app.flowy.widget.SAVE"
+        private const val EXTRA_KEY = "key"
+        private const val EXTRA_LIKED = "liked"
 
         fun refreshAll(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx)
@@ -23,8 +25,9 @@ class FlowyWidgetProvider : AppWidgetProvider() {
             for (id in ids) mgr.updateAppWidget(id, views(ctx))
         }
 
-        private fun button(ctx: Context, action: String, code: Int): PendingIntent =
-            PendingIntent.getBroadcast(ctx, code, Intent(ctx, FlowyWidgetProvider::class.java).setAction(action),
+        private fun button(ctx: Context, action: String, code: Int, extras: Intent.() -> Unit = {}): PendingIntent =
+            PendingIntent.getBroadcast(ctx, code,
+                Intent(ctx, FlowyWidgetProvider::class.java).setAction(action).apply(extras),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         private fun launch(ctx: Context): PendingIntent =
@@ -51,7 +54,12 @@ class FlowyWidgetProvider : AppWidgetProvider() {
             view.setOnClickPendingIntent(R.id.widget_cover, launch(ctx))
             view.setOnClickPendingIntent(R.id.widget_toggle, button(ctx, TOGGLE, 21))
             view.setOnClickPendingIntent(R.id.widget_next, button(ctx, NEXT, 22))
-            view.setOnClickPendingIntent(R.id.widget_save, button(ctx, SAVE, 23))
+            // Kaydet: ekranda görünen parça ve istenen durum düğmeye gömülür; yürütmede Rust
+            // çalan parçayla karşılaştırır (A gösterilirken B'ye geçildiyse B değişmez).
+            view.setOnClickPendingIntent(R.id.widget_save, button(ctx, SAVE, 23) {
+                putExtra(EXTRA_KEY, s.key)
+                putExtra(EXTRA_LIKED, !s.liked)
+            })
             return view
         }
     }
@@ -78,7 +86,12 @@ class FlowyWidgetProvider : AppWidgetProvider() {
                         .putExtra(FlowyPlaybackService.EXTRA_TOKEN, MediaBridge.token))
             } catch (_: RuntimeException) { launch(ctx).send() }
             NEXT -> if (MediaBridge.snapshot.hasNext) MediaBridge.command(MediaBridge.CMD_NEXT)
-            SAVE -> MediaBridge.command(MediaBridge.CMD_LIKE)
+            SAVE -> {
+                val key = intent.getStringExtra(EXTRA_KEY)
+                if (key != null && intent.hasExtra(EXTRA_LIKED)) {
+                    MediaBridge.like(key, intent.getBooleanExtra(EXTRA_LIKED, false))
+                }
+            }
         }
     }
 }

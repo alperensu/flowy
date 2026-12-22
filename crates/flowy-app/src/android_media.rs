@@ -29,7 +29,7 @@ pub struct MediaSnapshot {
 }
 
 /// Oturumdan gelen komutlar.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MediaCommand {
     Play,
     Pause,
@@ -37,7 +37,13 @@ pub enum MediaCommand {
     Prev,
     Seek(u64),
     Stop,
-    ToggleLike,
+    /// Beğeni/kaydet: hedef parça anahtarı ve istenen durum. Kullanıcının dokunduğu andaki
+    /// parça gösterildiği için çalan parça bu arada değiştiyse komut yürütülmez; uygulama
+    /// içindeki kalple aynı kurallar (bilgisayar beğenisi, yinelenen komut) işler.
+    SetLike {
+        key: String,
+        liked: bool,
+    },
     /// Başka bir uygulama sesi geçici kıstırıyor (ses odağı): sesi kıs / eski düzeye döndür.
     Duck(bool),
 }
@@ -163,6 +169,11 @@ pub fn teardown() {
     emit(out);
 }
 
+/// Kalp dolu mu: çekirdeğin beğenisi ya da bağlı bilgisayarın beğenisi.
+fn heart_for_session(key: &str, core_liked: bool) -> bool {
+    crate::pages::library::heart_filled(key, core_liked)
+}
+
 fn push(h: &mut Hub) -> Option<MediaSnapshot> {
     h.pushed_pos = h.snap.position_ms;
     h.pushed_at = Instant::now();
@@ -195,7 +206,8 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
                         h.snap.duration_ms = t.duration_ms.map(|d| d as i64).unwrap_or(-1);
                     }
                     h.snap.has_track = true;
-                    h.snap.liked = np.liked;
+                    // Uygulamadaki kalple aynı: bilgisayardan gelen beğeni de dolu sayılır.
+                    h.snap.liked = heart_for_session(&key, np.liked);
                     h.snap.key = key;
                     h.snap.title = t.title.clone();
                     h.snap.artist = t.artist_line();
@@ -221,8 +233,9 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
             None
         }
         CoreEvent::LikedChanged { key, liked } if *key == h.snap.key => {
-            if h.snap.liked != *liked {
-                h.snap.liked = *liked;
+            let liked = heart_for_session(key, *liked);
+            if h.snap.liked != liked {
+                h.snap.liked = liked;
                 return push(h);
             }
             None
@@ -281,6 +294,11 @@ fn art_for_session(url: &str) -> String {
     url.to_string()
 }
 
+/// Beğeni komutunun hedefi şu an çalan parça mı?
+pub fn like_target_is_current(current: Option<&str>, target: &str) -> bool {
+    !target.is_empty() && current == Some(target)
+}
+
 /// Oturumdan gelen komut: aynı denetleyiciye gider. Oynat/duraklat/durdur denetleyicinin güncel
 /// durumuna göre karar veren (idempotent) komutlardır; gecikmiş bir anlık görüntü onları ters çevirmez.
 pub fn command(cmd: MediaCommand) {
@@ -289,9 +307,12 @@ pub fn command(cmd: MediaCommand) {
     match cmd {
         MediaCommand::Play => handle.send(AppCommand::Play),
         MediaCommand::Pause | MediaCommand::Stop => handle.send(AppCommand::Pause),
-        MediaCommand::ToggleLike => {
-            if let Some(track) = track {
-                handle.send(AppCommand::ToggleLike(track));
+        MediaCommand::SetLike { key, liked } => {
+            // Hedef parça artık çalan değilse hiçbir şey yapılmaz (gecikmiş dokunuş başka
+            // parçanın beğenisini değiştirmesin). Kurallar arayüz iş parçacığında, uygulamadaki
+            // kalple aynı yoldan işler.
+            if like_target_is_current(track.as_ref().map(flowy_core::track_key).as_deref(), &key) {
+                crate::bridge::post(move |sh| sh.set_like(&key, liked));
             }
         }
         MediaCommand::Next => handle.send(AppCommand::Next),
@@ -420,6 +441,15 @@ mod tests {
         );
         assert!(s.is_some());
         assert!(!h.force_position);
+    }
+
+    #[test]
+    fn like_target_must_be_the_current_track() {
+        assert!(like_target_is_current(Some("ytmusic:a"), "ytmusic:a"));
+        // Gecikmiş kaydet: ekranda A vardı, çalan artık B.
+        assert!(!like_target_is_current(Some("ytmusic:b"), "ytmusic:a"));
+        assert!(!like_target_is_current(None, "ytmusic:a"));
+        assert!(!like_target_is_current(Some(""), ""));
     }
 
     #[test]

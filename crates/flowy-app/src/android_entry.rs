@@ -106,7 +106,8 @@ impl Replay {
             E::Lyrics(_) => 4,
             E::AudioSettings(_) => 5,
             E::OfflineChanged(_) => 6,
-            E::SleepTimerChanged(_) => 7,
+            E::SleepTimerMode { .. } => 7,
+            E::SleepTimerChanged(_) => 8,
             _ => return,
         };
         match self.events.iter_mut().find(|(k, _)| *k == slot) {

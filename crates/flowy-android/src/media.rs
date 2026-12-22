@@ -248,10 +248,28 @@ pub extern "system" fn Java_app_flowy_MediaBridge_nativeCommand(
         5 => MediaCommand::Seek(arg.max(0) as u64),
         6 => MediaCommand::Stop,
         7 => MediaCommand::Duck(arg != 0),
-        8 => MediaCommand::ToggleLike,
         _ => return,
     };
     command(c);
+}
+
+/// Kotlin `MediaBridge.nativeLike(key, liked)`: widget/bildirim/oturum kaydet isteği; hedef parça
+/// anahtarı ve istenen durum Rust'ta çalan parçaya karşı doğrulanır.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_MediaBridge_nativeLike(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: jni::objects::JString,
+    liked: jni::sys::jboolean,
+) {
+    if let Ok(key) = env.get_string(&key) {
+        let key: String = key.into();
+        command(MediaCommand::SetLike {
+            key,
+            liked: liked != 0,
+        });
+    }
+    clear_pending(&mut env);
 }
 
 /// Yalnız metin/URI, başka Intent veya dosya aktarılmaz.

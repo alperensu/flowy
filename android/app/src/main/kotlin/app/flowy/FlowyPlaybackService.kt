@@ -40,6 +40,8 @@ class FlowyPlaybackService : MediaSessionService() {
         const val ACTION_LIKE = "app.flowy.LIKE"
         const val ACTION_STOP = "app.flowy.STOP"
         const val EXTRA_TOKEN = "tok"
+        const val EXTRA_KEY = "key"
+        const val EXTRA_LIKED = "liked"
         /** Durdurma onayı hiç gelmezse (Rust ek durum bildirmezse) yok sayma en geç bu sürede biter. */
         private const val STOP_ACK_MAX_MS = 5000L
     }
@@ -71,14 +73,22 @@ class FlowyPlaybackService : MediaSessionService() {
             .build()
     }
 
-    private fun canSave(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+    /**
+     * Oturuma yalnız sistem arayüzü (bildirim/kilit ekranı medya kartı), uygulamanın kendisi ve
+     * platformun güvenilir saydığı denetleyiciler (Bluetooth/Asistan benzeri medya denetleyicileri)
+     * bağlanır; diğer uygulamalar oynatma komutu gönderemez.
+     */
+    private fun canControl(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
         session.isMediaNotificationController(controller) ||
             controller.packageName == packageName || controller.isTrusted
 
     private val callback = object : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (!canControl(session, controller)) {
+                android.util.Log.w("flowy", "güvenilmeyen medya denetleyicisi reddedildi: ${controller.packageName}")
+                return MediaSession.ConnectionResult.reject()
+            }
             val base = super.onConnect(session, controller)
-            if (!canSave(session, controller)) return base
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(base.availableSessionCommands.buildUpon().add(likeCommand).build())
                 .setAvailablePlayerCommands(base.availablePlayerCommands)
@@ -88,8 +98,12 @@ class FlowyPlaybackService : MediaSessionService() {
 
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
             command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-            if (command == likeCommand && canSave(session, controller) && MediaBridge.snapshot.hasTrack) {
-                MediaBridge.command(MediaBridge.CMD_LIKE)
+            if (command == likeCommand && canControl(session, controller) && MediaBridge.snapshot.hasTrack) {
+                // Denetleyici hedefi bildirdiyse o, yoksa komutun alındığı andaki parça ve ters durum.
+                val s = MediaBridge.snapshot
+                val key = args.getString(EXTRA_KEY) ?: s.key
+                val liked = if (args.containsKey(EXTRA_LIKED)) args.getBoolean(EXTRA_LIKED) else !s.liked
+                MediaBridge.like(key, liked)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
@@ -175,7 +189,13 @@ class FlowyPlaybackService : MediaSessionService() {
         when (act) {
             ACTION_PREV -> MediaBridge.command(MediaBridge.CMD_PREV)
             ACTION_NEXT -> MediaBridge.command(MediaBridge.CMD_NEXT)
-            ACTION_LIKE -> if (MediaBridge.snapshot.hasTrack) MediaBridge.command(MediaBridge.CMD_LIKE)
+            ACTION_LIKE -> {
+                // Bildirimin gösterdiği parça + istenen durum: yürütmede Rust doğrular.
+                val key = intent?.getStringExtra(EXTRA_KEY)
+                if (intent != null && key != null && intent.hasExtra(EXTRA_LIKED)) {
+                    MediaBridge.like(key, intent.getBooleanExtra(EXTRA_LIKED, false))
+                }
+            }
             ACTION_TOGGLE -> {
                 // Karar Rust'ta verilir (Oynat/Duraklat son isteği izler): gecikmiş durum ters çevirmez.
                 if (MediaBridge.snapshot.playing) {
@@ -231,12 +251,13 @@ class FlowyPlaybackService : MediaSessionService() {
         // Bildirimi kendimiz yönetiyoruz (bkz. onStartCommand).
     }
 
-    private fun action(code: Int, icon: Int, title: String, act: String): NotificationCompat.Action {
+    private fun action(code: Int, icon: Int, title: String, act: String,
+        extras: Intent.() -> Unit = {}): NotificationCompat.Action {
         // Bildirim düğmeleri süreç başına rastgele belirteç taşır; belirtecsiz özel eylemler yok sayılır.
         val pi = PendingIntent.getForegroundService(
             this, code,
             Intent(this, FlowyPlaybackService::class.java).setAction(act)
-                .putExtra(EXTRA_TOKEN, MediaBridge.token),
+                .putExtra(EXTRA_TOKEN, MediaBridge.token).apply(extras),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Action.Builder(icon, title, pi).build()
@@ -246,6 +267,16 @@ class FlowyPlaybackService : MediaSessionService() {
         player?.refresh()
         postNotification()
     }
+
+    /** Kilit ekranı sürümü: parça, sanatçı, kapak, beğeni durumu ve düğmeler yok. */
+    private fun publicNotification(): android.app.Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_flowy)
+            .setContentTitle("Flowy")
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .build()
 
     private fun postNotification(force: Boolean = false) {
         val sess = session ?: return
@@ -270,7 +301,9 @@ class FlowyPlaybackService : MediaSessionService() {
             .setShowWhen(false)
             .setOngoing(s.playing)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // Kilit ekranında parça adı, kapak ve beğeni durumu gizlenir; yalnız sade sürüm görünür.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification())
             .addAction(action(1, android.R.drawable.ic_media_previous, "Önceki", ACTION_PREV))
             .addAction(
                 if (s.playing) action(2, android.R.drawable.ic_media_pause, "Duraklat", ACTION_TOGGLE)
@@ -278,7 +311,10 @@ class FlowyPlaybackService : MediaSessionService() {
             )
             .addAction(action(3, android.R.drawable.ic_media_next, "Sonraki", ACTION_NEXT))
             .addAction(action(5, if (s.liked) R.drawable.ic_saved else R.drawable.ic_save,
-                getString(if (s.liked) R.string.unsave else R.string.save), ACTION_LIKE))
+                getString(if (s.liked) R.string.unsave else R.string.save), ACTION_LIKE) {
+                putExtra(EXTRA_KEY, s.key)
+                putExtra(EXTRA_LIKED, !s.liked)
+            })
             .addAction(action(4, android.R.drawable.ic_menu_close_clear_cancel, "Kapat", ACTION_STOP))
             .setStyle(MediaStyleNotificationHelper.MediaStyle(sess).setShowActionsInCompactView(0, 1, 2))
             .build()

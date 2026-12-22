@@ -530,6 +530,49 @@ fn seeking_does_not_count_as_listening() {
 }
 
 #[test]
+fn sleep_timer_mode_event_reports_kind_before_the_remaining_time() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle
+        .send(AppCommand::SetSleepTimer(Some(SleepTimer::Minutes(10))));
+    r.wait_event("minutes mode", |e| {
+        matches!(
+            e,
+            CoreEvent::SleepTimerMode {
+                end_of_track: false,
+                ..
+            }
+        )
+    });
+    r.wait_event("minutes remaining", |e| {
+        matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
+    });
+    r.handle
+        .send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    r.wait_event("end-of-track mode", |e| {
+        matches!(
+            e,
+            CoreEvent::SleepTimerMode {
+                end_of_track: true,
+                running: false
+            }
+        )
+    });
+    r.handle.send(AppCommand::SetSleepTimer(None));
+    r.wait_event("off mode", |e| {
+        matches!(
+            e,
+            CoreEvent::SleepTimerMode {
+                end_of_track: false,
+                running: false
+            }
+        )
+    });
+}
+
+#[test]
 fn end_of_track_sleep_timer_pauses_and_does_not_load_next() {
     let r = rig();
     r.play(&["a", "b"]);

@@ -34,7 +34,6 @@ object MediaBridge {
     const val CMD_SEEK = 5
     const val CMD_STOP = 6
     const val CMD_DUCK = 7
-    const val CMD_LIKE = 8
 
     @Volatile var snapshot = MediaSnapshot()
         private set
@@ -207,6 +206,22 @@ object MediaBridge {
             android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
         }
     }
+
+    /**
+     * Kaydet/beğen: hedef parça anahtarı ve istenen durum Rust'a gider; Rust çalan parçaya karşı
+     * ve uygulamadaki kalple aynı kurallarla doğrular (gecikmiş dokunuş başka parçayı değiştirmez).
+     */
+    internal fun like(key: String, liked: Boolean) {
+        if (key.isEmpty()) return
+        try {
+            nativeLike(key, liked)
+        } catch (e: UnsatisfiedLinkError) {
+            android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
+        }
+    }
+
+    @JvmStatic
+    external fun nativeLike(key: String, liked: Boolean)
 
     @JvmStatic
     external fun nativeIncoming(text: String, shared: Boolean)

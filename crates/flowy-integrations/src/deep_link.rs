@@ -158,7 +158,8 @@ pub fn parse_shared_text(text: &str) -> Option<DeepLink> {
         }
     }
     let (kind, id) = if authority == "youtu.be" {
-        if video.is_some() || list.is_some() {
+        // `/watch` ile aynı kural: geçerli `list` aynı şarkı hedefinde yok sayılır; `v` yoktur.
+        if video.is_some() {
             return None;
         }
         (Kind::Song, url.path().strip_prefix('/')?.to_owned())
@@ -253,6 +254,10 @@ mod tests {
     fn youtube_share_targets_are_strict() {
         for (input, kind) in [
             ("https://youtu.be/dQw4w9WgXcQ?si=123", Kind::Song),
+            (
+                "https://youtu.be/dQw4w9WgXcQ?list=PLabcdefghijklmnopqrstuvwxyz012345",
+                Kind::Song,
+            ),
             (
                 "Başlık https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc",
                 Kind::Song,

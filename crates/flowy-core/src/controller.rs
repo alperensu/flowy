@@ -925,7 +925,8 @@ impl Wiring {
                     core.smart_refill();
                 }
                 _ = tick.tick(), if minutes => {
-                    core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
+                    let rem = core.sleep.remaining_ms();
+                    core.emit_sleep(rem);
                 }
             }
             core.sync_listen();
@@ -2841,12 +2842,25 @@ impl Controller {
         self.sleep_fade().as_millis() as u64
     }
 
+    /// Announces the sleep timer: its kind and whether the countdown runs, then the remaining
+    /// time (the last event, so listeners reading only `SleepTimerChanged` keep working).
+    fn emit_sleep(&self, remaining: Option<u64>) {
+        let end_of_track = self.sleep.is_end_of_track();
+        let running = matches!(self.sleep, SleepState::At { since: Some(_), .. });
+        self.emit(CoreEvent::SleepTimerMode {
+            end_of_track,
+            running,
+        });
+        self.emit(CoreEvent::SleepTimerChanged(remaining));
+    }
+
     /// The sleep countdown runs only while audio is actually playing.
     fn sync_sleep(&mut self) {
         let running = self.state == PlaybackState::Playing && !self.buffering;
         if self.sleep.set_running(running, tokio::time::Instant::now()) {
             // Let the UI re-anchor its countdown (it stands still while paused).
-            self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()));
+            let rem = self.sleep.remaining_ms();
+            self.emit_sleep(rem);
         }
     }
 
@@ -2888,10 +2902,11 @@ impl Controller {
             self.request_preload();
         }
         match self.sleep {
-            SleepState::Off => self.emit(CoreEvent::SleepTimerChanged(None)),
+            SleepState::Off => self.emit_sleep(None),
             SleepState::At { .. } => {
                 self.sync_sleep();
-                self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()))
+                let rem = self.sleep.remaining_ms();
+                self.emit_sleep(rem)
             }
             SleepState::EndOfTrack { .. } => {
                 if !was_eot {
@@ -2907,7 +2922,7 @@ impl Controller {
                     .filter(|d| *d > 0)
                     .map(|d| d.saturating_sub(self.position_ms))
                     .unwrap_or(0);
-                self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+                self.emit_sleep(Some(left));
                 // Already inside the fade window: start now.
                 self.end_of_track_fade(self.position_ms, self.position_ms, false);
             }
@@ -2953,7 +2968,7 @@ impl Controller {
         }
         // A stream still being resolved must not start playing afterwards.
         self.sleep_stopped = true;
-        self.emit(CoreEvent::SleepTimerChanged(None));
+        self.emit_sleep(None);
     }
 
     /// End-of-track timer: fade out over the last seconds of the track, as heard. `prev` is
@@ -4706,7 +4721,7 @@ impl Controller {
                 self.reapply_deferred_seek(deferred);
                 self.drop_stale_slot(stale_slot);
                 let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
-                self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+                self.emit_sleep(Some(left));
                 return;
             }
             let fading = self.sleep.is_fading();
@@ -4716,7 +4731,7 @@ impl Controller {
             if fading {
                 self.sink.send(PlayerCommand::CancelFade);
             }
-            self.emit(CoreEvent::SleepTimerChanged(None));
+            self.emit_sleep(None);
             // The next track becomes current but is not loaded (the engine dropped it and
             // stopped); Play loads it.
             if next.is_some() {

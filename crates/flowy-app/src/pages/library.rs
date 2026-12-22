@@ -735,9 +735,12 @@ fn offline_filter(
         .collect()
 }
 
+/// `lan`: LAN hizmeti, **arayüz iş parçacığında** (`devices::service`) alınıp buraya verilir;
+/// depo iş parçacığında thread-local denetleyiciden okunamaz.
 pub fn offline_tracks(
     st: &flowy_store::Store,
     cache: Option<&flowy_core::MediaCache>,
+    lan: Option<Arc<crate::lan_service::LanService>>,
 ) -> Vec<Track> {
     let library = flowy_local::LocalLibrary::new(st.clone(), std::path::PathBuf::new());
     let mut tracks = st.downloaded_tracks().unwrap_or_default();
@@ -759,7 +762,6 @@ pub fn offline_tracks(
             .into_iter()
             .map(|(t, _)| t),
     );
-    let lan = super::devices::service();
     if let Some(service) = &lan {
         tracks.extend(
             service
@@ -1047,6 +1049,28 @@ mod tests {
             offline.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["available", "cached"]
         );
+    }
+
+    /// Çevrimdışı liste depo iş parçacığında hazırlanır; LAN hizmeti thread-local olduğundan
+    /// orada okunursa hep `None` döner ve çevrimdışı LAN kopyaları düşer. Hizmet arayüz
+    /// iş parçacığında alınıp parametre olarak geçmelidir.
+    #[test]
+    fn offline_tracks_takes_the_lan_service_as_a_parameter() {
+        let src = include_str!("library.rs");
+        let start = src.find("pub fn offline_tracks(").expect("işlev var");
+        let end = src[start..]
+            .find("/// Yeni liste/klasör adı")
+            .expect("sonraki işlev");
+        let body = &src[start..start + end];
+        assert!(body.contains("lan: Option<Arc<crate::lan_service::LanService>>"));
+        assert!(
+            !body.contains("devices::service()"),
+            "thread-local okunamaz"
+        );
+        let ctl = include_str!("controller.rs");
+        let call = ctl.find("library::offline_tracks(").expect("çağrı var");
+        let before = &ctl[call.saturating_sub(400)..call];
+        assert!(before.contains("let lan = super::devices::service();"));
     }
 
     fn set(keys: &[&str]) -> HashSet<String> {
