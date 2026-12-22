@@ -185,8 +185,33 @@ object MediaBridge {
         }
     }
 
+    /**
+     * Android Auto göz atma ağacı: `parent` kimliğinin çocukları (JSON dizi) ya da Rust çekirdeği
+     * yoksa / kimlik bilinmiyorsa `null`. Depo okuması içerir: ana iş parçacığında çağrılmaz.
+     */
+    internal fun browse(parent: String): String? = try {
+        nativeBrowse(parent)
+    } catch (e: UnsatisfiedLinkError) {
+        android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
+        null
+    }
+
+    /** Araçta seçilen öğe: klasörü o öğeden çalar. Ana iş parçacığında çağrılmaz. */
+    internal fun playItem(mediaId: String): Boolean = try {
+        nativePlayItem(mediaId)
+    } catch (e: UnsatisfiedLinkError) {
+        android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
+        false
+    }
+
     @JvmStatic
     external fun nativeCommand(cmd: Int, arg: Long)
+
+    @JvmStatic
+    external fun nativeBrowse(parent: String): String?
+
+    @JvmStatic
+    external fun nativePlayItem(mediaId: String): Boolean
 
     @JvmStatic
     external fun nativeService(alive: Boolean)

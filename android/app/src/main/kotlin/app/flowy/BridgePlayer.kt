@@ -30,6 +30,10 @@ class BridgePlayer(looper: Looper, private val onWantPlay: () -> Boolean) : Simp
             .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            // Android Auto'da seçilen öğe: oturum geri çağrısı (AutoLibrary) Rust'ta çaldırır;
+            // güvenilmeyen denetleyiciler bu komutları bağlanırken almaz.
+            .add(Player.COMMAND_SET_MEDIA_ITEM)
+            .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
         if (s.hasNext) {
             cmds.add(Player.COMMAND_SEEK_TO_NEXT).add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         }
@@ -97,6 +101,26 @@ class BridgePlayer(looper: Looper, private val onWantPlay: () -> Boolean) : Simp
         }
         return Futures.immediateVoidFuture()
     }
+
+    // Kuyruk Rust'tadır: öğe listesi değişiklikleri burada uygulanmaz (seçim AutoLibrary'de
+    // Rust'a gider, durum bir sonraki anlık görüntüyle gelir). Varsayılan uygulama özel durum
+    // fırlattığı için hepsi etkisiz tamamlanır.
+    override fun handleSetMediaItems(
+        mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long,
+    ): ListenableFuture<*> = Futures.immediateVoidFuture()
+
+    override fun handleAddMediaItems(index: Int, mediaItems: MutableList<MediaItem>): ListenableFuture<*> =
+        Futures.immediateVoidFuture()
+
+    override fun handleMoveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int): ListenableFuture<*> =
+        Futures.immediateVoidFuture()
+
+    override fun handleReplaceMediaItems(
+        fromIndex: Int, toIndex: Int, mediaItems: MutableList<MediaItem>,
+    ): ListenableFuture<*> = Futures.immediateVoidFuture()
+
+    override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> =
+        Futures.immediateVoidFuture()
 
     override fun handleStop(): ListenableFuture<*> {
         MediaBridge.optimisticPlaying(false)

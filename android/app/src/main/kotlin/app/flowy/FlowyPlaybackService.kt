@@ -19,15 +19,16 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
 
 /**
  * Ön plan medya hizmeti (mediaPlayback): bildirim, kilit ekranı, kulaklık düğmeleri, ses odağı ve
  * kulaklık çıkarılınca duraklatma. Çalma Rust'ta; bu sınıf yalnız platform oturumudur.
  */
-class FlowyPlaybackService : MediaSessionService() {
+class FlowyPlaybackService : MediaLibraryService() {
     companion object {
         const val NOTIF_ID = 1001
         const val CHANNEL_ID = "flowy_media"
@@ -41,7 +42,8 @@ class FlowyPlaybackService : MediaSessionService() {
     }
 
     private var player: BridgePlayer? = null
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
+    private var library: AutoLibrary? = null
     private lateinit var audio: AudioManager
     private var focus: AudioFocusRequest? = null
     private var resumeOnGain = false
@@ -83,7 +85,10 @@ class FlowyPlaybackService : MediaSessionService() {
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val p = BridgePlayer(Looper.getMainLooper()) { wantPlay() }
         player = p
-        session = MediaSession.Builder(this, p).setId("flowy").build()
+        val lib = AutoLibrary(this)
+        library = lib
+        // Kitaplık oturumu: bildirim/kilit ekranı aynı oturumla sürer; Android Auto ağaca göz atar.
+        session = MediaLibrarySession.Builder(this, p, lib).setId("flowy").build()
         createChannel()
         registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         MediaBridge.serviceCreated(this)
@@ -268,14 +273,20 @@ class FlowyPlaybackService : MediaSessionService() {
             .addAction(action(4, android.R.drawable.ic_menu_close_clear_cancel, "Kapat", ACTION_STOP))
             .setStyle(MediaStyleNotificationHelper.MediaStyle(sess).setShowActionsInCompactView(0, 1, 2))
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIF_ID, n)
+        // Android Auto hizmete yalnız bağlanabilir (başlatma isteği yok): arka planda ön plana
+        // geçiş sistemce reddedilirse süreç çökmez, çalma bildirimsiz sürer.
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+        } catch (e: IllegalStateException) {
+            android.util.Log.w("flowy", "ön plana geçilemedi: ${e.javaClass.simpleName}")
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     /** Rust'tan yeni anlık görüntü geldi. */
     fun refresh(rustPlayingNow: Boolean = MediaBridge.rustPlaying) {
@@ -409,6 +420,8 @@ class FlowyPlaybackService : MediaSessionService() {
         abandonFocus()
         session?.release()
         session = null
+        library?.release()
+        library = null
         player = null
         MediaBridge.serviceDestroyed(this)
         super.onDestroy()

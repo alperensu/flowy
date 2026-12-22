@@ -182,6 +182,7 @@ fn shutdown_core() {
         core
     };
     save_queue(&core.store, &core.handle);
+    crate::auto_browse::set_store(None);
     crate::android_media::teardown();
     log::info!("çekirdek kapatılıyor (etkinlik ve hizmet yok)");
 }
@@ -562,6 +563,7 @@ fn start_core_inner(
             ));
             restore_queue(&store, &handle);
             crate::android_media::set_handle(Some(handle.clone()));
+            crate::auto_browse::set_store(Some(store.clone()));
             let integrations = Arc::new(flowy_integrations::Integrations::start(store.clone()));
             crate::connections::set_integrations(Some(integrations.clone()));
             let replay = Arc::new(std::sync::Mutex::new(Replay::default()));
@@ -616,6 +618,7 @@ fn start_core_inner(
             if CORE_GEN.load(std::sync::atomic::Ordering::Acquire) == gen_id {
                 // Denetleyici kendiliğinden bitti (beklenmedik): oturumdan sapı kaldır.
                 crate::android_media::set_handle(None);
+                crate::auto_browse::set_store(None);
             }
             crate::connections::set_integrations(None);
             integrations.shutdown();

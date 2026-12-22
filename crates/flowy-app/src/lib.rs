@@ -13,6 +13,7 @@ pub mod android_qr;
 pub mod android_update;
 pub mod android_update_record;
 pub mod audio_ui;
+pub mod auto_browse;
 pub mod autoscroll;
 pub mod backend;
 pub mod bridge;

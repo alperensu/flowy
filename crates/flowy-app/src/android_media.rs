@@ -267,6 +267,13 @@ fn art_for_session(url: &str) -> String {
     url.to_string()
 }
 
+/// Oturumun (Android Auto göz atma ağacı) seçtiği bir bağlamı aynı denetleyiciye gönderir.
+/// `true`: denetleyici vardı ve komut kuyruğa girdi.
+pub fn send(cmd: AppCommand) -> bool {
+    let handle = with(|h| h.handle.clone());
+    handle.is_some_and(|h| h.try_send(cmd))
+}
+
 /// Oturumdan gelen komut: aynı denetleyiciye gider. Oynat/duraklat/durdur denetleyicinin güncel
 /// durumuna göre karar veren (idempotent) komutlardır; gecikmiş bir anlık görüntü onları ters çevirmez.
 pub fn command(cmd: MediaCommand) {

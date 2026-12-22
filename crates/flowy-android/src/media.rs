@@ -4,8 +4,8 @@
 use std::sync::OnceLock;
 
 use flowy_app::android_media::{MediaCommand, MediaSnapshot, command, set_sink};
-use jni::objects::{GlobalRef, JClass, JObject, JValue};
-use jni::sys::{jint, jlong};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 
 struct Bridge {
@@ -121,6 +121,17 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
                     name: "nativeService".into(),
                     sig: "(Z)V".into(),
                     fn_ptr: Java_app_flowy_MediaBridge_nativeService as *mut std::ffi::c_void,
+                },
+                // Android Auto göz atma ağacı (MediaLibraryService).
+                jni::NativeMethod {
+                    name: "nativeBrowse".into(),
+                    sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
+                    fn_ptr: Java_app_flowy_MediaBridge_nativeBrowse as *mut std::ffi::c_void,
+                },
+                jni::NativeMethod {
+                    name: "nativePlayItem".into(),
+                    sig: "(Ljava/lang/String;)Z".into(),
+                    fn_ptr: Java_app_flowy_MediaBridge_nativePlayItem as *mut std::ffi::c_void,
                 },
             ],
         )
@@ -245,4 +256,56 @@ pub extern "system" fn Java_app_flowy_MediaBridge_nativeCommand(
         _ => return,
     };
     command(c);
+}
+
+/// Araçtan gelen kimlik metni (`null`/bozuk ise `None`; uzunluk üst sınırı Rust tarafında).
+fn read_id(env: &mut JNIEnv, s: JObject) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    match env.get_string(&JString::from(s)) {
+        Ok(v) => Some(String::from(v)),
+        Err(_) => {
+            clear_pending(env);
+            None
+        }
+    }
+}
+
+/// Kotlin `MediaBridge.nativeBrowse(parent)`: çocukların JSON dizisi; çekirdek yoksa ya da üst
+/// kimlik bilinmiyorsa `null`. Depo okuması çağıranın (arka plan) iş parçacığında yapılır.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_MediaBridge_nativeBrowse(
+    mut env: JNIEnv,
+    _class: JClass,
+    parent: JObject,
+) -> jstring {
+    let Some(parent) = read_id(&mut env, parent) else {
+        return std::ptr::null_mut();
+    };
+    match flowy_app::auto_browse::browse(&parent) {
+        Some(json) => match env.new_string(json) {
+            Ok(s) => s.into_raw(),
+            Err(_) => {
+                clear_pending(&mut env);
+                std::ptr::null_mut()
+            }
+        },
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Kotlin `MediaBridge.nativePlayItem(mediaId)`: seçilen öğenin klasörü o öğeden çalar.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_MediaBridge_nativePlayItem(
+    mut env: JNIEnv,
+    _class: JClass,
+    media_id: JObject,
+) -> jboolean {
+    let Some(id) = read_id(&mut env, media_id) else {
+        return 0;
+    };
+    let ok = flowy_app::auto_browse::play(&id);
+    log::info!("araç seçimi çalındı: {ok}");
+    ok as jboolean
 }
