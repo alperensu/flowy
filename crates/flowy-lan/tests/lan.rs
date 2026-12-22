@@ -4450,6 +4450,76 @@ mod account {
         assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
     }
 
+    /// The phone adds to a computer list before any computer confirmed edits (it picked the
+    /// computer as a provisional home): the ops wait; a hello with edits off keeps them paused
+    /// (`edits_off`, nothing lost); once edits are on they go out in order.
+    #[test]
+    fn adds_made_before_the_home_is_confirmed_wait_and_go_out_once_edits_are_allowed() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let store = &fx.recv_store;
+        let pl = fx.host_store.create_playlist("Ortak", None).unwrap();
+        let public = fx
+            .host_store
+            .lan_account_playlist_public(pl)
+            .unwrap()
+            .unwrap();
+        // Paired, edits never allowed: not an account home, enqueue is refused as before.
+        assert!(store.lan_account_home().unwrap().is_none());
+        assert!(
+            store
+                .lan_outbox_enqueue(&hid, vec![LibraryOp::LikeSet { track: yt(1) }])
+                .unwrap()
+                .is_err()
+        );
+        // The picker designates the host provisionally, then queues the adds.
+        store.lan_set_account_home(&hid).unwrap();
+        for n in [1u32, 2, 3] {
+            enqueue(
+                &fx,
+                &hid,
+                vec![LibraryOp::EntriesAdd {
+                    playlist_id: public.clone(),
+                    items: vec![OpEntryAdd {
+                        entry_uid: uid_n(500 + n),
+                        track: yt(n),
+                    }],
+                    anchor: Anchor::End,
+                }],
+            );
+        }
+        // Edits are off on the computer: hello pauses (never drops) the waiting adds.
+        let (hello, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(!hello.perms.edits && !out.edits);
+        assert_eq!(out.paused, 3);
+        let ops = store.lan_outbox_list(&hid).unwrap();
+        assert_eq!(ops.len(), 3);
+        assert!(ops.iter().all(|o| o.state == "paused"));
+        assert_eq!(
+            store.lan_outbox_pause_reason(&hid).unwrap().as_deref(),
+            Some("edits_off")
+        );
+        assert!(fx.host_store.playlist_entries(pl).unwrap().is_empty());
+        // The owner turns edits on: the next hello confirms the home, resumes, and the ops are
+        // applied on the computer in the order they were made.
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (hello, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(hello.perms.edits && out.edits && out.is_home);
+        assert_eq!(out.resumed, 3);
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 3);
+        let uids: Vec<String> = fx
+            .host_store
+            .playlist_entries(pl)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| e.entry_uid)
+            .collect();
+        assert_eq!(uids, vec![uid_n(501), uid_n(502), uid_n(503)]);
+        assert!(store.lan_outbox_list(&hid).unwrap().is_empty());
+    }
+
     #[test]
     fn the_account_catalog_is_cut_at_ten_thousand_playlists() {
         let (fx, hid, _) = editable();

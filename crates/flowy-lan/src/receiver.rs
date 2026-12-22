@@ -945,8 +945,24 @@ impl LanReceiver {
             .map_err(other)?
             .unwrap_or_default();
         if edits {
-            if !sync.account_home && self.store.lan_account_home().map_err(other)?.is_none() {
-                self.store.lan_set_account_home(host_id).map_err(other)?;
+            if !sync.account_home {
+                let current = self.store.lan_account_home().map_err(other)?;
+                // A home the phone picked before any computer confirmed edits (the first add to
+                // a computer list) never proved anything: it gives way to the computer that
+                // does allow edits, unless ops still wait for it (they would be stranded).
+                let unproven = match &current {
+                    Some(h) if h != host_id => {
+                        self.store
+                            .lan_host_sync(h)
+                            .map_err(other)?
+                            .is_some_and(|s| s.mirror_scope != "account")
+                            && !self.store.lan_outbox_has_active(h)
+                    }
+                    _ => false,
+                };
+                if current.is_none() || unproven {
+                    self.store.lan_set_account_home(host_id).map_err(other)?;
+                }
             }
             let is_home = self.store.lan_account_home().map_err(other)?.as_deref() == Some(host_id);
             if is_home {

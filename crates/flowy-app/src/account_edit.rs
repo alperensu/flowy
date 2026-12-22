@@ -164,6 +164,173 @@ pub fn account_playlists(store: &Store) -> Vec<(String, String)> {
     lists
 }
 
+/// Telefondaki "listeye ekle" seçicisinin bilgisayar bölümündeki bir satır.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountPickRow {
+    /// Liste kimliği; yer tutucu satırda boş.
+    pub id: String,
+    pub name: String,
+    pub count: u32,
+    /// Seçilen şarkıların hepsi listede zaten var.
+    pub contains: bool,
+    /// Dokunulunca eklenir; değilse gri gösterilir ve dokunmak `hint` bildirimini açar.
+    pub enabled: bool,
+}
+
+/// Seçicinin bilgisayar bölümü: satırlar ve (satırlar kapalıysa) nedenini anlatan ipucu.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountPick {
+    pub rows: Vec<AccountPickRow>,
+    pub hint: String,
+}
+
+/// Eşleşmiş bir bilgisayar varken bilgisayardaki listeleri hiçbir zaman sessizce gizlemez:
+/// düzenleme açıksa seçilebilir; ortak hesap yoksa (bu telefona izin verilmemiş) ya da bilgisayar
+/// eskiyse gri ve bir ipucuyla gösterilir. Gösterilecek liste yoksa tek bir açıklama satırı döner.
+pub fn account_pick(store: &Store, tracks: &[Track]) -> AccountPick {
+    let hosts = store.lan_hosts().unwrap_or_default();
+    if hosts.is_empty() {
+        return AccountPick::default();
+    }
+    let listed = |host: &str, enabled: bool, home: Option<&str>| -> Vec<AccountPickRow> {
+        let keys: Vec<OpTrackKey> = home
+            .map(|h| tracks.iter().filter_map(|t| op_key(h, t)).collect())
+            .unwrap_or_default();
+        let mut v: Vec<AccountPickRow> = store
+            .lan_mirror_playlists(host)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| {
+                if enabled {
+                    list_writable(&p.playlist_id)
+                } else {
+                    flowy_store::is_lan_list_id(&p.playlist_id)
+                }
+            })
+            .map(|p| {
+                let contains = enabled
+                    && !keys.is_empty()
+                    && store
+                        .lan_effective_entries(host, &p.playlist_id, usize::MAX)
+                        .map(|js| {
+                            let have: Vec<OpTrackKey> =
+                                js.iter().filter_map(|j| entry_key(&j.json)).collect();
+                            keys.iter().all(|k| have.contains(k))
+                        })
+                        .unwrap_or(false);
+                AccountPickRow {
+                    id: p.playlist_id,
+                    name: p.name,
+                    count: p.track_count,
+                    contains,
+                    enabled,
+                }
+            })
+            .collect();
+        v.sort_by_key(|r| r.name.to_lowercase());
+        v
+    };
+    match home_host(store) {
+        // Bilgisayar bu işlemi açıkça bilmiyorsa (yetenek listesi dolu ama liste düzenleme yok).
+        Some(home) if !host_may_edit_lists(store, &home) => {
+            let mut rows = listed(&home, false, None);
+            if rows.is_empty() {
+                rows.push(placeholder_row());
+            }
+            AccountPick {
+                rows,
+                hint: t("Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle")
+                    .to_string(),
+            }
+        }
+        Some(home) => AccountPick {
+            rows: listed(&home, true, Some(&home)),
+            hint: pending_permission_hint(store, &home),
+        },
+        None => {
+            // Henüz ortak hesap değil (izin onayı gelmedi, bilgisayar çevrimdışı ya da izin kapalı):
+            // en son bağlanan bilgisayarın telefonun bildiği listeleri yine seçilebilir; eklemeler
+            // giden kutusunda bekler ve izin/bağlantı gelince sırayla gider.
+            let Some(host) = latest_host(store) else {
+                return AccountPick {
+                    rows: vec![placeholder_row()],
+                    hint: connect_once_hint(),
+                };
+            };
+            let mut rows = listed(&host, true, Some(&host));
+            let mut hint = edit_permission_hint();
+            if rows.is_empty() {
+                rows.push(placeholder_row());
+                hint = connect_once_hint();
+            }
+            AccountPick { rows, hint }
+        }
+    }
+}
+
+/// Bilgisayarın yetenek listesi biliniyorsa liste düzenlemeyi içermeli; bilinmiyorsa (henüz
+/// hello alınmadı) engellenmez.
+fn host_may_edit_lists(store: &Store, host: &str) -> bool {
+    store.lan_host_caps(host).is_empty() || playlists_supported(store, host)
+}
+
+/// Ortak hesap bağlıyken: bekleyen eklemeler izin yüzünden duraklıysa nedeni söyler.
+fn pending_permission_hint(store: &Store, home: &str) -> String {
+    match store
+        .lan_outbox_pause_reason(home)
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("edits_off") => edit_permission_hint(),
+        _ => String::new(),
+    }
+}
+
+/// Bir bilgisayar daha önce bağlandıysa en son bağlananı.
+fn latest_host(store: &Store) -> Option<String> {
+    store
+        .lan_hosts()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|h| h.refreshed_at.map(|r| (r, h.host_id)))
+        .max()
+        .map(|(_, id)| id)
+}
+
+/// Ortak hesap yoksa en son bağlanan bilgisayarı geçici hesap olarak belirler (telefonun eklemeleri
+/// onun giden kutusuna yazılır). Bilgisayar `hello`da düzenlemeye izin verince bu bağ kesinleşir
+/// ve bekleyenler sırayla gider; izin yoksa `edits_off` ile duraklar, hiçbiri düşmez.
+pub fn ensure_home(store: &Store) -> Option<String> {
+    if let Some(h) = home_host(store) {
+        return Some(h);
+    }
+    let host = latest_host(store)?;
+    store.lan_set_account_home(&host).ok()?;
+    Some(host)
+}
+
+fn connect_once_hint() -> String {
+    t("Bilgisayar listelerini görmek için telefonu bir kez aynı Wi-Fi'de bilgisayara bağla")
+        .to_string()
+}
+
+fn placeholder_row() -> AccountPickRow {
+    AccountPickRow {
+        id: String::new(),
+        name: t("Bilgisayardaki listeler").to_string(),
+        count: 0,
+        contains: false,
+        enabled: false,
+    }
+}
+
+/// Eklemeler bilgisayarın iznini beklerken gösterilen yönlendirme.
+pub fn edit_permission_hint() -> String {
+    t("Eklemeler telefonda bekler; bilgisayar izin verip aynı ağda olunca gönderilir. İzin için bilgisayarda Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir' seçeneğini aç.")
+        .to_string()
+}
+
 /// `tracks` şarkılarını hesabın `playlist_id` listesinin sonuna ekler. Hesaba yazılamayan
 /// (telefonun yerel dosyası) şarkılar atlanır; kaç tanesi eklendiği döner.
 pub fn add_to_playlist(
@@ -172,7 +339,7 @@ pub fn add_to_playlist(
     tracks: &[Track],
 ) -> Result<usize, String> {
     require_writable(playlist_id)?;
-    let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
+    let home = ensure_home(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
     let mut items = Vec::new();
     for tr in tracks {
         if let Some(op) = op_track(&home, tr) {
@@ -456,6 +623,10 @@ pub fn status_line(store: &Store, host_id: &str) -> String {
                 "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş",
                 &[("n", &n)],
             ),
+            Some("edits_off") => tf(
+                "{n} değişiklik bilgisayarın izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'",
+                &[("n", &n)],
+            ),
             _ => tf(
                 "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli",
                 &[("n", &n)],
@@ -686,5 +857,122 @@ mod tests {
         assert!(store.lan_outbox_list(HOST).unwrap().is_empty());
         // The "add to list" picker offers no dead entries either.
         assert!(account_playlists(&store).is_empty());
+    }
+
+    fn paired_only(store: &Store, refreshed_at: Option<i64>) {
+        store
+            .lan_host_put(&flowy_store::LanHostRecord {
+                host_id: HOST.into(),
+                label: "PC".into(),
+                address: "10.0.0.2".into(),
+                port: 1,
+                fingerprint: String::new(),
+                device_id: "dev".into(),
+                paired_at: 0,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at,
+                stale: false,
+            })
+            .unwrap();
+    }
+
+    /// Bilgisayardan bir kez katalog alınmış gibi işaretler (`refreshed_at` dolar).
+    fn connected(store: &Store, host: &str) {
+        let snap = store.lan_mirror_begin(host).unwrap();
+        let dev = store.lan_host(host).unwrap().unwrap().device_id;
+        store.lan_mirror_activate(host, snap, 1, &dev).unwrap();
+    }
+
+    /// Eşleşmiş ama henüz ortak hesap olmayan bilgisayar (izin onayı yok): bilinen listeler
+    /// seçilebilir; ekleme giden kutusunda bekler, bilgisayar ortak hesap olur ve liste
+    /// ekranda hemen görünür.
+    #[test]
+    fn picker_offers_known_computer_lists_before_the_home_is_confirmed() {
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, Some(1));
+        let u = uid();
+        mirror(&store, LIST, &[("ytvideo0001", &u)]);
+        assert!(home_host(&store).is_none());
+        let track = yt("ytvideo0002");
+        let before = account_pick(&store, std::slice::from_ref(&track));
+        assert_eq!(before.hint, edit_permission_hint());
+        assert_eq!(before.rows.len(), 1, "liste gizlenmez");
+        assert_eq!(before.rows[0].id, LIST);
+        assert!(before.rows[0].enabled && !before.rows[0].contains);
+        assert!(
+            home_host(&store).is_none(),
+            "seçici bağı kendiliğinden kurmaz"
+        );
+        add_to_playlist(&store, LIST, std::slice::from_ref(&track)).unwrap();
+        assert_eq!(home_host(&store).as_deref(), Some(HOST));
+        let ops = store.lan_outbox_list(HOST).unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].kind, "entries_add");
+        assert_eq!(ops[0].state, "pending");
+        let after = account_pick(&store, std::slice::from_ref(&track));
+        assert!(after.rows[0].enabled && after.rows[0].contains);
+    }
+
+    /// Hiç liste bilinmiyorsa ya da bilgisayar hiç bağlanmadıysa tek bir gri açıklama satırı.
+    #[test]
+    fn picker_shows_one_explanatory_row_when_no_list_is_known() {
+        let none = account_pick(&Store::open_in_memory().unwrap(), &[yt("ytvideo0001")]);
+        assert!(none.rows.is_empty() && none.hint.is_empty());
+        for is_connected in [false, true] {
+            let store = Store::open_in_memory().unwrap();
+            paired_only(&store, None);
+            if is_connected {
+                connected(&store, HOST);
+            }
+            let p = account_pick(&store, &[yt("ytvideo0001")]);
+            assert_eq!(p.rows.len(), 1);
+            assert!(p.rows[0].id.is_empty() && !p.rows[0].enabled);
+            assert!(p.hint.contains("Wi-Fi"));
+        }
+        // Bağlanmamış bilgisayar ortak hesap seçilemez.
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, None);
+        assert!(ensure_home(&store).is_none());
+    }
+
+    /// Birden çok bilgisayar: en son bağlanan seçilir.
+    #[test]
+    fn the_most_recently_connected_computer_becomes_the_provisional_home() {
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, None);
+        connected(&store, HOST);
+        let other = "33333333-3333-4333-8333-333333333333";
+        store
+            .lan_host_put(&flowy_store::LanHostRecord {
+                host_id: other.into(),
+                label: "PC2".into(),
+                address: "10.0.0.3".into(),
+                port: 1,
+                fingerprint: String::new(),
+                device_id: "dev2".into(),
+                paired_at: 0,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+        connected(&store, other);
+        assert_eq!(ensure_home(&store).as_deref(), Some(other));
+        assert_eq!(ensure_home(&store).as_deref(), Some(other));
+    }
+
+    /// Hesap bağlı ama bilgisayar liste düzenlemeyi bilmiyorsa: gri + "güncelle" ipucu.
+    #[test]
+    fn picker_greys_lists_when_computer_is_known_to_be_too_old() {
+        let store = account();
+        let u = uid();
+        mirror(&store, LIST, &[("ytvideo0001", &u)]);
+        store.lan_host_caps_put(HOST, &["other".to_string()]);
+        let p = account_pick(&store, &[yt("ytvideo0002")]);
+        assert_eq!(p.rows.len(), 1);
+        assert!(!p.rows[0].enabled);
+        assert!(!p.hint.is_empty());
     }
 }

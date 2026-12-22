@@ -565,6 +565,10 @@ msgstr "По убыванию"
 msgid "Aç"
 msgstr "Открыть"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açarsan bu cihaz bilgisayardaki listelere şarkı ekleyebilir ve listeleri düzenleyebilir. 0.5.0 öncesinde eşleşen cihazlarda bu seçenek kapalı gelir."
+msgstr "Если включить, это устройство сможет добавлять песни в списки на компьютере и изменять их. У устройств, сопряжённых до 0.5.0, опция выключена."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açık"
 msgstr "Светлая"
@@ -693,7 +697,7 @@ msgstr ""
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Некоторые глобальные сочетания клавиш заняты другим приложением и не были зарегистрированы: {keys}"
 
-#: crates/flowy-app/ui/components/playlist_picker.slint
+#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/src/pages/controller/save_ctl.rs
 msgid "Bazı şarkılar bu çalma listesinde zaten var."
 msgstr "Некоторые песни уже есть в этом плейлисте."
 
@@ -1004,6 +1008,10 @@ msgstr "Закрыть уведомление"
 msgid "Bildirimler"
 msgstr "Уведомления"
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bilgisayar listelerini görmek için telefonu bir kez aynı Wi-Fi'de bilgisayara bağla"
+msgstr "Чтобы увидеть списки компьютера, один раз подключи телефон к компьютеру в одной сети Wi-Fi"
+
 #: crates/flowy-app/src/handoff.rs
 msgid "Bilgisayar çalmayı devralmaya izin vermiyor."
 msgstr "Компьютер не разрешает передавать воспроизведение."
@@ -1023,6 +1031,10 @@ msgstr ""
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
 msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bilgisayardaki listeler"
+msgstr "Списки на компьютере"
 
 #: crates/flowy-app/src/handoff.rs
 msgid "Bilgisayardaki çalma burada sürüyor"
@@ -1947,6 +1959,10 @@ msgstr "Дополнительные комментарии (необязате�
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapıştır. Cihazı onaylayana kadar hiçbir şey paylaşılmaz."
 msgstr "Откройте Flowy на устройстве, которое хотите добавить, и отсканируйте QR-код или вставьте текст. Общий доступ откроется только после вашего подтверждения."
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Eklemeler telefonda bekler; bilgisayar izin verip aynı ağda olunca gönderilir. İzin için bilgisayarda Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir' seçeneğini aç."
+msgstr "Добавления ждут на телефоне и отправятся, когда компьютер разрешит и вы окажетесь в одной сети. Чтобы разрешить, включи на компьютере «Может изменять библиотеку»: Настройки → Устройства → этот телефон."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Eklenecek şarkı yok"
@@ -6410,7 +6426,7 @@ msgstr "{h} ч {m} мин"
 msgid "{kind} · {done}/{total} şarkı{status}"
 msgstr "{kind} · {done}/{total} загружено{status}"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "{name} (bilgisayar)"
 msgstr ""
 
@@ -6469,6 +6485,10 @@ msgstr[2] "Найдено {n} настроек."
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik bilgisayara gönderilecek"
 msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik bilgisayarın izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
+msgstr "{n} изменение ждёт разрешения компьютера: Настройки → Устройства → этот телефон → «Может изменять библиотеку»"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş"

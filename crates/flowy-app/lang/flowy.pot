@@ -559,6 +559,10 @@ msgstr ""
 msgid "Aç"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açarsan bu cihaz bilgisayardaki listelere şarkı ekleyebilir ve listeleri düzenleyebilir. 0.5.0 öncesinde eşleşen cihazlarda bu seçenek kapalı gelir."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açık"
 msgstr ""
@@ -687,7 +691,7 @@ msgstr ""
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr ""
 
-#: crates/flowy-app/ui/components/playlist_picker.slint
+#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/src/pages/controller/save_ctl.rs
 msgid "Bazı şarkılar bu çalma listesinde zaten var."
 msgstr ""
 
@@ -993,6 +997,10 @@ msgstr ""
 msgid "Bildirimler"
 msgstr ""
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bilgisayar listelerini görmek için telefonu bir kez aynı Wi-Fi'de bilgisayara bağla"
+msgstr ""
+
 #: crates/flowy-app/src/handoff.rs
 msgid "Bilgisayar çalmayı devralmaya izin vermiyor."
 msgstr ""
@@ -1011,6 +1019,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
+msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bilgisayardaki listeler"
 msgstr ""
 
 #: crates/flowy-app/src/handoff.rs
@@ -1935,6 +1947,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapıştır. Cihazı onaylayana kadar hiçbir şey paylaşılmaz."
+msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Eklemeler telefonda bekler; bilgisayar izin verip aynı ağda olunca gönderilir. İzin için bilgisayarda Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir' seçeneğini aç."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
@@ -6393,7 +6409,7 @@ msgstr ""
 msgid "{kind} · {done}/{total} şarkı{status}"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "{name} (bilgisayar)"
 msgstr ""
 
@@ -6447,6 +6463,10 @@ msgstr[1] ""
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik bilgisayara gönderilecek"
+msgstr ""
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik bilgisayarın izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
 msgstr ""
 
 #: crates/flowy-app/src/account_edit.rs

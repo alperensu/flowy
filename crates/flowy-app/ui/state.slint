@@ -711,7 +711,8 @@ export global MenuState {
 }
 
 // Telefon "Kaydedildiği çalma listesi" sayfası satırı (src/pages/controller/save_ctl.rs).
-// `kind`: 0 Beğenilenler, 1 yerel çalma listesi. `contains`: şarkı bu listede.
+// `kind`: 0 Beğenilenler, 1 yerel çalma listesi, 2 bilgisayardaki liste (eklenebilir), 3 bilgisayardaki
+// liste (gri: telefon bilgisayarın kitaplığını düzenleyemiyor). `contains`: şarkı bu listede.
 export struct SaveRow {
     name: string,
     detail: string,
@@ -744,6 +745,8 @@ export global PlaylistPicker {
 export global SaveSheet {
     in-out property <bool> open;
     in-out property <[SaveRow]> rows;
+    // Bilgisayar listeleri gri ise nedeni (ve ne yapılacağı); boşsa gösterilmez.
+    in-out property <string> hint;
     // "+" düğmesi: şarkıyı Beğenilenlere ekledikten sonra (ya da onay işaretine dokununca) sayfayı açar.
     callback open-now();
     callback open-row(string, int);

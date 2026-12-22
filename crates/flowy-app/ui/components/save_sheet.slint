@@ -7,12 +7,15 @@ component SaveRowView inherits Rectangle {
     in property <SaveRow> item;
     callback clicked;
     height: 72px;
-    background: ta.pressed ? Theme.pressed : transparent;
+    background: ta.pressed && root.item.kind != 3 ? Theme.pressed : transparent;
+    // Gri bilgisayar listesi: seçilemez ama gizlenmez; dokunmak nedenini bildirir.
+    opacity: root.item.kind == 3 ? 0.45 : 1.0;
     animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: checkbox;
     accessible-label: root.item.name + ", " + root.item.detail;
     accessible-checkable: true;
     accessible-checked: root.item.contains;
+    accessible-enabled: root.item.kind != 3;
     accessible-action-default => { root.clicked(); }
 
     HorizontalLayout {
@@ -124,6 +127,17 @@ export component SaveSheetLayer inherits BottomSheet {
             for r[i] in SaveSheet.rows: SaveRowView {
                 item: r;
                 clicked => { SaveSheet.toggle(i); }
+            }
+            if SaveSheet.hint != "": HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 8px;
+                Text {
+                    text: SaveSheet.hint;
+                    wrap: word-wrap;
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                }
             }
         }
     }

@@ -653,6 +653,12 @@ component DeviceCard inherits Rectangle {
                 toggled(v) => { DevicesState.set-device-edit(root.d.id, v); }
             }
         }
+        if !root.d.confirm && !root.d.allow-edit: Text {
+            text: @tr("Açarsan bu cihaz bilgisayardaki listelere şarkı ekleyebilir ve listeleri düzenleyebilir. 0.5.0 öncesinde eşleşen cihazlarda bu seçenek kapalı gelir.");
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
         if root.d.confirm: Text {
             text: @tr("Bu cihazın erişimi kaldırılsın mı? Dinlediği akışlar hemen kesilir; yeniden eşleşmesi gerekir. Çevrimdışı indirdiği kopyalar o cihazda kalır.");
             font-size: Theme.fs-12;

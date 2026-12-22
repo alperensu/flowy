@@ -1234,6 +1234,57 @@ fn visual_pack_screens() {
     window.set_size(PhysicalSize::new(844, 390));
     ui.set_scene(17);
     render(&window, 844, 390, "dalga2-simdi-caliyor-yatay");
+    window.set_size(PhysicalSize::new(390, 844));
+    save_sheet_greyed_computer_lists(&window, &ui);
+}
+
+// Telefon "Kaydedildiği çalma listesi" sayfası: bilgisayar listeleri bağ henüz onaylanmamışken de
+// seçilebilir (ekleme telefonda bekler, ipucu altta); hiç liste bilinmiyorsa tek gri açıklama satırı.
+fn save_sheet_greyed_computer_lists(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
+    ui.global::<Phone>().set_active(true);
+    let row = |name: &str, detail: &str, kind: i32, contains: bool| SaveRow {
+        name: name.into(),
+        detail: detail.into(),
+        kind,
+        contains,
+    };
+    let sheet = ui.global::<SaveSheet>();
+    sheet.set_rows(model(vec![
+        row("Beğenilen şarkılar", "12 şarkı", 0, true),
+        row("Yol listesi", "8 şarkı", 1, false),
+        row("Sabah (bilgisayar)", "21 şarkı", 2, false),
+        row("Antrenman (bilgisayar)", "34 şarkı", 2, true),
+    ]));
+    sheet.set_hint("Eklemeler telefonda bekler; bilgisayar izin verip aynı ağda olunca gönderilir. İzin için bilgisayarda Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir' seçeneğini aç.".into());
+    sheet.set_open(true);
+    ui.set_scene(25);
+    window.set_size(PhysicalSize::new(390, 844));
+    render(window, 390, 844, "");
+    render(
+        window,
+        390,
+        844,
+        "surum-051-kaydet-bilgisayar-listeleri-secilebilir",
+    );
+    assert!(
+        !by_label(ui, "Sabah (bilgisayar), 21 şarkı").is_empty(),
+        "bilgisayar listesi gizlenmedi"
+    );
+    sheet.set_rows(model(vec![
+        row("Beğenilen şarkılar", "12 şarkı", 0, true),
+        row("Yol listesi", "8 şarkı", 1, false),
+        row("Bilgisayardaki listeler", "", 3, false),
+    ]));
+    sheet.set_hint(
+        "Bilgisayar listelerini görmek için telefonu bir kez aynı Wi-Fi'de bilgisayara bağla"
+            .into(),
+    );
+    render(
+        window,
+        390,
+        844,
+        "surum-051-kaydet-bilgisayar-listesi-bilinmiyor",
+    );
 }
 
 // Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir

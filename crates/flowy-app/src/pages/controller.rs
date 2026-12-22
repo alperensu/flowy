@@ -5079,9 +5079,23 @@ impl PagesCtl {
                 .into_iter()
                 .map(|p| (p.id, p.name))
                 .collect();
-            let account: Vec<(String, String)> = super::devices::service()
-                .map(|s| crate::account_edit::account_playlists(s.receiver().store()))
+            let pick = super::devices::service()
+                .map(|s| crate::account_edit::account_pick(s.receiver().store(), &tracks))
                 .unwrap_or_default();
+            let account: Vec<(String, String)> = pick
+                .rows
+                .iter()
+                .filter(|r| r.enabled)
+                .map(|r| (r.id.clone(), r.name.clone()))
+                .collect();
+            // Bilgisayarın listeleri kapalıysa gri gösterilir; nedeni bildirimle söylenir.
+            let greyed: Vec<String> = pick
+                .rows
+                .iter()
+                .filter(|r| !r.enabled)
+                .map(|r| r.name.clone())
+                .collect();
+            let hint = pick.hint.clone();
             let can_create = super::devices::service().is_some_and(|s| {
                 let st = s.receiver().store();
                 crate::account_edit::home_host(st)
@@ -5126,6 +5140,18 @@ impl PagesCtl {
                     danger: false,
                     ..Default::default()
                 }));
+                entries.extend(greyed.iter().map(|n| MenuEntry {
+                    label: tf("{name} (bilgisayar)", &[("name", n)]).into(),
+                    action: 0,
+                    enabled: false,
+                    icon: "list-music".into(),
+                    group: 2,
+                    danger: false,
+                    ..Default::default()
+                }));
+                if !greyed.is_empty() && !hint.is_empty() {
+                    toast_owned(hint);
+                }
                 p.open_menu(
                     MenuCtx::PickPlaylist {
                         tracks,
