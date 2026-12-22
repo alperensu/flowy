@@ -1,4 +1,4 @@
-import { Theme, Settings, Phone } from "theme.slint";
+import { Theme, Settings } from "theme.slint";
 import { TrackListPage } from "pages/album.slint";
 import { ArtistPage } from "pages/artist.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -13,6 +13,13 @@ import { QuickSearch } from "pages/quick_search.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { DevicesSection, DeviceApprovalDialog, DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
 import { LibraryPage } from "pages/library.slint";
+import { PhoneNowPlaying } from "phone.slint";
+import { TunePanel } from "shell/tune_panel.slint";
+import { OptionSheetLayer } from "components/save_sheet.slint";
+import { StatisticsPage, StatisticsState, StorySlide } from "pages/statistics.slint";
+import { Phone } from "theme.slint";
+export { Phone, StatisticsState, StorySlide }
+export { AudioState, OptionSheet } from "state.slint";
 import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
 import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
 import { EnrichState, EnrichRow } from "components/enrich.slint";
@@ -24,7 +31,7 @@ export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { LibraryState, CardItem } from "state.slint";
 export { PaletteState, PaletteItem } from "state.slint";
 export { ImportCandidate, ImportRow, ImportState } from "pages/import.slint";
-export { Settings, Phone }
+export { Settings }
 export { HandoffState, HandoffTarget, EnrichState, EnrichRow, LyricCard }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): görsel paketin ekranları
@@ -111,9 +118,18 @@ export component VisualHarness inherits Window {
     if root.scene == 14: LibraryPage { }
     if root.scene == 15: QuickSearch { }
     if root.scene == 16: QueueDrawer { }
-    // Dalga 3: 17 cihaz panelindeki "Bu cihazda devam et", 18 söz paneli (satır seçimi),
-    // 19 söz kartı önizlemesi.
-    if root.scene == 17: HorizontalLayout {
+    if root.scene == 17 || root.scene == 18 || root.scene == 19: PhoneNowPlaying {
+        width: root.width;
+        height: root.height;
+        landscape: root.width > root.height;
+    }
+    if root.scene == 18: TunePanel { bottom-y: root.height; }
+    if root.scene == 19: OptionSheetLayer { }
+    if root.scene == 20: StatisticsPage { }
+    if root.scene == 21: LibraryPage { }
+    // Dalga 3: 22 cihaz panelindeki "Bu cihazda devam et", 23 söz paneli (satır seçimi),
+    // 24 söz kartı önizlemesi.
+    if root.scene == 22: HorizontalLayout {
         padding: 16px;
         alignment: start;
         VerticalLayout {
@@ -129,13 +145,13 @@ export component VisualHarness inherits Window {
             }
         }
     }
-    if root.scene == 18: LyricsPanel {
+    if root.scene == 23: LyricsPanel {
         x: 16px;
         y: 16px;
         width: root.width - 32px;
         height: root.height - 32px;
     }
-    if root.scene == 19: LyricCardOverlay {
+    if root.scene == 24: LyricCardOverlay {
         x: 0px;
         y: 0px;
         width: root.width;

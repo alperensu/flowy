@@ -271,6 +271,8 @@ export global AppState {
     // Uyku zamanlayıcısı
     in-out property <string> sleep-text;
     in-out property <bool> sleep-active;
+    /// "Parça bitince" zamanlayıcısı: süre sayacı yok.
+    in-out property <bool> sleep-end-of-track;
 
     // Toast
     in-out property <string> toast-text;
@@ -467,6 +469,10 @@ export global PaletteState {
 }
 
 export global LibraryState {
+    in-out property <bool> offline-only;
+    in-out property <[TrackRow]> offline-tracks;
+    in-out property <int> offline-status;
+    callback toggle-offline();
     in-out property <int> density: 3;
     callback density-committed(int);
     in-out property <bool> filter-open;
@@ -547,6 +553,8 @@ export global DetailState {
     in-out property <bool> pinned;
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
     in-out property <bool> local;
+    // Telefonda açık, bilgisayardaki (ortak hesap) düzenlenebilir liste: başlıkta "…" menüsü.
+    in-out property <bool> account-edit;
     // Yerel liste "Bu liste zevkimi etkilemesin" modunda (başlıkta rozet).
     in-out property <bool> taste-off;
     // Yerel liste Eklenme sırasında: satırlar sürüklenerek yeniden sıralanır.
@@ -756,6 +764,7 @@ export global OptionSheet {
     in-out property <int> split: -1;
     in-out property <int> selected-b: -1;
     in-out property <string> owner;
+    property <string> track-key;
     in-out property <int> pick-seq;
     in-out property <int> pick-index;
     in-out property <string> pick-owner;
@@ -763,6 +772,7 @@ export global OptionSheet {
         self.split = -1;
         self.selected-b = -1;
         self.owner = owner;
+        self.track-key = AppState.now.track-key;
         self.title = title;
         self.options = options;
         self.selected = selected;
@@ -780,6 +790,9 @@ export global OptionSheet {
         self.open = false;
         if self.owner == "sleep" {
             SettingsState.set-sleep(i);
+        } else if self.owner == "now-recommendation" && AppState.now.recommended && self.track-key == AppState.now.track-key {
+            if i == 0 { AppState.accept-current-recommendation(); }
+            if i == 1 { AppState.reject-current-recommendation(); }
         } else {
             self.pick-owner = self.owner;
             self.pick-index = i;
@@ -1041,6 +1054,16 @@ export global SettingsState {
     in-out property <string> data-dir;
     // Ayarlar → İndirmeler: 0 en iyi, 1 veri tasarrufu.
     in-out property <int> dl-quality: 0;
+    // Ayarlar → İndirmeler / Ses: otomatik indirme ve ağa göre kalite (0 otomatik, 1 en iyi, 2 veri tasarrufu).
+    in-out property <int> wifi-quality: 0;
+    in-out property <int> mobile-quality: 0;
+    in-out property <bool> auto-frequent;
+    in-out property <bool> auto-liked;
+    in-out property <bool> wifi-only;
+    in-out property <int> auto-quota-index: 2;
+    in-out property <string> auto-usage;
+    // Tarifeli ağ algılanabiliyor mu (yalnız Android); değilse mobil kalite ve Wi-Fi'a bağlı satırlar gizlenir.
+    in-out property <bool> net-aware;
     in-out property <string> dl-usage-text: @tr("Hesaplanıyor…");
     in-out property <string> dl-folder;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
@@ -1089,6 +1112,13 @@ export global SettingsState {
     callback clear-stats();
     callback open-data-folder();
     callback set-dl-quality(int);
+    callback set-wifi-quality(int);
+    callback set-mobile-quality(int);
+    callback set-auto-frequent(bool);
+    callback set-auto-liked(bool);
+    callback set-wifi-only(bool);
+    callback set-auto-quota-index(int);
+    callback clear-auto-downloads();
     callback delete-downloads();
     callback open-downloads-folder();
     callback reset-settings();

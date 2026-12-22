@@ -28,7 +28,7 @@ export component DetailHeader inherits Rectangle {
     property <length> w-radio: DetailState.can-radio ? Flow.labelled(probe-radio.preferred-width) : 0px;
     property <length> w-pin: DetailState.can-pin ? 36px : 0px;
     // ⋯ düğmesi: yerel listede liste menüsü, sanatçı sayfasında sanatçı menüsü.
-    property <bool> has-more: DetailState.local || (DetailState.kind == "artist" && DetailState.artist-id != "");
+    property <bool> has-more: DetailState.local || DetailState.account-edit || (DetailState.kind == "artist" && DetailState.artist-id != "");
     // Çalma listesi dışa aktarma düğmesi: yalnız çalma listesi sayfasında.
     property <bool> has-export: AppState.page == Page.playlist && DetailState.kind != "locallib" && DetailState.kind != "lanhost" && !Phone.enabled;
     property <length> w-exp: root.has-export ? 36px : 0px;
@@ -311,7 +311,7 @@ export component DetailHeader inherits Rectangle {
                     accessible-label: root.has-more ? @tr("Diğer seçenekler") : "";
                     clicked => {
                         MenuState.keyboard = self.via-key;
-                        if DetailState.local {
+                        if DetailState.local || DetailState.account-edit {
                             DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         } else {
                             root.artist-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.via-key);

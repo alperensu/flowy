@@ -249,7 +249,7 @@ msgstr "なめらか"
 msgid "Akıllı geçişler"
 msgstr "スマートトランジション"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/prefs.rs
 msgid "Akıllı karıştır"
 msgstr "スマートシャッフル"
 
@@ -424,6 +424,10 @@ msgstr "画面切り替えの動きを調整します。"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Arka plan renk akışı"
 msgstr "背景の色の流れ"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Arka planda sürsün"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
 msgid "Arkadaşa gönder"
@@ -783,6 +787,10 @@ msgstr "接続中のアカウント："
 msgid "Başa dön"
 msgstr "先頭に戻る"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Başa taşı"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Başarısız şarkıları tekrar dene"
 msgstr "失敗した曲を再試行"
@@ -932,7 +940,7 @@ msgstr[0] "いいねした曲を読み込み中… {n}曲"
 msgid "Beğenilenlerden liste yap"
 msgstr "いいねした曲から作成"
 
-#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Beğenilenlere ekle"
 msgstr "いいねした曲に追加"
 
@@ -949,6 +957,10 @@ msgid "Beğenilenleri aktar, {n} şarkı"
 msgid_plural "Beğenilenleri aktar, {n} şarkı"
 msgstr[0] "いいねした曲をインポート（{n}曲）"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Beğenilenleri otomatik indir"
+msgstr "お気に入りの曲を自動ダウンロード"
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
 msgid "Beğeniler"
 msgstr "いいね"
@@ -956,6 +968,11 @@ msgstr "いいね"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Beğenileri paylaş"
 msgstr "いいねした曲を共有"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğenilerim ({n} şarkı)"
+msgid_plural "Beğenilerim ({n} şarkı)"
+msgstr[0] ""
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
@@ -976,6 +993,18 @@ msgstr "コンピューターは再生の引き継ぎを許可していません
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
 msgstr "このパソコンは再生の操作を許可していません。"
+
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/devices.rs
+msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bilgisayardaki aynı adlı listeye ekle"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bilgisayardaki liste"
+msgstr ""
 
 #: crates/flowy-app/src/handoff.rs
 msgid "Bilgisayardaki çalma burada sürüyor"
@@ -1001,11 +1030,15 @@ msgstr "不明"
 msgid "Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin."
 msgstr "アルバムやプレイリストの「ダウンロード」ボタン、または曲を右クリックして「ダウンロード」を選ぶと、オフライン再生用に保存できます。"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bir aşağı taşı"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bir bant elle değişince seçim “Özel”e geçer."
 msgstr "いずれかのバンドを手動で変更すると「カスタム」に切り替わります。"
 
-#: crates/flowy-app/ui/components/overlays.slint
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/pages/devices.slint
 msgid "Bir daha sorma"
 msgstr "今後は表示しない"
 
@@ -1036,6 +1069,10 @@ msgstr "ジャンルかアーティストを選択するか、「スキップ」
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Bir ya da birkaç etiket seç; hepsine sahip şarkılar burada listelenir."
 msgstr "タグを1つ以上選ぶと、そのすべてを持つ曲がここに表示されます。"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Bir yukarı taşı"
+msgstr ""
 
 #: crates/flowy-app/ui/components/song_motion.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
@@ -1205,6 +1242,10 @@ msgstr "Flowy の共有ファイルではないか、ファイルが破損して
 msgid "Bu etiket şarkıda zaten var"
 msgstr "この曲にはすでにこのタグがあります"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
+msgstr ""
+
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu güncelleme cihazınla uyumlu değil."
 msgstr "このアップデートはお使いのデバイスに対応していません。"
@@ -1313,6 +1354,14 @@ msgstr "このタブに結果はありません"
 msgid "Bu sürümde Flowy’nin kendi Discord uygulaması tanımlı değil. Etkinliği kullanmak için aşağıdaki Gelişmiş bölümüne kendi uygulama kimliğini gir."
 msgstr "このバージョンの Flowy には組み込みの Discord アプリが設定されていません。アクティビティを共有するには、下の「詳細」にご自身のアプリケーション ID を入力してください。"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu telefonda hesaba taşınabilecek bir şey yok"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene."
 msgstr "現在ソフトウェア描画を使用しています。グラフィックドライバーを更新した場合は再試行してください。"
@@ -1337,7 +1386,7 @@ msgstr "このおすすめは今後表示しません"
 msgid "Bu öneri bu gizli oturumda gösterilmeyecek"
 msgstr "このおすすめはこのプライベートセッションでは表示しません"
 
-#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bu öneriyi kaldır"
 msgstr "このおすすめを削除"
 
@@ -1613,7 +1662,7 @@ msgstr "再生履歴を消去できませんでした"
 msgid "Dinleme geçmişini temizle"
 msgstr "再生履歴を消去"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme istatistikleri"
 msgstr "再生統計"
 
@@ -1761,7 +1810,7 @@ msgstr "他のデバイスがこのスマートフォンの再生を操作でき
 msgid "Diğer sekmelere göz at."
 msgstr "他のタブも確認してください。"
 
-#: crates/flowy-app/ui/components/cards.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/cards.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint
 msgid "Diğer seçenekler"
 msgstr "その他のオプション"
 
@@ -1832,6 +1881,10 @@ msgstr "一時停止中"
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Duraklatınca da göster"
 msgstr "一時停止中も表示"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Durdur"
+msgstr ""
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Durduruluyor…"
@@ -1928,6 +1981,10 @@ msgstr "イコライザーをリセット"
 #: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Elektronik"
 msgstr "エレクトロニック"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Elle indirilen şarkılar korunur."
+msgstr "手動でダウンロードした曲は保持されます。"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Emin değilim ("
@@ -2261,7 +2318,7 @@ msgstr "戻る"
 msgid "Geri (Alt+←)"
 msgstr "戻る（Alt+←）"
 
-#: crates/flowy-app/ui/components/toast.slint
+#: crates/flowy-app/ui/components/toast.slint crates/flowy-app/ui/pages/devices.slint
 msgid "Geri al"
 msgstr "元に戻す"
 
@@ -2457,7 +2514,7 @@ msgstr "画像キャッシュを削除"
 msgid "Görüntüyü kopyala"
 msgstr "画像をコピー"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görünüm"
 msgstr "外観"
 
@@ -2833,7 +2890,7 @@ msgstr "切ない"
 msgid "Hız ve ton"
 msgstr "速度とピッチ"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız, ton ve döngü"
 msgstr "速度・ピッチ・ループ"
 
@@ -2869,7 +2926,7 @@ msgstr "ゼリー、シンプル、またはオフ。Windows やパフォーマ�
 msgid "Kalan süre: {}"
 msgstr "残り時間：{}"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint
 msgid "Kalan: "
 msgstr "残り："
 
@@ -2896,6 +2953,10 @@ msgstr "ブロックを解除すると、曲を再生できるようになりま
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "前回の続きから再生: {title}"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kalıcı olarak sil"
+msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
@@ -3201,6 +3262,10 @@ msgstr "ライブラリの読み込みをキャンセルしました。"
 msgid "Kitaplık okunuyor…"
 msgstr "ライブラリを読み込み中…"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Kitaplık taşıması bitti"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kitaplıktan aktar"
 msgstr "ライブラリからインポート"
@@ -3214,12 +3279,20 @@ msgid "Kitaplığı daralt veya aç"
 msgstr "ライブラリを折りたたむ・展開"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Kitaplığı düzenleyebilir"
+msgid "Kitaplığı düzenleyebilir (liste silme dahil)"
 msgstr ""
 
 #: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığı filtrele"
 msgstr "ライブラリを絞り込む"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kitaplığı hesaba taşı"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kitaplığı hesaba taşı…"
+msgstr ""
 
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığın"
@@ -3507,6 +3580,10 @@ msgstr "プレイリスト"
 msgid "Liste adı"
 msgstr "プレイリスト名"
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Liste adı boş olamaz"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Liste aktar"
 msgstr "プレイリストをインポート"
@@ -3582,6 +3659,10 @@ msgstr "プレイリストを作成できませんでした"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Liste oluşturulamadı; tekrar dene."
 msgstr "プレイリストを作成できませんでした。もう一度お試しください。"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Liste silindi"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste silinsin mi?"
@@ -3704,7 +3785,7 @@ msgstr "聴いている曲をもとにした、プレイリストを始めるた
 msgid "Listeye bir ad ver."
 msgstr "プレイリスト名を入力してください。"
 
-#: crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
 msgid "Listeye ekle"
 msgstr "プレイリストに追加"
 
@@ -3735,6 +3816,10 @@ msgstr "プレイリストを作成"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Listeyi oluşturmadan önce ve sonra da değiştirebilirsin."
 msgstr "プレイリストの作成前でも作成後でも変更できます。"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Listeyi sil"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Listeyi yeniden adlandır"
@@ -3799,6 +3884,10 @@ msgstr "ミニマル"
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Misafir ekledi"
 msgstr "ゲストが追加"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Mobil veride kalite"
+msgstr "モバイルデータ通信時の音質"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Mono"
@@ -3991,6 +4080,18 @@ msgstr "自動で確認"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
 msgstr "自動アップデート"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Otomatik indir"
+msgstr "自動ダウンロード"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirilenleri temizle"
+msgstr "自動ダウンロードを削除"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirme sınırı"
+msgstr "自動ダウンロードの上限"
 
 #: crates/flowy-app/src/update.rs
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
@@ -4525,10 +4626,6 @@ msgstr "ミュートにすると再生が一時停止し、ミュート解除で
 msgid "Ses eşitleme"
 msgstr "音量の正規化"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
-msgid "Ses kalitesi"
-msgstr "音質"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 msgstr "音量スライダーにフォーカスがあるとき、矢印キー1回で変化する音量。"
@@ -4645,6 +4742,10 @@ msgstr "選択内容を保存できませんでした"
 msgid "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "選択内容に合うアーティストが見つかりませんでした。インターネット接続を確認して再試行してください。"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
 msgstr "選択した曲は「{0}」に追加されます。既存の曲はスキップされます。"
@@ -4668,6 +4769,22 @@ msgstr "削除: "
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "削除するダウンロードがありません"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek liste yedeği yok"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Silinen liste yedeklerini temizle"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Silme tamamlandı; liste artık geri getirilemiyor"
+msgstr ""
 
 #: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
@@ -4716,6 +4833,10 @@ msgstr "過去30日間に聴いた曲"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Son 30 günde dinlediklerin"
 msgstr "過去30日間に聴いた曲"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
+msgstr "過去30日間に3回以上再生した曲。"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son 30 günde en çok çaldıkların"
@@ -5049,6 +5170,10 @@ msgstr "リセット"
 msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
 msgstr "よく聴くアーティストやアルバムが検索結果で少し上位に表示されます。この PC の履歴のみを使用します。"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Sık çalınanları otomatik indir"
+msgstr "よく聴く曲を自動ダウンロード"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sıkı"
 msgstr "コンパクト"
@@ -5177,7 +5302,7 @@ msgstr "全画面表示を終了"
 msgid "Tam sayfa aç"
 msgstr "全画面ページで開く"
 
-#: crates/flowy-app/ui/state.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/state.slint
 msgid "Tamam"
 msgstr "OK"
 
@@ -5209,11 +5334,32 @@ msgstr "ブラウザーで Flowy を許可してから、「許可しました�
 msgid "Tarayıcıda kodu girip girişe izin ver."
 msgstr "ブラウザーでコードを入力してログインを許可してください。"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Taşı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Taşıma başlatılamadı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Taşıma bitti: {n} şarkı bilgisayardaki hesaba gönderildi."
+msgid_plural "Taşıma bitti: {n} şarkı bilgisayardaki hesaba gönderildi."
+msgstr[0] ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Taşıma durduruldu. Sıraya alınanlar gönderilir, kalanlar telefonda duruyor."
+msgstr ""
+
 #: crates/flowy-app/src/update.rs
 msgid "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
 msgstr "ポータブル版では自動アップデートを利用できません。新しいバージョンは GitHub からダウンロードしてください。"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Taşınan listeleri yeniden göster"
+msgstr ""
+
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
 msgstr "1曲リピート"
 
@@ -5237,7 +5383,7 @@ msgstr "重複の整理前"
 msgid "Tekrarcı"
 msgstr "リピーター"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarla"
 msgstr "リピート"
 
@@ -5249,9 +5395,13 @@ msgstr "重複を検索できませんでした"
 msgid "Tekrarları bul"
 msgstr "重複を探す"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarı kapat"
 msgstr "リピートを解除"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefon düzenleme geçmişi"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Telefon düzenlemesi öncesi"
@@ -5397,13 +5547,9 @@ msgstr "睡眠"
 msgid "Uyku zamanlayıcısı"
 msgstr "スリープタイマー"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Uyku zamanlayıcısı "
 msgstr "スリープタイマー "
-
-#: crates/flowy-app/ui/phone.slint
-msgid "Uyku zamanlayıcısı açık"
-msgstr "スリープタイマーオン"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Uyku zamanlayıcısı sönümleme süresi"
@@ -5477,6 +5623,10 @@ msgstr "動画IDをコピーしました"
 msgid "Vurgu rengi"
 msgstr "アクセントカラー"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Wi-Fi'da kalite"
+msgstr "Wi-Fiでの音質"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Windows"
 msgstr "Windows"
@@ -5536,6 +5686,10 @@ msgstr "最近開いたり、よく聴いたりしたアーティストは、固
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr ".exe ファイルのみ追加できます"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Yalnız Wi-Fi'da indir"
+msgstr "Wi-Fiのみでダウンロード"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Yalnız bu bilgisayarın yerel ağ adresleri listelenir. Paylaşım yalnız seçtiğin adreste dinler."
@@ -5633,6 +5787,14 @@ msgstr "新しい名前はこのタグを持つすべての曲に適用されま
 msgid "Yeni alt klasör"
 msgstr "新しいサブフォルダー"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Yeni bilgisayar listesi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Yeni bilgisayar listesi…"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Yeni etiket"
 msgstr "新しいタグ"
@@ -5697,7 +5859,7 @@ msgstr "新しいプレイリスト…"
 msgid "Yeni çıkanlar"
 msgstr "新着"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden adlandır"
 msgstr "名前を変更"
 
@@ -5909,7 +6071,7 @@ msgstr "タップしてインストール"
 msgid "Yüklenemedi"
 msgstr "読み込めませんでした"
 
-#: crates/flowy-app/ui/components/page_parts.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/library.slint
 msgid "Yükleniyor"
 msgstr "読み込み中"
 
@@ -5933,7 +6095,7 @@ msgstr "元日にはプレーヤーバーに雪が降り、祝日にはロゴが
 msgid "Yılbaşında çalar çubuğunda kar."
 msgstr "新年にプレーヤーバーに雪が降ります。"
 
-#: crates/flowy-app/src/pages/controller/statistics.rs
+#: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Yılın özeti"
 msgstr "今年のまとめ"
 
@@ -5961,9 +6123,37 @@ msgstr "同じ長さ"
 msgid "beğen"
 msgstr "曲を高評価"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğeni ekledi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğeni kaldırdı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğenilerini taşıdı"
+msgstr ""
+
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "beğeniyi kaldır"
 msgstr "高評価を解除"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "bilgisayarda “{name}” adıyla"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "bilgisayardaki aynı adlı listeye eklenir"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "bir listeyi sildi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "bir şarkıyı taşıdı"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
@@ -5997,6 +6187,10 @@ msgstr "flowy-pair:v1:… のテキストをここに貼り付け"
 msgid "hüzünlü şarkılar"
 msgstr "切ない曲"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "kitaplığı düzenledi"
+msgstr ""
+
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "kuyruğa ekle"
 msgstr "キューに追加"
@@ -6013,6 +6207,10 @@ msgstr "プレイリスト名を変更"
 msgid "liste oluştur"
 msgstr "プレイリストを作成"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "liste oluşturdu"
+msgstr ""
+
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "liste çal"
 msgstr "プレイリストを再生"
@@ -6021,6 +6219,10 @@ msgstr "プレイリストを再生"
 msgid "listeden çıkar"
 msgstr "プレイリストから削除"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "listeden şarkı çıkardı"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır."
 msgstr "listenbrainz.org/settings のユーザートークンを貼り付けてください。"
@@ -6028,6 +6230,14 @@ msgstr "listenbrainz.org/settings のユーザートークンを貼り付けて�
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "listeye ekle"
 msgstr "プレイリストに追加"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "listeye şarkı ekledi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "listeyi yeniden adlandırdı"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "macOS tarzı"
@@ -6146,6 +6356,10 @@ msgstr "{device}で再生中"
 msgid "{device} üzerinde çalıyor: {track}"
 msgstr "{device}で再生中: {track}"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{done} / {total} şarkı bilgisayara gönderilmek üzere sıraya alındı. Uygulamayı kapatsan da kaldığı yerden sürer."
+msgstr ""
+
 #: crates/flowy-app/src/transfer.rs
 msgid "{ext} dosyası"
 msgstr "{ext} ファイル"
@@ -6230,6 +6444,10 @@ msgstr ""
 msgid "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir"
 msgstr ""
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki yedek için çok büyük, bilgisayardaki Flowy'den sil"
+msgstr ""
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
 msgstr ""
@@ -6281,10 +6499,19 @@ msgid "{n} kişi seninle dinliyor"
 msgid_plural "{n} kişi seninle dinliyor"
 msgstr[0] "{n} 人が一緒に聴いています"
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
+msgstr ""
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} parça tanınmadı"
 msgid_plural "{n} parça tanınmadı"
 msgstr[0] "{n}件の項目を認識できませんでした"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgid_plural "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgstr[0] ""
 
 #: crates/flowy-app/src/pages/settings.rs
 msgid "{n} sn"
@@ -6412,10 +6639,25 @@ msgid "{n} şarkı sıraya eklendi"
 msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n}曲をキューに追加しました"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} şarkı taşınacak"
+msgid_plural "{n} şarkı taşınacak"
+msgstr[0] ""
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "{n} şarkı taşındı"
 msgid_plural "{n} şarkı taşındı"
 msgstr[0] "{n}曲を移動しました"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} şarkı taşınır"
+msgid_plural "{n} şarkı taşınır"
+msgstr[0] ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} şarkı telefonda kalır"
+msgid_plural "{n} şarkı telefonda kalır"
+msgstr[0] ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı · ilk {limit} şarkı aktarılabilir"
@@ -6589,6 +6831,10 @@ msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "オフラインで聴くために保存した曲。"
 
 #: crates/flowy-app/src/pages/mod.rs
+msgid "Çevrimdışı hazır"
+msgstr "オフライン再生可能"
+
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Çevrimdışı indir"
 msgstr "オフライン用にダウンロード"
 
@@ -6603,6 +6849,10 @@ msgstr "オフラインコピーを削除しました"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Çevrimdışı kopyayı kaldır"
 msgstr "オフラインコピーを削除"
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Çevrimdışı mod"
+msgstr "オフラインモード"
 
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid "Çevrimdışı — indirilmedi"
@@ -6724,7 +6974,7 @@ msgstr "前の曲"
 msgid "Öne çıkan söz satırı yumuşakça büyür."
 msgstr "強調された歌詞の行がやわらかく大きくなります。"
 
-#: crates/flowy-app/ui/components/buttons.slint
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/phone.slint
 msgid "Öneri"
 msgstr "おすすめ"
 
@@ -6976,6 +7226,10 @@ msgstr "ダウンロードを再開"
 msgid "İndirmeyi yeniden dene"
 msgstr "ダウンロードを再試行"
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "İnternet olmadan çalabileceğin şarkılar"
+msgstr "インターネットなしで再生できる曲"
+
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "İptal"
 msgstr "キャンセル"
@@ -6984,7 +7238,7 @@ msgstr "キャンセル"
 msgid "İptal ediliyor…"
 msgstr "キャンセル中…"
 
-#: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/sidebar.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "İstatistikler"
 msgstr "統計"
 
@@ -7056,7 +7310,7 @@ msgstr "Spotify から曲情報を読み込み中。続けて YouTube Music で�
 msgid "Şarkı bitince"
 msgstr "曲の終了時"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint
 msgid "Şarkı bitince duracak."
 msgstr "この曲の終了時に停止します。"
 
@@ -7187,6 +7441,10 @@ msgstr "現在 "
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Şimdi denetle"
 msgstr "今すぐ確認"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Şimdi değil"
+msgstr ""
 
 #: crates/flowy-app/ui/components/update_banner.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Şimdi kur ve yeniden başlat"
@@ -7360,12 +7618,20 @@ msgstr "タグ「{tag}」を削除しました"
 msgid "“{tag}” etiketi {n} şarkıdan kaldırılır. Şarkıların kendisi ve diğer etiketleri kalır."
 msgstr "タグ「{tag}」は{n}曲から外れます。曲とほかのタグは残ります。"
 
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
 msgstr "「{who}」はブロック中です。フォローするには先に「このアーティストを再生対象に戻す」を選んでください"
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” kitaplığı düzenledi"
+msgstr ""
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” kısa sürede {n} liste sildi; Cihazlar sayfasındaki geçmişten geri alabilirsin"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
@@ -7378,6 +7644,14 @@ msgstr "「{who}」のフォローを解除しました"
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"
+msgstr ""
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” “{name}” listesini sildi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” “{name}” listesini sildi — {n} şarkı, yedek 14 gün saklanır"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs

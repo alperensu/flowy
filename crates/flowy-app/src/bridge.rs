@@ -98,6 +98,39 @@ pub fn sleep_label(remaining_ms: Option<u64>) -> String {
     }
 }
 
+/// Uyku zamanlayıcısının göstergesi: çekirdeğin bildirdiği tür ve ilerleme durumundan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SleepView {
+    /// Süre metni (dakika sayacı ya da parçanın kalanı); zamanlayıcı yoksa boş.
+    pub text: String,
+    /// "Parça bitince" kipi: telefon süre yerine bu kipi gösterir.
+    pub end_of_track: bool,
+    /// Arayüz kalan süreyi kendi azaltmalı mı (yalnız çalarken akan dakika sayacı).
+    pub ticking: bool,
+}
+
+/// `rem`: çekirdeğin kalan süresi; `end_of_track`/`running` çekirdekten açıkça gelir.
+pub fn sleep_view(rem: Option<u64>, end_of_track: bool, running: bool) -> SleepView {
+    SleepView {
+        text: sleep_label(rem),
+        end_of_track: rem.is_some() && end_of_track,
+        ticking: rem.is_some_and(|ms| ms > 0) && running && !end_of_track,
+    }
+}
+
+/// Dışarıdan (widget, bildirim, medya oturumu) gelen "şu parçayı şu duruma getir" beğeni
+/// isteği ters çevirme gerektirir mi? Hedef parça hâlâ çalan parça olmalı ve ekrandaki kalp
+/// istenen durumdan farklı olmalı; aksi halde komut yutulur (çift dokunuş ya da gecikmiş istek
+/// başka bir parçanın ya da zaten ulaşılmış durumun beğenisini ters çevirmez).
+pub fn like_flip_needed(
+    current_key: Option<&str>,
+    target: &str,
+    shown_liked: bool,
+    desired: bool,
+) -> bool {
+    !target.is_empty() && current_key == Some(target) && shown_liked != desired
+}
+
 /// Geri yığınının (başlangıç sayfası dahil) ve ileri yığınının üst sınırı.
 const NAV_LIMIT: usize = 50;
 
@@ -346,6 +379,9 @@ pub struct Shell {
     lyrics_previous_fullscreen: bool,
     sleep_deadline: Option<Instant>,
     sleep_timer: slint::Timer,
+    /// Çekirdeğin bildirdiği uyku zamanlayıcısı türü ve akış durumu (`SleepTimerMode`).
+    sleep_eot: bool,
+    sleep_running: bool,
     bg_has_image: bool,
     /// Son zemin geçişinin başladığı an; geçiş sürerken gelen görüntü bekletilir.
     bg_flip_at: Option<Instant>,
@@ -427,6 +463,8 @@ impl Shell {
             lyrics_previous_fullscreen: false,
             sleep_deadline: None,
             sleep_timer: slint::Timer::default(),
+            sleep_eot: false,
+            sleep_running: false,
             bg_has_image: false,
             bg_flip_at: None,
             bg_pending: None,
@@ -971,6 +1009,26 @@ impl Shell {
 
     // --- Çalma denetimleri ---
 
+    /// Widget, bildirim ve medya oturumunun kaydet isteği: hedef parça ve istenen durum
+    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan
+    /// (`toggle_like`: bilgisayar beğenisi koruması, yinelenen komut kapısı) gider.
+    pub fn set_like(&self, key: &str, liked: bool) {
+        let current = self.track.as_ref().map(track_key);
+        let shown = self
+            .state(|s| {
+                let now = s.get_now();
+                if now.track_key.as_str() == key {
+                    now.liked
+                } else {
+                    crate::pages::library::hearted(key)
+                }
+            })
+            .unwrap_or(false);
+        if like_flip_needed(current.as_deref(), key, shown, liked) {
+            self.toggle_like();
+        }
+    }
+
     pub fn toggle_like(&self) {
         if let Some(tr) = &self.track {
             if let Some(done) = self.account_like(tr) {
@@ -1277,6 +1335,13 @@ impl Shell {
                 });
             }
             CoreEvent::Toast(msg) => self.show_toast(t(&msg)),
+            CoreEvent::SleepTimerMode {
+                end_of_track,
+                running,
+            } => {
+                self.sleep_eot = end_of_track;
+                self.sleep_running = running;
+            }
             CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
             // Sözler sayfalar tarafında (pages::controller).
             CoreEvent::Lyrics(_) | CoreEvent::StreamInfo(_) => {}
@@ -1290,6 +1355,7 @@ impl Shell {
             CoreEvent::DownloadChanged(_)
             | CoreEvent::DownloadRemoved { .. }
             | CoreEvent::DownloadCollectionsChanged
+            | CoreEvent::OfflineReadyChanged
             | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer, sessizliği atla): Ayarlar > Ses.
             // Akor olayları sayfalarda (pages::controller) işlenir.
@@ -1538,12 +1604,17 @@ impl Shell {
     }
 
     fn on_sleep(&mut self, rem: Option<u64>) {
-        self.sleep_deadline = rem.map(|ms| Instant::now() + Duration::from_millis(ms));
+        let view = sleep_view(rem, self.sleep_eot, self.sleep_running);
+        // Duraklatılmış/arabelleğe alan sayaç sabit durur: arayüz kendi başına azaltmaz.
+        self.sleep_deadline = rem
+            .filter(|_| view.ticking)
+            .map(|ms| Instant::now() + Duration::from_millis(ms));
         self.state(|s| {
             s.set_sleep_active(rem.is_some());
-            s.set_sleep_text(sleep_label(rem).into());
+            s.set_sleep_end_of_track(view.end_of_track);
+            s.set_sleep_text(view.text.as_str().into());
         });
-        if rem.is_some_and(|ms| ms > 0) {
+        if view.ticking {
             self.sleep_timer
                 .start(slint::TimerMode::Repeated, Duration::from_secs(15), || {
                     with_shell(|sh| sh.tick_sleep())

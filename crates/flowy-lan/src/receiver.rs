@@ -84,6 +84,36 @@ pub struct RefreshReport {
     pub unchanged: bool,
     pub tracks: u64,
     pub playlists: u64,
+    /// Account refresh: playlists whose entries were copied from the old mirror instead of
+    /// being sent again (an incremental refresh).
+    pub copied_lists: u64,
+    /// Rows the refresh received from the host.
+    pub rows: u64,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// What staging a snapshot found.
+struct StageStats {
+    tracks: u64,
+    playlists: u64,
+    rows: u64,
+    copied: u64,
+}
+
+/// An incremental account refresh: what the host was told and where the copies come from.
+struct IncCtx {
+    /// The `scan` token sent as `inc` on every page.
+    token: String,
+    /// Playlists last touched before this (host seconds) come as headers only.
+    since_at: i64,
+    /// The active snapshot the untouched lists are copied from.
+    old: i64,
+    generation: String,
 }
 
 /// What a hello told about the shared account.
@@ -440,6 +470,8 @@ impl LanReceiver {
                             .lan_mirror_playlists(host_id)
                             .map_err(other)?
                             .len() as u64,
+                        copied_lists: 0,
+                        rows: 0,
                     })
                 }
                 Err(e) => {
@@ -472,9 +504,35 @@ impl LanReceiver {
         sync: &flowy_store::LanHostSync,
     ) -> Result<RefreshReport, LanError> {
         let host_id = host.host_id.as_str();
+        // An incremental refresh needs a mirror to copy from, the host's token of the last
+        // refresh and a generation; every few hours a full one runs anyway (the safety net
+        // for anything an incremental refresh cannot see).
+        let inc = if host.active_snapshot.is_some() && !sync.library_gen.is_empty() {
+            self.store.lan_scan_token(host_id, now_secs())
+        } else {
+            None
+        };
+        match self.refresh_account_with(client, host, sync, inc.as_deref()) {
+            Err(LanError::StaleCursor(_)) if inc.is_some() => {
+                // The host's answer did not fit the mirror (a header whose entries were left
+                // out has nothing to copy): start again with everything.
+                self.refresh_account_with(client, host, sync, None)
+            }
+            r => r,
+        }
+    }
+
+    fn refresh_account_with(
+        &self,
+        client: &LanClient,
+        host: &LanHostRecord,
+        sync: &flowy_store::LanHostSync,
+        inc: Option<&str>,
+    ) -> Result<RefreshReport, LanError> {
+        let host_id = host.host_id.as_str();
         let since = host.active_snapshot.map(|_| host.catalog_revision);
         let gen_known = (!sync.library_gen.is_empty()).then_some(sync.library_gen.as_str());
-        let mut page = client.catalog_account(since, gen_known, None, MAX_PAGE)?;
+        let mut page = client.catalog_account_inc(since, gen_known, None, MAX_PAGE, inc)?;
         if page.host_id != host_id {
             return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
         }
@@ -495,17 +553,31 @@ impl LanReceiver {
                         .lan_mirror_playlists(host_id)
                         .map_err(other)?
                         .len() as u64,
+                    copied_lists: 0,
+                    rows: 0,
                 });
             }
             // The generation moved under an `unchanged` answer: take a full copy.
             page = client.catalog_account(None, None, None, MAX_PAGE)?;
         }
+        // Whether the answer is still an incremental one (a reset page above is a full copy).
+        let inc = inc.filter(|_| page.scan.is_some() && gen_known == page.library_gen.as_deref());
         let applied = page.device_applied_seq.unwrap_or(applied).max(0);
         let generation = page.library_gen.clone().unwrap_or(generation);
+        let scan = page.scan.clone();
         let snapshot = self.store.lan_mirror_begin(host_id).map_err(other)?;
         let revision = page.revision;
-        match self.stage(client, host_id, snapshot, &mut page, true) {
-            Ok((tracks, playlists)) => {
+        let ctx = inc.and_then(|t| {
+            let since_at = t.split_once('-')?.0.parse::<i64>().ok()?;
+            Some(IncCtx {
+                token: t.to_string(),
+                since_at,
+                old: host.active_snapshot?,
+                generation: generation.clone(),
+            })
+        });
+        match self.stage(client, host_id, snapshot, &mut page, true, ctx.as_ref()) {
+            Ok(stats) => {
                 self.store
                     .lan_account_activate(
                         host_id,
@@ -516,11 +588,17 @@ impl LanReceiver {
                         &generation,
                     )
                     .map_err(other)?;
+                if let Some(scan) = scan {
+                    self.store
+                        .lan_scan_token_put(host_id, &scan, ctx.is_none(), now_secs());
+                }
                 Ok(RefreshReport {
                     revision,
                     unchanged: false,
-                    tracks,
-                    playlists,
+                    tracks: stats.tracks,
+                    playlists: stats.playlists,
+                    copied_lists: stats.copied,
+                    rows: stats.rows,
                 })
             }
             Err(e) => {
@@ -554,21 +632,25 @@ impl LanReceiver {
                     .lan_mirror_playlists(host_id)
                     .map_err(other)?
                     .len() as u64,
+                copied_lists: 0,
+                rows: 0,
             });
         }
         let snapshot = self.store.lan_mirror_begin(host_id).map_err(other)?;
         let revision = page.revision;
-        let staged = self.stage(client, host_id, snapshot, &mut page, false);
+        let staged = self.stage(client, host_id, snapshot, &mut page, false, None);
         match staged {
-            Ok((tracks, playlists)) => {
+            Ok(stats) => {
                 self.store
                     .lan_mirror_activate(host_id, snapshot, revision, &host.device_id)
                     .map_err(other)?;
                 Ok(RefreshReport {
                     revision,
                     unchanged: false,
-                    tracks,
-                    playlists,
+                    tracks: stats.tracks,
+                    playlists: stats.playlists,
+                    copied_lists: 0,
+                    rows: stats.rows,
                 })
             }
             Err(e) => {
@@ -585,11 +667,14 @@ impl LanReceiver {
         snapshot: i64,
         first: &mut crate::wire::CatalogPage,
         account: bool,
-    ) -> Result<(u64, u64), LanError> {
+        inc: Option<&IncCtx>,
+    ) -> Result<StageStats, LanError> {
         let revision = first.revision;
         let (mut tracks, mut playlists, mut rows_total) = (0u64, 0u64, 0u64);
+        let mut copied = 0u64;
         let mut like_pos = 0i64;
         let mut known_playlists = std::collections::HashSet::new();
+        let mut known_copied: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut list_entries: HashMap<String, usize> = HashMap::new();
         // Aynı anlık görüntüde gönderilen parça kimlikleri (16 bayt/kimlik). Katalogda parçalar
         // listelerden ve beğenilerden önce gelir (`CatalogRow` belgesi); bu kümede olmayan bir
@@ -607,6 +692,7 @@ impl LanReceiver {
                 library_gen: None,
                 device_applied_seq: None,
                 truncated: false,
+                scan: None,
             },
         );
         loop {
@@ -667,7 +753,7 @@ impl LanReceiver {
                         id,
                         name,
                         count,
-                        updated_at: _,
+                        updated_at,
                     } => {
                         if id.is_empty() || id.len() > 64 {
                             return Err(LanError::Protocol("geçersiz liste".into()));
@@ -686,12 +772,31 @@ impl LanReceiver {
                                 host_id,
                                 snapshot,
                                 &MirrorPlaylist {
-                                    playlist_id: id,
+                                    playlist_id: id.clone(),
                                     name: name.chars().take(256).collect(),
                                     track_count: count,
                                 },
                             )
                             .map_err(other)?;
+                        // Incremental: a list the host did not touch since the last refresh
+                        // comes without entries; they are copied from the old mirror. When
+                        // that cannot be done (the old copy is not what the header says) the
+                        // refresh starts over with everything.
+                        if let Some(ic) = inc
+                            && updated_at.is_some_and(|u| u < ic.since_at)
+                        {
+                            let n = self
+                                .store
+                                .lan_mirror_copy_playlist(host_id, ic.old, snapshot, &id, count)
+                                .map_err(other)?;
+                            match n {
+                                Some(_) => {
+                                    copied += 1;
+                                    known_copied.insert(id.clone());
+                                }
+                                None => return Err(LanError::StaleCursor(0)),
+                            }
+                        }
                     }
                     CatalogRow::PlaylistEntry {
                         playlist,
@@ -699,6 +804,10 @@ impl LanReceiver {
                         entry,
                         uid,
                     } => {
+                        if known_copied.contains(&playlist) {
+                            // A host that sent entries anyway: they are already copied.
+                            continue;
+                        }
                         if !known_playlists.contains(&playlist) {
                             if account {
                                 continue;
@@ -743,13 +852,26 @@ impl LanReceiver {
             let Some(next) = current.next.clone() else {
                 break;
             };
-            current = if account {
+            current = if let Some(ic) = inc {
+                client.catalog_account_inc(
+                    None,
+                    Some(&ic.generation),
+                    Some(&next),
+                    MAX_PAGE,
+                    Some(&ic.token),
+                )?
+            } else if account {
                 client.catalog_account(None, None, Some(&next), MAX_PAGE)?
             } else {
                 client.catalog(None, Some(&next), MAX_PAGE)?
             };
         }
-        Ok((tracks, playlists))
+        Ok(StageStats {
+            tracks,
+            playlists,
+            rows: rows_total,
+            copied,
+        })
     }
 
     // ----- shared account: hello, sending edits -----
@@ -776,6 +898,7 @@ impl LanReceiver {
     ) -> Result<HelloOutcome, LanError> {
         // A phone identity the host could not bind is told apart from "edits are off": the
         // paused edits show what to do about it.
+        self.store.lan_host_caps_put(host_id, &hello.caps);
         let code = match hello.client_state.as_deref() {
             Some("conflict") => "client_id_conflict",
             Some("mismatch") => "client_id_mismatch",
@@ -887,6 +1010,17 @@ impl LanReceiver {
                 break;
             }
             let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+            // While an op that left earlier has no answer yet the host may have applied it:
+            // its log entry must survive, so nothing is acknowledged for pruning meanwhile.
+            let confirmed = if self
+                .store
+                .lan_outbox_has_unconfirmed_sent(host_id, &ids)
+                .map_err(other)?
+            {
+                0
+            } else {
+                confirmed
+            };
             let body = OpsRequestBody {
                 client_id: client_id.clone(),
                 acked_through: confirmed,
@@ -943,7 +1077,10 @@ impl LanReceiver {
                             self.store.lan_outbox_pause(host_id, code).map_err(other)?;
                         }
                         LanError::Refused(code)
-                            if matches!(code.as_str(), "rate_limited" | "busy") =>
+                            if matches!(
+                                code.as_str(),
+                                "rate_limited" | "busy" | "internal" | "stopped"
+                            ) || code.starts_with("HTTP 5") =>
                         {
                             self.store
                                 .lan_outbox_retry_later(host_id, &ids, false)

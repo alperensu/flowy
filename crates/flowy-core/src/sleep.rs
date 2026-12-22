@@ -113,3 +113,43 @@ impl SleepState {
 pub(crate) fn clamp_fade_secs(secs: u32) -> u32 {
     secs.clamp(SLEEP_FADE_MIN_SECS, SLEEP_FADE_MAX_SECS)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minutes_count_only_played_time_and_fade_deadline_resumes() {
+        let mut timer = SleepState::from_timer(Some(SleepTimer::Minutes(15)));
+        let start = Instant::now();
+        let fade = Duration::from_secs(20);
+        assert_eq!(timer.wake(fade), None);
+        assert!(timer.set_running(true, start));
+        assert_eq!(timer.wake(fade), Some(start + Duration::from_secs(880)));
+        assert!(timer.set_running(false, start + Duration::from_secs(300)));
+        assert_eq!(
+            timer.remaining(start + Duration::from_secs(900)),
+            Some(Duration::from_secs(600))
+        );
+        assert_eq!(timer.wake(fade), None);
+        let resume = start + Duration::from_secs(900);
+        assert!(timer.set_running(true, resume));
+        assert_eq!(timer.wake(fade), Some(resume + Duration::from_secs(580)));
+        assert_eq!(
+            timer.remaining(resume + Duration::from_secs(601)),
+            Some(Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn off_and_end_of_track_do_not_start_a_minutes_countdown() {
+        let mut end = SleepState::from_timer(Some(SleepTimer::EndOfTrack));
+        assert!(end.is_end_of_track());
+        assert!(!end.set_running(true, Instant::now()));
+        assert_eq!(end.wake(Duration::from_secs(20)), None);
+        assert_eq!(
+            SleepState::from_timer(Some(SleepTimer::Minutes(0))),
+            SleepState::Off
+        );
+    }
+}

@@ -1888,16 +1888,25 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-pause-on-mute(v); }
                         }
                     }
-                    if SettingsState.shown("quality", 3): Row {
-                        sid: "quality";
+                    if SettingsState.shown("wifi-quality", 3): Row {
+                        sid: "wifi-quality";
                         eyebrow: root.eyebrow(3);
-                        label: @tr("Ses kalitesi");
+                        label: @tr("Wi-Fi'da kalite");
                         hint: @tr("Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış.");
-                        Text {
-                            text: @tr("Otomatik");
-                            font-size: Theme.fs-13;
-                            color: Theme.text-2;
-                            vertical-alignment: center;
+                        for p[i] in [@tr("Otomatik"), @tr("En iyi"), @tr("Veri tasarrufu")]: Chip {
+                            text: p;
+                            selected: SettingsState.wifi-quality == i;
+                            clicked => { SettingsState.set-wifi-quality(i); }
+                        }
+                    }
+                    if SettingsState.net-aware && SettingsState.shown("mobile-quality", 3): Row {
+                        sid: "mobile-quality";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Mobil veride kalite");
+                        for p[i] in [@tr("Otomatik"), @tr("En iyi"), @tr("Veri tasarrufu")]: Chip {
+                            text: p;
+                            selected: SettingsState.mobile-quality == i;
+                            clicked => { SettingsState.set-mobile-quality(i); }
                         }
                     }
 
@@ -1980,6 +1989,59 @@ export component SettingsPage inherits Rectangle {
                             text: p;
                             selected: SettingsState.dl-quality == i;
                             clicked => { SettingsState.set-dl-quality(i); }
+                        }
+                    }
+
+                    if SettingsState.shown("auto-frequent", 5): Row {
+                        sid: "auto-frequent";
+                        eyebrow: root.eyebrow(5);
+                        label: @tr("Sık çalınanları otomatik indir");
+                        hint: @tr("Son 30 günde en az 3 kez çaldığın şarkılar.");
+                        Toggle {
+                            label: @tr("Sık çalınanları otomatik indir");
+                            on: SettingsState.auto-frequent;
+                            toggled(v) => { SettingsState.set-auto-frequent(v); }
+                        }
+                    }
+                    if SettingsState.shown("auto-liked", 5): Row {
+                        sid: "auto-liked";
+                        eyebrow: root.eyebrow(5);
+                        label: @tr("Beğenilenleri otomatik indir");
+                        Toggle {
+                            label: @tr("Beğenilenleri otomatik indir");
+                            on: SettingsState.auto-liked;
+                            toggled(v) => { SettingsState.set-auto-liked(v); }
+                        }
+                    }
+                    if SettingsState.net-aware && SettingsState.shown("wifi-only", 5): Row {
+                        sid: "wifi-only";
+                        eyebrow: root.eyebrow(5);
+                        label: @tr("Yalnız Wi-Fi'da indir");
+                        Toggle {
+                            label: @tr("Yalnız Wi-Fi'da indir");
+                            on: SettingsState.wifi-only;
+                            toggled(v) => { SettingsState.set-wifi-only(v); }
+                        }
+                    }
+                    if SettingsState.shown("auto-quota", 5): Row {
+                        sid: "auto-quota";
+                        eyebrow: root.eyebrow(5);
+                        label: @tr("Otomatik indirme sınırı");
+                        hint: @tr("Kullanılan: ") + SettingsState.auto-usage;
+                        for p[i] in ["256 MB", "1 GB", "2 GB", "5 GB", "10 GB"]: Chip {
+                            text: p;
+                            selected: SettingsState.auto-quota-index == i;
+                            clicked => { SettingsState.set-auto-quota-index(i); }
+                        }
+                    }
+                    if SettingsState.shown("auto-clear", 5): Row {
+                        sid: "auto-clear";
+                        eyebrow: root.eyebrow(5);
+                        label: @tr("Otomatik indirilenleri temizle");
+                        hint: @tr("Elle indirilen şarkılar korunur.");
+                        PillButton {
+                            text: @tr("Temizle");
+                            clicked => { SettingsState.clear-auto-downloads(); }
                         }
                     }
                     if SettingsState.shown("dl-usage", 5): Row {

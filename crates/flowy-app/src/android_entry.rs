@@ -106,7 +106,8 @@ impl Replay {
             E::Lyrics(_) => 4,
             E::AudioSettings(_) => 5,
             E::OfflineChanged(_) => 6,
-            E::SleepTimerChanged(_) => 7,
+            E::SleepTimerMode { .. } => 7,
+            E::SleepTimerChanged(_) => 8,
             _ => return,
         };
         match self.events.iter_mut().find(|(k, _)| *k == slot) {
@@ -158,6 +159,33 @@ fn attach_ui() {
     });
     for ev in replay {
         with_shell(|sh| sh.apply(ev));
+    }
+    drain_incoming();
+}
+
+// Son geçerli bağlantı soğuk başlangıçta çekirdeğin kurulmasına kadar bekler.
+static INCOMING: std::sync::Mutex<Option<flowy_integrations::deep_link::DeepLink>> =
+    std::sync::Mutex::new(None);
+
+pub fn incoming_link(raw: &str, shared: bool) {
+    use flowy_integrations::deep_link::{DeepLink, Kind, parse_shared_text};
+    let link = if shared {
+        parse_shared_text(raw)
+    } else {
+        DeepLink::parse(raw)
+    };
+    if let Some(link) = link.filter(|l| l.kind != Kind::Join) {
+        *INCOMING.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+        let _ = slint::invoke_from_event_loop(drain_incoming);
+    }
+}
+
+fn drain_incoming() {
+    if !ATTACHED.with(|a| a.get()) {
+        return;
+    }
+    if let Some(link) = INCOMING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        with_pages(|p| p.open_deep_link(link));
     }
 }
 
@@ -732,6 +760,7 @@ pub fn run(paths: AndroidPaths) {
     } else {
         open_media(&store, &dirs.images)
     };
+    with_pages(|p| p.set_offline_cache(media.clone()));
     {
         let (store, dir, media, images) = (
             store.clone(),

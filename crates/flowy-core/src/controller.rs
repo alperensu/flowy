@@ -67,6 +67,9 @@ fn same_album(a: &Track, b: &Track) -> bool {
 
 /// A position step larger than this is treated as a seek (positions come every ~100 ms).
 const SEEK_JUMP_MS: u64 = 1000;
+/// Cache files being filled whose metadata waits for completion (a burst beyond this forgets
+/// the older ones: the list falls back to history and library metadata).
+const CACHE_META_PENDING: usize = 64;
 /// Equalizer edits are saved this long after the last change (slider drags).
 const EQ_SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -196,6 +199,9 @@ impl ControllerHandle {
 enum Internal {
     Resolved {
         epoch: u64,
+        /// `private_epoch` when the request started (a private session that ended meanwhile
+        /// still keeps the result out of the remembered cache metadata).
+        private_epoch: u64,
         track: Track,
         start_ms: u64,
         autoplay: bool,
@@ -210,6 +216,7 @@ enum Internal {
     Prefetched {
         generation: u64,
         alt_epoch: u64,
+        private_epoch: u64,
         track: Track,
         result: ProviderResult<Vec<AudioStream>>,
     },
@@ -270,6 +277,12 @@ pub struct Controller {
     state: PlaybackState,
     volume: f32,
     private_session: bool,
+    /// Bumped whenever the private session starts or ends: a stream requested under another
+    /// value leaves no cache metadata behind.
+    private_epoch: u64,
+    /// Tracks whose cache file is being filled outside a private session: their metadata is
+    /// remembered once the file is complete (never for a file that is not).
+    cache_meta: HashMap<(String, String), Track>,
     /// The playing track started from a playlist excluded from the taste profile.
     cur_taste_off: bool,
     liked: bool,
@@ -418,6 +431,7 @@ pub struct Controller {
     downloads: Option<DownloadManager>,
     /// Resolved stream URLs by track key (memory only; dropped when close to expiry).
     memo: HashMap<String, (AudioStream, Instant)>,
+    last_stream_quality: String,
     /// `track_gen` for which the upcoming tracks were already prefetched.
     prefetched_gen: u64,
     /// The offline skip message was shown (reset by the next successful resolve).
@@ -716,6 +730,7 @@ impl Controller {
         };
         let auto_radio = store.get(AUTO_RADIO_KEY).unwrap_or(false);
         let sponsorblock = store.get(SPONSORBLOCK_KEY).unwrap_or(false);
+        let last_stream_quality = crate::network::stream_quality(&store);
         let core = Controller {
             queue_revision: 0,
             queue_edit_undo: Vec::new(),
@@ -735,6 +750,8 @@ impl Controller {
             state: PlaybackState::Stopped,
             volume: 1.0,
             private_session: false,
+            private_epoch: 0,
+            cache_meta: HashMap::new(),
             cur_taste_off: false,
             liked: false,
             sleep: SleepState::Off,
@@ -810,6 +827,7 @@ impl Controller {
             media: media.map(|m| m.media),
             downloads,
             memo: HashMap::new(),
+            last_stream_quality,
             prefetched_gen: 0,
             offline_notified: false,
             offline_reported: false,
@@ -925,7 +943,8 @@ impl Wiring {
                     core.smart_refill();
                 }
                 _ = tick.tick(), if minutes => {
-                    core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
+                    let rem = core.sleep.remaining_ms();
+                    core.emit_sleep(rem);
                 }
             }
             core.sync_listen();
@@ -948,16 +967,21 @@ fn now_unix() -> i64 {
 }
 
 /// The engine decodes AAC only; resolve results come sorted AAC-first.
-fn pick_stream(streams: Vec<AudioStream>) -> Option<AudioStream> {
+fn pick_stream(streams: Vec<AudioStream>, store: &Store) -> Option<AudioStream> {
     // AAC for online tracks; a local file or a LAN stream is accepted in any format (the engine
     // probes it).
-    streams.into_iter().find(|s| {
+    let mut supported = streams.into_iter().filter(|s| {
         s.codec == AudioCodec::Aac
             || flowy_audio::local::track_id_of(&s.url).is_some()
             || s.headers
                 .iter()
                 .any(|(k, _)| k == flowy_store::LAN_STREAM_HEADER)
-    })
+    });
+    match crate::network::stream_quality(store).as_str() {
+        "best" => supported.max_by_key(|s| s.bitrate),
+        "saver" => supported.min_by_key(|s| s.bitrate),
+        _ => supported.next(),
+    }
 }
 
 impl Controller {
@@ -1482,6 +1506,13 @@ impl Controller {
             AppCommand::SetPrivateSession(on) => {
                 if self.private_session != on {
                     self.private_session = on;
+                    // Requests in flight, resolved streams kept for later and files being
+                    // filled belong to the old session: none of them leaves metadata now.
+                    self.private_epoch += 1;
+                    self.cache_meta.clear();
+                    self.memo.clear();
+                    self.resolved_ahead = Default::default();
+                    self.preload_epoch += 1;
                     self.rec_private_recent.clear();
                     self.rec_rejected_private.clear();
                     if on {
@@ -1806,6 +1837,15 @@ impl Controller {
                 tracks,
             } => self.with_downloads(|d| d.download_collection(kind, &id, &title, &tracks)),
             AppCommand::RemoveDownload(t) => self.with_downloads(|d| d.remove(&t)),
+            AppCommand::ClearAutoDownloads => self.with_downloads(|d| d.clear_automatic()),
+            AppCommand::ReconcileAutoDownloads => self.with_downloads(|d| d.reconcile()),
+            AppCommand::SyncCollectionDownload {
+                kind,
+                id,
+                tracks,
+                complete,
+            } => self.with_downloads(|d| d.sync_collection(kind, &id, &tracks, complete)),
+            AppCommand::RefreshStreamQuality => self.refresh_stream_quality(),
             AppCommand::RemoveCollectionDownload { kind, id } => {
                 self.with_downloads(|d| d.remove_collection(kind, &id))
             }
@@ -1822,11 +1862,13 @@ impl Controller {
                 if let Some(m) = &self.media {
                     m.enforce_limit();
                 }
+                self.emit(CoreEvent::OfflineReadyChanged);
             }
             AppCommand::ClearCache => {
                 if let Some(m) = &self.media {
                     m.clear();
                 }
+                self.emit(CoreEvent::OfflineReadyChanged);
             }
             AppCommand::UpdateCacheAndReport { clear, reply } => {
                 if let Some(m) = &self.media {
@@ -1836,6 +1878,7 @@ impl Controller {
                         m.enforce_limit();
                     }
                 }
+                self.emit(CoreEvent::OfflineReadyChanged);
                 let _ = reply.send(self.store.audio_cache_usage().cached_bytes);
             }
             AppCommand::SetAutoRadio(on) => self.auto_radio = on,
@@ -2633,6 +2676,7 @@ impl Controller {
             self.emit_now_playing();
         }
         self.emit(CoreEvent::LikedChanged { key, liked: now });
+        self.with_downloads(|d| d.reconcile());
     }
 
     // ---- audio settings -------------------------------------------------------------------
@@ -2850,12 +2894,25 @@ impl Controller {
         self.sleep_fade().as_millis() as u64
     }
 
+    /// Announces the sleep timer: its kind and whether the countdown runs, then the remaining
+    /// time (the last event, so listeners reading only `SleepTimerChanged` keep working).
+    fn emit_sleep(&self, remaining: Option<u64>) {
+        let end_of_track = self.sleep.is_end_of_track();
+        let running = matches!(self.sleep, SleepState::At { since: Some(_), .. });
+        self.emit(CoreEvent::SleepTimerMode {
+            end_of_track,
+            running,
+        });
+        self.emit(CoreEvent::SleepTimerChanged(remaining));
+    }
+
     /// The sleep countdown runs only while audio is actually playing.
     fn sync_sleep(&mut self) {
         let running = self.state == PlaybackState::Playing && !self.buffering;
         if self.sleep.set_running(running, tokio::time::Instant::now()) {
             // Let the UI re-anchor its countdown (it stands still while paused).
-            self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()));
+            let rem = self.sleep.remaining_ms();
+            self.emit_sleep(rem);
         }
     }
 
@@ -2897,10 +2954,11 @@ impl Controller {
             self.request_preload();
         }
         match self.sleep {
-            SleepState::Off => self.emit(CoreEvent::SleepTimerChanged(None)),
+            SleepState::Off => self.emit_sleep(None),
             SleepState::At { .. } => {
                 self.sync_sleep();
-                self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()))
+                let rem = self.sleep.remaining_ms();
+                self.emit_sleep(rem)
             }
             SleepState::EndOfTrack { .. } => {
                 if !was_eot {
@@ -2916,7 +2974,7 @@ impl Controller {
                     .filter(|d| *d > 0)
                     .map(|d| d.saturating_sub(self.position_ms))
                     .unwrap_or(0);
-                self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+                self.emit_sleep(Some(left));
                 // Already inside the fade window: start now.
                 self.end_of_track_fade(self.position_ms, self.position_ms, false);
             }
@@ -2962,7 +3020,7 @@ impl Controller {
         }
         // A stream still being resolved must not start playing afterwards.
         self.sleep_stopped = true;
-        self.emit(CoreEvent::SleepTimerChanged(None));
+        self.emit_sleep(None);
     }
 
     /// End-of-track timer: fade out over the last seconds of the track, as heard. `prev` is
@@ -3349,6 +3407,15 @@ impl Controller {
         self.smart_refill();
     }
 
+    fn refresh_stream_quality(&mut self) {
+        let quality = crate::network::stream_quality(&self.store);
+        if self.last_stream_quality != quality {
+            self.last_stream_quality = quality;
+            self.memo.clear();
+            self.clear_preload();
+        }
+    }
+
     fn take_resolved(&mut self, track: &Track) -> Option<AudioStream> {
         let key = track_key(track);
         self.resolved_ahead
@@ -3415,6 +3482,7 @@ impl Controller {
     /// Loads `track`: straight from a complete cache file (no network at all), else with a
     /// still-valid memoized stream URL, else after resolving one.
     fn start_load(&mut self, track: Track, start_ms: u64, autoplay: bool) {
+        self.refresh_stream_quality();
         if let Some(m) = self.media.clone()
             && let Some(hit) = m.lookup(&track)
         {
@@ -3430,7 +3498,8 @@ impl Controller {
             .or_else(|| self.memo_take(&track))
         {
             self.ttfa = Some((Instant::now(), "ağ, önceden çözülmüş"));
-            self.send_load(&track, stream, start_ms, autoplay);
+            let origin = self.private_epoch;
+            self.send_load(&track, stream, start_ms, autoplay, origin);
             return;
         }
         // Known to be offline: go straight to the next cached track instead of waiting for
@@ -3519,24 +3588,49 @@ impl Controller {
         }
     }
 
-    /// Cache key of a resolved stream when played tracks are cached.
-    fn cache_key(&self, track: &Track, stream: &AudioStream) -> Option<CacheKey> {
+    /// Cache key of a resolved stream when played tracks are cached. `origin` is the
+    /// `private_epoch` the stream was requested under.
+    fn cache_key(&mut self, track: &Track, stream: &AudioStream, origin: u64) -> Option<CacheKey> {
         if is_local(track) {
             return None; // a local file is read in place, never copied into the cache
         }
         let m = self.media.as_ref().filter(|m| m.enabled())?;
         let key = CacheKey::new(&track.provider, &track.id, &format_of(&stream.url));
         // A corrupt file that is still open would be read again: play without the cache.
-        m.usable(&key.stem()).then_some(key)
+        if !m.usable(&key.stem()) {
+            return None;
+        }
+        // The metadata behind the "Çevrimdışı hazır" list is history like any other: a private
+        // session or a preview leaves none, nor does a request started in one. It is written
+        // when the file is complete (it goes with the cached file when that is deleted).
+        if !self.private_session && self.preview.is_none() && origin == self.private_epoch {
+            if m.lookup(track).is_some() {
+                let _ = self.store.remember_cache_track(track);
+            } else {
+                if self.cache_meta.len() >= CACHE_META_PENDING {
+                    self.cache_meta.clear();
+                }
+                self.cache_meta
+                    .insert((track.provider.clone(), track.id.clone()), track.clone());
+            }
+        }
+        Some(key)
     }
 
-    fn send_load(&mut self, track: &Track, stream: AudioStream, start_ms: u64, autoplay: bool) {
-        let key = self.cache_key(track, &stream);
+    fn send_load(
+        &mut self,
+        track: &Track,
+        stream: AudioStream,
+        start_ms: u64,
+        autoplay: bool,
+        origin: u64,
+    ) {
+        let key = self.cache_key(track, &stream, origin);
         self.dispatch_load(stream, key, start_ms, autoplay);
     }
 
     fn send_preload(&mut self, track: &Track, stream: AudioStream) {
-        let key = self.cache_key(track, &stream);
+        let key = self.cache_key(track, &stream, self.private_epoch);
         self.send_preload_cmd(track, stream, key);
     }
 
@@ -3607,6 +3701,7 @@ impl Controller {
         {
             return;
         }
+        self.refresh_stream_quality();
         self.prefetched_gen = self.track_gen;
         let count = media.prefetch_mode().count();
         let current = self.queue.current().map(track_key);
@@ -3628,7 +3723,7 @@ impl Controller {
                 && Self::memo_fresh(s, *at)
             {
                 let stream = s.clone();
-                let key = self.cache_key(&t, &stream);
+                let key = self.cache_key(&t, &stream, self.private_epoch);
                 self.sink.send(PlayerCommand::Prefetch { stream, key });
                 continue;
             }
@@ -3636,6 +3731,7 @@ impl Controller {
             let tx = self.internal_tx.clone();
             let generation = self.track_gen;
             let alt_epoch = self.alt_epoch;
+            let private_epoch = self.private_epoch;
             tokio::spawn(async move {
                 let t2 = t.clone();
                 let result =
@@ -3644,6 +3740,7 @@ impl Controller {
                 let _ = tx.send(Internal::Prefetched {
                     generation,
                     alt_epoch,
+                    private_epoch,
                     track: t,
                     result,
                 });
@@ -3692,6 +3789,7 @@ impl Controller {
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
+        let private_epoch = self.private_epoch;
         let timeout = self.resolve_timeout();
         tokio::spawn(async move {
             let t2 = track.clone();
@@ -3699,6 +3797,7 @@ impl Controller {
                 guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await }).await;
             let _ = tx.send(Internal::Resolved {
                 epoch,
+                private_epoch,
                 track,
                 start_ms,
                 autoplay,
@@ -3896,6 +3995,7 @@ impl Controller {
     }
 
     fn request_preload(&mut self) {
+        self.refresh_stream_quality();
         // A track crossfading in is never replaced.
         if !self.near_end_seen
             || self.restored_awaiting_play
@@ -3980,7 +4080,7 @@ impl Controller {
         let info = crate::stream_info::StreamInfo::new(track_key(track), &stream, false);
         self.remember_stream(info);
         if self.preload_mode != PreloadMode::UrlOnly {
-            let cache = self.cache_key(track, &stream);
+            let cache = self.cache_key(track, &stream, self.private_epoch);
             if slot == 0 {
                 self.send_preload(track, stream.clone());
             } else {
@@ -4706,6 +4806,7 @@ impl Controller {
                 let _ = self
                     .store
                     .record_play_with(t, now_unix(), self.cur_taste_off);
+                self.with_downloads(|d| d.reconcile());
             }
             self.recorded = true;
         }
@@ -4754,7 +4855,7 @@ impl Controller {
                 self.reapply_deferred_seek(deferred);
                 self.drop_stale_slot(stale_slot);
                 let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
-                self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+                self.emit_sleep(Some(left));
                 return;
             }
             let fading = self.sleep.is_fading();
@@ -4764,7 +4865,7 @@ impl Controller {
             if fading {
                 self.sink.send(PlayerCommand::CancelFade);
             }
-            self.emit(CoreEvent::SleepTimerChanged(None));
+            self.emit_sleep(None);
             // The next track becomes current but is not loaded (the engine dropped it and
             // stopped); Play loads it.
             if next.is_some() {
@@ -4837,6 +4938,7 @@ impl Controller {
         match i {
             Internal::Resolved {
                 epoch,
+                private_epoch,
                 track,
                 start_ms,
                 autoplay,
@@ -4873,12 +4975,12 @@ impl Controller {
                     self.emit_now_playing();
                 }
                 match result {
-                    Ok(streams) => match pick_stream(streams) {
+                    Ok(streams) => match pick_stream(streams, &self.store) {
                         Some(stream) => {
                             if !local {
                                 self.set_online();
                             }
-                            self.send_load(&track, stream, start_ms, autoplay);
+                            self.send_load(&track, stream, start_ms, autoplay, private_epoch);
                         }
                         None => self.on_unplayable_with(autoplay),
                     },
@@ -4952,7 +5054,7 @@ impl Controller {
                     self.failed_local.insert(track_key(&track));
                 }
                 if let Ok(streams) = result
-                    && let Some(stream) = pick_stream(streams)
+                    && let Some(stream) = pick_stream(streams, &self.store)
                 {
                     if !is_local(&track) {
                         self.set_online();
@@ -4963,6 +5065,7 @@ impl Controller {
             Internal::Prefetched {
                 generation,
                 alt_epoch,
+                private_epoch,
                 track,
                 result,
             } => {
@@ -4974,7 +5077,7 @@ impl Controller {
                     self.note_resolve_failure(e.kind, &track);
                 }
                 if let Ok(streams) = result
-                    && let Some(stream) = pick_stream(streams)
+                    && let Some(stream) = pick_stream(streams, &self.store)
                 {
                     self.set_online();
                     if self.preload_mode == PreloadMode::UrlOnly {
@@ -4982,12 +5085,20 @@ impl Controller {
                         self.memo_put(&track, stream);
                         return;
                     }
-                    let key = self.cache_key(&track, &stream);
+                    let key = self.cache_key(&track, &stream, private_epoch);
                     self.memo_put(&track, stream.clone());
                     self.sink.send(PlayerCommand::Prefetch { stream, key });
                 }
             }
             Internal::CacheComplete { provider, track_id } => {
+                // The file is complete: now (and only now) its metadata is remembered.
+                if let Some(t) = self
+                    .cache_meta
+                    .remove(&(provider.clone(), track_id.clone()))
+                {
+                    let _ = self.store.remember_cache_track(&t);
+                }
+                self.emit(CoreEvent::OfflineReadyChanged);
                 if let Some(t) = self
                     .chords_waiting
                     .clone()

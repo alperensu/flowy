@@ -126,6 +126,10 @@ pub struct CatalogPage {
     /// Account scope only: the host cut the list of playlists at its limit.
     #[serde(default)]
     pub truncated: bool,
+    /// Account scope only: what the next incremental refresh sends back as `inc` (the host's
+    /// clock when this page was made and the publish revision it was made under).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<String>,
 }
 
 /// A parsed `flowy-pair:v1:<ip>:<port>:<host_id>:<fingerprint>:<code>` string.
@@ -669,6 +673,10 @@ pub use flowy_store::{
 
 /// Capability name of the account ops in `hello.caps`.
 pub const CAP_LIBRARY_OPS: &str = "library_ops_v1";
+/// Slice 2: playlist create / rename / delete, entry move, entries at an anchor.
+pub const CAP_LIBRARY_PLAYLISTS: &str = "library_playlists_v1";
+/// Slice 3: `likes_import`.
+pub const CAP_LIBRARY_LIKES_IMPORT: &str = "library_likes_import_v1";
 /// Header a phone sends its identity in on `hello`.
 pub const CLIENT_ID_HEADER: &str = "x-flowy-client-id";
 /// Playlists one account catalog holds at most.

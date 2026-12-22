@@ -5,15 +5,19 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionCommands
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -29,7 +33,18 @@ import java.util.concurrent.Executors
  * bildirim dinleyicisi) ve bilinen araç uygulamaları (sistem uygulamasıysa ya da Play Store'dan
  * kurulduysa). Kimliği bilinen diğer uygulamalar bağlanamaz (bkz. [onConnect]).
  */
-class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
+class AutoLibrary(
+    private val ctx: Context,
+    private val extras: SessionExtras,
+) : MediaLibrarySession.Callback {
+    /** Hizmetin oturuma eklediği özel komut (Kaydet düğmesi): yalnız tam güvenilenlere verilir. */
+    interface SessionExtras {
+        val command: SessionCommand
+        fun layout(): List<CommandButton>
+        /** Komutu uygular; `false`: uygulanacak bir şey yok. */
+        fun run(args: Bundle): Boolean
+    }
+
     companion object {
         const val ROOT = "root"
         /** Android Auto ve Android Automotive medya ana bilgisayarları. */
@@ -117,17 +132,34 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
     }
 
     /**
-     * Yalnız güvenilen denetleyiciler tam bağlanır. Tek istisna platformdan gelen, kimliği
-     * bilinmeyen eski denetleyicidir ([platformLegacy]): yalnız [LEGACY_PLAYER_COMMANDS] alır;
-     * ağaca göz atamaz, öğe gönderemez, özel komut gönderemez. Diğer her denetleyici reddedilir.
+     * Tam denetim: sistem arayüzünün medya kartı (bildirim/kilit ekranı), uygulamanın kendisi,
+     * platformun güvendiği denetleyiciler ve doğrulanmış araç uygulamaları ([trusted]).
+     */
+    private fun fullControl(session: MediaSession, c: MediaSession.ControllerInfo): Boolean =
+        session.isMediaNotificationController(c) || trusted(c)
+
+    /**
+     * Tam güvenilenler varsayılan komutlarla ve Kaydet düğmesiyle bağlanır. Tek istisna
+     * platformdan gelen, kimliği bilinmeyen eski denetleyicidir ([platformLegacy]): yalnız
+     * [LEGACY_PLAYER_COMMANDS] alır; ağaca göz atamaz, öğe gönderemez, özel komut gönderemez.
+     * Diğer her denetleyici reddedilir.
      */
     override fun onConnect(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
     ): MediaSession.ConnectionResult {
-        if (trusted(controller)) return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+        if (fullControl(session, controller)) {
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                        .add(extras.command)
+                        .build()
+                )
+                .setCustomLayout(extras.layout())
+                .build()
+        }
         if (!platformLegacy(controller)) {
-            android.util.Log.w("flowy", "güvenilmeyen medya denetleyicisi reddedildi")
+            android.util.Log.w("flowy", "güvenilmeyen medya denetleyicisi reddedildi: ${controller.packageName}")
             return MediaSession.ConnectionResult.reject()
         }
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -150,6 +182,18 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
             )
             .build()
     )
+
+    override fun onCustomCommand(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        customCommand: SessionCommand,
+        args: Bundle,
+    ): ListenableFuture<SessionResult> {
+        if (customCommand == extras.command && fullControl(session, controller) && extras.run(args)) {
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+    }
 
     private fun folder(id: String, title: String): MediaItem = MediaItem.Builder()
         .setMediaId(id)

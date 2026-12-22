@@ -2081,7 +2081,12 @@ fn cancelling_a_re_pairing_keeps_the_existing_connection() {
     let (fx, waiting, release) = gated_fixture_pre_paired();
     let hid = fx.host_id();
     let before = fx.tokens.get(&hid).unwrap().unwrap();
-    // A second pairing with the same host is started and given up before it is approved.
+    // A second pairing with the same host is started and given up before it is approved. (It
+    // announces another phone identity, so it replaces nobody: an approved pairing that DOES
+    // announce a held identity revokes that device, see the replacement tests.)
+    fx.recv_store
+        .set("lan.client_secret", &"ab".repeat(32))
+        .unwrap();
     let (_o, s) = fx.host.open_pairing().unwrap();
     let receiver = fx.receiver.clone();
     let cancel = flowy_lan::PairCancel::default();
@@ -3441,21 +3446,16 @@ mod account {
                 op_id: uid_n(1),
                 base_revision: 0,
                 client_ts_ms: 0,
-                op: serde_json::to_value(LibraryOp::EntriesAdd {
-                    playlist_id: public.clone(),
-                    items: vec![OpEntryAdd {
-                        entry_uid: uid_n(5),
-                        track: yt(1),
-                    }],
-                    anchor: Anchor::Start,
-                })
-                .unwrap(),
+                // An anchor that is not an entry id is refused (slice 2 knows every anchor).
+                op: serde_json::json!({"kind":"entries_add","playlist_id":public,
+                    "items":[{"entry_uid":uid_n(5),"track":serde_json::to_value(yt(1)).unwrap()}],
+                    "anchor":{"pos":"after","entry_uid":"junk"}}),
             },
             RawOp {
                 op_id: uid_n(2),
                 base_revision: 0,
                 client_ts_ms: 0,
-                op: serde_json::json!({"kind":"playlist_delete","playlist_id":public}),
+                op: serde_json::json!({"kind":"teleport","playlist_id":public}),
             },
         ];
         let r = client2
@@ -3466,7 +3466,7 @@ mod account {
             })
             .unwrap();
         assert_eq!(r.results[0].status, OpStatus::Rejected);
-        assert_eq!(r.results[0].code.as_deref(), Some("unsupported_anchor"));
+        assert_eq!(r.results[0].code.as_deref(), Some("bad_op"));
         assert_eq!(r.results[1].code.as_deref(), Some("unsupported_kind"));
         assert_eq!(fx2.host_store.playlist_entries(pl).unwrap().len(), 0);
         // Revoked mid-session: the next batch is refused as a whole and nothing is applied.
@@ -3514,7 +3514,7 @@ mod account {
     }
 
     #[test]
-    fn pairing_again_moves_the_identity_to_the_new_device_and_hello_works() {
+    fn pairing_again_with_owner_approval_moves_the_identity_in_one_write() {
         let (fx, hid, first) = editable();
         let cid = fx.recv_store.lan_client_id(&hid).unwrap();
         let bound = |id: &str| {
@@ -3528,19 +3528,11 @@ mod account {
             bound(&first).unwrap().client_id.as_deref(),
             Some(cid.as_str())
         );
-        // The phone pairs again (the owner approves it). Until the new device proves it has
-        // its token the older record stays.
+        // The phone pairs again and the owner approves the dialog (which names the older
+        // record): in that one write the older record is revoked and the identity moves.
         let (_o, s) = fx.host.open_pairing().unwrap();
         let again = fx.receiver.pair(&s, "Telefon").unwrap();
         assert_ne!(first, again.device_id);
-        assert_eq!(bound(&first).unwrap().state, "active");
-        assert!(bound(&again.device_id).unwrap().client_id.is_none());
-        fx.host.set_device_edit(&again.device_id, true).unwrap();
-        // Its first hello with the approved identity takes the identity over: the older record
-        // is revoked, the live channel works at once.
-        fx.host.set_device_edit(&again.device_id, true).unwrap();
-        let (hello, out) = fx.receiver.hello(&hid).unwrap();
-        assert!(hello.perms.edits && out.edits && hello.client_state.is_none());
         let old = bound(&first).unwrap();
         assert_eq!(old.state, "revoked");
         assert!(!old.allow_edit);
@@ -3548,6 +3540,9 @@ mod account {
             bound(&again.device_id).unwrap().client_id.as_deref(),
             Some(cid.as_str())
         );
+        fx.host.set_device_edit(&again.device_id, true).unwrap();
+        let (hello, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(hello.perms.edits && out.edits && hello.client_state.is_none());
         assert_eq!(
             fx.host_store
                 .lan_devices()
@@ -3968,7 +3963,7 @@ mod account {
         // A changed identity (the host holds another for this device) pauses instead of
         // looping; hello keeps working and names the reason.
         let first_id = store.lan_client_id(&hid).unwrap();
-        store.set("lan.client_id", &uuid()).unwrap();
+        store.set("lan.client_secret", &"cd".repeat(32)).unwrap();
         assert_ne!(store.lan_client_id(&hid).unwrap(), first_id);
         enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(6) }]);
         assert_eq!(
@@ -4138,6 +4133,7 @@ mod account {
                 skipped: None,
                 reason: None,
                 code: Some("quota".into()),
+                mapped_playlist_id: None,
             },
             flowy_lan::wire::OpResult {
                 op_id: ids[1].clone(),
@@ -4147,6 +4143,7 @@ mod account {
                 skipped: None,
                 reason: None,
                 code: None,
+                mapped_playlist_id: None,
             },
         ];
         let applied = store
@@ -4312,5 +4309,666 @@ mod account {
         }
         assert!(truncated);
         assert_eq!(lists, 10_000);
+    }
+
+    /// A second paired, edit-enabled phone of the same host: `(receiver, its store, host id)`.
+    fn second_phone(fx: &Fixture) -> (Arc<LanReceiver>, Store, String) {
+        let (_offer, pairing) = fx.host.open_pairing().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let receiver = Arc::new(LanReceiver::new(
+            store.clone(),
+            Arc::new(MemoryTokenStore::default()),
+            fx._dir.path().join("offline2"),
+            ReceiverConfig {
+                allow_loopback: true,
+                ..ReceiverConfig::default()
+            },
+        ));
+        let rec = receiver.pair(&pairing, "Telefon 2").unwrap();
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (_, out) = receiver.hello(&rec.host_id).unwrap();
+        assert!(out.edits);
+        receiver.refresh(&rec.host_id).unwrap();
+        (receiver, store, rec.host_id)
+    }
+
+    fn mirror_lists(store: &Store, host: &str) -> Vec<(String, u32)> {
+        let mut v: Vec<(String, u32)> = store
+            .lan_mirror_playlists(host)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.name, p.track_count))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T14_two_phones_concurrent_edits_and_tolerant_refresh_under_load() {
+        let (fx, hid, _) = editable();
+        let (r2, store2, hid2) = second_phone(&fx);
+        let shared = fx.host_store.create_playlist("Ortak", None).unwrap();
+        fx.host_store.add_to_playlist(shared, &[track(1)]).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        r2.refresh(&hid2).unwrap();
+        let shared_public = fx
+            .host_store
+            .lan_account_playlist_public(shared)
+            .unwrap()
+            .unwrap();
+
+        // Both phones edit offline: each makes its own list and both add to the shared one.
+        let (l1, l2) = (uid_n(901), uid_n(902));
+        enqueue(
+            &fx,
+            &hid,
+            vec![
+                LibraryOp::PlaylistCreate {
+                    client_uid: l1.clone(),
+                    name: "Birinci".into(),
+                },
+                LibraryOp::EntriesAdd {
+                    playlist_id: l1.clone(),
+                    items: vec![OpEntryAdd {
+                        entry_uid: uid_n(11),
+                        track: yt(11),
+                    }],
+                    anchor: Anchor::End,
+                },
+                LibraryOp::EntriesAdd {
+                    playlist_id: shared_public.clone(),
+                    items: vec![OpEntryAdd {
+                        entry_uid: uid_n(12),
+                        track: yt(12),
+                    }],
+                    anchor: Anchor::Start,
+                },
+            ],
+        );
+        store2
+            .lan_outbox_enqueue(
+                &hid2,
+                vec![
+                    LibraryOp::PlaylistCreate {
+                        client_uid: l2.clone(),
+                        name: "İkinci".into(),
+                    },
+                    LibraryOp::EntriesAdd {
+                        playlist_id: l2.clone(),
+                        items: vec![OpEntryAdd {
+                            entry_uid: uid_n(21),
+                            track: yt(21),
+                        }],
+                        anchor: Anchor::End,
+                    },
+                    LibraryOp::EntriesAdd {
+                        playlist_id: shared_public.clone(),
+                        items: vec![OpEntryAdd {
+                            entry_uid: uid_n(22),
+                            track: yt(22),
+                        }],
+                        anchor: Anchor::End,
+                    },
+                ],
+            )
+            .unwrap()
+            .unwrap();
+        // The overlay shows each phone its own new list at once, before anything was sent.
+        assert!(
+            mirror_lists(&fx.recv_store, &hid)
+                .iter()
+                .any(|(n, c)| n == "Birinci" && *c == 1)
+        );
+        assert!(
+            !mirror_lists(&fx.recv_store, &hid)
+                .iter()
+                .any(|(n, _)| n == "İkinci")
+        );
+        fx.receiver.flush_outbox(&hid).unwrap();
+        r2.flush_outbox(&hid2).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        r2.refresh(&hid2).unwrap();
+        // Converged: both phones see the same lists with the same sizes, and the host agrees.
+        assert_eq!(
+            mirror_lists(&fx.recv_store, &hid),
+            mirror_lists(&store2, &hid2)
+        );
+        let names: Vec<String> = mirror_lists(&fx.recv_store, &hid)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert!(names.contains(&"Birinci".to_string()) && names.contains(&"İkinci".to_string()));
+        let entries = |s: &Store, h: &str| -> Vec<String> {
+            s.lan_mirror_playlist_entries_effective(h, &shared_public)
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| e.uid)
+                .collect()
+        };
+        let a = entries(&fx.recv_store, &hid);
+        assert_eq!(a, entries(&store2, &hid2));
+        assert_eq!(a.len(), 3);
+        assert_eq!(a.first(), Some(&uid_n(12)), "the Start add is first");
+        assert_eq!(a.last(), Some(&uid_n(22)), "the End add is last");
+        assert_eq!(
+            fx.recv_store.lan_outbox_summary(&hid).unwrap().waiting,
+            0,
+            "nothing is left in the outbox"
+        );
+
+        // A multi-page refresh under heavy writes ends (never a stale cursor, no livelock).
+        let client = fx.receiver.client(&hid).unwrap();
+        for i in 0..30 {
+            fx.host_store
+                .create_playlist_with_tracks(&format!("Yük {i}"), None, &[track(100 + i)])
+                .unwrap();
+        }
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        let mut seen = 0usize;
+        loop {
+            let page = client
+                .catalog_account(None, None, cursor.as_deref(), 4)
+                .unwrap();
+            pages += 1;
+            assert!(pages < 200, "the walk must end");
+            // Every page a write lands: a new list and a removed one.
+            let pl = fx
+                .host_store
+                .create_playlist(&format!("Yazım {pages}"), None)
+                .unwrap();
+            fx.host_store
+                .add_to_playlist(pl, &[track(300 + pages)])
+                .unwrap();
+            seen += page
+                .rows
+                .iter()
+                .filter(|r| matches!(r, flowy_lan::wire::CatalogRow::Playlist { .. }))
+                .count();
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(seen >= 30);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T14b_incremental_refresh_copies_untouched_lists_and_falls_back_to_full() {
+        let (fx, hid, _) = editable();
+        for i in 0..6u32 {
+            let tracks: Vec<Track> = (0..3).map(|k| track(i * 10 + k)).collect();
+            fx.host_store
+                .create_playlist_with_tracks(&format!("Liste {i}"), None, &tracks)
+                .unwrap();
+        }
+        // Lists must be older than the refresh that records the token.
+        std::thread::sleep(Duration::from_millis(1100));
+        let first = fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(first.copied_lists, 0, "the first refresh is a full one");
+        std::thread::sleep(Duration::from_millis(1100));
+        // One list changes, the rest stays: the next refresh copies the others.
+        let touched = fx.host_store.playlists().unwrap()[2].id;
+        fx.host_store
+            .add_to_playlist(touched, &[track(900)])
+            .unwrap();
+        let before = mirror_lists(&fx.recv_store, &hid);
+        let second = fx.receiver.refresh(&hid).unwrap();
+        assert!(!second.unchanged);
+        assert_eq!(second.copied_lists, 5, "{second:?}");
+        let after = mirror_lists(&fx.recv_store, &hid);
+        assert_ne!(before, after);
+        assert_eq!(after.iter().map(|(_, c)| *c).sum::<u32>(), 19);
+        // Every list still has all its entries after the copy.
+        for p in fx.recv_store.lan_mirror_playlists(&hid).unwrap() {
+            let n = fx
+                .recv_store
+                .lan_mirror_playlist_entries_effective(&hid, &p.playlist_id)
+                .unwrap()
+                .len();
+            assert_eq!(n as u32, p.track_count, "{}", p.name);
+        }
+        // A token that does not belong to this host state is treated as a full refresh.
+        fx.recv_store
+            .lan_scan_token_put(&hid, "1-999999", false, 1_700_000_000);
+        std::thread::sleep(Duration::from_millis(1100));
+        fx.host_store
+            .add_to_playlist(touched, &[track(901)])
+            .unwrap();
+        let third = fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(third.copied_lists, 0, "{third:?}");
+    }
+
+    fn mig_env() -> flowy_store::MigEnv {
+        fn valid(id: &str) -> bool {
+            id.len() == 11
+        }
+        flowy_store::MigEnv {
+            valid_video_id: valid,
+        }
+    }
+
+    /// Sends everything the phone has queued, until nothing is left (the sender loop).
+    fn drain(fx: &Fixture, hid: &str, peak: &mut (i64, i64)) {
+        for _ in 0..400 {
+            let rep = fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+            let s = fx.recv_store.lan_outbox_summary(hid).unwrap();
+            let waiting = i64::try_from(s.waiting + s.paused + s.failed).unwrap();
+            peak.0 = peak.0.max(waiting);
+            let bytes: i64 = fx
+                .recv_store
+                .lan_outbox_list(hid)
+                .unwrap()
+                .iter()
+                .map(|o| i64::try_from(serde_json::to_string(&o.raw).unwrap().len()).unwrap())
+                .sum();
+            peak.1 = peak.1.max(bytes);
+            let sent = fx.receiver.flush_outbox(hid).unwrap();
+            if rep.ops == 0 && !rep.finished && sent.acked == 0 && waiting == 0 {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T15_chunked_likes_import_exceeding_outbox_cap_and_restart_resume() {
+        let (fx, hid, _) = editable();
+        // 5 200 likes: far more than the outbox may hold (2 000 ops / 4 MiB) if sent as ops of
+        // one song each, and 104 chunks of 50.
+        for n in 0..5_200u32 {
+            fx.recv_store.like(&track(n)).unwrap();
+        }
+        let list_tracks: Vec<Track> = (6_000..6_120).map(track).collect();
+        fx.recv_store
+            .create_playlist_with_tracks("Uzun", None, &list_tracks)
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        assert_eq!(preview.likes_transferable, 5_200);
+        assert_eq!(preview.playlists.len(), 1);
+        let choice = flowy_store::MigSelection {
+            include_likes: true,
+            playlists: vec![(preview.playlists[0].local_id, false)],
+        };
+        let job = fx
+            .recv_store
+            .lan_migration_start(&hid, &choice, &mig_env())
+            .unwrap();
+        assert_eq!(job.total_items, 5_320);
+        // A second job while one runs is refused.
+        assert!(
+            fx.recv_store
+                .lan_migration_start(&hid, &choice, &mig_env())
+                .is_err()
+        );
+
+        // The pacer alone never fills the outbox, whatever the sender does or does not.
+        let r = fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+        assert!(r.ops > 0 && !r.finished);
+        let s = fx.recv_store.lan_outbox_summary(&hid).unwrap();
+        assert!(s.waiting <= 101, "{s:?}");
+        let before_restart = fx.recv_store.lan_outbox_list(&hid).unwrap().len();
+        // Half way: the app "restarts": nothing but the database is left. The same ops are not
+        // queued twice and the job goes on from where it was.
+        let mut peak = (0i64, 0i64);
+        for _ in 0..1 {
+            fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+            fx.receiver.flush_outbox(&hid).unwrap();
+        }
+        let mid = fx.recv_store.lan_migration_state().unwrap().unwrap();
+        assert!(
+            mid.enqueued_items > 0 && mid.enqueued_items < mid.total_items,
+            "{mid:?}"
+        );
+        assert!(before_restart > 0);
+        fx.recv_store.lan_outbox_recover().unwrap();
+        drain(&fx, &hid, &mut peak);
+        let done = fx.recv_store.lan_migration_state().unwrap().unwrap();
+        assert_eq!(done.state, "done");
+        assert_eq!(done.enqueued_items, done.total_items);
+        assert!(peak.0 <= 102, "outbox peak {peak:?}");
+        assert!(peak.1 < 512 * 1024 + 70 * 1024, "outbox bytes {peak:?}");
+        assert_eq!(fx.host_store.liked().unwrap().len(), 5_200);
+        let uzun: Vec<_> = fx
+            .host_store
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.name == "Uzun")
+            .collect();
+        assert_eq!(uzun.len(), 1);
+        assert_eq!(
+            fx.host_store.playlist_entries(uzun[0].id).unwrap().len(),
+            120
+        );
+
+        // A run that starts from zero again (the progress was lost) repeats the very same ids:
+        // the host answers `already_applied` and nothing is made twice.
+        fx.recv_store.lan_migration_reset_flag().unwrap();
+        fx.recv_store
+            .lan_migration_start(&hid, &choice, &mig_env())
+            .unwrap();
+        drain(&fx, &hid, &mut peak);
+        assert_eq!(fx.host_store.liked().unwrap().len(), 5_200);
+        assert_eq!(
+            fx.host_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .filter(|p| p.name.starts_with("Uzun"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            fx.host_store.playlist_entries(uzun[0].id).unwrap().len(),
+            120
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16_migration_lan_to_host_local_partial_skip_unselected_suffix_and_global_flag() {
+        let (fx, hid, _) = editable();
+        let host_track = fx.published[0].0.clone();
+        let lan_track = |host: &str, id: &str| Track {
+            provider: flowy_store::LAN_PROVIDER.into(),
+            id: format!("{host}_{id}"),
+            title: "Bilgisayar şarkısı".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let phone_file = Track {
+            provider: "local".into(),
+            id: "telefon-dosyasi".into(),
+            title: "Telefon dosyası".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let foreign = lan_track(&uid_n(77), &uid_n(78));
+        // The computer already has "Yol" and "Yol (Telefon)".
+        fx.host_store.create_playlist("Yol", None).unwrap();
+        fx.host_store
+            .create_playlist("Yol (Telefon)", None)
+            .unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        // Phone side: a partly transferable list, a list with nothing transferable, likes.
+        fx.recv_store
+            .create_playlist_with_tracks(
+                "Yol",
+                None,
+                &[
+                    lan_track(&hid, &host_track),
+                    track(5),
+                    phone_file.clone(),
+                    foreign.clone(),
+                ],
+            )
+            .unwrap();
+        fx.recv_store
+            .create_playlist_with_tracks("Yalnız telefon", None, std::slice::from_ref(&phone_file))
+            .unwrap();
+        fx.recv_store.like(&phone_file).unwrap();
+        fx.recv_store.like(&foreign).unwrap();
+        fx.recv_store.like(&track(9)).unwrap();
+        assert!(fx.recv_store.lan_migration_due());
+
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        assert_eq!(
+            preview.playlists.len(),
+            1,
+            "no empty list for the 0-transferable one"
+        );
+        assert_eq!(preview.skipped, vec!["Yalnız telefon".to_string()]);
+        assert_eq!(preview.playlists[0].transferable, 2);
+        assert_eq!(preview.playlists[0].target_name, "Yol (Telefon 2)");
+        assert_eq!(preview.likes_total, 3);
+        assert_eq!(preview.likes_transferable, 1);
+        assert_eq!(preview.stays_on_phone(), 2 + 2);
+        // Only the list is chosen: likes stay out.
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(preview.playlists[0].local_id, false)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+
+        let lists = fx.host_store.playlists().unwrap();
+        assert!(!lists.iter().any(|p| p.name == "Yalnız telefon"));
+        let made = lists.iter().find(|p| p.name == "Yol (Telefon 2)").unwrap();
+        let entries = fx.host_store.playlist_entries(made.id).unwrap();
+        assert_eq!(entries.len(), 2, "the host file and the YouTube song only");
+        assert!(entries.iter().any(|e| e.track.id == "abcdefg0005"));
+        assert!(
+            entries.iter().any(
+                |e| e.track.provider == flowy_store::LOCAL_PROVIDER || e.track.id == host_track
+            ),
+            "the computer's own file became a host_local entry: {entries:?}"
+        );
+        assert_eq!(
+            fx.host_store.liked().unwrap().len(),
+            0,
+            "unselected likes do not go"
+        );
+        // What stays is still on the phone and visible; the flag is phone-wide.
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 3);
+        assert!(
+            fx.recv_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Yalnız telefon")
+        );
+        assert!(
+            fx.recv_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Yol"),
+            "a list with songs that stay is not hidden"
+        );
+        assert!(!fx.recv_store.lan_migration_due());
+        // Nothing was hidden: the one list that moved still has songs that stay on the phone.
+        fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
+        assert_eq!(fx.recv_store.lan_migration_hidden_count(), 0);
+        // The account moves to a second computer: the wizard does not come back by itself.
+        let host2 = uid_n(4242);
+        fx.recv_store.lan_set_account_home(&host2).ok();
+        assert!(!fx.recv_store.lan_migration_due());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16b_whole_lists_are_hidden_only_after_the_computer_shows_them_and_can_come_back() {
+        let (fx, hid, _) = editable();
+        fx.recv_store
+            .create_playlist_with_tracks("Hepsi", None, &[track(1), track(2), track(3)])
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        // The wizard's default: a separate list (no merge into a same-named one).
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(preview.playlists[0].local_id, false)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        // Everything is queued but the computer has not answered: the list stays visible.
+        for _ in 0..10 {
+            fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+        }
+        assert!(fx.recv_store.lan_outbox_summary(&hid).unwrap().waiting > 0);
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
+        let visible = |fx: &Fixture| {
+            fx.recv_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Hepsi")
+        };
+        assert!(visible(&fx));
+        // The computer takes the ops and the next mirror shows them: now it is hidden.
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+        fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 1);
+        assert!(!visible(&fx));
+        assert_eq!(fx.recv_store.lan_migration_hidden_count(), 1);
+        // "Yeniden göster" brings it back and it stays visible.
+        assert_eq!(fx.recv_store.lan_migration_unhide().unwrap(), 1);
+        assert!(visible(&fx));
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
+        assert!(visible(&fx));
+    }
+
+    /// Records what the owner was shown and answers as told.
+    struct Rec {
+        answer: AtomicBool,
+        seen: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl PairApprover for Rec {
+        fn approve(&self, r: &flowy_lan::PairApproval) -> bool {
+            self.seen.lock().unwrap().push(r.replaces.clone());
+            self.answer.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn a_stolen_client_id_revokes_nobody_unless_the_owner_approves_a_dialog_naming_the_victim() {
+        let rec = Arc::new(Rec {
+            answer: AtomicBool::new(true),
+            seen: Default::default(),
+        });
+        let fx = Fixture::with(
+            HostConfig {
+                allow_loopback: true,
+                revision_recheck: Duration::ZERO,
+                pair_window: Duration::from_secs(60),
+                approve_timeout: Duration::from_secs(5),
+                stall_timeout: Duration::from_secs(5),
+                admit_delay: Duration::ZERO,
+            },
+            rec.clone(),
+            &[10],
+        );
+        fx.start();
+        let victim = fx.pair();
+        let stolen = fx.recv_store.lan_client_id(&victim.host_id).unwrap();
+        assert_eq!(rec.seen.lock().unwrap().as_slice(), &[None]);
+        let state = |id: &str| {
+            fx.host_store
+                .lan_devices()
+                .unwrap()
+                .into_iter()
+                .find(|d| d.device_id == id)
+                .unwrap()
+        };
+        let attacker = |label: &str| {
+            let (_o, s) = fx.host.open_pairing().unwrap();
+            let p = flowy_lan::wire::PairingString::parse(&s).unwrap();
+            LanClient::new(&fx.endpoint(), None)
+                .unwrap()
+                .pair_with(&p.code, label, Some(&stolen))
+        };
+        // The owner declines: nothing changes, and no pending state is left behind.
+        rec.answer.store(false, Ordering::SeqCst);
+        assert!(attacker("Saldırgan").is_err());
+        assert_eq!(
+            rec.seen.lock().unwrap().last().unwrap().as_deref(),
+            Some(victim_label(&fx, &victim.device_id).as_str()),
+            "the dialog names the device that would be replaced"
+        );
+        assert_eq!(state(&victim.device_id).state, "active");
+        assert_eq!(fx.host_store.lan_devices().unwrap().len(), 1);
+        // A new device that announces the identity, hello or not, takes nothing either.
+        rec.answer.store(true, Ordering::SeqCst);
+        let resp = attacker("Saldırgan").unwrap();
+        // The owner approved a dialog that named the victim: only then is it revoked, in the
+        // same write that registered the new device (which holds the identity at once).
+        assert_eq!(state(&victim.device_id).state, "revoked");
+        assert_eq!(
+            state(&resp.device_id).client_id.as_deref(),
+            Some(stolen.as_str())
+        );
+        assert!(rec.seen.lock().unwrap().last().unwrap().is_some());
+    }
+
+    fn victim_label(fx: &Fixture, id: &str) -> String {
+        fx.host_store
+            .lan_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.device_id == id)
+            .unwrap()
+            .label
+    }
+
+    #[test]
+    fn the_client_identity_comes_from_a_fresh_secret_and_differs_per_host_and_install() {
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        let (h1, h2) = (uid_n(1), uid_n(2));
+        assert_ne!(a.lan_client_id(&h1).unwrap(), a.lan_client_id(&h2).unwrap());
+        assert_ne!(a.lan_client_id(&h1).unwrap(), b.lan_client_id(&h1).unwrap());
+        assert_eq!(a.lan_client_id(&h1).unwrap(), a.lan_client_id(&h1).unwrap());
+        // An id an older version once sent (the old setting) is never the secret.
+        let old = uid_n(99);
+        a.set("lan.client_id", &old).unwrap();
+        let derived = a.lan_client_id(&h1).unwrap();
+        assert_ne!(derived, old);
+        let c = Store::open_in_memory().unwrap();
+        c.set("lan.client_id", &old).unwrap();
+        assert_ne!(c.lan_client_id(&h1).unwrap(), derived);
+    }
+
+    #[test]
+    fn pausing_again_updates_the_reason_of_rows_that_are_already_paused() {
+        let (fx, hid, _) = editable();
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        fx.recv_store.lan_outbox_pause(&hid, "edits_off").unwrap();
+        assert_eq!(
+            fx.recv_store
+                .lan_outbox_pause_reason(&hid)
+                .unwrap()
+                .as_deref(),
+            Some("edits_off")
+        );
+        fx.recv_store.lan_outbox_pause(&hid, "revoked").unwrap();
+        assert_eq!(
+            fx.recv_store
+                .lan_outbox_pause_reason(&hid)
+                .unwrap()
+                .as_deref(),
+            Some("revoked")
+        );
     }
 }

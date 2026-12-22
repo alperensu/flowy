@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Model};
 use super::{PagesCtl, post_pages, vec_model};
 use crate::i18n::{t, tf, tn};
 use crate::pages::detail::DetailVm;
-use crate::pages::downloads::{DL_DONE, DL_NONE};
+use crate::pages::downloads::{DL_ACTIVE, DL_DONE, DL_NONE};
 use crate::pages::library::{lan_host_card, lan_list_card};
 use crate::pages::{LanView, Page, PlaylistRoute};
 use crate::{DetailState, LibraryState};
@@ -212,6 +212,7 @@ impl PagesCtl {
                 )],
             ));
         }
+        let view_is_playlist = matches!(view, LanView::Playlist(_));
         // Eski liste uyarısı kısaltılmasın diye başlığın altındaki satırda gösterilir.
         let title = match view {
             LanView::All => rec.label.clone(),
@@ -241,10 +242,21 @@ impl PagesCtl {
         let id = self.route.1.clone();
         ui.global::<DetailState>().set_kind("lanhost".into());
         self.show_detail(Page::Playlist, &id, vm);
+        // Telefondan düzenlenebilen hesap listesi: başlıkta "…" menüsü (ad değiştir, sil).
+        let editable = view_is_playlist
+            && super::super::devices::service().is_some_and(|s| {
+                let st = s.receiver().store();
+                crate::account_edit::playlist_editable(st, &rec.host_id)
+                    && crate::account_edit::playlists_supported(st, &rec.host_id)
+            });
+        ui.global::<DetailState>().set_account_edit(editable);
     }
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.
     pub fn lan_changed(&mut self) {
+        // Bilgisayarın kataloğu yenilendi: telefona indirilmiş ve listesini izleyen
+        // listeleri, sayfaları açılmadan, yeni şarkılarını alır.
+        self.sync_followed_lists(super::dl_ctl::FollowSync::Lan);
         // Bilgisayarın beğenileri telefonun Beğenilenler'ine karışır: kalpler (satırlar ve Şimdi
         // Çalıyor dahil), açık liste, kitaplık sayacı ve kenar çubuğu.
         self.load_liked();
@@ -278,6 +290,14 @@ impl PagesCtl {
         }
         let set: std::collections::HashSet<String> = [key.to_string()].into();
         self.apply_dl_models(Some(&set));
+        if code != DL_ACTIVE
+            && self.route.0 == Page::Library
+            && self
+                .ui()
+                .is_some_and(|ui| ui.global::<LibraryState>().get_offline_only())
+        {
+            self.load_offline_library();
+        }
     }
 
     /// Menü için şarkının indirme kodu: `lan` şarkıları çevrimdışı kopyadan, diğerleri indirme

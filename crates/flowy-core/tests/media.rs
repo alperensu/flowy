@@ -211,6 +211,64 @@ fn streamed_track_loads_through_cache_unless_disabled() {
 }
 
 #[test]
+fn a_private_session_leaves_no_cache_metadata_behind() {
+    let r = rig();
+    for id in ["open", "secret", "late"] {
+        r.audio.results.lock().unwrap().insert(
+            id.into(),
+            Ok(vec![AudioStream {
+                url: format!(
+                    "https://rr1.googlevideo.com/videoplayback?expire=99999999999&itag=140&id={id}"
+                ),
+                ..stream("x", AudioCodec::Aac)
+            }]),
+        );
+    }
+    let count_is = |n: usize| {
+        let end = Instant::now() + Duration::from_secs(5);
+        while r.store.audio_cache_tracks_count() != n {
+            assert!(Instant::now() < end, "metadata count never became {n}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    r.play(&["open"]);
+    r.sink.wait_for(
+        "load",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "open"),
+    );
+    // Nothing is remembered for a file that is not complete (an interrupted fill would leave
+    // an orphan behind) ...
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.store.audio_cache_tracks_count(), 0);
+    // ... the "Çevrimdışı hazır" list remembers what was cached in an ordinary session once
+    // the file is complete ...
+    r.cache_track("open", &vec![7u8; 4096]);
+    count_is(1);
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.play(&["secret"]);
+    r.sink.wait_for(
+        "load",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "secret"),
+    );
+    r.cache_track("secret", &vec![8u8; 4096]);
+    std::thread::sleep(Duration::from_millis(100));
+    // ... but a private session writes nothing about what it played ...
+    assert_eq!(r.store.audio_cache_tracks_count(), 1);
+    // ... nor does a request it started that is answered after it ended.
+    r.audio.delay("late", Duration::from_millis(300));
+    r.play(&["late"]);
+    std::thread::sleep(Duration::from_millis(50));
+    r.handle.send(AppCommand::SetPrivateSession(false));
+    r.sink.wait_for(
+        "load",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "late"),
+    );
+    r.cache_track("late", &vec![9u8; 4096]);
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(r.store.audio_cache_tracks_count(), 1);
+}
+
+#[test]
 fn prefetch_resolves_the_next_track_once_and_preload_reuses_it() {
     let r = rig();
     r.play(&["a", "b", "c"]);

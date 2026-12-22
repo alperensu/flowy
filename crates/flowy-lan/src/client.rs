@@ -231,10 +231,28 @@ impl LanClient {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<CatalogPage, LanError> {
+        self.catalog_account_inc(since, gen_known, cursor, limit, None)
+    }
+
+    /// [`LanClient::catalog_account`] as an incremental refresh: `inc` is the `scan` token of
+    /// the previous full or incremental refresh; playlists untouched since then come as
+    /// headers only (the phone copies their entries from its own mirror).
+    pub fn catalog_account_inc(
+        &self,
+        since: Option<i64>,
+        gen_known: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+        inc: Option<&str>,
+    ) -> Result<CatalogPage, LanError> {
         let mut query = vec![
             ("scope", "account".to_string()),
             ("limit", limit.to_string()),
         ];
+        if let Some(i) = inc {
+            query.push(("mode", "incremental".to_string()));
+            query.push(("inc", i.to_string()));
+        }
         if let Some(s) = since {
             query.push(("since", s.to_string()));
         }

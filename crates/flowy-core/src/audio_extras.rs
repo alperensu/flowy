@@ -131,6 +131,16 @@ mod tests {
     }
 
     #[test]
+    fn resetting_ab_does_not_keep_a_previous_boundary() {
+        let mut markers = LoopAb::default();
+        markers.set_a(1000);
+        assert!(markers.set_b(8000));
+        markers.clear();
+        assert!(markers.set_b(5000));
+        assert_eq!(markers.range(), Some((0, 5000)));
+    }
+
+    #[test]
     fn device_keys_fall_back_to_the_default_output() {
         assert_eq!(device_key(None), DEFAULT_DEVICE_KEY);
         assert_eq!(device_key(Some("")), DEFAULT_DEVICE_KEY);

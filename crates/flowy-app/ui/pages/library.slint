@@ -1,7 +1,7 @@
 import { TextField } from "../components/page_parts.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
-import { LibraryState, DownloadsState, DownloadItem, Pages, OptionSheet } from "../state.slint";
+import { LibraryState, DownloadsState, DownloadItem, Pages, OptionSheet, AppState, Page } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton, TrackTableRow, TableHeader } from "../components/page_parts.slint";
 import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -227,15 +227,19 @@ export component LibraryPage inherits Rectangle {
     changed pick-seq => {
         if OptionSheet.pick-owner == "lib-sort" {
             LibraryState.set-sort(OptionSheet.pick-index);
+        } else if OptionSheet.pick-owner == "lib-density" {
+            LibraryState.density = OptionSheet.pick-index;
+            LibraryState.density-committed(OptionSheet.pick-index);
         }
     }
+    property <bool> offline-view: Phone.active && LibraryState.offline-only && !LibraryState.in-folder;
     property <bool> narrow: root.width < 760px;
     // Filtre 4 (İndirilenler) ve 5 (Etiketler) kartlar yerine kendi görünümlerini kullanır.
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;
 
     VerticalLayout {
-        padding-left: Theme.sp-32;
+        padding-left: Phone.active ? 12px : Theme.sp-32;
         padding-right: Theme.sp-16;
         padding-top: Theme.sp-32;
         spacing: Theme.sp-16;
@@ -265,7 +269,7 @@ export component LibraryPage inherits Rectangle {
                     }
                 }
             }
-            if !LibraryState.in-folder: VerticalLayout {
+            if !LibraryState.in-folder && !root.offline-view: VerticalLayout {
                 alignment: center;
             HorizontalLayout {
                     spacing: Theme.sp-8;
@@ -298,7 +302,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
 
-        if !LibraryState.in-folder && ImportState.spotify-available: SpotifyImportCard {}
+        if !LibraryState.in-folder && !root.offline-view && ImportState.spotify-available: SpotifyImportCard {}
 
         if !LibraryState.in-folder && !Phone.active: Flickable {
             // Çipler dar pencerede sığmazsa yatay kaydırılır (kenar çubuğu açıkken sayfa dardır).
@@ -378,8 +382,47 @@ export component LibraryPage inherits Rectangle {
             }
         }
 
+        if Phone.active && !LibraryState.in-folder: Flickable {
+            height: 36px;
+            content-width: offline-chips.preferred-width;
+            offline-chips := HorizontalLayout {
+                spacing: 6px;
+                Chip {
+                    text: @tr("Çevrimdışı mod");
+                    selected: LibraryState.offline-only;
+                    clicked => { LibraryState.toggle-offline(); }
+                }
+                if !root.offline-view: Chip {
+                    text: @tr("Görünüm");
+                    clicked => { OptionSheet.show("lib-density", @tr("Görünüm"), [@tr("Kompakt liste"), @tr("Liste"), @tr("Kompakt ızgara"), @tr("Izgara")], LibraryState.density); }
+                }
+                Chip {
+                    text: @tr("İstatistikler");
+                    clicked => { AppState.navigate(Page.statistics, ""); }
+                }
+            }
+        }
+        if root.offline-view && LibraryState.offline-status == 1: offline-lv := ListView {
+            vertical-stretch: 1;
+            for t[i] in LibraryState.offline-tracks: TrackTableRow {
+                track: t;
+                list: "offline";
+                show-album: false;
+                index: i;
+                count: LibraryState.offline-tracks.length;
+                clip-top: offline-lv.absolute-position.y;
+                clip-bottom: offline-lv.absolute-position.y + offline-lv.visible-height;
+            }
+        }
+        if root.offline-view && LibraryState.offline-status != 1: EmptyState {
+            vertical-stretch: 1;
+            icon: @image-url("../icons/download.svg");
+            title: LibraryState.offline-status == 0 ? @tr("Yükleniyor") : @tr("Henüz indirilen yok");
+            body: "";
+        }
+
         // Telefon: filtre çipleri yatay kayar (sıralama çipleri yok).
-        if !LibraryState.in-folder && Phone.active: Flickable {
+        if !root.offline-view && !LibraryState.in-folder && Phone.active: Flickable {
             height: phone-chips.preferred-height;
             content-width: phone-chips.preferred-width;
             phone-chips := HorizontalLayout {
@@ -428,7 +471,7 @@ export component LibraryPage inherits Rectangle {
         }
 
         // İndirilenler: toplam boyut, tümünü duraklat/sürdür, liste.
-        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: HorizontalLayout {
+        if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: HorizontalLayout {
             spacing: Theme.sp-12;
             padding-right: Theme.sp-16;
             Text {
@@ -444,27 +487,27 @@ export component LibraryPage inherits Rectangle {
                 clicked => { DownloadsState.toggle-all(); }
             }
         }
-        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: ListView {
+        if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: ListView {
             vertical-stretch: 1;
             for it[i] in DownloadsState.items: DownloadRow {
                 item: it;
                 index: i;
             }
         }
-        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 3: EmptyState {
+        if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 3: EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/download.svg");
             title: @tr("Henüz indirilen yok");
             body: @tr("Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin.");
         }
         // Etiketler: çipler (çoklu seçim, VE), altında seçililerin hepsine sahip şarkılar.
-        if root.tagview && LibraryState.tag-status == 3: EmptyState {
+        if !root.offline-view && root.tagview && LibraryState.tag-status == 3: EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/tag.svg");
             title: @tr("Henüz etiket yok");
             body: @tr("Bir şarkıya sağ tıklayıp “Etiketler” ile kendi etiketlerini ekleyebilirsin.");
         }
-        if root.tagview && LibraryState.tag-status != 3 && LibraryState.tag-tracks.length == 0: VerticalLayout {
+        if !root.offline-view && root.tagview && LibraryState.tag-status != 3 && LibraryState.tag-tracks.length == 0: VerticalLayout {
             vertical-stretch: 1;
             spacing: Theme.sp-12;
             padding-right: Theme.sp-16;
@@ -477,7 +520,7 @@ export component LibraryPage inherits Rectangle {
             }
             Rectangle { vertical-stretch: 1; }
         }
-        if root.tagview && LibraryState.tag-tracks.length > 0: tag-lv := ListView {
+        if !root.offline-view && root.tagview && LibraryState.tag-tracks.length > 0: tag-lv := ListView {
             vertical-stretch: 1;
             property <int> focus-tick: Pages.focus-tick;
             changed focus-tick => {
@@ -515,7 +558,7 @@ export component LibraryPage inherits Rectangle {
                 if i == LibraryState.tag-tracks.length - 1: Rectangle { height: Theme.sp-32; }
             }
         }
-        if !Phone.active && !root.downloads && !root.tagview: HorizontalLayout {
+        if !Phone.active && !root.offline-view && !root.downloads && !root.tagview: HorizontalLayout {
             spacing: 4px;
             IconButton {
                 icon: @image-url("../icons/search.svg");
@@ -540,40 +583,52 @@ export component LibraryPage inherits Rectangle {
                 clicked => { LibraryState.density = i; LibraryState.density-committed(i); }
             }
         }
-        if !Phone.active && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density < 2: ListView {
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density < 2: ListView {
             vertical-stretch: 1;
             for card in LibraryState.items: Rectangle {
-                height: LibraryState.density == 0 ? 32px : 64px;
+                height: LibraryState.density == 0 ? (Phone.active ? 48px : 32px) : 64px;
                 border-radius: Theme.r-card;
                 background: row-hit.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: card.title + ", " + card.subtitle;
+                accessible-action-default => { Pages.open-card(card); }
                 HorizontalLayout {
                     padding: 4px;
+                    padding-right: Phone.active ? 48px : 4px;
                     spacing: 10px;
                     if LibraryState.density == 1: Image { width: 48px; height: 48px; source: card.art; image-fit: cover; }
                     Text { text: card.title; color: Theme.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                     Text { text: card.subtitle; color: Theme.text-2; font-size: Theme.fs-12; overflow: elide; vertical-alignment: center; }
                 }
-                init => { if card.art-url != "" { Pages.want-art(card.art-url, 160); } }
+                init => { if card.art-url != "" { Pages.want-art(card.art-url, Phone.enabled ? 512 : 160); } }
                 row-hit := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => { Pages.open-card(card); }
                     pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { Pages.card-menu(card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
                 }
+                if Phone.active: IconButton {
+                    x: parent.width - self.width;
+                    y: (parent.height - self.height) / 2;
+                    size: 44px;
+                    icon: @image-url("../icons/ellipsis.svg");
+                    label: @tr("Diğer seçenekler");
+                    clicked => { Pages.card-menu(card, self.absolute-position.x, self.absolute-position.y); }
+                }
                 KeyFocus { activate => { Pages.open-card(card); } }
             }
         }
-        if !root.downloads && !root.tagview && LibraryState.status == 1 && (Phone.active || LibraryState.density >= 2): CardGrid {
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density >= 2: CardGrid {
             vertical-stretch: 1;
             items: LibraryState.items;
-            dense: !Phone.active && LibraryState.density == 2;
+            dense: LibraryState.density == 2;
         }
-        if !root.downloads && !root.tagview && LibraryState.status == 3: EmptyState {
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 3: EmptyState {
             vertical-stretch: 1;
             icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 6 ? @image-url("../icons/monitor.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
             title: LibraryState.in-folder ? @tr("Bu klasör boş") : LibraryState.filter == 6 ? @tr("Henüz bağlı bilgisayar yok") : LibraryState.filter == 2 ? @tr("Henüz sanatçı yok") : @tr("Henüz albüm yok");
             body: LibraryState.in-folder ? @tr("Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin.") : LibraryState.filter == 6 ? @tr("Aynı ağdaki başka bir bilgisayarın müziğini burada çalabilirsin. Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” ile eşleş.") : @tr("Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.");
         }
-        if !root.downloads && !root.tagview && LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
-        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 0: Rectangle { vertical-stretch: 1; }
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
+        if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 0: Rectangle { vertical-stretch: 1; }
     }
 }

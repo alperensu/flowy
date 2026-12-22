@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android Auto: Rust çekirdeği başlamadan (Flowy telefonda hiç açılmadan) göz atılınca gösterilir. -->
+    <string name="auto_open_title">Flowy\'yi telefonda bir kez aç</string>
+    <string name="auto_open_body">Kitaplığın sonra burada görünür.</string>
+</resources>

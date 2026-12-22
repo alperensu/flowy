@@ -19,6 +19,7 @@ data class MediaSnapshot(
     val playing: Boolean = false,
     val hasNext: Boolean = false,
     val hasPrev: Boolean = true,
+    val liked: Boolean = false,
 )
 
 /**
@@ -53,6 +54,22 @@ object MediaBridge {
 
     @Volatile private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
+    private var nativeReady = false
+    private var pendingLink: Pair<String, Boolean>? = null
+
+    @Synchronized
+    internal fun incoming(text: String, shared: Boolean) {
+        if (nativeReady) nativeIncoming(text, shared)
+        else pendingLink = text to shared
+    }
+
+    @Synchronized
+    private fun readyForLinks() {
+        nativeReady = true
+        pendingLink?.let { nativeIncoming(it.first, it.second) }
+        pendingLink = null
+    }
+
     @JvmStatic
     fun init(ctx: Context) {
         appContext = ctx.applicationContext
@@ -60,6 +77,7 @@ object MediaBridge {
         // Yerel kitaplık hizmetten sonra yüklendiyse (ya da JNI yeniden bağlandıysa) Rust hizmet
         // durumunu henüz bilmiyordur: mevcut/bekleyen hizmeti şimdi bildir.
         if (service != null || starting) command0Service(true)
+        readyForLinks()
     }
 
     internal fun context(): Context? = appContext
@@ -95,9 +113,9 @@ object MediaBridge {
     @JvmStatic
     fun update(
         hasTrack: Boolean, key: String, title: String, artist: String, album: String, artUri: String,
-        durationMs: Long, positionMs: Long, playing: Boolean, hasNext: Boolean, hasPrev: Boolean,
+        durationMs: Long, positionMs: Long, playing: Boolean, hasNext: Boolean, hasPrev: Boolean, liked: Boolean,
     ) {
-        snapshot = MediaSnapshot(hasTrack, key, title, artist, album, artUri, durationMs, positionMs, playing, hasNext, hasPrev)
+        snapshot = MediaSnapshot(hasTrack, key, title, artist, album, artUri, durationMs, positionMs, playing, hasNext, hasPrev, liked)
         val rp = playing && hasTrack
         rustPlaying = rp
         // Her geri çağrı kendi "çalıyor" değerini taşır: art arda gelen güncellemeler paylaşılan
@@ -109,6 +127,10 @@ object MediaBridge {
     @Volatile var pendingPlay = false
 
     private fun onSnapshot(rp: Boolean) {
+        appContext?.let {
+            MediaArtwork.refresh(it, snapshot.artUri)
+            FlowyWidgetProvider.refreshAll(it)
+        }
         if (snapshot.playing && snapshot.hasTrack) askNotificationPermissionOnce()
         val svc = service
         if (svc != null) {
@@ -207,6 +229,25 @@ object MediaBridge {
         android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
         false
     }
+
+    /**
+     * Kaydet/beğen: hedef parça anahtarı ve istenen durum Rust'a gider; Rust çalan parçaya karşı
+     * ve uygulamadaki kalple aynı kurallarla doğrular (gecikmiş dokunuş başka parçayı değiştirmez).
+     */
+    internal fun like(key: String, liked: Boolean) {
+        if (key.isEmpty()) return
+        try {
+            nativeLike(key, liked)
+        } catch (e: UnsatisfiedLinkError) {
+            android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
+        }
+    }
+
+    @JvmStatic
+    external fun nativeLike(key: String, liked: Boolean)
+
+    @JvmStatic
+    external fun nativeIncoming(text: String, shared: Boolean)
 
     @JvmStatic
     external fun nativeCommand(cmd: Int, arg: Long)
