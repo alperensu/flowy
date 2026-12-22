@@ -283,6 +283,71 @@ impl Store {
         Ok(())
     }
 
+    /// Hands the account home from `old` to `new` only while `old` is still unproven (its mirror
+    /// never became an account mirror) and has no active ops: check and write happen in one
+    /// transaction, so an op queued meanwhile can never be stranded. False when nothing moved.
+    pub fn lan_set_account_home_if_unproven(&self, new: &str, old: &str) -> anyhow::Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let free: bool = tx
+            .query_row(
+                "SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1 AND h.account_home = 1
+                   AND h.mirror_scope != 'account'
+                   AND NOT EXISTS (SELECT 1 FROM lan_outbox o WHERE o.host_id = h.host_id
+                                   AND o.state IN ('pending', 'sending', 'paused'))",
+                [old],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !free {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE lan_hosts SET account_home = 0 WHERE host_id = ?1",
+            [old],
+        )?;
+        let n = tx.execute(
+            "UPDATE lan_hosts SET account_home = 1 WHERE host_id = ?1",
+            [new],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// True while `host_id` is the account home but never proved it (no account mirror yet) and
+    /// ops wait for it: the owner may have to drop them to let another computer take over.
+    pub fn lan_outbox_stranded(&self, host_id: &str) -> bool {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1 AND h.account_home = 1
+                   AND h.mirror_scope != 'account'
+                   AND EXISTS (SELECT 1 FROM lan_outbox o WHERE o.host_id = h.host_id
+                               AND o.state IN ('pending', 'paused'))",
+                [host_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// Drops the ops of an unproven home that never left the phone (explicit owner action).
+    /// Ops already sent at least once stay (their answer may still matter).
+    pub fn lan_outbox_discard_unsent(&self, host_id: &str) -> anyhow::Result<usize> {
+        Ok(self.conn().execute(
+            "DELETE FROM lan_outbox WHERE host_id = ?1 AND state IN ('pending', 'paused')
+               AND sent_once = 0
+               AND EXISTS (SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1
+                           AND h.account_home = 1 AND h.mirror_scope != 'account')",
+            [host_id],
+        )?)
+    }
+
     /// Back to the read-only view (the host no longer lets this phone edit). The account
     /// mirror stays readable; pending ops are paused by the caller.
     pub fn lan_set_mirror_scope(&self, host_id: &str, scope: &str) -> anyhow::Result<()> {

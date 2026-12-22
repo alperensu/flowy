@@ -61,6 +61,7 @@ struct DevCtl {
     host_busy: HashSet<String>,
     host_failed: HashMap<String, HostFail>,
     forget_confirm: Option<String>,
+    discard_confirm: Option<String>,
     pairing: Option<Pairing>,
     approvals: VecDeque<(ApprovalRequest, Instant)>,
     connect_gen: u64,
@@ -156,6 +157,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             host_busy: HashSet::new(),
             host_failed: HashMap::new(),
             forget_confirm: None,
+            discard_confirm: None,
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen: 0,
@@ -197,6 +199,9 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_cancel_connect(|| with_ctl(|c| c.cancel_connect()));
     s.on_scan_qr(|| with_ctl(|c| c.scan_qr()));
     s.on_refresh_host(|i| with_ctl(|c| c.refresh_host(i)));
+    s.on_ask_discard(|i| with_ctl(|c| c.ask_discard(i)));
+    s.on_confirm_discard(|i| with_ctl(|c| c.confirm_discard(i)));
+    s.on_cancel_discard(|| with_ctl(|c| c.cancel_discard()));
     s.on_ask_forget(|i| with_ctl(|c| c.ask_forget(i)));
     s.on_confirm_forget(|i| with_ctl(|c| c.confirm_forget(i)));
     s.on_cancel_forget(|| with_ctl(|c| c.cancel_forget()));
@@ -1891,6 +1896,8 @@ impl DevCtl {
                     busy: self.host_busy.contains(&h.host_id),
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
                     unsent: self.unsent_text(&h.host_id).as_str().into(),
+                    stranded: self.stranded_text(h).as_str().into(),
+                    discard_confirm: self.discard_confirm.as_deref() == Some(h.host_id.as_str()),
                 }
             })
             .collect();
@@ -2017,6 +2024,54 @@ impl DevCtl {
             "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur.",
             &[("n", &n.to_string())],
         )
+    }
+
+    /// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş eklemeler: başka bir
+    /// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
+    fn stranded_text(&self, h: &LanHostRecord) -> String {
+        let Some(service) = self.service.as_ref() else {
+            return String::new();
+        };
+        let store = service.store();
+        if !store.lan_outbox_stranded(&h.host_id) {
+            return String::new();
+        }
+        let s = store.lan_outbox_summary(&h.host_id).unwrap_or_default();
+        tn(
+            "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
+            s.waiting + s.paused,
+        )
+        .replace("{host}", &h.label)
+    }
+
+    fn ask_discard(&mut self, i: i32) {
+        self.discard_confirm = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.hosts.get(i))
+            .map(|h| h.host_id.clone());
+        self.reload_hosts();
+    }
+
+    fn cancel_discard(&mut self) {
+        self.discard_confirm = None;
+        self.reload_hosts();
+    }
+
+    fn confirm_discard(&mut self, i: i32) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.hosts.get(i))
+                .map(|h| h.host_id.clone()),
+        ) else {
+            return;
+        };
+        self.discard_confirm = None;
+        if let Err(e) = service.store().lan_outbox_discard_unsent(&id) {
+            crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}"));
+        }
+        self.reload_hosts();
     }
 
     fn ask_forget(&mut self, i: i32) {

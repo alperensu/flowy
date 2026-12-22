@@ -211,8 +211,8 @@ enum MenuCtx {
     PickPlaylist {
         tracks: Vec<Track>,
         lists: Vec<(i64, String)>,
-        /// Ortak hesap bilgisayarının listeleri (kimlik, ad); menüde telefon listelerinden sonra.
-        account: Vec<(String, String)>,
+        /// Ortak hesap bilgisayarının listeleri (bilgisayar, kimlik, ad); menüde telefon listelerinden sonra.
+        account: Vec<(String, String, String)>,
     },
     /// "Başka kayıt seç": aynı şarkının adayları (aday sırası = menü sırası).
     OtherRecording {
@@ -3206,7 +3206,9 @@ impl PagesCtl {
                 match crate::account_edit::create_playlist(store, &name) {
                     Ok(id) => {
                         if !add.is_empty()
-                            && let Err(msg) = crate::account_edit::add_to_playlist(store, &id, &add)
+                            && let Some(host) = crate::account_edit::home_host(store)
+                            && let Err(msg) =
+                                crate::account_edit::add_to_playlist(store, &host, &id, &add)
                         {
                             toast_owned(msg);
                         }
@@ -5006,13 +5008,14 @@ impl PagesCtl {
                 account,
             } => {
                 if action >= PICK_ACCOUNT_BASE {
-                    if let Some((pid, name)) = usize::try_from(action - PICK_ACCOUNT_BASE)
+                    if let Some((host, pid, name)) = usize::try_from(action - PICK_ACCOUNT_BASE)
                         .ok()
                         .and_then(|i| account.get(i).cloned())
                         && let Some(service) = super::devices::service()
                     {
                         match crate::account_edit::add_to_playlist(
                             service.receiver().store(),
+                            &host,
                             &pid,
                             &tracks,
                         ) {
@@ -5082,18 +5085,34 @@ impl PagesCtl {
             let pick = super::devices::service()
                 .map(|s| crate::account_edit::account_pick(s.receiver().store(), &tracks))
                 .unwrap_or_default();
-            let account: Vec<(String, String)> = pick
+            let account: Vec<(String, String, String)> = pick
                 .rows
                 .iter()
                 .filter(|r| r.enabled)
-                .map(|r| (r.id.clone(), r.name.clone()))
+                .map(|r| (r.host_id.clone(), r.id.clone(), r.name.clone()))
+                .collect();
+            let enabled_labels: Vec<String> = pick
+                .rows
+                .iter()
+                .filter(|r| r.enabled)
+                .map(crate::account_edit::row_label)
                 .collect();
             // Bilgisayarın listeleri kapalıysa gri gösterilir; nedeni bildirimle söylenir.
-            let greyed: Vec<String> = pick
+            let greyed: Vec<(String, bool)> = pick
                 .rows
                 .iter()
                 .filter(|r| !r.enabled)
-                .map(|r| r.name.clone())
+                .map(|r| {
+                    let placeholder = r.id.is_empty();
+                    (
+                        if placeholder {
+                            r.name.clone()
+                        } else {
+                            crate::account_edit::row_label(r)
+                        },
+                        placeholder,
+                    )
+                })
                 .collect();
             let hint = pick.hint.clone();
             let can_create = super::devices::service().is_some_and(|s| {
@@ -5131,17 +5150,22 @@ impl PagesCtl {
                     danger: false,
                     ..Default::default()
                 }));
-                entries.extend(account.iter().enumerate().map(|(i, (_, n))| MenuEntry {
-                    label: tf("{name} (bilgisayar)", &[("name", n)]).into(),
-                    action: PICK_ACCOUNT_BASE + i as i32,
-                    enabled: true,
-                    icon: "list-music".into(),
-                    group: 2,
-                    danger: false,
-                    ..Default::default()
-                }));
-                entries.extend(greyed.iter().map(|n| MenuEntry {
-                    label: tf("{name} (bilgisayar)", &[("name", n)]).into(),
+                entries.extend(
+                    enabled_labels
+                        .iter()
+                        .enumerate()
+                        .map(|(i, label)| MenuEntry {
+                            label: label.as_str().into(),
+                            action: PICK_ACCOUNT_BASE + i as i32,
+                            enabled: true,
+                            icon: "list-music".into(),
+                            group: 2,
+                            danger: false,
+                            ..Default::default()
+                        }),
+                );
+                entries.extend(greyed.iter().map(|(label, _)| MenuEntry {
+                    label: label.as_str().into(),
                     action: 0,
                     enabled: false,
                     icon: "list-music".into(),
@@ -5149,7 +5173,8 @@ impl PagesCtl {
                     danger: false,
                     ..Default::default()
                 }));
-                if !greyed.is_empty() && !hint.is_empty() {
+                // Neden gri / eklemeler neden bekler: seçilebilir satır varken de söylenir.
+                if !hint.is_empty() {
                     toast_owned(hint);
                 }
                 p.open_menu(

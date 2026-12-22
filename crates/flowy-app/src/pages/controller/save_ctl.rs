@@ -184,7 +184,7 @@ impl PagesCtl {
                 .ui()
                 .map(|ui| ui.global::<SaveSheet>().get_hint().to_string())
                 .filter(|h| !h.is_empty())
-                .unwrap_or_else(crate::account_edit::edit_permission_hint);
+                .unwrap_or_else(|| crate::account_edit::edit_permission_hint(&item.host_label));
             toast_owned(hint);
             return;
         }
@@ -197,6 +197,7 @@ impl PagesCtl {
         };
         match crate::account_edit::add_to_playlist(
             service.receiver().store(),
+            &item.host_id,
             &item.id,
             std::slice::from_ref(&track),
         ) {
@@ -271,7 +272,7 @@ fn account_save_row(a: &crate::account_edit::AccountPickRow) -> SaveRow {
         name: if placeholder {
             a.name.as_str().into()
         } else {
-            tf("{name} (bilgisayar)", &[("name", &a.name)]).into()
+            crate::account_edit::row_label(a).into()
         },
         detail: if placeholder {
             "".into()

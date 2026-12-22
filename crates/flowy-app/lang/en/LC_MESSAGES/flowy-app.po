@@ -861,6 +861,10 @@ msgstr "Stop waiting"
 msgid "Bekleyen değişiklik çok fazla; bilgisayara bağlanınca devam eder"
 msgstr "Too many pending changes; they continue once the computer is reachable"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bekleyen değişiklikleri sil"
+msgstr "Delete pending changes"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur."
 msgstr "Your token is kept in this computer’s secure storage."
@@ -1018,6 +1022,10 @@ msgstr "Flowy on the computer does not support this yet; update the computer"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bilgisayardaki aynı adlı listeye ekle"
 msgstr "Add to the list of the same name on the computer"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bilgisayardaki diğer listeler, bilgisayar bu telefona 'Kitaplığı düzenleyebilir' izni verdikten sonraki ilk bağlantıda gelir."
+msgstr "The computer’s other lists arrive on the first connection after the computer gives this phone the “Can edit the library” permission."
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
@@ -1250,6 +1258,10 @@ msgstr "Automatic updates aren’t configured in this build."
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu değişiklik çok büyük"
 msgstr "This change is too large"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
+msgstr "These changes were never sent to the computer; once deleted they cannot be restored."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1952,8 +1964,8 @@ msgid "Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapı�
 msgstr "On the device you want to add, open Flowy, scan the QR code or paste the text. Nothing is shared until you approve the device."
 
 #: crates/flowy-app/src/account_edit.rs
-msgid "Eklemeler telefonda bekler; bilgisayar izin verip aynı ağda olunca gönderilir. İzin için bilgisayarda Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir' seçeneğini aç."
-msgstr "Additions wait on the phone and are sent once the computer allows it and you are on the same network. To allow it, turn on “Can edit the library” on the computer: Settings → Devices → this phone."
+msgid "Eklemeler telefonda bekler; “{host}” izin verip aynı ağda olunca gönderilir. İzin için o bilgisayarda Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir' seçeneğini aç."
+msgstr "Additions wait on the phone and are sent once “{host}” allows it and you are on the same network. To allow it, turn on “Can edit the library” on that computer: Settings → Devices → this phone."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Eklenecek şarkı yok"
@@ -2146,6 +2158,10 @@ msgstr "Yes, remove"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Evet, katıl"
 msgstr "Yes, contribute"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Evet, sil"
+msgstr "Yes, delete"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Eğriyi kaydet"
@@ -6411,9 +6427,9 @@ msgstr "{h} hr {m} min"
 msgid "{kind} · {done}/{total} şarkı{status}"
 msgstr "{kind} · {done}/{total} downloaded{status}"
 
-#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
-msgid "{name} (bilgisayar)"
-msgstr "{name} (computer)"
+#: crates/flowy-app/src/account_edit.rs
+msgid "{name} ({host})"
+msgstr "{name} ({host})"
 
 #: crates/flowy-app/src/pages/now_panel.rs
 msgid "{name} çalınıyor"
@@ -6468,10 +6484,6 @@ msgid "{n} değişiklik bilgisayara gönderilecek"
 msgstr "{n} changes will be sent to the computer"
 
 #: crates/flowy-app/src/account_edit.rs
-msgid "{n} değişiklik bilgisayarın izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
-msgstr "{n} change waiting for the computer’s permission: Settings → Devices → this phone → “Can edit the library”"
-
-#: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş"
 msgstr "{n} changes paused; remove this phone's old entry on the computer or pair again"
 
@@ -6498,6 +6510,18 @@ msgstr "{n} changes could not be sent; the list you wanted to delete is too big 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
 msgstr "{n} changes have not been sent to the computer yet; they are lost if you remove the connection."
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
+msgid_plural "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
+msgstr[0] "{n} change is waiting for the permission of “{host}”: Settings → Devices → this phone → “Can edit the library”"
+msgstr[1] "{n} changes are waiting for the permission of “{host}”: Settings → Devices → this phone → “Can edit the library”"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n} change is waiting for “{host}” and has not been sent yet. If you got permission from another computer, delete it first."
+msgstr[1] "{n} changes are waiting for “{host}” and have not been sent yet. If you got permission from another computer, delete them first."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

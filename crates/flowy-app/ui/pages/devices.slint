@@ -82,6 +82,10 @@ export struct HostRow {
     // Bu bilgisayara henüz gönderilmemiş değişiklikler: bağlantı kaldırılırsa kaybolurlar
     // ("3 değişiklik henüz gönderilmedi"); yoksa boş.
     unsent: string,
+    // Hesap olarak seçilmiş ama hiç onaylanmamış bu bilgisayara gönderilmemiş eklemeler var
+    // ("3 değişiklik … için bekliyor"); yoksa boş. `discard-confirm`: silme onayı açık.
+    stranded: string,
+    discard-confirm: bool,
 }
 
 export global DevicesState {
@@ -191,6 +195,9 @@ export global DevicesState {
     // Telefonda kamerayla eşleşme karekodunu okutur (Android).
     callback scan-qr();
     callback refresh-host(int);
+    callback ask-discard(int);
+    callback confirm-discard(int);
+    callback cancel-discard();
     callback ask-forget(int);
     callback confirm-forget(int);
     callback cancel-forget();
@@ -752,6 +759,35 @@ component HostCard inherits Rectangle {
             font-size: Theme.fs-12;
             color: Theme.text;
             wrap: word-wrap;
+        }
+        if root.h.stranded != "": Text {
+            text: root.h.stranded;
+            font-size: Theme.fs-12;
+            color: #e6b980;
+            wrap: word-wrap;
+        }
+        if root.h.stranded != "" && root.h.discard-confirm: Text {
+            text: @tr("Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez.");
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.h.stranded != "": HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            if !root.h.discard-confirm: PillButton {
+                text: @tr("Bekleyen değişiklikleri sil");
+                clicked => { DevicesState.ask-discard(root.index); }
+            }
+            if root.h.discard-confirm: PillButton {
+                text: @tr("Evet, sil");
+                primary: true;
+                clicked => { DevicesState.confirm-discard(root.index); }
+            }
+            if root.h.discard-confirm: PillButton {
+                text: @tr("Vazgeç");
+                clicked => { DevicesState.cancel-discard(); }
+            }
         }
         HorizontalLayout {
             spacing: Theme.sp-8;
