@@ -310,12 +310,18 @@ pub fn live_changed() {
 }
 
 /// Kitaplık sayfası için yaşam döngüsü hizmeti (çalma ve indirme için alıcı).
+///
+/// Süreç genelinde tutulur: depo işçisi, ağ ve indirme iş parçacıkları da çağırır (UI iş
+/// parçacığındaki `CTL` yalnız arayüz durumudur).
 pub fn service() -> Option<Arc<LanService>> {
-    CTL.with(|c| {
-        c.try_borrow()
-            .ok()
-            .and_then(|c| c.as_ref().and_then(|c| c.service.clone()))
-    })
+    SERVICE.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Çalışan LAN hizmeti; `service_ready` kurar, her iş parçacığından okunur.
+static SERVICE: std::sync::RwLock<Option<Arc<LanService>>> = std::sync::RwLock::new(None);
+
+fn set_service(service: Option<Arc<LanService>>) {
+    *SERVICE.write().unwrap_or_else(|e| e.into_inner()) = service;
 }
 
 /// Paylaşım açıkken ağ adresi değişirse (DHCP, Wi-Fi değişimi) aynı ağdaki yeni adrese geçer;
@@ -618,6 +624,7 @@ impl DevCtl {
     }
 
     fn service_ready(&mut self, service: Arc<LanService>) {
+        set_service(Some(service.clone()));
         self.service = Some(service.clone());
         // Startup restore runs in the same "busy" state as a manual start/stop: the switch
         // and the network picker are locked until it reports back.
@@ -2450,6 +2457,53 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.5.1 hatası: `service()` yalnız arayüz iş parçacığındaki thread-local'dan okuyordu;
+    /// depo işçisinde (artı sayfası, "Listeye ekle") hep `None` dönüp bilgisayar listeleri
+    /// ve ipucu hiç görünmüyordu. Hizmet kurulunca her iş parçacığından okunabilmeli.
+    #[test]
+    fn service_is_reachable_from_worker_thread_and_builds_account_pick() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open_in_memory().unwrap();
+        st.lan_host_put(&flowy_store::LanHostRecord {
+            host_id: "11111111-1111-4111-8111-111111111111".into(),
+            label: "PC".into(),
+            address: "10.0.0.2".into(),
+            port: 1,
+            fingerprint: String::new(),
+            device_id: "dev".into(),
+            paired_at: 0,
+            active_snapshot: None,
+            catalog_revision: 0,
+            refreshed_at: None,
+            stale: false,
+        })
+        .unwrap();
+        let lib = LocalLibrary::new(st.clone(), dir.path().join("covers"));
+        let (approver, _requests) = ChannelApprover::new(APPROVE_FOR);
+        let svc = LanService::new(
+            st,
+            lib,
+            dir.path(),
+            Arc::new(approver),
+            ServiceConfig::default(),
+        )
+        .unwrap();
+        set_service(Some(svc));
+        let (rows, hint) = std::thread::spawn(|| {
+            let s = service().expect("hizmet başka iş parçacığında da görünmeli");
+            let pick = crate::account_edit::account_pick(s.receiver().store(), &[]);
+            (pick.rows.len(), pick.hint)
+        })
+        .join()
+        .unwrap();
+        set_service(None);
+        assert!(service().is_none());
+        assert!(
+            rows > 0 || !hint.is_empty(),
+            "eşleşmiş bilgisayar varken satır ya da ipucu boş olmamalı"
+        );
+    }
 
     #[test]
     fn countdown_reads_minutes_and_seconds() {
