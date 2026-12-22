@@ -11,6 +11,7 @@ mod home;
 mod images;
 mod lan;
 mod lan_account;
+mod lan_migration;
 mod lan_outbox;
 mod library;
 mod library_ops;
@@ -52,18 +53,25 @@ pub use lan::{
 };
 
 pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
+pub use lan_migration::{
+    MIG_NS, MigEnv, MigPlaylist, MigSelection, MigrationPreview, MigrationState, PACER_MAX_BYTES,
+    PACER_MAX_PENDING, PumpReport, SETTING_MIGRATED, op_track_for, unique_name, uuid_v5,
+};
 pub use lan_outbox::{
-    AppliedBatch, BACKOFF_SECS, EffectiveEntry, EnqueueError, LanHostSync, MAX_ATTEMPTS,
-    MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, backoff_secs,
+    AppliedBatch, BACKOFF_SECS, DELETE_UNDO_SECS, EffectiveEntry, EnqueueError, LanHostSync,
+    MAX_ATTEMPTS, MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, QUOTA_RETRY_SECS,
+    backoff_secs,
 };
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
     PlayedSource, PlaylistEntry, folder_depth, folder_path,
 };
 pub use library_ops::{
-    Anchor, DestructiveWarning, LibraryEditSummary, LibraryOp, MAX_ITEMS_PER_OP, MAX_OPS_BODY,
-    MAX_OPS_PER_BATCH, MAX_PACK_BYTES, MAX_SINGLE_OP_BYTES, OpEntryAdd, OpEnv, OpResult, OpStatus,
-    OpTrack, OpTrackKey, OpsError, OpsOutcome, OpsRequest, RawOp,
+    Anchor, AuditEntry, BACKUPS_MAX_BYTES, BACKUPS_PER_CLIENT, BACKUPS_TOTAL, DELETED_BACKUP_SECS,
+    DeletedBackup, DeletedList, DestructiveWarning, LibraryEditSummary, LibraryOp,
+    MAX_ACCOUNT_LISTS, MAX_ITEMS_PER_OP, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PACK_BYTES,
+    MAX_SINGLE_OP_BYTES, OpEntryAdd, OpEnv, OpResult, OpStatus, OpTrack, OpTrackKey, OpsError,
+    OpsOutcome, OpsRequest, PairConflict, RawOp,
 };
 pub use list_tools::{
     DUPLICATE_DURATION_TOLERANCE_MS, DuplicateGroup, DuplicateScan, HISTORY_PLAYLIST_MAX,

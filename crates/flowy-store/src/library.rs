@@ -364,23 +364,7 @@ impl Store {
     pub fn delete_playlist(&self, id: i64) -> anyhow::Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM playlists WHERE id = ?1", params![id])?;
-        tx.execute(
-            "DELETE FROM pins WHERE kind = 'playlist' AND key = ?1",
-            params![id.to_string()],
-        )?;
-        tx.execute(
-            "DELETE FROM settings WHERE key IN (?1, ?2, ?3)",
-            params![
-                playlist_next_position_key(id),
-                format!("playlist.sort.{id}"),
-                crate::list_tools::resume_key_of(id)
-            ],
-        )?;
-        tx.execute(
-            "DELETE FROM smart_shuffle WHERE playlist_key = ?1",
-            params![format!("local:{id}")],
-        )?;
+        delete_playlist_in(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -704,7 +688,11 @@ impl Store {
                     (SELECT COUNT(*) FROM playlist_tracks t WHERE t.playlist_id = p.id),
                     EXISTS(SELECT 1 FROM pins WHERE kind = 'playlist' AND key = CAST(p.id AS TEXT)),
                     p.updated_at
-             FROM playlists p ORDER BY {order}"
+             FROM playlists p
+             WHERE p.id NOT IN (
+                 SELECT value FROM json_each(COALESCE(
+                     (SELECT value FROM settings WHERE key = 'lan.migrated_lists'), '[]')))
+             ORDER BY {order}"
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
@@ -1162,6 +1150,256 @@ pub(crate) fn insert_entries_at_end_in(
         )?;
     }
     Ok((added, skipped))
+}
+
+/// Deletes a playlist and what hangs on it (pins, settings, smart shuffle) inside the caller's
+/// transaction. Never calls a `Store` method.
+pub(crate) fn delete_playlist_in(tx: &rusqlite::Transaction<'_>, id: i64) -> anyhow::Result<()> {
+    tx.execute("DELETE FROM playlists WHERE id = ?1", params![id])?;
+    tx.execute(
+        "DELETE FROM pins WHERE kind = 'playlist' AND key = ?1",
+        params![id.to_string()],
+    )?;
+    tx.execute(
+        "DELETE FROM settings WHERE key IN (?1, ?2, ?3)",
+        params![
+            playlist_next_position_key(id),
+            format!("playlist.sort.{id}"),
+            crate::list_tools::resume_key_of(id)
+        ],
+    )?;
+    tx.execute(
+        "DELETE FROM smart_shuffle WHERE playlist_key = ?1",
+        params![format!("local:{id}")],
+    )?;
+    Ok(())
+}
+
+/// Inserts a playlist row whose `public_id` is given (a phone's `client_uid`, or the id a
+/// restored playlist had).
+pub(crate) fn create_playlist_with_id_in(
+    conn: &rusqlite::Connection,
+    name: &str,
+    public_id: &str,
+    now: i64,
+) -> anyhow::Result<i64> {
+    conn.execute(
+        "INSERT INTO playlists (name, folder, created_at, updated_at, public_id)
+         VALUES (?1, NULL, ?2, ?2, ?3)",
+        params![name, now, public_id],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Next free position of a playlist (monotonic: never reuses the slot of a removed row).
+fn next_position_in(tx: &rusqlite::Transaction<'_>, playlist_id: i64) -> anyhow::Result<i64> {
+    let min_start: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
+        params![playlist_id],
+        |r| r.get(0),
+    )?;
+    let key = playlist_next_position_key(playlist_id);
+    Ok(tx
+        .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(min_start))
+}
+
+fn set_next_position_in(
+    tx: &rusqlite::Transaction<'_>,
+    playlist_id: i64,
+    next: i64,
+) -> anyhow::Result<()> {
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![playlist_next_position_key(playlist_id), next.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Inserts `items` (`entry_uid`, track) at `anchor`. `End` appends; `Start` and `After` open a
+/// gap (rows behind it move by the item count, in two passes so no step collides with the
+/// `(playlist, position)` key). An `After` whose entry is gone falls back to the end, the
+/// deterministic answer for an anchor that was deleted meanwhile. Items whose entry id is
+/// already in the list are skipped (the narrow conflict target never swallows a position
+/// clash). Returns `(added, skipped)`.
+pub(crate) fn insert_entries_at_in(
+    tx: &rusqlite::Transaction<'_>,
+    playlist_id: i64,
+    items: &[(String, Track)],
+    anchor: &crate::library_ops::Anchor,
+    bulk: Option<SnapshotReason>,
+    now: i64,
+) -> anyhow::Result<(u32, u32)> {
+    use crate::library_ops::Anchor;
+    // Where the gap opens: rows with a position above `after` move.
+    let after: Option<i64> = match anchor {
+        Anchor::End => None,
+        Anchor::Start => Some(-1),
+        Anchor::After { entry_uid } => tx
+            .query_row(
+                "SELECT position FROM playlist_tracks WHERE playlist_id = ?1 AND entry_uid = ?2",
+                params![playlist_id, entry_uid],
+                |r| r.get(0),
+            )
+            .optional()?,
+    };
+    let Some(after) = after else {
+        return insert_entries_at_end_in(tx, playlist_id, items, bulk, now);
+    };
+    auto_snapshot_in(tx, playlist_id, now, bulk)?;
+    let mut fresh: Vec<&(String, Track)> = Vec::new();
+    let mut skipped = 0u32;
+    for it in items {
+        let exists = tx
+            .query_row(
+                "SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND entry_uid = ?2",
+                params![playlist_id, it.0],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        // The same id twice in one op counts once (the second is skipped like an existing one).
+        if exists || fresh.iter().any(|f| f.0 == it.0) {
+            skipped += 1;
+        } else {
+            fresh.push(it);
+        }
+    }
+    if fresh.is_empty() {
+        return Ok((0, skipped));
+    }
+    let k = i64::try_from(fresh.len())?;
+    tx.execute(
+        "UPDATE playlist_tracks SET position = -position - 1
+         WHERE playlist_id = ?1 AND position > ?2",
+        params![playlist_id, after],
+    )?;
+    tx.execute(
+        "UPDATE playlist_tracks SET position = -position - 1 + ?2
+         WHERE playlist_id = ?1 AND position < 0",
+        params![playlist_id, k],
+    )?;
+    for (i, (uid, t)) in fresh.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO playlist_tracks
+                 (playlist_id, position, provider, id, json, added_at, entry_uid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                playlist_id,
+                after + 1 + i as i64,
+                t.provider,
+                t.id,
+                serde_json::to_string(t)?,
+                now,
+                uid
+            ],
+        )?;
+        clear_yt_removed(tx, playlist_id, &t.provider, &t.id)?;
+    }
+    let top: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
+        params![playlist_id],
+        |r| r.get(0),
+    )?;
+    let next = next_position_in(tx, playlist_id)?.max(top);
+    set_next_position_in(tx, playlist_id, next)?;
+    tx.execute(
+        "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+        params![now, playlist_id],
+    )?;
+    Ok((fresh.len() as u32, skipped))
+}
+
+/// What [`move_entry_in`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryMove {
+    Moved,
+    /// The entry already is where the anchor puts it.
+    InPlace,
+    /// No entry has this id in this playlist.
+    Missing,
+}
+
+/// Moves one entry (by id) to the anchor. Only the rows between the old and the new place get
+/// new positions (negative intermediate step, like [`reorder_playlist_in`]). An `After` whose
+/// entry is gone means the end of the list.
+pub(crate) fn move_entry_in(
+    tx: &rusqlite::Transaction<'_>,
+    playlist_id: i64,
+    entry_uid: &str,
+    anchor: &crate::library_ops::Anchor,
+    now: i64,
+) -> anyhow::Result<EntryMove> {
+    use crate::library_ops::Anchor;
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT position, entry_uid FROM playlist_tracks
+             WHERE playlist_id = ?1 AND entry_uid IS NOT NULL ORDER BY position",
+        )?;
+        stmt.query_map([playlist_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let Some(from) = rows.iter().position(|(_, u)| u == entry_uid) else {
+        return Ok(EntryMove::Missing);
+    };
+    let mut order: Vec<&str> = rows.iter().map(|(_, u)| u.as_str()).collect();
+    let moving = order.remove(from);
+    let to = match anchor {
+        Anchor::Start => 0,
+        Anchor::End => order.len(),
+        Anchor::After { entry_uid: a } => {
+            if a == entry_uid {
+                return Ok(EntryMove::InPlace);
+            }
+            order
+                .iter()
+                .position(|u| u == a)
+                .map_or(order.len(), |i| i + 1)
+        }
+    };
+    order.insert(to, moving);
+    // Row k of the new order takes the k-th old position; only the rows that differ change.
+    let changed: Vec<(&str, i64, i64)> = order
+        .iter()
+        .zip(&rows)
+        .filter(|(new_uid, (_, old_uid))| *new_uid != old_uid)
+        .map(|(new_uid, (pos, _))| {
+            let old_pos = rows
+                .iter()
+                .find(|(_, u)| u == new_uid)
+                .map_or(0, |(p, _)| *p);
+            (*new_uid, old_pos, *pos)
+        })
+        .collect();
+    if changed.is_empty() {
+        return Ok(EntryMove::InPlace);
+    }
+    auto_snapshot_in(tx, playlist_id, now, None)?;
+    for (uid, old_pos, _) in &changed {
+        tx.execute(
+            "UPDATE playlist_tracks SET position = ?3
+             WHERE playlist_id = ?1 AND entry_uid = ?2",
+            params![playlist_id, uid, -old_pos - 1],
+        )?;
+    }
+    for (uid, _, new_pos) in &changed {
+        tx.execute(
+            "UPDATE playlist_tracks SET position = ?3
+             WHERE playlist_id = ?1 AND entry_uid = ?2",
+            params![playlist_id, uid, new_pos],
+        )?;
+    }
+    tx.execute(
+        "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+        params![now, playlist_id],
+    )?;
+    Ok(EntryMove::Moved)
 }
 
 /// What [`remove_entry_by_uid_in`] found.

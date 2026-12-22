@@ -35,13 +35,31 @@ export struct DeviceRow {
     confirm: bool,
     // "Çalmayı yönetebilir": bu cihaz bu bilgisayarın çalmasını uzaktan yönetebilir.
     allow-control: bool,
-    // "Kitaplığı düzenleyebilir": bu cihaz bu bilgisayarın beğenilerini ve listelerini değiştirebilir.
+    // "Kitaplığı düzenleyebilir (liste silme dahil)": bu cihaz bu bilgisayarın beğenilerini ve listelerini değiştirebilir.
     allow-edit: bool,
     // "<cihaz> üzerinde çalıyor: Şarkı" (özel oturumda şarkısız), boşsa gösterilmez.
     now: string,
     playing: bool,
     // Bu cihaza komut gönderilebilir (bağlı, çalıyor ve cihaz kabul ediyor).
     can-send: bool,
+}
+
+// Telefon düzenleme geçmişi ve silinen liste yedekleri (id: yedek kimliği, 0 = yedeksiz satır).
+export struct EditHistoryRow {
+    id: int,
+    text: string,
+    // "Geri al" gösterilir (yedek duruyor).
+    restorable: bool,
+}
+
+// Taşıma sihirbazı satırı: bir yerel liste (işaretli ise bilgisayardaki hesaba taşınır).
+export struct MigRow {
+    name: string,
+    detail: string,
+    checked: bool,
+    // Bilgisayarda aynı adlı liste var: "(Telefon)" ekiyle ayrı liste (varsayılan) ya da ona ekle.
+    can-merge: bool,
+    merge: bool,
 }
 
 // Bağlı bilgisayar (bu bilgisayarın bağlandığı). `level`: 0 bilgi yok, 1 yenileniyor,
@@ -96,6 +114,8 @@ export global DevicesState {
     in-out property <bool> approval-open;
     in-out property <string> approval-label;
     in-out property <string> approval-peer;
+    // Boş değilse: bu eşleşme bu adlı cihazın yerini alır (o cihazın erişimi kaldırılır).
+    in-out property <string> approval-replaces;
     // Yeni cihaz çalmayı uzaktan yönetebilsin mi (onay penceresindeki anahtar; varsayılan açık).
     in-out property <bool> approval-allow-control: true;
     in-out property <bool> approval-allow-edit: false;
@@ -110,6 +130,33 @@ export global DevicesState {
     callback close-pairing();
     callback copy-pairing();
     callback answer-approval(bool);
+
+    // Yerel kitaplığı bilgisayardaki ortak hesaba taşıma sihirbazı (telefon alt sayfası).
+    // `mig-available`: bu telefonun ortak hesabı var ve bilgisayar taşımayı destekliyor.
+    in-out property <bool> mig-available;
+    in-out property <bool> mig-open;
+    // 0: seçim ve önizleme, 1: sürüyor, 2: bitti / iptal / hata.
+    in-out property <int> mig-stage;
+    in-out property <string> mig-intro;
+    in-out property <string> mig-likes-label;
+    in-out property <bool> mig-likes-on;
+    in-out property <bool> mig-has-likes;
+    in-out property <[MigRow]> mig-lists;
+    in-out property <string> mig-summary;
+    in-out property <string> mig-progress;
+    // 0..100; sürerken ilerleme çubuğu.
+    in-out property <int> mig-percent;
+    callback mig-show();
+    callback mig-toggle-likes(bool);
+    callback mig-toggle-list(int, bool);
+    callback mig-toggle-merge(int, bool);
+    // Taşıma sonrası gizlenen yerel listeler varsa "Yeniden göster".
+    in-out property <int> mig-hidden;
+    callback mig-unhide();
+    callback mig-start();
+    callback mig-cancel();
+    // `true`: bir daha sorma (sihirbaz kendiliğinden açılmaz).
+    callback mig-close(bool);
     callback ask-revoke(int);
     callback confirm-revoke(int);
     callback cancel-revoke();
@@ -123,6 +170,14 @@ export global DevicesState {
     // Uzaktan kumanda: 0 önceki, 1 çal/duraklat, 2 sonraki, 3 -10 sn, 4 +10 sn, 5 ses -10, 6 ses +10.
     callback device-op(int, int);
     callback host-op(int, int);
+    // Telefonların son düzenlemeleri ve silinen listelerin yedekleri (14 gün).
+    in-out property <[EditHistoryRow]> edit-history;
+    callback restore-backup(int);
+    callback clear-backups();
+    // "Yedekleri temizle" onayı: boş değilse kaç yedeğin kalıcı silineceği yazılı onay satırı gösterilir.
+    in-out property <string> clear-confirm-text;
+    callback confirm-clear-backups();
+    callback cancel-clear-backups();
 
     // --- Başka bir bilgisayara bağlan ---
     // 0 boşta, 1 bağlanıyor / sahibin onayı bekleniyor, 2 bağlandı, 3 hata.
@@ -584,14 +639,14 @@ component DeviceCard inherits Rectangle {
         if !root.d.confirm: HorizontalLayout {
             spacing: Theme.sp-12;
             Text {
-                text: @tr("Kitaplığı düzenleyebilir");
+                text: @tr("Kitaplığı düzenleyebilir (liste silme dahil)");
                 font-size: Theme.fs-12;
                 color: Theme.text-2;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
             Toggle {
-                label: @tr("Kitaplığı düzenleyebilir");
+                label: @tr("Kitaplığı düzenleyebilir (liste silme dahil)");
                 on: root.d.allow-edit;
                 toggled(v) => { DevicesState.set-device-edit(root.d.id, v); }
             }
@@ -873,6 +928,58 @@ export component DevicesSection inherits VerticalLayout {
                 font-size: Theme.fs-12;
                 color: Theme.text-2;
             }
+            if DevicesState.edit-history.length > 0: HorizontalLayout {
+                spacing: Theme.sp-8;
+                Text {
+                    text: @tr("Telefon düzenleme geçmişi");
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                PillButton {
+                    text: @tr("Silinen liste yedeklerini temizle");
+                    clicked => { DevicesState.clear-backups(); }
+                }
+            }
+            if DevicesState.clear-confirm-text != "": VerticalLayout {
+                spacing: Theme.sp-8;
+                Text {
+                    text: DevicesState.clear-confirm-text;
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: start;
+                    PillButton {
+                        text: @tr("Vazgeç");
+                        clicked => { DevicesState.cancel-clear-backups(); }
+                    }
+                    PillButton {
+                        text: @tr("Kalıcı olarak sil");
+                        clicked => { DevicesState.confirm-clear-backups(); }
+                    }
+                }
+            }
+            for h in DevicesState.edit-history: HorizontalLayout {
+                spacing: Theme.sp-8;
+                Text {
+                    text: h.text;
+                    font-size: Theme.fs-12;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if h.restorable: PillButton {
+                    text: @tr("Geri al");
+                    clicked => { DevicesState.restore-backup(h.id); }
+                }
+            }
         }
     }
 
@@ -943,6 +1050,27 @@ export component DevicesSection inherits VerticalLayout {
                 if DevicesState.connect-state == 1: PillButton {
                     text: @tr("Vazgeç");
                     clicked => { DevicesState.cancel-connect(); }
+                }
+            }
+            if DevicesState.mig-available: VerticalLayout {
+                spacing: Theme.sp-8;
+                Text {
+                    text: @tr("Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir.");
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.sp-8;
+                    PillButton {
+                        text: @tr("Kitaplığı hesaba taşı…");
+                        clicked => { DevicesState.mig-show(); }
+                    }
+                    if DevicesState.mig-hidden > 0: PillButton {
+                        text: @tr("Taşınan listeleri yeniden göster");
+                        clicked => { DevicesState.mig-unhide(); }
+                    }
                 }
             }
             if DevicesState.connect-message != "": Text {
@@ -1041,6 +1169,13 @@ export component DeviceApprovalDialog inherits Rectangle {
                     color: Theme.text-2;
                     wrap: word-wrap;
                 }
+                if DevicesState.approval-replaces != "": Text {
+                    text: @tr("Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver.", DevicesState.approval-replaces);
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
                 Text {
                     text: @tr("İzin verirsen bu cihaz paylaştığın müzikleri dinleyebilir ve indirebilir. Tanımadığın bir cihazsa “Reddet”e bas. İstediğin zaman erişimi kaldırabilirsin.");
                     font-size: Theme.fs-13;
@@ -1072,7 +1207,7 @@ export component DeviceApprovalDialog inherits Rectangle {
                 HorizontalLayout {
                     spacing: Theme.sp-12;
                     Text {
-                        text: @tr("Kitaplığı düzenleyebilir");
+                        text: @tr("Kitaplığı düzenleyebilir (liste silme dahil)");
                         font-size: Theme.fs-13;
                         font-weight: 600;
                         color: Theme.text;
@@ -1080,7 +1215,7 @@ export component DeviceApprovalDialog inherits Rectangle {
                         horizontal-stretch: 1;
                     }
                     Toggle {
-                        label: @tr("Kitaplığı düzenleyebilir");
+                        label: @tr("Kitaplığı düzenleyebilir (liste silme dahil)");
                         on: DevicesState.approval-allow-edit;
                         toggled(v) => { DevicesState.approval-allow-edit = v; }
                     }
@@ -1096,6 +1231,198 @@ export component DeviceApprovalDialog inherits Rectangle {
                         text: @tr("İzin ver");
                         primary: true;
                         clicked => { DevicesState.answer-approval(true); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Taşıma sihirbazı: telefonda alttan açılır, masaüstünde ortada. Önizleme → onay → ilerleme.
+export component MigrationDialog inherits Rectangle {
+    property <bool> sheet-in: Animations.menus-ms == 0;
+    Timer {
+        interval: 16ms;
+        running: !root.sheet-in && Animations.menus-ms > 0;
+        triggered => { root.sheet-in = true; }
+    }
+
+    background: #00000080;
+    TouchArea { }
+
+    FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                DevicesState.mig-close(false);
+                return accept;
+            }
+            reject
+        }
+
+        box := JellyPopup {
+            width: Phone.active ? root.width : min(480px, root.width - 64px);
+            height: min(col.preferred-height + (Phone.active ? 28px : 0px), root.height * 0.9);
+            x: Phone.active ? 0px : (root.width - self.width) / 2;
+            y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
+            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            border-radius: Phone.active ? 28px : Theme.r-panel;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: #00000099;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: @tr("Kitaplığı hesaba taşı");
+
+            TouchArea { }
+
+            col := VerticalLayout {
+                padding: Theme.sp-24;
+                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
+                spacing: Theme.sp-12;
+                Text {
+                    text: @tr("Kitaplığı hesaba taşı");
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if DevicesState.mig-stage == 0: VerticalLayout {
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: DevicesState.mig-intro;
+                        font-size: Theme.fs-13;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                    if DevicesState.mig-has-likes: HorizontalLayout {
+                        spacing: Theme.sp-12;
+                        Text {
+                            text: DevicesState.mig-likes-label;
+                            font-size: Theme.fs-13;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                        Toggle {
+                            label: DevicesState.mig-likes-label;
+                            on: DevicesState.mig-likes-on;
+                            toggled(v) => { DevicesState.mig-toggle-likes(v); }
+                        }
+                    }
+                    Flickable {
+                        height: min(lists.preferred-height, 220px);
+                        content-height: lists.preferred-height;
+                        lists := VerticalLayout {
+                            spacing: Theme.sp-8;
+                            for row[i] in DevicesState.mig-lists: VerticalLayout {
+                                spacing: Theme.sp-4;
+                                HorizontalLayout {
+                                    spacing: Theme.sp-12;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: row.name;
+                                            font-size: Theme.fs-13;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: row.detail;
+                                            font-size: Theme.fs-12;
+                                            color: Theme.text-2;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    Toggle {
+                                        label: row.name;
+                                        on: row.checked;
+                                        toggled(v) => { DevicesState.mig-toggle-list(i, v); }
+                                    }
+                                }
+                                if row.can-merge && row.checked: HorizontalLayout {
+                                    spacing: Theme.sp-12;
+                                    Text {
+                                        text: @tr("Bilgisayardaki aynı adlı listeye ekle");
+                                        font-size: Theme.fs-12;
+                                        color: Theme.text-2;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    Toggle {
+                                        label: @tr("Bilgisayardaki aynı adlı listeye ekle");
+                                        on: row.merge;
+                                        toggled(v) => { DevicesState.mig-toggle-merge(i, v); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: DevicesState.mig-summary;
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        alignment: end;
+                        PillButton {
+                            text: @tr("Bir daha sorma");
+                            clicked => { DevicesState.mig-close(true); }
+                        }
+                        PillButton {
+                            text: @tr("Şimdi değil");
+                            clicked => { DevicesState.mig-close(false); }
+                        }
+                        PillButton {
+                            text: @tr("Taşı");
+                            primary: true;
+                            enabled: DevicesState.mig-percent >= 0;
+                            clicked => { DevicesState.mig-start(); }
+                        }
+                    }
+                }
+                if DevicesState.mig-stage >= 1: VerticalLayout {
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: DevicesState.mig-progress;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if DevicesState.mig-stage == 1: Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.text.with-alpha(0.10);
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * max(0, min(DevicesState.mig-percent, 100)) / 100;
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        alignment: end;
+                        if DevicesState.mig-stage == 1: PillButton {
+                            text: @tr("Durdur");
+                            clicked => { DevicesState.mig-cancel(); }
+                        }
+                        PillButton {
+                            text: DevicesState.mig-stage == 1 ? @tr("Arka planda sürsün") : @tr("Tamam");
+                            primary: DevicesState.mig-stage == 2;
+                            clicked => { DevicesState.mig-close(false); }
+                        }
                     }
                 }
             }

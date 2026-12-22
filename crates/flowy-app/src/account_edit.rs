@@ -230,6 +230,136 @@ pub fn remove_from_playlist(
     }
 }
 
+/// Bilgisayar liste oluşturma/ad değiştirme/silme/taşıma işlemlerini biliyor mu (`hello.caps`)?
+/// Eski bir bilgisayar bunları tanımaz; o zaman bu işlemler hiç sunulmaz.
+pub fn playlists_supported(store: &Store, host_id: &str) -> bool {
+    store
+        .lan_host_caps(host_id)
+        .iter()
+        .any(|c| c == flowy_lan::wire::CAP_LIBRARY_PLAYLISTS)
+}
+
+/// Bilgisayar yerel kitaplığın hesaba taşınmasını (`likes_import`) biliyor mu?
+pub fn likes_import_supported(store: &Store, host_id: &str) -> bool {
+    store
+        .lan_host_caps(host_id)
+        .iter()
+        .any(|c| c == flowy_lan::wire::CAP_LIBRARY_LIKES_IMPORT)
+}
+
+fn enqueue_one(store: &Store, op: LibraryOp, delay_secs: i64) -> Result<String, String> {
+    let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
+    if !playlists_supported(store, &home) {
+        return Err(
+            t("Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle")
+                .to_string(),
+        );
+    }
+    match store.lan_outbox_enqueue_after(&home, vec![op], delay_secs) {
+        Ok(Ok(ids)) => {
+            crate::lan_live::kick();
+            Ok(ids.into_iter().next().unwrap_or_default())
+        }
+        Ok(Err(e)) => Err(enqueue_message(&e)),
+        Err(e) => {
+            crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
+            Err(t("Değişiklik kaydedilemedi").to_string())
+        }
+    }
+}
+
+/// Hesapta yeni bir liste açar; telefon kimliği hemen kullanılabilir (bilgisayar aynı kimliği
+/// alır). `(liste kimliği)` döner.
+pub fn create_playlist(store: &Store, name: &str) -> Result<String, String> {
+    let name = flowy_store::clean_playlist_name(name)
+        .ok_or_else(|| t("Liste adı boş olamaz").to_string())?;
+    let client_uid = uuid::Uuid::new_v4().to_string();
+    enqueue_one(
+        store,
+        LibraryOp::PlaylistCreate {
+            client_uid: client_uid.clone(),
+            name,
+        },
+        0,
+    )?;
+    Ok(client_uid)
+}
+
+pub fn rename_playlist(store: &Store, playlist_id: &str, name: &str) -> Result<(), String> {
+    let name = flowy_store::clean_playlist_name(name)
+        .ok_or_else(|| t("Liste adı boş olamaz").to_string())?;
+    enqueue_one(
+        store,
+        LibraryOp::PlaylistRename {
+            playlist_id: playlist_id.to_string(),
+            name,
+        },
+        0,
+    )
+    .map(|_| ())
+}
+
+/// Listeyi siler. İşlem birkaç saniye bekletilir: bu sürede "Geri al" listeyi hiç göndermeden
+/// geri getirir (`undo_delete_playlist`); gittikten sonra yedek bilgisayarda durur.
+pub fn delete_playlist(store: &Store, playlist_id: &str) -> Result<String, String> {
+    enqueue_one(
+        store,
+        LibraryOp::PlaylistDelete {
+            playlist_id: playlist_id.to_string(),
+        },
+        flowy_store::DELETE_UNDO_SECS,
+    )
+}
+
+/// Henüz gitmemiş bir silmeyi geri alır; gitmişse `false` (liste bilgisayarın yedeğinde).
+pub fn undo_delete_playlist(store: &Store, op_id: &str) -> bool {
+    let Some(home) = home_host(store) else {
+        return false;
+    };
+    store.lan_outbox_cancel(&home, op_id).unwrap_or(false)
+}
+
+/// Listedeki bir satırı `after` şarkısının satırından sonraya (ya da `None`: başa) taşır.
+pub fn move_entry(
+    store: &Store,
+    playlist_id: &str,
+    track: &Track,
+    occurrence: usize,
+    after: Option<(&Track, usize)>,
+) -> Result<(), String> {
+    let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
+    let entries = store
+        .lan_mirror_playlist_entries_effective(&home, playlist_id)
+        .map_err(|e| format!("{e:#}"))?;
+    let find = |tr: &Track, occ: usize| -> Option<String> {
+        let key = op_key(&home, tr)?;
+        entries
+            .iter()
+            .filter(|e| entry_key(&e.json).as_ref() == Some(&key))
+            .nth(occ)
+            .and_then(|e| e.uid.clone())
+    };
+    let uid = find(track, occurrence)
+        .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?;
+    let anchor = match after {
+        None => flowy_store::Anchor::Start,
+        Some((tr, occ)) => flowy_store::Anchor::After {
+            entry_uid: find(tr, occ)
+                .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?,
+        },
+    };
+    enqueue_one(
+        store,
+        LibraryOp::EntryMove {
+            playlist_id: playlist_id.to_string(),
+            entry_uid: uid,
+            anchor,
+        },
+        0,
+    )
+    .map(|_| ())
+}
+
 fn entry_key(json: &str) -> Option<OpTrackKey> {
     match serde_json::from_str::<flowy_store::LanEntry>(json).ok()? {
         flowy_store::LanEntry::Local { track_id } => Some(OpTrackKey::HostLocal { track_id }),
@@ -261,6 +391,10 @@ pub fn status_line(store: &Store, host_id: &str) -> String {
         {
             Some("revoked") => tf(
                 "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş",
+                &[("n", &n)],
+            ),
+            Some("backup_quota_full") => tf(
+                "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)",
                 &[("n", &n)],
             ),
             Some("client_id_conflict") | Some("client_id_mismatch") => tf(

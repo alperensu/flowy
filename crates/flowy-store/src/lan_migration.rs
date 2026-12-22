@@ -1,0 +1,974 @@
+//! Slice 3: the one-time, chunked move of the phone's own library to the shared account.
+//!
+//! The wizard shows a preview ([`Store::lan_migration_preview`]); a confirmed choice opens one
+//! job row ([`Store::lan_migration_start`]). A pacer ([`Store::lan_migration_pump`]) then feeds
+//! 50-item `likes_import` and `entries_add` ops into the outbox, only while the outbox is
+//! nearly empty (`pending < 100` and `< 512 KiB`), so live edits are never blocked and the
+//! outbox caps are never reached. Every id is derived from a fixed namespace plus this phone's
+//! client id and the host id, so a restart, a re-run or a retry produces the same ids: the host
+//! sees duplicates as `already_applied` and nothing is made twice.
+
+use std::collections::HashSet;
+
+use anyhow::{Context as _, bail};
+use flowy_plugin_api::Track;
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+
+use crate::Store;
+use crate::lan::split_lan_track_id;
+use crate::lan_outbox::{MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, MAX_SINGLE_OP_BYTES};
+use crate::library_ops::{Anchor, LibraryOp, MAX_ITEMS_PER_OP, OpEntryAdd, OpTrack, RawOp};
+use crate::text::clean_playlist_name;
+
+/// The fixed namespace of every migration id (random, never changes).
+pub const MIG_NS: [u8; 16] = [
+    0x5c, 0x0e, 0x7f, 0x42, 0x9a, 0x31, 0x4b, 0x6d, 0x8e, 0x15, 0xd2, 0x73, 0x0a, 0xb8, 0x44, 0xf1,
+];
+
+/// The pacer feeds the outbox only while it holds fewer than this many unfinished ops...
+pub const PACER_MAX_PENDING: i64 = 100;
+/// ...and fewer than this many bytes of them.
+pub const PACER_MAX_BYTES: i64 = 512 * 1024;
+
+/// Settings: the phone-wide "already migrated or declined" flag and the host it was for.
+pub const SETTING_MIGRATED: &str = "lan.local_migrated";
+pub const SETTING_MIGRATED_HOST: &str = "lan.local_migrated_host_id";
+/// Settings: local playlists whose every song moved to the account; they are hidden afterwards
+/// (no double lists). JSON array of ids.
+pub const SETTING_MIGRATED_LISTS: &str = "lan.migrated_lists";
+/// Settings: lists that were sent whole and wait for the computer's acknowledgement before they
+/// are hidden (JSON array of `{id, target, uids}`).
+pub const SETTING_MIGRATED_CANDS: &str = "lan.migration_cands";
+
+/// RFC 4122 version-5 UUID (SHA-1) of `name` in the namespace `ns`.
+pub fn uuid_v5(ns: &[u8; 16], name: &str) -> String {
+    let mut h = Sha1::new();
+    h.update(ns);
+    h.update(name.as_bytes());
+    let d = h.finalize();
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&d[..16]);
+    b[6] = (b[6] & 0x0f) | 0x50;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// Facts the store cannot know itself.
+#[derive(Clone, Copy)]
+pub struct MigEnv {
+    /// Whether a string is a well-formed YouTube video id.
+    pub valid_video_id: fn(&str) -> bool,
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// A song as the account can take it: a YouTube Music song with a valid id, or a file of the
+/// account-home computer itself. The phone's own audio files and another computer's files stay
+/// on the phone.
+pub fn op_track_for(home: &str, t: &Track, env: &MigEnv) -> Option<OpTrack> {
+    if t.provider == "ytmusic" {
+        if !(env.valid_video_id)(&t.id) {
+            return None;
+        }
+        return Some(OpTrack::Ytmusic {
+            id: t.id.clone(),
+            title: clip(&t.title, 200),
+            // The computer takes at most 8 artists of a song.
+            artists: t
+                .artists
+                .iter()
+                .take(8)
+                .map(|a| clip(&a.name, 120))
+                .collect(),
+            album: t.album.as_ref().map(|a| clip(&a.name, 200)),
+            duration_ms: t.duration_ms,
+        });
+    }
+    if t.provider == crate::LAN_PROVIDER {
+        let (host, track) = split_lan_track_id(&t.id)?;
+        if host == home {
+            return Some(OpTrack::HostLocal {
+                track_id: track.to_string(),
+            });
+        }
+    }
+    None
+}
+
+/// One local playlist in the preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigPlaylist {
+    pub local_id: i64,
+    pub name: String,
+    pub total: usize,
+    /// Songs the account can take.
+    pub transferable: usize,
+    /// The name it will get on the computer (unique there).
+    pub target_name: String,
+    /// The computer already has a list of this name (its id): the wizard can offer adding the
+    /// missing songs to it instead.
+    pub existing: Option<String>,
+}
+
+/// What the wizard shows before anything is sent.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MigrationPreview {
+    pub host_id: String,
+    pub likes_total: usize,
+    pub likes_transferable: usize,
+    /// Lists with something to move.
+    pub playlists: Vec<MigPlaylist>,
+    /// Lists with nothing the account can take (no empty list is made on the computer).
+    pub skipped: Vec<String>,
+}
+
+impl MigrationPreview {
+    /// Songs that will be sent (likes and list entries).
+    pub fn transfer_total(&self) -> usize {
+        self.likes_transferable + self.playlists.iter().map(|p| p.transferable).sum::<usize>()
+    }
+
+    /// Songs that stay only on the phone.
+    pub fn stays_on_phone(&self) -> usize {
+        let lists: usize = self
+            .playlists
+            .iter()
+            .map(|p| p.total - p.transferable)
+            .sum();
+        self.likes_total - self.likes_transferable + lists
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.likes_total == 0 && self.playlists.is_empty() && self.skipped.is_empty()
+    }
+}
+
+/// The user's choice in the wizard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigSelection {
+    pub include_likes: bool,
+    /// `(local playlist id, add to the same-named list on the computer instead of making one)`.
+    pub playlists: Vec<(i64, bool)>,
+}
+
+/// Where a job is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationState {
+    pub host_id: String,
+    pub state: String,
+    pub total_items: i64,
+    pub enqueued_items: i64,
+}
+
+/// What one pump call did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PumpReport {
+    /// Ops put into the outbox in this call.
+    pub ops: usize,
+    /// The job finished in this call.
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PlanList {
+    id: i64,
+    name: String,
+    /// The list's id on the computer: the made-up `client_uid` or an existing list.
+    target: String,
+    create: bool,
+    /// Original positions that are not sent (already in the computer's list).
+    #[serde(default)]
+    skip: Vec<i64>,
+}
+
+fn norm_name(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// `base` made unique among `taken`: `<base> (Telefon)`, `<base> (Telefon 2)` ... cut so the
+/// whole name fits the 100-character limit.
+pub fn unique_name(base: &str, taken: &HashSet<String>) -> String {
+    let base = clean_playlist_name(base).unwrap_or_else(|| "Liste".to_string());
+    if !taken.contains(&norm_name(&base)) {
+        return base;
+    }
+    for n in 1u32.. {
+        let suffix = if n == 1 {
+            " (Telefon)".to_string()
+        } else {
+            format!(" (Telefon {n})")
+        };
+        let room = crate::text::MAX_PLAYLIST_NAME_CHARS.saturating_sub(suffix.chars().count());
+        let cut: String = base.chars().take(room).collect();
+        let cand = format!("{}{suffix}", cut.trim_end());
+        if !taken.contains(&norm_name(&cand)) {
+            return cand;
+        }
+    }
+    unreachable!("an unused suffix always exists")
+}
+
+impl Store {
+    /// Whether the wizard should open by itself: the local library holds something and the
+    /// phone never migrated (or declined).
+    pub fn lan_migration_due(&self) -> bool {
+        if self.get::<String>(SETTING_MIGRATED).as_deref() == Some("1") {
+            return false;
+        }
+        if self
+            .lan_migration_state()
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.state == "running")
+        {
+            return false;
+        }
+        self.conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM liked) OR EXISTS(SELECT 1 FROM playlists)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
+    }
+
+    /// "Not again by itself": the user declined, or it is done.
+    pub fn lan_migration_mark(&self, host_id: &str) -> anyhow::Result<()> {
+        self.set_settings(&[
+            (SETTING_MIGRATED, serde_json::json!("1")),
+            (SETTING_MIGRATED_HOST, serde_json::json!(host_id)),
+        ])
+    }
+
+    /// The user starts it by hand again (Settings, with a warning): the flag is cleared.
+    pub fn lan_migration_reset_flag(&self) -> anyhow::Result<()> {
+        self.set_settings(&[(SETTING_MIGRATED, serde_json::json!("0"))])
+    }
+
+    /// Classifies the phone's own likes and playlists against the account home.
+    pub fn lan_migration_preview(
+        &self,
+        host_id: &str,
+        env: &MigEnv,
+    ) -> anyhow::Result<MigrationPreview> {
+        if self.lan_account_home()?.as_deref() != Some(host_id) {
+            bail!("bu bilgisayar ortak hesap bilgisayarı değil");
+        }
+        let mut out = MigrationPreview {
+            host_id: host_id.to_string(),
+            ..Default::default()
+        };
+        let likes = self.liked()?;
+        out.likes_total = likes.len();
+        out.likes_transferable = likes
+            .iter()
+            .filter(|t| op_track_for(host_id, t, env).is_some())
+            .count();
+        let mirror = self.lan_mirror_playlists(host_id)?;
+        let mut taken: HashSet<String> = mirror.iter().map(|p| norm_name(&p.name)).collect();
+        for p in self.playlists_sorted(crate::LibrarySort::Created)? {
+            let entries = self.playlist_entries(p.id)?;
+            let transferable = entries
+                .iter()
+                .filter(|e| op_track_for(host_id, &e.track, env).is_some())
+                .count();
+            if transferable == 0 {
+                out.skipped.push(p.name);
+                continue;
+            }
+            let existing = mirror
+                .iter()
+                .find(|m| norm_name(&m.name) == norm_name(&p.name))
+                .map(|m| m.playlist_id.clone());
+            let target_name = unique_name(&p.name, &taken);
+            taken.insert(norm_name(&target_name));
+            out.playlists.push(MigPlaylist {
+                local_id: p.id,
+                name: p.name,
+                total: entries.len(),
+                transferable,
+                target_name,
+                existing,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The job, if one exists.
+    pub fn lan_migration_state(&self) -> anyhow::Result<Option<MigrationState>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT host_id, state, total_items, enqueued_items FROM lan_migration_jobs
+                 WHERE id = 1",
+                [],
+                |r| {
+                    Ok(MigrationState {
+                        host_id: r.get(0)?,
+                        state: r.get(1)?,
+                        total_items: r.get(2)?,
+                        enqueued_items: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Opens the job (one transaction) from the wizard's choice.
+    pub fn lan_migration_start(
+        &self,
+        host_id: &str,
+        choice: &MigSelection,
+        env: &MigEnv,
+    ) -> anyhow::Result<MigrationState> {
+        let preview = self.lan_migration_preview(host_id, env)?;
+        let client_id = self.lan_client_id(host_id)?;
+        let mirror = self.lan_mirror_playlists(host_id)?;
+        let mut plan: Vec<PlanList> = Vec::new();
+        let mut total = if choice.include_likes {
+            i64::try_from(preview.likes_transferable)?
+        } else {
+            0
+        };
+        for (local_id, merge) in &choice.playlists {
+            let Some(p) = preview.playlists.iter().find(|p| p.local_id == *local_id) else {
+                continue;
+            };
+            let mut skip = Vec::new();
+            let (target, create, name) = match (&p.existing, merge) {
+                (Some(existing), true) => {
+                    // Only songs the computer's list does not hold yet.
+                    let have: HashSet<String> = self
+                        .lan_mirror_playlist_entries_effective(host_id, existing)?
+                        .iter()
+                        .filter_map(|e| entry_identity(&e.json))
+                        .collect();
+                    for e in self.playlist_entries(*local_id)? {
+                        if let Some(t) = op_track_for(host_id, &e.track, env)
+                            && have.contains(&track_identity(&t))
+                        {
+                            skip.push(e.position);
+                        }
+                    }
+                    (existing.clone(), false, mirror_name(&mirror, existing))
+                }
+                _ => (
+                    uuid_v5(&MIG_NS, &format!("{client_id}:{host_id}:pl:{local_id}")),
+                    true,
+                    p.target_name.clone(),
+                ),
+            };
+            let sent = i64::try_from(p.transferable)? - i64::try_from(skip.len())?;
+            if sent <= 0 {
+                continue;
+            }
+            total += sent;
+            plan.push(PlanList {
+                id: *local_id,
+                name,
+                target,
+                create,
+                skip,
+            });
+        }
+        if total == 0 {
+            bail!("taşınacak bir şey seçilmedi");
+        }
+        let now = self.now();
+        {
+            let mut conn = self.conn();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let running: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM lan_migration_jobs WHERE id = 1 AND state = 'running')",
+                [],
+                |r| r.get(0),
+            )?;
+            if running {
+                bail!("bir taşıma zaten sürüyor");
+            }
+            tx.execute("DELETE FROM lan_migration_jobs WHERE id = 1", [])?;
+            tx.execute(
+                "INSERT INTO lan_migration_jobs
+                     (id, host_id, state, include_likes, selected_playlist_ids_json, total_items,
+                      created_at)
+                 VALUES (1, ?1, 'running', ?2, ?3, ?4, ?5)",
+                params![
+                    host_id,
+                    choice.include_likes && preview.likes_transferable > 0,
+                    serde_json::to_string(&plan)?,
+                    total,
+                    now
+                ],
+            )?;
+            tx.commit()?;
+        }
+        self.lan_migration_state()?
+            .context("taşıma kaydı yazılamadı")
+    }
+
+    /// Stops a running job; what was already queued stays queued.
+    pub fn lan_migration_cancel(&self) -> anyhow::Result<()> {
+        self.conn().execute(
+            "UPDATE lan_migration_jobs SET state = 'cancelled' WHERE id = 1 AND state = 'running'",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Feeds the outbox: as many chunks as fit while the outbox stays under the pacer limits.
+    /// Each chunk is queued together with the job's new position in ONE transaction, so a
+    /// crash never loses or repeats one. Call it regularly (the sender loop does).
+    pub fn lan_migration_pump(&self, env: &MigEnv) -> anyhow::Result<PumpReport> {
+        let mut report = PumpReport::default();
+        let Some(state) = self.lan_migration_state()? else {
+            return Ok(report);
+        };
+        if state.state != "running" {
+            return Ok(report);
+        }
+        // Derived outside the connection lock (it reads the secret through the same lock).
+        let client_id = self.lan_client_id(&state.host_id)?;
+        loop {
+            match self.pump_step(env, &client_id)? {
+                Step::Queued => report.ops += 1,
+                Step::Finished => {
+                    report.finished = true;
+                    break;
+                }
+                Step::Wait | Step::Idle => break,
+            }
+            if report.ops >= 64 {
+                break;
+            }
+        }
+        Ok(report)
+    }
+
+    fn pump_step(&self, env: &MigEnv, client_id: &str) -> anyhow::Result<Step> {
+        let now_ms = self.now().saturating_mul(1000);
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let job = tx
+            .query_row(
+                "SELECT host_id, state, include_likes, selected_playlist_ids_json,
+                        likes_cursor_seq, likes_chunk_idx, next_playlist_idx, next_entry_pos,
+                        entry_chunk_idx, created_at
+                 FROM lan_migration_jobs WHERE id = 1",
+                [],
+                |r| {
+                    Ok(Job {
+                        host_id: r.get(0)?,
+                        state: r.get(1)?,
+                        include_likes: r.get(2)?,
+                        plan_json: r.get(3)?,
+                        likes_cursor: r.get(4)?,
+                        likes_chunk: r.get(5)?,
+                        list_idx: r.get(6)?,
+                        entry_pos: r.get(7)?,
+                        entry_chunk: r.get(8)?,
+                        created_at: r.get(9)?,
+                    })
+                },
+            )
+            .optional()?;
+        let Some(job) = job else {
+            return Ok(Step::Idle);
+        };
+        if job.state != "running" {
+            return Ok(Step::Idle);
+        }
+        let home: Option<i64> = tx
+            .query_row(
+                "SELECT account_home FROM lan_hosts WHERE host_id = ?1",
+                [&job.host_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if home != Some(1) {
+            // The account moved to another computer or this one was forgotten: the job ends
+            // (a new one can be started for the new home).
+            tx.execute(
+                "UPDATE lan_migration_jobs SET state = 'cancelled' WHERE id = 1",
+                [],
+            )?;
+            tx.commit()?;
+            return Ok(Step::Idle);
+        }
+        let (n, bytes): (i64, i64) = tx.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(length(payload_json)), 0) FROM lan_outbox
+             WHERE host_id = ?1 AND state IN ('pending', 'sending', 'paused')",
+            [&job.host_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if n >= PACER_MAX_PENDING || bytes >= PACER_MAX_BYTES {
+            return Ok(Step::Wait);
+        }
+        let host = job.host_id.clone();
+        let id = |kind: &str| uuid_v5(&MIG_NS, &format!("{client_id}:{host}:{kind}"));
+        // Op ids belong to one run of the job (a new run never meets rows of an older run);
+        // list and entry ids do not: they are what makes a repeat harmless on the computer.
+        let run = job.created_at;
+        let plan: Vec<PlanList> = serde_json::from_str(&job.plan_json)?;
+
+        // 1. Likes, oldest first, in chunks of 50.
+        if job.include_likes && job.likes_cursor >= 0 {
+            let rows: Vec<(i64, String)> = {
+                let mut stmt = tx.prepare(
+                    "SELECT seq, json FROM liked WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
+                )?;
+                stmt.query_map(
+                    params![job.likes_cursor, i64::try_from(MAX_ITEMS_PER_OP)?],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+                .collect::<Result<_, _>>()?
+            };
+            if rows.is_empty() {
+                tx.execute(
+                    "UPDATE lan_migration_jobs SET likes_cursor_seq = -1 WHERE id = 1",
+                    [],
+                )?;
+                tx.commit()?;
+                return Ok(Step::Queued);
+            }
+            // A chunk that is too big for one op is halved; one song too big alone is skipped.
+            let mut n = rows.len();
+            let (items, last) = loop {
+                let mut items = Vec::new();
+                for (_, json) in &rows[..n] {
+                    if let Ok(t) = crate::library::track_from_json(json.clone())
+                        && let Some(op) = op_track_for(&host, &t, env)
+                    {
+                        items.push(op);
+                    }
+                }
+                let last = rows[n - 1].0;
+                if items.is_empty() {
+                    break (items, last);
+                }
+                let size = serde_json::to_string(&LibraryOp::LikesImport {
+                    items: items.clone(),
+                })
+                .map_or(usize::MAX, |s| s.len());
+                if size + 256 <= MAX_SINGLE_OP_BYTES {
+                    break (items, last);
+                }
+                if n == 1 {
+                    break (Vec::new(), last);
+                }
+                n = n.div_ceil(2);
+            };
+            let mut queued = 0i64;
+            if !items.is_empty() {
+                queued = i64::try_from(items.len())?;
+                let op = LibraryOp::LikesImport { items };
+                let op_id = id(&format!("run{run}:op:likes:{}", job.likes_chunk));
+                if !enqueue_in(&tx, &host, &op_id, &op, now_ms)? {
+                    return Ok(Step::Wait);
+                }
+            }
+            tx.execute(
+                "UPDATE lan_migration_jobs SET likes_cursor_seq = ?1, likes_chunk_idx = ?2,
+                        enqueued_items = enqueued_items + ?3 WHERE id = 1",
+                params![last, job.likes_chunk + i64::from(queued > 0), queued],
+            )?;
+            tx.commit()?;
+            return Ok(Step::Queued);
+        }
+
+        // 2. Playlists, one after the other.
+        let Some(list) = usize::try_from(job.list_idx).ok().and_then(|i| plan.get(i)) else {
+            // Everything queued: finish atomically with the flag.
+            tx.execute(
+                "UPDATE lan_migration_jobs SET state = 'done' WHERE id = 1",
+                [],
+            )?;
+            finish_in(&tx, &host, &plan, client_id, env)?;
+            tx.commit()?;
+            return Ok(Step::Finished);
+        };
+        let skip: HashSet<i64> = list.skip.iter().copied().collect();
+        // The cursor is a POSITION (the next one to look at): songs added, removed or moved in
+        // the local list while the job runs can neither be skipped nor sent twice.
+        let sendable: Vec<(i64, String, OpTrack)> = {
+            let mut stmt = tx.prepare(
+                "SELECT position, json, entry_uid FROM playlist_tracks
+                 WHERE playlist_id = ?1 AND position >= ?2 ORDER BY position ASC",
+            )?;
+            let rows = stmt.query_map(params![list.id, job.entry_pos], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            let mut v = Vec::new();
+            for row in rows {
+                let (pos, json, uid) = row?;
+                if skip.contains(&pos) {
+                    continue;
+                }
+                if let Ok(t) = crate::library::track_from_json(json)
+                    && let Some(op) = op_track_for(&host, &t, env)
+                {
+                    v.push((pos, uid.unwrap_or_else(|| format!("p{pos}")), op));
+                }
+            }
+            v
+        };
+        let mut take = MAX_ITEMS_PER_OP.min(sendable.len());
+        let mut ops: Vec<(String, LibraryOp)> = Vec::new();
+        if job.entry_pos == 0 && job.entry_chunk == 0 && list.create {
+            ops.push((
+                id(&format!("run{run}:op:pl_create:{}", list.id)),
+                LibraryOp::PlaylistCreate {
+                    client_uid: list.target.clone(),
+                    name: list.name.clone(),
+                },
+            ));
+        }
+        let add = loop {
+            if take == 0 {
+                break None;
+            }
+            let items: Vec<OpEntryAdd> = sendable[..take]
+                .iter()
+                .map(|(_, uid, track)| OpEntryAdd {
+                    entry_uid: id(&format!("entry:{}:{uid}", list.id)),
+                    track: track.clone(),
+                })
+                .collect();
+            let op = LibraryOp::EntriesAdd {
+                playlist_id: list.target.clone(),
+                items,
+                anchor: Anchor::End,
+            };
+            let size = serde_json::to_string(&op).map_or(usize::MAX, |s| s.len());
+            if size + 256 <= MAX_SINGLE_OP_BYTES || take == 1 {
+                break Some(op);
+            }
+            take = take.div_ceil(2);
+        };
+        let sent = take;
+        if let Some(op) = add {
+            ops.push((
+                id(&format!(
+                    "run{run}:op:pl_add:{}:{}",
+                    list.id, job.entry_chunk
+                )),
+                op,
+            ));
+        }
+        for (op_id, op) in &ops {
+            if !enqueue_in(&tx, &host, op_id, op, now_ms)? {
+                return Ok(Step::Wait);
+            }
+        }
+        let (next_list, next_pos, next_chunk) = if sent >= sendable.len() {
+            (job.list_idx + 1, 0, 0)
+        } else {
+            (job.list_idx, sendable[sent - 1].0 + 1, job.entry_chunk + 1)
+        };
+        tx.execute(
+            "UPDATE lan_migration_jobs SET next_playlist_idx = ?1, next_entry_pos = ?2,
+                    entry_chunk_idx = ?3, enqueued_items = enqueued_items + ?4 WHERE id = 1",
+            params![next_list, next_pos, next_chunk, i64::try_from(sent)?],
+        )?;
+        tx.commit()?;
+        Ok(Step::Queued)
+    }
+}
+
+enum Step {
+    Queued,
+    Finished,
+    /// The outbox is busy; try again later.
+    Wait,
+    /// No running job.
+    Idle,
+}
+
+struct Job {
+    host_id: String,
+    state: String,
+    include_likes: bool,
+    plan_json: String,
+    likes_cursor: i64,
+    likes_chunk: i64,
+    list_idx: i64,
+    entry_pos: i64,
+    entry_chunk: i64,
+    created_at: i64,
+}
+
+/// Queues one op with a fixed id, bypassing compaction (a chunk is never folded away). `false`
+/// when the outbox has no room (the pacer waits). An op that is already there (same id) is
+/// left alone.
+fn enqueue_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    op_id: &str,
+    op: &LibraryOp,
+    now_ms: i64,
+) -> anyhow::Result<bool> {
+    let raw = RawOp {
+        op_id: op_id.to_string(),
+        base_revision: 0,
+        client_ts_ms: now_ms,
+        op: serde_json::to_value(op)?,
+    };
+    let payload = serde_json::to_string(&raw)?;
+    if payload.len() > MAX_SINGLE_OP_BYTES {
+        bail!("taşıma parçası çok büyük");
+    }
+    let (n, bytes): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(length(payload_json)), 0) FROM lan_outbox
+         WHERE host_id = ?1 AND state != 'acked'",
+        [host_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if usize::try_from(n).unwrap_or(usize::MAX) >= MAX_OUTBOX_OPS
+        || usize::try_from(bytes).unwrap_or(usize::MAX) + payload.len() > MAX_OUTBOX_BYTES
+    {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO lan_outbox
+             (host_id, op_id, kind, payload_json, created_at_ms, state, next_retry_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0)",
+        params![host_id, op_id, op.kind(), payload, now_ms],
+    )?;
+    Ok(true)
+}
+
+/// A list that was sent whole and waits for the computer to show it before it is hidden.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Cand {
+    id: i64,
+    target: String,
+    uids: Vec<String>,
+}
+
+/// The job is done: the phone-wide flag is written, and the lists that were sent whole become
+/// hiding candidates. A list is hidden only later (`lan_migration_sweep`), once the computer's
+/// account really holds what was sent; until then it stays visible, so nothing is lost when an
+/// op is refused, dropped or the pairing is gone.
+fn finish_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    plan: &[PlanList],
+    client_id: &str,
+    env: &MigEnv,
+) -> anyhow::Result<()> {
+    let put = |k: &str, v: &serde_json::Value| -> anyhow::Result<()> {
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![k, serde_json::to_string(v)?],
+        )?;
+        Ok(())
+    };
+    put(SETTING_MIGRATED, &serde_json::json!("1"))?;
+    put(SETTING_MIGRATED_HOST, &serde_json::json!(host_id))?;
+    let mut cands: Vec<Cand> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SETTING_MIGRATED_CANDS],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
+    for p in plan {
+        let skip: HashSet<i64> = p.skip.iter().copied().collect();
+        let mut total = 0i64;
+        let mut left = 0i64;
+        let mut uids = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT position, json, entry_uid FROM playlist_tracks WHERE playlist_id = ?1",
+            )?;
+            let rows = stmt.query_map([p.id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            for r in rows {
+                let (pos, json, uid) = r?;
+                total += 1;
+                let sendable = crate::library::track_from_json(json)
+                    .ok()
+                    .and_then(|t| op_track_for(host_id, &t, env))
+                    .is_some();
+                if !sendable {
+                    left += 1;
+                } else if !skip.contains(&pos) {
+                    let uid = uid.unwrap_or_else(|| format!("p{pos}"));
+                    uids.push(uuid_v5(
+                        &MIG_NS,
+                        &format!("{client_id}:{host_id}:entry:{}:{uid}", p.id),
+                    ));
+                }
+            }
+        }
+        if total > 0 && left == 0 && !cands.iter().any(|c| c.id == p.id) {
+            cands.push(Cand {
+                id: p.id,
+                target: p.target.clone(),
+                uids,
+            });
+        }
+    }
+    put(SETTING_MIGRATED_CANDS, &serde_json::to_value(&cands)?)?;
+    Ok(())
+}
+
+impl Store {
+    /// Hides the migrated local lists the computer has acknowledged: a candidate goes when its
+    /// list is in the computer's active mirror with every entry that was sent. Returns how many
+    /// were hidden now. Cheap when there is nothing to do (the sender calls it every cycle).
+    pub fn lan_migration_sweep(&self, host_id: &str) -> anyhow::Result<usize> {
+        let cands: Vec<Cand> = self.get(SETTING_MIGRATED_CANDS).unwrap_or_default();
+        if cands.is_empty() {
+            return Ok(0);
+        }
+        let mut done: Vec<i64> = Vec::new();
+        {
+            let conn = self.conn();
+            for c in &cands {
+                let present: bool = conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM lan_mirror_playlists
+                         WHERE host_id = ?1 AND playlist_id = ?2
+                           AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts
+                                               WHERE host_id = ?1))",
+                        params![host_id, c.target],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(false);
+                if !present {
+                    continue;
+                }
+                let mut stmt = conn.prepare(
+                    "SELECT entry_uid FROM lan_mirror_entries
+                     WHERE host_id = ?1 AND playlist_id = ?2
+                       AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts
+                                           WHERE host_id = ?1)
+                       AND entry_uid IS NOT NULL",
+                )?;
+                let have: HashSet<String> = stmt
+                    .query_map(params![host_id, c.target], |r| r.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
+                if c.uids.iter().all(|u| have.contains(u)) {
+                    done.push(c.id);
+                }
+            }
+        }
+        if done.is_empty() {
+            return Ok(0);
+        }
+        let mut hidden: Vec<i64> = self.get(SETTING_MIGRATED_LISTS).unwrap_or_default();
+        for id in &done {
+            if !hidden.contains(id) {
+                hidden.push(*id);
+            }
+        }
+        let rest: Vec<Cand> = cands
+            .into_iter()
+            .filter(|c| !done.contains(&c.id))
+            .collect();
+        self.set_settings(&[
+            (SETTING_MIGRATED_LISTS, serde_json::to_value(&hidden)?),
+            (SETTING_MIGRATED_CANDS, serde_json::to_value(&rest)?),
+        ])?;
+        Ok(done.len())
+    }
+
+    /// How many migrated local lists are hidden now.
+    pub fn lan_migration_hidden_count(&self) -> usize {
+        self.get::<Vec<i64>>(SETTING_MIGRATED_LISTS)
+            .map_or(0, |v| v.len())
+    }
+
+    /// "Yeniden göster": the hidden lists come back and nothing is hidden by the migration
+    /// again. Returns how many were hidden.
+    pub fn lan_migration_unhide(&self) -> anyhow::Result<usize> {
+        let n = self.lan_migration_hidden_count();
+        self.set_settings(&[
+            (SETTING_MIGRATED_LISTS, serde_json::json!([])),
+            (SETTING_MIGRATED_CANDS, serde_json::json!([])),
+        ])?;
+        Ok(n)
+    }
+}
+
+fn mirror_name(mirror: &[crate::MirrorPlaylist], id: &str) -> String {
+    mirror
+        .iter()
+        .find(|m| m.playlist_id == id)
+        .map(|m| m.name.clone())
+        .unwrap_or_default()
+}
+
+/// A track's identity for the "already in the computer's list" test.
+fn track_identity(t: &OpTrack) -> String {
+    match t {
+        OpTrack::Ytmusic { id, .. } => format!("yt:{id}"),
+        OpTrack::HostLocal { track_id } => format!("hl:{track_id}"),
+    }
+}
+
+fn entry_identity(json: &str) -> Option<String> {
+    match serde_json::from_str::<crate::LanEntry>(json).ok()? {
+        crate::LanEntry::Local { track_id } => Some(format!("hl:{track_id}")),
+        crate::LanEntry::Ref { provider, id, .. } => {
+            (provider == "ytmusic").then(|| format!("yt:{id}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uuid_v5_matches_the_rfc_vector() {
+        // Python's uuid.uuid5(NAMESPACE_DNS, "www.example.com").
+        let dns = [
+            0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4,
+            0x30, 0xc8,
+        ];
+        assert_eq!(
+            uuid_v5(&dns, "www.example.com"),
+            "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+        );
+    }
+
+    #[test]
+    fn unique_names_get_telefon_suffixes_within_the_limit() {
+        let mut taken: HashSet<String> = HashSet::new();
+        assert_eq!(unique_name("Yol", &taken), "Yol");
+        taken.insert("yol".into());
+        assert_eq!(unique_name("Yol", &taken), "Yol (Telefon)");
+        taken.insert("yol (telefon)".into());
+        assert_eq!(unique_name(" YOL ", &taken), "YOL (Telefon 2)");
+        let long = "a".repeat(100);
+        taken.insert(long.clone());
+        let n = unique_name(&long, &taken);
+        assert_eq!(n.chars().count(), 100);
+        assert!(n.ends_with(" (Telefon)"));
+    }
+}

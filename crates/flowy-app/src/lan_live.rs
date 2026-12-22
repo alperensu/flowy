@@ -170,6 +170,11 @@ pub fn set_handle(h: ControllerHandle) {
     with_live(|l| l.handle = Some(h));
 }
 
+/// Çekirdek denetleyicisine komut göndermek için (arayüz katmanından).
+pub fn controller_handle() -> Option<ControllerHandle> {
+    handle()
+}
+
 fn handle() -> Option<ControllerHandle> {
     with_live(|l| l.handle.clone())
 }
@@ -500,7 +505,9 @@ fn pusher(service: Arc<LanService>, stop: Arc<AtomicBool>) {
 /// Bir telefon bu bilgisayarın kitaplığını değiştirdi (host işlemi işlemiş durumda): çekirdek
 /// beğeni ve liste durumunu yeniden okur, kullanıcıya kısa bir bildirim gider. Cihaz adı
 /// bildirimden önce temizlenir ve sınırlanır.
-struct EditHandler;
+struct EditHandler {
+    store: flowy_store::Store,
+}
 
 impl flowy_lan::LibraryEditHandler for EditHandler {
     fn on_library_edit(&self, s: &flowy_store::LibraryEditSummary) {
@@ -508,12 +515,43 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
             if s.likes_changed {
                 h.send(AppCommand::RefreshLiked);
             }
-            if !s.playlists_changed.is_empty() {
+            if !s.playlists_changed.is_empty() || s.lists_changed {
                 h.send(AppCommand::LocalPlaylistChanged);
             }
         }
         let who = flowy_store::safe_text(&s.device_label, 40);
-        let msg = if let Some(w) = &s.destructive {
+        // Her silinen liste için "Geri al": liste aynı kimlik ve aynı şarkı kimlikleriyle döner.
+        for d in &s.lists_deleted {
+            let text = crate::i18n::tf(
+                "“{who}” “{name}” listesini sildi",
+                &[
+                    ("who", &who),
+                    ("name", &flowy_store::safe_text(&d.name, 60)),
+                ],
+            );
+            let (store, backup) = (self.store.clone(), d.backup_id);
+            crate::bridge::post(move |sh| {
+                sh.show_undo_toast(&text, move || {
+                    if store.lan_restore_deleted_playlist(backup).is_ok() {
+                        if let Some(h) = handle() {
+                            h.send(AppCommand::LocalPlaylistChanged);
+                        }
+                        crate::pages::controller::post_pages(|p| p.lan_changed());
+                    }
+                });
+            });
+        }
+        let msg = if s.backup_quota_full {
+            crate::i18n::tf(
+                "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin",
+                &[("who", &who)],
+            )
+        } else if let Some(n) = s.mass_deleted_lists {
+            crate::i18n::tf(
+                "“{who}” kısa sürede {n} liste sildi; Cihazlar sayfasındaki geçmişten geri alabilirsin",
+                &[("who", &who), ("n", &n)],
+            )
+        } else if let Some(w) = &s.destructive {
             crate::i18n::tf(
                 "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak",
                 &[
@@ -522,7 +560,12 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
                     ("n", &w.removed),
                 ],
             )
-        } else if s.likes_changed || s.entries_added > 0 || s.entries_removed > 0 {
+        } else if !s.lists_deleted.is_empty() {
+            // Silme bildirimi geri al çubuğunda.
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+            return;
+        } else if s.likes_changed || s.lists_changed || s.entries_added > 0 || s.entries_removed > 0
+        {
             crate::i18n::tf("“{who}” kitaplığı düzenledi", &[("who", &who)])
         } else {
             return;
@@ -561,6 +604,19 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         let Some(host) = crate::account_edit::home_host(&store) else {
             continue;
         };
+        // Yedek kotası dolu diye bekleyen silmeler dakikada bir kendiliğinden yeniden denenir.
+        let _ = store.lan_outbox_resume_quota(&host, false);
+        // Süren taşıma: parçalar giden kutusuna sınırlı hızla beslenir.
+        if let Ok(rep) = store.lan_migration_pump(&flowy_store::MigEnv {
+            valid_video_id: flowy_ytmusic::is_valid_video_id,
+        }) && (rep.ops > 0 || rep.finished)
+        {
+            crate::pages::devices::migration_changed();
+        }
+        // Migrated local lists are hidden only once the computer's account shows them.
+        if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+        }
         if !store.lan_outbox_has_active(&host) {
             continue;
         }
@@ -715,7 +771,18 @@ fn poll_until_broken(
         }
         // The edit permission follows the events too: turned on again, the paused edits go on at
         // once (not only after the next reconnect); turned off, they pause.
-        if resp.edits != edits {
+        // Also when the flag did not change but edits are on and ops still sit paused (a
+        // transition between two answers was missed, or a pause happened meanwhile).
+        let stuck = resp.edits
+            && ctx
+                .service
+                .receiver()
+                .store()
+                .lan_outbox_pause_reason(&ctx.host_id)
+                .ok()
+                .flatten()
+                .is_some_and(|r| matches!(r.as_str(), "edits_off" | "revoked"));
+        if resp.edits != edits || stuck {
             edits = resp.edits;
             if let Ok(outcome) = ctx
                 .service
@@ -788,7 +855,9 @@ pub fn start(service: Arc<LanService>) {
     service.host().set_remote_handler(Arc::new(AppHandler));
     service
         .host()
-        .set_library_edit_handler(Arc::new(EditHandler));
+        .set_library_edit_handler(Arc::new(EditHandler {
+            store: service.receiver().store().clone(),
+        }));
     service
         .host()
         .on_presence(Arc::new(|_device| crate::pages::devices::live_changed()));

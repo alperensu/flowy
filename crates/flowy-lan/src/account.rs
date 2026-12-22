@@ -65,6 +65,18 @@ pub(crate) struct AccountQuery {
     pub gen_known: Option<String>,
     pub cursor: Option<String>,
     pub limit: usize,
+    /// Incremental refresh: the `scan` token of the previous refresh.
+    pub inc: Option<String>,
+    /// The host's publish revision now (part of the `scan` token).
+    pub pub_rev: i64,
+    /// The host's clock, in seconds.
+    pub now: i64,
+}
+
+/// `(scan_at, pub_rev)` of a `scan` token.
+fn parse_scan(t: &str) -> Option<(i64, i64)> {
+    let (a, b) = t.split_once('-')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
 }
 
 #[derive(Debug)]
@@ -114,7 +126,18 @@ pub(crate) fn account_page(
         library_gen: Some(generation.clone()),
         device_applied_seq: Some(applied),
         truncated,
+        scan: Some(format!("{}-{}", q.now.max(0), q.pub_rev.max(0))),
     };
+    // Incremental: playlists untouched since the previous refresh (same generation, same
+    // publish revision, so what is exported of them cannot have moved either) come as headers
+    // only. Anything else is a full scan.
+    let skip_before: Option<i64> = q
+        .inc
+        .as_deref()
+        .and_then(parse_scan)
+        .filter(|(_, rev)| *rev == q.pub_rev.max(0))
+        .filter(|_| q.gen_known.as_deref() == Some(generation.as_str()))
+        .map(|(at, _)| at);
     if first && q.since == Some(seq) && q.gen_known.as_deref() == Some(generation.as_str()) {
         page.unchanged = true;
         return Ok(page);
@@ -194,7 +217,13 @@ pub(crate) fn account_page(
                                 },
                             ),
                         ));
-                        for e in store.lan_account_entries_after(h.row_id, -1, room(&rows))? {
+                        let untouched = skip_before.is_some_and(|at| h.updated_at < at);
+                        let entries = if untouched {
+                            Vec::new()
+                        } else {
+                            store.lan_account_entries_after(h.row_id, -1, room(&rows))?
+                        };
+                        for e in entries {
                             rows.push((
                                 CatalogRow::PlaylistEntry {
                                     playlist: h.public_id.clone(),
