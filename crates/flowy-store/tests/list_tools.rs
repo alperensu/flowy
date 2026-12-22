@@ -169,13 +169,11 @@ fn removing_duplicates_is_one_undoable_step_with_a_snapshot() {
     s.add_to_playlist(id, &[track("a"), track("b")]).unwrap();
     let scan = s.duplicate_scan(id).unwrap();
     assert_eq!(scan.groups.len(), 1);
-    let drop: Vec<i64> = scan.groups[0].entries[1..]
+    let drop: Vec<_> = scan.groups[0].entries[1..]
         .iter()
-        .map(|e| e.position)
+        .filter_map(|e| e.entry_ref())
         .collect();
-    let removed = s
-        .remove_duplicate_entries(id, &drop, &scan.positions)
-        .unwrap();
+    let removed = s.remove_duplicate_entries(id, &drop, &scan.rows).unwrap();
     assert_eq!(ids(s.playlist_tracks(id).unwrap()), ["a", "b"]);
     assert!(
         s.playlist_snapshots(id)
@@ -194,7 +192,7 @@ fn removing_duplicates_from_a_list_that_changed_is_refused() {
     let id = playlist_with(&s, "p", "t", 3);
     let scan = s.duplicate_scan(id).unwrap();
     s.add_to_playlist(id, &[track("yeni")]).unwrap();
-    let err = s.remove_duplicate_entries(id, &scan.positions[..1], &scan.positions);
+    let err = s.remove_duplicate_entries(id, &scan.rows[..1], &scan.rows);
     assert!(err.is_err());
     assert_eq!(s.playlist_tracks(id).unwrap().len(), 4);
 }

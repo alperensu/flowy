@@ -19,6 +19,19 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
 use crate::lan::{LanEntry, MirrorPlaylist};
+
+/// True when `results` answers exactly the ops of `sent`: one result per sent op, every op id
+/// once, and no id that was not sent. Anything else is a broken or forged reply.
+pub fn ops_reply_matches(sent: &[String], results: &[OpResult]) -> bool {
+    let wanted: std::collections::HashSet<&str> = sent.iter().map(String::as_str).collect();
+    if wanted.len() != sent.len() || results.len() != sent.len() {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::with_capacity(results.len());
+    results
+        .iter()
+        .all(|r| wanted.contains(r.op_id.as_str()) && seen.insert(r.op_id.as_str()))
+}
 use crate::library_ops::{LibraryOp, OpResult, OpStatus, OpTrack, OpTrackKey, RawOp};
 
 pub const MAX_OUTBOX_OPS: usize = 2_000;
@@ -746,6 +759,12 @@ impl Store {
         generation: &str,
         account_revision: i64,
     ) -> anyhow::Result<AppliedBatch> {
+        // A reply that does not answer exactly the sent ops is not trusted with anything: it
+        // could name another pending op of this host (and delete or settle it) or move the
+        // counters. Nothing is written; the caller sends the batch again.
+        if !ops_reply_matches(sent, results) {
+            bail!("işlem yanıtı gönderilen işlemlerle eşleşmiyor");
+        }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let row: Option<(String, i64, i64)> = tx
@@ -1944,5 +1963,73 @@ mod tests {
             },
         );
         assert_eq!(kinds(&s), ["like_set", "like_unset"]);
+    }
+
+    #[test]
+    fn a_forged_reply_changes_nothing_and_the_batch_is_sent_again() {
+        let (s, _now) = setup();
+        let sent_id = put(&s, LibraryOp::LikeSet { track: song(1) });
+        let other = put(&s, LibraryOp::LikeSet { track: song(2) });
+        let taken = s.lan_outbox_take_batch(HOST, 1, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        let ids = vec![sent_id.clone()];
+        let counters = |s: &Store| -> (i64, i64, String) {
+            s.conn()
+                .query_row(
+                    "SELECT confirmed_seq, device_applied_seq, library_gen FROM lan_hosts
+                     WHERE host_id = ?1",
+                    [HOST],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+        };
+        let states = |s: &Store| -> Vec<(String, String)> {
+            let mut rows: Vec<(String, String)> = s
+                .lan_outbox_list(HOST)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.op_id, r.state))
+                .collect();
+            rows.sort();
+            rows
+        };
+        let (c0, st0) = (counters(&s), states(&s));
+        let forged = [
+            // Names another pending op of the same host instead of the sent one.
+            vec![result(&other, OpStatus::Dropped, None)],
+            // The sent op twice in place of one answer per op.
+            vec![
+                result(&sent_id, OpStatus::Applied, None),
+                result(&sent_id, OpStatus::Applied, None),
+            ],
+            // Too few answers.
+            vec![],
+        ];
+        for results in &forged {
+            let mut with_seq = results.clone();
+            for r in &mut with_seq {
+                r.host_seq = Some(99);
+            }
+            assert!(!ops_reply_matches(&ids, &with_seq));
+            assert!(
+                s.lan_outbox_apply_response(HOST, &ids, &with_seq, 99, "g2", 7)
+                    .is_err()
+            );
+            assert_eq!(counters(&s), c0, "no counter moved");
+            assert_eq!(states(&s), st0, "no row settled or deleted");
+        }
+        // The receiver sends the batch again: the sent op goes back to waiting.
+        s.lan_outbox_retry_later(HOST, &ids, true).unwrap();
+        assert_eq!(s.lan_outbox_list(HOST).unwrap().len(), 2);
+        // A matching reply is applied as before.
+        let ok = vec![result(&sent_id, OpStatus::Applied, None)];
+        assert!(ops_reply_matches(&ids, &ok));
+        assert!(!ops_reply_matches(
+            &[sent_id.clone(), sent_id.clone()],
+            &[
+                result(&sent_id, OpStatus::Applied, None),
+                result(&sent_id, OpStatus::Applied, None),
+            ]
+        ));
     }
 }

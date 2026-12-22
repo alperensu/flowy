@@ -3687,7 +3687,7 @@ msgstr "Excluir playlist?"
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Não foi possível salvar a ordem da playlist"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "Não foi possível reordenar a playlist"
 

@@ -3698,7 +3698,7 @@ msgstr "Удалить плейлист?"
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Не удалось сохранить порядок плейлистов"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "Не удалось изменить порядок в плейлисте"
 

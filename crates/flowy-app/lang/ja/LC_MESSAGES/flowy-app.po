@@ -3676,7 +3676,7 @@ msgstr "プレイリストを削除しますか？"
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "プレイリストの並び順を保存できませんでした"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "プレイリストを並べ替えられませんでした"
 

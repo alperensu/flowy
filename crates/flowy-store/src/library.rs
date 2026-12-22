@@ -144,6 +144,27 @@ pub(crate) fn track_from_json(json: String) -> rusqlite::Result<Track> {
     })
 }
 
+/// The entries of a playlist in list order, read on `conn` (inside a caller's transaction when
+/// it is one).
+pub(crate) fn entries_in(
+    conn: &rusqlite::Connection,
+    id: i64,
+) -> anyhow::Result<Vec<PlaylistEntry>> {
+    let mut stmt = conn.prepare(
+        "SELECT position, json, added_at, entry_uid FROM playlist_tracks
+         WHERE playlist_id = ?1 ORDER BY position",
+    )?;
+    let rows = stmt.query_map([id], |r| {
+        Ok(PlaylistEntry {
+            position: r.get(0)?,
+            track: track_from_json(r.get(1)?)?,
+            added_at: r.get(2)?,
+            entry_uid: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 pub(crate) fn reorder_playlist_in(
     tx: &rusqlite::Transaction<'_>,
     id: i64,
@@ -378,15 +399,34 @@ impl Store {
         Ok(())
     }
 
-    /// Like [`Store::add_to_playlist`], and returns the positions given to the new rows (in
-    /// `tracks` order), so the addition can be undone with [`Store::remove_playlist_entries`].
-    pub fn append_to_playlist(&self, id: i64, tracks: &[Track]) -> anyhow::Result<Vec<i64>> {
+    /// Like [`Store::add_to_playlist`], and returns the new rows (position and entry id, in
+    /// `tracks` order), read in the same transaction. The addition is undone by entry id with
+    /// [`Store::remove_playlist_uids`]: a phone that moves rows meanwhile hands these positions
+    /// to other rows, the ids stay with the added ones.
+    pub fn append_to_playlist(
+        &self,
+        id: i64,
+        tracks: &[Track],
+    ) -> anyhow::Result<Vec<crate::EntryRef>> {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let positions = add_to_playlist_in(&tx, id, tracks, now)?;
+        let mut added = Vec::with_capacity(tracks.len());
+        {
+            let mut stmt = tx.prepare(
+                "SELECT entry_uid FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
+            )?;
+            for position in positions {
+                let entry_uid: String = stmt.query_row(params![id, position], |r| r.get(0))?;
+                added.push(crate::EntryRef {
+                    position,
+                    entry_uid,
+                });
+            }
+        }
         tx.commit()?;
-        Ok(positions.collect())
+        Ok(added)
     }
 
     /// Reorders a playlist by handing its existing position keys out again: `order` lists the
@@ -421,20 +461,7 @@ impl Store {
     }
 
     pub fn playlist_entries(&self, id: i64) -> anyhow::Result<Vec<PlaylistEntry>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT position, json, added_at, entry_uid FROM playlist_tracks
-             WHERE playlist_id = ?1 ORDER BY position",
-        )?;
-        let rows = stmt.query_map([id], |r| {
-            Ok(PlaylistEntry {
-                position: r.get(0)?,
-                track: track_from_json(r.get(1)?)?,
-                added_at: r.get(2)?,
-                entry_uid: r.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        entries_in(&self.conn(), id)
     }
 
     /// The first `limit` tracks of a playlist in list order (cover mosaic).
@@ -449,25 +476,15 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Positions are stable insertion keys. Removal and undo each commit as one transaction.
-    /// Removing several tracks first saves a snapshot (list history).
+    /// Positions are insertion keys, not row ids: a phone move hands them to other rows, so
+    /// positions read before (in another transaction) can name other tracks. Edits of rows a
+    /// user saw use [`Store::remove_playlist_rows`] (by entry id) instead. Removal and undo
+    /// each commit as one transaction. Removing several tracks first saves a snapshot.
     pub fn remove_playlist_entries(
         &self,
         id: i64,
         positions: &[i64],
         expected_positions: Option<&[i64]>,
-    ) -> anyhow::Result<Vec<PlaylistEntry>> {
-        self.remove_entries_as(id, positions, expected_positions, None)
-    }
-
-    /// [`Store::remove_playlist_entries`] with the snapshot reason fixed by the caller
-    /// (`None`: several tracks save a snapshot, one track the once-a-day one).
-    pub(crate) fn remove_entries_as(
-        &self,
-        id: i64,
-        positions: &[i64],
-        expected_positions: Option<&[i64]>,
-        reason: Option<SnapshotReason>,
     ) -> anyhow::Result<Vec<PlaylistEntry>> {
         let now = self.now();
         let mut conn = self.conn();
@@ -483,7 +500,7 @@ impl Store {
                 bail!("liste onaydan önce değişti: {id}");
             }
         }
-        let bulk = reason.or((positions.len() > 1).then_some(SnapshotReason::MultiRemove));
+        let bulk = (positions.len() > 1).then_some(SnapshotReason::MultiRemove);
         auto_snapshot_in(&tx, id, now, bulk)?;
         preserve_next_position(&tx, id)?;
         let mut removed = Vec::with_capacity(positions.len());
@@ -576,55 +593,45 @@ impl Store {
             [id],
             |r| r.get(0),
         )?;
-        let actual = {
-            let mut stmt = tx.prepare("SELECT position, json, added_at, entry_uid FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position")?;
-            stmt.query_map([id], |r| {
-                Ok(PlaylistEntry {
-                    position: r.get(0)?,
-                    track: track_from_json(r.get(1)?)?,
-                    added_at: r.get(2)?,
-                    entry_uid: r.get(3)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
+        let actual = entries_in(&tx, id)?;
         if !exists || actual != expected {
             bail!("liste değişti: {id}");
         }
         auto_snapshot_in(&tx, id, now, None)?;
         preserve_next_position(&tx, id)?;
+        let kept: std::collections::HashSet<(&str, &str)> = wanted
+            .iter()
+            .map(|w| (w.track.provider.as_str(), w.track.id.as_str()))
+            .collect();
         let gone: Vec<_> = actual
             .iter()
-            .filter(|e| {
-                !wanted
-                    .iter()
-                    .any(|w| w.track.provider == e.track.provider && w.track.id == e.track.id)
-            })
+            .filter(|e| !kept.contains(&(e.track.provider.as_str(), e.track.id.as_str())))
             .map(|e| (e.track.provider.clone(), e.track.id.clone()))
             .collect();
         tx.execute("DELETE FROM playlist_tracks WHERE playlist_id=?1", [id])?;
         record_yt_removed(&tx, id, &gone)?;
+        let mut insert = tx.prepare(
+            "INSERT INTO playlist_tracks
+                 (playlist_id, position, provider, id, json, added_at, entry_uid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+                 CASE WHEN EXISTS (SELECT 1 FROM playlist_tracks
+                                   WHERE playlist_id = ?1 AND entry_uid = ?7)
+                      THEN NULL ELSE ?7 END)",
+        )?;
         for e in wanted {
             // Keep each row's shared-account id; a duplicate id gets a fresh one from the trigger.
-            tx.execute(
-                "INSERT INTO playlist_tracks
-                     (playlist_id, position, provider, id, json, added_at, entry_uid)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6,
-                     CASE WHEN EXISTS (SELECT 1 FROM playlist_tracks
-                                       WHERE playlist_id = ?1 AND entry_uid = ?7)
-                          THEN NULL ELSE ?7 END)",
-                params![
-                    id,
-                    e.position,
-                    e.track.provider,
-                    e.track.id,
-                    serde_json::to_string(&e.track)?,
-                    e.added_at,
-                    e.entry_uid
-                ],
-            )?;
+            insert.execute(params![
+                id,
+                e.position,
+                e.track.provider,
+                e.track.id,
+                serde_json::to_string(&e.track)?,
+                e.added_at,
+                e.entry_uid
+            ])?;
             clear_yt_removed(&tx, id, &e.track.provider, &e.track.id)?;
         }
+        drop(insert);
         tx.execute(
             "UPDATE playlists SET updated_at=?1 WHERE id=?2",
             params![now, id],
@@ -1254,6 +1261,7 @@ pub(crate) fn insert_entries_at_in(
     };
     auto_snapshot_in(tx, playlist_id, now, bulk)?;
     let mut fresh: Vec<&(String, Track)> = Vec::new();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut skipped = 0u32;
     for it in items {
         let exists = tx
@@ -1265,7 +1273,7 @@ pub(crate) fn insert_entries_at_in(
             .optional()?
             .is_some();
         // The same id twice in one op counts once (the second is skipped like an existing one).
-        if exists || fresh.iter().any(|f| f.0 == it.0) {
+        if exists || !seen.insert(it.0.as_str()) {
             skipped += 1;
         } else {
             fresh.push(it);
@@ -1348,6 +1356,10 @@ pub(crate) fn move_entry_in(
     let Some(from) = rows.iter().position(|(_, u)| u == entry_uid) else {
         return Ok(EntryMove::Missing);
     };
+    // uid -> old position: the changed rows below look their old slot up in O(1) (a nested
+    // scan made one end-to-end move of a long list quadratic under the write lock).
+    let old_pos: std::collections::HashMap<&str, i64> =
+        rows.iter().map(|(p, u)| (u.as_str(), *p)).collect();
     let mut order: Vec<&str> = rows.iter().map(|(_, u)| u.as_str()).collect();
     let moving = order.remove(from);
     let to = match anchor {
@@ -1369,31 +1381,23 @@ pub(crate) fn move_entry_in(
         .iter()
         .zip(&rows)
         .filter(|(new_uid, (_, old_uid))| *new_uid != old_uid)
-        .map(|(new_uid, (pos, _))| {
-            let old_pos = rows
-                .iter()
-                .find(|(_, u)| u == new_uid)
-                .map_or(0, |(p, _)| *p);
-            (*new_uid, old_pos, *pos)
-        })
+        .map(|(new_uid, (pos, _))| (*new_uid, old_pos.get(new_uid).copied().unwrap_or(0), *pos))
         .collect();
     if changed.is_empty() {
         return Ok(EntryMove::InPlace);
     }
     auto_snapshot_in(tx, playlist_id, now, None)?;
-    for (uid, old_pos, _) in &changed {
-        tx.execute(
+    {
+        let mut update = tx.prepare(
             "UPDATE playlist_tracks SET position = ?3
              WHERE playlist_id = ?1 AND entry_uid = ?2",
-            params![playlist_id, uid, -old_pos - 1],
         )?;
-    }
-    for (uid, _, new_pos) in &changed {
-        tx.execute(
-            "UPDATE playlist_tracks SET position = ?3
-             WHERE playlist_id = ?1 AND entry_uid = ?2",
-            params![playlist_id, uid, new_pos],
-        )?;
+        for (uid, old_pos, _) in &changed {
+            update.execute(params![playlist_id, uid, -old_pos - 1])?;
+        }
+        for (uid, _, new_pos) in &changed {
+            update.execute(params![playlist_id, uid, new_pos])?;
+        }
     }
     tx.execute(
         "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",

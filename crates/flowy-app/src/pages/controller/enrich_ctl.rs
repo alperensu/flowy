@@ -299,8 +299,9 @@ impl PagesCtl {
         let count = tracks.len();
         let first = tracks.first().map(|t| t.title.clone()).unwrap_or_default();
         self.store(move |st| match st.append_to_playlist(id, &tracks) {
-            Ok(positions) => post_pages(move |p| {
+            Ok(added) => post_pages(move |p| {
                 p.refresh_playlist_after_edit(id);
+                let uids: Vec<String> = added.into_iter().map(|r| r.entry_uid).collect();
                 let text = if count == 1 {
                     tf("“{name}” listeye eklendi", &[("name", &first)])
                 } else {
@@ -308,7 +309,7 @@ impl PagesCtl {
                 };
                 crate::bridge::with_shell(|sh| {
                     sh.show_undo_toast(&text, move || {
-                        post_pages(move |p| p.enrich_undo(id, positions));
+                        post_pages(move |p| p.enrich_undo(id, uids));
                     })
                 });
             }),
@@ -319,16 +320,16 @@ impl PagesCtl {
         });
     }
 
-    fn enrich_undo(&self, id: i64, positions: Vec<i64>) {
-        self.store(
-            move |st| match st.remove_playlist_entries(id, &positions, None) {
-                Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
-                Err(e) => {
-                    warn(format!("ekleme geri alınamadı: {e:#}"));
-                    toast(t("Ekleme geri alınamadı"));
-                }
-            },
-        );
+    /// Eklenen satırları kimlikleriyle kaldırır: telefon arada satır taşıdıysa konumlar başka
+    /// satırlara geçmiştir, kimlikler eklenenlerde kalır.
+    fn enrich_undo(&self, id: i64, uids: Vec<String>) {
+        self.store(move |st| match st.remove_playlist_uids(id, &uids) {
+            Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
+            Err(e) => {
+                warn(format!("ekleme geri alınamadı: {e:#}"));
+                toast(t("Ekleme geri alınamadı"));
+            }
+        });
     }
 }
 

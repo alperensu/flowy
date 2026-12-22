@@ -3687,7 +3687,7 @@ msgstr "Delete playlist?"
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Couldn’t save playlist order"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "Couldn’t reorder playlist"
 

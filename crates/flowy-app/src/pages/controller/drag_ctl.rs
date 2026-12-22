@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::dl_ctl::DlTarget;
 use super::{DialogCtx, PagesCtl, post_pages, toast, toast_owned, with_pages};
 use crate::bridge::with_shell;
-use crate::drag::{added_text, is_noop, moved_order, undo_order};
+use crate::drag::{added_text, is_noop, moved_order};
 use crate::meta::guarded;
 use crate::pages::downloads::{LibEntry, LibKind};
 use crate::pages::playlist::SortField;
@@ -26,8 +26,8 @@ pub(super) enum DragPayload {
         list: String,
         rows: Vec<usize>,
         tracks: Vec<Track>,
-        /// Yerel listede: satırların konum anahtarları (görünen sırada), başlarken.
-        positions: Option<Vec<i64>>,
+        /// Yerel listede: satırlar (konum + satır kimliği, görünen sırada), başlarken.
+        positions: Option<Vec<flowy_store::EntryRef>>,
     },
     /// Kuyruk satırları (`from` tutulan satır).
     Queue {
@@ -111,7 +111,7 @@ impl PagesCtl {
                 };
                 let tracks: Vec<Track> = rows.iter().map(|&i| all[i].clone()).collect();
                 let positions = (list.as_str() == "detail")
-                    .then(|| self.local_view.as_ref().map(|v| v.positions.clone()))
+                    .then(|| self.local_view.as_ref().map(|v| v.rows.clone()))
                     .flatten();
                 let n = tracks.len();
                 (
@@ -264,7 +264,12 @@ impl PagesCtl {
         }
     }
 
-    fn reorder_local_playlist(&mut self, rows: Vec<usize>, positions: Vec<i64>, gap: usize) {
+    fn reorder_local_playlist(
+        &mut self,
+        rows: Vec<usize>,
+        positions: Vec<flowy_store::EntryRef>,
+        gap: usize,
+    ) {
         let Some(id) = self.local_playlist_id() else {
             return;
         };
@@ -273,7 +278,7 @@ impl PagesCtl {
             return;
         }
         // Sürüklerken liste değiştiyse (başka bir düzenleme) eski dizinlerle yazılmaz.
-        if view.positions != positions {
+        if view.rows != positions {
             toast(t("Liste değişti, yeniden sürükle"));
             return;
         }
@@ -282,7 +287,8 @@ impl PagesCtl {
             return;
         }
         let new = moved_order(len, &rows, gap);
-        let mut order: Vec<i64> = new.iter().map(|&i| positions[i]).collect();
+        let mut order: Vec<flowy_store::EntryRef> =
+            new.iter().map(|&i| positions[i].clone()).collect();
         if view.sort.descending {
             order.reverse();
         }
@@ -297,20 +303,21 @@ impl PagesCtl {
         self.playlist_selection.clear();
         self.publish_playlist_selection();
         let n = rows.len();
-        self.store(move |st| match st.reorder_playlist(id, &order) {
-            Ok(()) => post_pages(move |p| {
+        // Satırlar kimlikleriyle: sürükleme sırasında telefon satır taşıdıysa sıra yazılmaz.
+        self.store(move |st| match st.reorder_playlist_rows(id, &order) {
+            Ok(change) => post_pages(move |p| {
                 p.refresh_playlist_after_edit(id);
                 let text = if n == 1 {
                     t("Şarkı taşındı").to_string()
                 } else {
                     tn("{n} şarkı taşındı", n)
                 };
-                let undo = undo_order(&order);
+                let undo = undo_rows(&change.before, &change.after);
                 with_shell(|sh| {
                     sh.show_undo_toast(&text, move || {
                         post_pages(move |p| {
-                            p.store(move |st| match st.reorder_playlist(id, &undo) {
-                                Ok(()) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
+                            p.store(move |st| match st.reorder_playlist_rows(id, &undo) {
+                                Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
                                 Err(e) => {
                                     warn(format!("sıra geri alınamadı: {e:#}"));
                                     toast(t("Sıra geri alınamadı"));
@@ -635,12 +642,13 @@ impl PagesCtl {
             }
             Add::Playlist(id, name) => {
                 self.store(move |st| match st.append_to_playlist(id, &tracks) {
-                    Ok(positions) => post_pages(move |p| {
+                    Ok(added) => post_pages(move |p| {
                         p.refresh_playlist_after_edit(id);
                         let text = added_text(n, &name);
+                        let uids = added.into_iter().map(|r| r.entry_uid).collect();
                         with_shell(|sh| {
                             sh.show_undo_toast(&text, move || {
-                                post_pages(move |p| p.undo_append(id, positions));
+                                post_pages(move |p| p.undo_append(id, uids));
                             })
                         });
                     }),
@@ -724,16 +732,15 @@ impl PagesCtl {
         }
     }
 
-    fn undo_append(&self, id: i64, positions: Vec<i64>) {
-        self.store(
-            move |st| match st.remove_playlist_entries(id, &positions, None) {
-                Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
-                Err(e) => {
-                    warn(format!("ekleme geri alınamadı: {e:#}"));
-                    toast(t("Ekleme geri alınamadı"));
-                }
-            },
-        );
+    /// Eklenen satırları kimlikleriyle geri alır (telefon arada taşıdıysa da doğru satırlar).
+    fn undo_append(&self, id: i64, uids: Vec<String>) {
+        self.store(move |st| match st.remove_playlist_uids(id, &uids) {
+            Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
+            Err(e) => {
+                warn(format!("ekleme geri alınamadı: {e:#}"));
+                toast(t("Ekleme geri alınamadı"));
+            }
+        });
     }
 
     /// Beğeniler depoda doğrudan değişti: kalpler, çekirdek ve açık beğenilenler sayfası.
@@ -1172,4 +1179,26 @@ mod sidebar_order_tests {
         assert_eq!(remote_rows, 30);
         assert_eq!(lists[0].title, "L39");
     }
+}
+
+/// Sürükleyerek sıralamanın geri alma sırası: satırlar eski sıralarında (`before`), her biri
+/// şimdiki konumuyla (`after`). Geri alma da satırların hâlâ böyle olmasını şart koşar.
+fn undo_rows(
+    before: &[flowy_store::PlaylistEntry],
+    after: &[flowy_store::PlaylistEntry],
+) -> Vec<flowy_store::EntryRef> {
+    let now: std::collections::HashMap<&str, i64> = after
+        .iter()
+        .filter_map(|e| Some((e.entry_uid.as_deref()?, e.position)))
+        .collect();
+    before
+        .iter()
+        .filter_map(|e| {
+            let uid = e.entry_uid.as_deref()?;
+            Some(flowy_store::EntryRef {
+                position: *now.get(uid)?,
+                entry_uid: uid.to_string(),
+            })
+        })
+        .collect()
 }

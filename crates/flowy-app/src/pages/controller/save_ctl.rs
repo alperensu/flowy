@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use flowy_core::{AppCommand, track_key};
 use flowy_plugin_api::Track;
-use flowy_store::LibrarySort;
+use flowy_store::{AddMode, AddOutcome, LibrarySort};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::{PagesCtl, post_pages, toast, toast_owned};
@@ -137,24 +137,14 @@ impl PagesCtl {
         let name = data.name.to_string();
         data.contains = add;
         self.save.rows.set_row_data(i, data);
-        let key = track_key(&track);
         let epoch = self.save.epoch;
         self.store(move |st| {
             let result = if add {
                 st.add_to_playlist(id, std::slice::from_ref(&track))
             } else {
-                st.playlist_entries(id).and_then(|entries| {
-                    let positions: Vec<i64> = entries
-                        .iter()
-                        .filter(|e| track_key(&e.track) == key)
-                        .map(|e| e.position)
-                        .collect();
-                    if positions.is_empty() {
-                        Ok(())
-                    } else {
-                        st.remove_playlist_entries(id, &positions, None).map(|_| ())
-                    }
-                })
+                // Okuma ve silme tek yazma işleminde: arada taşınan satırlar karışmaz.
+                st.remove_tracks_from_playlist(id, std::slice::from_ref(&track))
+                    .map(|_| ())
             };
             let count = st.playlist_tracks(id).map(|v| v.len()).unwrap_or(0);
             post_pages(move |p| {
@@ -389,27 +379,24 @@ impl PagesCtl {
         }
         picker.set_busy(true);
         self.store(move |st| {
+            // Önceki durum, yazma ve sonraki durum depoda tek yazma işleminde: geçmiş adımı
+            // başka cihazın eşzamanlı değişikliğini içermez, geri alma onu silmez.
             let result = (|| -> anyhow::Result<PickerResult> {
-                let before = st.playlist_entries(id)?;
-                let existing = before.iter().map(|e| e.track.clone()).collect::<Vec<_>>();
-                let new = new_tracks(&existing, &tracks);
-                if decision == 4 && new.len() < tracks.len() {
-                    return Ok(PickerResult::Duplicate(!new.is_empty()));
-                }
-                if decision == 3 {
-                    let keys: std::collections::HashSet<_> = tracks.iter().map(track_key).collect();
-                    let positions = before
-                        .iter()
-                        .filter(|e| keys.contains(&track_key(&e.track)))
-                        .map(|e| e.position)
-                        .collect::<Vec<_>>();
-                    if !positions.is_empty() {
-                        st.remove_playlist_entries(id, &positions, None)?;
-                    }
+                let (before, after) = if decision == 3 {
+                    let change = st.remove_tracks_from_playlist(id, &tracks)?;
+                    (change.before, change.after)
                 } else {
-                    st.add_to_playlist(id, if decision == 2 { &new } else { &tracks })?;
-                }
-                let after = st.playlist_entries(id)?;
+                    let mode = match decision {
+                        4 => AddMode::RefuseDuplicates,
+                        2 => AddMode::OnlyNew,
+                        _ => AddMode::All,
+                    };
+                    let change = st.add_to_playlist_checked(id, &tracks, mode)?;
+                    if let AddOutcome::Duplicates { has_new } = change.value {
+                        return Ok(PickerResult::Duplicate(has_new));
+                    }
+                    (change.before, change.after)
+                };
                 Ok(PickerResult::Applied(ListEdit { id, before, after }))
             })();
             post_pages(move |p| match result {

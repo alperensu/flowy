@@ -645,6 +645,12 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
                 h.send(AppCommand::LocalPlaylistChanged);
             }
         }
+        // Açık yerel liste yenilenir; yalnız taşıma içeren düzenleme de (aşağıdaki bildirim
+        // yolu onu atlar). Yoksa masaüstü eski konumlarla çalışmaya devam eder.
+        if !s.playlists_changed.is_empty() {
+            let ids = s.playlists_changed.clone();
+            crate::pages::controller::post_pages(move |p| p.local_playlists_edited(&ids));
+        }
         let who = flowy_store::safe_text(&s.device_label, 40);
         // Her silinen liste için "Geri al": liste aynı kimlik ve aynı şarkı kimlikleriyle döner.
         for d in &s.lists_deleted {

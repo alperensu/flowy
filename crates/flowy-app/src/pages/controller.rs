@@ -82,7 +82,7 @@ use flowy_chords::voicings::Instrument;
 use flowy_core::{AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key};
 use flowy_import::counter::{self, CounterPermit};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
-use flowy_store::{PinKind, PlaylistEntry, Store};
+use flowy_store::{EntryRef, PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use self::dl_ctl::{DlState, DlTarget};
@@ -167,7 +167,8 @@ enum MenuCtx {
     },
     Bulk {
         tracks: Vec<Track>,
-        positions: Vec<i64>,
+        /// Yerel listede seçili satırlar (konum + satır kimliği), menü açılırken.
+        rows: Vec<EntryRef>,
         playlist: Option<i64>,
         queue: Option<usize>,
     },
@@ -268,7 +269,9 @@ pub enum EqPresetAction {
 struct LocalPlaylistView {
     name: String,
     entries: Vec<PlaylistEntry>,
-    positions: Vec<i64>,
+    /// Görünen sıradaki satırlar (konum + satır kimliği). Silme ve taşıma satırı kimliğiyle
+    /// bulur: telefon satır taşıyınca aynı konumlar başka satırlara geçer.
+    rows: Vec<EntryRef>,
     sort: PlaylistSort,
 }
 
@@ -3470,7 +3473,7 @@ impl PagesCtl {
                                     name,
                                     entries,
                                     sort,
-                                    positions: Vec::new(),
+                                    rows: Vec::new(),
                                 });
                                 p.show_local_playlist();
                                 p.load_resume_chip(n);
@@ -4225,7 +4228,16 @@ impl PagesCtl {
         let reorderable = matches!(view.sort.field, SortField::Added)
             && (ui.global::<crate::Phone>().get_active() || !view.sort.descending);
         let sorted = sorted_entries(&view.entries, view.sort);
-        view.positions = sorted.iter().map(|entry| entry.position).collect();
+        view.rows = sorted
+            .iter()
+            .map(|entry| {
+                // Kimliksiz satır (yalnız elle kurulan değerde) depoda eşleşmez: işlem reddedilir.
+                entry.entry_ref().unwrap_or_else(|| EntryRef {
+                    position: entry.position,
+                    entry_uid: String::new(),
+                })
+            })
+            .collect();
         let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();
         let mut vm = local_vm(t("Çalma listen"), &view.name, tracks);
         // Kapak liste sırasından (görünüm sıralamasından değil): ilk farklı albüm kapakları.
@@ -4346,13 +4358,13 @@ impl PagesCtl {
 
     fn delete_playlist_selection(&mut self) {
         if let (Some(id), Some(view)) = (self.local_playlist_id(), &self.local_view) {
-            let positions = self
+            let rows = self
                 .playlist_selection
                 .rows()
                 .iter()
-                .filter_map(|&i| view.positions.get(i).copied())
+                .filter_map(|&i| view.rows.get(i).cloned())
                 .collect();
-            self.remove_playlist_rows(id, positions, None);
+            self.remove_playlist_rows(id, rows);
         }
     }
 
@@ -4362,19 +4374,18 @@ impl PagesCtl {
         }
     }
 
-    fn remove_playlist_rows(&self, id: i64, positions: Vec<i64>, snapshot: Option<Vec<i64>>) {
-        if positions.is_empty() {
+    /// Görülen satırları kaldırır. Önceki/sonraki liste ve silme depoda tek yazma işleminde:
+    /// geçmiş adımına başka cihazın değişikliği girmez; satırlar taşınmışsa hiçbiri silinmez.
+    fn remove_playlist_rows(&self, id: i64, rows: Vec<EntryRef>) {
+        if rows.is_empty() {
             return;
         }
         self.store(move |st| {
-            let before = st.playlist_entries(id).ok();
-            match st.remove_playlist_entries(id, &positions, snapshot.as_deref()) {
-                Ok(entries) => {
-                    let after = st.playlist_entries(id).ok();
+            match st.remove_playlist_rows(id, &rows) {
+                Ok(change) => {
                     post_pages(move |p| {
-                        if let (Some(before), Some(after)) = (before, after) {
-                            p.record_list_edit(id, before, after);
-                        }
+                        let entries = change.value;
+                        p.record_list_edit(id, change.before, change.after);
                         let count = entries.len();
                         p.refresh_playlist_after_edit(id);
                         with_shell(|sh| {
@@ -4408,6 +4419,17 @@ impl PagesCtl {
                 toast(t("Şarkılar listeye geri eklenemedi"));
             }
         });
+    }
+
+    /// Bir telefon bu yerel listelerin satırlarını değiştirdi (ekleme, çıkarma ya da yalnız
+    /// taşıma): açık liste yeniden okunur. Eski satır konumlarıyla düzenleme yapılmaz; seçim
+    /// de yeniden yüklemede temizlenir.
+    pub fn local_playlists_edited(&mut self, ids: &[i64]) {
+        if let Some(id) = self.local_playlist_id()
+            && ids.contains(&id)
+        {
+            self.refresh_playlist_after_edit(id);
+        }
     }
 
     pub(super) fn refresh_playlist_after_edit(&mut self, id: i64) {
@@ -4487,18 +4509,18 @@ impl PagesCtl {
                 .iter()
                 .filter_map(|&i| self.lists.get("detail")?.get(i).cloned())
                 .collect();
-            let positions = self
+            let rows = self
                 .local_view
                 .as_ref()
                 .map(|v| {
                     self.playlist_selection
                         .rows()
                         .iter()
-                        .filter_map(|&i| v.positions.get(i).copied())
+                        .filter_map(|&i| v.rows.get(i).cloned())
                         .collect()
                 })
                 .unwrap_or_default();
-            self.bulk_menu(tracks, positions, self.local_playlist_id(), None, x, y);
+            self.bulk_menu(tracks, rows, self.local_playlist_id(), None, x, y);
             return;
         }
         if self.multi_list == list.as_str()
@@ -4579,7 +4601,7 @@ impl PagesCtl {
     fn bulk_menu(
         &mut self,
         tracks: Vec<Track>,
-        positions: Vec<i64>,
+        rows: Vec<EntryRef>,
         playlist: Option<i64>,
         queue: Option<usize>,
         x: f32,
@@ -4611,7 +4633,7 @@ impl PagesCtl {
         self.open_menu(
             MenuCtx::Bulk {
                 tracks,
-                positions,
+                rows,
                 playlist,
                 queue,
             },
@@ -4622,30 +4644,17 @@ impl PagesCtl {
         );
     }
 
-    fn move_playlist_bulk(&self, id: i64, positions: Vec<i64>, top: bool) {
+    fn move_playlist_bulk(&self, id: i64, rows: Vec<EntryRef>, top: bool) {
         let top = top ^ self.local_view.as_ref().is_some_and(|v| v.sort.descending);
-        self.store(move |st| {
-            let result = (|| -> anyhow::Result<_> {
-                let before = st.playlist_entries(id)?;
-                let (mut selected, mut rest): (Vec<_>, Vec<_>) = before
-                    .iter()
-                    .map(|e| e.position)
-                    .partition(|pos| positions.contains(pos));
-                if top {
-                    selected.append(&mut rest);
-                } else {
-                    rest.append(&mut selected);
-                    selected = rest;
-                }
-                st.reorder_playlist(id, &selected)?;
-                Ok((before, st.playlist_entries(id)?))
-            })();
-            match result {
-                Ok((before, after)) => post_pages(move |p| {
-                    p.record_list_edit(id, before, after);
-                    p.refresh_playlist_after_edit(id);
-                }),
-                Err(e) => warn(format!("liste sırası: {e:#}")),
+        self.store(move |st| match st.move_playlist_rows(id, &rows, top) {
+            Ok(change) => post_pages(move |p| {
+                p.record_list_edit(id, change.before, change.after);
+                p.refresh_playlist_after_edit(id);
+            }),
+            Err(e) => {
+                warn(format!("liste sırası: {e:#}"));
+                toast(t("Liste sıralanamadı"));
+                post_pages(move |p| p.refresh_playlist_after_edit(id));
             }
         });
     }
@@ -4723,7 +4732,7 @@ impl PagesCtl {
         match ctx {
             MenuCtx::Bulk {
                 tracks,
-                positions,
+                rows,
                 playlist,
                 queue,
             } => match action {
@@ -4731,14 +4740,14 @@ impl PagesCtl {
                 1 => self.pick_playlist(tracks, x, y),
                 2 => {
                     if let Some(id) = playlist {
-                        self.remove_playlist_rows(id, positions, None);
+                        self.remove_playlist_rows(id, rows);
                     } else if let Some(i) = queue {
                         with_shell(|sh| sh.delete_queue_selection(i));
                     }
                 }
                 3 | 4 => {
                     if let Some(id) = playlist {
-                        self.move_playlist_bulk(id, positions, action == 3);
+                        self.move_playlist_bulk(id, rows, action == 3);
                     } else if let Some(i) = queue {
                         with_shell(|sh| sh.move_queue_edge(i, action == 3));
                     }
@@ -4869,12 +4878,21 @@ impl PagesCtl {
                             }
                         } else if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
-                            && let Some(&position) = self
-                                .local_view
-                                .as_ref()
-                                .and_then(|v| v.positions.get(index))
+                            && let Some(row) = self.local_view.as_ref().and_then(|v| {
+                                // Menü açıldıktan sonra liste yenilendiyse dizin başka şarkıyı
+                                // gösterebilir: satır yalnız menünün şarkısıysa kaldırılır.
+                                let row = v.rows.get(index)?;
+                                v.entries
+                                    .iter()
+                                    .any(|e| {
+                                        e.entry_uid.as_deref() == Some(row.entry_uid.as_str())
+                                            && e.track.provider == track.provider
+                                            && e.track.id == track.id
+                                    })
+                                    .then(|| row.clone())
+                            })
                         {
-                            self.remove_playlist_rows(pid, vec![position], None);
+                            self.remove_playlist_rows(pid, vec![row]);
                         }
                     }
                     None => {}
