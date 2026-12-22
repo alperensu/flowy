@@ -8,6 +8,7 @@ pub mod controller;
 pub mod detail;
 pub mod devices;
 pub mod downloads;
+pub mod enrich;
 pub mod home;
 pub mod home_filter;
 pub mod import;

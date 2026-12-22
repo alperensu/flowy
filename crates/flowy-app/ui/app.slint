@@ -45,6 +45,7 @@ import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscroll.slint";
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
+import { EnrichState, EnrichRow } from "components/enrich.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
@@ -56,6 +57,7 @@ export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountSta
 export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { HandoffState, HandoffTarget }
+export { EnrichState, EnrichRow }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");

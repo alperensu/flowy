@@ -7,6 +7,7 @@ import { LikedTile } from "../components/cards.slint";
 import { SmartCoverOverlay } from "../components/smart_cover.slint";
 import { Flight } from "../components/flight.slint";
 import { LocalFilesState } from "local_files.slint";
+import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
@@ -342,7 +343,8 @@ component LocalPlaylistActions inherits Rectangle {
     property <FlowPos> p5: Flow.place(root.p4.end, root.p4.row, c5.width, root.avail, root.gap);
     property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, dir.width, root.avail, root.gap);
     property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, dup.width, root.avail, root.gap);
-    property <FlowPos> p8: Flow.place(root.p7.end, root.p7.row, root.w-count, root.avail, root.gap);
+    property <FlowPos> pe: Flow.place(root.p7.end, root.p7.row, enrich.width, root.avail, root.gap);
+    property <FlowPos> p8: Flow.place(root.pe.end, root.pe.row, root.w-count, root.avail, root.gap);
     height: (root.p8.row + 1) * root.row-h + root.p8.row * root.gap + Theme.sp-8;
 
     resume := Chip {
@@ -445,6 +447,15 @@ component LocalPlaylistActions inherits Rectangle {
         width: DetailState.local ? root.fit(self.natural) : 0px;
         text: @tr("Yinelenenleri bul");
         clicked => { DetailState.find-duplicates(); }
+    }
+    // Dolu yerel liste: radyo kaynağından öneri al, tut/at, birlikte ekle.
+    enrich := Chip {
+        x: root.pe.x;
+        y: root.pe.row * (root.row-h + root.gap);
+        visible: DetailState.local && DetailState.tracks.length > 0;
+        width: DetailState.local && DetailState.tracks.length > 0 ? root.fit(self.natural) : 0px;
+        text: @tr("Listeyi zenginleştir");
+        clicked => { EnrichState.start(); }
     }
     count := Text {
         visible: DetailState.selected-count > 0;
@@ -603,7 +614,9 @@ export component TrackListPage inherits Rectangle {
             compact: root.compact;
         }
         if DetailState.local: LocalPlaylistActions {}
-        EmptyState {
+        // Boş/yeni liste: öneriler satır içinde (tek dokunuşla eklenir).
+        if DetailState.local && EnrichState.status != 0: EnrichPanel {}
+        if !DetailState.local || EnrichState.status != 2: EmptyState {
             vertical-stretch: 1;
             icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
             title: root.empty-title;
@@ -634,6 +647,7 @@ export component TrackListPage inherits Rectangle {
             }
             if i == 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked"): LocalPlaylistActions {}
             if i == 0 && DetailState.kind == "locallib": LocalLibActions {}
+            if i == 0 && DetailState.local && EnrichState.status != 0: EnrichPanel {}
             if i == 0 && !Phone.active && DetailState.filter-open: TextField {
                 placeholder: @tr("Kitaplığı filtrele");
                 text <=> DetailState.filter-query;

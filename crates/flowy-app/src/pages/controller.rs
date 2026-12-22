@@ -8,6 +8,7 @@
 mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
+mod enrich_ctl;
 mod lan_ctl;
 mod list_tools_ctl;
 mod local_ctl;
@@ -461,6 +462,7 @@ pub struct PagesCtl {
     menu_subs: Vec<Vec<MenuEntry>>,
     /// Telefon "Kaydedildiği çalma listesi" sayfası (save_ctl.rs).
     save: save_ctl::SaveState,
+    enrich: enrich_ctl::EnrichSlot,
     dialog: Option<DialogCtx>,
     prompt_timer: slint::Timer,
     session_start: std::time::Instant,
@@ -999,6 +1001,7 @@ impl PagesCtl {
             menu_gen: 0,
             menu_subs: Vec::new(),
             save: save_ctl::SaveState::default(),
+            enrich: enrich_ctl::EnrichSlot::default(),
             dialog: None,
             prompt_timer: slint::Timer::default(),
             session_start: std::time::Instant::now(),
@@ -3150,6 +3153,7 @@ impl PagesCtl {
         d.set_reorderable(false);
         self.hide_resume_chip();
         self.local_view = None;
+        self.enrich_reset();
         self.clear_playlist_selection();
         d.set_can_pin(false);
         d.set_pinned(false);
@@ -3973,8 +3977,13 @@ impl PagesCtl {
         );
         let id = self.route.1.clone();
         let recency = super::playlist::local_recency(&view.entries);
+        let empty = view.entries.is_empty();
+        let pid = self.local_playlist_id();
         self.show_detail(Page::Playlist, &id, vm);
         self.detail_recency = recency;
+        if let Some(n) = pid {
+            self.enrich_on_show(n, empty);
+        }
         if let Some(ui) = self.ui() {
             ui.global::<DetailState>().set_reorderable(reorderable);
         }
@@ -6619,6 +6628,7 @@ fn wire(ui: &AppWindow) {
             crate::drag::valid_target(&kind, &list, &target, same)
         });
     drag_ctl::wire(ui);
+    enrich_ctl::wire(ui);
     ui.global::<crate::Phone>()
         .on_now_visibility(|open| with_pages(|p| p.phone_now_visibility(open)));
     let pg = ui.global::<crate::Pages>();
