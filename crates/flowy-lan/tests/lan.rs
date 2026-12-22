@@ -2336,6 +2336,28 @@ mod live {
         }
     }
 
+    /// M6: control switched off and on again while a command waits is a new grant: the request
+    /// accepted under the old one is refused at its execution point.
+    #[test]
+    fn a_control_toggled_off_and_on_while_a_command_is_in_flight_executes_nothing() {
+        let l = live();
+        l.core.delay_ms.store(600, Ordering::SeqCst);
+        let (c, s) = (l.client.clone(), session());
+        let t = std::thread::spawn(move || remote(&c, &s, 1, 8000, None, LanRemoteOp::Next));
+        std::thread::sleep(Duration::from_millis(150));
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        l.fx.host.set_device_control(&l.device, true).unwrap();
+        assert_eq!(t.join().unwrap(), Ok(CmdOutcome::Denied));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(l.core.executed(), 0);
+        // A request made after the new grant works.
+        l.core.delay_ms.store(0, Ordering::SeqCst);
+        assert_eq!(
+            remote(&l.client, &session(), 1, 5000, None, LanRemoteOp::Next),
+            Ok(CmdOutcome::Applied)
+        );
+    }
+
     #[test]
     fn a_revoke_closes_an_open_long_poll_at_once() {
         let l = live();

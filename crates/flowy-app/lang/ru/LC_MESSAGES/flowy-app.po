@@ -7660,6 +7660,10 @@ msgstr "“{name}” больше не будет воспроизводитьс
 msgid "“{name}” cihazına ulaşılamadı"
 msgstr "Не удалось связаться с «{name}»"
 
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
+msgstr "На «{name}» нет воспроизводимых треков; воспроизведение продолжается здесь"
+
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
 msgstr "Папка «{name}» добавлена. Идёт сканирование…"

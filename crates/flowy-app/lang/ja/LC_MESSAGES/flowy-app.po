@@ -7546,6 +7546,10 @@ msgstr "「{name}」は今後再生されません"
 msgid "“{name}” cihazına ulaşılamadı"
 msgstr "「{name}」に接続できませんでした"
 
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
+msgstr "「{name}」に再生できる曲がありません。再生はこのデバイスで続きます"
+
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
 msgstr "「{name}」を追加しました。スキャン中…"

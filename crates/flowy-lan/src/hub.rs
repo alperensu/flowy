@@ -184,6 +184,21 @@ impl DevQueue {
         self.events = kept;
     }
 
+    /// Drops the handoffs that no poll has taken yet; returns how many.
+    fn remove_handoffs(&mut self) -> usize {
+        let before = self.events.len();
+        let mut kept = VecDeque::with_capacity(before);
+        for e in self.events.drain(..) {
+            if matches!(e.event, LiveEvent::Handoff { .. }) {
+                self.bytes = self.bytes.saturating_sub(e.bytes);
+            } else {
+                kept.push_back(e);
+            }
+        }
+        self.events = kept;
+        before - self.events.len()
+    }
+
     fn push(&mut self, e: Queued) {
         self.bytes += e.bytes;
         self.events.push_back(e);
@@ -365,6 +380,16 @@ impl LiveHub {
         drop(g);
         self.notify.notify_waiters();
         Ok(())
+    }
+
+    /// Takes back the handoffs queued for a device that its poll has not picked up yet (the
+    /// sender's situation changed, e.g. a private session started). Returns how many were
+    /// withdrawn; one the device already took cannot be called back.
+    pub(crate) fn cancel_handoffs(&self, device: &str) -> usize {
+        let mut g = self.lock();
+        g.queues
+            .get_mut(device)
+            .map_or(0, DevQueue::remove_handoffs)
     }
 
     /// The device said on `hello` whether it can take a handoff.
@@ -803,6 +828,45 @@ mod tests {
         // Acknowledged by `since`: nothing is delivered twice.
         let d2 = hub.events_for("d", d.seq, true, now()).unwrap();
         assert!(d2.events.is_empty());
+    }
+
+    /// M1: a handoff nobody has taken yet can be withdrawn; commands and hints stay.
+    #[test]
+    fn a_pending_handoff_can_be_withdrawn_but_other_events_stay() {
+        let hub = LiveHub::new();
+        hub.events_for("d", 0, true, now()).unwrap();
+        cmd(&hub, "d", 1).unwrap();
+        let payload = HandoffPayload {
+            tracks: vec![crate::wire::HandoffTrack {
+                provider: "ytmusic".into(),
+                id: "ytvideo0001".into(),
+                title: "T".into(),
+                artist: String::new(),
+                duration_ms: None,
+            }],
+            index: 0,
+            position_ms: 0,
+            playing: true,
+            repeat: "off".into(),
+        };
+        hub.push_handoff(
+            "d",
+            "11111111-1111-4111-8111-111111111111",
+            2,
+            now() + Duration::from_secs(5),
+            payload,
+        )
+        .unwrap();
+        assert_eq!(hub.cancel_handoffs("d"), 1);
+        assert_eq!(hub.cancel_handoffs("d"), 0);
+        assert_eq!(hub.cancel_handoffs("other"), 0);
+        let d = hub.events_for("d", 0, true, now()).unwrap();
+        assert!(
+            d.events
+                .iter()
+                .all(|e| !matches!(e, LiveEvent::Handoff { .. }))
+        );
+        assert_eq!(d.events.len(), 1);
     }
 
     #[test]

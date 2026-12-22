@@ -178,6 +178,7 @@ fn a_handoff_keeps_the_queue_order_position_and_repeat() {
         ms: 61_500,
         playing: true,
         repeat: flowy_core::RepeatMode::All,
+        accepted: None,
     });
     let expected: Vec<_> = tracks[2..].to_vec();
     r.wait_event(
@@ -211,9 +212,63 @@ fn a_handoff_keeps_the_queue_order_position_and_repeat() {
         ms: 0,
         playing: true,
         repeat: flowy_core::RepeatMode::Off,
+        accepted: None,
     });
     std::thread::sleep(Duration::from_millis(150));
     assert!(!r.sink.loads().iter().any(|u| u.ends_with("z.m4a")));
+}
+
+/// M2: the handoff is acknowledged only for what the core really took; a queue of only blocked
+/// tracks is refused (and the current queue stays).
+#[test]
+fn a_handoff_is_acknowledged_only_when_something_playable_was_taken() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.play(&["keep"]);
+    r.sink
+        .wait_for("first load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let ack = |tracks: Vec<flowy_plugin_api::Track>| {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        r.handle.send(AppCommand::PlayHandoff {
+            tracks,
+            start: 0,
+            ms: 0,
+            playing: true,
+            repeat: flowy_core::RepeatMode::Off,
+            accepted: Some(flowy_core::HandoffAck(Arc::new(move |ok| {
+                let _ = tx.send(ok);
+            }))),
+        });
+        rx.recv_timeout(Duration::from_secs(3)).unwrap()
+    };
+    assert!(!ack(vec![
+        common::track_by("a", "Bad"),
+        common::track_by("b", "Bad")
+    ]));
+    assert!(!r.sink.loads().iter().any(|u| u.ends_with("a.m4a")));
+    assert!(ack(vec![common::track("ok")]));
+}
+
+/// M1: the handoff snapshot (queue, play state, repeat, generation) is read in one step and is
+/// refused as a whole during a private session.
+#[test]
+fn the_handoff_snapshot_is_atomic_and_never_leaves_a_private_session() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let snap = |r: &Rig| {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        r.handle.send(AppCommand::SnapshotHandoff(tx));
+        rx.recv_timeout(Duration::from_secs(3)).unwrap()
+    };
+    let s = snap(&r).expect("a snapshot while playing");
+    assert_eq!(s.queue.tracks.first().map(|t| t.id.as_str()), Some("a"));
+    assert_eq!(s.playback_gen, r.handle.playback_gen());
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    assert!(snap(&r).is_none());
+    r.handle.send(AppCommand::SetPrivateSession(false));
+    assert!(snap(&r).is_some());
 }
 
 #[test]

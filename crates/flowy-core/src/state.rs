@@ -38,8 +38,32 @@ impl std::fmt::Debug for CommandGuard {
     }
 }
 
+/// Reports whether the player really took a handed-over queue (`true`) or found nothing
+/// playable in it (`false`). Called once, on the player thread, after the decision.
+#[derive(Clone)]
+pub struct HandoffAck(pub Arc<dyn Fn(bool) + Send + Sync>);
+
+impl std::fmt::Debug for HandoffAck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HandoffAck")
+    }
+}
+
+/// What a device hands over, read in one step on the player thread: the queue, whether it is
+/// playing and the repeat mode, with the playback generation they belong to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandoffSnapshot {
+    pub queue: QueueSnapshot,
+    pub playing: bool,
+    pub repeat: RepeatMode,
+    pub playback_gen: u64,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppCommand {
+    /// Reads what a handoff would carry, atomically with the private-session check: `None`
+    /// during a private session or when nothing plays. Nothing private ever leaves the player.
+    SnapshotHandoff(crossbeam_channel::Sender<Option<HandoffSnapshot>>),
     /// A command that is judged by `guard` on the player thread, right before it is applied
     /// (remote control over the LAN: permission, deadline and playback generation must still
     /// hold at the real execution point). A refused command is dropped without effect.
@@ -85,6 +109,8 @@ pub enum AppCommand {
         ms: u64,
         playing: bool,
         repeat: RepeatMode,
+        /// Told whether the queue was really taken (see [`HandoffAck`]).
+        accepted: Option<HandoffAck>,
     },
     /// Ends shared playback behavior while keeping the current track and queue.
     EndSharedPlayback,

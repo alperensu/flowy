@@ -648,6 +648,12 @@ impl LanHost {
             })
     }
 
+    /// Withdraws the handoffs sent to `device_id` that its long poll has not taken yet. Returns
+    /// how many were withdrawn (a handoff the device already took cannot be called back).
+    pub fn cancel_handoffs(&self, device_id: &str) -> usize {
+        self.shared.hub.cancel_handoffs(device_id)
+    }
+
     /// The current catalog revision (recomputed now).
     pub fn catalog_revision(&self) -> anyhow::Result<i64> {
         current_revision(&self.shared, true)
@@ -1626,10 +1632,20 @@ async fn read_body(req: Request<Incoming>, max: usize) -> Result<Bytes, ApiErr> 
 /// `(active, control)` of a device, read under the gate (so a permission change is either
 /// before or after this answer, never in the middle).
 fn permissions(shared: &Shared, device: &str) -> Result<(u64, bool), ApiErr> {
+    permissions_with_device_epoch(shared, device).map(|(epoch, _, control)| (epoch, control))
+}
+
+/// Like [`permissions`], plus the device's own permission epoch (it moves on every change of
+/// its control permission, on or off), both read under the same gate.
+fn permissions_with_device_epoch(
+    shared: &Shared,
+    device: &str,
+) -> Result<(u64, u64, bool), ApiErr> {
     let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
     let epoch = shared.perm_epoch.load(Ordering::SeqCst);
+    let device_epoch = shared.hub.epoch_of(device);
     match shared.store.lan_device_permissions(device) {
-        Ok(Some((true, control))) => Ok((epoch, control)),
+        Ok(Some((true, control))) => Ok((epoch, device_epoch, control)),
         Ok(_) => Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized")),
         Err(_) => Err(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     }
@@ -2262,11 +2278,11 @@ fn reply(outcome: CmdOutcome) -> Resp {
 async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
     let perms = {
         let (sh, dev) = (shared.clone(), device.clone());
-        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+        tokio::task::spawn_blocking(move || permissions_with_device_epoch(&sh, &dev)).await
     };
-    let epoch = match perms {
-        Ok(Ok((epoch, true))) => epoch,
-        Ok(Ok((_, false))) => return err_resp(control_off()),
+    let (epoch, dev_epoch) = match perms {
+        Ok(Ok((epoch, dev_epoch, true))) => (epoch, dev_epoch),
+        Ok(Ok((_, _, false))) => return err_resp(control_off()),
         Ok(Err(e)) => return err_resp(e),
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     };
@@ -2317,7 +2333,7 @@ async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming
         deadline: now + Duration::from_millis(cmd.ttl_ms),
         // Nothing changed since the command was accepted: still allowed. Anything changed: the
         // permission is read again (no gate, no wait).
-        permitted: live_permission(&shared, &device, epoch),
+        permitted: live_permission(&shared, &device, epoch, dev_epoch),
     };
     // No gate, no store lock and no reactor time while the player decides.
     let outcome = tokio::task::spawn_blocking(move || handler.execute(exec))
@@ -2329,13 +2345,16 @@ async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming
     reply(outcome)
 }
 
-/// The live permission check of a command or handoff a device sent: the host still runs and the
-/// device is still active with control on. Nothing changed since acceptance: still allowed
-/// without a store read.
+/// The live permission check of a command or handoff a device sent: the host still runs, the
+/// device's own control-permission epoch is the one it was accepted under (a control permission
+/// switched off and on again in between is a new grant: the old request does not carry over)
+/// and the device is still active with control on. Nothing changed since acceptance: still
+/// allowed without a store read.
 fn live_permission(
     shared: &Arc<Shared>,
     device: &str,
     epoch: u64,
+    device_epoch: u64,
 ) -> Arc<dyn Fn() -> bool + Send + Sync> {
     let (sh, dev) = (shared.clone(), device.to_string());
     Arc::new(move || {
@@ -2344,7 +2363,7 @@ fn live_permission(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .load(Ordering::SeqCst);
-        if stopped {
+        if stopped || sh.hub.epoch_of(&dev) != device_epoch {
             return false;
         }
         sh.perm_epoch.load(Ordering::SeqCst) == epoch
@@ -2361,11 +2380,11 @@ fn live_permission(
 async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
     let perms = {
         let (sh, dev) = (shared.clone(), device.clone());
-        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+        tokio::task::spawn_blocking(move || permissions_with_device_epoch(&sh, &dev)).await
     };
-    let epoch = match perms {
-        Ok(Ok((epoch, true))) => epoch,
-        Ok(Ok((_, false))) => return err_resp(control_off()),
+    let (epoch, dev_epoch) = match perms {
+        Ok(Ok((epoch, dev_epoch, true))) => (epoch, dev_epoch),
+        Ok(Ok((_, _, false))) => return err_resp(control_off()),
         Ok(Err(e)) => return err_resp(e),
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     };
@@ -2414,7 +2433,7 @@ async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incomin
         op: LanRemoteOp::Play,
         expect_gen: None,
         deadline: now + Duration::from_millis(cmd.ttl_ms),
-        permitted: live_permission(&shared, &device, epoch),
+        permitted: live_permission(&shared, &device, epoch, dev_epoch),
     };
     let payload = cmd.payload;
     let outcome = tokio::task::spawn_blocking(move || handler.handoff(exec, payload))

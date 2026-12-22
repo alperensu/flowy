@@ -7546,6 +7546,10 @@ msgstr "“{name}” artık çalınmayacak"
 msgid "“{name}” cihazına ulaşılamadı"
 msgstr "“{name}” cihazına ulaşılamadı"
 
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
+msgstr "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
+
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
 msgstr "“{name}” eklendi, taranıyor"

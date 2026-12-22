@@ -1322,7 +1322,28 @@ impl Controller {
                 ms,
                 playing,
                 repeat,
-            } => self.play_handoff(tracks, start, ms, playing, repeat),
+                accepted,
+            } => {
+                let ok = self.play_handoff(tracks, start, ms, playing, repeat);
+                if let Some(ack) = accepted {
+                    (ack.0)(ok);
+                }
+            }
+            AppCommand::SnapshotHandoff(reply) => {
+                let snap = if self.private_session {
+                    None
+                } else {
+                    let playback_gen = self.sync_playback_gen();
+                    self.snapshot_queue()
+                        .map(|queue| crate::state::HandoffSnapshot {
+                            queue,
+                            playing: self.state == PlaybackState::Playing,
+                            repeat: self.queue.repeat(),
+                            playback_gen,
+                        })
+                };
+                let _ = reply.send(snap);
+            }
             AppCommand::EndSharedPlayback => {}
             AppCommand::AddGuestSuggestion { session, track } => {
                 let id = track.id.clone();
@@ -3280,7 +3301,7 @@ impl Controller {
 
     /// "Bu cihazda devam et": the handed queue in its order, the start track at `ms`. Blocked
     /// songs and hidden artists are skipped like in any context (the start moves on, and then
-    /// starts from the beginning).
+    /// starts from the beginning). Returns whether a queue was taken (false: nothing playable).
     fn play_handoff(
         &mut self,
         tracks: Vec<Track>,
@@ -3288,16 +3309,16 @@ impl Controller {
         ms: u64,
         playing: bool,
         repeat: RepeatMode,
-    ) {
+    ) -> bool {
         if start >= tracks.len() {
-            return;
+            return false;
         }
         let hidden = self.hidden_set();
         let start_key = track_key(&tracks[start]);
         let (tracks, start) = Self::without_hidden_artists(tracks, start, &hidden);
         let Some((tracks, start)) = self.playable_context(tracks, start) else {
             self.toast("Sırada çalınabilir şarkı yok");
-            return;
+            return false;
         };
         // The position only belongs to the track the other device was playing.
         let ms = if track_key(&tracks[start]) == start_key {
@@ -3315,6 +3336,7 @@ impl Controller {
         self.queue.set_smart(false);
         self.smart_reset();
         self.enter_current_at(true, playing, ms);
+        true
     }
 
     fn prepare_play_context(&mut self) {

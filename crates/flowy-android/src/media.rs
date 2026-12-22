@@ -346,12 +346,18 @@ pub extern "system" fn Java_app_flowy_MediaBridge_nativeLike(
     key: jni::objects::JString,
     liked: jni::sys::jboolean,
 ) {
-    if let Ok(key) = env.get_string(&key) {
-        let key: String = key.into();
-        command(MediaCommand::SetLike {
-            key,
-            liked: liked != 0,
-        });
+    // Panik JNI sınırını geçmez: yakalanır ve kaydedilir; bekleyen istisna her durumda temizlenir.
+    let run = std::panic::AssertUnwindSafe(|| {
+        if let Ok(key) = env.get_string(&key) {
+            let key: String = key.into();
+            command(MediaCommand::SetLike {
+                key,
+                liked: liked != 0,
+            });
+        }
+    });
+    if std::panic::catch_unwind(run).is_err() {
+        log::warn!("kaydet isteği panikledi");
     }
     clear_pending(&mut env);
 }
@@ -364,9 +370,15 @@ pub extern "system" fn Java_app_flowy_MediaBridge_nativeIncoming(
     raw: jni::objects::JString,
     shared: jni::sys::jboolean,
 ) {
-    if let Ok(value) = env.get_string(&raw) {
-        let value: String = value.into();
-        flowy_app::android_entry::incoming_link(&value, shared != 0);
+    // Panik JNI sınırını geçmez: yakalanır ve kaydedilir; bekleyen istisna her durumda temizlenir.
+    let run = std::panic::AssertUnwindSafe(|| {
+        if let Ok(value) = env.get_string(&raw) {
+            let value: String = value.into();
+            flowy_app::android_entry::incoming_link(&value, shared != 0);
+        }
+    });
+    if std::panic::catch_unwind(run).is_err() {
+        log::warn!("gelen bağlantı işlenirken panik oldu");
     }
     clear_pending(&mut env);
 }

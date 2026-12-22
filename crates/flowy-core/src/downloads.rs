@@ -1108,16 +1108,23 @@ impl Inner {
         false
     }
 
-    /// The first queued repair the network allows right now (an automatic file may not repair
-    /// on mobile data, which must not hold the user's own downloads back).
+    /// The first queued repair the network and the disk allow right now. An automatic file may
+    /// not repair on mobile data, which must not hold the user's own downloads back; an
+    /// automatic or followed file (a background download like any other: the repaired copy is
+    /// a new download while the old one stays) waits while the disk is nearly full or was
+    /// just reported full. A manual repair is held back by neither.
     fn take_repair(&self) -> Option<Track> {
         let mut q = self.repairs.lock().unwrap_or_else(|e| e.into_inner());
+        if q.is_empty() {
+            return None;
+        }
+        // Asked once per round (a file system call), and only when a repair is queued.
+        let background_ok = self.room_on_disk() && !self.disk_paused();
         let idx = q.iter().position(|t| {
-            let automatic = self
-                .store
-                .download_get(&t.provider, &t.id)
-                .is_some_and(|r| r.automatic);
-            self.network_allowed(automatic)
+            let row = self.store.download_get(&t.provider, &t.id);
+            let automatic = row.as_ref().is_some_and(|r| r.automatic);
+            let background = automatic || row.as_ref().is_some_and(|r| r.followed);
+            self.network_allowed(automatic) && (!background || background_ok)
         })?;
         q.remove(idx)
     }
@@ -1744,6 +1751,12 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         job.stop_if_running(STOP_HOLD);
         return false;
     }
+    let background = row.automatic || row.followed;
+    // The disk may have filled while the stream was resolved: a background repair does not
+    // start its copy then (the old file stays; the next repair request tries again).
+    if background && (!inner.room_on_disk() || inner.disk_paused()) {
+        return false;
+    }
     let format = format_of(&stream.url);
     let fresh = CacheKey::new(p, id, &format);
     let same = fresh.stem() == old;
@@ -1768,9 +1781,12 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         },
     ) {
         Ok(t) if inner.media.audio_cache().check_complete(&stem, t) == FileCheck::Valid => t,
-        _ => {
+        other => {
             drop(entry);
             inner.media.discard(&stem);
+            if background && matches!(&other, Err(e) if e.is_disk_full()) {
+                inner.pause_disk_full();
+            }
             return false;
         }
     };
@@ -2468,6 +2484,49 @@ mod tests {
         assert_eq!(picked.map(|t| t.id), Some("mine".to_string()));
         // The automatic repair waits for Wi-Fi in the queue, it is not dropped.
         assert_eq!(r.inner.repairs.lock().unwrap().len(), 1);
+    }
+
+    /// M3: the repair of an automatic or followed file is a background download: it waits for
+    /// free disk space and for the disk-full rest; the user's own repair does not.
+    #[test]
+    fn background_repairs_wait_for_disk_space_but_a_manual_repair_does_not() {
+        let r = rig();
+        finished(&r, "auto", true, 10, 0);
+        finished(&r, "mine", false, 10, 0);
+        let n = r.store.create_playlist("Liste", None).unwrap();
+        r.store.set_playlist_auto_download(n, true).unwrap();
+        r.store.add_to_playlist(n, &[track("fol")]).unwrap();
+        // The followed song is queued by the reconcile pass; the disk floor keeps it unstarted.
+        r.inner.min_free.store(u64::MAX, Ordering::SeqCst);
+        r.drain();
+        assert!(r.store.download_get("fake", "fol").unwrap().followed);
+        let stem = stem("fol");
+        r.store
+            .audio_cache_register(&stem, "fake", "fol", "m4a", 10, None)
+            .unwrap();
+        r.store.audio_cache_complete(&stem, 10).unwrap();
+        assert!(r.store.download_finish("fake", "fol", &stem, 10).unwrap());
+        let queue = |ids: &[&str]| {
+            let mut q = r.inner.repairs.lock().unwrap();
+            q.clear();
+            for id in ids {
+                q.push_back(track(id));
+            }
+        };
+        // Below the free-space floor: only the manual repair is taken; the others stay queued.
+        queue(&["auto", "fol", "mine"]);
+        assert_eq!(r.inner.take_repair().map(|t| t.id), Some("mine".into()));
+        assert!(r.inner.take_repair().is_none());
+        assert_eq!(r.inner.repairs.lock().unwrap().len(), 2);
+        // Room again, but the disk was just reported full: they still wait.
+        r.inner.min_free.store(0, Ordering::SeqCst);
+        *r.inner.disk_pause_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
+        assert!(r.inner.take_repair().is_none());
+        assert_eq!(r.inner.repairs.lock().unwrap().len(), 2);
+        // The rest is over: they go in queue order.
+        *r.inner.disk_pause_until.lock().unwrap() = None;
+        assert_eq!(r.inner.take_repair().map(|t| t.id), Some("auto".into()));
+        assert_eq!(r.inner.take_repair().map(|t| t.id), Some("fol".into()));
     }
 
     #[test]

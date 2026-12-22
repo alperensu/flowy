@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use flowy_core::{
-    AppCommand, CommandGuard, ControllerHandle, CoreEvent, NowPlaying, QueueSnapshot, RepeatMode,
+    AppCommand, CommandGuard, ControllerHandle, CoreEvent, HandoffSnapshot, NowPlaying, RepeatMode,
 };
 use flowy_lan::wire::{
     CAP_HANDOFF, CmdOutcome, HandoffPayload, HandoffRequestOut, LanRemoteOp, LiveEvent,
@@ -190,25 +190,36 @@ pub(crate) fn core_handle() -> Option<ControllerHandle> {
     handle()
 }
 
-/// Devir için bu cihazın çaldığı: sıranın anlık görüntüsü (çalan ilk sırada, konumla), çalıyor
-/// mu ve tekrar kipi. Özel oturumda ya da çalan yoksa `None`.
-pub fn playback_snapshot() -> Option<(QueueSnapshot, bool, RepeatMode)> {
-    let (h, np) = with_live(|l| (l.handle.clone(), l.now.clone()));
-    let (h, np) = (h?, np?);
-    if np.private_session || np.track.is_none() {
-        return None;
-    }
-    let (tx, rx) = crossbeam_channel::bounded(1);
-    h.send(AppCommand::SnapshotQueue(tx));
-    let snap = rx.recv_timeout(Duration::from_secs(2)).ok().flatten()?;
-    let playing = matches!(np.state, flowy_audio::PlaybackState::Playing);
-    Some((snap, playing, np.repeat))
+/// Özel oturum her açılıp kapandığında artar (`NowPlaying` olayından): bekleyen bir devir bu
+/// sayıyı başlangıçta okur, değiştiyse iptal edilir.
+static PRIVATE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Devrin gideceği an görülen özel oturum dönemi.
+pub fn private_epoch() -> u64 {
+    PRIVATE_EPOCH.load(Ordering::SeqCst)
 }
 
-/// Devir karşıda sürünce bu cihaz duraklar.
-pub fn pause_here() {
+/// Devir için bu cihazın çaldığı: sıra, çalıyor mu, tekrar kipi ve çalma nesli çekirdekte TEK
+/// komutla, özel oturum denetimiyle birlikte okunur (özel oturumda ya da çalan yoksa `None`).
+/// İkinci değer, okumadan önceki özel oturum dönemidir: `private_epoch()` sonradan değiştiyse
+/// devir iptal edilir.
+pub fn playback_snapshot() -> Option<(HandoffSnapshot, u64)> {
+    let h = handle()?;
+    let epoch = private_epoch();
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    h.send(AppCommand::SnapshotHandoff(tx));
+    let snap = rx.recv_timeout(Duration::from_secs(2)).ok().flatten()?;
+    Some((snap, epoch))
+}
+
+/// Devir karşıda sürünce bu cihaz duraklar: yalnız gönderdiğimiz çalma nesli hâlâ geçerliyse
+/// (bu arada başka parçaya geçildiyse yeni parça duraklatılmaz).
+pub fn pause_here_if_current(playback_gen: u64) {
     if let Some(h) = handle() {
-        h.send(AppCommand::Pause);
+        h.send(AppCommand::Guarded {
+            cmd: Box::new(AppCommand::Pause),
+            guard: CommandGuard(Arc::new(move |current| current == playback_gen)),
+        });
     }
 }
 
@@ -237,7 +248,12 @@ pub fn load_accept(store: &flowy_store::Store) {
 /// `Shell::apply` her çekirdek olayında çağırır (arayüz iş parçacığı; yalnız bellek işi).
 pub fn on_core_event(ev: &CoreEvent) {
     match ev {
-        CoreEvent::NowPlaying(np) => with_live(|l| l.now = Some(np.clone())),
+        CoreEvent::NowPlaying(np) => with_live(|l| {
+            if l.now.as_ref().map(|n| n.private_session) != Some(np.private_session) {
+                PRIVATE_EPOCH.fetch_add(1, Ordering::SeqCst);
+            }
+            l.now = Some(np.clone());
+        }),
         CoreEvent::Position { ms, duration_ms } => {
             with_live(|l| l.position = (*ms, *duration_ms, Instant::now()));
         }
@@ -1098,6 +1114,18 @@ mod tests {
             smart: false,
             smart_status: Default::default(),
         }
+    }
+
+    /// M1: a private-session switch moves the epoch a pending handoff compares against.
+    #[test]
+    fn a_private_session_switch_moves_the_handoff_epoch() {
+        on_core_event(&CoreEvent::NowPlaying(np(1.0, false)));
+        let before = private_epoch();
+        on_core_event(&CoreEvent::NowPlaying(np(1.0, true)));
+        assert!(private_epoch() > before);
+        let mid = private_epoch();
+        on_core_event(&CoreEvent::NowPlaying(np(1.0, false)));
+        assert!(private_epoch() > mid);
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! Android Auto göz atma ağacı (platformdan bağımsız, test edilebilir).
 //!
 //! Kotlin `MediaLibraryService` ağacı buradan alır: kök → Son çalınanlar, Beğenilenler,
-//! İndirilenler, Listeler (→ her liste). Bir şarkı seçilince o klasörün listesi o şarkıdan
+//! İndirilenler, Listeler (→ her liste). Kitaplık görünümü telefonla aynıdır: Beğenilenler
+//! bilgisayarların beğenileriyle birleşiktir, bilgisayara taşınmış yerel listeler yerelde
+//! gizlidir ve bilgisayardaki (ayna) listeler ayrıca gösterilir. Bir şarkı seçilince o klasörün listesi o şarkıdan
 //! başlayarak aynı çekirdekte çalar; ikinci bir kuyruk ya da çalar yoktur.
 //!
 //! Medya kimlikleri araçtan (güvenilmeyen bir denetleyiciden) geri gelir: burada katı biçimde
@@ -20,29 +22,44 @@ use serde::Serialize;
 pub const ROOT: &str = "root";
 /// Bir klasörde en çok bu kadar öğe gösterilir (araç ekranı için zaten fazlası).
 pub const MAX_CHILDREN: usize = 200;
-const MAX_ID_LEN: usize = 160;
+const MAX_ID_LEN: usize = 256;
 /// `browse` yanıtı: çekirdek çalışmıyor (depo yok). Kotlin bunu sürücüye "Flowy'yi telefonda
 /// bir kez aç" satırı olarak gösterir; `MediaBridge.BROWSE_OFFLINE` ile aynı olmalı.
 pub const OFFLINE: &str = "{\"offline\":true}";
 
 /// Ağaçtaki klasörler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Folder {
     Recent,
     Liked,
     Downloads,
     Playlists,
     Playlist(i64),
+    /// Bağlı bilgisayarın listesi (telefondaki ayna): `lan:<bilgisayar>:<liste>`.
+    Mirror {
+        host: String,
+        list: String,
+    },
+}
+
+/// Ayna liste kimliği: kısa ve yalnız harf, rakam, `_`, `-` (kimlik `|` ve `:` taşımaz).
+fn mirror_list_ok(list: &str) -> bool {
+    !list.is_empty()
+        && list.len() <= 64
+        && list
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 impl Folder {
-    fn id(self) -> String {
+    fn id(&self) -> String {
         match self {
             Self::Recent => "recent".into(),
             Self::Liked => "liked".into(),
             Self::Downloads => "downloads".into(),
             Self::Playlists => "playlists".into(),
             Self::Playlist(n) => format!("pl:{n}"),
+            Self::Mirror { host, list } => format!("lan:{host}:{list}"),
         }
     }
 
@@ -53,6 +70,16 @@ impl Folder {
             "liked" => Self::Liked,
             "downloads" => Self::Downloads,
             "playlists" => Self::Playlists,
+            _ if s.starts_with("lan:") => {
+                let (host, list) = s.strip_prefix("lan:")?.split_once(':')?;
+                if !flowy_store::is_uuid_like(host) || !mirror_list_ok(list) {
+                    return None;
+                }
+                Self::Mirror {
+                    host: host.to_string(),
+                    list: list.to_string(),
+                }
+            }
             _ => {
                 let n = s.strip_prefix("pl:")?;
                 if n.is_empty() || n.len() > 18 || !n.bytes().all(|b| b.is_ascii_digit()) {
@@ -157,7 +184,7 @@ fn text(s: &str, max: usize) -> String {
 }
 
 /// Bir klasörün şarkıları (en çok [`MAX_CHILDREN`]), ağaçta görünen sırayla.
-pub fn folder_tracks(store: &Store, folder: Folder) -> Vec<Track> {
+pub fn folder_tracks(store: &Store, folder: &Folder) -> Vec<Track> {
     let mut tracks = match folder {
         Folder::Recent => {
             // Aynı şarkı art arda çalındıysa bir kez görünür.
@@ -170,9 +197,17 @@ pub fn folder_tracks(store: &Store, folder: Folder) -> Vec<Track> {
                 .filter(|t| seen.insert(flowy_core::track_key(t)))
                 .collect()
         }
-        Folder::Liked => store.liked().unwrap_or_default(),
+        // Telefonla aynı görünüm: yerel beğeniler + bilgisayarların beğenileri.
+        Folder::Liked => crate::pages::library::liked_merged(store).unwrap_or_default(),
         Folder::Downloads => store.downloaded_tracks().unwrap_or_default(),
-        Folder::Playlist(id) => store.playlist_tracks(id).unwrap_or_default(),
+        Folder::Playlist(id) => store.playlist_tracks(*id).unwrap_or_default(),
+        Folder::Mirror { host, list } => store
+            .lan_mirror_playlist_entries_head(host, list, MAX_CHILDREN * 2)
+            .ok()
+            .and_then(|jsons| {
+                flowy_lan::mirror_entries_to_tracks(store, host, &jsons, MAX_CHILDREN).ok()
+            })
+            .unwrap_or_default(),
         Folder::Playlists => Vec::new(),
     };
     tracks.retain(|t| flowy_lan::handoff::handoff_ident_ok(&t.provider, &t.id));
@@ -200,33 +235,72 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
     }
     let folder = Folder::parse(parent)?;
     if folder == Folder::Playlists {
-        return Some(
-            store
-                .playlists()
+        let mut nodes: Vec<Node> = store
+            .playlists()
+            .unwrap_or_default()
+            .into_iter()
+            .take(MAX_CHILDREN)
+            .map(|p| Node {
+                id: Folder::Playlist(p.id).id(),
+                title: text(&p.name, 100),
+                subtitle: crate::i18n::tn("{n} şarkı", p.track_count as usize),
+                art: store
+                    .playlist_head(p.id, 1)
+                    .ok()
+                    .and_then(|h| h.first().map(https_art))
+                    .unwrap_or_default(),
+                playable: false,
+            })
+            .collect();
+        // Bilgisayardaki listeler (telefonun kitaplığındaki gibi, bilgisayar etiketiyle).
+        for host in store.lan_hosts().unwrap_or_default() {
+            for l in store
+                .lan_mirror_playlists(&host.host_id)
                 .unwrap_or_default()
-                .into_iter()
-                .take(MAX_CHILDREN)
-                .map(|p| Node {
-                    id: Folder::Playlist(p.id).id(),
-                    title: text(&p.name, 100),
-                    subtitle: crate::i18n::tn("{n} şarkı", p.track_count as usize),
-                    art: store
-                        .playlist_head(p.id, 1)
-                        .ok()
-                        .and_then(|h| h.first().map(https_art))
-                        .unwrap_or_default(),
+            {
+                if nodes.len() >= MAX_CHILDREN {
+                    break;
+                }
+                let f = Folder::Mirror {
+                    host: host.host_id.clone(),
+                    list: l.playlist_id.clone(),
+                };
+                if Folder::parse(&f.id()).as_ref() != Some(&f) {
+                    continue;
+                }
+                let art = store
+                    .lan_mirror_playlist_entries_head(&host.host_id, &l.playlist_id, 1)
+                    .ok()
+                    .and_then(|j| {
+                        flowy_lan::mirror_entries_to_tracks(store, &host.host_id, &j, 1).ok()
+                    })
+                    .and_then(|h| h.first().map(https_art))
+                    .unwrap_or_default();
+                nodes.push(Node {
+                    id: f.id(),
+                    title: text(&l.name, 100),
+                    subtitle: text(
+                        &format!(
+                            "{} · {}",
+                            text(&host.label, 48),
+                            crate::i18n::tn("{n} şarkı", l.track_count as usize)
+                        ),
+                        200,
+                    ),
+                    art,
                     playable: false,
-                })
-                .collect(),
-        );
+                });
+            }
+        }
+        return Some(nodes);
     }
     Some(
-        folder_tracks(store, folder)
+        folder_tracks(store, &folder)
             .iter()
             .enumerate()
             .map(|(i, t)| Node {
                 id: Item {
-                    folder,
+                    folder: folder.clone(),
                     index: i,
                     provider: t.provider.clone(),
                     id: t.id.clone(),
@@ -241,28 +315,28 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
     )
 }
 
-/// Çocukların JSON hâli (Kotlin bunu `MediaItem`'lara çevirir). Bilinmeyen kimlik: `[]`.
-pub fn children_json(store: &Store, parent: &str) -> String {
-    serde_json::to_string(&children(store, parent).unwrap_or_default())
-        .unwrap_or_else(|_| "[]".into())
+/// Çocukların JSON hâli (Kotlin bunu `MediaItem`'lara çevirir).
+pub fn nodes_json(nodes: &[Node]) -> String {
+    serde_json::to_string(nodes).unwrap_or_else(|_| "[]".into())
 }
 
 /// Seçilen öğenin çalınacak bağlamı: klasör listesi ve başlangıç sırası. Kimlikteki şarkı o
 /// sırada değilse (liste o arada değişti) listede aranır; bulunamazsa `None`.
 pub fn resolve_play(store: &Store, media_id: &str) -> Option<(Vec<Track>, usize, QueueSource)> {
     let item = Item::parse(media_id)?;
-    let tracks = folder_tracks(store, item.folder);
+    let tracks = folder_tracks(store, &item.folder);
     let matches = |t: &Track| t.provider == item.provider && t.id == item.id;
     let start = if tracks.get(item.index).is_some_and(matches) {
         item.index
     } else {
         tracks.iter().position(matches)?
     };
-    let source = match item.folder {
+    let source = match &item.folder {
         Folder::Recent => QueueSource::History,
         Folder::Liked => QueueSource::Liked,
         Folder::Downloads => QueueSource::Single,
         Folder::Playlist(n) => QueueSource::Playlist(format!("local:{n}")),
+        Folder::Mirror { .. } => QueueSource::Single,
         Folder::Playlists => return None,
     };
     Some((tracks, start, source))
@@ -287,8 +361,8 @@ pub fn browse(parent: &str) -> Option<String> {
     let Some(store) = store() else {
         return Some(OFFLINE.to_string());
     };
-    children(&store, parent)?;
-    Some(children_json(&store, parent))
+    // Ağaç bir kez kurulur: bilinmeyen kimlik `None`, başarılı sonuç doğrudan JSON'a çevrilir.
+    children(&store, parent).map(|nodes| nodes_json(&nodes))
 }
 
 /// Kotlin `onSetMediaItems`: seçilen öğeyi çalar. `true`: çekirdeğe gönderildi.
@@ -397,9 +471,105 @@ mod tests {
         assert_eq!(songs[1].title, "Yol 2");
         // The JSON Kotlin reads.
         let json: serde_json::Value =
-            serde_json::from_str(&children_json(&store, "liked")).unwrap();
+            serde_json::from_str(&nodes_json(&children(&store, "liked").unwrap())).unwrap();
         assert_eq!(json.as_array().unwrap().len(), 2);
         assert!(json[0].get("playable").is_some());
+    }
+
+    const HOST: &str = "11111111-1111-4111-8111-111111111111";
+
+    /// Bilgisayarı aynasıyla kurar: bir beğeni ve `list-1` listesinde bir şarkı.
+    fn with_mirror(store: &Store) {
+        store
+            .lan_host_put(&flowy_store::LanHostRecord {
+                host_id: HOST.into(),
+                label: "Masaüstü".into(),
+                address: "10.0.0.2".into(),
+                port: 1,
+                fingerprint: String::new(),
+                device_id: "dev".into(),
+                paired_at: 0,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+        let snap = store.lan_mirror_begin(HOST).unwrap();
+        let entry = |id: &str, title: &str| {
+            serde_json::json!({
+                "kind": "ref", "provider": "ytmusic", "id": id, "title": title,
+                "artists": ["A"], "album": null, "duration_ms": null
+            })
+            .to_string()
+        };
+        store
+            .lan_mirror_put_like(HOST, snap, 0, &entry("ytvideo0010", "PC beğenisi"))
+            .unwrap();
+        store
+            .lan_mirror_put_playlist(
+                HOST,
+                snap,
+                &flowy_store::MirrorPlaylist {
+                    playlist_id: "list-1".into(),
+                    name: "PC listesi".into(),
+                    track_count: 1,
+                },
+            )
+            .unwrap();
+        store
+            .lan_mirror_put_entry(HOST, snap, "list-1", 0, &entry("ytvideo0011", "PC şarkısı"))
+            .unwrap();
+        store.lan_mirror_activate(HOST, snap, 1, "dev").unwrap();
+    }
+
+    /// L1: araç, telefonla aynı birleşik kitaplığı gösterir ve oynatır.
+    #[test]
+    fn the_car_sees_the_same_merged_library_as_the_phone() {
+        let (store, pl) = store_with_library();
+        with_mirror(&store);
+        // Beğenilenler: yerel iki + bilgisayarın bir beğenisi.
+        let liked = children(&store, "liked").unwrap();
+        let titles: Vec<_> = liked.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(liked.len(), 3, "{titles:?}");
+        assert!(titles.contains(&"PC beğenisi"));
+        // Bilgisayara taşınmış yerel liste yerelde gizlidir, bilgisayardaki liste görünür.
+        store.set("lan.migrated_lists", &vec![pl]).unwrap();
+        let lists = children(&store, "playlists").unwrap();
+        assert_eq!(lists.len(), 1, "{lists:?}");
+        assert_eq!(lists[0].id, format!("lan:{HOST}:list-1"));
+        assert_eq!(lists[0].title, "PC listesi");
+        assert!(lists[0].subtitle.starts_with("Masaüstü"));
+        let songs = children(&store, &lists[0].id).unwrap();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].title, "PC şarkısı");
+        // Seçilen ayna şarkısı kendi listesinden çalınır; kimlik kısa sınırı aşmaz.
+        assert!(songs[0].id.len() < MAX_ID_LEN);
+        let (tracks, start, source) = resolve_play(&store, &songs[0].id).unwrap();
+        assert_eq!((tracks.len(), start, source), (1, 0, QueueSource::Single));
+        // Beğenilen bir bilgisayar şarkısı da çalınır.
+        let pc_like = liked.iter().find(|n| n.title == "PC beğenisi").unwrap();
+        assert!(resolve_play(&store, &pc_like.id).is_some());
+        // Kimlik katı ayrıştırılır.
+        for bad in [
+            "lan:x:list-1",
+            &format!("lan:{HOST}:"),
+            &format!("lan:{HOST}:a/b"),
+            &format!("lan:{HOST}"),
+        ] {
+            assert!(Folder::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    /// L2: `browse` ağacı bir kez kurar; bilinmeyen kimlik `None` kalır.
+    #[test]
+    fn the_tree_is_built_once_for_the_json() {
+        let (store, _) = store_with_library();
+        let nodes = children(&store, "liked").unwrap();
+        let json = nodes_json(&nodes);
+        let back: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.len(), nodes.len());
+        assert!(children(&store, "settings").is_none());
     }
 
     #[test]

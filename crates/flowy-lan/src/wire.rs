@@ -557,6 +557,9 @@ pub enum CmdOutcome {
     /// Permission was gone, the target does not accept control, or a guest lock applies.
     Denied,
     TargetOffline,
+    /// A handoff arrived and was allowed, but the player found nothing playable in it (every
+    /// track blocked or hidden): nothing started, the sender keeps playing.
+    Unplayable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

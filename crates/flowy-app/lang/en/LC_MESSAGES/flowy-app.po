@@ -7603,6 +7603,10 @@ msgstr "“{name}” will no longer be played"
 msgid "“{name}” cihazına ulaşılamadı"
 msgstr "Couldn’t reach “{name}”"
 
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
+msgstr "No playable song on “{name}”; playback continues here"
+
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
 msgstr "“{name}” added, scanning"

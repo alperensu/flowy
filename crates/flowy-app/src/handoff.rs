@@ -16,7 +16,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use flowy_core::{AppCommand, CommandGuard, QueueSnapshot, RepeatMode};
+use flowy_core::{AppCommand, CommandGuard, HandoffAck, QueueSnapshot, RepeatMode};
 use flowy_lan::wire::{CmdOutcome, HandoffPayload, HandoffTrack};
 use flowy_lan::{RemoteExec, execute_at_core};
 use flowy_plugin_api::{ArtistRef, Track};
@@ -213,23 +213,43 @@ pub fn apply_at_core(
     start: usize,
     ms: u64,
 ) -> CmdOutcome {
-    let cmd = AppCommand::PlayHandoff {
-        tracks,
-        start,
-        ms,
-        playing: payload.playing,
-        repeat: repeat_of(&payload.repeat),
+    let playing = payload.playing;
+    let repeat = repeat_of(&payload.repeat);
+    let probe = AppCommand::PlayHandoff {
+        tracks: Vec::new(),
+        start: 0,
+        ms: 0,
+        playing,
+        repeat,
+        accepted: None,
     };
-    if crate::listen_together::guest_blocks(&cmd) {
+    if crate::listen_together::guest_blocks(&probe) {
         return CmdOutcome::Denied;
     }
     let Some(handle) = crate::lan_live::core_handle() else {
         return CmdOutcome::TargetOffline;
     };
     execute_at_core(exec, Duration::from_secs(5), move |check| {
+        // "Uygulandı" ancak çekirdek çalınabilir bir sırayı gerçekten kabul edince söylenir:
+        // izin/son tarih denetimi yalnız `judge`, sonucu kabul bildirimi (`accepted`) verir.
+        let done = check.clone();
+        let cmd = AppCommand::PlayHandoff {
+            tracks,
+            start,
+            ms,
+            playing,
+            repeat,
+            accepted: Some(HandoffAck(Arc::new(move |ok| {
+                done.finish(if ok {
+                    CmdOutcome::Applied
+                } else {
+                    CmdOutcome::Unplayable
+                });
+            }))),
+        };
         handle.try_send(AppCommand::Guarded {
             cmd: Box::new(cmd),
-            guard: CommandGuard(Arc::new(move |current_gen| check.run(current_gen))),
+            guard: CommandGuard(Arc::new(move |current_gen| check.judge(current_gen))),
         })
     })
 }
@@ -404,10 +424,12 @@ fn send(key: &str, label: &str) -> String {
     } else {
         return t("Cihaz bulunamadı").to_string();
     };
-    let Some((snapshot, playing, repeat)) = crate::lan_live::playback_snapshot() else {
+    // Gizlilik denetimi, sıra, çalma durumu ve çalma nesli çekirdekte tek komutla alınır.
+    let Some((snap, private_epoch)) = crate::lan_live::playback_snapshot() else {
         return t("Devredilecek bir şey çalmıyor").to_string();
     };
-    let payload = match build_payload(&snapshot, playing, repeat, &peer) {
+    let sent_gen = snap.playback_gen;
+    let payload = match build_payload(&snap.queue, snap.playing, snap.repeat, &peer) {
         Ok(p) => p,
         Err(BuildError::Nothing) => return t("Devredilecek bir şey çalmıyor").to_string(),
         Err(BuildError::CurrentCannotTravel) => {
@@ -415,13 +437,22 @@ fn send(key: &str, label: &str) -> String {
         }
     };
     let done = || tf("Çalma “{name}” cihazında sürüyor", &[("name", &label)]);
+    // Özel oturum anlık görüntüden sonra açıldıysa devir hiç gönderilmez.
+    if crate::lan_live::private_epoch() != private_epoch {
+        return t("Devredilecek bir şey çalmıyor").to_string();
+    }
     match peer {
         Peer::Host { host_id } => {
             match crate::lan_live::send_handoff_to_host(&service, &host_id, payload) {
                 Ok(CmdOutcome::Applied) => {
-                    crate::lan_live::pause_here();
+                    // Yalnız gönderdiğimiz parça hâlâ çalıyorsa duraklar.
+                    crate::lan_live::pause_here_if_current(sent_gen);
                     done()
                 }
+                Ok(CmdOutcome::Unplayable) => tf(
+                    "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor",
+                    &[("name", &label)],
+                ),
                 Ok(CmdOutcome::Denied) => {
                     t("Bilgisayar çalmayı devralmaya izin vermiyor.").to_string()
                 }
@@ -454,12 +485,20 @@ fn send(key: &str, label: &str) -> String {
             // Telefon devri çaldığını bildirene kadar (en çok birkaç saniye) beklenir.
             while sent_at.elapsed() < CONFIRM_WAIT {
                 std::thread::sleep(Duration::from_millis(250));
+                // Özel oturum açıldı: henüz alınmamış devir geri çekilir, bu cihaz çalmayı sürdürür.
+                if crate::lan_live::private_epoch() != private_epoch {
+                    service.host().cancel_handoffs(&device_id);
+                    return tf(
+                        "“{name}” yanıt vermedi; çalma burada sürüyor",
+                        &[("name", &label)],
+                    );
+                }
                 if let Some(p) = service.host().device_presence(&device_id)
                     && p.age < sent_at.elapsed()
                     && presence_confirms(&p.report, &current, want_playing)
                 {
                     if want_playing {
-                        crate::lan_live::pause_here();
+                        crate::lan_live::pause_here_if_current(sent_gen);
                     }
                     return done();
                 }

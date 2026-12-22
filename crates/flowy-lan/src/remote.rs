@@ -95,6 +95,29 @@ impl CoreCheck {
     /// again (or after the waiter gave up) it returns false: a command never applies twice and
     /// never after the sender was told it expired.
     pub fn run(&self, current_gen: u64) -> bool {
+        self.decide(current_gen, true)
+    }
+
+    /// Like [`CoreCheck::run`], but a positive verdict is not reported to the sender yet: the
+    /// command is applied first and its real result is reported with [`CoreCheck::finish`]
+    /// (a handoff the player may still refuse, e.g. when every track is blocked). A refusal is
+    /// reported at once. The waiter's bounded wait still ends the request if `finish` is late.
+    pub fn judge(&self, current_gen: u64) -> bool {
+        self.decide(current_gen, false)
+    }
+
+    /// Reports how a command judged with [`CoreCheck::judge`] really ended. Only the first
+    /// report counts, and nothing is sent after the waiter gave up.
+    pub fn finish(&self, outcome: CmdOutcome) {
+        if self.0.state.load(Ordering::SeqCst) != DONE {
+            return;
+        }
+        if let Some(tx) = self.0.tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = tx.send(outcome);
+        }
+    }
+
+    fn decide(&self, current_gen: u64, report_ok: bool) -> bool {
         let inner = &self.0;
         if inner
             .state
@@ -105,6 +128,7 @@ impl CoreCheck {
         }
         let verdict = inner.exec.verdict(current_gen);
         let outcome = match verdict {
+            Ok(()) if !report_ok => return true,
             Ok(()) => CmdOutcome::Applied,
             Err(o) => o,
         };
@@ -211,6 +235,37 @@ mod tests {
             exec(Some(1), Duration::ZERO, no).verdict(9),
             Err(CmdOutcome::Denied)
         );
+    }
+
+    /// M2: a judged command is reported only when the core says how it really ended.
+    #[test]
+    fn a_judged_command_reports_the_real_result_and_a_refusal_at_once() {
+        for real in [CmdOutcome::Applied, CmdOutcome::Unplayable] {
+            let out = execute_at_core(
+                exec(None, Duration::from_secs(5), Arc::new(|| true)),
+                Duration::from_secs(2),
+                move |check| {
+                    std::thread::spawn(move || {
+                        assert!(check.judge(0));
+                        std::thread::sleep(Duration::from_millis(100));
+                        check.finish(real);
+                        // Only the first report counts.
+                        check.finish(CmdOutcome::Denied);
+                    });
+                    true
+                },
+            );
+            assert_eq!(out, real);
+        }
+        let out = execute_at_core(
+            exec(None, Duration::from_secs(5), Arc::new(|| false)),
+            Duration::from_secs(2),
+            |check| {
+                std::thread::spawn(move || assert!(!check.judge(0)));
+                true
+            },
+        );
+        assert_eq!(out, CmdOutcome::Denied);
     }
 
     #[test]
