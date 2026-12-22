@@ -8,6 +8,7 @@
 pub mod artist_stats;
 pub mod counter;
 mod error;
+pub mod formats;
 pub mod http;
 pub mod link;
 pub mod matching;

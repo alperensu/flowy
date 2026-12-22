@@ -1828,6 +1828,7 @@ dependencies = [
  "flowy-ytmusic",
  "httpdate",
  "keyring",
+ "quick-xml",
  "regex",
  "reqwest",
  "serde",
