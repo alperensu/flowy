@@ -7,6 +7,7 @@
 
 pub mod artist_stats;
 pub mod counter;
+pub mod draft;
 mod error;
 pub mod formats;
 pub mod http;
@@ -167,6 +168,62 @@ pub(crate) async fn match_track<S: TrackSearch>(
     match_track_with_rate_limit(search, src, backoff, &AtomicBool::new(false)).await
 }
 
+/// The source with title and artist swapped, when it has exactly one artist ("A - B"
+/// lines where the order is not known).
+fn swapped(src: &SourceTrack) -> Option<SourceTrack> {
+    let [artist] = src.artists.as_slice() else {
+        return None;
+    };
+    (!artist.trim().is_empty() && !src.title.trim().is_empty()).then(|| SourceTrack {
+        title: artist.clone(),
+        artists: vec![src.title.clone()],
+        album: src.album.clone(),
+        duration_ms: src.duration_ms,
+        isrc: None,
+        spotify_id: None,
+    })
+}
+
+/// Rank of an outcome when two readings of a line are compared.
+fn outcome_rank(o: &MatchOutcome) -> f32 {
+    match o {
+        MatchOutcome::Matched { confidence, .. } => 2.0 + confidence,
+        MatchOutcome::Uncertain { confidence, .. } => 1.0 + confidence,
+        MatchOutcome::NotFound => 0.0,
+        MatchOutcome::Failed { .. } => -1.0,
+    }
+}
+
+/// Like [`match_track_with_rate_limit`]; with `either_order` a line that did not match
+/// surely is also tried with artist and title swapped, and the better reading wins. The
+/// result is built from the swapped reading's tracks, so scoring stays unchanged.
+async fn match_track_ordered<S: TrackSearch>(
+    search: &S,
+    src: &SourceTrack,
+    backoff: Duration,
+    rate_limited: &AtomicBool,
+    either_order: bool,
+) -> MatchOutcome {
+    let first = match_track_with_rate_limit(search, src, backoff, rate_limited).await;
+    if !either_order
+        || matches!(
+            first,
+            MatchOutcome::Matched { .. } | MatchOutcome::Failed { .. }
+        )
+    {
+        return first;
+    }
+    let Some(alt) = swapped(src) else {
+        return first;
+    };
+    let second = match_track_with_rate_limit(search, &alt, backoff, rate_limited).await;
+    if outcome_rank(&second) > outcome_rank(&first) {
+        second
+    } else {
+        first
+    }
+}
+
 /// Tracks whether the current search is retrying a rate limit for the track timeout.
 async fn match_track_with_rate_limit<S: TrackSearch>(
     search: &S,
@@ -246,6 +303,8 @@ pub(crate) struct MatchConfig {
     /// A burst of search failures ends matching early with what is done (the rest is
     /// listed as failed and can be retried) instead of failing the whole import.
     pub keep_partial: bool,
+    /// Also try title and artist swapped for lines that did not match surely.
+    pub either_order: bool,
 }
 
 impl Default for MatchConfig {
@@ -255,6 +314,7 @@ impl Default for MatchConfig {
             track_timeout: TRACK_TIMEOUT,
             backoff: RETRY_BACKOFF,
             keep_partial: false,
+            either_order: false,
         }
     }
 }
@@ -297,6 +357,21 @@ pub(crate) async fn match_all<S: TrackSearch>(
     deadline: tokio::time::Instant,
     send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
 ) -> Result<MatchedAll, ImportError> {
+    match_all_sink(search, sources, cfg, deadline, send, None).await
+}
+
+/// Called with the source index and outcome of every track as soon as it finishes
+/// (also on a time-limit or failure stop), so a caller can save partial results.
+pub type OutcomeSink = Arc<dyn Fn(usize, &MatchOutcome) + Send + Sync>;
+
+pub(crate) async fn match_all_sink<S: TrackSearch>(
+    search: Arc<S>,
+    sources: Vec<SourceTrack>,
+    cfg: MatchConfig,
+    deadline: tokio::time::Instant,
+    send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
+    sink: Option<&OutcomeSink>,
+) -> Result<MatchedAll, ImportError> {
     let mut stopped = None;
     let total = sources.len();
     let mut outcomes: Vec<Option<MatchOutcome>> = vec![None; total];
@@ -310,7 +385,7 @@ pub(crate) async fn match_all<S: TrackSearch>(
             let rate_limited = AtomicBool::new(false);
             tokio::time::timeout(
                 cfg.track_timeout,
-                match_track_with_rate_limit(&*search, &src, cfg.backoff, &rate_limited),
+                match_track_ordered(&*search, &src, cfg.backoff, &rate_limited, cfg.either_order),
             )
             .await
             .unwrap_or_else(|_| MatchOutcome::Failed {
@@ -358,6 +433,9 @@ pub(crate) async fn match_all<S: TrackSearch>(
         // Rate-limited searches wait and retry; a burst of them is not "searches fail".
         if matches!(&out, MatchOutcome::Failed { reason, .. } if reason != RATE_LIMITED_REASON) {
             failures += 1;
+        }
+        if let Some(sink) = sink {
+            sink(i, &out);
         }
         outcomes[i] = Some(out);
         done += 1;
@@ -446,6 +524,16 @@ pub struct MatchBatch {
     pub items: Vec<ImportItem>,
     /// Set when matching stopped early (time limit); unfinished items are `Failed`.
     pub stopped: Option<String>,
+}
+
+/// Options of [`Importer::match_tracks_with`].
+#[derive(Clone, Default)]
+pub struct MatchOptions {
+    /// Lines of free text: also try artist and title swapped (see
+    /// [`SourceKind::either_order`]).
+    pub either_order: bool,
+    /// Sees every finished outcome with its source index.
+    pub sink: Option<OutcomeSink>,
 }
 
 /// Imports playlists from pasted links. Cheap to clone.
@@ -595,6 +683,20 @@ impl Importer {
         mpsc::UnboundedReceiver<ImportProgress>,
         JoinHandle<Result<MatchBatch, ImportError>>,
     ) {
+        self.match_tracks_with(sources, time_limit, MatchOptions::default())
+    }
+
+    /// [`Importer::match_tracks`] with options: swapped-order retry for free-text lines
+    /// and a sink that sees every finished outcome (used to save an unfinished import).
+    pub fn match_tracks_with(
+        &self,
+        sources: Vec<SourceTrack>,
+        time_limit: Duration,
+        opts: MatchOptions,
+    ) -> (
+        mpsc::UnboundedReceiver<ImportProgress>,
+        JoinHandle<Result<MatchBatch, ImportError>>,
+    ) {
         let (tx, rx) = mpsc::unbounded_channel();
         let yt = self.yt.clone();
         let handle = tokio::spawn(async move {
@@ -607,7 +709,11 @@ impl Importer {
                 total: sources.len(),
             })?;
             let deadline = tokio::time::Instant::now() + time_limit;
-            let m = match_all(yt, sources, MatchConfig::default(), deadline, &send).await?;
+            let cfg = MatchConfig {
+                either_order: opts.either_order,
+                ..MatchConfig::default()
+            };
+            let m = match_all_sink(yt, sources, cfg, deadline, &send, opts.sink.as_ref()).await?;
             let cap_msg = "En fazla 50 000 şarkı eşleştirilebilir".to_owned();
             let stopped = match (m.stopped, capped) {
                 (Some(r), true) => Some(format!("{r}; {cap_msg}")),
@@ -1270,6 +1376,7 @@ mod tests {
                     track_timeout: Duration::from_secs(60),
                     backoff: Duration::from_millis(1),
                     keep_partial: true,
+                    either_order: false,
                 };
                 match_all(
                     search2,
@@ -1400,6 +1507,7 @@ mod tests {
             track_timeout: timeout,
             backoff: NO_WAIT,
             keep_partial: false,
+            either_order: false,
         }
     }
 
@@ -1610,5 +1718,188 @@ mod tests {
         };
         let s = serde_json::to_string(&r).unwrap();
         assert_eq!(serde_json::from_str::<ImportItem>(&s).unwrap(), r);
+    }
+
+    // --- file lists: swapped order and resume ---
+
+    /// Search by keywords like a real engine: a catalog song is returned when its title
+    /// appears in the query, in any word order. Counts searches per title.
+    struct Catalog {
+        songs: Vec<Track>,
+        calls: Mutex<std::collections::HashMap<String, usize>>,
+        fail_once: Mutex<Vec<String>>,
+    }
+
+    impl Catalog {
+        fn new(n: usize) -> Arc<Catalog> {
+            Arc::new(Catalog {
+                songs: (0..n)
+                    .map(|i| {
+                        t(
+                            &format!("id{i}"),
+                            &format!("Titel{i}z"),
+                            &format!("Kunst{i}z"),
+                            200,
+                        )
+                    })
+                    .collect(),
+                calls: Mutex::new(Default::default()),
+                fail_once: Mutex::new(vec![]),
+            })
+        }
+        fn count(&self, title: &str) -> usize {
+            self.calls.lock().unwrap().get(title).copied().unwrap_or(0)
+        }
+    }
+
+    impl TrackSearch for Catalog {
+        async fn songs(&self, q: &str) -> ProviderResult<Vec<Track>> {
+            let hits: Vec<Track> = self
+                .songs
+                .iter()
+                .filter(|s| q.to_lowercase().contains(&s.title.to_lowercase()))
+                .cloned()
+                .collect();
+            for h in &hits {
+                *self
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .entry(h.title.clone())
+                    .or_default() += 1;
+                let mut f = self.fail_once.lock().unwrap();
+                if let Some(p) = f.iter().position(|x| *x == h.title) {
+                    f.remove(p);
+                    return Err(ProviderError::new(ErrorKind::Network, "x"));
+                }
+            }
+            Ok(hits)
+        }
+        async fn videos(&self, _q: &str) -> ProviderResult<Vec<Track>> {
+            Ok(vec![])
+        }
+    }
+
+    fn catalog_source(i: usize) -> SourceTrack {
+        SourceTrack {
+            title: format!("Titel{i}z"),
+            artists: vec![format!("Kunst{i}z")],
+            album: None,
+            duration_ms: Some(200_000),
+            isrc: None,
+            spotify_id: None,
+        }
+    }
+
+    fn swapped_source(i: usize) -> SourceTrack {
+        SourceTrack {
+            title: format!("Kunst{i}z"),
+            artists: vec![format!("Titel{i}z")],
+            ..catalog_source(i)
+        }
+    }
+
+    #[test]
+    fn free_text_lines_in_the_wrong_order_match_only_with_either_order() {
+        let rt = mt_rt();
+        for either in [false, true] {
+            let cat = Catalog::new(3);
+            let cfg = MatchConfig {
+                either_order: either,
+                ..cfg(Duration::from_secs(5))
+            };
+            let sources = vec![catalog_source(0), swapped_source(1), swapped_source(2)];
+            let send = |_p: ImportProgress| Ok(());
+            let m = rt
+                .block_on(match_all(cat.clone(), sources, cfg, far(), &send))
+                .unwrap();
+            let matched: Vec<bool> = m
+                .items
+                .iter()
+                .map(|i| matches!(i.outcome, MatchOutcome::Matched { .. }))
+                .collect();
+            if either {
+                assert_eq!(matched, [true, true, true]);
+            } else {
+                assert_eq!(matched, [true, false, false]);
+            }
+            // The right order is never searched twice (no swapped retry after a match).
+            assert_eq!(cat.count("Titel0z"), 1);
+        }
+    }
+
+    #[test]
+    fn interrupted_import_resumes_without_searching_finished_songs_again() {
+        use crate::draft::Draft;
+        let rt = mt_rt();
+        let cat = Catalog::new(12);
+        // Titel3z fails (network, also on its retry); the run is cut after eight songs.
+        // Failing twice defeats the one retry inside the run.
+        cat.fail_once
+            .lock()
+            .unwrap()
+            .extend(["Titel3z".into(), "Titel3z".into()]);
+        let all: Vec<SourceTrack> = (0..12).map(catalog_source).collect();
+        let mut draft = Draft::new(SourceKind::M3u, "Liste".into(), all);
+        let key = draft.key();
+        let draft = Arc::new(Mutex::new(std::mem::replace(
+            &mut draft,
+            Draft::new(SourceKind::M3u, String::new(), vec![]),
+        )));
+        let sink: OutcomeSink = {
+            let d = draft.clone();
+            Arc::new(move |i, o| d.lock().unwrap().record(i, o.clone()))
+        };
+        let first: Vec<SourceTrack> = draft.lock().unwrap().sources[..8].to_vec();
+        let send = |_p: ImportProgress| Ok(());
+        rt.block_on(match_all_sink(
+            cat.clone(),
+            first,
+            cfg(Duration::from_secs(5)),
+            far(),
+            &send,
+            Some(&sink),
+        ))
+        .unwrap();
+        // "Restart": only the saved JSON survives.
+        let json = draft.lock().unwrap().encode().unwrap();
+        let mut resumed = Draft::decode(&json).unwrap();
+        assert_eq!(resumed.key(), key);
+        assert_eq!(
+            resumed.pending(),
+            [3, 8, 9, 10, 11],
+            "failed + never started"
+        );
+        let pending = resumed.pending();
+        let sources = resumed.pending_sources();
+        let m = rt
+            .block_on(match_all(
+                cat.clone(),
+                sources,
+                cfg(Duration::from_secs(5)),
+                far(),
+                &send,
+            ))
+            .unwrap();
+        let items = m.items;
+        resumed.apply_batch(&pending, items.clone());
+        let after = resumed.clone();
+        resumed.apply_batch(&pending, items);
+        assert_eq!(resumed, after, "applying a batch twice changes nothing");
+        assert!(resumed.pending().is_empty());
+        let result = resumed.to_result(None);
+        assert_eq!(result.items.len(), 12);
+        assert!(
+            result
+                .items
+                .iter()
+                .all(|i| matches!(i.outcome, MatchOutcome::Matched { .. }))
+        );
+        // Every finished song was searched once; the failed one twice in the first run
+        // (search + retry) and once more on resume.
+        for i in 0..12 {
+            let n = cat.count(&format!("Titel{i}z"));
+            assert_eq!(n, if i == 3 { 3 } else { 1 }, "Titel{i}z");
+        }
     }
 }

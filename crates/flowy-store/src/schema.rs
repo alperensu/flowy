@@ -868,6 +868,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
     }
+    tx.execute_batch(crate::alternatives::IMPORT_DRAFTS_TABLE)?;
     tx.execute_batch(&versioned_triggers_sql())?;
     tx.execute_batch(&backfill_sql())?;
     if !had_fts {

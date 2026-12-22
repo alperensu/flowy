@@ -1,5 +1,6 @@
-//! Two small side tables kept outside the numbered migrations (see `ENSURED_TABLES`):
-//! the user's "play another recording" choice per track, and how an imported track was matched.
+//! Small side tables kept outside the numbered migrations (see `ENSURED_TABLES`):
+//! the user's "play another recording" choice per track, how an imported track was matched,
+//! and unfinished list imports (`import_drafts`, created by [`IMPORT_DRAFTS_TABLE`]).
 
 use rusqlite::{OptionalExtension, params};
 
@@ -150,5 +151,208 @@ impl Store {
             .optional()
             .ok()
             .flatten()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unfinished imports ("sürdür"): one row per source list, state kept as opaque JSON
+// ---------------------------------------------------------------------------
+
+/// Created idempotently by `schema::migrate` (a new table changes no existing data and
+/// claims no `user_version`).
+pub(crate) const IMPORT_DRAFTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS import_drafts (
+        draft_key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        total INTEGER NOT NULL,
+        done INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        state_json TEXT NOT NULL
+    );";
+
+/// Drafts kept; the oldest ones go when a new one is saved.
+pub const MAX_IMPORT_DRAFTS: usize = 5;
+/// Drafts not touched for this long (seconds) are dropped on pruning: 30 days.
+pub const IMPORT_DRAFT_MAX_AGE_SECS: i64 = 30 * 24 * 3600;
+
+/// Header of a saved import (without its state).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportDraftInfo {
+    pub key: String,
+    pub kind: String,
+    pub title: String,
+    pub total: u32,
+    pub done: u32,
+    pub updated_at: i64,
+}
+
+impl Store {
+    /// Saves (replaces) the draft of one import. `state_json` is opaque to the store.
+    pub fn save_import_draft(
+        &self,
+        key: &str,
+        kind: &str,
+        title: &str,
+        total: u32,
+        done: u32,
+        state_json: &str,
+    ) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO import_drafts
+                 (draft_key, kind, title, total, done, created_at, updated_at, state_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)
+             ON CONFLICT(draft_key) DO UPDATE SET
+                 kind = excluded.kind, title = excluded.title, total = excluded.total,
+                 done = excluded.done, updated_at = excluded.updated_at,
+                 state_json = excluded.state_json",
+            params![key, kind, title, total, done, now, state_json],
+        )?;
+        tx.execute(
+            "DELETE FROM import_drafts WHERE draft_key IN (
+                 SELECT draft_key FROM import_drafts
+                 ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?1)",
+            params![MAX_IMPORT_DRAFTS as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Saved imports, newest first (state not loaded).
+    pub fn import_drafts(&self) -> Vec<ImportDraftInfo> {
+        let conn = self.conn();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT draft_key, kind, title, total, done, updated_at FROM import_drafts
+             ORDER BY updated_at DESC, rowid DESC",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map([], |r| {
+            Ok(ImportDraftInfo {
+                key: r.get(0)?,
+                kind: r.get(1)?,
+                title: r.get(2)?,
+                total: r.get::<_, i64>(3)?.clamp(0, i64::from(u32::MAX)) as u32,
+                done: r.get::<_, i64>(4)?.clamp(0, i64::from(u32::MAX)) as u32,
+                updated_at: r.get(5)?,
+            })
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    }
+
+    pub fn import_draft_state(&self, key: &str) -> Option<String> {
+        self.conn()
+            .query_row(
+                "SELECT state_json FROM import_drafts WHERE draft_key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn delete_import_draft(&self, key: &str) -> anyhow::Result<bool> {
+        let n = self.conn().execute(
+            "DELETE FROM import_drafts WHERE draft_key = ?1",
+            params![key],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Drops drafts older than [`IMPORT_DRAFT_MAX_AGE_SECS`]; returns how many.
+    pub fn prune_import_drafts(&self) -> anyhow::Result<usize> {
+        let cutoff = self.now() - IMPORT_DRAFT_MAX_AGE_SECS;
+        Ok(self.conn().execute(
+            "DELETE FROM import_drafts WHERE updated_at < ?1",
+            params![cutoff],
+        )?)
+    }
+
+    /// Creates the playlist, adds its songs and removes the import's draft in ONE
+    /// transaction: after a crash either the list exists and the draft is gone, or neither
+    /// happened (so a resumed import can never create the list twice).
+    pub fn create_import_playlist(
+        &self,
+        name: &str,
+        tracks: &[flowy_plugin_api::Track],
+        draft_key: Option<&str>,
+    ) -> anyhow::Result<i64> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let id = crate::library::create_playlist_in(&tx, name, None, now)?;
+        crate::library::add_to_playlist_in(&tx, id, tracks, now)?;
+        if let Some(key) = draft_key {
+            tx.execute(
+                "DELETE FROM import_drafts WHERE draft_key = ?1",
+                params![key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+
+    fn track(id: &str) -> flowy_plugin_api::Track {
+        flowy_plugin_api::Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: vec![],
+            album: None,
+            duration_ms: Some(200_000),
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn drafts_are_upserted_listed_pruned_and_deleted() {
+        let st = Store::open_in_memory().unwrap();
+        assert!(st.import_drafts().is_empty());
+        st.save_import_draft("k1", "M3u", "Liste", 10, 2, "{\"a\":1}")
+            .unwrap();
+        st.save_import_draft("k1", "M3u", "Liste", 10, 7, "{\"a\":2}")
+            .unwrap();
+        let d = st.import_drafts();
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].total, d[0].done), (10, 7));
+        assert_eq!(st.import_draft_state("k1").as_deref(), Some("{\"a\":2}"));
+        assert_eq!(st.import_draft_state("none"), None);
+        for i in 0..8 {
+            st.save_import_draft(&format!("n{i}"), "M3u", "x", 1, 0, "{}")
+                .unwrap();
+        }
+        assert_eq!(st.import_drafts().len(), MAX_IMPORT_DRAFTS);
+        assert_eq!(st.prune_import_drafts().unwrap(), 0);
+        assert!(st.delete_import_draft("n7").unwrap());
+        assert!(!st.delete_import_draft("n7").unwrap());
+    }
+
+    #[test]
+    fn creating_the_list_removes_the_draft_atomically_and_only_once() {
+        let st = Store::open_in_memory().unwrap();
+        st.save_import_draft("k", "M3u", "L", 2, 2, "{}").unwrap();
+        let id = st
+            .create_import_playlist("Liste", &[track("a"), track("b")], Some("k"))
+            .unwrap();
+        assert!(st.import_drafts().is_empty());
+        assert_eq!(st.playlist_tracks(id).unwrap().len(), 2);
+        // A later, unrelated creation without a draft leaves other drafts alone.
+        st.save_import_draft("other", "M3u", "L", 1, 1, "{}")
+            .unwrap();
+        st.create_import_playlist("Başka", &[track("c")], None)
+            .unwrap();
+        assert_eq!(st.import_drafts().len(), 1);
     }
 }
