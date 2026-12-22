@@ -55,6 +55,8 @@ struct DevCtl {
     playlist_ids: Vec<i64>,
     device_ids: Vec<String>,
     revoke_confirm: Option<String>,
+    /// Backups the user was shown in the clear-backups question (only these are deleted).
+    clear_ids: Vec<i64>,
     hosts: Vec<LanHostRecord>,
     host_busy: HashSet<String>,
     host_failed: HashMap<String, HostFail>,
@@ -149,6 +151,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             playlist_ids: Vec::new(),
             device_ids: Vec::new(),
             revoke_confirm: None,
+            clear_ids: Vec::new(),
             hosts: Vec::new(),
             host_busy: HashSet::new(),
             host_failed: HashMap::new(),
@@ -1155,6 +1158,7 @@ impl DevCtl {
         if let Some(ui) = ui.upgrade() {
             let s = ui.global::<DevicesState>();
             s.set_mig_available(ready || hidden > 0);
+            s.set_mig_ready(ready);
             s.set_mig_hidden(hidden);
         }
     }
@@ -1552,12 +1556,14 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            let n = service
+            let ids: Vec<i64> = service
                 .receiver()
                 .store()
                 .lan_deleted_backups()
-                .map_or(0, |b| b.len());
+                .map_or_else(|_| Vec::new(), |b| b.iter().map(|x| x.id).collect());
+            let n = ids.len();
             post_ctl(move |c| {
+                c.clear_ids = ids;
                 if let Some(ui) = c.ui() {
                     let text = if n == 0 {
                         t("Silinecek liste yedeği yok").to_string()
@@ -1582,8 +1588,15 @@ impl DevCtl {
             ui.global::<DevicesState>()
                 .set_clear_confirm_text(SharedString::new());
         }
+        // Only the backups the question named go; one made meanwhile stays.
+        let ids = std::mem::take(&mut self.clear_ids);
         std::thread::spawn(move || {
-            let _ = service.receiver().store().lan_discard_deleted_backups(None);
+            for id in ids {
+                let _ = service
+                    .receiver()
+                    .store()
+                    .lan_discard_deleted_backups(Some(id));
+            }
             post_ctl(|c| c.reload_devices());
         });
     }

@@ -1010,6 +1010,17 @@ impl LanReceiver {
                 break;
             }
             let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+            // While an op that left earlier has no answer yet the host may have applied it:
+            // its log entry must survive, so nothing is acknowledged for pruning meanwhile.
+            let confirmed = if self
+                .store
+                .lan_outbox_has_unconfirmed_sent(host_id, &ids)
+                .map_err(other)?
+            {
+                0
+            } else {
+                confirmed
+            };
             let body = OpsRequestBody {
                 client_id: client_id.clone(),
                 acked_through: confirmed,

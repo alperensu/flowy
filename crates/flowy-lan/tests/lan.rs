@@ -4563,6 +4563,10 @@ mod account {
         fx.receiver.refresh(&hid).unwrap();
         assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
         assert_eq!(fx.recv_store.lan_migration_hidden_count(), 0);
+        // The account moves to a second computer: the wizard does not come back by itself.
+        let host2 = uid_n(4242);
+        fx.recv_store.lan_set_account_home(&host2).ok();
+        assert!(!fx.recv_store.lan_migration_due());
     }
 
     #[test]
