@@ -1219,6 +1219,7 @@ impl Controller {
                 | AppCommand::StartRadio(_)
                 | AppCommand::Preview(_)
                 | AppCommand::RestoreQueue { .. }
+                | AppCommand::PlayHandoff { .. }
                 | AppCommand::EndSharedPlayback
         ) {
             self.shared_playback = false;
@@ -1229,6 +1230,7 @@ impl Controller {
                 | AppCommand::PlayTrack(_)
                 | AppCommand::PlayTrackAt { .. }
                 | AppCommand::PlaySharedContext { .. }
+                | AppCommand::PlayHandoff { .. }
                 | AppCommand::Next
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
@@ -1283,6 +1285,13 @@ impl Controller {
                     self.enter_current_at(true, playing, ms);
                 }
             }
+            AppCommand::PlayHandoff {
+                tracks,
+                start,
+                ms,
+                playing,
+                repeat,
+            } => self.play_handoff(tracks, start, ms, playing, repeat),
             AppCommand::EndSharedPlayback => {}
             AppCommand::AddGuestSuggestion { session, track } => {
                 let id = track.id.clone();
@@ -3201,6 +3210,42 @@ impl Controller {
         self.prepare_play_context();
         self.queue.set_context(vec![track], 0, QueueSource::Single);
         self.smart_context_changed();
+        self.enter_current_at(true, playing, ms);
+    }
+
+    /// "Bu cihazda devam et": the handed queue in its order, the start track at `ms`. Blocked
+    /// songs and hidden artists are skipped like in any context (the start moves on, and then
+    /// starts from the beginning).
+    fn play_handoff(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+        ms: u64,
+        playing: bool,
+        repeat: RepeatMode,
+    ) {
+        if start >= tracks.len() {
+            return;
+        }
+        let hidden = self.hidden_set();
+        let start_key = track_key(&tracks[start]);
+        let (tracks, start) = Self::without_hidden_artists(tracks, start, &hidden);
+        let Some((tracks, start)) = self.playable_context(tracks, start) else {
+            self.toast("Sırada çalınabilir şarkı yok");
+            return;
+        };
+        // The position only belongs to the track the other device was playing.
+        let ms = if track_key(&tracks[start]) == start_key {
+            ms
+        } else {
+            0
+        };
+        self.prepare_play_context();
+        self.queue
+            .set_shared_context(tracks, start, QueueSource::Single, None);
+        self.queue.set_repeat(repeat);
+        self.queue.set_smart(false);
+        self.smart_reset();
         self.enter_current_at(true, playing, ms);
     }
 

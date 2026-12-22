@@ -1583,6 +1583,7 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
         cmd,
         AppCommand::PlayContext { .. }
             | AppCommand::PlayTrack(_)
+            | AppCommand::PlayHandoff { .. }
             | AppCommand::Next
             | AppCommand::Prev
             | AppCommand::TogglePlay

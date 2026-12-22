@@ -1,0 +1,85 @@
+import { Theme, Motion, Phone } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
+
+// "Bu cihazda devam et": eşleşmiş, bağlı ve izinli Flowy cihazları. Rust `refresh` ile listeyi
+// doldurur; `pick` seçilen satırın sırasını alır (anahtar Rust'ta tutulur, arayüze gelmez).
+export struct HandoffTarget {
+    key: string,
+    label: string,
+}
+
+export global HandoffState {
+    in property <[HandoffTarget]> targets;
+    // Telefon alt sayfası için: hedef adları + en sonda "Cihaz ayarları".
+    in property <[string]> sheet-options;
+    callback refresh();
+    callback pick(int);
+}
+
+component TargetRow inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: Phone.active ? 52px : 40px;
+    border-radius: 10px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039);
+    animate background { duration: ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        Image {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("../icons/monitor-smartphone.svg");
+            colorize: Theme.accent;
+            accessible-role: none;
+        }
+        Text {
+            text: root.text;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 10px;
+        activate => { root.clicked(); }
+    }
+}
+
+// Masaüstü cihaz panelindeki bölüm: başlık, açıklama ve hedef satırları.
+export component HandoffSection inherits VerticalLayout {
+    spacing: 8px;
+    Text {
+        text: @tr("Bu cihazda devam et");
+        font-family: Theme.font-text;
+        font-size: Theme.fs-15;
+        font-weight: 600;
+        color: Theme.text;
+    }
+    Text {
+        text: HandoffState.targets.length > 0
+            ? @tr("Sıra ve konum seçtiğin cihaza geçer; çalma orada sürer.")
+            : @tr("Eşleşmiş ve bağlı başka bir Flowy cihazı yok. Cihazları Ayarlar > Cihazlarım'dan eşleştir.");
+        font-family: Theme.font-text;
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    for t[i] in HandoffState.targets: TargetRow {
+        text: t.label;
+        clicked => { HandoffState.pick(i); }
+    }
+}

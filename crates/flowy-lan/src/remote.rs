@@ -65,6 +65,15 @@ pub trait RemoteHandler: Send + Sync {
     /// Called on a blocking worker of the host, never on its reactor and never under its gate
     /// or a store lock. Blocks at most a few seconds.
     fn execute(&self, exec: RemoteExec) -> CmdOutcome;
+
+    /// Continues another device's playback here ("Bu cihazda devam et"). `exec` carries the
+    /// requester, the deadline and the live permission check exactly as for a command (its `op`
+    /// is `Play` and means nothing else); `payload` was validated by the host. Same threading
+    /// rules as [`RemoteHandler::execute`]. A handler that does not take handoffs refuses them.
+    fn handoff(&self, exec: RemoteExec, payload: crate::handoff::HandoffPayload) -> CmdOutcome {
+        let _ = (exec, payload);
+        CmdOutcome::Denied
+    }
 }
 
 const PENDING: u8 = 0;

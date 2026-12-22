@@ -9,8 +9,9 @@ use reqwest::redirect::Policy;
 
 use crate::tls::{FINGERPRINT_MISMATCH, pinned_client_config};
 use crate::wire::{
-    CLIENT_ID_HEADER, CatalogPage, ErrorBody, EventsResponse, HelloResponse, MAX_CATALOG_BYTES,
-    MAX_COVER_BYTES, MAX_EVENTS_BYTES, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES,
+    CAP_HANDOFF, CAPS_HEADER, CLIENT_ID_HEADER, CatalogPage, ErrorBody, EventsResponse,
+    EventsResponseRaw, HandoffRequestOut, HelloResponse, MAX_CATALOG_BYTES, MAX_COVER_BYTES,
+    MAX_EVENTS_BYTES, MAX_HANDOFF_BODY, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES,
     MAX_REMOTE_BODY, OpsRequestBody, OpsResponseBody, PairRequest, PairResponse, PresenceReport,
     RemoteReply, RemoteRequestOut,
 };
@@ -285,6 +286,7 @@ impl LanClient {
         let resp = self
             .authed(self.http.get(format!("{}/v2/hello", self.base)))
             .header(CLIENT_ID_HEADER, client_id)
+            .header(CAPS_HEADER, CAP_HANDOFF)
             .send()
             .map_err(LanError::from_reqwest)?;
         if !resp.status().is_success() {
@@ -299,6 +301,7 @@ impl LanClient {
     pub fn hello(&self) -> Result<HelloResponse, LanError> {
         let resp = self
             .authed(self.http.get(format!("{}/v2/hello", self.base)))
+            .header(CAPS_HEADER, CAP_HANDOFF)
             .send()
             .map_err(LanError::from_reqwest)?;
         if !resp.status().is_success() {
@@ -335,7 +338,9 @@ impl LanClient {
             return Err(Self::fail(resp));
         }
         let body = read_limited(resp, MAX_EVENTS_BYTES)?;
-        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+        serde_json::from_slice::<EventsResponseRaw>(&body)
+            .map(EventsResponseRaw::into_known)
+            .map_err(|e| LanError::Protocol(e.to_string()))
     }
 
     /// `POST /v2/presence`: what this device plays (bounded to what the host accepts).
@@ -364,6 +369,26 @@ impl LanClient {
         }
         let resp = self
             .authed(self.http.post(format!("{}/v2/remote", self.base)))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, 4 * 1024)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+    }
+
+    /// `POST /v2/handoff`: asks the host to continue this device's playback. The answer is the
+    /// outcome at the host's execution point.
+    pub fn post_handoff(&self, req: &HandoffRequestOut) -> Result<RemoteReply, LanError> {
+        let body = serde_json::to_vec(req).map_err(|e| LanError::Other(e.to_string()))?;
+        if body.len() > MAX_HANDOFF_BODY {
+            return Err(LanError::Protocol("devir çok büyük".into()));
+        }
+        let resp = self
+            .authed(self.http.post(format!("{}/v2/handoff", self.base)))
             .header("Content-Type", "application/json")
             .body(body)
             .send()

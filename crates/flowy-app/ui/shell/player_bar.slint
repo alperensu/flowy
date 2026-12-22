@@ -395,6 +395,14 @@ export component PlayerBar inherits GlassPanel {
                 tip: @tr("Şimdi çalan paneli");
                 clicked => { AppState.toggle-panel(); }
             }
+            // Cihaz seçici: eşleşmiş Flowy cihazına devir ve ses çıkışı.
+            IconButton {
+                icon: @image-url("../icons/monitor-smartphone.svg");
+                active: AppState.devices-open;
+                label: @tr("Cihazlar");
+                tip: @tr("Bu cihazda devam et");
+                clicked => { AppState.queue-open = false; AppState.devices-open = !AppState.devices-open; }
+            }
             IconButton {
                 icon: @image-url("../icons/list-music.svg");
                 active: AppState.queue-open;

@@ -7,6 +7,7 @@ mod audio;
 mod client;
 pub mod discovery;
 mod gateway;
+pub mod handoff;
 mod hub;
 mod interfaces;
 mod pairing;

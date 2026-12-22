@@ -16,9 +16,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use flowy_core::{AppCommand, CommandGuard, ControllerHandle, CoreEvent, NowPlaying, RepeatMode};
+use flowy_core::{
+    AppCommand, CommandGuard, ControllerHandle, CoreEvent, NowPlaying, QueueSnapshot, RepeatMode,
+};
 use flowy_lan::wire::{
-    CmdOutcome, LanRemoteOp, LiveEvent, PresenceReport, PresenceTrack, RemoteRequestOut, RepeatWire,
+    CAP_HANDOFF, CmdOutcome, HandoffPayload, HandoffRequestOut, LanRemoteOp, LiveEvent,
+    PresenceReport, PresenceTrack, RemoteRequestOut, RepeatWire,
 };
 use flowy_lan::{
     LanError, RemoteExec, RemoteHandler,
@@ -123,6 +126,8 @@ struct Live {
     host_presence: HashMap<String, (PresenceReport, Instant)>,
     /// Bilgisayara komut gönderebilir miyiz (rıza + izin).
     can_control: HashMap<String, bool>,
+    /// Bilgisayar çalma devrini (`handoff_v1`) biliyor mu (son `hello`'dan).
+    host_handoff: HashMap<String, bool>,
     /// Hostun komutlarında tekrar koruması: (host, oturum) → (son `n`, son kullanım sırası).
     /// Her host için en çok [`MAX_CMD_SESSIONS_PER_HOST`] oturum tutulur (en eski atılır).
     last_cmd: HashMap<(String, String), (u64, u64)>,
@@ -158,6 +163,7 @@ fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> R {
         position: (0, None, Instant::now()),
         host_presence: HashMap::new(),
         can_control: HashMap::new(),
+        host_handoff: HashMap::new(),
         last_cmd: HashMap::new(),
         cmd_tick: 0,
         host_epoch: HashMap::new(),
@@ -172,6 +178,38 @@ pub fn set_handle(h: ControllerHandle) {
 
 fn handle() -> Option<ControllerHandle> {
     with_live(|l| l.handle.clone())
+}
+
+/// Çekirdeğe giden kanal (çalma devri de korumalı komutla buradan uygulanır).
+pub(crate) fn core_handle() -> Option<ControllerHandle> {
+    handle()
+}
+
+/// Devir için bu cihazın çaldığı: sıranın anlık görüntüsü (çalan ilk sırada, konumla), çalıyor
+/// mu ve tekrar kipi. Özel oturumda ya da çalan yoksa `None`.
+pub fn playback_snapshot() -> Option<(QueueSnapshot, bool, RepeatMode)> {
+    let (h, np) = with_live(|l| (l.handle.clone(), l.now.clone()));
+    let (h, np) = (h?, np?);
+    if np.private_session || np.track.is_none() {
+        return None;
+    }
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    h.send(AppCommand::SnapshotQueue(tx));
+    let snap = rx.recv_timeout(Duration::from_secs(2)).ok().flatten()?;
+    let playing = matches!(np.state, flowy_audio::PlaybackState::Playing);
+    Some((snap, playing, np.repeat))
+}
+
+/// Devir karşıda sürünce bu cihaz duraklar.
+pub fn pause_here() {
+    if let Some(h) = handle() {
+        h.send(AppCommand::Pause);
+    }
+}
+
+/// Bağlı bilgisayar çalma devrini biliyor mu.
+pub fn host_takes_handoff(host_id: &str) -> bool {
+    with_live(|l| l.host_handoff.get(host_id).copied().unwrap_or(false))
 }
 
 pub fn accepting_control() -> bool {
@@ -262,6 +300,7 @@ fn forget_state(host_id: &str) {
     with_live(|l| {
         l.host_presence.remove(host_id);
         l.can_control.remove(host_id);
+        l.host_handoff.remove(host_id);
         l.host_epoch.remove(host_id);
         l.last_cmd.retain(|(h, _), _| h != host_id);
         l.stops.remove(host_id);
@@ -286,6 +325,10 @@ pub fn on_host_forgotten(host_id: &str) {
 pub struct AppHandler;
 
 impl RemoteHandler for AppHandler {
+    fn handoff(&self, exec: RemoteExec, payload: HandoffPayload) -> CmdOutcome {
+        crate::handoff::receive_on_host(exec, payload)
+    }
+
     fn execute(&self, exec: RemoteExec) -> CmdOutcome {
         let cmd = op_to_cmd(exec.op, android());
         // Birlikte dinlemede konuk kilidi arayüzle birebir aynı kuralla uygulanır.
@@ -304,23 +347,19 @@ impl RemoteHandler for AppHandler {
     }
 }
 
-/// Hostun gönderdiği bir komut (telefonda): rıza, bağlantı, tekrar ve izin dönemi denetimi,
-/// sonra bu bilgisayarın sınırlı kuyruğuna. `true`: kuyruğa alındı.
-#[allow(clippy::too_many_arguments)]
-fn run_host_command(
-    host_id: &str,
-    queue: &std::sync::mpsc::SyncSender<RemoteExec>,
-    session: String,
-    n: u64,
-    ttl_ms: u64,
-    expect_gen: Option<u64>,
-    cmd_epoch: u64,
-    op: LanRemoteOp,
-) -> bool {
+/// Bir bilgisayarın komut kuyruğundaki iş: oynatma komutu ya da çalma devri.
+pub(crate) enum Job {
+    Op(RemoteExec),
+    Handoff(RemoteExec, Box<HandoffPayload>),
+}
+
+/// Hostun gönderdiği bir komut ya da devir (telefonda) yürütülmeye aday mı: rıza açık, oturum
+/// kimliği biçimli, bağlantı ve izin dönemi aynı, `n` bu oturumda yeni.
+fn accept_host_command(host_id: &str, session: String, n: u64, cmd_epoch: u64) -> bool {
     if !accepting_control() || !flowy_store::is_uuid_like(&session) {
         return false;
     }
-    let fresh = with_live(|l| {
+    with_live(|l| {
         // Bağlantı yoksa (unutuldu) ya da komut eski izin döneminden kaldıysa yürütülmez.
         if l.host_epoch.get(host_id) != Some(&cmd_epoch) {
             return false;
@@ -352,21 +391,70 @@ fn run_host_command(
         } else {
             false
         }
-    });
-    if !fresh {
-        return false;
-    }
+    })
+}
+
+/// Kabul edilmiş bir komutun yürütme noktası denetimiyle birlikte hâli.
+fn host_exec(
+    host_id: &str,
+    op: LanRemoteOp,
+    expect_gen: Option<u64>,
+    ttl_ms: u64,
+    cmd_epoch: u64,
+) -> RemoteExec {
     let link = LINK_EPOCH.load(Ordering::SeqCst);
     let host = host_id.to_string();
-    let exec = RemoteExec {
+    RemoteExec {
         requester: flowy_lan::wire::FROM_HOST.to_string(),
         op,
         expect_gen,
         deadline: Instant::now() + Duration::from_millis(ttl_ms.min(10_000)),
         // Yürütme noktasında yeniden okunur: rıza, bağlantı dönemi ve bilgisayarın izin dönemi.
         permitted: Arc::new(move || command_permitted(&host, link, cmd_epoch)),
+    }
+}
+
+/// Hostun gönderdiği bir komut (telefonda): rıza, bağlantı, tekrar ve izin dönemi denetimi,
+/// sonra bu bilgisayarın sınırlı kuyruğuna. `true`: kuyruğa alındı.
+#[allow(clippy::too_many_arguments)]
+fn run_host_command(
+    host_id: &str,
+    queue: &std::sync::mpsc::SyncSender<Job>,
+    session: String,
+    n: u64,
+    ttl_ms: u64,
+    expect_gen: Option<u64>,
+    cmd_epoch: u64,
+    op: LanRemoteOp,
+) -> bool {
+    if !accept_host_command(host_id, session, n, cmd_epoch) {
+        return false;
+    }
+    let exec = host_exec(host_id, op, expect_gen, ttl_ms, cmd_epoch);
+    queue.try_send(Job::Op(exec)).is_ok()
+}
+
+/// Hostun gönderdiği çalma devri (telefonda): komutla aynı denetimler, yük yeniden doğrulanır.
+fn run_host_handoff(
+    host_id: &str,
+    queue: &std::sync::mpsc::SyncSender<Job>,
+    session: String,
+    n: u64,
+    ttl_ms: u64,
+    cmd_epoch: u64,
+    payload: HandoffPayload,
+) -> bool {
+    // Karşıdan gelen yük, host doğrulamış olsa da burada yeniden denetlenir.
+    let Some(payload) = payload.validated() else {
+        return false;
     };
-    queue.try_send(exec).is_ok()
+    if !accept_host_command(host_id, session, n, cmd_epoch) {
+        return false;
+    }
+    let exec = host_exec(host_id, LanRemoteOp::Play, None, ttl_ms, cmd_epoch);
+    queue
+        .try_send(Job::Handoff(exec, Box::new(payload)))
+        .is_ok()
 }
 
 /// Telefondaki yürütme noktası denetimi: rıza açık, bağlantı aynı dönemde, bilgisayar hâlâ
@@ -397,6 +485,28 @@ pub fn send_to_host(
             target: flowy_lan::wire::TARGET_HOST.to_string(),
             expect_gen,
             op,
+        })
+        .map(|r| r.outcome)
+}
+
+/// Bilgisayara çalma devri gönderir (telefondan masaüstüne). Sonuç: hostun yürütme noktası.
+pub fn send_handoff_to_host(
+    service: &LanService,
+    host_id: &str,
+    payload: HandoffPayload,
+) -> Result<CmdOutcome, LanError> {
+    let client = service.receiver().client(host_id)?;
+    let session = SESSION
+        .get_or_init(|| uuid::Uuid::new_v4().to_string())
+        .clone();
+    let n = CMD_N.fetch_add(1, Ordering::SeqCst) + 1;
+    client
+        .post_handoff(&HandoffRequestOut {
+            session,
+            n,
+            expires_in_ms: 5_000,
+            target: flowy_lan::wire::TARGET_HOST.to_string(),
+            payload,
         })
         .map(|r| r.outcome)
 }
@@ -613,15 +723,25 @@ impl LoopCtx {
 /// sessizce biter; v1 çalışmaya devam eder.
 fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
     // Bu bilgisayarın komutları tek iş parçacığında, sınırlı kuyrukla, sırayla çalışır.
-    let (queue, jobs) = std::sync::mpsc::sync_channel::<RemoteExec>(CMD_QUEUE);
-    std::thread::Builder::new()
-        .name("flowy-lan-live-cmd".into())
-        .spawn(move || {
-            for exec in jobs {
-                AppHandler.execute(exec);
-            }
-        })
-        .ok();
+    let (queue, jobs) = std::sync::mpsc::sync_channel::<Job>(CMD_QUEUE);
+    {
+        let (service, host) = (ctx.service.clone(), ctx.host_id.clone());
+        std::thread::Builder::new()
+            .name("flowy-lan-live-cmd".into())
+            .spawn(move || {
+                for job in jobs {
+                    match job {
+                        Job::Op(exec) => {
+                            AppHandler.execute(exec);
+                        }
+                        Job::Handoff(exec, payload) => {
+                            crate::handoff::receive_on_device(&service, &host, exec, *payload);
+                        }
+                    }
+                }
+            })
+            .ok();
+    }
     let mut failures = 0usize;
     let mut discovery: Option<Discovery> = None;
     while !ctx.stop.load(Ordering::SeqCst) && ctx.host_exists() {
@@ -641,6 +761,12 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
                 }
                 discovery = None;
                 note_host_state(&ctx.host_id, &ctx.stop, h.perms.epoch, h.perms.control);
+                let handoff = h.caps.iter().any(|c| c == CAP_HANDOFF);
+                with_live(|l| {
+                    if !ctx.stop.load(Ordering::SeqCst) {
+                        l.host_handoff.insert(ctx.host_id.clone(), handoff);
+                    }
+                });
                 LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
                 // İlk yoklama: host bilinmeyen `since` için anlık görüntü (resync) yollar.
                 let mut since = u64::MAX;
@@ -657,6 +783,7 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
                 with_live(|l| {
                     l.host_presence.remove(&ctx.host_id);
                     l.can_control.remove(&ctx.host_id);
+                    l.host_handoff.remove(&ctx.host_id);
                     l.host_epoch.remove(&ctx.host_id);
                 });
                 crate::pages::devices::live_changed();
@@ -695,7 +822,7 @@ fn poll_until_broken(
     ctx: &LoopCtx,
     client: &flowy_lan::LanClient,
     since: &mut u64,
-    queue: &std::sync::mpsc::SyncSender<RemoteExec>,
+    queue: &std::sync::mpsc::SyncSender<Job>,
     mut edits: bool,
 ) -> Result<(), ()> {
     while !ctx.stop.load(Ordering::SeqCst) {
@@ -765,6 +892,23 @@ fn poll_until_broken(
                         expect_gen,
                         perm_epoch,
                         op,
+                    );
+                }
+                LiveEvent::Handoff {
+                    session,
+                    n,
+                    ttl_ms,
+                    perm_epoch,
+                    payload,
+                } => {
+                    useful |= run_host_handoff(
+                        &ctx.host_id,
+                        queue,
+                        session,
+                        n,
+                        ttl_ms,
+                        perm_epoch,
+                        payload,
                     );
                 }
                 LiveEvent::Keepalive => {}
@@ -948,15 +1092,22 @@ mod tests {
     const SESSION_A: &str = "11111111-1111-4111-8111-111111111111";
 
     fn queue() -> (
-        std::sync::mpsc::SyncSender<RemoteExec>,
-        std::sync::mpsc::Receiver<RemoteExec>,
+        std::sync::mpsc::SyncSender<Job>,
+        std::sync::mpsc::Receiver<Job>,
     ) {
         std::sync::mpsc::sync_channel(CMD_QUEUE)
     }
 
+    fn op_exec(job: Job) -> RemoteExec {
+        match job {
+            Job::Op(e) => e,
+            Job::Handoff(..) => panic!("komut bekleniyordu"),
+        }
+    }
+
     fn run(
         host: &str,
-        tx: &std::sync::mpsc::SyncSender<RemoteExec>,
+        tx: &std::sync::mpsc::SyncSender<Job>,
         session: &str,
         n: u64,
         epoch: u64,
@@ -988,14 +1139,14 @@ mod tests {
         assert!(!run(host, &tx, SESSION_A, 1, 7));
         assert!(!run(host, &tx, SESSION_A, 2, 6));
         assert!(!run(host, &tx, "not-a-uuid", 1, 7));
-        let exec = rx.try_recv().unwrap();
+        let exec = op_exec(rx.try_recv().unwrap());
         assert!((exec.permitted)());
         // The host turned control off and on again: the epoch moved, the delivered command dies.
         note_host_state(host, &stop, 8, true);
         assert!(!(exec.permitted)());
         // Forgetting the host kills what is still in flight and clears its state.
         assert!(run(host, &tx, SESSION_A, 2, 8));
-        let exec = rx.try_recv().unwrap();
+        let exec = op_exec(rx.try_recv().unwrap());
         assert!((exec.permitted)());
         let flag = Arc::new(AtomicBool::new(false));
         with_live(|l| l.stops.insert(host.to_string(), flag.clone()));
@@ -1007,6 +1158,57 @@ mod tests {
         // A stopped loop cannot write state back.
         assert!(!note_host_state(host, &flag, 9, true));
         assert_eq!(host_epoch(host), None);
+    }
+
+    /// A handoff from the computer passes the same consent, replay and epoch checks as a
+    /// command, shares its replay window, and an invalid payload never reaches the queue.
+    #[test]
+    fn a_host_handoff_is_judged_like_a_command() {
+        use flowy_lan::wire::{HandoffPayload, HandoffTrack};
+        let host = "test-host-handoff";
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = queue();
+        let payload = HandoffPayload {
+            tracks: vec![HandoffTrack {
+                provider: "ytmusic".into(),
+                id: "ytvideo0001".into(),
+                title: "Şarkı".into(),
+                artist: "Sanatçı".into(),
+                duration_ms: Some(1_000),
+            }],
+            index: 0,
+            position_ms: 500,
+            playing: true,
+            repeat: "off".into(),
+        };
+        let send = |n: u64, epoch: u64, p: HandoffPayload| {
+            run_host_handoff(host, &tx, SESSION_A.to_string(), n, 5_000, epoch, p)
+        };
+        // No link: refused.
+        assert!(!send(1, 3, payload.clone()));
+        note_host_state(host, &stop, 3, true);
+        assert!(send(1, 3, payload.clone()));
+        // Replay and an older epoch: refused.
+        assert!(!send(1, 3, payload.clone()));
+        assert!(!send(2, 2, payload.clone()));
+        // A malformed payload is refused before the replay window moves.
+        let mut bad = payload.clone();
+        bad.tracks[0].id = "../../x".into();
+        assert!(!send(5, 3, bad));
+        assert!(send(2, 3, payload.clone()));
+        match rx.try_recv().unwrap() {
+            Job::Handoff(exec, p) => {
+                assert_eq!(*p, payload);
+                assert!((exec.permitted)());
+                // The computer changed the permission: the queued handoff dies at its
+                // execution point.
+                note_host_state(host, &stop, 4, true);
+                assert!(!(exec.permitted)());
+            }
+            Job::Op(_) => panic!("devir bekleniyordu"),
+        }
+        on_host_forgotten(host);
+        assert!(!host_takes_handoff(host));
     }
 
     /// F4: sessions per host and queued commands are bounded.

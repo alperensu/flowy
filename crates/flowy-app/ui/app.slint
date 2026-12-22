@@ -44,6 +44,7 @@ import { Flight } from "components/flight.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscroll.slint";
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
+import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
@@ -54,6 +55,7 @@ export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
+export { HandoffState, HandoffTarget }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");
@@ -695,9 +697,13 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 HorizontalLayout {
-                    Text { text: @tr("Çıkış aygıtı"); font-size: Theme.fs-20; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: @tr("Cihazlar"); font-size: Theme.fs-20; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                     IconButton { icon: @image-url("icons/x.svg"); label: @tr("Kapat"); clicked => { AppState.devices-open = false; } }
                 }
+                // Eşleşmiş Flowy cihazlarına çalma devri (LAN).
+                HandoffSection { }
+                Rectangle { height: 1px; background: Theme.glass-border; }
+                Text { text: @tr("Çıkış aygıtı"); font-family: Theme.font-text; font-size: Theme.fs-15; color: Theme.text; font-weight: 600; }
                 for label[i] in SettingsState.output-options: PillButton {
                     text: label;
                     enabled: !device-stack.cooldown;
@@ -711,6 +717,10 @@ export component AppWindow inherits Window {
             }
             property <bool> cooldown;
             Timer { interval: 1000ms; running: device-stack.cooldown; triggered => { device-stack.cooldown = false; } }
+            // Panel açıkken devir hedefleri tazelenir (bağlanan/kopan cihazlar).
+            property <bool> shown: AppState.devices-open;
+            changed shown => { if self.shown { HandoffState.refresh(); } }
+            Timer { interval: 3000ms; running: device-stack.shown; triggered => { HandoffState.refresh(); } }
         }
 
         // Birlikte dinle çubuğu: çalar çubuğuyla aynı cam panel dili (GlassPanel, tema boşlukları,

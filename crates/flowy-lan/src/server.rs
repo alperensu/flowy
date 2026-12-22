@@ -40,16 +40,18 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 
 use crate::account::{AccountErr, AccountQuery, account_page};
+use crate::handoff::caps_have_handoff;
 use crate::hub::{Begin, LiveHub, QueueError, RateKind};
 use crate::pairing::{Attempt, PairApproval, PairApprover, Pairing, PairingOffer};
 use crate::remote::{RemoteExec, RemoteHandler};
 use crate::stream::{HostBody, TimedIo, pump_reader};
 use crate::tls::HostIdentity;
 use crate::wire::{
-    CAP_LIBRARY_OPS, CLIENT_ID_HEADER, CatalogPage, CatalogRow, CmdOutcome, DEFAULT_COMMAND_TTL_MS,
-    DEFAULT_PAGE, ErrorBody, EventsResponse, FROM_HOST, HelloLimits, HelloPerms, HelloResponse,
-    LanRemoteOp, LiveEvent, MAX_ACCOUNT_PLAYLISTS, MAX_CONNECTIONS, MAX_COVER_BYTES,
-    MAX_EVENTS_BYTES, MAX_HEADER_BYTES, MAX_LONG_POLLS, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PAGE,
+    CAP_HANDOFF, CAP_LIBRARY_OPS, CAPS_HEADER, CLIENT_ID_HEADER, CatalogPage, CatalogRow,
+    CmdOutcome, DEFAULT_COMMAND_TTL_MS, DEFAULT_PAGE, ErrorBody, EventsResponse, FROM_HOST,
+    HandoffPayload, HandoffRequestIn, HelloLimits, HelloPerms, HelloResponse, LanRemoteOp,
+    LiveEvent, MAX_ACCOUNT_PLAYLISTS, MAX_CONNECTIONS, MAX_COVER_BYTES, MAX_EVENTS_BYTES,
+    MAX_HANDOFF_BODY, MAX_HEADER_BYTES, MAX_LONG_POLLS, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PAGE,
     MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE,
     MAX_WAIT_SECS, OpsRequestBody, OpsResponseBody, PAIR_WINDOW_SECS, PROTO_V2, PairRequest,
     PairResponse, PairingString, PresenceReport, RemoteReply, RemoteRequestIn, TARGET_HOST,
@@ -83,6 +85,10 @@ pub enum SendError {
     Offline,
     #[error("cihazın komut kuyruğu dolu")]
     Busy,
+    #[error("cihaz çalma devrini desteklemiyor")]
+    Unsupported,
+    #[error("devredilecek sıra geçersiz")]
+    Invalid,
 }
 
 /// A device's last presence as the host holds it.
@@ -606,6 +612,47 @@ impl LanHost {
             })
     }
 
+    /// The device said on its last `hello` that it can continue a playback handed to it.
+    pub fn device_takes_handoff(&self, device_id: &str) -> bool {
+        self.shared.hub.handoff_capable(device_id)
+    }
+
+    /// Asks a device to continue this computer's playback ("Bu cihazda devam et"). The same
+    /// gates as [`LanHost::send_command`] (device active with control on, online), plus the
+    /// device must have announced the handoff capability and the payload must validate. The
+    /// host cannot see the result: the device's next presence shows it.
+    pub fn send_handoff(&self, device_id: &str, payload: HandoffPayload) -> Result<(), SendError> {
+        let Some(payload) = payload.validated() else {
+            return Err(SendError::Invalid);
+        };
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        match self.shared.store.lan_device_permissions(device_id) {
+            Ok(Some((true, true))) => {}
+            _ => return Err(SendError::Denied),
+        }
+        if !self.shared.hub.handoff_capable(device_id) {
+            return Err(SendError::Unsupported);
+        }
+        let now = Instant::now();
+        if !self.shared.hub.polled_within(device_id, ONLINE_WITHIN, now) {
+            return Err(SendError::Offline);
+        }
+        let n = self.shared.cmd_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.shared
+            .hub
+            .push_handoff(
+                device_id,
+                &self.shared.cmd_session,
+                n,
+                now + Duration::from_millis(DEFAULT_COMMAND_TTL_MS),
+                payload,
+            )
+            .map_err(|e| match e {
+                QueueError::Busy => SendError::Busy,
+                QueueError::Full => SendError::Offline,
+            })
+    }
+
     /// The current catalog revision (recomputed now).
     pub fn catalog_revision(&self) -> anyhow::Result<i64> {
         current_revision(&self.shared, true)
@@ -786,7 +833,7 @@ async fn route(
     }
     let v2_method = match path.as_str() {
         "/v2/hello" | "/v2/events" => Some(Method::GET),
-        "/v2/presence" | "/v2/remote" | "/v2/library/ops" => Some(Method::POST),
+        "/v2/presence" | "/v2/remote" | "/v2/handoff" | "/v2/library/ops" => Some(Method::POST),
         _ => None,
     };
     let known = path == "/v1/catalog" || path.starts_with("/v1/tracks/") || v2_method.is_some();
@@ -817,6 +864,14 @@ async fn route(
                 .headers()
                 .get(CLIENT_ID_HEADER)
                 .map(|v| v.to_str().ok().map(str::to_string));
+            // What the device can take (only the handoff is looked at): remembered until its
+            // next hello, a revoke or a restart.
+            let handoff = req
+                .headers()
+                .get(CAPS_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(caps_have_handoff);
+            shared.hub.note_handoff_cap(&device_id, handoff);
             return hello_route(shared, device_id, client).await;
         }
         "/v2/library/ops" => return ops_route(shared, device_id, req).await,
@@ -825,6 +880,7 @@ async fn route(
         }
         "/v2/presence" => return presence_route(shared, device_id, req).await,
         "/v2/remote" => return remote_route(shared, device_id, req).await,
+        "/v2/handoff" => return handoff_route(shared, device_id, req).await,
         _ => {}
     }
     if path == "/v1/catalog" {
@@ -1647,10 +1703,16 @@ async fn hello_route(shared: Arc<Shared>, device: String, client: Option<Option<
                 edits: may_edit,
                 epoch,
             },
-            caps: ["events", "presence", "remote_basic", CAP_LIBRARY_OPS]
-                .iter()
-                .map(|c| c.to_string())
-                .collect(),
+            caps: [
+                "events",
+                "presence",
+                "remote_basic",
+                CAP_LIBRARY_OPS,
+                CAP_HANDOFF,
+            ]
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
             server_now_ms: now_ms(),
             limits: HelloLimits {
                 max_presence_bytes: MAX_PRESENCE_BYTES,
@@ -2233,35 +2295,112 @@ async fn remote_route(shared: Arc<Shared>, device: String, req: Request<Incoming
             .finish_command(&device, &cmd.session, cmd.n, CmdOutcome::TargetOffline);
         return reply(CmdOutcome::TargetOffline);
     };
-    let permitted: Arc<dyn Fn() -> bool + Send + Sync> = {
-        let (sh, dev) = (shared.clone(), device.clone());
-        Arc::new(move || {
-            let stopped = sh
-                .stopped
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .load(Ordering::SeqCst);
-            if stopped {
-                return false;
-            }
-            // Nothing changed since the command was accepted: still allowed. Anything changed:
-            // read the permission again (no gate, no wait).
-            sh.perm_epoch.load(Ordering::SeqCst) == epoch
-                || matches!(
-                    sh.store.lan_device_permissions(&dev),
-                    Ok(Some((true, true)))
-                )
-        })
-    };
     let exec = RemoteExec {
         requester: device.clone(),
         op: cmd.op,
         expect_gen: cmd.expect_gen,
         deadline: now + Duration::from_millis(cmd.ttl_ms),
-        permitted,
+        // Nothing changed since the command was accepted: still allowed. Anything changed: the
+        // permission is read again (no gate, no wait).
+        permitted: live_permission(&shared, &device, epoch),
     };
     // No gate, no store lock and no reactor time while the player decides.
     let outcome = tokio::task::spawn_blocking(move || handler.execute(exec))
+        .await
+        .unwrap_or(CmdOutcome::TargetOffline);
+    shared
+        .hub
+        .finish_command(&device, &cmd.session, cmd.n, outcome);
+    reply(outcome)
+}
+
+/// The live permission check of a command or handoff a device sent: the host still runs and the
+/// device is still active with control on. Nothing changed since acceptance: still allowed
+/// without a store read.
+fn live_permission(
+    shared: &Arc<Shared>,
+    device: &str,
+    epoch: u64,
+) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    let (sh, dev) = (shared.clone(), device.to_string());
+    Arc::new(move || {
+        let stopped = sh
+            .stopped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .load(Ordering::SeqCst);
+        if stopped {
+            return false;
+        }
+        sh.perm_epoch.load(Ordering::SeqCst) == epoch
+            || matches!(
+                sh.store.lan_device_permissions(&dev),
+                Ok(Some((true, true)))
+            )
+    })
+}
+
+/// `POST /v2/handoff`: a device asks the host to continue its playback. Same gates as
+/// `/v2/remote` (control permission, command budget, reader slot, replay window, permission
+/// re-read at the execution point), its own body limit and strict payload check.
+async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
+    let perms = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+    };
+    let epoch = match perms {
+        Ok(Ok((epoch, true))) => epoch,
+        Ok(Ok((_, false))) => return err_resp(control_off()),
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    };
+    let now = Instant::now();
+    if !shared.hub.allow(&device, RateKind::Command, now) {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    let Some(_reader) = take_ticket(&shared, &device, false) else {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "busy"));
+    };
+    let bytes = match read_body(req, MAX_HANDOFF_BODY).await {
+        Ok(b) => b,
+        Err(e) => return err_resp(e),
+    };
+    drop(_reader);
+    let bad = || err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return bad();
+    };
+    let Some(cmd) = HandoffRequestIn::parse(&value) else {
+        return bad();
+    };
+    if cmd.target != TARGET_HOST {
+        return bad();
+    }
+    match shared.hub.begin_command(&device, &cmd.session, cmd.n) {
+        Begin::Replay(o) => return reply(o),
+        Begin::Stale => return reply(CmdOutcome::Stale),
+        Begin::Run => {}
+    }
+    let handler = shared
+        .handler
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(handler) = handler else {
+        shared
+            .hub
+            .finish_command(&device, &cmd.session, cmd.n, CmdOutcome::TargetOffline);
+        return reply(CmdOutcome::TargetOffline);
+    };
+    let exec = RemoteExec {
+        requester: device.clone(),
+        op: LanRemoteOp::Play,
+        expect_gen: None,
+        deadline: now + Duration::from_millis(cmd.ttl_ms),
+        permitted: live_permission(&shared, &device, epoch),
+    };
+    let payload = cmd.payload;
+    let outcome = tokio::task::spawn_blocking(move || handler.handoff(exec, payload))
         .await
         .unwrap_or(CmdOutcome::TargetOffline);
     shared

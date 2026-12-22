@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 use crate::wire::{
-    CmdOutcome, FROM_HOST, LanRemoteOp, LiveEvent, MAX_EVENTS_PER_POLL,
+    CmdOutcome, FROM_HOST, HandoffPayload, LanRemoteOp, LiveEvent, MAX_EVENTS_PER_POLL,
     MAX_QUEUED_COMMANDS_PER_TARGET, PresenceReport,
 };
 
@@ -113,6 +113,8 @@ struct Inner {
     presence: HashMap<String, (PresenceReport, Instant)>,
     windows: HashMap<(String, String), Window>,
     rates: HashMap<(String, RateKind), VecDeque<Instant>>,
+    /// Devices that announced the handoff capability on `hello` (bounded like the queues).
+    handoff_caps: HashSet<String>,
 }
 
 pub(crate) struct LiveHub {
@@ -323,6 +325,62 @@ impl LiveHub {
         Ok(())
     }
 
+    /// Queues a handoff for a device (the host asking the device to continue its playback).
+    /// It counts, expires and dies with the permission epoch like a command.
+    pub(crate) fn push_handoff(
+        &self,
+        device: &str,
+        session: &str,
+        n: u64,
+        deadline: Instant,
+        payload: HandoffPayload,
+    ) -> Result<(), QueueError> {
+        let mut g = self.lock();
+        let seq_next = g.seq + 1;
+        {
+            let q = g.lock_free_queue(device)?;
+            if q.commands() >= MAX_QUEUED_COMMANDS_PER_TARGET {
+                return Err(QueueError::Busy);
+            }
+        }
+        g.seq = seq_next;
+        let epoch = g.epochs.get(device).copied().unwrap_or(0);
+        let ev = LiveEvent::Handoff {
+            session: session.to_string(),
+            n,
+            ttl_ms: 0,
+            perm_epoch: epoch,
+            payload,
+        };
+        let bytes = size_of(&ev);
+        let q = g.lock_free_queue(device)?;
+        q.push(Queued {
+            seq: seq_next,
+            event: ev,
+            bytes,
+            kind: Kind::Command,
+            expires: Some(deadline),
+            epoch,
+        });
+        drop(g);
+        self.notify.notify_waiters();
+        Ok(())
+    }
+
+    /// The device said on `hello` whether it can take a handoff.
+    pub(crate) fn note_handoff_cap(&self, device: &str, capable: bool) {
+        let mut g = self.lock();
+        if !capable {
+            g.handoff_caps.remove(device);
+        } else if g.handoff_caps.contains(device) || g.handoff_caps.len() < MAX_DEVICES * 2 {
+            g.handoff_caps.insert(device.to_string());
+        }
+    }
+
+    pub(crate) fn handoff_capable(&self, device: &str) -> bool {
+        self.lock().handoff_caps.contains(device)
+    }
+
     // ----- delivery -----
 
     /// What a device's long poll may return now. Events the client already has (`seq <= since`)
@@ -410,6 +468,22 @@ impl LiveHub {
                     expect_gen: *expect_gen,
                     perm_epoch: *perm_epoch,
                     op: *op,
+                },
+                (
+                    LiveEvent::Handoff {
+                        session,
+                        n,
+                        perm_epoch,
+                        payload,
+                        ..
+                    },
+                    Some(deadline),
+                ) => LiveEvent::Handoff {
+                    session: session.clone(),
+                    n: *n,
+                    ttl_ms: deadline.saturating_duration_since(now).as_millis() as u64,
+                    perm_epoch: *perm_epoch,
+                    payload: payload.clone(),
                 },
                 (LiveEvent::CatalogHint { revision, .. }, _) if !edits => LiveEvent::CatalogHint {
                     revision: *revision,
@@ -529,6 +603,7 @@ impl LiveHub {
         g.presence.remove(device);
         g.queues.remove(device);
         g.epochs.remove(device);
+        g.handoff_caps.remove(device);
         g.windows.retain(|(r, _), _| r != device);
         g.rates.retain(|(d, _), _| d != device);
         drop(g);

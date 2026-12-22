@@ -161,6 +161,58 @@ fn shared_shuffle_restores_upcoming_order_after_the_host_advances() {
     ));
 }
 
+/// "Bu cihazda devam et": the handed queue keeps its order (even with shuffle on here), the
+/// start track loads at the handed position and play state, repeat applies, and nothing of a
+/// shared session is set up.
+#[test]
+fn a_handoff_keeps_the_queue_order_position_and_repeat() {
+    let r = rig();
+    r.handle.send(AppCommand::SetShuffle(true));
+    r.play(&["x", "y"]);
+    r.sink
+        .wait_for("first load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let tracks: Vec<_> = ["a", "b", "c", "d"].into_iter().map(track).collect();
+    r.handle.send(AppCommand::PlayHandoff {
+        tracks: tracks.clone(),
+        start: 1,
+        ms: 61_500,
+        playing: true,
+        repeat: flowy_core::RepeatMode::All,
+    });
+    let expected: Vec<_> = tracks[2..].to_vec();
+    r.wait_event(
+        "handed queue in order",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.starts_with(&expected)),
+    );
+    assert!(matches!(
+        r.sink.wait_for(
+            "handed load",
+            |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a"))
+        ),
+        PlayerCommand::Load {
+            start_ms: 61_500,
+            autoplay: true,
+            ..
+        }
+    ));
+    r.wait_event("repeat all, shuffle off", |e| {
+        matches!(e, CoreEvent::NowPlaying(n)
+            if n.repeat == flowy_core::RepeatMode::All
+                && !n.shuffle
+                && n.track.as_ref().is_some_and(|t| t.id == "b"))
+    });
+    // An out-of-range start changes nothing.
+    r.handle.send(AppCommand::PlayHandoff {
+        tracks: vec![track("z")],
+        start: 3,
+        ms: 0,
+        playing: true,
+        repeat: flowy_core::RepeatMode::Off,
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(!r.sink.loads().iter().any(|u| u.ends_with("z.m4a")));
+}
+
 #[test]
 fn near_end_preloads_the_next_track() {
     let r = rig();

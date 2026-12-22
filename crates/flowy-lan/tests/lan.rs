@@ -2106,8 +2106,8 @@ mod live {
     use super::*;
     use flowy_lan::discovery::Discovery;
     use flowy_lan::wire::{
-        CmdOutcome, EventsResponse, LanRemoteOp, LiveEvent, PresenceReport, PresenceTrack,
-        RemoteRequestOut,
+        CmdOutcome, EventsResponse, HandoffPayload, HandoffRequestOut, HandoffTrack, LanRemoteOp,
+        LiveEvent, PresenceReport, PresenceTrack, RemoteRequestOut,
     };
     use flowy_lan::{CoreCheck, RemoteExec, RemoteHandler, execute_at_core};
     use std::sync::Mutex;
@@ -2122,6 +2122,7 @@ mod live {
         delay_ms: Arc<AtomicU64>,
         gen_now: Arc<AtomicU64>,
         requesters: Arc<Mutex<Vec<String>>>,
+        handoffs: Mutex<Vec<HandoffPayload>>,
     }
 
     impl SimCore {
@@ -2133,6 +2134,7 @@ mod live {
                 delay_ms: Arc::default(),
                 gen_now: Arc::new(AtomicU64::new(1)),
                 requesters: Arc::default(),
+                handoffs: Mutex::default(),
             });
             let (ex, dl, g, rq) = (
                 core.executed.clone(),
@@ -2162,6 +2164,17 @@ mod live {
             execute_at_core(exec, Duration::from_secs(3), |c| {
                 self.tx.lock().unwrap().send(c).is_ok()
             })
+        }
+
+        /// The handoff runs through the same execution point; what was applied is recorded.
+        fn handoff(&self, exec: RemoteExec, payload: HandoffPayload) -> CmdOutcome {
+            let out = execute_at_core(exec, Duration::from_secs(3), |c| {
+                self.tx.lock().unwrap().send(c).is_ok()
+            });
+            if out == CmdOutcome::Applied {
+                self.handoffs.lock().unwrap().push(payload);
+            }
+            out
         }
     }
 
@@ -2855,6 +2868,223 @@ mod live {
         );
         let r = l.client.poll_events(r.seq, 1).unwrap();
         assert!(only_hint_or_keepalive(&r));
+    }
+
+    // ----- handoff ("Bu cihazda devam et") -----
+
+    fn handoff_payload() -> HandoffPayload {
+        let t = |id: &str, title: &str| HandoffTrack {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: title.into(),
+            artist: "Sanatçı".into(),
+            duration_ms: Some(200_000),
+        };
+        HandoffPayload {
+            tracks: vec![
+                t("ytvideo0001", "Şu an"),
+                t("ytvideo0002", "Sonraki"),
+                t("ytvideo0003", "En son"),
+            ],
+            index: 0,
+            position_ms: 61_500,
+            playing: true,
+            repeat: "all".into(),
+        }
+    }
+
+    fn handoff(
+        client: &LanClient,
+        session: &str,
+        n: u64,
+        payload: HandoffPayload,
+    ) -> Result<CmdOutcome, LanError> {
+        client
+            .post_handoff(&HandoffRequestOut {
+                session: session.into(),
+                n,
+                expires_in_ms: 5_000,
+                target: "host".into(),
+                payload,
+            })
+            .map(|r| r.outcome)
+    }
+
+    #[test]
+    fn a_device_hands_its_queue_and_position_to_the_host() {
+        let l = live();
+        let h = l.client.hello().unwrap();
+        assert!(h.caps.iter().any(|c| c == "handoff_v1"));
+        let sent = handoff_payload();
+        assert_eq!(
+            handoff(&l.client, &session(), 1, sent.clone()),
+            Ok(CmdOutcome::Applied)
+        );
+        let got = l.core.handoffs.lock().unwrap().clone();
+        // Queue order, current track, position, playing and repeat arrive unchanged.
+        assert_eq!(got, vec![sent]);
+        assert_eq!(l.core.requesters.lock().unwrap().last(), Some(&l.device));
+    }
+
+    #[test]
+    fn a_handoff_from_an_unpaired_revoked_or_control_off_device_is_refused() {
+        // Unpaired: no token at all.
+        let l = live();
+        let s = session();
+        let body = serde_json::json!({
+            "session": s, "n": 1, "target": "host", "payload": handoff_payload()
+        })
+        .to_string();
+        let status = l
+            .client
+            .raw(
+                "POST",
+                "/v2/handoff",
+                &[("Content-Type", "application/json")],
+                body.into_bytes(),
+                false,
+            )
+            .unwrap()
+            .0;
+        assert_eq!(status, 401);
+        // Control off.
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        assert_eq!(
+            handoff(&l.client, &session(), 1, handoff_payload()),
+            Err(LanError::Refused("control_off".into()))
+        );
+        l.fx.host.set_device_control(&l.device, true).unwrap();
+        // Revoked.
+        assert!(l.fx.host.revoke_device(&l.device).unwrap());
+        assert_eq!(
+            handoff(&l.client, &session(), 1, handoff_payload()),
+            Err(LanError::Unauthorized)
+        );
+        assert!(l.core.handoffs.lock().unwrap().is_empty());
+        assert_eq!(l.core.executed(), 0);
+    }
+
+    #[test]
+    fn a_revoke_while_a_handoff_is_in_flight_applies_nothing() {
+        for revoke in [true, false] {
+            let l = live();
+            l.core.delay_ms.store(500, Ordering::SeqCst);
+            let (c, s) = (l.client.clone(), session());
+            let t = std::thread::spawn(move || handoff(&c, &s, 1, handoff_payload()));
+            std::thread::sleep(Duration::from_millis(150));
+            if revoke {
+                assert!(l.fx.host.revoke_device(&l.device).unwrap());
+            } else {
+                l.fx.host.set_device_control(&l.device, false).unwrap();
+            }
+            assert_eq!(t.join().unwrap(), Ok(CmdOutcome::Denied), "revoke={revoke}");
+            std::thread::sleep(Duration::from_millis(700));
+            assert!(
+                l.core.handoffs.lock().unwrap().is_empty(),
+                "revoke={revoke}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_or_oversized_handoffs_are_refused_before_the_core() {
+        let l = live();
+        let paced = |b: String| {
+            std::thread::sleep(Duration::from_millis(120));
+            post_raw(&l.client, "/v2/handoff", &b)
+        };
+        let envelope = |payload: serde_json::Value| {
+            serde_json::json!({
+                "session": session(), "n": 1, "target": "host", "payload": payload
+            })
+            .to_string()
+        };
+        let good = serde_json::to_value(handoff_payload()).unwrap();
+        let mut bad_id = good.clone();
+        bad_id["tracks"][1]["id"] = serde_json::json!("../../etc/passwd");
+        let mut bad_provider = good.clone();
+        bad_provider["tracks"][0]["provider"] = serde_json::json!("file");
+        let mut extra = good.clone();
+        extra["tracks"][0]["url"] = serde_json::json!("https://evil.example/a.mp3");
+        let mut index = good.clone();
+        index["index"] = serde_json::json!(3);
+        let mut empty = good.clone();
+        empty["tracks"] = serde_json::json!([]);
+        for bad in [bad_id, bad_provider, extra, index, empty] {
+            assert_eq!(paced(envelope(bad.clone())), 400, "{bad}");
+        }
+        // Another target than the host.
+        let other = envelope(good.clone()).replace("\"host\"", "\"other-device\"");
+        assert_eq!(paced(other), 400);
+        // Over the body limit: refused while reading.
+        let mut big = good.clone();
+        big["tracks"][0]["title"] = serde_json::json!("x".repeat(40_000));
+        assert_eq!(paced(envelope(big)), 413);
+        // An oversized but well-formed queue is refused by the client before it is sent.
+        let mut huge = handoff_payload();
+        huge.tracks = (0..400).map(|_| huge.tracks[0].clone()).collect();
+        assert!(handoff(&l.client, &session(), 9, huge).is_err());
+        assert!(l.core.handoffs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_host_hands_off_only_to_a_capable_connected_permitted_device() {
+        let l = live();
+        // The device has not said it can take a handoff (no hello yet).
+        l.client.poll_events(0, 1).unwrap();
+        assert_eq!(
+            l.fx.host.send_handoff(&l.device, handoff_payload()),
+            Err(flowy_lan::SendError::Unsupported)
+        );
+        l.client.hello().unwrap();
+        assert!(l.fx.host.device_takes_handoff(&l.device));
+        let sent = handoff_payload();
+        l.fx.host.send_handoff(&l.device, sent.clone()).unwrap();
+        let r = l.client.poll_events(0, 1).unwrap();
+        let got: Vec<_> = r
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                LiveEvent::Handoff {
+                    payload, ttl_ms, ..
+                } => Some((payload.clone(), *ttl_ms)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got.len(), 1, "{r:?}");
+        assert_eq!(got[0].0, sent);
+        assert!(got[0].1 > 0 && got[0].1 <= 5_000);
+        // An invalid payload never reaches the queue.
+        let mut bad = handoff_payload();
+        bad.index = 7;
+        assert_eq!(
+            l.fx.host.send_handoff(&l.device, bad),
+            Err(flowy_lan::SendError::Invalid)
+        );
+        // Control off: refused, and the queued handoff is gone.
+        l.fx.host
+            .send_handoff(&l.device, handoff_payload())
+            .unwrap();
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        assert_eq!(
+            l.fx.host.send_handoff(&l.device, handoff_payload()),
+            Err(flowy_lan::SendError::Denied)
+        );
+        let r = l.client.poll_events(r.seq, 1).unwrap();
+        assert!(
+            r.events
+                .iter()
+                .all(|e| !matches!(e, LiveEvent::Handoff { .. })),
+            "{r:?}"
+        );
+        // Revoked: refused, and the capability is forgotten with the device.
+        l.fx.host.set_device_control(&l.device, true).unwrap();
+        assert!(l.fx.host.revoke_device(&l.device).unwrap());
+        assert!(!l.fx.host.device_takes_handoff(&l.device));
+        assert_eq!(
+            l.fx.host.send_handoff(&l.device, handoff_payload()),
+            Err(flowy_lan::SendError::Denied)
+        );
     }
 
     // ----- rediscovery -----

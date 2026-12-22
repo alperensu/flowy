@@ -893,6 +893,7 @@ impl PagesCtl {
             super::devices::install(ui, &store_tx, &data);
         }
         crate::connections::install(ui, &store_tx);
+        crate::handoff::install(ui);
         super::account_library::install(ui, store_tx);
         statistics::install(ui);
         with_pages(|p| {

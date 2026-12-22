@@ -74,6 +74,18 @@ pub enum AppCommand {
         ms: u64,
         playing: bool,
     },
+    /// Continues another device's playback here ("Bu cihazda devam et"): `tracks` in play
+    /// order, `tracks[start]` starts at `ms`, playing or paused; the order is kept (shuffle off,
+    /// no smart shuffle) and `repeat` applies. Unlike `PlaySharedContext` this is ordinary
+    /// playback (no shared session); unlike `RestoreQueue` it replaces what is playing.
+    /// Ignored when `start` is out of range.
+    PlayHandoff {
+        tracks: Vec<Track>,
+        start: usize,
+        ms: u64,
+        playing: bool,
+        repeat: RepeatMode,
+    },
     /// Ends shared playback behavior while keeping the current track and queue.
     EndSharedPlayback,
     /// Adds an allowed, unique guest suggestion to the host's queue.

@@ -12,6 +12,10 @@ use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::handoff::{
+    CAP_HANDOFF, CAPS_HEADER, HandoffPayload, HandoffRequestIn, HandoffRequestOut, HandoffTrack,
+    MAX_HANDOFF_BODY, MAX_HANDOFF_BYTES, MAX_HANDOFF_TRACKS,
+};
 pub use flowy_store::LanEntry;
 
 pub const MAX_PAGE: usize = 200;
@@ -587,7 +591,52 @@ pub enum LiveEvent {
         perm_epoch: u64,
         op: LanRemoteOp,
     },
+    /// The host asks this device to continue its playback ("Bu cihazda devam et"). Queued,
+    /// expired, epoch-checked and permission-filtered exactly like `Command`; only sent to a
+    /// device that announced [`crate::handoff::CAP_HANDOFF`] on `hello`.
+    Handoff {
+        session: String,
+        n: u64,
+        ttl_ms: u64,
+        #[serde(default)]
+        perm_epoch: u64,
+        payload: HandoffPayload,
+    },
     Keepalive,
+}
+
+/// [`EventsResponse`] as read off the wire: events are kept as raw values so one event kind this
+/// build does not know (a newer host) drops only that event, not the whole answer.
+#[derive(Debug, Clone, Deserialize)]
+pub struct EventsResponseRaw {
+    pub seq: u64,
+    #[serde(default)]
+    pub resync: bool,
+    pub events: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub perm_epoch: u64,
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub edits: bool,
+}
+
+impl EventsResponseRaw {
+    /// The known events in order; an unknown or malformed one is skipped.
+    pub fn into_known(self) -> EventsResponse {
+        EventsResponse {
+            seq: self.seq,
+            resync: self.resync,
+            events: self
+                .events
+                .into_iter()
+                .filter_map(|v| serde_json::from_value::<LiveEvent>(v).ok())
+                .collect(),
+            perm_epoch: self.perm_epoch,
+            control: self.control,
+            edits: self.edits,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -736,6 +785,26 @@ mod tests {
         ] {
             assert!(PairingString::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_unknown_event_kind_drops_only_itself() {
+        let body = serde_json::json!({
+            "seq": 7,
+            "events": [
+                {"kind": "keepalive"},
+                {"kind": "teleport", "x": 1},
+                {"kind": "catalog_hint", "revision": 3}
+            ],
+            "perm_epoch": 2,
+            "control": true
+        });
+        let raw: EventsResponseRaw = serde_json::from_value(body).unwrap();
+        let r = raw.into_known();
+        assert_eq!(r.seq, 7);
+        assert_eq!(r.events.len(), 2);
+        assert!(r.control && !r.edits && !r.resync);
+        assert_eq!(r.perm_epoch, 2);
     }
 
     #[test]

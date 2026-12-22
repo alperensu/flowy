@@ -1,5 +1,6 @@
 import { Theme, Motion, Settings, Phone, Animations } from "theme.slint";
 import { AppState, NowState, Page, SettingsState, SaveSheet, Pages, OptionSheet } from "state.slint";
+import { HandoffState } from "components/handoff.slint";
 import { IconButton, PlayButton, ModeButton } from "components/buttons.slint";
 import { Slider } from "components/slider.slint";
 import { SongCover, SongIdentity } from "components/song_motion.slint";
@@ -319,20 +320,32 @@ component NpControls inherits Rectangle {
     }
 }
 
-// Alt satır: cihaz seçici (solda), paylaş + kuyruk (sağda).
+// Alt satır: cihaz seçici (solda), paylaş + kuyruk (sağda). Cihaz seçici eşleşmiş Flowy
+// cihazlarını alt sayfada listeler ("Bu cihazda devam et"); son satır Cihazlarım ayarına gider.
 component NpLower inherits Rectangle {
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "handoff" {
+            if OptionSheet.pick-index < HandoffState.targets.length {
+                HandoffState.pick(OptionSheet.pick-index);
+            } else {
+                Phone.now-open = false;
+                SettingsState.phone-section = 14;
+                AppState.navigate(Page.settings, "");
+            }
+        }
+    }
     HorizontalLayout {
         alignment: space-between;
         IconButton {
             size: 48px;
             icon-size: 24px;
             y: (parent.height - self.height) / 2;
-            icon: @image-url("icons/monitor.svg");
+            icon: @image-url("icons/monitor-smartphone.svg");
             label: @tr("Cihazlar");
             clicked => {
-                Phone.now-open = false;
-                SettingsState.phone-section = 14;
-                AppState.navigate(Page.settings, "");
+                HandoffState.refresh();
+                OptionSheet.show("handoff", @tr("Bu cihazda devam et"), HandoffState.sheet-options, -1);
             }
         }
         HorizontalLayout {
