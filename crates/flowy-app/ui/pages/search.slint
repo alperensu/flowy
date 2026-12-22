@@ -69,6 +69,73 @@ component SuggestionRow inherits Rectangle {
     }
 }
 
+// Boş arama ekranında göz atma çipi: dokununca sorgu kutuya yazılır ve aranır.
+export struct BrowseChip {
+    label: string,
+    query: string,
+}
+
+component BrowseRow inherits HorizontalLayout {
+    in property <[BrowseChip]> chips;
+    spacing: Theme.sp-8;
+    alignment: start;
+    for c in root.chips: Chip {
+        text: c.label;
+        clicked => {
+            SearchState.text = c.query;
+            SearchState.submit(c.query);
+        }
+    }
+}
+
+// Göz at: türler (`home::GENRES`, ilk açılış seçicisiyle aynı) ve ruh hâlleri. Masaüstünde sabit
+// satırlar, telefonda yatay kaydırılan şeritler.
+component BrowseSection inherits VerticalLayout {
+    property <[BrowseChip]> genres: [
+        { label: @tr("Türkçe rap"), query: @tr("Türkçe rap") },
+        { label: @tr("Türkçe pop"), query: @tr("Türkçe pop") },
+        { label: @tr("Türk rock"), query: @tr("Türk rock") },
+        { label: @tr("Arabesk"), query: @tr("Arabesk") },
+        { label: @tr("Anadolu rock"), query: @tr("Anadolu rock") },
+        { label: @tr("Elektronik"), query: @tr("Elektronik") },
+        { label: @tr("Yabancı pop"), query: @tr("Yabancı pop") },
+        { label: @tr("Yabancı rap"), query: @tr("Yabancı rap") },
+        { label: @tr("Lo-fi"), query: @tr("Lo-fi") },
+        { label: @tr("Caz"), query: @tr("Caz") },
+        { label: @tr("Klasik"), query: @tr("Klasik") },
+        { label: @tr("Metal"), query: @tr("Metal") },
+    ];
+    property <[BrowseChip]> moods: [
+        { label: @tr("Sakin"), query: @tr("sakin şarkılar") },
+        { label: @tr("Enerjik"), query: @tr("enerjik şarkılar") },
+        { label: @tr("Odaklanma"), query: @tr("odaklanma müziği") },
+        { label: @tr("Parti"), query: @tr("parti şarkıları") },
+        { label: @tr("Hüzünlü"), query: @tr("hüzünlü şarkılar") },
+        { label: @tr("Spor"), query: @tr("spor müzikleri") },
+        { label: @tr("Romantik"), query: @tr("romantik şarkılar") },
+        { label: @tr("Uyku"), query: @tr("uyku müziği") },
+    ];
+    spacing: Theme.sp-8;
+    SectionTitle { text: @tr("Türlere göz at"); }
+    if !Phone.active: VerticalLayout {
+        spacing: Theme.sp-8;
+        BrowseRow { chips: [root.genres[0], root.genres[1], root.genres[2], root.genres[3], root.genres[4], root.genres[5]]; }
+        BrowseRow { chips: [root.genres[6], root.genres[7], root.genres[8], root.genres[9], root.genres[10], root.genres[11]]; }
+    }
+    if Phone.active: Flickable {
+        height: 32px;
+        viewport-width: genre-strip.preferred-width;
+        genre-strip := BrowseRow { chips: root.genres; }
+    }
+    SectionTitle { text: @tr("Ruh hâline göre"); }
+    if !Phone.active: BrowseRow { chips: root.moods; }
+    if Phone.active: Flickable {
+        height: 32px;
+        viewport-width: mood-strip.preferred-width;
+        mood-strip := BrowseRow { chips: root.moods; }
+    }
+}
+
 // Ara: yazarken öneriler (250 ms gecikmeli), Enter ile sonuçlar, son aramalar.
 export component SearchPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
@@ -134,6 +201,8 @@ export component SearchPage inherits Rectangle {
         if !root.typing && SearchState.status == 0: VerticalLayout {
             spacing: Theme.sp-8;
             vertical-stretch: 1;
+            BrowseSection { }
+            Rectangle { height: Theme.sp-8; }
             if SearchState.recent.length > 0: HorizontalLayout {
                 SectionTitle {
                     text: @tr("Son aramalar");
@@ -159,7 +228,8 @@ export component SearchPage inherits Rectangle {
                 }
                 for r[i] in SearchState.recent: SuggestionRow {
                     text: r;
-                    removable: !Phone.active;
+                    // Tek tek silme her iki düzende de (telefonda da × düğmesi).
+                    removable: true;
                     remove => { SearchState.remove-recent(r); }
                     icon: @image-url("../icons/history.svg");
                     list: "recent";
