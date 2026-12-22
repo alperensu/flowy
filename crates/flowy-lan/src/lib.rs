@@ -33,7 +33,8 @@ pub use receiver::{
 };
 pub use remote::{CoreCheck, RemoteExec, RemoteHandler, execute_at_core};
 pub use server::{
-    DevicePresence, HostConfig, LanHost, LibraryEditHandler, PresenceCallback, SendError,
+    DevicePresence, HandoffTicket, HostConfig, LanHost, LibraryEditHandler, PresenceCallback,
+    SendError,
 };
 pub use tls::{HostIdentity, ensure_private, fingerprint_of, write_private};
 pub use token::{FileTokenStore, MemoryTokenStore, TokenStore};

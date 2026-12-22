@@ -3114,6 +3114,47 @@ mod live {
         );
     }
 
+    /// Y5: the device's real result for a handoff is bound to the host's session and the
+    /// handoff's number; wrong session, unknown number, repeats and other outcomes are refused.
+    #[test]
+    fn a_devices_handoff_result_is_bound_to_the_handoff_session_and_number() {
+        use flowy_lan::wire::HandoffResult;
+        let l = live();
+        l.client.poll_events(0, 1).unwrap();
+        l.client.hello().unwrap();
+        let t =
+            l.fx.host
+                .send_handoff(&l.device, handoff_payload())
+                .unwrap();
+        let other =
+            l.fx.host
+                .send_handoff(&l.device, handoff_payload())
+                .unwrap();
+        assert_eq!(l.fx.host.handoff_result(&t), None);
+        let post = |session: &str, n: u64, outcome| {
+            l.client.post_handoff_result(&HandoffResult {
+                session: session.into(),
+                n,
+                outcome,
+            })
+        };
+        // Another session, an unknown number and an outcome a device cannot give.
+        assert!(post(&session(), t.n, CmdOutcome::Applied).is_err());
+        assert!(post(&t.session, t.n, CmdOutcome::Expired).is_err());
+        assert!(post(&t.session, t.n + 100, CmdOutcome::Applied).is_ok());
+        assert_eq!(l.fx.host.handoff_result(&t), None);
+        // The real one, once.
+        post(&t.session, t.n, CmdOutcome::Unplayable).unwrap();
+        post(&t.session, t.n, CmdOutcome::Applied).unwrap();
+        assert_eq!(l.fx.host.handoff_result(&t), Some(CmdOutcome::Unplayable));
+        assert_eq!(l.fx.host.handoff_result(&t), None);
+        // The other handoff stays unanswered, and a withdrawal touches only its own.
+        assert_eq!(l.fx.host.handoff_result(&other), None);
+        assert!(l.fx.host.cancel_handoff(&other));
+        post(&other.session, other.n, CmdOutcome::Applied).unwrap();
+        assert_eq!(l.fx.host.handoff_result(&other), None);
+    }
+
     // ----- rediscovery -----
 
     fn other_host(data_dir: PathBuf, device: Option<(&str, [u8; 32])>) -> (Arc<LanHost>, Store) {
@@ -4202,8 +4243,21 @@ mod account {
         enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
         let batch = store.lan_outbox_take_batch(&hid, 50, 100_000).unwrap();
         let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+        let results: Vec<_> = ids
+            .iter()
+            .map(|id| flowy_lan::wire::OpResult {
+                op_id: id.clone(),
+                status: OpStatus::Applied,
+                host_seq: Some(1),
+                added: None,
+                skipped: None,
+                reason: None,
+                code: None,
+                mapped_playlist_id: None,
+            })
+            .collect();
         let applied = store
-            .lan_outbox_apply_response(&hid, &ids, &[], 0, &sync.library_gen, 0)
+            .lan_outbox_apply_response(&hid, &ids, &results, 0, &sync.library_gen, 0)
             .unwrap();
         assert!(applied.gen_reset);
         let after = store.lan_host_sync(&hid).unwrap().unwrap();

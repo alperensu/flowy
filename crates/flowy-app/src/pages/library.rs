@@ -609,7 +609,13 @@ pub fn lan_library_entries(st: &flowy_store::Store) -> Vec<LanLibEntry> {
         .unwrap_or_default()
         .into_iter()
         .map(|host| {
-            let playlists = st.lan_mirror_playlists(&host.host_id).unwrap_or_default();
+            // A list whose id no surface can route would only offer dead actions.
+            let playlists: Vec<_> = st
+                .lan_mirror_playlists(&host.host_id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|l| flowy_store::is_lan_list_id(&l.playlist_id))
+                .collect();
             let covers = lan_covers(st, &host.host_id, &playlists);
             LanLibEntry {
                 host,

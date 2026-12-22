@@ -1324,25 +1324,43 @@ impl Controller {
                 repeat,
                 accepted,
             } => {
-                let ok = self.play_handoff(tracks, start, ms, playing, repeat);
+                let ok = self.play_handoff(tracks, start, ms, playing, repeat, accepted.as_ref());
                 if let Some(ack) = accepted {
-                    (ack.0)(ok);
+                    (ack.done)(ok);
                 }
             }
             AppCommand::SnapshotHandoff(reply) => {
-                let snap = if self.private_session {
+                // A preview shows another queue than the one it plays: nothing is handed over.
+                let snap = if self.private_session || self.preview.is_some() {
                     None
                 } else {
-                    let playback_gen = self.sync_playback_gen();
                     self.snapshot_queue()
                         .map(|queue| crate::state::HandoffSnapshot {
                             queue,
                             playing: self.state == PlaybackState::Playing,
                             repeat: self.queue.repeat(),
-                            playback_gen,
+                            start_gen: self.track_gen,
+                            private_epoch: self.private_epoch,
                         })
                 };
                 let _ = reply.send(snap);
+            }
+            AppCommand::HandoffStillAllowed {
+                private_epoch,
+                reply,
+            } => {
+                let _ = reply.send(!self.private_session && self.private_epoch == private_epoch);
+            }
+            AppCommand::PauseIfHandedOff {
+                start_gen,
+                private_epoch,
+            } => {
+                if self.track_gen == start_gen
+                    && self.private_epoch == private_epoch
+                    && !self.private_session
+                {
+                    self.on_command(AppCommand::Pause);
+                }
             }
             AppCommand::EndSharedPlayback => {}
             AppCommand::AddGuestSuggestion { session, track } => {
@@ -3309,6 +3327,7 @@ impl Controller {
         ms: u64,
         playing: bool,
         repeat: RepeatMode,
+        ack: Option<&crate::state::HandoffAck>,
     ) -> bool {
         if start >= tracks.len() {
             return false;
@@ -3326,6 +3345,11 @@ impl Controller {
         } else {
             0
         };
+        // Everything above only prepared (store reads); this is the last decision before the
+        // queue changes: permission, deadline and the sender's patience in one step.
+        if ack.is_some_and(|a| !(a.commit)()) {
+            return false;
+        }
         self.prepare_play_context();
         // The handed queue is already in the other device's play order: shuffle goes off
         // before the context is built so nothing reorders it.

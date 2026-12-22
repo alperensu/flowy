@@ -13,8 +13,8 @@ use std::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
 pub use crate::handoff::{
-    CAP_HANDOFF, CAPS_HEADER, HandoffPayload, HandoffRequestIn, HandoffRequestOut, HandoffTrack,
-    MAX_HANDOFF_BODY, MAX_HANDOFF_BYTES, MAX_HANDOFF_TRACKS,
+    CAP_HANDOFF, CAPS_HEADER, HandoffPayload, HandoffRequestIn, HandoffRequestOut, HandoffResult,
+    HandoffTrack, MAX_HANDOFF_BODY, MAX_HANDOFF_BYTES, MAX_HANDOFF_RESULT_BODY, MAX_HANDOFF_TRACKS,
 };
 pub use flowy_store::LanEntry;
 

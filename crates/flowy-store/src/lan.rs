@@ -53,6 +53,16 @@ pub fn is_uuid_like(s: &str) -> bool {
         })
 }
 
+/// A list id of a computer's mirror as every surface (receiver, phone routes, Android Auto)
+/// accepts it: 1 to 64 bytes of letters, digits, `_` and `-`. Nothing else is stored, routed or
+/// offered an action.
+pub fn is_lan_list_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 /// Host settings. The host starts disabled, with nothing published.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanHostState {
@@ -1453,10 +1463,12 @@ impl Store {
         self.lan_effective_entries(host_id, playlist_id, Self::MAX_MIRROR_LIST_ENTRIES)
     }
 
-    pub(crate) fn lan_mirror_entries_raw(
+    /// The first `limit` mirrored entries of a list, the limit applied by SQL.
+    pub(crate) fn lan_mirror_entries_limited(
         &self,
         host_id: &str,
         playlist_id: &str,
+        limit: usize,
     ) -> anyhow::Result<Vec<crate::lan_outbox::EffectiveEntry>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -1467,7 +1479,11 @@ impl Store {
         )?;
         Ok(stmt
             .query_map(
-                params![host_id, playlist_id, Self::MAX_MIRROR_LIST_ENTRIES as i64],
+                params![
+                    host_id,
+                    playlist_id,
+                    limit.min(Self::MAX_MIRROR_LIST_ENTRIES) as i64
+                ],
                 |r| {
                     Ok(crate::lan_outbox::EffectiveEntry {
                         json: r.get(0)?,
@@ -1492,6 +1508,17 @@ impl Store {
             .into_iter()
             .map(|e| e.json)
             .collect())
+    }
+
+    /// [`Store::lan_mirror_playlist_entries_head`] for many lists at once: the device's pending
+    /// operations are read once.
+    pub fn lan_mirror_playlist_heads(
+        &self,
+        host_id: &str,
+        playlist_ids: &[String],
+        limit: usize,
+    ) -> anyhow::Result<std::collections::HashMap<String, Vec<String>>> {
+        self.lan_effective_heads(host_id, playlist_ids, limit)
     }
 
     /// Only the first `limit` mirrored like JSONs (never more than `MAX_MIRROR_LIKES`).

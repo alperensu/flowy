@@ -418,6 +418,22 @@ impl LanClient {
         serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
     }
 
+    /// `POST /v2/handoff/result`: tells the host what this device did with a handoff the host
+    /// sent it (bound to the handoff's session and number).
+    pub fn post_handoff_result(&self, res: &crate::wire::HandoffResult) -> Result<(), LanError> {
+        let body = serde_json::to_vec(res).map_err(|e| LanError::Other(e.to_string()))?;
+        let resp = self
+            .authed(self.http.post(format!("{}/v2/handoff/result", self.base)))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        Ok(())
+    }
+
     /// Opens the audio stream; the caller reads the body. `range` is a `Range` header value,
     /// `if_range` an entity tag (quoted).
     pub fn audio(

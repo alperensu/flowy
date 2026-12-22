@@ -42,15 +42,6 @@ pub enum Folder {
     },
 }
 
-/// Ayna liste kimliği: kısa ve yalnız harf, rakam, `_`, `-` (kimlik `|` ve `:` taşımaz).
-fn mirror_list_ok(list: &str) -> bool {
-    !list.is_empty()
-        && list.len() <= 64
-        && list
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
 impl Folder {
     fn id(&self) -> String {
         match self {
@@ -72,7 +63,7 @@ impl Folder {
             "playlists" => Self::Playlists,
             _ if s.starts_with("lan:") => {
                 let (host, list) = s.strip_prefix("lan:")?.split_once(':')?;
-                if !flowy_store::is_uuid_like(host) || !mirror_list_ok(list) {
+                if !flowy_store::is_uuid_like(host) || !flowy_store::is_lan_list_id(list) {
                     return None;
                 }
                 Self::Mirror {
@@ -253,13 +244,29 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
             })
             .collect();
         // Bilgisayardaki listeler (telefonun kitaplığındaki gibi, bilgisayar etiketiyle).
-        for host in store.lan_hosts().unwrap_or_default() {
-            for l in store
+        'hosts: for host in store.lan_hosts().unwrap_or_default() {
+            if nodes.len() >= MAX_CHILDREN {
+                break;
+            }
+            let lists: Vec<_> = store
                 .lan_mirror_playlists(&host.host_id)
                 .unwrap_or_default()
-            {
+                .into_iter()
+                .filter(|l| flowy_store::is_lan_list_id(&l.playlist_id))
+                .take(MAX_CHILDREN - nodes.len())
+                .collect();
+            if lists.is_empty() {
+                continue;
+            }
+            // Kapaklar: bekleyen işlemler cihaz başına bir kez okunur, her listeden yalnız ilk
+            // satır alınır.
+            let ids: Vec<String> = lists.iter().map(|l| l.playlist_id.clone()).collect();
+            let heads = store
+                .lan_mirror_playlist_heads(&host.host_id, &ids, 1)
+                .unwrap_or_default();
+            for l in lists {
                 if nodes.len() >= MAX_CHILDREN {
-                    break;
+                    break 'hosts;
                 }
                 let f = Folder::Mirror {
                     host: host.host_id.clone(),
@@ -268,11 +275,10 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
                 if Folder::parse(&f.id()).as_ref() != Some(&f) {
                     continue;
                 }
-                let art = store
-                    .lan_mirror_playlist_entries_head(&host.host_id, &l.playlist_id, 1)
-                    .ok()
+                let art = heads
+                    .get(&l.playlist_id)
                     .and_then(|j| {
-                        flowy_lan::mirror_entries_to_tracks(store, &host.host_id, &j, 1).ok()
+                        flowy_lan::mirror_entries_to_tracks(store, &host.host_id, j, 1).ok()
                     })
                     .and_then(|h| h.first().map(https_art))
                     .unwrap_or_default();
@@ -559,6 +565,65 @@ mod tests {
         ] {
             assert!(Folder::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    /// Y8/Y12: kapaklar tek parti okumayla gelir (satır sınırı SQL'de), kimliği hiçbir yüzeyin
+    /// yönlendiremediği liste araçta ve telefon kitaplığında görünmez.
+    #[test]
+    fn mirror_covers_are_one_batch_and_unroutable_lists_are_hidden() {
+        let (store, _) = store_with_library();
+        with_mirror(&store);
+        // İkinci liste: geçersiz kimlik (yol ayırıcılı) ve üç satır.
+        let snap = store.lan_mirror_begin(HOST).unwrap();
+        let entry = |id: &str| {
+            serde_json::json!({
+                "kind": "ref", "provider": "ytmusic", "id": id, "title": id,
+                "artists": ["A"], "album": null, "duration_ms": null
+            })
+            .to_string()
+        };
+        for (pl, name) in [("list-1", "İyi"), ("a/b", "Kötü")] {
+            store
+                .lan_mirror_put_playlist(
+                    HOST,
+                    snap,
+                    &flowy_store::MirrorPlaylist {
+                        playlist_id: pl.into(),
+                        name: name.into(),
+                        track_count: 3,
+                    },
+                )
+                .unwrap();
+            for (i, id) in ["ytvideo0021", "ytvideo0022", "ytvideo0023"]
+                .iter()
+                .enumerate()
+            {
+                store
+                    .lan_mirror_put_entry(HOST, snap, pl, i as i64, &entry(id))
+                    .unwrap();
+            }
+        }
+        store.lan_mirror_activate(HOST, snap, 1, "dev").unwrap();
+        let heads = store
+            .lan_mirror_playlist_heads(HOST, &["list-1".to_string(), "a/b".to_string()], 1)
+            .unwrap();
+        assert_eq!(heads["list-1"].len(), 1);
+        assert_eq!(heads["a/b"].len(), 1);
+        let lists = children(&store, "playlists").unwrap();
+        let mirrored: Vec<_> = lists.iter().filter(|n| n.id.starts_with("lan:")).collect();
+        assert_eq!(mirrored.len(), 1, "{lists:?}");
+        assert_eq!(mirrored[0].title, "İyi");
+        // Telefon kitaplığı da aynı doğrulayıcıyı kullanır.
+        let entries = crate::pages::library::lan_library_entries(&store);
+        assert!(
+            entries
+                .iter()
+                .flat_map(|e| &e.playlists)
+                .all(|l| flowy_store::is_lan_list_id(&l.playlist_id))
+        );
+        assert!(!flowy_store::is_lan_list_id("a/b"));
+        assert!(!flowy_store::is_lan_list_id(&"x".repeat(65)));
+        assert!(flowy_store::is_lan_list_id("list-1_A"));
     }
 
     /// L2: `browse` ağacı bir kez kurar; bilinmeyen kimlik `None` kalır.

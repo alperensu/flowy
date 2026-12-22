@@ -233,6 +233,32 @@ impl HandoffRequestIn {
     }
 }
 
+/// `POST /v2/handoff/result`: what a device did with a handoff the host sent it, bound to the
+/// handoff's session and number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffResult {
+    pub session: String,
+    pub n: u64,
+    pub outcome: crate::wire::CmdOutcome,
+}
+
+impl HandoffResult {
+    /// Only the answers a device can give: taken, nothing playable, refused.
+    pub fn valid(&self) -> bool {
+        flowy_store::is_uuid_like(&self.session)
+            && matches!(
+                self.outcome,
+                crate::wire::CmdOutcome::Applied
+                    | crate::wire::CmdOutcome::Unplayable
+                    | crate::wire::CmdOutcome::Denied
+            )
+    }
+}
+
+/// Body limit of the result post.
+pub const MAX_HANDOFF_RESULT_BODY: usize = 1024;
+
 /// Whether a capability list (the [`CAPS_HEADER`] value) names the handoff.
 pub fn caps_have_handoff(header: &str) -> bool {
     header.len() <= 256 && header.split(',').any(|c| c.trim() == CAP_HANDOFF)

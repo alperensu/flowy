@@ -50,7 +50,7 @@ pub use lan::{
     DEVICE_ACTIVE, DEVICE_REVOKED, LAN_COVER_URL_PREFIX, LAN_PROVIDER, LAN_STREAM_HEADER,
     LanDevice, LanDevicePerms, LanEntry, LanHostPlaylist, LanHostRecord, LanHostState,
     LanOfflineRow, LanReserve, MirrorPlaylist, MirrorTrack, OFFLINE_COMPLETE, OFFLINE_PARTIAL,
-    is_uuid_like, lan_track_id, media_rev, split_lan_track_id,
+    is_lan_list_id, is_uuid_like, lan_track_id, media_rev, split_lan_track_id,
 };
 
 pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
