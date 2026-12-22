@@ -7,8 +7,8 @@
 //!   imleç izleme ve bırakma pencere düzeyindedir, bu yüzden sanal liste kaynak satırı yok
 //!   etse de sürükleme sürer. Bırakma hedefleri imleci kendi dikdörtgenleriyle karşılaştırır
 //!   (`DropZone`), basılı `TouchArea` fareyi tuttuğu için üzerine gelme olayı kullanılmaz.
-//! - Saf sıralama hesabı ([`moved_order`], [`queue_target`], [`undo_order`]) ve Türkçe yönelme
-//!   eki ([`dative`]).
+//! - Saf sıralama hesabı ([`moved_order`], [`queue_target`]) ve Türkçe yönelme eki
+//!   ([`dative`]).
 //!
 //! Sürüklerken imleç kaydırılabilir bir alanın üst ya da alt kenarına yaklaşınca alan kayar:
 //! `AutoScroll.drag-*` her karede yazılır, `autoscroll.slint` sarmalayıcıları kendini kaydırır.
@@ -160,17 +160,6 @@ pub fn queue_target(len: usize, sel: &[usize], from: usize, gap: usize) -> Optio
         return None;
     }
     Some(block_start(sel, gap.min(len)) + grabbed)
-}
-
-/// `Store::reorder_playlist` sırasını geri alan sıra. `order`: yeniden sıralamada verilen konum
-/// anahtarları (istenen sırada). Sonuç, aynı çağrıya verilince eski sırayı geri getirir.
-pub fn undo_order(order: &[i64]) -> Vec<i64> {
-    let mut sorted = order.to_vec();
-    sorted.sort_unstable();
-    // `order[k]` konumundaki kayıt şimdi `sorted[k]` konumunda. Eski sıra: eski konuma göre artan.
-    let mut by_old: Vec<usize> = (0..order.len()).collect();
-    by_old.sort_by_key(|&k| order[k]);
-    by_old.into_iter().map(|k| sorted[k]).collect()
 }
 
 // --- Türkçe yönelme eki ---
@@ -1075,30 +1064,6 @@ mod tests {
             queue_after_drop(5, &[1, 3], 3, 4),
             ["t1", "t3", "t2", "t4", "t5"]
         );
-    }
-
-    #[test]
-    fn undo_order_restores_the_original_order() {
-        // Konumlar 10 20 30 40 (a b c d); yeni sıra d a b c.
-        let order = [40, 10, 20, 30];
-        let undo = undo_order(&order);
-        // Yeniden sıralamadan sonra d=10, a=20, b=30, c=40. Eski sıra a b c d = 20 30 40 10.
-        assert_eq!(undo, [20, 30, 40, 10]);
-        // Uygulama simülasyonu: konum → ad.
-        let apply = |state: &[(i64, char)], order: &[i64]| -> Vec<(i64, char)> {
-            let mut keys: Vec<i64> = state.iter().map(|e| e.0).collect();
-            keys.sort_unstable();
-            order
-                .iter()
-                .zip(keys)
-                .map(|(old, new)| (new, state.iter().find(|e| e.0 == *old).unwrap().1))
-                .collect()
-        };
-        let start = [(10, 'a'), (20, 'b'), (30, 'c'), (40, 'd')];
-        let moved = apply(&start, &order);
-        assert_eq!(moved.iter().map(|e| e.1).collect::<String>(), "dabc");
-        let back = apply(&moved, &undo);
-        assert_eq!(back, start);
     }
 
     #[test]

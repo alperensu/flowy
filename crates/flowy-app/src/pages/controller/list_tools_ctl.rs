@@ -7,7 +7,7 @@
 //! arayüz modelinde durur, onayda oradan okunur (`checked_rows`).
 
 use flowy_store::{
-    DuplicateScan, HistoryRange, SetOp, SnapshotInfo, SnapshotReason, format_local,
+    DuplicateScan, EntryRef, HistoryRange, SetOp, SnapshotInfo, SnapshotReason, format_local,
     local_utc_offset_min, unix_now_ms,
 };
 
@@ -17,7 +17,11 @@ use crate::DialogRow;
 /// Tekrar listesindeki satırın anlamı (modelle aynı sırada).
 pub(super) enum DupRow {
     Header,
-    Entry { group: usize, position: i64 },
+    /// `row`: satırın konumu ve kimliği (kaldırma satırı kimliğiyle bulur).
+    Entry {
+        group: usize,
+        row: EntryRef,
+    },
 }
 
 /// Seçim iletişim kutularının bağlamı.
@@ -121,9 +125,9 @@ fn duplicate_rows(scan: &DuplicateScan) -> (Vec<DialogRow>, Vec<DupRow>) {
         map.push(DupRow::Header);
         for (k, e) in group.entries.iter().enumerate() {
             let rank = scan
-                .positions
+                .rows
                 .iter()
-                .position(|&p| p == e.position)
+                .position(|r| r.position == e.position)
                 .map_or(0, |i| i + 1);
             let mut detail = vec![tf("Listede {n}. sırada", &[("n", &rank)])];
             detail.extend(dur_text(e.track.duration_ms));
@@ -131,7 +135,10 @@ fn duplicate_rows(scan: &DuplicateScan) -> (Vec<DialogRow>, Vec<DupRow>) {
             model.push(row(e.track.title.clone(), detail.join(" · "), k == 0));
             map.push(DupRow::Entry {
                 group: g,
-                position: e.position,
+                row: EntryRef {
+                    position: e.position,
+                    entry_uid: e.entry_uid.clone().unwrap_or_default(),
+                },
             });
         }
     }
@@ -139,11 +146,11 @@ fn duplicate_rows(scan: &DuplicateScan) -> (Vec<DialogRow>, Vec<DupRow>) {
 }
 
 /// İşaretsiz kopyaların liste konumları (kaldırılacaklar).
-fn removals(map: &[DupRow], checked: &[bool]) -> Vec<i64> {
+fn removals(map: &[DupRow], checked: &[bool]) -> Vec<EntryRef> {
     map.iter()
         .zip(checked)
         .filter_map(|(m, &keep)| match m {
-            DupRow::Entry { position, .. } if !keep => Some(*position),
+            DupRow::Entry { row, .. } if !keep => Some(row.clone()),
             _ => None,
         })
         .collect()
@@ -492,7 +499,7 @@ impl PagesCtl {
             ToolDialog::Duplicates { id, scan, rows } => {
                 let remove = removals(&rows, &checked);
                 self.dialog_close();
-                self.remove_duplicate_rows(id, remove, scan.positions);
+                self.remove_duplicate_rows(id, remove, scan.rows);
             }
             ToolDialog::History { id, snapshots } => {
                 let Some(snap) = picked.and_then(|i| snapshots.get(i)).map(|s| s.id) else {
@@ -540,12 +547,12 @@ impl PagesCtl {
 
     /// Seçilmeyen kopyaları tek işlemde kaldırır (önce liste geçmişine kaydedilir); geri
     /// alma çubuğu satırları yerlerine koyar.
-    fn remove_duplicate_rows(&self, id: i64, positions: Vec<i64>, expected: Vec<i64>) {
-        if positions.is_empty() {
+    fn remove_duplicate_rows(&self, id: i64, rows: Vec<EntryRef>, expected: Vec<EntryRef>) {
+        if rows.is_empty() {
             return;
         }
         self.store(
-            move |st| match st.remove_duplicate_entries(id, &positions, &expected) {
+            move |st| match st.remove_duplicate_entries(id, &rows, &expected) {
                 Ok(entries) => post_pages(move |p| {
                     let count = entries.len();
                     p.refresh_playlist_after_edit(id);
@@ -690,7 +697,13 @@ mod tests {
 
     fn scan(entries: Vec<PlaylistEntry>) -> DuplicateScan {
         DuplicateScan {
-            positions: entries.iter().map(|e| e.position).collect(),
+            rows: entries
+                .iter()
+                .map(|e| EntryRef {
+                    position: e.position,
+                    entry_uid: e.entry_uid.clone().unwrap_or_default(),
+                })
+                .collect(),
             groups: find_duplicate_groups(&entries),
         }
     }
@@ -723,7 +736,11 @@ mod tests {
         // The detail names the place in the list (1-based): "a" sits at 1st, 3rd and 5th.
         assert!(rows[1].detail.contains('1') && rows[3].detail.contains('5'));
         let checked: Vec<bool> = rows.iter().map(|r| r.checked).collect();
-        assert_eq!(removals(&map, &checked), [9, 20, 12]);
+        let gone: Vec<i64> = removals(&map, &checked)
+            .iter()
+            .map(|r| r.position)
+            .collect();
+        assert_eq!(gone, [9, 20, 12]);
     }
 
     #[test]
@@ -741,7 +758,11 @@ mod tests {
         // Keeping both copies of group 0 leaves only group 1's removal.
         checked[2] = true;
         assert_eq!(kept_in_group(&map, &checked, 0), 2);
-        assert_eq!(removals(&map, &checked), [3]);
+        let gone: Vec<i64> = removals(&map, &checked)
+            .iter()
+            .map(|r| r.position)
+            .collect();
+        assert_eq!(gone, [3]);
     }
 
     #[test]

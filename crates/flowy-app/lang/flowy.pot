@@ -3685,7 +3685,7 @@ msgstr ""
 msgid "Liste sıralaması kaydedilemedi"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr ""
 

@@ -436,22 +436,26 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
         Call::RemoveFromPlaylist { id, video_ids } => {
             playlist_exists(store, id)?;
             let wanted: HashSet<&str> = video_ids.iter().map(String::as_str).collect();
-            let positions: Vec<i64> = store
+            // Rows by entry id: a phone move between the read and the removal makes the
+            // removal fail instead of taking out other tracks.
+            let rows: Vec<flowy_store::EntryRef> = store
                 .playlist_entries(id)
                 .map_err(store_err)?
                 .iter()
                 .filter(|e| wanted.contains(e.track.id.as_str()))
-                .map(|e| e.position)
+                .filter_map(|e| e.entry_ref())
                 .collect();
-            if positions.is_empty() {
+            if rows.is_empty() {
                 return Ok(json!({ "removed": 0 }));
             }
-            store
-                .remove_playlist_entries(id, &positions, None)
-                .map_err(store_err)?;
+            let removed = store
+                .remove_playlist_rows(id, &rows)
+                .map_err(store_err)?
+                .value
+                .len();
             let _ = host.send(AppCommand::LocalPlaylistChanged);
             host.library_changed();
-            Ok(json!({ "removed": positions.len() }))
+            Ok(json!({ "removed": removed }))
         }
         Call::Like { video_id } => {
             let t = resolve(host, &video_id).await?;

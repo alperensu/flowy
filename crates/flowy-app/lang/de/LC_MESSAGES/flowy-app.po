@@ -3687,7 +3687,7 @@ msgstr "Playlist löschen?"
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Playlist-Reihenfolge konnte nicht gespeichert werden"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "Playlist konnte nicht neu sortiert werden"
 

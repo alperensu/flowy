@@ -1028,11 +1028,13 @@ impl LanReceiver {
             };
             match client.post_ops(&body) {
                 Ok(resp) => {
-                    if resp.results.len() != ids.len() {
+                    // Exactly one answer per sent op, by id: a reply naming other ops (or
+                    // one twice) must not settle or delete anything.
+                    if !flowy_store::ops_reply_matches(&ids, &resp.results) {
                         self.store
                             .lan_outbox_retry_later(host_id, &ids, true)
                             .map_err(other)?;
-                        return Err(LanError::Protocol("işlem yanıtı eksik".into()));
+                        return Err(LanError::Protocol("işlem yanıtı eşleşmiyor".into()));
                     }
                     let applied = self
                         .store

@@ -170,7 +170,9 @@ pub fn find_duplicate_groups(entries: &[PlaylistEntry]) -> Vec<DuplicateGroup> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DuplicateScan {
     pub groups: Vec<DuplicateGroup>,
-    pub positions: Vec<i64>,
+    /// Every row of the playlist at scan time, in list order (the removal checks the list
+    /// still is exactly this).
+    pub rows: Vec<crate::EntryRef>,
 }
 
 // ---- set operations -----------------------------------------------------------------------
@@ -517,25 +519,11 @@ impl Store {
         let entries = self.playlist_entries(id)?;
         Ok(DuplicateScan {
             groups: find_duplicate_groups(&entries),
-            positions: entries.iter().map(|e| e.position).collect(),
+            rows: entries
+                .iter()
+                .filter_map(PlaylistEntry::entry_ref)
+                .collect(),
         })
-    }
-
-    /// Removes the chosen duplicates (one transaction, a snapshot first) and returns the
-    /// removed entries for an undo with [`Store::restore_playlist_entries`]. `expected` is
-    /// `DuplicateScan::positions`: a playlist changed since the scan is left alone.
-    pub fn remove_duplicate_entries(
-        &self,
-        id: i64,
-        positions: &[i64],
-        expected: &[i64],
-    ) -> anyhow::Result<Vec<PlaylistEntry>> {
-        self.remove_entries_as(
-            id,
-            positions,
-            Some(expected),
-            Some(SnapshotReason::Duplicates),
-        )
     }
 
     // --- history (snapshots) ---
