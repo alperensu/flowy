@@ -330,10 +330,10 @@ component NpControls inherits Rectangle {
 component NpLower inherits Rectangle {
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
+        // Seçim, alt sayfanın açıldığı andaki donmuş listeden Rust'ta çözülür; `true`: son satır
+        // ("Cihaz ayarları") seçildi.
         if OptionSheet.pick-owner == "handoff" {
-            if OptionSheet.pick-index < HandoffState.targets.length {
-                HandoffState.pick(OptionSheet.pick-index);
-            } else {
+            if HandoffState.sheet-pick(OptionSheet.pick-index) {
                 Phone.now-open = false;
                 SettingsState.phone-section = 14;
                 AppState.navigate(Page.settings, "");
@@ -357,10 +357,8 @@ component NpLower inherits Rectangle {
                 icon-size: 24px * root.fit;
                 icon: @image-url("icons/monitor-smartphone.svg");
                 label: @tr("Cihazlar");
-                clicked => {
-                    HandoffState.refresh();
-                    OptionSheet.show("handoff", @tr("Bu cihazda devam et"), HandoffState.sheet-options, -1);
-                }
+                // Alt sayfa, hedefler okununca Rust'ça açılır (eski listeyle açılmaz).
+                clicked => { HandoffState.open-sheet(); }
             }
             IconButton {
                 size: 48px * root.fit;

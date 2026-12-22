@@ -419,19 +419,34 @@ impl LanClient {
     }
 
     /// `POST /v2/handoff/result`: tells the host what this device did with a handoff the host
-    /// sent it (bound to the handoff's session and number).
-    pub fn post_handoff_result(&self, res: &crate::wire::HandoffResult) -> Result<(), LanError> {
+    /// sent it (bound to the handoff's session and number). The whole request is bounded by
+    /// `timeout` (the host waits only a few seconds for the answer). `Ok(true)`: the host took
+    /// the answer; `Ok(false)`: it did not (unknown, undelivered or voided handoff, or the
+    /// answer window closed); retrying the same answer is harmless.
+    pub fn post_handoff_result(
+        &self,
+        res: &crate::wire::HandoffResult,
+        timeout: Duration,
+    ) -> Result<bool, LanError> {
         let body = serde_json::to_vec(res).map_err(|e| LanError::Other(e.to_string()))?;
         let resp = self
             .authed(self.http.post(format!("{}/v2/handoff/result", self.base)))
             .header("Content-Type", "application/json")
             .body(body)
+            .timeout(timeout)
             .send()
             .map_err(LanError::from_reqwest)?;
         if !resp.status().is_success() {
             return Err(Self::fail(resp));
         }
-        Ok(())
+        #[derive(serde::Deserialize)]
+        struct Ack {
+            ok: bool,
+        }
+        let body = read_limited(resp, 1024)?;
+        serde_json::from_slice::<Ack>(&body)
+            .map(|a| a.ok)
+            .map_err(|e| LanError::Protocol(e.to_string()))
     }
 
     /// Opens the audio stream; the caller reads the body. `range` is a `Range` header value,

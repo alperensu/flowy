@@ -10,9 +10,7 @@
 //! Nothing here holds a lock while it waits for the application: the host's gate and the store
 //! are free while [`execute_at_core`] blocks, and the wait is bounded.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::wire::{CmdOutcome, LanRemoteOp};
@@ -76,31 +74,79 @@ pub trait RemoteHandler: Send + Sync {
     }
 }
 
-const PENDING: u8 = 0;
-const DONE: u8 = 1;
-const ABANDONED: u8 = 2;
-/// The command passed its last check and is being applied: it cannot be taken back any more.
-const COMMITTED: u8 = 3;
+/// Where a command stands. The terminal state carries the result, so a waiter never reads a
+/// "done" without its outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum St {
+    /// Not judged yet; the waiter may still take it back.
+    Pending,
+    /// The waiter took it back (it timed out first): it never applies.
+    Abandoned,
+    /// Passed its last check and is being applied: it cannot be taken back any more.
+    Committed,
+    Done(CmdOutcome),
+}
 
 struct CoreInner {
     exec: RemoteExec,
-    state: AtomicU8,
-    tx: Mutex<Option<mpsc::Sender<CmdOutcome>>>,
+    st: Mutex<St>,
+    cv: Condvar,
 }
 
-/// How long a request waits for the result of a command that is already being applied.
+/// How long a request waits for the result of a command that is already being applied. Past
+/// it the answer is [`CmdOutcome::Uncertain`], never a guessed "applied".
 const COMMITTED_WAIT: Duration = Duration::from_secs(10);
 
 /// The check the player thread runs. Cloneable; only the first `run` can say "apply".
 #[derive(Clone)]
 pub struct CoreCheck(Arc<CoreInner>);
 
+impl CoreInner {
+    fn lock(&self) -> std::sync::MutexGuard<'_, St> {
+        self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pending(&self) -> bool {
+        *self.lock() == St::Pending
+    }
+
+    /// Ends a command that is still pending (or committed) with `outcome`. False: someone else
+    /// ended it first (or the waiter gave up).
+    fn settle(&self, outcome: CmdOutcome, from_committed: bool) -> bool {
+        let mut g = self.lock();
+        let ours = *g == St::Pending || (from_committed && *g == St::Committed);
+        if ours {
+            *g = St::Done(outcome);
+            self.cv.notify_all();
+        }
+        ours
+    }
+}
+
 impl CoreCheck {
     /// Judges the command with the player's current generation. True = apply it now. Called
     /// again (or after the waiter gave up) it returns false: a command never applies twice and
     /// never after the sender was told it expired.
     pub fn run(&self, current_gen: u64) -> bool {
-        self.decide(current_gen, true)
+        let inner = &self.0;
+        if !inner.pending() {
+            return false;
+        }
+        // The permission may read the store: judged while the command can still be taken back,
+        // never under the state lock (the waiter is not held by it).
+        let verdict = inner.exec.verdict(current_gen);
+        let mut g = inner.lock();
+        if *g != St::Pending {
+            return false;
+        }
+        let outcome = match verdict {
+            Ok(()) if Instant::now() < inner.exec.deadline => CmdOutcome::Applied,
+            Ok(()) => CmdOutcome::Expired,
+            Err(o) => o,
+        };
+        *g = St::Done(outcome);
+        inner.cv.notify_all();
+        outcome == CmdOutcome::Applied
     }
 
     /// First look of a command that is prepared before it is applied (a handoff: its queue is
@@ -108,88 +154,51 @@ impl CoreCheck {
     /// generation) is reported to the sender at once. False: do not even prepare.
     pub fn precheck(&self, current_gen: u64) -> bool {
         let inner = &self.0;
-        if inner.state.load(Ordering::SeqCst) != PENDING {
+        if !inner.pending() {
             return false;
         }
         match inner.exec.verdict(current_gen) {
-            Ok(()) => true,
+            Ok(()) => inner.pending(),
             Err(o) => {
-                if inner
-                    .state
-                    .compare_exchange(PENDING, DONE, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_ok()
-                    && let Some(tx) = inner.tx.lock().unwrap_or_else(|e| e.into_inner()).take()
-                {
-                    let _ = tx.send(o);
-                }
+                inner.settle(o, false);
                 false
             }
         }
     }
 
-    /// The last decision, taken right before the irreversible change: permission, deadline and
-    /// the waiter's abandonment are judged in one state transition. True: apply now, the sender
-    /// is never told "expired" any more and gets the result from [`CoreCheck::finish`]. False:
-    /// do not apply (the sender was told why).
+    /// The last decision, taken right before the irreversible change. The permission (which
+    /// may block on the store) is judged first, while the command is still pending and the
+    /// waiter can still take it back; then the deadline and the waiter's abandonment are judged
+    /// in one state transition. True: apply now; the sender is never told "expired" any more
+    /// and gets the result from [`CoreCheck::finish`]. False: do not apply (the sender was told
+    /// why, or had already given up).
     pub fn commit(&self, current_gen: u64) -> bool {
         let inner = &self.0;
-        if inner
-            .state
-            .compare_exchange(PENDING, COMMITTED, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        if !inner.pending() {
             return false;
         }
-        match inner.exec.verdict(current_gen) {
-            Ok(()) => true,
-            Err(o) => {
-                inner.state.store(DONE, Ordering::SeqCst);
-                if let Some(tx) = inner.tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    let _ = tx.send(o);
-                }
-                false
-            }
+        if let Err(o) = inner.exec.verdict(current_gen) {
+            inner.settle(o, false);
+            return false;
         }
+        let mut g = inner.lock();
+        if *g != St::Pending {
+            return false;
+        }
+        if Instant::now() >= inner.exec.deadline {
+            *g = St::Done(CmdOutcome::Expired);
+            inner.cv.notify_all();
+            return false;
+        }
+        *g = St::Committed;
+        true
     }
 
     /// Reports how a command really ended: after its commit, or without one when the player
     /// found nothing to apply (nothing changed). Only the first report counts, and nothing is
-    /// reported to a waiter that gave up.
+    /// reported to a waiter that gave up. The outcome is stored with the terminal state.
     pub fn finish(&self, outcome: CmdOutcome) {
-        let st = &self.0.state;
-        let ours = st
-            .compare_exchange(COMMITTED, DONE, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-            || st
-                .compare_exchange(PENDING, DONE, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok();
-        if !ours {
-            return;
-        }
-        if let Some(tx) = self.0.tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(outcome);
-        }
-    }
-
-    fn decide(&self, current_gen: u64, report_ok: bool) -> bool {
-        let inner = &self.0;
-        if inner
-            .state
-            .compare_exchange(PENDING, DONE, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return false;
-        }
-        let verdict = inner.exec.verdict(current_gen);
-        let outcome = match verdict {
-            Ok(()) if !report_ok => return true,
-            Ok(()) => CmdOutcome::Applied,
-            Err(o) => o,
-        };
-        if let Some(tx) = inner.tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(outcome);
-        }
-        verdict.is_ok()
+        self.0.settle(outcome, true);
     }
 
     pub fn op(&self) -> LanRemoteOp {
@@ -212,55 +221,83 @@ impl std::fmt::Debug for CoreCheck {
 /// execution point; it returns false when the player is not there to take it.
 ///
 /// If the player thread has not judged the command in time, the waiter takes it back: the
-/// outcome is `Expired` and the check can no longer say "apply".
+/// outcome is `Expired` and the check can no longer say "apply". A command that was already
+/// committed is waited for a little longer; without its result the answer is `Uncertain`.
 pub fn execute_at_core(
     exec: RemoteExec,
     wait: Duration,
     submit: impl FnOnce(CoreCheck) -> bool,
 ) -> CmdOutcome {
-    let (tx, rx) = mpsc::channel();
+    execute_at_core_with(exec, wait, COMMITTED_WAIT, submit)
+}
+
+fn execute_at_core_with(
+    exec: RemoteExec,
+    wait: Duration,
+    committed_wait: Duration,
+    submit: impl FnOnce(CoreCheck) -> bool,
+) -> CmdOutcome {
     let until = exec.deadline.saturating_duration_since(Instant::now());
     let check = CoreCheck(Arc::new(CoreInner {
         exec,
-        state: AtomicU8::new(PENDING),
-        tx: Mutex::new(Some(tx)),
+        st: Mutex::new(St::Pending),
+        cv: Condvar::new(),
     }));
     if !submit(check.clone()) {
-        check.0.state.store(ABANDONED, Ordering::SeqCst);
+        let mut g = check.0.lock();
+        if let St::Done(o) = *g {
+            return o;
+        }
+        *g = St::Abandoned;
         return CmdOutcome::TargetOffline;
     }
-    match rx.recv_timeout(wait.min(until.max(Duration::from_millis(1)))) {
-        Ok(o) => o,
-        Err(_) => {
-            // Take it back before the player runs it; if the player got there first, its
-            // outcome is already in the channel.
-            if check
-                .0
-                .state
-                .compare_exchange(PENDING, ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                CmdOutcome::Expired
-            } else {
-                if check.0.state.load(Ordering::SeqCst) == COMMITTED {
-                    // Already being applied: it is applied, never "expired". The player ends
-                    // the change within moments; the bound only keeps a dead player from
-                    // holding the request.
-                    return rx
-                        .recv_timeout(COMMITTED_WAIT)
-                        .unwrap_or(CmdOutcome::Applied);
-                }
-                rx.recv_timeout(Duration::from_millis(500))
-                    .unwrap_or(CmdOutcome::Expired)
-            }
+    let inner = &check.0;
+    let end = Instant::now() + wait.min(until.max(Duration::from_millis(1)));
+    let mut g = inner.lock();
+    loop {
+        match *g {
+            St::Done(o) => return o,
+            St::Abandoned => return CmdOutcome::Expired,
+            St::Pending | St::Committed => {}
         }
+        let now = Instant::now();
+        if now >= end {
+            break;
+        }
+        g = inner
+            .cv
+            .wait_timeout(g, end - now)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    if *g == St::Pending {
+        // Taken back before the player ran it: it never applies.
+        *g = St::Abandoned;
+        return CmdOutcome::Expired;
+    }
+    // Already being applied: never "expired". Its real result is waited for a little longer;
+    // a player that does not report in time leaves the outcome unknown.
+    let end = Instant::now() + committed_wait;
+    loop {
+        if let St::Done(o) = *g {
+            return o;
+        }
+        let now = Instant::now();
+        if now >= end {
+            return CmdOutcome::Uncertain;
+        }
+        g = inner
+            .cv
+            .wait_timeout(g, end - now)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn exec(
         gen_seen: Option<u64>,
@@ -389,6 +426,91 @@ mod tests {
             },
         );
         assert_eq!(out, CmdOutcome::Denied);
+    }
+
+    /// Z4: a command whose permission check blocks (a store read) is still revocable while it
+    /// waits: the waiter gives up, the late commit refuses, nothing is applied.
+    #[test]
+    fn a_blocking_permission_check_happens_before_the_point_of_no_return() {
+        let applied = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let (late, finished) = (applied.clone(), done.clone());
+        let slow: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            true
+        });
+        let out = execute_at_core(
+            exec(None, Duration::from_secs(5), slow),
+            Duration::from_millis(100),
+            move |check| {
+                std::thread::spawn(move || {
+                    if check.commit(0) {
+                        late.store(true, Ordering::SeqCst);
+                        check.finish(CmdOutcome::Applied);
+                    }
+                    finished.store(true, Ordering::SeqCst);
+                });
+                true
+            },
+        );
+        assert_eq!(out, CmdOutcome::Expired);
+        while !done.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!applied.load(Ordering::SeqCst));
+    }
+
+    /// Z4: a committed command whose player never reports is "uncertain", never a guessed
+    /// "applied"; a report that comes in time is carried by the terminal state.
+    #[test]
+    fn a_committed_command_without_a_report_is_uncertain_never_applied() {
+        let out = execute_at_core_with(
+            exec(None, Duration::from_secs(5), Arc::new(|| true)),
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+            |check| {
+                std::thread::spawn(move || {
+                    assert!(check.commit(0));
+                    // The player stalls and reports far too late.
+                    std::thread::sleep(Duration::from_millis(600));
+                    check.finish(CmdOutcome::Applied);
+                });
+                true
+            },
+        );
+        assert_eq!(out, CmdOutcome::Uncertain);
+        // Reported after the waiter's first wait but within the committed wait: the real result.
+        for real in [CmdOutcome::Applied, CmdOutcome::Unplayable] {
+            let out = execute_at_core_with(
+                exec(None, Duration::from_secs(5), Arc::new(|| true)),
+                Duration::from_millis(50),
+                Duration::from_secs(5),
+                move |check| {
+                    std::thread::spawn(move || {
+                        assert!(check.commit(0));
+                        std::thread::sleep(Duration::from_millis(200));
+                        check.finish(real);
+                    });
+                    true
+                },
+            );
+            assert_eq!(out, real);
+        }
+        // A commit past the deadline refuses and says so.
+        let out = execute_at_core(
+            exec(None, Duration::from_millis(100), Arc::new(|| true)),
+            Duration::from_secs(2),
+            |check| {
+                std::thread::spawn(move || {
+                    // Precheck passes while there is time left; the commit comes too late.
+                    assert!(check.precheck(0));
+                    std::thread::sleep(Duration::from_millis(150));
+                    assert!(!check.commit(0));
+                });
+                true
+            },
+        );
+        assert_eq!(out, CmdOutcome::Expired);
     }
 
     #[test]

@@ -3114,13 +3114,15 @@ mod live {
         );
     }
 
-    /// Y5: the device's real result for a handoff is bound to the host's session and the
-    /// handoff's number; wrong session, unknown number, repeats and other outcomes are refused.
+    /// Y5/Z3: the device's real result for a handoff is bound to the host's session, the
+    /// handoff's number, its delivery and the device's permission epoch; wrong session,
+    /// unknown number, undelivered handoffs, other outcomes and answers across a permission
+    /// change are refused; the same answer again is a harmless retry.
     #[test]
-    fn a_devices_handoff_result_is_bound_to_the_handoff_session_and_number() {
+    fn a_devices_handoff_result_is_bound_to_the_handoff_session_number_and_delivery() {
         use flowy_lan::wire::HandoffResult;
         let l = live();
-        l.client.poll_events(0, 1).unwrap();
+        let r0 = l.client.poll_events(0, 1).unwrap();
         l.client.hello().unwrap();
         let t =
             l.fx.host
@@ -3132,27 +3134,112 @@ mod live {
                 .unwrap();
         assert_eq!(l.fx.host.handoff_result(&t), None);
         let post = |session: &str, n: u64, outcome| {
-            l.client.post_handoff_result(&HandoffResult {
-                session: session.into(),
-                n,
-                outcome,
-            })
+            l.client.post_handoff_result(
+                &HandoffResult {
+                    session: session.into(),
+                    n,
+                    outcome,
+                },
+                Duration::from_secs(2),
+            )
         };
+        // Z3: not delivered yet: the host does not take it (and says so).
+        assert_eq!(post(&t.session, t.n, CmdOutcome::Applied), Ok(false));
+        assert_eq!(l.fx.host.handoff_result(&t), None);
+        // The other handoff is withdrawn before any poll; the first one is delivered.
+        assert!(l.fx.host.cancel_handoff(&other));
+        let r = l.client.poll_events(r0.seq, 1).unwrap();
+        assert!(
+            r.events
+                .iter()
+                .any(|e| matches!(e, LiveEvent::Handoff { n, .. } if *n == t.n))
+        );
+        // Delivered: it can no longer be withdrawn.
+        assert!(!l.fx.host.cancel_handoff(&t));
         // Another session, an unknown number and an outcome a device cannot give.
         assert!(post(&session(), t.n, CmdOutcome::Applied).is_err());
         assert!(post(&t.session, t.n, CmdOutcome::Expired).is_err());
-        assert!(post(&t.session, t.n + 100, CmdOutcome::Applied).is_ok());
+        assert!(post(&t.session, t.n, CmdOutcome::Uncertain).is_err());
+        assert_eq!(post(&t.session, t.n + 100, CmdOutcome::Applied), Ok(false));
         assert_eq!(l.fx.host.handoff_result(&t), None);
-        // The real one, once.
-        post(&t.session, t.n, CmdOutcome::Unplayable).unwrap();
-        post(&t.session, t.n, CmdOutcome::Applied).unwrap();
+        // The real one; the same one again is a retry, another one is refused.
+        assert_eq!(post(&t.session, t.n, CmdOutcome::Unplayable), Ok(true));
+        assert_eq!(post(&t.session, t.n, CmdOutcome::Unplayable), Ok(true));
+        assert_eq!(post(&t.session, t.n, CmdOutcome::Applied), Ok(false));
         assert_eq!(l.fx.host.handoff_result(&t), Some(CmdOutcome::Unplayable));
         assert_eq!(l.fx.host.handoff_result(&t), None);
-        // The other handoff stays unanswered, and a withdrawal touches only its own.
+        // The withdrawn one never takes an answer.
+        assert_eq!(
+            post(&other.session, other.n, CmdOutcome::Applied),
+            Ok(false)
+        );
         assert_eq!(l.fx.host.handoff_result(&other), None);
-        assert!(l.fx.host.cancel_handoff(&other));
-        post(&other.session, other.n, CmdOutcome::Applied).unwrap();
-        assert_eq!(l.fx.host.handoff_result(&other), None);
+
+        // Z3: control turned off and on again after delivery: neither the pending answer nor a
+        // recorded one counts any more. (A second's pause keeps the posts under the device's
+        // command rate.)
+        std::thread::sleep(Duration::from_millis(1100));
+        let a =
+            l.fx.host
+                .send_handoff(&l.device, handoff_payload())
+                .unwrap();
+        let b =
+            l.fx.host
+                .send_handoff(&l.device, handoff_payload())
+                .unwrap();
+        let r = l.client.poll_events(r.seq, 1).unwrap();
+        assert_eq!(
+            r.events
+                .iter()
+                .filter(|e| matches!(e, LiveEvent::Handoff { .. }))
+                .count(),
+            2
+        );
+        assert_eq!(post(&a.session, a.n, CmdOutcome::Applied), Ok(true));
+        l.fx.host.set_device_control(&l.device, false).unwrap();
+        l.fx.host.set_device_control(&l.device, true).unwrap();
+        assert_eq!(l.fx.host.handoff_result(&a), None);
+        let late = post(&b.session, b.n, CmdOutcome::Applied);
+        assert_eq!(late, Ok(false));
+        assert_eq!(l.fx.host.handoff_result(&b), None);
+    }
+
+    /// Z5: a handoff whose sender started a private session before the device's poll took it
+    /// is never delivered; refused at once when the guard is already closed when it is queued.
+    #[test]
+    fn a_handoff_whose_sender_went_private_is_never_delivered() {
+        let l = live();
+        let r0 = l.client.poll_events(0, 1).unwrap();
+        l.client.hello().unwrap();
+        let open = Arc::new(AtomicBool::new(false));
+        let o = open.clone();
+        assert_eq!(
+            l.fx.host.send_handoff_guarded(
+                &l.device,
+                handoff_payload(),
+                Arc::new(move || o.load(Ordering::SeqCst))
+            ),
+            Err(flowy_lan::SendError::Withdrawn)
+        );
+        open.store(true, Ordering::SeqCst);
+        let o = open.clone();
+        let t =
+            l.fx.host
+                .send_handoff_guarded(
+                    &l.device,
+                    handoff_payload(),
+                    Arc::new(move || o.load(Ordering::SeqCst)),
+                )
+                .unwrap();
+        open.store(false, Ordering::SeqCst);
+        let r = l.client.poll_events(r0.seq, 1).unwrap();
+        assert!(
+            r.events
+                .iter()
+                .all(|e| !matches!(e, LiveEvent::Handoff { .. })),
+            "{r:?}"
+        );
+        assert_eq!(l.fx.host.handoff_result(&t), None);
     }
 
     // ----- rediscovery -----

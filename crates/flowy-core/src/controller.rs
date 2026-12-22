@@ -177,6 +177,7 @@ impl AudioSink for AudioHandle {
 pub struct ControllerHandle {
     tx: UnboundedSender<AppCommand>,
     playback_gen: Arc<AtomicU64>,
+    private_epoch: Arc<AtomicU64>,
     offline_since: watch::Receiver<Option<Instant>>,
 }
 
@@ -196,6 +197,15 @@ impl ControllerHandle {
     /// Remote control uses it to tell "the track the sender saw" from "a newer one".
     pub fn playback_gen(&self) -> u64 {
         self.playback_gen.load(AtomicOrdering::SeqCst)
+    }
+
+    /// The private-session period: it moves whenever a private session starts or ends (the
+    /// same counter [`HandoffSnapshot::private_epoch`] carries). Lock-free, so a check that
+    /// must not wait for the player (a handoff about to leave) can read it anywhere.
+    ///
+    /// [`HandoffSnapshot::private_epoch`]: crate::HandoffSnapshot::private_epoch
+    pub fn private_epoch(&self) -> u64 {
+        self.private_epoch.load(AtomicOrdering::SeqCst)
     }
 
     pub fn try_send(&self, cmd: AppCommand) -> bool {
@@ -269,6 +279,8 @@ pub struct Controller {
     /// See [`ControllerHandle::playback_gen`], and the key of the track it was last bumped for.
     playback_gen: Arc<AtomicU64>,
     playback_gen_key: std::cell::RefCell<Option<String>>,
+    /// See [`ControllerHandle::private_epoch`]; always equal to `private_epoch`.
+    private_epoch_pub: Arc<AtomicU64>,
     /// Applied bulk removals that can still be undone: `(op_id, `Queue::revision` right after
     /// the removal, rows)`. An undo applies only if that revision is still current.
     queue_undos: VecDeque<(u64, u64, Vec<crate::queue::RemovedUpcoming>)>,
@@ -687,6 +699,7 @@ impl Controller {
             Arc::new(crate::local::LocalFirstAudio::new(audio_src, local_files));
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let playback_gen = Arc::new(AtomicU64::new(0));
+        let private_epoch = Arc::new(AtomicU64::new(0));
         let (player_tx, player_rx) = unbounded_channel();
         let (internal_tx, internal_rx) = unbounded_channel();
         let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
@@ -745,6 +758,7 @@ impl Controller {
             queue_edit_revision: 0,
             playback_gen: playback_gen.clone(),
             playback_gen_key: std::cell::RefCell::new(None),
+            private_epoch_pub: private_epoch.clone(),
             queue_undos: VecDeque::new(),
             queue: Queue::new(),
             sink,
@@ -870,6 +884,7 @@ impl Controller {
             ControllerHandle {
                 tx: cmd_tx,
                 playback_gen,
+                private_epoch,
                 offline_since: offline_status,
             },
             ev_rx,
@@ -1555,6 +1570,8 @@ impl Controller {
                     // Requests in flight, resolved streams kept for later and files being
                     // filled belong to the old session: none of them leaves metadata now.
                     self.private_epoch += 1;
+                    self.private_epoch_pub
+                        .store(self.private_epoch, AtomicOrdering::SeqCst);
                     self.cache_meta.clear();
                     self.memo.clear();
                     self.resolved_ahead = Default::default();

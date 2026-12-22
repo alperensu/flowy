@@ -76,6 +76,9 @@ const ONLINE_WITHIN: Duration = Duration::from_secs(45);
 /// The watcher only works while some device polled this recently.
 const WATCH_WHILE_POLLED: Duration = Duration::from_secs(60);
 
+/// How long after sending a handoff the device's answer is still taken (the sender waits less).
+const HANDOFF_ANSWER_WINDOW: Duration = Duration::from_secs(12);
+
 /// A handoff the host queued for a device: what a later cancel or answer is bound to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffTicket {
@@ -97,6 +100,9 @@ pub enum SendError {
     Unsupported,
     #[error("devredilecek sıra geçersiz")]
     Invalid,
+    /// The handoff may no longer leave (its sender's private session started).
+    #[error("devir geri çekildi")]
+    Withdrawn,
 }
 
 /// A device's last presence as the host holds it.
@@ -623,11 +629,25 @@ impl LanHost {
     /// Asks a device to continue this computer's playback ("Bu cihazda devam et"). The same
     /// gates as [`LanHost::send_command`] (device active with control on, online), plus the
     /// device must have announced the handoff capability and the payload must validate. The
-    /// host cannot see the result: the device's next presence shows it.
+    /// device's answer comes through [`LanHost::handoff_result`].
     pub fn send_handoff(
         &self,
         device_id: &str,
         payload: HandoffPayload,
+    ) -> Result<HandoffTicket, SendError> {
+        self.send_handoff_guarded(device_id, payload, Arc::new(|| true))
+    }
+
+    /// [`LanHost::send_handoff`] with a "may it still leave" check: read when it is queued and
+    /// at every delivery to the device's long poll; once it says no, a handoff that was not
+    /// delivered yet is dropped and never reaches the device. It must be cheap and never block
+    /// (it runs under the live hub's lock): an atomic read, typically the sender's
+    /// private-session epoch.
+    pub fn send_handoff_guarded(
+        &self,
+        device_id: &str,
+        payload: HandoffPayload,
+        still_valid: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<HandoffTicket, SendError> {
         let Some(payload) = payload.validated() else {
             return Err(SendError::Invalid);
@@ -644,6 +664,9 @@ impl LanHost {
         if !self.shared.hub.polled_within(device_id, ONLINE_WITHIN, now) {
             return Err(SendError::Offline);
         }
+        if !still_valid() {
+            return Err(SendError::Withdrawn);
+        }
         let n = self.shared.cmd_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.shared
             .hub
@@ -652,7 +675,9 @@ impl LanHost {
                 &self.shared.cmd_session,
                 n,
                 now + Duration::from_millis(DEFAULT_COMMAND_TTL_MS),
+                now + HANDOFF_ANSWER_WINDOW,
                 payload,
+                still_valid,
             )
             .map_err(|e| match e {
                 QueueError::Busy => SendError::Busy,
@@ -665,9 +690,9 @@ impl LanHost {
         })
     }
 
-    /// Withdraws one handoff (by device, session and number) that its device's long poll has
-    /// not taken yet; other handoffs of the device stay. True: it was withdrawn (one the
-    /// device already took cannot be called back).
+    /// Withdraws one handoff (by device, session and number) that no long poll of its device
+    /// has delivered yet; other handoffs of the device stay. True: it was withdrawn and never
+    /// reaches the device. False for one a poll already took (it may be applied there).
     pub fn cancel_handoff(&self, t: &HandoffTicket) -> bool {
         self.shared
             .hub
@@ -675,12 +700,15 @@ impl LanHost {
     }
 
     /// What the device answered for this handoff (its real result at the device's execution
-    /// point), once. `None` while it has not answered.
+    /// point), once. `None` while it has not answered, and for good once the device's control
+    /// permission changed since the handoff was sent or its answer window closed.
     pub fn handoff_result(&self, t: &HandoffTicket) -> Option<CmdOutcome> {
         if t.session != self.shared.cmd_session {
             return None;
         }
-        self.shared.hub.take_handoff_result(&t.device_id, t.n)
+        self.shared
+            .hub
+            .take_handoff_result(&t.device_id, &t.session, t.n, Instant::now())
     }
 
     /// The sender stopped waiting for this handoff's answer.
@@ -2511,9 +2539,13 @@ async fn handoff_result_route(shared: Arc<Shared>, device: String, req: Request<
     if !res.valid() || res.session != shared.cmd_session {
         return bad();
     }
-    let recorded = shared
-        .hub
-        .record_handoff_result(&device, res.n, res.outcome);
+    // Bound under the hub's lock to the handoff's session and number, its delivery, the
+    // device's current permission epoch and the answer window (a revoke or a control change
+    // since the handoff was queued voids it).
+    let recorded =
+        shared
+            .hub
+            .record_handoff_result(&device, &res.session, res.n, res.outcome, Instant::now());
     json_resp(StatusCode::OK, &serde_json::json!({ "ok": recorded }))
 }
 

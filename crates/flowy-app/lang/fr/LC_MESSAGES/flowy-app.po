@@ -1215,7 +1215,7 @@ msgstr "Cet appareil ne prend pas en charge le transfert de lecture ; mettez à 
 msgid "Bu cihazda QR okuyucu açılamadı. Eşleşme metnini yapıştır."
 msgstr "Impossible d’ouvrir le lecteur de code QR sur cet appareil. Collez plutôt le texte d’association."
 
-#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/handoff.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/handoff.rs
 msgid "Bu cihazda devam et"
 msgstr "Continuer sur cet appareil"
 
@@ -7610,6 +7610,10 @@ msgstr "Impossible de joindre « {name} »"
 #: crates/flowy-app/src/handoff.rs
 msgid "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor"
 msgstr "Aucun titre lisible sur « {name} » ; la lecture continue ici"
+
+#: crates/flowy-app/src/handoff.rs
+msgid "“{name}” devri alıp almadığını bildirmedi; çalma burada sürüyor"
+msgstr "« {name} » n’a pas confirmé la reprise ; la lecture continue ici"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
