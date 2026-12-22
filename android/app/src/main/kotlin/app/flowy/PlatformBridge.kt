@@ -76,6 +76,31 @@ object PlatformBridge {
         return launch(Intent.createChooser(send, null))
     }
 
+    /**
+     * Söz kartını sistem paylaşım sayfasıyla paylaşır (`image/png`). Yalnız uygulama önbelleğindeki
+     * `share/` klasöründe duran bir PNG paylaşılır (FileProvider yalnız bu klasörü açar); alıcıya
+     * yalnız okuma izni verilir.
+     */
+    @JvmStatic
+    fun shareImage(path: String): Boolean {
+        val c = ctx() ?: return false
+        return try {
+            val dir = java.io.File(c.cacheDir, "share").canonicalFile
+            val f = java.io.File(path).canonicalFile
+            if (f.parentFile != dir || !f.name.endsWith(".png") || !f.isFile) return false
+            val uri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".share", f)
+            val send = Intent(Intent.ACTION_SEND)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = ClipData.newRawUri("", uri)
+            launch(Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "görüntü paylaşılamadı: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** Hafif dokunsal geri bildirim; sistemin "dokunma geri bildirimi" ayarına uyar. */
     @JvmStatic
     fun haptic(kind: Int) {

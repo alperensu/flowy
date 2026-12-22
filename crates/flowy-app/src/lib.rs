@@ -29,6 +29,7 @@ pub mod lan_live;
 pub mod lan_service;
 pub mod launch;
 pub mod listen_together;
+pub mod lyric_card;
 pub mod mcp;
 pub mod meta;
 #[cfg(not(target_os = "android"))]

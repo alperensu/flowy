@@ -83,6 +83,17 @@
             </intent-filter>
         </service>
 
+        <!-- Söz kartı paylaşımı: yalnız önbellekteki share/ klasörü, dışa kapalı, geçici okuma izniyle. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
+
         <!-- Android Auto: uygulama yalnız medya (göz atma + çalma) olarak görünür. -->
         <meta-data
             android:name="com.google.android.gms.car.application"

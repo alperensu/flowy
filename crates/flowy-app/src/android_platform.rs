@@ -46,6 +46,33 @@ pub trait Platform: Send + Sync {
     /// Belge seçiciyi açar; sonuç tam bir kez `done` ile gelir. Açılamazsa `false` döner ve
     /// `done` çağrılmaz.
     fn pick_document(&self, done: Box<dyn FnOnce(DocPick) + Send>) -> bool;
+    /// Uygulamanın paylaşım klasöründeki (`share_dir`) bir PNG'yi sistem paylaşım sayfasıyla
+    /// paylaşır (FileProvider). Köprü desteklemiyorsa `false`.
+    fn share_image(&self, path: &std::path::Path) -> bool {
+        let _ = path;
+        false
+    }
+}
+
+static SHARE_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Paylaşılacak kartların klasörü: uygulama önbelleğindeki `share/` (FileProvider yalnız bunu
+/// açar). Android girişi bir kez verir.
+pub fn set_share_dir(cache_dir: &std::path::Path) {
+    let _ = SHARE_DIR.set(cache_dir.join("share"));
+}
+
+pub fn share_dir() -> Option<std::path::PathBuf> {
+    SHARE_DIR.get().cloned()
+}
+
+/// Paylaşım klasöründeki bir PNG'yi sistem paylaşım sayfasıyla paylaşır. Klasör dışındaki ya da
+/// PNG olmayan dosya paylaşılmaz (Kotlin de aynı denetimi yapar).
+pub fn share_image(path: &std::path::Path) -> bool {
+    let Some(dir) = share_dir() else { return false };
+    path.parent() == Some(dir.as_path())
+        && path.extension().is_some_and(|e| e == "png")
+        && platform().is_some_and(|p| p.share_image(path))
 }
 
 static PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();

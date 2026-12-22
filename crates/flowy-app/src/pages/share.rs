@@ -78,6 +78,51 @@ pub fn copy_text(text: &str) -> bool {
     }
 }
 
+/// Hazır bir `CF_DIB` görüntüsünü (bkz. `lyric_card::dib`) panoya yazar. Başarısızsa `false`.
+#[cfg(windows)]
+pub fn copy_dib(bytes: &[u8]) -> bool {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    };
+    use windows_sys::Win32::System::Ole::CF_DIB;
+
+    if bytes.is_empty() {
+        return false;
+    }
+    // SAFETY: `copy_text` ile aynı düzen: pano bu iş parçacığında açılıp kapanır, bellek kilit
+    // açıkken tam `bytes.len()` kadar yazılır; sahiplik yalnız SetClipboardData başarılıysa
+    // panoya geçer.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        let mut ok = false;
+        if EmptyClipboard() != 0 {
+            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+            if !mem.is_null() {
+                let ptr = GlobalLock(mem).cast::<u8>();
+                if ptr.is_null() {
+                    GlobalFree(mem);
+                } else {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+                    GlobalUnlock(mem);
+                    if SetClipboardData(u32::from(CF_DIB), mem).is_null() {
+                        GlobalFree(mem);
+                    } else {
+                        ok = true;
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
 /// Android: Kotlin `ClipboardManager` köprüsü (`android_platform`).
 #[cfg(target_os = "android")]
 pub fn copy_text(text: &str) -> bool {

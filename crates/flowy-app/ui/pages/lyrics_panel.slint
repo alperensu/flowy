@@ -7,6 +7,7 @@ import { KeyFocus } from "../components/focus.slint";
 import { Chip } from "../components/page_parts.slint";
 import { ChordsView } from "chords_panel.slint";
 import { KaraokeText, Karaoke } from "../components/karaoke.slint";
+import { LyricCard, LyricPickBar } from "../components/lyric_card.slint";
 
 // Senkron sözler: çalan satır vurgulu ve ortaya yakın kayar. Kullanıcı kaydırınca takip durur,
 // "Çalan satıra dön" düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
@@ -62,6 +63,15 @@ export component LyricsPanel inherits Rectangle {
         fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth && Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
     }
 
+    // Satıra dokunma: seçim açıksa karta seç, değilse o satıra atla.
+    function line-action(i: int) {
+        if LyricCard.selecting {
+            LyricCard.toggle(i);
+        } else {
+            root.seek-line(i);
+        }
+    }
+
     function seek-line(i: int) {
         if i >= NowState.line-times.length {
             return;
@@ -85,6 +95,8 @@ export component LyricsPanel inherits Rectangle {
     // Yeni şarkı: takip yeniden açılır, başa dönülür.
     property <string> track: AppState.now.track-key;
     changed track => {
+        // Şarkı değişti: seçim eski sözlere aitti.
+        if LyricCard.selecting { LyricCard.cancel(); }
         root.follow = true;
         fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
     }
@@ -125,11 +137,21 @@ export component LyricsPanel inherits Rectangle {
 
             if NowState.lyrics-kind == 2: VerticalLayout {
                 spacing: 4px;
-                for l in NowState.plain-lines: Text {
-                    text: l;
-                    font-size: (root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
-                    color: Theme.text;
-                    wrap: word-wrap;
+                for l[i] in NowState.plain-lines: Rectangle {
+                    property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
+                    height: plain-text.preferred-height;
+                    border-radius: 6px;
+                    background: self.picked ? Theme.accent.with-alpha(0.22) : transparent;
+                    plain-text := Text {
+                        text: l;
+                        font-size: (root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if LyricCard.selecting: TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { LyricCard.toggle(i); }
+                    }
                 }
             }
 
@@ -157,9 +179,11 @@ export component LyricsPanel inherits Rectangle {
                 base-color: self.on ? (self.ka ? Theme.text-2 : self.hi) : (self.past ? Theme.text-3 : (Theme.light ? Theme.text-2 : #f2f1ee52));
                 opacity: self.past && !Theme.light ? 0.55 : 1;
                 animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
-                accessible-role: button;
+                property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
+                accessible-role: LyricCard.selecting ? AccessibleRole.checkbox : AccessibleRole.button;
+                accessible-checked: self.picked;
                 accessible-label: line;
-                accessible-action-default => { root.seek-line(i); }
+                accessible-action-default => { root.line-action(i); }
                 init => {
                     if self.on {
                         root.current-y = self.y;
@@ -179,21 +203,34 @@ export component LyricsPanel inherits Rectangle {
                         }
                     }
                 }
+                // Seçim açıkken satır işaretlenir (vurgu arka planı).
+                if LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i]: Rectangle {
+                    x: -8px;
+                    width: parent.width + 16px;
+                    border-radius: 8px;
+                    background: Theme.accent.with-alpha(0.22);
+                }
                 TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
-                        root.seek-line(i);
+                        root.line-action(i);
                     }
                 }
                 KeyFocus {
-                    activate => { root.seek-line(i); }
+                    activate => { root.line-action(i); }
                 }
             }
         }
     }
 
+    if LyricCard.selecting && !root.chords-tab: LyricPickBar {
+        width: min(root.width - 16px, 520px);
+        x: (root.width - self.width) / 2;
+        y: fl.y + fl.height - self.height - Theme.sp-8;
+    }
+
     PillButton {
-        property <bool> show-back: !root.chords-tab && !root.follow && NowState.lyrics-kind == 1;
+        property <bool> show-back: !LyricCard.selecting && !root.chords-tab && !root.follow && NowState.lyrics-kind == 1;
         // Kendi metin genişliğinde kalsın (yoksa üst öğe genişliğine yayılır).
         width: self.min-width;
         x: (root.width - self.width) / 2;
@@ -235,6 +272,12 @@ export component LyricsPanel inherits Rectangle {
             }
         }
         if !NowState.chords-enabled: Rectangle { horizontal-stretch: 1; }
+        // Söz kartı: satır seçimini başlatır (yalnız söz varken).
+        if !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2) && !LyricCard.selecting: PillButton {
+            horizontal-stretch: 0;
+            text: @tr("Söz kartı");
+            clicked => { LyricCard.begin(); }
+        }
         if root.width >= 480px: PillButton {
             horizontal-stretch: 0;
             text: root.large ? @tr("Tam ekrandan çık") : @tr("Tam ekran sözler");

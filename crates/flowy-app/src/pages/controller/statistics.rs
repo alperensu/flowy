@@ -553,7 +553,7 @@ fn save_story(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) {
         let start = ((y as usize + i) * pixels.width() as usize + x as usize) * 4;
         line.copy_from_slice(&pixels.as_bytes()[start..start + line.len()]);
     }
-    if !crate::window::save_png(window, move |path| {
+    if !crate::window::save_png(window, "Yılın özeti kartını kaydet", move |path| {
         let Some(path) = path else { return };
         if card.save_with_format(path, image::ImageFormat::Png).is_ok() {
             toast(crate::i18n::t("Özet kartı kaydedildi"));

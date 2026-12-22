@@ -564,17 +564,19 @@ fn pick_folder_blocking(owner: isize, title: &str) -> Option<std::path::PathBuf>
 
 pub fn save_png(
     window: &slint::Window,
+    title: &str,
     done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
 ) -> bool {
     #[cfg(windows)]
     {
         let owner = win32_hwnd(window).map_or(0, |h| h.0 as isize);
+        let title = title.to_string();
         std::thread::Builder::new()
             .name("flowy-png-dialog".into())
             .spawn(move || {
                 done(pick_file_blocking(
                     owner,
-                    "Yılın özeti kartını kaydet",
+                    &title,
                     "PNG görüntüsü",
                     "*.png",
                     true,
@@ -584,7 +586,7 @@ pub fn save_png(
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, done);
+        let _ = (window, title, done);
         false
     }
 }

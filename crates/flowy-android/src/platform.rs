@@ -78,6 +78,12 @@ impl Platform for Plat {
         self.string_to_bool("shareText", text)
     }
 
+    fn share_image(&self, path: &std::path::Path) -> bool {
+        // Yol günlüğe yazılmaz; Kotlin yolu yeniden denetler (yalnız önbellekteki share/).
+        path.to_str()
+            .is_some_and(|p| self.string_to_bool("shareImage", p))
+    }
+
     fn haptic(&self, kind: HapticKind) {
         let code = match kind {
             HapticKind::Click => 0,

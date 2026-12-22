@@ -1,0 +1,195 @@
+import { Theme, Motion, Phone } from "../theme.slint";
+import { AppState, NowState } from "../state.slint";
+import { IconButton, PillButton } from "buttons.slint";
+
+// Söz kartı; Rust: src/lyric_card.rs. Sözlerden 1–5 satır seçilir, kapak renginde kart
+// oluşturulur; kart pencere görüntüsünden kesilerek kaydedilir/kopyalanır/paylaşılır.
+export global LyricCard {
+    // Satır seçimi açık: söz satırına dokunmak seçer (atlamaz).
+    in-out property <bool> selecting;
+    // Sözlerle hizalı seçim işaretleri ve seçili sayısı.
+    in property <[bool]> marks;
+    in property <int> count;
+    // Kart önizlemesi açık.
+    in-out property <bool> open;
+    in property <[string]> lines;
+    in property <string> title;
+    in property <string> artist;
+    in property <length> font-size: 26px;
+    callback begin();
+    callback toggle(int);
+    callback cancel();
+    callback make();
+    callback close();
+    callback share-text();
+    // 0 kaydet, 1 görüntüyü kopyala (masaüstü), 2 paylaş (Android); kartın pencere koordinatları.
+    callback export(int, length, length, length, length);
+}
+
+// Kartın kendisi (4:5). Arka plan kapak renginden; marka adı yalnız Flowy işareti ve adıdır.
+export component LyricCardFace inherits Rectangle {
+    width: 360px;
+    height: 450px;
+    border-radius: 0px;
+    clip: true;
+    background: @linear-gradient(160deg, Theme.source-accent.mix(#101014, 0.78) 0%, Theme.source-accent.mix(#101014, 0.42) 100%);
+    // Karta dokunmak önizlemeyi kapatmaz.
+    TouchArea { }
+    VerticalLayout {
+        padding: 28px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 12px;
+            height: 48px;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 8px;
+                clip: true;
+                background: #ffffff1f;
+                if NowState.has-art: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: NowState.art;
+                    image-fit: ImageFit.cover;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: LyricCard.title;
+                    font-family: Theme.font-display;
+                    font-size: 15px;
+                    font-weight: 700;
+                    color: #ffffff;
+                    overflow: elide;
+                }
+                Text {
+                    text: LyricCard.artist;
+                    font-family: Theme.font-text;
+                    font-size: 13px;
+                    color: #ffffffb3;
+                    overflow: elide;
+                }
+            }
+        }
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: LyricCard.font-size * 0.35;
+            for l in LyricCard.lines: Text {
+                text: l;
+                font-family: Theme.font-display;
+                font-size: LyricCard.font-size;
+                font-weight: 700;
+                letter-spacing: -0.3px;
+                color: #ffffff;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            height: 20px;
+            Image {
+                width: 20px;
+                height: 20px;
+                source: @image-url("../brand/flowy-mark-mono.svg");
+                colorize: #ffffffcc;
+            }
+            Text {
+                text: "Flowy";
+                font-family: Theme.font-display;
+                font-size: 13px;
+                font-weight: 700;
+                color: #ffffffcc;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Önizleme katmanı: kart + eylemler. Kart pencere görüntüsünden kesildiği için düğmeler kartın
+// dışındadır.
+export component LyricCardOverlay inherits Rectangle {
+    in property <length> top-inset: 0px;
+    background: #000000b3;
+    TouchArea { clicked => { LyricCard.close(); } }
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        HorizontalLayout {
+            alignment: center;
+            face := LyricCardFace { }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if !Phone.active: PillButton {
+                primary: true;
+                text: @tr("Kaydet");
+                clicked => { LyricCard.export(0, face.absolute-position.x, face.absolute-position.y, face.width, face.height); }
+            }
+            if !Phone.active: PillButton {
+                text: @tr("Görüntüyü kopyala");
+                clicked => { LyricCard.export(1, face.absolute-position.x, face.absolute-position.y, face.width, face.height); }
+            }
+            if Phone.active: PillButton {
+                primary: true;
+                text: @tr("Paylaş");
+                clicked => { LyricCard.export(2, face.absolute-position.x, face.absolute-position.y, face.width, face.height); }
+            }
+            PillButton {
+                text: Phone.active ? @tr("Metin olarak paylaş") : @tr("Metni kopyala");
+                clicked => { LyricCard.share-text(); }
+            }
+            if !Phone.active: PillButton {
+                text: @tr("Kapat");
+                clicked => { LyricCard.close(); }
+            }
+        }
+    }
+    // Telefon: kapatma düğmesi üst köşede (alt satırda yer kalsın; dışarı dokunmak da kapatır).
+    if Phone.active: IconButton {
+        x: parent.width - self.width - 12px;
+        y: 12px + root.top-inset;
+        size: 44px;
+        icon: @image-url("../icons/x.svg");
+        label: @tr("Kapat");
+        clicked => { LyricCard.close(); }
+    }
+}
+
+// Seçim şeridi: söz panelinin altında, seçim açıkken.
+export component LyricPickBar inherits Rectangle {
+    height: Phone.active ? 56px : 44px;
+    border-radius: self.height / 2;
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 6px;
+        spacing: 8px;
+        Text {
+            text: LyricCard.count == 0 ? @tr("Karta koymak için 1–5 satır seç") : @tr("{n}/5 satır seçili" | "{n}/5 satır seçili" % LyricCard.count);
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        PillButton {
+            y: (parent.height - self.height) / 2;
+            primary: true;
+            enabled: LyricCard.count > 0;
+            text: @tr("Kart oluştur");
+            clicked => { LyricCard.make(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("../icons/x.svg");
+            label: @tr("Seçimi bırak");
+            clicked => { LyricCard.cancel(); }
+        }
+    }
+}

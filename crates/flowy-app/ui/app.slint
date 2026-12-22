@@ -46,6 +46,7 @@ import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscro
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
 import { EnrichState, EnrichRow } from "components/enrich.slint";
+import { LyricCard, LyricCardOverlay } from "components/lyric_card.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
@@ -58,6 +59,7 @@ export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { HandoffState, HandoffTarget }
 export { EnrichState, EnrichRow }
+export { LyricCard }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");
@@ -883,6 +885,15 @@ export component AppWindow inherits Window {
             height: root.height;
             top-inset: root.safe-top;
             bottom-inset: root.safe-bottom;
+        }
+
+        // Söz kartı önizlemesi (her şeyin üstünde; bildirimler yine görünür).
+        if LyricCard.open: LyricCardOverlay {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
         }
 
         // Telefon: yeni Android sürümü şeridi (üstte, engellemez).
