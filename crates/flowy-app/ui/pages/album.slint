@@ -336,7 +336,8 @@ component LocalPlaylistActions inherits Rectangle {
     // Çipler tek satırda akar; yalnız genişlik gerçekten yetmezse alt satıra iner.
     property <FlowPos> pr: Flow.place(0px, 0, root.w-resume, root.avail, root.gap);
     property <FlowPos> p0: Flow.place(root.pr.end, root.pr.row, root.fit(lbl.preferred-width), root.avail, root.gap);
-    property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, c1.width, root.avail, root.gap);
+    // Telefonda bu yuvayı tek "Sırala" çipi kullanır (sıralama çiplerinin genişliği 0).
+    property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, Phone.active ? psort.width : c1.width, root.avail, root.gap);
     property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, c2.width, root.avail, root.gap);
     property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, c3.width, root.avail, root.gap);
     property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, c4.width, root.avail, root.gap);
@@ -480,7 +481,8 @@ component LocalLibActions inherits Rectangle {
         return root.avail > 0px ? min(w, root.avail) : w;
     }
     property <FlowPos> p0: Flow.place(0px, 0, root.fit(lbl.preferred-width), root.avail, root.gap);
-    property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, c1.width, root.avail, root.gap);
+    // Telefonda bu yuvayı tek "Sırala" çipi kullanır (sıralama çiplerinin genişliği 0).
+    property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, Phone.active ? psort.width : c1.width, root.avail, root.gap);
     property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, c2.width, root.avail, root.gap);
     property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, c3.width, root.avail, root.gap);
     property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, c4.width, root.avail, root.gap);
@@ -624,6 +626,8 @@ export component TrackListPage inherits Rectangle {
             action: root.empty-action;
             act => { root.empty-act(); }
         }
+        // Öneriler boş durumun yerini aldığında panel doğal yüksekliğinde kalsın; boşluk alta gider.
+        if DetailState.local && EnrichState.status == 2: Rectangle { vertical-stretch: 1; }
     }
 
     if DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {

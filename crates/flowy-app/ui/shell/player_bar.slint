@@ -444,7 +444,8 @@ export component PlayerBar inherits GlassPanel {
                 alignment: center;
                 padding-left: Theme.sp-4;
                 volume-slider := Slider {
-                width: 125px;
+                // Cihaz düğmesiyle sağ bölüm 1280 px civarında taşmasın diye dar pencerede kısalır.
+                width: root.width < 1440px ? 88px : 125px;
                 value: AppState.volume;
                 key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
                 percent-max: Phone.enabled ? 200 : 100;

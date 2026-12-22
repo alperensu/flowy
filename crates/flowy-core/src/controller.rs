@@ -3241,6 +3241,9 @@ impl Controller {
             0
         };
         self.prepare_play_context();
+        // The handed queue is already in the other device's play order: shuffle goes off
+        // before the context is built so nothing reorders it.
+        self.queue.set_shuffle_flag(false);
         self.queue
             .set_shared_context(tracks, start, QueueSource::Single, None);
         self.queue.set_repeat(repeat);

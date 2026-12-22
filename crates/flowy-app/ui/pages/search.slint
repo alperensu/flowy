@@ -115,24 +115,38 @@ component BrowseSection inherits VerticalLayout {
         { label: @tr("Romantik"), query: @tr("romantik şarkılar") },
         { label: @tr("Uyku"), query: @tr("uyku müziği") },
     ];
+    // Bölüm doğal yüksekliğinde kalır; artan boşluk son aramalar listesine gider.
+    vertical-stretch: 0;
     spacing: Theme.sp-8;
-    SectionTitle { text: @tr("Türlere göz at"); }
+    SectionTitle { vertical-stretch: 0; text: @tr("Türlere göz at"); }
     if !Phone.active: VerticalLayout {
         spacing: Theme.sp-8;
         BrowseRow { chips: [root.genres[0], root.genres[1], root.genres[2], root.genres[3], root.genres[4], root.genres[5]]; }
         BrowseRow { chips: [root.genres[6], root.genres[7], root.genres[8], root.genres[9], root.genres[10], root.genres[11]]; }
     }
-    if Phone.active: Flickable {
+    if Phone.active: Rectangle {
         height: 32px;
-        viewport-width: genre-strip.preferred-width;
-        genre-strip := BrowseRow { chips: root.genres; }
+        vertical-stretch: 0;
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: max(self.width, genre-strip.preferred-width);
+            content-height: 32px;
+            genre-strip := BrowseRow { height: 32px; chips: root.genres; }
+        }
     }
-    SectionTitle { text: @tr("Ruh hâline göre"); }
+    SectionTitle { vertical-stretch: 0; text: @tr("Ruh hâline göre"); }
     if !Phone.active: BrowseRow { chips: root.moods; }
-    if Phone.active: Flickable {
+    if Phone.active: Rectangle {
         height: 32px;
-        viewport-width: mood-strip.preferred-width;
-        mood-strip := BrowseRow { chips: root.moods; }
+        vertical-stretch: 0;
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: max(self.width, mood-strip.preferred-width);
+            content-height: 32px;
+            mood-strip := BrowseRow { height: 32px; chips: root.moods; }
+        }
     }
 }
 
@@ -201,7 +215,7 @@ export component SearchPage inherits Rectangle {
         if !root.typing && SearchState.status == 0: VerticalLayout {
             spacing: Theme.sp-8;
             vertical-stretch: 1;
-            BrowseSection { }
+            BrowseSection { vertical-stretch: 0; }
             Rectangle { height: Theme.sp-8; }
             if SearchState.recent.length > 0: HorizontalLayout {
                 SectionTitle {

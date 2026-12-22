@@ -151,7 +151,7 @@ pub fn dib(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(&(size as u32).to_le_bytes()); // biSizeImage
     out.extend_from_slice(&[0; 16]); // çözünürlük ve renk tablosu
     for y in (0..height as usize).rev() {
-        for px in rgba[y * row..(y + 1) * row].chunks_exact(4) {
+        for px in rgba[y * row..(y + 1) * row].as_chunks::<4>().0 {
             out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
         }
     }

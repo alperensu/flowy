@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementQuery};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use image::RgbaImage;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -88,6 +88,24 @@ fn by_label(ui: &VisualHarness, label: &str) -> Vec<ElementHandle> {
         .match_descendants()
         .match_accessible_label(label)
         .find_all()
+}
+
+/// Bu etiketi taşıyan düğmeleri konumlarına göre bir kez sayar (iç içe bileşen
+/// katmanları erişilebilirlik sorgusunda aynı düğmeyi birden çok kez döndürebilir).
+fn distinct_buttons(ui: &VisualHarness, label: &str) -> usize {
+    let mut seen = Vec::new();
+    for h in ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_accessible_role(AccessibleRole::Button)
+        .match_accessible_label(label)
+        .find_all()
+    {
+        let r = rect(&h);
+        if !seen.contains(&r) {
+            seen.push(r);
+        }
+    }
+    seen.len()
 }
 
 fn by_type(ui: &VisualHarness, name: &str) -> Vec<ElementHandle> {
@@ -1057,7 +1075,7 @@ fn visual_pack_screens() {
         "dolu liste: zenginleştir çipi"
     );
     assert_eq!(
-        by_label(&ui, "Tut").len(),
+        distinct_buttons(&ui, "Tut"),
         2,
         "atılan öneriler geri alınabilir"
     );
@@ -1078,7 +1096,7 @@ fn visual_pack_screens() {
     ui.set_scene(17);
     window.set_size(PhysicalSize::new(420, 420));
     render(&window, 420, 420, "d3-cihazda-devam-et");
-    assert_eq!(by_label(&ui, "Örnek telefon").len(), 1, "devir hedefi");
+    assert_eq!(distinct_buttons(&ui, "Örnek telefon"), 1, "devir hedefi");
     handoff.set_targets(model(Vec::new()));
     render(&window, 420, 420, "d3-cihazda-devam-et-bos");
     ui.set_scene(3);

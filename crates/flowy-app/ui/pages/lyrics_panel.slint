@@ -180,7 +180,8 @@ export component LyricsPanel inherits Rectangle {
                 opacity: self.past && !Theme.light ? 0.55 : 1;
                 animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
                 property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
-                accessible-role: LyricCard.selecting ? AccessibleRole.checkbox : AccessibleRole.button;
+                accessible-role: button;
+                accessible-checkable: LyricCard.selecting;
                 accessible-checked: self.picked;
                 accessible-label: line;
                 accessible-action-default => { root.line-action(i); }

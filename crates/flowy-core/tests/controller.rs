@@ -195,6 +195,9 @@ fn a_handoff_keeps_the_queue_order_position_and_repeat() {
             ..
         }
     ));
+    // The handoff's own NowPlaying may come before the queue event the wait above skipped
+    // past; ask for a fresh one.
+    r.handle.send(AppCommand::LocalPlaylistChanged);
     r.wait_event("repeat all, shuffle off", |e| {
         matches!(e, CoreEvent::NowPlaying(n)
             if n.repeat == flowy_core::RepeatMode::All
