@@ -183,16 +183,16 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
     if parent == ROOT {
         let folder = |f: Folder, title: &str| Node {
             id: f.id(),
-            title: t(title).to_string(),
+            title: title.to_string(),
             subtitle: String::new(),
             art: String::new(),
             playable: false,
         };
         return Some(vec![
-            folder(Folder::Recent, "Son çalınanlar"),
-            folder(Folder::Liked, "Beğenilenler"),
-            folder(Folder::Downloads, "İndirilenler"),
-            folder(Folder::Playlists, "Listeler"),
+            folder(Folder::Recent, t("Son çalınanlar")),
+            folder(Folder::Liked, t("Beğenilenler")),
+            folder(Folder::Downloads, t("İndirilenler")),
+            folder(Folder::Playlists, t("Listeler")),
         ]);
     }
     let folder = Folder::parse(parent)?;
@@ -206,7 +206,7 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
                 .map(|p| Node {
                     id: Folder::Playlist(p.id).id(),
                     title: text(&p.name, 100),
-                    subtitle: crate::i18n::tf("{n} şarkı", &[("n", &p.track_count)]),
+                    subtitle: crate::i18n::tn("{n} şarkı", p.track_count as usize),
                     art: store
                         .playlist_head(p.id, 1)
                         .ok()
