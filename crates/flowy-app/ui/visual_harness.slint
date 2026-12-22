@@ -1,4 +1,4 @@
-import { Theme, Settings } from "theme.slint";
+import { Theme, Settings, Phone } from "theme.slint";
 import { TrackListPage } from "pages/album.slint";
 import { ArtistPage } from "pages/artist.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -14,13 +14,18 @@ import { QueueDrawer } from "shell/queue_drawer.slint";
 import { DevicesSection, DeviceApprovalDialog, DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
 import { LibraryPage } from "pages/library.slint";
 import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
+import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
+import { EnrichState, EnrichRow } from "components/enrich.slint";
+import { LyricCard, LyricCardOverlay } from "components/lyric_card.slint";
+import { LyricsPanel } from "pages/lyrics_panel.slint";
 export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem, SearchState, SettingsState } from "state.slint";
 export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { LibraryState, CardItem } from "state.slint";
 export { PaletteState, PaletteItem } from "state.slint";
 export { ImportCandidate, ImportRow, ImportState } from "pages/import.slint";
-export { Settings }
+export { Settings, Phone }
+export { HandoffState, HandoffTarget, EnrichState, EnrichRow, LyricCard }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): görsel paketin ekranları
 // (şarkı tablosu, sanatçı başlığı, kenar çubuğu, çalar çubuğu, aktarma, menü) başsız çizim için.
@@ -106,4 +111,34 @@ export component VisualHarness inherits Window {
     if root.scene == 14: LibraryPage { }
     if root.scene == 15: QuickSearch { }
     if root.scene == 16: QueueDrawer { }
+    // Dalga 3: 17 cihaz panelindeki "Bu cihazda devam et", 18 söz paneli (satır seçimi),
+    // 19 söz kartı önizlemesi.
+    if root.scene == 17: HorizontalLayout {
+        padding: 16px;
+        alignment: start;
+        VerticalLayout {
+            width: min(root.width - 32px, 360px);
+            alignment: start;
+            Rectangle {
+                background: Theme.popup;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 16px;
+                    HandoffSection { }
+                }
+            }
+        }
+    }
+    if root.scene == 18: LyricsPanel {
+        x: 16px;
+        y: 16px;
+        width: root.width - 32px;
+        height: root.height - 32px;
+    }
+    if root.scene == 19: LyricCardOverlay {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
 }

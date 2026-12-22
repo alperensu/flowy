@@ -986,6 +986,152 @@ fn visual_pack_screens() {
         ui.set_side_w(w);
         render(&window, 800, 800, &format!("p34-kenar-{w}"));
     }
+
+    // --- Dalga 3 ---
+    let phone = ui.global::<Phone>();
+    // #18 Arama boş ekranı: türler ve ruh hâlleri (masaüstü ve telefon).
+    search.set_status(0);
+    search.set_recent(model(vec!["Örnek arama".into()]));
+    ui.set_scene(11);
+    window.set_size(PhysicalSize::new(1100, 800));
+    render(&window, 1100, 800, "d3-arama-bos-masaustu");
+    assert!(!by_label(&ui, "Lo-fi").is_empty(), "arama: tür çipleri");
+    assert!(
+        !by_label(&ui, "Sakin").is_empty(),
+        "arama: ruh hâli çipleri"
+    );
+    phone.set_active(true);
+    window.set_size(PhysicalSize::new(412, 860));
+    render(&window, 412, 860, "d3-arama-bos-telefon");
+    assert!(
+        !by_label(&ui, "Kaldır").is_empty(),
+        "telefon: son arama tek tek silinebilir"
+    );
+    phone.set_active(false);
+
+    // #14 Boş liste: satır içi öneriler; dolu liste: zenginleştirme (tut/at).
+    let d = ui.global::<DetailState>();
+    let enrich = ui.global::<EnrichState>();
+    let rows = |kept: &[bool]| {
+        model(
+            kept.iter()
+                .enumerate()
+                .map(|(i, k)| EnrichRow {
+                    title: format!("Önerilen şarkı {}", i + 1).into(),
+                    artist: "Örnek sanatçı".into(),
+                    kept: *k,
+                })
+                .collect(),
+        )
+    };
+    d.set_kind("playlist".into());
+    d.set_local(true);
+    d.set_status(1);
+    d.set_title("Yeni liste".into());
+    d.set_tracks(model(Vec::new()));
+    d.set_selected(model(Vec::new()));
+    enrich.set_enrich(false);
+    enrich.set_status(2);
+    enrich.set_rows(rows(&[true; 4]));
+    ui.set_scene(0);
+    window.set_size(PhysicalSize::new(1100, 900));
+    render(&window, 1100, 900, "d3-bos-liste-oneriler");
+    assert!(
+        by_label(&ui, "Listeye ekle").len() >= 4,
+        "boş liste: her öneri tek dokunuşla eklenir"
+    );
+    phone.set_active(true);
+    window.set_size(PhysicalSize::new(412, 860));
+    render(&window, 412, 860, "d3-bos-liste-oneriler-telefon");
+    phone.set_active(false);
+    d.set_title("Yol listesi".into());
+    d.set_tracks(model(sample_rows()));
+    d.set_selected(model(vec![false; 8]));
+    enrich.set_enrich(true);
+    enrich.set_rows(rows(&[true, false, true, true, false]));
+    enrich.set_kept_count(3);
+    window.set_size(PhysicalSize::new(1100, 900));
+    render(&window, 1100, 900, "d3-zenginlestir");
+    assert!(
+        !by_label(&ui, "Listeyi zenginleştir").is_empty(),
+        "dolu liste: zenginleştir çipi"
+    );
+    assert_eq!(
+        by_label(&ui, "Tut").len(),
+        2,
+        "atılan öneriler geri alınabilir"
+    );
+    enrich.set_status(0);
+
+    // #17 Cihaz paneli: "Bu cihazda devam et".
+    let handoff = ui.global::<HandoffState>();
+    handoff.set_targets(model(vec![
+        HandoffTarget {
+            key: "d:1".into(),
+            label: "Örnek telefon".into(),
+        },
+        HandoffTarget {
+            key: "h:2".into(),
+            label: "Örnek bilgisayar".into(),
+        },
+    ]));
+    ui.set_scene(17);
+    window.set_size(PhysicalSize::new(420, 420));
+    render(&window, 420, 420, "d3-cihazda-devam-et");
+    assert_eq!(by_label(&ui, "Örnek telefon").len(), 1, "devir hedefi");
+    handoff.set_targets(model(Vec::new()));
+    render(&window, 420, 420, "d3-cihazda-devam-et-bos");
+    ui.set_scene(3);
+    window.set_size(PhysicalSize::new(1280, 120));
+    render(&window, 1280, 120, "d3-calar-cubugu-1280");
+    assert!(
+        !by_label(&ui, "Cihazlar").is_empty(),
+        "çalar çubuğu: cihaz seçici"
+    );
+
+    // #10 Söz kartı: satır seçimi ve önizleme (örnek, uydurma sözler).
+    let now = ui.global::<NowState>();
+    now.set_lyrics_kind(1);
+    now.set_lines(model(vec![
+        "Gece uzun, yollar sessiz".into(),
+        "Bir şarkı çalıyor uzaktan".into(),
+        "Sesin geliyor rüzgârla".into(),
+        "Ve ben hâlâ buradayım".into(),
+        "Işıklar sönmeden önce".into(),
+    ]));
+    now.set_line_times(model(vec![0, 4000, 8000, 12000, 16000]));
+    now.set_current(1);
+    let card = ui.global::<LyricCard>();
+    card.set_selecting(true);
+    card.set_marks(model(vec![false, true, true, false, false]));
+    card.set_count(2);
+    ui.set_scene(18);
+    window.set_size(PhysicalSize::new(560, 720));
+    render(&window, 560, 720, "d3-soz-secimi");
+    assert!(
+        !by_label(&ui, "Kart oluştur").is_empty(),
+        "söz seçimi: kart oluştur"
+    );
+    card.set_lines(model(vec![
+        "Bir şarkı çalıyor uzaktan".into(),
+        "Sesin geliyor rüzgârla".into(),
+    ]));
+    card.set_title("Örnek şarkı".into());
+    card.set_artist("Örnek sanatçı".into());
+    card.set_font_size(26.0);
+    ui.set_scene(19);
+    window.set_size(PhysicalSize::new(1100, 800));
+    render(&window, 1100, 800, "d3-soz-karti-masaustu");
+    assert!(
+        !by_label(&ui, "Görüntüyü kopyala").is_empty(),
+        "masaüstü: görüntüyü kopyala"
+    );
+    phone.set_active(true);
+    window.set_size(PhysicalSize::new(412, 860));
+    render(&window, 412, 860, "d3-soz-karti-telefon");
+    assert!(!by_label(&ui, "Paylaş").is_empty(), "telefon: paylaş");
+    phone.set_active(false);
+    card.set_selecting(false);
 }
 
 // Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir
