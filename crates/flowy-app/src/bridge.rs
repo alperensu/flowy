@@ -1355,6 +1355,7 @@ impl Shell {
             CoreEvent::DownloadChanged(_)
             | CoreEvent::DownloadRemoved { .. }
             | CoreEvent::DownloadCollectionsChanged
+            | CoreEvent::OfflineReadyChanged
             | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer, sessizliği atla): Ayarlar > Ses.
             // Akor olayları sayfalarda (pages::controller) işlenir.

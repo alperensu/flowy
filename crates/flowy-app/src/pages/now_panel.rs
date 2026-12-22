@@ -39,6 +39,7 @@ pub fn context_title(
         }
         Some(QueueSource::Playlist(key)) => {
             let smart = [
+                SmartPlaylist::OfflineReady,
                 SmartPlaylist::RecentFavorites,
                 SmartPlaylist::ForgottenLikes,
                 SmartPlaylist::NewDiscoveries,

@@ -521,6 +521,7 @@ pub const SMART_PREFIX: &str = "smart:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SmartPlaylist {
+    OfflineReady,
     RecentFavorites,
     ForgottenLikes,
     NewDiscoveries,
@@ -535,6 +536,7 @@ pub enum SmartPlaylist {
 pub const SMART_MIN_TRACKS: usize = 5;
 
 impl SmartPlaylist {
+    /// Dinleme geçmişine dayalı akıllı listeler. Çevrimdışı liste dosyalardan türetilir.
     pub const ALL: [SmartPlaylist; 8] = [
         SmartPlaylist::RecentFavorites,
         SmartPlaylist::ForgottenLikes,
@@ -548,6 +550,7 @@ impl SmartPlaylist {
 
     pub fn route_id(self) -> &'static str {
         match self {
+            SmartPlaylist::OfflineReady => "smart:offline-ready",
             SmartPlaylist::RecentFavorites => "smart:recent-favorites",
             SmartPlaylist::ForgottenLikes => "smart:forgotten-likes",
             SmartPlaylist::NewDiscoveries => "smart:new-discoveries",
@@ -562,6 +565,7 @@ impl SmartPlaylist {
     /// Kaynak (Türkçe) ad; çeviri için `display_title`.
     pub fn title(self) -> &'static str {
         match self {
+            SmartPlaylist::OfflineReady => "Çevrimdışı hazır",
             SmartPlaylist::RecentFavorites => "Son 30 günün favorileri",
             SmartPlaylist::ForgottenLikes => "Unutulan beğeniler",
             SmartPlaylist::NewDiscoveries => "Yeni keşifler",
@@ -576,6 +580,7 @@ impl SmartPlaylist {
     /// Arayüz dilindeki ad.
     pub fn display_title(self) -> &'static str {
         match self {
+            SmartPlaylist::OfflineReady => t("Çevrimdışı hazır"),
             SmartPlaylist::RecentFavorites => t("Son 30 günün favorileri"),
             SmartPlaylist::ForgottenLikes => t("Unutulan beğeniler"),
             SmartPlaylist::NewDiscoveries => t("Yeni keşifler"),
@@ -590,6 +595,7 @@ impl SmartPlaylist {
     /// Tek satırlık açıklama (arayüz dilinde).
     pub fn description(self) -> &'static str {
         match self {
+            SmartPlaylist::OfflineReady => t("İnternet olmadan çalabileceğin şarkılar"),
             SmartPlaylist::RecentFavorites => t("Son 30 günde en çok çaldıkların"),
             SmartPlaylist::ForgottenLikes => t("Beğendiğin ama uzun süredir açmadıkların"),
             SmartPlaylist::NewDiscoveries => t("Son iki haftada ilk kez dinlediklerin"),
@@ -605,6 +611,7 @@ impl SmartPlaylist {
     /// geçmiş birikince.
     pub fn min_tracks(self) -> usize {
         match self {
+            SmartPlaylist::OfflineReady => 1,
             SmartPlaylist::RecentFavorites
             | SmartPlaylist::ForgottenLikes
             | SmartPlaylist::NewDiscoveries => 0,
@@ -615,6 +622,7 @@ impl SmartPlaylist {
     /// Şarkıları cihazdaki dinleme geçmişinden okur (en çok 50-100 şarkı).
     pub fn tracks(self, st: &flowy_store::Store) -> anyhow::Result<Vec<Track>> {
         match self {
+            SmartPlaylist::OfflineReady => st.offline_ready_tracks(),
             SmartPlaylist::RecentFavorites => st.recent_favorites(),
             SmartPlaylist::ForgottenLikes => st.forgotten_likes(),
             SmartPlaylist::NewDiscoveries => st.new_discoveries(),
@@ -629,6 +637,7 @@ impl SmartPlaylist {
     fn parse(id: &str) -> Option<SmartPlaylist> {
         Self::ALL
             .into_iter()
+            .chain(std::iter::once(SmartPlaylist::OfflineReady))
             .find(|playlist| playlist.route_id() == id)
     }
 }
@@ -654,6 +663,7 @@ pub fn smart_entry(playlist: SmartPlaylist, tracks: &[Track], tile_px: u32) -> O
 pub fn smart_entries(st: &flowy_store::Store, tile_px: u32) -> Vec<SmartEntry> {
     SmartPlaylist::ALL
         .into_iter()
+        .chain(std::iter::once(SmartPlaylist::OfflineReady))
         .filter_map(|playlist| {
             let tracks = playlist.tracks(st).unwrap_or_else(|e| {
                 crate::warn(format!("akıllı liste okunamadı: {e:#}"));

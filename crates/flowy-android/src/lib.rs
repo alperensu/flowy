@@ -2,6 +2,7 @@
 #![cfg(target_os = "android")]
 
 mod media;
+mod net;
 mod platform;
 mod qr;
 mod saf;
@@ -18,6 +19,7 @@ fn android_main(app: slint::android::AndroidApp) {
     log::info!("Flowy Android iskeleti başlıyor");
     slint::android::init(app.clone()).expect("Slint Android arka ucu başlatılamadı");
     media::init(app.activity_as_ptr());
+    net::init(app.activity_as_ptr());
     let files_dir = app.internal_data_path().expect("filesDir yok");
     let cache_dir = files_dir
         .parent()

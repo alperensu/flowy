@@ -550,6 +550,19 @@ impl MediaCache {
                 let _ = self.store.audio_cache_remove(&stem);
             }
         }
+        // Metadata of tracks whose cached file never completed goes as well.
+        let _ = self.store.audio_cache_tracks_prune();
+    }
+
+    /// Deletes the files of a pinned (downloaded) entry for an eviction, unless open: the
+    /// check and the deletion are one step against a playback opening it. True when the file
+    /// and its index row are gone (the caller then deletes the download row).
+    pub(crate) fn evict_file(&self, stem: &str) -> bool {
+        if !self.cache.remove(stem) {
+            return false;
+        }
+        let _ = self.store.audio_cache_remove(stem);
+        true
     }
 
     /// Deletes the files of `stem` unless pinned or in use.

@@ -953,6 +953,10 @@ msgid_plural "Beğenilenleri aktar, {n} şarkı"
 msgstr[0] "Importar músicas curtidas: {n} música"
 msgstr[1] "Importar músicas curtidas: {n} músicas"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Beğenilenleri otomatik indir"
+msgstr "Baixar automaticamente músicas curtidas"
+
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
 msgid "Beğeniler"
 msgstr "Curtidas"
@@ -1892,6 +1896,10 @@ msgstr "Redefinir equalizador"
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Elektronik"
 msgstr "Eletrônica"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Elle indirilen şarkılar korunur."
+msgstr "As músicas baixadas manualmente são mantidas."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Emin değilim ("
@@ -3723,6 +3731,10 @@ msgstr "Minimalista"
 msgid "Misafir ekledi"
 msgstr "Adicionada por um convidado"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Mobil veride kalite"
+msgstr "Qualidade nos dados móveis"
+
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Mono"
 msgstr "Mono"
@@ -3910,6 +3922,18 @@ msgstr "Verificar automaticamente"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
 msgstr "Atualizações automáticas"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Otomatik indir"
+msgstr "Baixar automaticamente"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirilenleri temizle"
+msgstr "Limpar downloads automáticos"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik indirme sınırı"
+msgstr "Limite de downloads automáticos"
 
 #: crates/flowy-app/src/update.rs
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
@@ -4425,10 +4449,6 @@ msgstr "Silenciar pausa a reprodução; reativar o som retoma de onde parou."
 msgid "Ses eşitleme"
 msgstr "Normalização de volume"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
-msgid "Ses kalitesi"
-msgstr "Qualidade do áudio"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 msgstr "Quanto cada toque nas setas altera o volume quando o controle deslizante está em foco."
@@ -4612,6 +4632,10 @@ msgstr "Meus últimos 30 dias"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Son 30 günde dinlediklerin"
 msgstr "O que você ouviu nos últimos 30 dias"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
+msgstr "Músicas ouvidas pelo menos 3 vezes nos últimos 30 dias."
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son 30 günde en çok çaldıkların"
@@ -4904,6 +4928,10 @@ msgstr "Redefinir"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
 msgstr "Artistas e álbuns que você ouve com frequência ganham destaque nos resultados da busca. Usa apenas o histórico deste computador."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Sık çalınanları otomatik indir"
+msgstr "Baixar automaticamente músicas mais ouvidas"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sıkı"
@@ -5313,6 +5341,10 @@ msgstr "ID do vídeo copiado"
 msgid "Vurgu rengi"
 msgstr "Cor de destaque"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Wi-Fi'da kalite"
+msgstr "Qualidade no Wi-Fi"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Windows"
 msgstr "Windows"
@@ -5372,6 +5404,10 @@ msgstr "Artistas que você abriu recentemente ou ouve muito aparecem abaixo das 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr "Apenas arquivos .exe podem ser adicionados"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Yalnız Wi-Fi'da indir"
+msgstr "Baixar somente no Wi-Fi"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Yalnız bu bilgisayarın yerel ağ adresleri listelenir. Paylaşım yalnız seçtiğin adreste dinler."
@@ -6410,6 +6446,10 @@ msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Músicas salvas para ouvir offline."
 
 #: crates/flowy-app/src/pages/mod.rs
+msgid "Çevrimdışı hazır"
+msgstr "Pronto para ouvir offline"
+
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Çevrimdışı indir"
 msgstr "Baixar para ouvir offline"
 
@@ -6776,6 +6816,10 @@ msgstr "Retomar download"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "İndirmeyi yeniden dene"
 msgstr "Tentar download novamente"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "İnternet olmadan çalabileceğin şarkılar"
+msgstr "Músicas que você pode ouvir sem internet"
 
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "İptal"

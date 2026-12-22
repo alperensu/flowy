@@ -739,6 +739,8 @@ mod tests {
             error: None,
             stem: None,
             added_at: 0,
+            automatic: false,
+            followed: false,
         }
     }
 

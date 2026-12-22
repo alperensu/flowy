@@ -190,6 +190,13 @@ pub mod keys {
         // Oyun modu seçimi ve indirme seçeneği; kullanıcının listeleri korunur.
         crate::game::keys::MODE,
         crate::game::keys::PAUSE_DOWNLOADS,
+        // Otomatik indirme ve ağa göre kalite ayarları (indirilen dosyalar korunur).
+        flowy_store::AUTO_FREQUENT_KEY,
+        flowy_store::AUTO_LIKED_KEY,
+        flowy_store::AUTO_QUOTA_KEY,
+        flowy_store::WIFI_ONLY_KEY,
+        flowy_store::WIFI_QUALITY_KEY,
+        flowy_store::MOBILE_QUALITY_KEY,
     ];
 
     pub(crate) fn reset_preferences(store: &flowy_store::Store) -> anyhow::Result<()> {

@@ -237,10 +237,16 @@ impl Store {
         let now = self.now();
         let conn = self.conn();
         // Already liked: leave in place so the order does not change.
-        conn.execute(
+        let n = conn.execute(
             "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
             params![track.provider, track.id, json, now],
         )?;
+        if n == 1 {
+            conn.execute(
+                "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                params![track.provider, track.id],
+            )?;
+        }
         drop(conn);
         self.invalidate_taste();
         Ok(())
@@ -261,6 +267,10 @@ impl Store {
                 params![track.provider, track.id, json, now],
             )?;
             if n == 1 {
+                tx.execute(
+                    "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                    params![track.provider, track.id],
+                )?;
                 added.push(track.clone());
             }
         }

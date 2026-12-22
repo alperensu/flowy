@@ -2,6 +2,7 @@
 
 mod alternatives;
 mod audio_cache;
+mod auto_download;
 mod cache;
 mod chords;
 mod downloads;
@@ -34,7 +35,11 @@ pub use audio_cache::{
     CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheRow, CacheUsage,
     DOWNLOADS_QUALITY_KEY,
 };
-pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
+pub use auto_download::*;
+pub use downloads::{
+    Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
+    LOCAL_COLLECTION_PREFIX,
+};
 pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
 };

@@ -22,7 +22,8 @@ const MIGRATIONS: &[&str] = &[
         name TEXT NOT NULL,
         folder INTEGER REFERENCES folders(id) ON DELETE SET NULL,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        auto_download INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE playlist_tracks (
         playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -134,6 +135,9 @@ const MIGRATIONS: &[&str] = &[
         stem TEXT,
         added_at INTEGER NOT NULL,
         seq INTEGER NOT NULL,
+        automatic INTEGER NOT NULL DEFAULT 0,
+        followed INTEGER NOT NULL DEFAULT 0,
+        run INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (provider, track_id)
     );
     CREATE TABLE download_collections (
@@ -141,6 +145,7 @@ const MIGRATIONS: &[&str] = &[
         id TEXT NOT NULL,
         title TEXT NOT NULL,
         added_at INTEGER NOT NULL,
+        auto_download INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (kind, id)
     );
     CREATE TABLE download_collection_tracks (
@@ -255,6 +260,21 @@ const MIGRATIONS: &[&str] = &[
 /// `ALTER TABLE ... ADD COLUMN` would fail with "duplicate column name" and the database could
 /// not be upgraded. A later migration that needs the column must not re-add it.
 const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("downloads", "automatic", "INTEGER NOT NULL DEFAULT 0"),
+    // Queued by a downloaded list that follows its list (not by a click): an ordinary download
+    // (outside the automatic quota, never evicted) that still rests while the disk is full.
+    ("downloads", "followed", "INTEGER NOT NULL DEFAULT 0"),
+    // Bumped by every claim: a worker's progress, finish and failure only touch the row of its
+    // own run (a song removed and queued again meanwhile belongs to a newer run).
+    ("downloads", "run", "INTEGER NOT NULL DEFAULT 0"),
+    ("playlists", "auto_download", "INTEGER NOT NULL DEFAULT 0"),
+    // A downloaded collection keeps itself up to date: songs added to it later are downloaded
+    // too (local playlists use `playlists.auto_download`, the same flag, as their source).
+    (
+        "download_collections",
+        "auto_download",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
     // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
     // saved place, the playlist follows the recent order above the ordered ones.
     ("playlists", "sidebar_order", "INTEGER"),
@@ -316,6 +336,11 @@ const ENSURED_INDEXES: &[&str] = &[
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
     "CREATE INDEX IF NOT EXISTS local_tracks_file_key ON local_tracks(root_id, native_file_key);",
+    // Which playlists hold a track (offline-ready metadata, auto-download sources).
+    "CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(provider, id);",
+    // "Is this track already a member of the collection" without scanning its positions.
+    "CREATE INDEX IF NOT EXISTS download_collection_tracks_member
+        ON download_collection_tracks(kind, id, provider, track_id);",
     // Sources (album, playlist, artist) the user started playback from, for the sidebar's
     // recent order (see library.rs `touch_played_source`). A new table changes no existing
     // data, so it does not claim a `user_version` either.
@@ -348,6 +373,30 @@ const ENSURED_INDEXES: &[&str] = &[
 /// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
 /// alter it, never re-create it.
 const ENSURED_TABLES: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS audio_cache_tracks (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, json TEXT NOT NULL,
+        PRIMARY KEY(provider, track_id)
+    );",
+    "CREATE TABLE IF NOT EXISTS auto_download_skipped (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, play_seq INTEGER NOT NULL,
+        quota INTEGER NOT NULL, PRIMARY KEY(provider, track_id)
+    );",
+    // Songs the user removed from the downloads on purpose: no automatic source (frequent, liked,
+    // a followed list) queues them again; only an explicit download clears the mark.
+    "CREATE TABLE IF NOT EXISTS download_removed (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, removed_at INTEGER NOT NULL,
+        PRIMARY KEY(provider, track_id)
+    ) WITHOUT ROWID;",
+    // Run numbers of download claims (AUTOINCREMENT: never handed out twice, even after the
+    // row that held the highest one is deleted). Only the last one is kept.
+    "CREATE TABLE IF NOT EXISTS download_runs (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+    // Sizes learned for automatic candidates (per download quality): the quota admits a song
+    // only when its real size fits, and a refused one is not asked for again.
+    "CREATE TABLE IF NOT EXISTS auto_download_sizes (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, quality TEXT NOT NULL,
+        bytes INTEGER NOT NULL, learned_at INTEGER NOT NULL,
+        PRIMARY KEY(provider, track_id, quality)
+    );",
     // List history: saved states of a local playlist (`list_tools.rs`). Rows go with the
     // playlist; the caps live in code.
     "CREATE TABLE IF NOT EXISTS playlist_snapshots (
@@ -730,6 +779,44 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Marker of the one-time backfill below (never part of "Ayarları sıfırla").
+const FLAGS_BACKFILLED_KEY: &str = "downloads.auto_flags_backfilled";
+
+/// Once: a collection that was already downloaded in full keeps itself up to date from now on
+/// (the flag `download_collection_add` sets for new downloads), so songs added to the list
+/// later are downloaded too. A local playlist's flag is `playlists.auto_download`.
+fn backfill_collection_flags(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
+    let done: Option<String> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [FLAGS_BACKFILLED_KEY],
+            |r| r.get(0),
+        )
+        .ok();
+    if done.is_some() {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "UPDATE download_collections SET auto_download = 1
+         WHERE EXISTS (SELECT 1 FROM download_collection_tracks m
+                       WHERE m.kind = download_collections.kind AND m.id = download_collections.id)
+           AND NOT EXISTS (
+               SELECT 1 FROM download_collection_tracks m
+               LEFT JOIN downloads d ON d.provider = m.provider AND d.track_id = m.track_id
+               WHERE m.kind = download_collections.kind AND m.id = download_collections.id
+                 AND (d.state IS NULL OR d.state <> 'done'));
+         UPDATE playlists SET auto_download = 1
+         WHERE EXISTS (SELECT 1 FROM download_collections c
+                       WHERE c.kind = 'playlist' AND c.id = 'local:' || playlists.id
+                         AND c.auto_download = 1);",
+    )?;
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, 'true')",
+        [FLAGS_BACKFILLED_KEY],
+    )?;
+    Ok(())
+}
+
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     // One IMMEDIATE transaction for the version check, the numbered migrations and the ensured
     // columns: concurrent openers serialize on it.
@@ -756,6 +843,10 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     for sql in ENSURED_INDEXES {
         tx.execute_batch(sql)?;
     }
+    backfill_collection_flags(&tx)?;
+    // Remembered cache metadata belongs to a complete cached file only (an interrupted
+    // prefetch of an older build may have left some behind).
+    tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
     tx.commit()?;
     Ok(())
 }
@@ -1160,5 +1251,85 @@ mod tests {
         conn.execute("UPDATE local_roots SET scan_gen = scan_gen + 1", [])
             .unwrap();
         migrate(&mut conn).unwrap();
+    }
+
+    /// A database from before the follow-up flags: every fully downloaded collection gets the
+    /// flag once (a local playlist's own flag too), an unfinished one does not, and a second
+    /// open changes nothing.
+    #[test]
+    fn migration_flags_fully_downloaded_collections_once() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE download_collections DROP COLUMN auto_download;
+             ALTER TABLE playlists DROP COLUMN auto_download;
+             DELETE FROM settings WHERE key = 'downloads.auto_flags_backfilled';
+             INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'tam', 0, 0), (2, 'yarım', 0, 0);
+             INSERT INTO downloads (provider, track_id, json, state, added_at, seq)
+                 VALUES ('p', 'a', '{}', 'done', 0, 1), ('p', 'b', '{}', 'done', 0, 2),
+                        ('p', 'c', '{}', 'queued', 0, 3);
+             INSERT INTO download_collections (kind, id, title, added_at) VALUES
+                 ('playlist', 'local:1', 'tam', 0), ('playlist', 'local:2', 'yarım', 0),
+                 ('album', 'AL', 'albüm', 0), ('playlist', 'PLempty', 'boş', 0);
+             INSERT INTO download_collection_tracks (kind, id, position, provider, track_id) VALUES
+                 ('playlist', 'local:1', 0, 'p', 'a'), ('playlist', 'local:1', 1, 'p', 'b'),
+                 ('playlist', 'local:2', 0, 'p', 'a'), ('playlist', 'local:2', 1, 'p', 'c'),
+                 ('album', 'AL', 0, 'p', 'b');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        fn flag(conn: &Connection, sql: &str) -> bool {
+            conn.query_row(sql, [], |r| r.get(0)).unwrap()
+        }
+        assert!(flag(
+            &conn,
+            "SELECT auto_download FROM playlists WHERE id = 1"
+        ));
+        assert!(!flag(
+            &conn,
+            "SELECT auto_download FROM playlists WHERE id = 2"
+        ));
+        assert!(flag(
+            &conn,
+            "SELECT auto_download FROM download_collections WHERE id = 'local:1'"
+        ));
+        assert!(!flag(
+            &conn,
+            "SELECT auto_download FROM download_collections WHERE id = 'local:2'"
+        ));
+        assert!(flag(
+            &conn,
+            "SELECT auto_download FROM download_collections WHERE id = 'AL'"
+        ));
+        // An empty collection has nothing downloaded in full.
+        assert!(!flag(
+            &conn,
+            "SELECT auto_download FROM download_collections WHERE id = 'PLempty'"
+        ));
+        // Once only: a flag the user turned off stays off after the next open.
+        conn.execute("UPDATE playlists SET auto_download = 0 WHERE id = 1", [])
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert!(!flag(
+            &conn,
+            "SELECT auto_download FROM playlists WHERE id = 1"
+        ));
+    }
+
+    /// The new indexes exist on a fresh database and on an upgraded one.
+    #[test]
+    fn follow_up_indexes_exist() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        for name in ["playlist_tracks_track", "download_collection_tracks_member"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "{name}");
+        }
     }
 }

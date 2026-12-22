@@ -1052,6 +1052,16 @@ export global SettingsState {
     in-out property <string> data-dir;
     // Ayarlar → İndirmeler: 0 en iyi, 1 veri tasarrufu.
     in-out property <int> dl-quality: 0;
+    // Ayarlar → İndirmeler / Ses: otomatik indirme ve ağa göre kalite (0 otomatik, 1 en iyi, 2 veri tasarrufu).
+    in-out property <int> wifi-quality: 0;
+    in-out property <int> mobile-quality: 0;
+    in-out property <bool> auto-frequent;
+    in-out property <bool> auto-liked;
+    in-out property <bool> wifi-only;
+    in-out property <int> auto-quota-index: 2;
+    in-out property <string> auto-usage;
+    // Tarifeli ağ algılanabiliyor mu (yalnız Android); değilse mobil kalite ve Wi-Fi'a bağlı satırlar gizlenir.
+    in-out property <bool> net-aware;
     in-out property <string> dl-usage-text: @tr("Hesaplanıyor…");
     in-out property <string> dl-folder;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
@@ -1100,6 +1110,13 @@ export global SettingsState {
     callback clear-stats();
     callback open-data-folder();
     callback set-dl-quality(int);
+    callback set-wifi-quality(int);
+    callback set-mobile-quality(int);
+    callback set-auto-frequent(bool);
+    callback set-auto-liked(bool);
+    callback set-wifi-only(bool);
+    callback set-auto-quota-index(int);
+    callback clear-auto-downloads();
     callback delete-downloads();
     callback open-downloads-folder();
     callback reset-settings();

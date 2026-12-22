@@ -103,6 +103,8 @@ impl Store {
             let conn = self.conn();
             let tx = conn.unchecked_transaction()?;
             tx.execute("DELETE FROM plays", [])?;
+            // Cache metadata left without a complete file (an interrupted prefetch) goes too.
+            tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
             tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
