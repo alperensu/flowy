@@ -46,6 +46,7 @@ const CARD_NEW_FOLDER: i32 = 113;
 /// Alt menü: başka bir çalma listesine ekle.
 const CARD_ADD_TO: i32 = 114;
 const CARD_GO: i32 = 115;
+const CARD_OPEN: i32 = 136;
 const CARD_FOLLOW: i32 = 116;
 const CARD_BLOCK_ARTIST: i32 = 117;
 const CARD_RADIO: i32 = 118;
@@ -141,6 +142,8 @@ pub(super) struct CardFacts {
     pub taste_off: bool,
     /// "Arkadaşa gönder" gösterilir (ayar açık, liste boş değil).
     pub share_file: bool,
+    /// Kartın açılabileceği bir sayfa var ("Aç" girişi).
+    pub openable: bool,
 }
 
 pub(super) struct MenuModel {
@@ -502,7 +505,34 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 share_sub(f),
             );
         }
+        "playlist" => {
+            play_group(&mut b, 0);
+            if let Some(d) = dl_entry(&f.dl, 1) {
+                b.push(d);
+            }
+            b.push_sub(
+                it(
+                    t("Başka bir çalma listesine ekle"),
+                    CARD_ADD_TO,
+                    "list-plus",
+                    2,
+                )
+                .key("P"),
+                add_to_sub(f),
+            );
+        }
+        "smart" => {
+            play_group(&mut b, 0);
+            b.push(it(t("Çalma listesine dönüştür"), CARD_LIST_NEW, "plus", 1));
+        }
+        "lanlist" | "lanlikes" => {
+            play_group(&mut b, 0);
+        }
         _ => {}
+    }
+    // Hiçbir kart ölü menü açmaz: sayfası olan her kartta "Aç" vardır.
+    if f.openable && !matches!(f.kind.as_str(), "local" | "liked" | "album" | "artist") {
+        b.push(it(t("Aç"), CARD_OPEN, "external-link", 8));
     }
     if f.home_hide && f.kind != "artist" {
         b.push(it(t("İlgilenmiyorum"), CARD_HIDE_ARTIST, "x", 9));
@@ -646,6 +676,7 @@ impl PagesCtl {
                     && !f.empty
                     && matches!(f.kind.as_str(), "local" | "liked");
                 f.home_hide = home_hide;
+                f.openable = crate::pages::card_route(&kind, &id).is_some();
                 f.auto = auto;
                 if let Some(keys) = &read.keys {
                     let vm = p.dl.tracker.button(keys.iter().map(String::as_str));
@@ -806,12 +837,16 @@ impl PagesCtl {
             ("local", Some(n)) => Some(QueueSource::Playlist(local_route(n))),
             ("liked", _) => Some(QueueSource::Liked),
             ("album", _) => Some(QueueSource::Album(id.clone())),
+            ("playlist" | "smart" | "lanlist" | "lanlikes", _) => {
+                Some(QueueSource::Playlist(id.clone()))
+            }
             _ => None,
         };
         let target = match (kind.as_str(), local_id) {
             ("local", Some(n)) => Some((CollectionKind::Playlist, local_route(n))),
             ("liked", _) => Some((CollectionKind::Liked, crate::pages::LIKED_ROUTE.to_string())),
             ("album", _) => Some((CollectionKind::Album, id.clone())),
+            ("playlist", _) => Some((CollectionKind::Playlist, id.clone())),
             _ => None,
         }
         .map(|(kind, id)| DlTarget { kind, id, title });
@@ -829,6 +864,11 @@ impl PagesCtl {
                     };
                     self.record_played(&source, Some(&meta));
                     self.resolve_card(card, Add::Play { shuffle, source });
+                }
+            }
+            CARD_OPEN => {
+                if let Some((page, route)) = crate::pages::card_route(&kind, &id) {
+                    self.navigate(page, &route);
                 }
             }
             CARD_NEXT => self.resolve_card(card, Add::Player),
@@ -1426,6 +1466,14 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
             };
             f.lists = lists(None);
         }
+        "playlist" => {
+            f.dl = if st.download_collection_exists(CollectionKind::Playlist, id) {
+                DlFact::Done
+            } else {
+                DlFact::Idle
+            };
+            f.lists = lists(None);
+        }
         "artist" => {
             f.pinned = is_pinned(PinKind::Artist, id);
             f.link = share::artist_url(id);
@@ -1773,6 +1821,33 @@ mod tests {
             ..base("liked")
         });
         assert!(empty.entries.is_empty());
+    }
+
+    #[test]
+    fn playlist_smart_and_lan_cards_never_get_an_empty_menu() {
+        for kind in ["playlist", "smart", "lanlist", "lanlikes"] {
+            let m = card_menu_model(&CardFacts {
+                openable: true,
+                ..base(kind)
+            });
+            assert_consistent(&m);
+            let l = labels(&m);
+            assert!(l.contains(&"Oynat".to_string()), "{kind}: {l:?}");
+            assert!(l.contains(&"Karıştır".to_string()), "{kind}: {l:?}");
+            assert!(l.contains(&"Aç".to_string()), "{kind}: {l:?}");
+        }
+        // Başka açılabilir kart (ör. bilgisayar kartı): en az "Aç".
+        let host = card_menu_model(&CardFacts {
+            openable: true,
+            ..base("lanhost")
+        });
+        assert_eq!(labels(&host), ["Aç"]);
+        // Akıllı listede sabitleme ve indirme yoktur (ölü giriş olmaz).
+        let smart = card_menu_model(&CardFacts {
+            openable: true,
+            ..base("smart")
+        });
+        assert!(smart.entries.iter().all(|e| e.action != CARD_PIN));
     }
 
     #[test]

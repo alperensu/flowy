@@ -1915,8 +1915,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "audio-cache-limit";
                         eyebrow: root.eyebrow(4);
                         label: @tr("Ses önbelleği boyutu");
-                        hint: @tr("Kullanılan: ") + SettingsState.audio-cache-used
-                            + @tr(" · Sınır: ") + ["256 MB", "1 GB", "2 GB", "5 GB", "10 GB"][SettingsState.audio-cache-index];
+                        hint: @tr("Kullanılan: {} · Sınır: {}", SettingsState.audio-cache-used, ["256 MB", "1 GB", "2 GB", "5 GB", "10 GB"][SettingsState.audio-cache-index]);
                         VerticalLayout {
                             spacing: Theme.sp-8;
                             width: 200px;
@@ -2027,7 +2026,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "auto-quota";
                         eyebrow: root.eyebrow(5);
                         label: @tr("Otomatik indirme sınırı");
-                        hint: @tr("Kullanılan: ") + SettingsState.auto-usage;
+                        hint: @tr("Kullanılan: {}", SettingsState.auto-usage);
                         for p[i] in ["256 MB", "1 GB", "2 GB", "5 GB", "10 GB"]: Chip {
                             text: p;
                             selected: SettingsState.auto-quota-index == i;

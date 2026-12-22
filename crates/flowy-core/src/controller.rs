@@ -98,6 +98,13 @@ const REC_SEEN_MAX: usize = 5000;
 const REC_BLOCKED_MAX: usize = 5000;
 /// "Prev" restarts the current track when it is past this position.
 const PREV_RESTART_MS: u64 = 3000;
+
+/// Previous-track rule shared by every surface (Android media session, headset keys and the
+/// desktop all end in `AppCommand::Prev`): past 3 s the current track restarts, otherwise the
+/// previous track plays.
+pub fn prev_restarts_track(position_ms: u64) -> bool {
+    position_ms > PREV_RESTART_MS
+}
 /// Position jumps bigger than this (seeks) do not count as listening.
 const MAX_LISTEN_STEP_MS: u64 = 3000;
 /// Stop skipping unplayable tracks after this many in a row.
@@ -1389,7 +1396,7 @@ impl Controller {
                 self.advance();
             }
             AppCommand::Prev => {
-                if self.position_ms > PREV_RESTART_MS {
+                if prev_restarts_track(self.position_ms) {
                     self.seek(0);
                 } else if self.queue.prev().is_some() {
                     self.finish_listen(EndedReason::Skipped);
@@ -5173,5 +5180,19 @@ impl Controller {
             },
             Internal::Recommendations { epoch, answers } => self.on_recommendations(epoch, answers),
         }
+    }
+}
+
+#[cfg(test)]
+mod prev_rule_tests {
+    use super::prev_restarts_track;
+
+    #[test]
+    fn previous_goes_back_up_to_three_seconds_then_restarts() {
+        assert!(!prev_restarts_track(0));
+        assert!(!prev_restarts_track(1_100));
+        assert!(!prev_restarts_track(3_000));
+        assert!(prev_restarts_track(3_001));
+        assert!(prev_restarts_track(120_000));
     }
 }

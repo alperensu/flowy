@@ -15,10 +15,6 @@ msgstr ""
 msgid " Bitenler kaydedildi; Aktar kaldığı yerden devam eder."
 msgstr ""
 
-#: crates/flowy-app/ui/pages/settings.slint
-msgid " · Sınır: "
-msgstr ""
-
 #: crates/flowy-app/src/pages/downloads.rs
 msgid " · duraklatıldı"
 msgstr ""
@@ -557,6 +553,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Azalan"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Aç"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -3434,7 +3434,11 @@ msgid "Kullanılamıyor"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Kullanılan: "
+msgid "Kullanılan: {}"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kullanılan: {} · Sınır: {}"
 msgstr ""
 
 #: crates/flowy-app/src/android_update.rs
@@ -6856,6 +6860,10 @@ msgid "Çalma listesi • {n} şarkı"
 msgid_plural "Çalma listesi • {n} şarkı"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Çalma listesine dönüştür"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Çalma listesini dışa aktar"

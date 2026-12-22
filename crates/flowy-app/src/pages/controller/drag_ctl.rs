@@ -14,9 +14,9 @@ use super::{DialogCtx, PagesCtl, post_pages, toast, toast_owned, with_pages};
 use crate::bridge::with_shell;
 use crate::drag::{added_text, is_noop, moved_order, undo_order};
 use crate::meta::guarded;
-use crate::pages::PlaylistRoute;
 use crate::pages::downloads::{LibEntry, LibKind};
 use crate::pages::playlist::SortField;
+use crate::pages::{LanView, PlaylistRoute};
 use crate::{AppState, CardItem, DetailState, Drag, TrackRow, warn};
 
 /// Sürüklenen şey (başlarken anlık görüntü: kaynak satır sanal listede yok olsa da kalır).
@@ -415,6 +415,45 @@ impl PagesCtl {
                     }
                 });
             }),
+            "smart" => {
+                let Some(PlaylistRoute::Smart(playlist)) = PlaylistRoute::parse(&id) else {
+                    return;
+                };
+                self.store(move |st| {
+                    let res = playlist.tracks(st);
+                    post_pages(move |p| match res {
+                        Ok(t) => p.apply_add(add, t),
+                        Err(e) => {
+                            warn(format!("akıllı liste okunamadı: {e:#}"));
+                            toast(t("Liste okunamadı"));
+                        }
+                    });
+                });
+            }
+            "lanlist" | "lanlikes" => {
+                let Some(PlaylistRoute::Lan { host, view }) = PlaylistRoute::parse(&id) else {
+                    return;
+                };
+                let Some(service) = crate::pages::devices::service() else {
+                    toast(t("Liste okunamadı"));
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let rx = service.receiver();
+                    let res = match &view {
+                        LanView::Playlist(pid) => rx.playlist_tracks(&host, pid),
+                        LanView::Likes => rx.liked_tracks(&host),
+                        LanView::All => Ok(Vec::new()),
+                    };
+                    post_pages(move |p| match res {
+                        Ok(t) => p.apply_add(add, t),
+                        Err(e) => {
+                            warn(format!("liste okunamadı: {e:#}"));
+                            toast(t("Liste okunamadı"));
+                        }
+                    });
+                });
+            }
             "album" | "playlist" => {
                 let album = card.kind.as_str() == "album";
                 let kind = if album {
