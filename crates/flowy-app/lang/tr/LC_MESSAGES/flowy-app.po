@@ -1251,8 +1251,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr "Bu değişiklik çok büyük"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
-msgstr "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgstr "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -4806,6 +4806,10 @@ msgstr "Sil ve kapat"
 msgid "Sil: "
 msgstr "Sil: "
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+msgstr "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "Silinecek indirme yok"
@@ -6498,9 +6502,9 @@ msgid_plural "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayar
 msgstr[0] "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgstr[0] "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

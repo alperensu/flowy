@@ -1260,8 +1260,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr "This change is too large"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
-msgstr "These changes were never sent to the computer; once deleted they cannot be restored."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgstr "The computer has not applied these changes; once deleted they cannot be restored."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -4819,6 +4819,10 @@ msgstr "Discard and close"
 msgid "Sil: "
 msgstr "Delete: "
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+msgstr "No pending changes left to delete; the computer is already answering or the account is confirmed."
+
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "No downloads to delete"
@@ -6518,10 +6522,10 @@ msgstr[0] "{n} change is waiting for the permission of “{host}”: Settings �
 msgstr[1] "{n} changes are waiting for the permission of “{host}”: Settings → Devices → this phone → “Can edit the library”"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgstr[0] "{n} change is waiting for “{host}” and has not been sent yet. If you got permission from another computer, delete it first."
-msgstr[1] "{n} changes are waiting for “{host}” and have not been sent yet. If you got permission from another computer, delete them first."
+msgid "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n} change is waiting for “{host}”; the computer has not applied it yet. If you got permission from another computer, delete it first."
+msgstr[1] "{n} changes are waiting for “{host}”; the computer has not applied them yet. If you got permission from another computer, delete them first."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

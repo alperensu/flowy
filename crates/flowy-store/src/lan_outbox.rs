@@ -318,34 +318,59 @@ impl Store {
         Ok(true)
     }
 
-    /// True while `host_id` is the account home but never proved it (no account mirror yet) and
-    /// ops wait for it: the owner may have to drop them to let another computer take over.
-    pub fn lan_outbox_stranded(&self, host_id: &str) -> bool {
+    /// Ops of an unproven home the owner may drop: never sent, or refused by the computer
+    /// without being applied (paused for `edits_off`, `revoked` or a client-id problem, whether
+    /// or not they left the phone once). Ops in flight (`sending`) or with an unknown answer
+    /// (network backoff) stay.
+    const DISCARDABLE: &'static str = "(o.state IN ('pending', 'paused') AND o.sent_once = 0
+         OR o.state = 'paused' AND o.last_error IN
+            ('edits_off', 'revoked', 'client_id_conflict', 'client_id_mismatch'))";
+
+    /// How many ops the owner may drop for `host_id` (0 unless it is an unproven account home).
+    pub fn lan_outbox_discardable(&self, host_id: &str) -> usize {
         self.conn()
             .query_row(
-                "SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1 AND h.account_home = 1
-                   AND h.mirror_scope != 'account'
-                   AND EXISTS (SELECT 1 FROM lan_outbox o WHERE o.host_id = h.host_id
-                               AND o.state IN ('pending', 'paused'))",
+                &format!(
+                    "SELECT COUNT(*) FROM lan_outbox o JOIN lan_hosts h ON h.host_id = o.host_id
+                     WHERE o.host_id = ?1 AND h.account_home = 1 AND h.mirror_scope != 'account'
+                       AND {}",
+                    Self::DISCARDABLE
+                ),
                 [host_id],
-                |_| Ok(()),
+                |r| r.get::<_, i64>(0),
             )
-            .optional()
-            .ok()
-            .flatten()
-            .is_some()
+            .map_or(0, |n| usize::try_from(n).unwrap_or(0))
     }
 
-    /// Drops the ops of an unproven home that never left the phone (explicit owner action).
-    /// Ops already sent at least once stay (their answer may still matter).
+    /// True while `host_id` is an account home that never proved it and ops wait for it that the
+    /// owner may drop to let another computer take over.
+    pub fn lan_outbox_stranded(&self, host_id: &str) -> bool {
+        self.lan_outbox_discardable(host_id) > 0
+    }
+
+    /// Drops [`Store::lan_outbox_discardable`] ops (explicit owner action); returns how many.
     pub fn lan_outbox_discard_unsent(&self, host_id: &str) -> anyhow::Result<usize> {
         Ok(self.conn().execute(
-            "DELETE FROM lan_outbox WHERE host_id = ?1 AND state IN ('pending', 'paused')
-               AND sent_once = 0
-               AND EXISTS (SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1
-                           AND h.account_home = 1 AND h.mirror_scope != 'account')",
+            &format!(
+                "DELETE FROM lan_outbox AS o WHERE o.host_id = ?1
+                   AND EXISTS (SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1
+                               AND h.account_home = 1 AND h.mirror_scope != 'account')
+                   AND {}",
+                Self::DISCARDABLE
+            ),
             [host_id],
         )?)
+    }
+
+    /// Makes `host_id` the account home only while none exists: one conditional statement, so
+    /// two paths racing to set the first home cannot drop each other's. False when another
+    /// home already exists (the caller re-reads it).
+    pub fn lan_set_account_home_if_none(&self, host_id: &str) -> anyhow::Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE lan_hosts SET account_home = 1 WHERE host_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM lan_hosts WHERE account_home = 1)",
+            [host_id],
+        )? > 0)
     }
 
     /// Back to the read-only view (the host no longer lets this phone edit). The account

@@ -1251,8 +1251,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
-msgstr "これらの変更は一度もパソコンに送信されていません。削除すると元に戻せません。"
+msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgstr "パソコンはこれらの変更を適用していません。削除すると元に戻せません。"
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -4806,6 +4806,10 @@ msgstr "破棄して閉じる"
 msgid "Sil: "
 msgstr "削除: "
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+msgstr "削除する保留中の変更はありません。パソコンがすでに応答しているか、アカウントが確認済みです。"
+
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "削除するダウンロードがありません"
@@ -6498,9 +6502,9 @@ msgid_plural "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayar
 msgstr[0] "{n}件の変更が「{host}」の許可を待っています: 設定 → デバイス → このスマートフォン →「ライブラリを編集できる」"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgstr[0] "{n}件の変更が「{host}」を待っており、まだ送信されていません。別のパソコンから許可を得た場合は、先にこれらを削除してください。"
+msgid "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n}件の変更が「{host}」を待っており、パソコンはまだ適用していません。別のパソコンから許可を得た場合は、先にこれらを削除してください。"
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

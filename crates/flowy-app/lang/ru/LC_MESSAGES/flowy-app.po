@@ -1269,8 +1269,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
-msgstr "Эти изменения ни разу не отправлялись на компьютер; после удаления вернуть их нельзя."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgstr "Компьютер не применил эти изменения; после удаления вернуть их нельзя."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -4832,6 +4832,10 @@ msgstr "Сбросить и закрыть"
 msgid "Sil: "
 msgstr "Удалить: "
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+msgstr "Ожидающих изменений для удаления не осталось; компьютер уже отвечает или учётная запись подтверждена."
+
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "Нет загрузок для удаления"
@@ -6538,11 +6542,11 @@ msgstr[1] "{n} изменения ждут разрешения «{host}»: На
 msgstr[2] "{n} изменений ждут разрешения «{host}»: Настройки → Устройства → этот телефон → «Может изменять библиотеку»"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgstr[0] "{n} изменение ждёт «{host}» и ещё не отправлено. Если разрешение дал другой компьютер, сначала удали его."
-msgstr[1] "{n} изменения ждут «{host}» и ещё не отправлены. Если разрешение дал другой компьютер, сначала удали их."
-msgstr[2] "{n} изменений ждут «{host}» и ещё не отправлены. Если разрешение дал другой компьютер, сначала удали их."
+msgid "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n} изменение ждёт «{host}»; компьютер ещё не применил его. Если разрешение дал другой компьютер, сначала удали его."
+msgstr[1] "{n} изменения ждут «{host}»; компьютер ещё не применил их. Если разрешение дал другой компьютер, сначала удали их."
+msgstr[2] "{n} изменений ждут «{host}»; компьютер ещё не применил их. Если разрешение дал другой компьютер, сначала удали их."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

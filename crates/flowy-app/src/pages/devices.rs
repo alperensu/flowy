@@ -2036,10 +2036,9 @@ impl DevCtl {
         if !store.lan_outbox_stranded(&h.host_id) {
             return String::new();
         }
-        let s = store.lan_outbox_summary(&h.host_id).unwrap_or_default();
         tn(
-            "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
-            s.waiting + s.paused,
+            "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
+            store.lan_outbox_discardable(&h.host_id),
         )
         .replace("{host}", &h.label)
     }
@@ -2068,8 +2067,14 @@ impl DevCtl {
             return;
         };
         self.discard_confirm = None;
-        if let Err(e) = service.store().lan_outbox_discard_unsent(&id) {
-            crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}"));
+        match service.store().lan_outbox_discard_unsent(&id) {
+            Ok(0) => crate::bridge::post(|sh| {
+                sh.show_toast(t(
+                    "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı",
+                ))
+            }),
+            Ok(_) => {}
+            Err(e) => crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}")),
         }
         self.reload_hosts();
     }

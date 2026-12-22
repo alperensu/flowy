@@ -1260,8 +1260,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
-msgstr "Estos cambios nunca se enviaron al ordenador; si se eliminan, no se pueden recuperar."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgstr "El ordenador no aplicó estos cambios; si se eliminan, no se pueden recuperar."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -4819,6 +4819,10 @@ msgstr "Descartar y cerrar"
 msgid "Sil: "
 msgstr "Borrar: "
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+msgstr "No quedan cambios pendientes que eliminar; el ordenador ya responde o la cuenta está confirmada."
+
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "No hay descargas para eliminar"
@@ -6518,10 +6522,10 @@ msgstr[0] "{n} cambio espera el permiso de «{host}»: Ajustes → Dispositivos 
 msgstr[1] "{n} cambios esperan el permiso de «{host}»: Ajustes → Dispositivos → este teléfono → «Puede editar la biblioteca»"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgstr[0] "{n} cambio espera a «{host}» y aún no se ha enviado. Si recibiste permiso de otro ordenador, elimínalo primero."
-msgstr[1] "{n} cambios esperan a «{host}» y aún no se han enviado. Si recibiste permiso de otro ordenador, elimínalos primero."
+msgid "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n} cambio espera a «{host}»; el ordenador aún no lo ha aplicado. Si recibiste permiso de otro ordenador, elimínalo primero."
+msgstr[1] "{n} cambios esperan a «{host}»; el ordenador aún no los ha aplicado. Si recibiste permiso de otro ordenador, elimínalos primero."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"

@@ -4520,6 +4520,77 @@ mod account {
         assert!(store.lan_outbox_list(&hid).unwrap().is_empty());
     }
 
+    /// Ops sent before any hello and refused with `edits_off` were never applied: the owner can
+    /// drop them (they count as discardable although they left the phone once), after which
+    /// another computer that allows edits becomes the account home.
+    #[test]
+    fn refused_ops_of_an_unproven_home_can_be_discarded_and_another_computer_takes_over() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let store = &fx.recv_store;
+        let pl = fx.host_store.create_playlist("Ortak", None).unwrap();
+        let public = fx
+            .host_store
+            .lan_account_playlist_public(pl)
+            .unwrap()
+            .unwrap();
+        store.lan_set_account_home(&hid).unwrap();
+        enqueue(
+            &fx,
+            &hid,
+            vec![LibraryOp::EntriesAdd {
+                playlist_id: public,
+                items: vec![OpEntryAdd {
+                    entry_uid: uid_n(601),
+                    track: yt(1),
+                }],
+                anchor: Anchor::End,
+            }],
+        );
+        // Sent before any hello: the computer refuses (edits off) without applying anything.
+        assert!(fx.receiver.flush_outbox(&hid).is_err());
+        let ops = store.lan_outbox_list(&hid).unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].state, "paused");
+        assert_eq!(ops[0].last_error.as_deref(), Some("edits_off"));
+        assert!(fx.host_store.playlist_entries(pl).unwrap().is_empty());
+        assert_eq!(store.lan_outbox_discardable(&hid), 1);
+        assert!(store.lan_outbox_stranded(&hid));
+        // Another computer that allows edits cannot take over while those ops wait.
+        let other = "44444444-4444-4444-8444-444444444444";
+        store
+            .lan_host_put(&flowy_store::LanHostRecord {
+                host_id: other.into(),
+                label: "PC2".into(),
+                address: "10.0.0.9".into(),
+                port: 1,
+                fingerprint: String::new(),
+                device_id: "dev-other".into(),
+                paired_at: 0,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+        fx.receiver.note_edits(other, true, None, None).unwrap();
+        assert_eq!(
+            store.lan_account_home().unwrap().as_deref(),
+            Some(hid.as_str())
+        );
+        // The owner discards them explicitly; the next grant makes the other computer the home.
+        assert_eq!(store.lan_outbox_discard_unsent(&hid).unwrap(), 1);
+        assert!(store.lan_outbox_list(&hid).unwrap().is_empty());
+        let out = fx.receiver.note_edits(other, true, None, None).unwrap();
+        assert!(out.is_home);
+        assert_eq!(store.lan_account_home().unwrap().as_deref(), Some(other));
+        // Setting the first home is conditional: it never drops an existing one.
+        assert!(!store.lan_set_account_home_if_none(&hid).unwrap());
+        assert_eq!(store.lan_account_home().unwrap().as_deref(), Some(other));
+    }
+
     #[test]
     fn the_account_catalog_is_cut_at_ten_thousand_playlists() {
         let (fx, hid, _) = editable();

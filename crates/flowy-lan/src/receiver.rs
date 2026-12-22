@@ -947,7 +947,13 @@ impl LanReceiver {
         if edits {
             if !sync.account_home {
                 match self.store.lan_account_home().map_err(other)? {
-                    None => self.store.lan_set_account_home(host_id).map_err(other)?,
+                    None => {
+                        // Conditional: a phone-side provisional home set meanwhile wins.
+                        let _ = self
+                            .store
+                            .lan_set_account_home_if_none(host_id)
+                            .map_err(other)?;
+                    }
                     // A home the phone picked before any computer confirmed edits (the first add
                     // to a computer list) never proved anything: it gives way to the computer
                     // that does allow edits, unless ops still wait for it (they stay bound to it;

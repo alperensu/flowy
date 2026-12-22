@@ -332,9 +332,13 @@ fn provisional_home(store: &Store, host: &str) -> Result<(), String> {
             if !known {
                 return Err(t("Ortak hesap bağlı değil").to_string());
             }
-            store
-                .lan_set_account_home(host)
-                .map_err(|_| t("Değişiklik kaydedilemedi").to_string())
+            // One conditional write: a racing path that set the home first wins and is re-read.
+            match store.lan_set_account_home_if_none(host) {
+                Ok(true) => Ok(()),
+                Ok(false) if home_host(store).as_deref() == Some(host) => Ok(()),
+                Ok(false) => Err(t("Bu liste telefondan düzenlenemez").to_string()),
+                Err(_) => Err(t("Değişiklik kaydedilemedi").to_string()),
+            }
         }
     }
 }

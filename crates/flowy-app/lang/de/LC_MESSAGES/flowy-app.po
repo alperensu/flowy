@@ -1260,8 +1260,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayara hiç gönderilmedi; silinirse geri gelmez."
-msgstr "Diese Änderungen wurden nie an den Computer gesendet; nach dem Löschen sind sie weg."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgstr "Der Computer hat diese Änderungen nicht angewendet; nach dem Löschen sind sie weg."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -4819,6 +4819,10 @@ msgstr "Verwerfen und schließen"
 msgid "Sil: "
 msgstr "Löschen: "
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı"
+msgstr "Keine ausstehenden Änderungen mehr zu löschen; der Computer antwortet bereits oder das Konto ist bestätigt."
+
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
 msgid "Silinecek indirme yok"
 msgstr "Keine Downloads zum Löschen"
@@ -6518,10 +6522,10 @@ msgstr[0] "{n} Änderung wartet auf die Erlaubnis von „{host}“: Einstellunge
 msgstr[1] "{n} Änderungen warten auf die Erlaubnis von „{host}“: Einstellungen → Geräte → dieses Telefon → „Kann die Bibliothek bearbeiten“"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgid_plural "{n} değişiklik “{host}” için bekliyor ve henüz gönderilmedi. Başka bir bilgisayardan izin aldıysan önce bunları sil."
-msgstr[0] "{n} Änderung wartet auf „{host}“ und wurde noch nicht gesendet. Wenn du die Erlaubnis von einem anderen Computer hast, lösche sie zuerst."
-msgstr[1] "{n} Änderungen warten auf „{host}“ und wurden noch nicht gesendet. Wenn du die Erlaubnis von einem anderen Computer hast, lösche sie zuerst."
+msgid "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgid_plural "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil."
+msgstr[0] "{n} Änderung wartet auf „{host}“; der Computer hat sie noch nicht angewendet. Wenn du die Erlaubnis von einem anderen Computer hast, lösche sie zuerst."
+msgstr[1] "{n} Änderungen warten auf „{host}“; der Computer hat sie noch nicht angewendet. Wenn du die Erlaubnis von einem anderen Computer hast, lösche sie zuerst."
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} dinleme"
