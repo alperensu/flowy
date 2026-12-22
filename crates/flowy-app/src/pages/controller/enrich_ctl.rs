@@ -336,7 +336,14 @@ impl PagesCtl {
 pub(super) fn wire(ui: &crate::AppWindow) {
     use super::with_pages;
     let e = ui.global::<EnrichState>();
-    e.on_start(|| with_pages(|p| p.enrich_start(Mode::Enrich)));
+    // "Listeyi zenginleştir" çipi ve "Yeniden dene": boş listede satır içi öneri, doluda
+    // zenginleştirme.
+    e.on_start(|| {
+        with_pages(|p| {
+            let empty = p.local_view.as_ref().is_some_and(|v| v.entries.is_empty());
+            p.enrich_start(if empty { Mode::Suggest } else { Mode::Enrich });
+        })
+    });
     e.on_add(|i| {
         if let Ok(i) = usize::try_from(i) {
             with_pages(|p| p.enrich_add(i));

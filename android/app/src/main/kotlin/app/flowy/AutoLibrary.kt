@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
  * iş parçacığındadır (ana iş parçacığı beklemez). Ağaca ve seçime yalnız güvenilen denetleyiciler
  * erişir: uygulamanın kendisi, Media3'ün güvendiği denetleyiciler (sistem/medya denetim izni,
  * bildirim dinleyicisi) ve bilinen araç uygulamaları (sistem uygulamasıysa ya da Play Store'dan
- * kurulduysa). Diğerleri yalnız oturumun çal/duraklat denetimini görür (önceki davranış).
+ * kurulduysa). Kimliği bilinen diğer uygulamalar bağlanamaz (bkz. [onConnect]).
  */
 class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
     companion object {
@@ -69,8 +69,11 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
     }
 
     /**
-     * Güvenilmeyen denetleyici bağlanabilir (çal/duraklat, eski davranış) ama ağaca göz atamaz ve
-     * öğe gönderip kuyruk kuramaz: kitaplık komutları ve öğe değiştirme komutları verilmez.
+     * Yalnız güvenilen denetleyiciler bağlanır. Tek istisna, platform oturumu üzerinden gelen ve
+     * kimliği bilinmeyen eski denetleyicilerdir (Bluetooth/AVRCP, kilit ekranı, eski sistem
+     * arayüzü; platform oturum belirtecini yalnız sistem ve kullanıcının bildirim erişimi verdiği
+     * uygulamalar alabilir): bunlar yalnız çal/duraklat alır, ağaca göz atamaz ve öğe gönderemez.
+     * Kimliği bilinen ama güvenilmeyen her uygulama reddedilir.
      */
     override fun onConnect(
         session: MediaSession,
@@ -78,6 +81,10 @@ class AutoLibrary(private val ctx: Context) : MediaLibrarySession.Callback {
     ): MediaSession.ConnectionResult {
         val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
         if (trusted(controller)) return base.build()
+        if (controller.packageName != MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME) {
+            android.util.Log.w("flowy", "güvenilmeyen medya denetleyicisi reddedildi")
+            return MediaSession.ConnectionResult.reject()
+        }
         val player = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
             .remove(Player.COMMAND_SET_MEDIA_ITEM)
             .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
