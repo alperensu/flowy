@@ -144,7 +144,22 @@ const HOME_FAIL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60
 const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
 /// Ortak hesap listelerinin menü eylemleri `PICK_ACCOUNT_BASE + sıra`.
-const PICK_ACCOUNT_BASE: i32 = 5000;
+const PICK_ACCOUNT_BASE: i32 = 100_000;
+/// Yerel listeler `PICK_BASE..PICK_ACCOUNT_BASE` aralığında kalır; bilgisayar listeleriyle asla
+/// aynı eylem kimliğini paylaşmaz (fazlası menüye alınmaz).
+const PICK_LOCAL_MAX: usize = (PICK_ACCOUNT_BASE - PICK_BASE) as usize;
+
+/// Yerel liste `i`'nin menü eylemi; aralık doluysa `None`.
+fn pick_local_action(i: usize) -> Option<i32> {
+    (i < PICK_LOCAL_MAX).then(|| PICK_BASE + i as i32)
+}
+
+/// Bilgisayar listesi `i`'nin menü eylemi.
+fn pick_account_action(i: usize) -> Option<i32> {
+    i32::try_from(i)
+        .ok()
+        .and_then(|i| PICK_ACCOUNT_BASE.checked_add(i))
+}
 /// Telefon: bilgisayardaki (ortak hesap) listelerden yeni biri.
 const PICK_NEW_ACCOUNT: i32 = 198;
 /// Hesap listesindeki satırı taşıma eylemleri (şarkı menüsü) ve liste menüsü eylemleri.
@@ -5061,6 +5076,7 @@ impl PagesCtl {
                     self.new_playlist_dialog(tracks);
                 } else if let Some((id, name)) = usize::try_from(action - PICK_BASE)
                     .ok()
+                    .filter(|i| *i < PICK_LOCAL_MAX)
                     .and_then(|i| lists.get(i).cloned())
                 {
                     self.store(move |st| match st.add_to_playlist(id, &tracks) {
@@ -5162,22 +5178,28 @@ impl PagesCtl {
                         ..Default::default()
                     });
                 }
-                entries.extend(lists.iter().enumerate().map(|(i, (_, n))| MenuEntry {
-                    label: n.as_str().into(),
-                    action: PICK_BASE + i as i32,
-                    enabled: true,
-                    icon: "list-music".into(),
-                    group: 1,
-                    danger: false,
-                    ..Default::default()
-                }));
+                entries.extend(
+                    lists
+                        .iter()
+                        .enumerate()
+                        .take(PICK_LOCAL_MAX)
+                        .map(|(i, (_, n))| MenuEntry {
+                            label: n.as_str().into(),
+                            action: pick_local_action(i).unwrap_or(PICK_BASE),
+                            enabled: true,
+                            icon: "list-music".into(),
+                            group: 1,
+                            danger: false,
+                            ..Default::default()
+                        }),
+                );
                 entries.extend(
                     enabled_labels
                         .iter()
                         .enumerate()
                         .map(|(i, label)| MenuEntry {
                             label: label.as_str().into(),
-                            action: PICK_ACCOUNT_BASE + i as i32,
+                            action: pick_account_action(i).unwrap_or(PICK_ACCOUNT_BASE),
                             enabled: true,
                             icon: "list-music".into(),
                             group: 2,
@@ -8551,5 +8573,27 @@ mod audience_cache_tests {
         let (key, ttl) = StatKind::Spotify.cache("UC1");
         store.cache_put(&key, "41200000", ttl).unwrap();
         assert_eq!(cached_count(store.cache_get(&key)), Some(Some(41_200_000)));
+    }
+}
+
+#[cfg(test)]
+mod pick_action_tests {
+    use super::*;
+
+    /// Yerel ve bilgisayar listeleri aynı eylem kimliğini paylaşmaz; sınırda bile.
+    #[test]
+    fn local_and_account_pick_actions_never_collide() {
+        let last_local = pick_local_action(PICK_LOCAL_MAX - 1).unwrap();
+        assert!(last_local < PICK_ACCOUNT_BASE);
+        assert_eq!(pick_local_action(PICK_LOCAL_MAX), None);
+        assert_eq!(pick_account_action(0), Some(PICK_ACCOUNT_BASE));
+        // 4801 yerel liste (eski çakışma senaryosu) artık bilgisayar listesine gitmez.
+        let local = pick_local_action(4_800).unwrap();
+        assert_eq!(local, PICK_BASE + 4_800);
+        assert!(local < pick_account_action(0).unwrap());
+        for i in [0usize, 1, 4_800, PICK_LOCAL_MAX - 1] {
+            assert_ne!(pick_local_action(i), pick_account_action(0));
+        }
+        const { assert!(PICK_NEW < PICK_BASE && PICK_NEW_ACCOUNT < PICK_BASE) };
     }
 }

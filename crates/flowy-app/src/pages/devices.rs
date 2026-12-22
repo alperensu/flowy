@@ -140,6 +140,13 @@ fn post_ctl(f: impl FnOnce(&mut DevCtl) + Send + 'static) {
 
 /// Arayüzü bağlar. `data_dir`: uygulama veri klasörü.
 pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
+    // Yeni arayüz = yeni yaşam döngüsü: eski hizmet hiçbir iş parçacığına sızmaz; kurulum
+    // başarısız olursa `service()` None kalır.
+    set_service(None);
+    let old_ctl = CTL.with(|c| c.borrow_mut().take());
+    if let Some(mut old) = old_ctl {
+        drop_off_thread(old.service.take());
+    }
     CTL.with(|c| {
         *c.borrow_mut() = Some(DevCtl {
             ui: ui.as_weak(),
@@ -320,8 +327,23 @@ pub fn service() -> Option<Arc<LanService>> {
 /// Çalışan LAN hizmeti; `service_ready` kurar, her iş parçacığından okunur.
 static SERVICE: std::sync::RwLock<Option<Arc<LanService>>> = std::sync::RwLock::new(None);
 
+/// Genel hizmeti değiştirir (`CTL.service` ile aynı yaşam döngüsü). Eski hizmet kilit altında
+/// çıkarılır; `Drop` iş parçacıklarını beklediği için kilit ve çağıran iş parçacığı dışında
+/// bırakılır.
 fn set_service(service: Option<Arc<LanService>>) {
-    *SERVICE.write().unwrap_or_else(|e| e.into_inner()) = service;
+    let old = std::mem::replace(
+        &mut *SERVICE.write().unwrap_or_else(|e| e.into_inner()),
+        service,
+    );
+    drop_off_thread(old);
+}
+
+fn drop_off_thread(old: Option<Arc<LanService>>) {
+    if let Some(old) = old {
+        let _ = std::thread::Builder::new()
+            .name("flowy-lan-drop".into())
+            .spawn(move || drop(old));
+    }
 }
 
 /// Paylaşım açıkken ağ adresi değişirse (DHCP, Wi-Fi değişimi) aynı ağdaki yeni adrese geçer;
@@ -2458,11 +2480,46 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
 mod tests {
     use super::*;
 
+    /// Genel hizmeti değiştiren testler birbirini ezmesin.
+    static SERVICE_TEST: Mutex<()> = Mutex::new(());
+
+    fn test_service() -> Arc<LanService> {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open_in_memory().unwrap();
+        let lib = LocalLibrary::new(st.clone(), dir.path().join("covers"));
+        let (approver, _requests) = ChannelApprover::new(APPROVE_FOR);
+        LanService::new(
+            st,
+            lib,
+            dir.path(),
+            Arc::new(approver),
+            ServiceConfig::default(),
+        )
+        .unwrap()
+    }
+
+    /// Yeniden kurulumda (Activity yeniden oluşur) eski hizmet görünmez kalmaz; kurulum
+    /// başarısız olsa bile `service()` bayat hizmet vermez.
+    #[test]
+    fn service_follows_lifecycle_and_never_stays_stale() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let a = test_service();
+        set_service(Some(a.clone()));
+        assert!(Arc::ptr_eq(&service().unwrap(), &a));
+        let b = test_service();
+        set_service(Some(b.clone()));
+        assert!(Arc::ptr_eq(&service().unwrap(), &b));
+        // `install` başında yaptığı sıfırlama: başarısız kurulum sonrası None.
+        set_service(None);
+        assert!(service().is_none());
+    }
+
     /// 0.5.1 hatası: `service()` yalnız arayüz iş parçacığındaki thread-local'dan okuyordu;
     /// depo işçisinde (artı sayfası, "Listeye ekle") hep `None` dönüp bilgisayar listeleri
     /// ve ipucu hiç görünmüyordu. Hizmet kurulunca her iş parçacığından okunabilmeli.
     #[test]
     fn service_is_reachable_from_worker_thread_and_builds_account_pick() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let st = Store::open_in_memory().unwrap();
         st.lan_host_put(&flowy_store::LanHostRecord {
