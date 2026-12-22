@@ -4679,6 +4679,10 @@ msgstr "Clear deleted-list backups"
 msgid "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
 msgstr "The deletion was sent to the computer. To restore it, open the Devices page in Flowy on the computer (new lists with few songs have no backup)"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Silme tamamlandı; liste artık geri getirilemiyor"
+msgstr "The deletion is done; the list can no longer be brought back"
+
 #: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
 msgstr "Single"
@@ -6254,6 +6258,10 @@ msgstr "{n} changes could not be sent; the list on the computer is full"
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir"
 msgstr "{n} changes couldn't be sent; they are retried when the page refreshes"
+
+#: crates/flowy-app/src/account_edit.rs
+msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki yedek için çok büyük, bilgisayardaki Flowy'den sil"
+msgstr "{n} changes could not be sent; the list you wanted to delete is too big for the computer's backup, delete it in Flowy on the computer"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."

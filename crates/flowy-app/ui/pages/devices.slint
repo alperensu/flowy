@@ -134,6 +134,8 @@ export global DevicesState {
     // Yerel kitaplığı bilgisayardaki ortak hesaba taşıma sihirbazı (telefon alt sayfası).
     // `mig-available`: bu telefonun ortak hesabı var ve bilgisayar taşımayı destekliyor.
     in-out property <bool> mig-available;
+    // `mig-ready`: taşıma şimdi başlatılabilir (bilgisayar bağlı ve destekliyor).
+    in-out property <bool> mig-ready;
     in-out property <bool> mig-open;
     // 0: seçim ve önizleme, 1: sürüyor, 2: bitti / iptal / hata.
     in-out property <int> mig-stage;
@@ -1063,7 +1065,7 @@ export component DevicesSection inherits VerticalLayout {
                 HorizontalLayout {
                     alignment: start;
                     spacing: Theme.sp-8;
-                    PillButton {
+                    if DevicesState.mig-ready: PillButton {
                         text: @tr("Kitaplığı hesaba taşı…");
                         clicked => { DevicesState.mig-show(); }
                     }

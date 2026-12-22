@@ -3218,12 +3218,21 @@ impl PagesCtl {
                 let st = store.clone();
                 post(move |sh| {
                     sh.show_undo_toast(t("Liste silindi"), move || {
-                        if crate::account_edit::undo_delete_playlist(&st, &op) {
-                            post_pages(|p| p.lan_changed());
-                        } else {
-                            toast(t(
-                                "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)",
-                            ));
+                        match crate::account_edit::undo_delete_playlist(&st, &op) {
+                            crate::account_edit::UndoDelete::Undone => {
+                                post_pages(|p| p.lan_changed());
+                            }
+                            crate::account_edit::UndoDelete::Gone => {
+                                post_pages(|p| p.lan_changed());
+                                toast(t(
+                                    "Silme tamamlandı; liste artık geri getirilemiyor",
+                                ));
+                            }
+                            crate::account_edit::UndoDelete::Sent => {
+                                toast(t(
+                                    "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)",
+                                ));
+                            }
                         }
                     });
                 });

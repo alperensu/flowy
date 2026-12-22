@@ -27,7 +27,7 @@ pub const MAX_SINGLE_OP_BYTES: usize = 64 * 1024;
 /// Seconds before ops the computer held back (its backup space is full) are tried again.
 pub const QUOTA_RETRY_SECS: i64 = 60;
 /// Seconds a list deletion waits on the phone before it is sent (the undo window).
-pub const DELETE_UNDO_SECS: i64 = 8;
+pub const DELETE_UNDO_SECS: i64 = 10;
 /// Seconds to wait before the n-th retry of a batch that did not get through.
 pub const BACKOFF_SECS: [i64; 5] = [2, 5, 15, 30, 60];
 /// Tries after which an op that keeps failing for a protocol reason is given up.
@@ -92,6 +92,9 @@ pub struct OutboxSummary {
     pub failed: usize,
     /// At least one failed op was refused because the computer's list is full.
     pub failed_quota: bool,
+    /// At least one list deletion was refused because the list is too big for the computer's
+    /// backup of deleted lists.
+    pub failed_too_large: bool,
 }
 
 /// An entry of the effective view of a mirrored playlist.
@@ -421,16 +424,26 @@ impl Store {
                 )
                 .optional()?
                 .is_some();
+        s.failed_too_large = s.failed > 0
+            && conn
+                .query_row(
+                    "SELECT 1 FROM lan_outbox WHERE host_id = ?1 AND state = 'failed'
+                       AND last_error = 'backup_too_large' LIMIT 1",
+                    [host_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
         Ok(s)
     }
 
-    /// Why the paused ops stopped (the code of the oldest paused op), for the status line.
+    /// Why the paused ops stopped (a reason that holds everything comes before a held backup quota), for the status line.
     pub fn lan_outbox_pause_reason(&self, host_id: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .conn()
             .query_row(
                 "SELECT last_error FROM lan_outbox WHERE host_id = ?1 AND state = 'paused'
-                 ORDER BY seq LIMIT 1",
+                 ORDER BY (COALESCE(last_error, '') = 'backup_quota_full'), seq LIMIT 1",
                 [host_id],
                 |r| r.get::<_, Option<String>>(0),
             )
@@ -490,6 +503,14 @@ impl Store {
         if home == 0 {
             return Ok(Err(EnqueueError::NotAccountHome));
         }
+        // A row written while an earlier, already sent op still waits out its backoff inherits
+        // that backoff: it must not go (and be confirmed) before the op whose answer was lost.
+        let inherited: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(next_retry_at), 0) FROM lan_outbox
+             WHERE host_id = ?1 AND state = 'pending' AND sent_once = 1",
+            [host_id],
+            |r| r.get(0),
+        )?;
         let mut ids = Vec::new();
         for op in ops {
             let raw = RawOp {
@@ -523,8 +544,16 @@ impl Store {
                 "INSERT INTO lan_outbox
                      (host_id, op_id, kind, payload_json, created_at_ms, state, next_retry_at,
                       hold_until)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6)",
-                params![host_id, raw.op_id, op.kind(), payload, now_ms, hold_until],
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?7, ?6)",
+                params![
+                    host_id,
+                    raw.op_id,
+                    op.kind(),
+                    payload,
+                    now_ms,
+                    hold_until,
+                    inherited
+                ],
             )?;
             ids.push(raw.op_id);
         }
@@ -610,6 +639,25 @@ impl Store {
         Ok(out)
     }
 
+    /// True while an op that already left once (outside `except`, the batch in flight) has no
+    /// answer yet. The host may have applied it; its log entry must then not be pruned, so
+    /// `acked_through` is not raised while this holds.
+    pub fn lan_outbox_has_unconfirmed_sent(
+        &self,
+        host_id: &str,
+        except: &[String],
+    ) -> anyhow::Result<bool> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT op_id FROM lan_outbox
+             WHERE host_id = ?1 AND sent_once = 1 AND state IN ('pending', 'sending')",
+        )?;
+        let ids = stmt
+            .query_map([host_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids.iter().any(|id| !except.contains(id)))
+    }
+
     /// Ops that were being sent when the app stopped are sent again (the host's log answers
     /// `already_applied` for those that did arrive).
     pub fn lan_outbox_recover(&self) -> anyhow::Result<usize> {
@@ -648,6 +696,22 @@ impl Store {
                             last_error = 'protocol' WHERE op_id = ?2",
                     params![a, id],
                 )?;
+                // A list whose create was given up is never made: what names it fails with it
+                // (otherwise the adds would go on alone and be refused by the computer).
+                let payload: Option<String> = tx
+                    .query_row(
+                        "SELECT payload_json FROM lan_outbox WHERE op_id = ?1 AND host_id = ?2
+                           AND kind = 'playlist_create'",
+                        params![id, host_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(LibraryOp::PlaylistCreate { client_uid, .. }) = payload
+                    .and_then(|p| serde_json::from_str::<RawOp>(&p).ok())
+                    .and_then(|raw| serde_json::from_value::<LibraryOp>(raw.op).ok())
+                {
+                    fail_dependents_in(&tx, host_id, &client_uid)?;
+                }
             } else {
                 until = until.max(now + backoff_secs(a));
                 tx.execute(
@@ -1566,25 +1630,84 @@ mod tests {
         assert_eq!(taken.len(), 1);
         // The network failed: the create waits (backoff) ...
         s.lan_outbox_retry_later(HOST, &[c], false).unwrap();
-        // ... and what is queued meanwhile for the SAME list must not go before it,
+        // ... and what is queued meanwhile, for the same list or any other, inherits that
+        // backoff: nothing goes before the op whose answer may have been lost.
         put(&s, add(&list, 1));
+        put(&s, LibraryOp::LikeSet { track: song(9) });
         assert!(
             s.lan_outbox_take_batch(HOST, 50, 1 << 20)
                 .unwrap()
                 .is_empty()
         );
-        // while a like (another chain) may go.
-        put(&s, LibraryOp::LikeSet { track: song(9) });
-        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
-        assert_eq!(taken.len(), 1);
-        assert_eq!(taken[0].kind, "like_set");
-        // Once the backoff is over the list's ops go together, in the order they were made.
-        s.lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false)
-            .unwrap();
+        // Once the backoff is over everything goes together, in the order it was made.
         now.fetch_add(120, Ordering::SeqCst);
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         let ks: Vec<&str> = taken.iter().map(|o| o.kind.as_str()).collect();
         assert_eq!(ks, ["playlist_create", "entries_add", "like_set"]);
+    }
+
+    #[test]
+    fn a_new_op_never_goes_before_a_sent_op_whose_answer_was_lost() {
+        let (s, now) = setup();
+        let list = uid(1);
+        let rename = put(
+            &s,
+            LibraryOp::PlaylistRename {
+                playlist_id: list.clone(),
+                name: "B".into(),
+            },
+        );
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken[0].op_id, rename);
+        // Answer lost: the rename is unconfirmed, the host may have applied it.
+        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&rename), false)
+            .unwrap();
+        assert!(s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap());
+        // Another chain's op written meanwhile waits too, so the confirmed counter cannot pass
+        // the rename and let the host prune the log entry that would answer a resend.
+        put(&s, LibraryOp::LikeSet { track: song(9) });
+        assert!(
+            s.lan_outbox_take_batch(HOST, 50, 1 << 20)
+                .unwrap()
+                .is_empty()
+        );
+        now.fetch_add(120, Ordering::SeqCst);
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken[0].op_id, rename, "the older op goes first");
+        assert_eq!(taken.len(), 2);
+        let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
+        // The batch in flight is not "unconfirmed" for its own request.
+        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, &ids).unwrap());
+    }
+
+    #[test]
+    fn a_create_given_up_for_good_takes_the_adds_of_its_list_with_it() {
+        let (s, now) = setup();
+        let list = uid(7);
+        let c = put(&s, create(&list));
+        put(&s, add(&list, 1));
+        let other = put(&s, LibraryOp::LikeSet { track: song(5) });
+        for _ in 0..MAX_ATTEMPTS {
+            now.fetch_add(1000, Ordering::SeqCst);
+            let taken = s.lan_outbox_take_batch(HOST, 1, 1 << 20).unwrap();
+            assert_eq!(taken[0].op_id, c);
+            s.lan_outbox_retry_later(HOST, std::slice::from_ref(&c), true)
+                .unwrap();
+        }
+        let rows = s.lan_outbox_list(HOST).unwrap();
+        let state = |kind: &str| {
+            rows.iter()
+                .find(|o| o.kind == kind)
+                .map(|o| (o.state.clone(), o.last_error.clone()))
+                .unwrap()
+        };
+        assert_eq!(state("playlist_create").0, "failed");
+        assert_eq!(
+            state("entries_add"),
+            ("failed".to_string(), Some("dependency".to_string()))
+        );
+        assert_eq!(state("like_set").0, "pending");
+        let _ = other;
     }
 
     #[test]
@@ -1609,7 +1732,7 @@ mod tests {
 
     #[test]
     fn only_never_sent_rows_are_folded() {
-        let (s, _now) = setup();
+        let (s, now) = setup();
         // Never sent: a like and its unlike leave no trace.
         put(&s, LibraryOp::LikeSet { track: song(1) });
         put(
@@ -1645,6 +1768,7 @@ mod tests {
             kinds(&s).iter().filter(|k| *k == "playlist_rename").count(),
             0
         );
+        now.fetch_add(120, Ordering::SeqCst);
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
         s.lan_outbox_retry_later(HOST, &ids, false).unwrap();

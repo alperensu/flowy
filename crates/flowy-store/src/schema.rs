@@ -800,6 +800,14 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
         }
         if !present {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty};"))?;
+            if *table == "lan_outbox" && *column == "sent_once" {
+                // Rows of an older build that may have left already count as sent (so they are
+                // never folded into another op or taken back).
+                tx.execute_batch(
+                    "UPDATE lan_outbox SET sent_once = 1
+                     WHERE state IN ('sending', 'acked') OR attempts > 0;",
+                )?;
+            }
         }
     }
     Ok(())

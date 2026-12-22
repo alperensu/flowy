@@ -311,12 +311,32 @@ pub fn delete_playlist(store: &Store, playlist_id: &str) -> Result<String, Strin
     )
 }
 
-/// Henüz gitmemiş bir silmeyi geri alır; gitmişse `false` (liste bilgisayarın yedeğinde).
-pub fn undo_delete_playlist(store: &Store, op_id: &str) -> bool {
+/// Sonuç: `Undone` (hiç gitmemişti, liste geri geldi), `Sent` (silme bilgisayara gitti, yedek
+/// orada), `Gone` (liste bilgisayara hiç gitmemişti ve bekleme bitince iz bırakmadan kalktı).
+#[derive(Debug, PartialEq, Eq)]
+pub enum UndoDelete {
+    Undone,
+    Sent,
+    Gone,
+}
+
+/// Henüz gitmemiş bir silmeyi geri alır.
+pub fn undo_delete_playlist(store: &Store, op_id: &str) -> UndoDelete {
     let Some(home) = home_host(store) else {
-        return false;
+        return UndoDelete::Sent;
     };
-    store.lan_outbox_cancel(&home, op_id).unwrap_or(false)
+    if store.lan_outbox_cancel(&home, op_id).unwrap_or(false) {
+        return UndoDelete::Undone;
+    }
+    let still_queued = store
+        .lan_outbox_list(&home)
+        .map(|ops| ops.iter().any(|o| o.op_id == op_id))
+        .unwrap_or(true);
+    if still_queued {
+        UndoDelete::Sent
+    } else {
+        UndoDelete::Gone
+    }
 }
 
 /// Listedeki bir satırı `after` şarkısının satırından sonraya (ya da `None`: başa) taşır.
@@ -409,6 +429,12 @@ pub fn status_line(store: &Store, host_id: &str) -> String {
     }
     if s.failed > 0 {
         let n = s.failed.to_string();
+        if s.failed_too_large {
+            return tf(
+                "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki yedek için çok büyük, bilgisayardaki Flowy'den sil",
+                &[("n", &n)],
+            );
+        }
         return if s.failed_quota {
             tf(
                 "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu",
