@@ -85,6 +85,9 @@ struct MigUi {
     preview: flowy_store::MigrationPreview,
     likes: bool,
     picks: Vec<bool>,
+    /// Per list: add to the same-named list on the computer (default: a separate list with the
+    /// "(Telefon)" suffix).
+    merges: Vec<bool>,
 }
 
 fn mig_env() -> flowy_store::MigEnv {
@@ -179,6 +182,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_mig_show(|| with_ctl(|c| c.mig_show(false)));
     s.on_mig_toggle_likes(|on| with_ctl(|c| c.mig_toggle_likes(on)));
     s.on_mig_toggle_list(|i, on| with_ctl(|c| c.mig_toggle_list(i, on)));
+    s.on_mig_toggle_merge(|i, on| with_ctl(|c| c.mig_toggle_merge(i, on)));
+    s.on_mig_unhide(|| with_ctl(|c| c.mig_unhide()));
     s.on_mig_start(|| with_ctl(|c| c.mig_start()));
     s.on_mig_cancel(|| with_ctl(|c| c.mig_cancel()));
     s.on_mig_close(|never| with_ctl(|c| c.mig_close(never)));
@@ -196,7 +201,16 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
     s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
     s.on_restore_backup(|id| with_ctl(|c| c.restore_backup(i64::from(id))));
-    s.on_clear_backups(|| with_ctl(|c| c.clear_backups()));
+    s.on_clear_backups(|| with_ctl(|c| c.ask_clear_backups()));
+    s.on_confirm_clear_backups(|| with_ctl(|c| c.clear_backups()));
+    s.on_cancel_clear_backups(|| {
+        with_ctl(|c| {
+            if let Some(ui) = c.ui() {
+                ui.global::<DevicesState>()
+                    .set_clear_confirm_text(SharedString::new());
+            }
+        })
+    });
     s.on_device_op(|i, op| with_ctl(|c| c.device_op(i, op)));
     s.on_host_op(|i, op| with_ctl(|c| c.host_op(i, op)));
 
@@ -1136,9 +1150,12 @@ impl DevCtl {
             crate::account_edit::likes_import_supported(&store, &h)
                 && crate::account_edit::playlists_supported(&store, &h)
         });
+        let hidden = i32::try_from(store.lan_migration_hidden_count()).unwrap_or(0);
         let ui = self.ui.clone();
         if let Some(ui) = ui.upgrade() {
-            ui.global::<DevicesState>().set_mig_available(ready);
+            let s = ui.global::<DevicesState>();
+            s.set_mig_available(ready || hidden > 0);
+            s.set_mig_hidden(hidden);
         }
     }
 
@@ -1190,6 +1207,7 @@ impl DevCtl {
             host_id: host,
             likes: preview.likes_transferable > 0,
             picks: vec![true; preview.playlists.len()],
+            merges: vec![false; preview.playlists.len()],
             preview,
         });
         self.mig_render();
@@ -1208,9 +1226,9 @@ impl DevCtl {
                 .preview
                 .playlists
                 .iter()
-                .zip(&m.picks)
-                .filter(|(_, on)| **on)
-                .map(|(p, _)| (p.local_id, true))
+                .zip(m.picks.iter().zip(&m.merges))
+                .filter(|(_, (on, _))| **on)
+                .map(|(p, (_, merge))| (p.local_id, *merge))
                 .collect(),
         })
     }
@@ -1234,14 +1252,14 @@ impl DevCtl {
         let rows: Vec<crate::MigRow> = p
             .playlists
             .iter()
-            .zip(&m.picks)
-            .map(|(pl, on)| {
+            .zip(m.picks.iter().zip(&m.merges))
+            .map(|(pl, (on, merge))| {
                 let mut detail = tn("{n} şarkı taşınır", pl.transferable);
                 if pl.total > pl.transferable {
                     detail.push_str(" · ");
                     detail.push_str(&tn("{n} şarkı telefonda kalır", pl.total - pl.transferable));
                 }
-                if pl.existing.is_some() {
+                if pl.existing.is_some() && *merge {
                     detail.push_str(" · ");
                     detail.push_str(t("bilgisayardaki aynı adlı listeye eklenir"));
                 } else if pl.target_name != pl.name {
@@ -1255,6 +1273,8 @@ impl DevCtl {
                     name: crate::pages::ui_text(&pl.name),
                     detail: detail.into(),
                     checked: *on,
+                    can_merge: pl.existing.is_some(),
+                    merge: *merge,
                 }
             })
             .collect();
@@ -1298,6 +1318,23 @@ impl DevCtl {
         self.mig_render();
     }
 
+    fn mig_toggle_merge(&mut self, i: i32, on: bool) {
+        if let Some(m) = self.mig.as_mut()
+            && let Some(slot) = usize::try_from(i).ok().and_then(|i| m.merges.get_mut(i))
+        {
+            *slot = on;
+        }
+        self.mig_render();
+    }
+
+    fn mig_unhide(&mut self) {
+        if let Some(store) = self.mig_store() {
+            let _ = store.lan_migration_unhide();
+        }
+        self.mig_refresh_available();
+        crate::pages::controller::post_pages(|p| p.lan_changed());
+    }
+
     fn mig_start(&mut self) {
         let (Some(store), Some(m), Some(choice)) =
             (self.mig_store(), self.mig.as_ref(), self.mig_selection())
@@ -1306,7 +1343,7 @@ impl DevCtl {
         };
         match store.lan_migration_start(&m.host_id, &choice, &mig_env()) {
             Ok(_) => {
-                let _ = store.lan_migration_mark(&m.host_id);
+                // The "migrated" flag is written when the job finishes (atomically), not now.
                 self.mig = None;
                 crate::lan_live::kick();
                 self.mig_progress();
@@ -1485,16 +1522,11 @@ impl DevCtl {
                 restorable: true,
             })
             .collect();
-        rows.extend(
-            audit
-                .iter()
-                .filter(|a| a.code != "playlist_delete")
-                .map(|a| EditHistoryRow {
-                    id: 0,
-                    text: crate::pages::ui_text(&audit_line(a)).as_str().into(),
-                    restorable: false,
-                }),
-        );
+        rows.extend(audit.iter().map(|a| EditHistoryRow {
+            id: 0,
+            text: crate::pages::ui_text(&audit_line(a)).as_str().into(),
+            restorable: false,
+        }));
         ui.global::<DevicesState>().set_edit_history(model(rows));
     }
 
@@ -1514,10 +1546,42 @@ impl DevCtl {
         });
     }
 
+    /// Asks before the backups are deleted for good: the text says how many lists go.
+    fn ask_clear_backups(&mut self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let n = service
+                .receiver()
+                .store()
+                .lan_deleted_backups()
+                .map_or(0, |b| b.len());
+            post_ctl(move |c| {
+                if let Some(ui) = c.ui() {
+                    let text = if n == 0 {
+                        t("Silinecek liste yedeği yok").to_string()
+                    } else {
+                        tn(
+                            "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez",
+                            n,
+                        )
+                    };
+                    ui.global::<DevicesState>()
+                        .set_clear_confirm_text(text.as_str().into());
+                }
+            });
+        });
+    }
+
     fn clear_backups(&mut self) {
         let Some(service) = self.service.clone() else {
             return;
         };
+        if let Some(ui) = self.ui() {
+            ui.global::<DevicesState>()
+                .set_clear_confirm_text(SharedString::new());
+        }
         std::thread::spawn(move || {
             let _ = service.receiver().store().lan_discard_deleted_backups(None);
             post_ctl(|c| c.reload_devices());
@@ -2300,6 +2364,7 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
         "playlist_create" => crate::i18n::t("liste oluşturdu"),
         "playlist_rename" => crate::i18n::t("listeyi yeniden adlandırdı"),
         "likes_import" => crate::i18n::t("beğenilerini taşıdı"),
+        "playlist_delete" => crate::i18n::t("bir listeyi sildi"),
         _ => crate::i18n::t("kitaplığı düzenledi"),
     };
     if name.is_empty() {

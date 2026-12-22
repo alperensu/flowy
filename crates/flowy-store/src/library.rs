@@ -1254,7 +1254,8 @@ pub(crate) fn insert_entries_at_in(
             )
             .optional()?
             .is_some();
-        if exists {
+        // The same id twice in one op counts once (the second is skipped like an existing one).
+        if exists || fresh.iter().any(|f| f.0 == it.0) {
             skipped += 1;
         } else {
             fresh.push(it);

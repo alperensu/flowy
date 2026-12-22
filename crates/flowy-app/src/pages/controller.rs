@@ -3151,7 +3151,7 @@ impl PagesCtl {
                             post_pages(|p| p.lan_changed());
                         } else {
                             toast(t(
-                                "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)",
+                                "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)",
                             ));
                         }
                     });
@@ -3172,17 +3172,22 @@ impl PagesCtl {
         let Some(rows) = self.lists.get("detail") else {
             return;
         };
-        let occ = |i: usize| {
-            rows.iter()
-                .take(i)
-                .filter(|r| r.id == rows[i].id && r.provider == rows[i].provider)
-                .count()
+        let Some(current) = rows.get(index) else {
+            return;
         };
-        let track = rows[index].clone();
+        let occ = |i: usize| {
+            rows.get(i).map_or(0, |row| {
+                rows.iter()
+                    .take(i)
+                    .filter(|r| r.id == row.id && r.provider == row.provider)
+                    .count()
+            })
+        };
+        let track = current.clone();
         let (target, after): (usize, Option<(Track, usize)>) = match action {
             ACCT_MOVE_TOP => (0, None),
-            ACCT_MOVE_UP if index >= 1 => match index.checked_sub(2) {
-                Some(p) => (index - 1, Some((rows[p].clone(), occ(p)))),
+            ACCT_MOVE_UP if index >= 1 => match index.checked_sub(2).and_then(|p| rows.get(p)) {
+                Some(prev) => (index - 1, Some((prev.clone(), occ(index - 2)))),
                 None => (0, None),
             },
             ACCT_MOVE_DOWN if index + 1 < rows.len() => {
@@ -4408,7 +4413,11 @@ impl PagesCtl {
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
         let (mut entries, mut subs) = menu_entries_with(&track, liked, in_local, dl, Some(&facts));
+        // The move entries make sense only in the list's own order (a sorted view would put the
+        // song next to the wrong neighbour on the computer).
         if list.as_str() == "detail"
+            && matches!(self.detail_sort.field, SortField::Added)
+            && !self.detail_sort.descending
             && let Some((host, _)) = self.account_playlist_route()
             && super::devices::service().is_some_and(|s| {
                 crate::account_edit::playlists_supported(s.receiver().store(), &host)

@@ -472,7 +472,11 @@ impl Store {
         delay_secs: i64,
     ) -> anyhow::Result<Result<Vec<String>, EnqueueError>> {
         let now_ms = self.now().saturating_mul(1000);
-        let not_before = self.now().saturating_add(delay_secs.max(0));
+        let hold_until = if delay_secs > 0 {
+            self.now().saturating_add(delay_secs)
+        } else {
+            0
+        };
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let home: i64 = tx
@@ -498,7 +502,10 @@ impl Store {
             if payload.len() > MAX_SINGLE_OP_BYTES {
                 return Ok(Err(EnqueueError::TooLarge));
             }
-            if compact_in(&tx, host_id, &op)? {
+            // A held list deletion is not folded away now: it must stay a row the user can take
+            // back. When its undo window ends it joins the queue and is compacted then.
+            let held_delete = hold_until > 0 && matches!(op, LibraryOp::PlaylistDelete { .. });
+            if !held_delete && compact_in(&tx, host_id, &op)? {
                 continue;
             }
             let (n, bytes): (i64, i64) = tx.query_row(
@@ -514,9 +521,10 @@ impl Store {
             }
             tx.execute(
                 "INSERT INTO lan_outbox
-                     (host_id, op_id, kind, payload_json, created_at_ms, state, next_retry_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
-                params![host_id, raw.op_id, op.kind(), payload, now_ms, not_before],
+                     (host_id, op_id, kind, payload_json, created_at_ms, state, next_retry_at,
+                      hold_until)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6)",
+                params![host_id, raw.op_id, op.kind(), payload, now_ms, hold_until],
             )?;
             ids.push(raw.op_id);
         }
@@ -524,8 +532,13 @@ impl Store {
         Ok(Ok(ids))
     }
 
-    /// Takes the next batch to send: pending ops whose retry time has come, in order, at most
-    /// `max_ops` and about `max_bytes`; they become `sending`.
+    /// Takes the next batch to send, strictly in order PER LIST: an op goes only when every
+    /// earlier op of the same list (or, for likes, of the likes) has already left, so a create
+    /// is never overtaken by its adds, a remove never by the add it removes. An earlier op that is
+    /// not ready (backoff, undo window, paused for a full backup space) holds back only the ops
+    /// of its own list; other lists and likes go on. Edits off / revoked / identity trouble hold
+    /// everything. The ops taken become `sending` and are marked as sent once (from then on they
+    /// are never folded into another op).
     pub fn lan_outbox_take_batch(
         &self,
         host_id: &str,
@@ -535,31 +548,50 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        release_held_in(&tx, host_id, now)?;
         let blocked: bool = tx
             .query_row(
-                "SELECT 1 FROM lan_outbox WHERE host_id = ?1 AND state = 'paused' LIMIT 1",
+                "SELECT 1 FROM lan_outbox WHERE host_id = ?1 AND state = 'paused'
+                   AND COALESCE(last_error, '') != 'backup_quota_full' LIMIT 1",
                 [host_id],
                 |_| Ok(()),
             )
             .optional()?
             .is_some();
         if blocked {
+            tx.commit()?;
             return Ok(Vec::new());
         }
         let mut out: Vec<OutboxOp> = Vec::new();
         let mut used = 0usize;
         {
             let mut stmt = tx.prepare(
-                "SELECT seq, op_id, kind, payload_json, state, attempts, acked_host_seq, last_error
-                 FROM lan_outbox WHERE host_id = ?1 AND state = 'pending' AND next_retry_at <= ?2
-                 ORDER BY seq LIMIT ?3",
+                "SELECT seq, op_id, kind, payload_json, state, attempts, acked_host_seq, last_error,
+                        next_retry_at, hold_until
+                 FROM lan_outbox WHERE host_id = ?1 AND state IN ('pending', 'sending', 'paused')
+                 ORDER BY seq",
             )?;
-            let rows = stmt.query_map(
-                params![host_id, now, i64::try_from(max_ops).unwrap_or(i64::MAX)],
-                outbox_from_row,
-            )?;
-            for row in rows {
-                let Some(op) = row? else { continue };
+            let rows = stmt
+                .query_map(params![host_id], |r| {
+                    Ok((
+                        outbox_from_row(r)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, i64>(9)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut held_back: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (op, retry_at, hold) in rows {
+                let Some(op) = op else { continue };
+                let key = chain_key(&op.raw.op);
+                let ready = op.state == "pending" && retry_at <= now && hold <= now;
+                if !ready || held_back.contains(&key) {
+                    held_back.insert(key);
+                    continue;
+                }
+                if out.len() >= max_ops {
+                    break;
+                }
                 let len = serde_json::to_string(&op.raw).map_or(0, |s| s.len());
                 if !out.is_empty() && used + len > max_bytes {
                     break;
@@ -570,7 +602,7 @@ impl Store {
         }
         for op in &out {
             tx.execute(
-                "UPDATE lan_outbox SET state = 'sending' WHERE seq = ?1",
+                "UPDATE lan_outbox SET state = 'sending', sent_once = 1 WHERE seq = ?1",
                 [op.seq],
             )?;
         }
@@ -598,6 +630,7 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let mut until = 0i64;
         for id in op_ids {
             let attempts: Option<i64> = tx
                 .query_row(
@@ -616,12 +649,22 @@ impl Store {
                     params![a, id],
                 )?;
             } else {
+                until = until.max(now + backoff_secs(a));
                 tx.execute(
                     "UPDATE lan_outbox SET state = 'pending', attempts = ?1, next_retry_at = ?2
                      WHERE op_id = ?3",
                     params![a, now + backoff_secs(a), id],
                 )?;
             }
+        }
+        if until > 0 {
+            // One backoff for the whole host: when it cannot be reached nothing else is tried
+            // sooner than the batch that failed (the order of the ops stays the order sent).
+            tx.execute(
+                "UPDATE lan_outbox SET next_retry_at = MAX(next_retry_at, ?1)
+                 WHERE host_id = ?2 AND state = 'pending'",
+                params![until, host_id],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -682,12 +725,20 @@ impl Store {
                 OpStatus::Applied | OpStatus::AlreadyApplied | OpStatus::Dropped => {
                     let hs = r.host_seq;
                     top = top.max(hs.unwrap_or(0));
-                    tx.execute(
-                        "UPDATE lan_outbox SET state = 'acked', acked_host_seq = ?1,
-                                last_error = ?2
-                         WHERE op_id = ?3 AND host_id = ?4",
-                        params![hs, r.reason, r.op_id, host_id],
-                    )?;
+                    if r.status == OpStatus::Dropped {
+                        // Nothing was applied: it must not keep showing in the overlay.
+                        tx.execute(
+                            "DELETE FROM lan_outbox WHERE op_id = ?1 AND host_id = ?2",
+                            params![r.op_id, host_id],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "UPDATE lan_outbox SET state = 'acked', acked_host_seq = ?1,
+                                    last_error = ?2
+                             WHERE op_id = ?3 AND host_id = ?4",
+                            params![hs, r.reason, r.op_id, host_id],
+                        )?;
+                    }
                     report.acked += 1;
                     if r.status == OpStatus::Dropped {
                         report.dropped += 1;
@@ -820,11 +871,12 @@ impl Store {
         )?)
     }
 
-    /// Takes back an op that has not left the phone (the undo of a list deletion). False when
-    /// it was already sent (or is gone).
+    /// Takes back an op that never left the phone (the undo of a list deletion): waiting, held
+    /// back or paused. False when it was already sent (or is gone).
     pub fn lan_outbox_cancel(&self, host_id: &str, op_id: &str) -> anyhow::Result<bool> {
         Ok(self.conn().execute(
-            "DELETE FROM lan_outbox WHERE host_id = ?1 AND op_id = ?2 AND state = 'pending'",
+            "DELETE FROM lan_outbox WHERE host_id = ?1 AND op_id = ?2
+               AND state IN ('pending', 'paused') AND sent_once = 0",
             params![host_id, op_id],
         )? > 0)
     }
@@ -1128,7 +1180,8 @@ fn compact_in(
         |tx: &rusqlite::Transaction<'_>, kind: &str| -> anyhow::Result<Vec<(i64, RawOp)>> {
             let mut stmt = tx.prepare(
                 "SELECT seq, payload_json FROM lan_outbox
-             WHERE host_id = ?1 AND state = 'pending' AND kind = ?2 ORDER BY seq",
+             WHERE host_id = ?1 AND state = 'pending' AND sent_once = 0 AND kind = ?2
+             ORDER BY seq",
             )?;
             let rows = stmt
                 .query_map(params![host_id, kind], |r| {
@@ -1252,7 +1305,7 @@ fn compact_in(
             let rows: Vec<(i64, String)> = {
                 let mut stmt = tx.prepare(
                     "SELECT seq, payload_json FROM lan_outbox
-                     WHERE host_id = ?1 AND state IN ('pending', 'paused')",
+                     WHERE host_id = ?1 AND state IN ('pending', 'paused') AND sent_once = 0",
                 )?;
                 stmt.query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<Result<_, _>>()?
@@ -1287,7 +1340,7 @@ fn anchor_index(list: &[EffectiveEntry], anchor: &crate::library_ops::Anchor) ->
 }
 
 /// The list an op is about (its id on the host, or the phone-made id of a create).
-fn op_list(op: &LibraryOp) -> Option<&str> {
+pub(crate) fn op_list(op: &LibraryOp) -> Option<&str> {
     match op {
         LibraryOp::EntriesAdd { playlist_id, .. }
         | LibraryOp::EntryRemove { playlist_id, .. }
@@ -1297,6 +1350,74 @@ fn op_list(op: &LibraryOp) -> Option<&str> {
         LibraryOp::PlaylistCreate { client_uid, .. } => Some(client_uid),
         _ => None,
     }
+}
+
+/// The ordering chain of an op: the list it is about, or "likes" for the account's likes. Ops of
+/// one chain are sent strictly in the order they were made.
+fn chain_key(op: &serde_json::Value) -> String {
+    match serde_json::from_value::<LibraryOp>(op.clone()) {
+        Ok(op) => op_list(&op).map_or_else(|| "likes".to_string(), |l| format!("list:{l}")),
+        Err(_) => "likes".to_string(),
+    }
+}
+
+/// Held ops whose undo window ended join the queue. A deletion of a list the computer never saw
+/// (nothing about it was ever sent) leaves no trace: the list's ops and the deletion are dropped.
+fn release_held_in(tx: &rusqlite::Transaction<'_>, host_id: &str, now: i64) -> anyhow::Result<()> {
+    let due: Vec<(i64, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT seq, payload_json FROM lan_outbox
+             WHERE host_id = ?1 AND state = 'pending' AND hold_until > 0 AND hold_until <= ?2
+             ORDER BY seq",
+        )?;
+        stmt.query_map(params![host_id, now], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    for (seq, payload) in due {
+        tx.execute("UPDATE lan_outbox SET hold_until = 0 WHERE seq = ?1", [seq])?;
+        let Some(LibraryOp::PlaylistDelete { playlist_id }) =
+            serde_json::from_str::<RawOp>(&payload)
+                .ok()
+                .and_then(|raw| serde_json::from_value::<LibraryOp>(raw.op).ok())
+        else {
+            continue;
+        };
+        let rows: Vec<(i64, String, i64)> = {
+            let mut stmt = tx.prepare(
+                "SELECT seq, payload_json, sent_once FROM lan_outbox
+                 WHERE host_id = ?1 AND state IN ('pending', 'paused')",
+            )?;
+            stmt.query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut made = false;
+        let mut all_unsent = true;
+        let mut mine: Vec<i64> = Vec::new();
+        for (s, p, sent) in rows {
+            let Some(op) = serde_json::from_str::<RawOp>(&p)
+                .ok()
+                .and_then(|raw| serde_json::from_value::<LibraryOp>(raw.op).ok())
+            else {
+                continue;
+            };
+            if op_list(&op) != Some(playlist_id.as_str()) {
+                continue;
+            }
+            if matches!(op, LibraryOp::PlaylistCreate { .. }) {
+                made = true;
+            }
+            if sent != 0 {
+                all_unsent = false;
+            }
+            mine.push(s);
+        }
+        if made && all_unsent {
+            for s in mine {
+                tx.execute("DELETE FROM lan_outbox WHERE seq = ?1", [s])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The computer refused to make a list: every op of the phone that names it fails with it.
@@ -1335,4 +1456,369 @@ pub(crate) fn uuid_in(conn: &rusqlite::Connection) -> anyhow::Result<String> {
             r.get(0)
         })?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use super::*;
+    use crate::LanHostRecord;
+    use crate::library_ops::{Anchor, OpEntryAdd};
+
+    const HOST: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn uid(n: u32) -> String {
+        format!("00000000-0000-4000-8000-{n:012}")
+    }
+
+    fn song(n: u32) -> OpTrack {
+        OpTrack::Ytmusic {
+            id: format!("vid{n:08}"),
+            title: format!("Şarkı {n}"),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+        }
+    }
+
+    fn add(list: &str, n: u32) -> LibraryOp {
+        LibraryOp::EntriesAdd {
+            playlist_id: list.to_string(),
+            items: vec![OpEntryAdd {
+                entry_uid: uid(1000 + n),
+                track: song(n),
+            }],
+            anchor: Anchor::End,
+        }
+    }
+
+    fn create(list: &str) -> LibraryOp {
+        LibraryOp::PlaylistCreate {
+            client_uid: list.to_string(),
+            name: "Liste".into(),
+        }
+    }
+
+    /// A store with one account-home host and a clock the test moves.
+    fn setup() -> (Store, Arc<AtomicI64>) {
+        let now = Arc::new(AtomicI64::new(1_700_000_000));
+        let c = now.clone();
+        let s = Store::open_in_memory()
+            .unwrap()
+            .with_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+        s.lan_host_put(&LanHostRecord {
+            host_id: HOST.into(),
+            label: "Bilgisayar".into(),
+            address: "127.0.0.1".into(),
+            port: 1,
+            fingerprint: "f".into(),
+            device_id: uid(7),
+            paired_at: 1,
+            active_snapshot: None,
+            catalog_revision: 0,
+            refreshed_at: None,
+            stale: false,
+        })
+        .unwrap();
+        s.lan_set_account_home(HOST).unwrap();
+        (s, now)
+    }
+
+    fn put(s: &Store, op: LibraryOp) -> String {
+        s.lan_outbox_enqueue(HOST, vec![op])
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+
+    fn kinds(s: &Store) -> Vec<String> {
+        s.lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.kind)
+            .collect()
+    }
+
+    fn result(id: &str, status: OpStatus, code: Option<&str>) -> OpResult {
+        let host_seq = (status == OpStatus::Applied).then_some(1);
+        OpResult {
+            op_id: id.to_string(),
+            status,
+            host_seq,
+            added: None,
+            skipped: None,
+            reason: None,
+            code: code.map(str::to_string),
+            mapped_playlist_id: None,
+        }
+    }
+
+    #[test]
+    fn order_per_list_a_create_is_never_overtaken_by_its_adds() {
+        let (s, now) = setup();
+        let list = uid(1);
+        let c = put(&s, create(&list));
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        // The network failed: the create waits (backoff) ...
+        s.lan_outbox_retry_later(HOST, &[c], false).unwrap();
+        // ... and what is queued meanwhile for the SAME list must not go before it,
+        put(&s, add(&list, 1));
+        assert!(
+            s.lan_outbox_take_batch(HOST, 50, 1 << 20)
+                .unwrap()
+                .is_empty()
+        );
+        // while a like (another chain) may go.
+        put(&s, LibraryOp::LikeSet { track: song(9) });
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].kind, "like_set");
+        // Once the backoff is over the list's ops go together, in the order they were made.
+        s.lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false)
+            .unwrap();
+        now.fetch_add(120, Ordering::SeqCst);
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        let ks: Vec<&str> = taken.iter().map(|o| o.kind.as_str()).collect();
+        assert_eq!(ks, ["playlist_create", "entries_add", "like_set"]);
+    }
+
+    #[test]
+    fn backoff_is_one_per_host() {
+        let (s, now) = setup();
+        let a = put(&s, LibraryOp::LikeSet { track: song(1) });
+        let b = put(&s, LibraryOp::LikeSet { track: song(2) });
+        let taken = s.lan_outbox_take_batch(HOST, 1, 1 << 20).unwrap();
+        assert_eq!(taken[0].op_id, a);
+        s.lan_outbox_retry_later(HOST, &[a], false).unwrap();
+        // The other waiting op does not jump the queue while the host is unreachable.
+        assert!(
+            s.lan_outbox_take_batch(HOST, 50, 1 << 20)
+                .unwrap()
+                .is_empty()
+        );
+        now.fetch_add(10, Ordering::SeqCst);
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 2);
+        assert!(taken.iter().any(|o| o.op_id == b));
+    }
+
+    #[test]
+    fn only_never_sent_rows_are_folded() {
+        let (s, _now) = setup();
+        // Never sent: a like and its unlike leave no trace.
+        put(&s, LibraryOp::LikeSet { track: song(1) });
+        put(
+            &s,
+            LibraryOp::LikeUnset {
+                track: song(1).key(),
+            },
+        );
+        assert!(kinds(&s).is_empty());
+        // Sent once (the answer may have been lost): the unlike is a new op, nothing is folded.
+        put(&s, LibraryOp::LikeSet { track: song(2) });
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s.lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false)
+            .unwrap();
+        put(
+            &s,
+            LibraryOp::LikeUnset {
+                track: song(2).key(),
+            },
+        );
+        assert_eq!(kinds(&s), ["like_set", "like_unset"]);
+        // A rename of an unsent create rewrites it; after the create was sent it is its own op.
+        let list = uid(2);
+        put(&s, create(&list));
+        put(
+            &s,
+            LibraryOp::PlaylistRename {
+                playlist_id: list.clone(),
+                name: "Yeni".into(),
+            },
+        );
+        assert_eq!(
+            kinds(&s).iter().filter(|k| *k == "playlist_rename").count(),
+            0
+        );
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
+        s.lan_outbox_retry_later(HOST, &ids, false).unwrap();
+        put(
+            &s,
+            LibraryOp::PlaylistRename {
+                playlist_id: list,
+                name: "Başka".into(),
+            },
+        );
+        assert_eq!(
+            kinds(&s).iter().filter(|k| *k == "playlist_rename").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn deleting_a_never_sent_list_stays_undoable_then_leaves_no_trace() {
+        let (s, now) = setup();
+        let list = uid(3);
+        put(&s, create(&list));
+        put(&s, add(&list, 1));
+        // Offline / edits off: nothing about the list ever left the phone.
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        let del = s
+            .lan_outbox_enqueue_after(
+                HOST,
+                vec![LibraryOp::PlaylistDelete {
+                    playlist_id: list.clone(),
+                }],
+                DELETE_UNDO_SECS,
+            )
+            .unwrap()
+            .unwrap()
+            .remove(0);
+        // The deletion is a real row (no id-less absorption), and nothing goes meanwhile.
+        assert_eq!(
+            kinds(&s),
+            ["playlist_create", "entries_add", "playlist_delete"]
+        );
+        assert!(
+            s.lan_outbox_take_batch(HOST, 50, 1 << 20)
+                .unwrap()
+                .is_empty()
+        );
+        // Undo: only the deletion goes; the list and its song are still queued.
+        assert!(s.lan_outbox_cancel(HOST, &del).unwrap());
+        assert_eq!(kinds(&s), ["playlist_create", "entries_add"]);
+        // Delete again and let the window pass: the whole never-sent list leaves no trace.
+        s.lan_outbox_enqueue_after(
+            HOST,
+            vec![LibraryOp::PlaylistDelete { playlist_id: list }],
+            DELETE_UNDO_SECS,
+        )
+        .unwrap()
+        .unwrap();
+        now.fetch_add(DELETE_UNDO_SECS + 1, Ordering::SeqCst);
+        assert!(
+            s.lan_outbox_take_batch(HOST, 50, 1 << 20)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(kinds(&s).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_sent_list_goes_after_the_window_and_cannot_be_taken_back_then() {
+        let (s, now) = setup();
+        let list = uid(4);
+        let c = put(&s, create(&list));
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        s.lan_outbox_retry_later(HOST, &[c], false).unwrap();
+        let del = s
+            .lan_outbox_enqueue_after(
+                HOST,
+                vec![LibraryOp::PlaylistDelete { playlist_id: list }],
+                DELETE_UNDO_SECS,
+            )
+            .unwrap()
+            .unwrap()
+            .remove(0);
+        now.fetch_add(DELETE_UNDO_SECS + 70, Ordering::SeqCst);
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        let ks: Vec<&str> = taken.iter().map(|o| o.kind.as_str()).collect();
+        assert_eq!(ks, ["playlist_create", "playlist_delete"]);
+        assert!(!s.lan_outbox_cancel(HOST, &del).unwrap());
+    }
+
+    #[test]
+    fn a_full_backup_space_holds_back_only_its_own_list() {
+        let (s, now) = setup();
+        let (a, b) = (uid(5), uid(6));
+        let add_a = put(&s, add(&a, 1));
+        let add_b = put(&s, add(&b, 2));
+        let like = put(&s, LibraryOp::LikeSet { track: song(3) });
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 3);
+        let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
+        let results = vec![
+            result(&add_a, OpStatus::NotProcessed, Some("backup_quota_full")),
+            result(&add_b, OpStatus::Applied, None),
+            result(&like, OpStatus::Applied, None),
+        ];
+        let r = s
+            .lan_outbox_apply_response(HOST, &ids, &results, 3, "g", 1)
+            .unwrap();
+        assert_eq!((r.acked, r.paused), (2, 1));
+        // New ops for both lists: list A's waits behind its paused op, B's goes.
+        put(&s, add(&a, 4));
+        put(&s, add(&b, 5));
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        assert!(matches!(&taken[0].raw.op["playlist_id"], serde_json::Value::String(p) if *p == b));
+        // After the retry time the held list's ops go again, in order.
+        assert_eq!(s.lan_outbox_resume_quota(HOST, false).unwrap(), 0);
+        now.fetch_add(QUOTA_RETRY_SECS + 1, Ordering::SeqCst);
+        assert_eq!(s.lan_outbox_resume_quota(HOST, false).unwrap(), 1);
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[0].op_id, add_a);
+    }
+
+    #[test]
+    fn edits_off_and_revoked_hold_everything() {
+        let (s, _now) = setup();
+        put(&s, LibraryOp::LikeSet { track: song(1) });
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        put(&s, add(&uid(8), 1));
+        assert!(
+            s.lan_outbox_take_batch(HOST, 50, 1 << 20)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(s.lan_outbox_resume(HOST).unwrap(), 1);
+        assert_eq!(s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_dropped_op_leaves_the_overlay_and_a_refused_create_fails_its_list() {
+        let (s, _now) = setup();
+        let list = uid(9);
+        let c = put(&s, create(&list));
+        let a = put(&s, add(&list, 1));
+        let l = put(&s, LibraryOp::LikeSet { track: song(7) });
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
+        let results = vec![
+            result(&c, OpStatus::Rejected, Some("quota")),
+            result(&a, OpStatus::NotProcessed, Some("other")),
+            result(&l, OpStatus::Dropped, None),
+        ];
+        s.lan_outbox_apply_response(HOST, &ids, &results, 1, "g", 1)
+            .unwrap();
+        let rows = s.lan_outbox_list(HOST).unwrap();
+        // The dropped like is gone; the create failed with its code and took its add along.
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.state == "failed"));
+        assert_eq!(s.lan_outbox_summary(HOST).unwrap().failed, 2);
+    }
+
+    #[test]
+    fn a_sent_row_survives_recover_and_is_never_folded_after() {
+        let (s, _now) = setup();
+        put(&s, LibraryOp::LikeSet { track: song(1) });
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(s.lan_outbox_recover().unwrap(), 1);
+        put(
+            &s,
+            LibraryOp::LikeUnset {
+                track: song(1).key(),
+            },
+        );
+        assert_eq!(kinds(&s), ["like_set", "like_unset"]);
+    }
 }

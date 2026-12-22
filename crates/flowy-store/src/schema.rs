@@ -308,11 +308,19 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ),
     ("lan_mirror_entries", "entry_uid", "TEXT"),
     ("playlist_snapshots", "entry_uids_json", "TEXT"),
+    // Phone outbox: 1 once the op was handed to the network at least once (the computer may have
+    // applied it): such a row is never folded into another op.
+    ("lan_outbox", "sent_once", "INTEGER NOT NULL DEFAULT 0"),
+    // Phone outbox: the op is kept back (a list deletion's undo window) until this time.
+    ("lan_outbox", "hold_until", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
 /// claim a `user_version`: a database opened by this build stays readable by older releases.
 const ENSURED_INDEXES: &[&str] = &[
+    // Audit log lookups (rate check, pruning, history).
+    "CREATE INDEX IF NOT EXISTS lan_audit_at ON lan_audit_log(at);",
+    "CREATE INDEX IF NOT EXISTS lan_audit_client_at ON lan_audit_log(client_id, at);",
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
     "CREATE INDEX IF NOT EXISTS local_tracks_file_key ON local_tracks(root_id, native_file_key);",
@@ -653,7 +661,9 @@ const ENSURED_TABLES: &[&str] = &[
         acked_host_seq INTEGER,
         attempts INTEGER NOT NULL DEFAULT 0,
         next_retry_at INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT
+        last_error TEXT,
+        sent_once INTEGER NOT NULL DEFAULT 0,
+        hold_until INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS lan_outbox_host_state_seq ON lan_outbox(host_id, state, seq);",
     // Phone: the one-time chunked move of the local library to the account (slice 3).

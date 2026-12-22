@@ -995,6 +995,10 @@ msgstr "O computador não permite que você controle a reprodução."
 msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bilgisayardaki aynı adlı listeye ekle"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
 msgstr ""
@@ -2271,10 +2275,6 @@ msgstr "Desfazer"
 msgid "Geri alınamadı"
 msgstr "Não foi possível desfazer"
 
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)"
-msgstr ""
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geri bildirim"
 msgstr "Feedback"
@@ -2894,6 +2894,10 @@ msgstr "Depois de remover os bloqueios, você poderá tocar a música novamente.
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "Continuar de onde parou: {title}"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kalıcı olarak sil"
+msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
@@ -4643,8 +4647,16 @@ msgstr "Excluir: "
 msgid "Silinecek indirme yok"
 msgstr "Nenhum download para excluir"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek liste yedeği yok"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Silinen liste yedeklerini temizle"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
 msgstr ""
 
 #: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
@@ -5164,6 +5176,10 @@ msgstr ""
 #: crates/flowy-app/src/update.rs
 msgid "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
 msgstr "A versão portátil não atualiza automaticamente; baixe novas versões na página do GitHub."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Taşınan listeleri yeniden göster"
+msgstr ""
 
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
@@ -5938,6 +5954,10 @@ msgid "bilgisayardaki aynı adlı listeye eklenir"
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "bir listeyi sildi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "bir şarkıyı taşıdı"
 msgstr ""
 
@@ -6270,6 +6290,12 @@ msgid "{n} parça tanınmadı"
 msgid_plural "{n} parça tanınmadı"
 msgstr[0] "{n} item não reconhecido"
 msgstr[1] "{n} itens não reconhecidos"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgid_plural "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/flowy-app/src/pages/settings.rs
 msgid "{n} sn"

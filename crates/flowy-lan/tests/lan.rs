@@ -4559,10 +4559,60 @@ mod account {
             "a list with songs that stay is not hidden"
         );
         assert!(!fx.recv_store.lan_migration_due());
-        // The account moves to a second computer: the wizard does not come back by itself.
-        let host2 = uid_n(4242);
-        fx.recv_store.lan_set_account_home(&host2).ok();
-        assert!(!fx.recv_store.lan_migration_due());
+        // Nothing was hidden: the one list that moved still has songs that stay on the phone.
+        fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
+        assert_eq!(fx.recv_store.lan_migration_hidden_count(), 0);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16b_whole_lists_are_hidden_only_after_the_computer_shows_them_and_can_come_back() {
+        let (fx, hid, _) = editable();
+        fx.recv_store
+            .create_playlist_with_tracks("Hepsi", None, &[track(1), track(2), track(3)])
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        // The wizard's default: a separate list (no merge into a same-named one).
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(preview.playlists[0].local_id, false)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        // Everything is queued but the computer has not answered: the list stays visible.
+        for _ in 0..10 {
+            fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+        }
+        assert!(fx.recv_store.lan_outbox_summary(&hid).unwrap().waiting > 0);
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
+        let visible = |fx: &Fixture| {
+            fx.recv_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Hepsi")
+        };
+        assert!(visible(&fx));
+        // The computer takes the ops and the next mirror shows them: now it is hidden.
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+        fx.receiver.refresh(&hid).unwrap();
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 1);
+        assert!(!visible(&fx));
+        assert_eq!(fx.recv_store.lan_migration_hidden_count(), 1);
+        // "Yeniden göster" brings it back and it stays visible.
+        assert_eq!(fx.recv_store.lan_migration_unhide().unwrap(), 1);
+        assert!(visible(&fx));
+        assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
+        assert!(visible(&fx));
     }
 
     /// Records what the owner was shown and answers as told.

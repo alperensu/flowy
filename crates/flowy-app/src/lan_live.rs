@@ -613,6 +613,10 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         {
             crate::pages::devices::migration_changed();
         }
+        // Migrated local lists are hidden only once the computer's account shows them.
+        if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+        }
         if !store.lan_outbox_has_active(&host) {
             continue;
         }
@@ -774,8 +778,10 @@ fn poll_until_broken(
                 .service
                 .receiver()
                 .store()
-                .lan_outbox_summary(&ctx.host_id)
-                .is_ok_and(|s| s.paused > 0);
+                .lan_outbox_pause_reason(&ctx.host_id)
+                .ok()
+                .flatten()
+                .is_some_and(|r| matches!(r.as_str(), "edits_off" | "revoked"));
         if resp.edits != edits || stuck {
             edits = resp.edits;
             if let Ok(outcome) = ctx

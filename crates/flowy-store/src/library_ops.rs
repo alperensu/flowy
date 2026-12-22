@@ -51,6 +51,13 @@ const TEMP_LIST_SECS: i64 = 60;
 pub const BACKUPS_PER_CLIENT: i64 = 20;
 pub const BACKUPS_TOTAL: i64 = 50;
 pub const BACKUPS_MAX_BYTES: i64 = 16 * 1024 * 1024;
+/// One phone may hold at most a quarter of the backup space, and one backup may not be bigger
+/// than this (a bigger list is refused for deletion from a phone: it can only be deleted on the
+/// computer).
+pub const BACKUPS_CLIENT_BYTES: i64 = BACKUPS_MAX_BYTES / 4;
+pub const BACKUP_MAX_ONE_BYTES: i64 = 3 * 1024 * 1024;
+/// Audit rows kept at most (the last 24 hours are kept only up to this ceiling).
+pub const AUDIT_MAX_ROWS: i64 = 10_000;
 /// Lists deleted by phones within the window before the owner is warned (host wide).
 pub const DESTRUCTIVE_DELETED_LISTS_LIMIT: i64 = 5;
 /// Window of the destructive-rate warning.
@@ -985,18 +992,29 @@ fn run_op(
                 let tracks = format!("[{}]", current_json(tx, pl)?.join(","));
                 let uids = current_uids_json(tx, pl)?;
                 let size = i64::try_from(tracks.len() + uids.len()).unwrap_or(i64::MAX);
-                let (mine, total, bytes): (i64, i64, i64) = tx.query_row(
+                if size > BACKUP_MAX_ONE_BYTES {
+                    // Too big to keep a backup of: the phone may not delete it (nothing is
+                    // written); the owner can delete it on the computer.
+                    return Ok(Done::Rejected("backup_too_large"));
+                }
+                // Sizes are bytes (`LENGTH` of a text counts characters).
+                let (mine, total, bytes, my_bytes): (i64, i64, i64, i64) = tx.query_row(
                     "SELECT
                        COALESCE(SUM(client_id = ?1), 0),
                        COUNT(*),
-                       COALESCE(SUM(LENGTH(tracks_json) + LENGTH(entry_uids_json)), 0)
+                       COALESCE(SUM(LENGTH(CAST(tracks_json AS BLOB))
+                                    + LENGTH(CAST(entry_uids_json AS BLOB))), 0),
+                       COALESCE(SUM(CASE WHEN client_id = ?1 THEN
+                                    LENGTH(CAST(tracks_json AS BLOB))
+                                    + LENGTH(CAST(entry_uids_json AS BLOB)) ELSE 0 END), 0)
                      FROM lan_deleted_playlist_snapshots",
                     [key],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )?;
                 if mine >= BACKUPS_PER_CLIENT
                     || total >= BACKUPS_TOTAL
                     || bytes.saturating_add(size) > BACKUPS_MAX_BYTES
+                    || my_bytes.saturating_add(size) > BACKUPS_CLIENT_BYTES
                 {
                     return Ok(Done::NotProcessed("backup_quota_full"));
                 }
@@ -1339,6 +1357,7 @@ impl Store {
         let mut client_key = req.device_id.to_string();
         let mut error = None;
         let mut stopped: Option<&'static str> = None;
+        let mut held_lists: Vec<String> = Vec::new();
         let mut db_failed = false;
         let mut applied_before: Option<i64> = None;
         // A database error ends the batch but keeps what already committed (and reports it).
@@ -1369,10 +1388,20 @@ impl Store {
                     continue;
                 }
             };
+            if crate::lan_outbox::op_list(&parsed)
+                .is_some_and(|l| held_lists.iter().any(|h| h == l))
+            {
+                // A later op of a list whose deletion waits for backup space: it waits too (the
+                // order of one list's ops is kept).
+                results.push(OpResult::not_processed(&raw.op_id, "backup_quota_full"));
+                continue;
+            }
             before_op(i);
-            let now = self.now();
             let mut conn = self.conn();
             let tx = tri!(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate));
+            // The clock is read once the write lock is held: a catalog page made while this op
+            // waited for the lock can never be newer than the change's `updated_at`.
+            let now = self.now();
             // Authority is re-read inside the write transaction (no check-then-act gap).
             let (active, edit, label) =
                 tri!(device_state_in(&tx, req.device_id)).unwrap_or_default();
@@ -1442,14 +1471,20 @@ impl Store {
             let (mut result, mutated) = match done {
                 Done::NotProcessed(code) => {
                     // Nothing was written for it (the check comes before any change); the
-                    // client binding made above is kept. The batch stops: the phone pauses
-                    // this op and the ones behind it.
+                    // client binding made above is kept.
                     tri!(tx.commit());
                     drop(conn);
                     if code == "backup_quota_full" {
+                        // Only this op (and later ops naming the same list) waits: the rest of
+                        // the batch, about other lists and likes, goes on.
                         st.summary.backup_quota_full = true;
+                        if let Some(l) = crate::lan_outbox::op_list(&parsed) {
+                            held_lists.push(l.to_string());
+                        }
+                    } else {
+                        // The batch stops: the phone pauses this op and the ones behind it.
+                        stopped = Some(code);
                     }
-                    stopped = Some(code);
                     results.push(OpResult::not_processed(&raw.op_id, code));
                     continue;
                 }
@@ -1602,7 +1637,11 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, at, device_label, summary_code, count, target_name
-             FROM lan_audit_log ORDER BY id DESC LIMIT ?1",
+             FROM lan_audit_log
+             WHERE id IN (SELECT id FROM lan_audit_log ORDER BY id DESC LIMIT ?1)
+                OR id IN (SELECT id FROM lan_audit_log WHERE deleted_playlists_count > 0
+                          ORDER BY id DESC LIMIT 20)
+             ORDER BY id DESC",
         )?;
         Ok(stmt
             .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
@@ -1738,11 +1777,17 @@ fn prune_op_log_ceiling_in(
             [OP_LOG_GLOBAL_HARD],
         )?;
     }
-    // The audit log keeps the last 200 rows plus everything of the last 24 hours.
+    // The audit log keeps the last 200 rows plus the last 24 hours, but never more than
+    // `AUDIT_MAX_ROWS` rows (a phone cannot grow it without bound).
     tx.execute(
         "DELETE FROM lan_audit_log WHERE at < ?1 AND id NOT IN
          (SELECT id FROM lan_audit_log ORDER BY id DESC LIMIT 200)",
         [now - 86_400],
+    )?;
+    tx.execute(
+        "DELETE FROM lan_audit_log WHERE id <=
+         (SELECT id FROM lan_audit_log ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+        [AUDIT_MAX_ROWS],
     )?;
     Ok(())
 }
@@ -2997,5 +3042,77 @@ mod tests {
             &[raw(1, json!({"kind":"like_set","track":optrack(1)}))],
         );
         assert_eq!(r.error, Some(OpsError::Unauthorized));
+    }
+
+    #[test]
+    fn a_full_backup_space_holds_back_only_the_deleted_list_not_the_batch() {
+        use std::sync::atomic::Ordering;
+        let (s, now) = clocked_store();
+        let mut ids = Vec::new();
+        for n in 0..=(BACKUPS_PER_CLIENT as u32) {
+            let id = uid(700 + n);
+            let r = run(
+                &s,
+                Some(CLIENT),
+                0,
+                &[
+                    raw(
+                        10 + n * 4,
+                        json!({"kind":"playlist_create","client_uid":id,"name":format!("L{n}")}),
+                    ),
+                    raw(11 + n * 4, add_op(&id, 2000 + n * 3, json!({"pos":"end"}))),
+                    raw(12 + n * 4, add_op(&id, 2001 + n * 3, json!({"pos":"end"}))),
+                    raw(13 + n * 4, add_op(&id, 2002 + n * 3, json!({"pos":"end"}))),
+                ],
+            );
+            assert!(r.results.iter().all(|x| x.status == OpStatus::Applied));
+            ids.push(id);
+        }
+        now.fetch_add(120, Ordering::SeqCst);
+        for (n, id) in ids.iter().take(BACKUPS_PER_CLIENT as usize).enumerate() {
+            let r = run(
+                &s,
+                Some(CLIENT),
+                0,
+                &[raw(
+                    900 + n as u32,
+                    json!({"kind":"playlist_delete","playlist_id":id}),
+                )],
+            );
+            assert_eq!(r.results[0].status, OpStatus::Applied, "delete {n}");
+        }
+        let held = ids.last().unwrap().clone();
+        let other = uid(850);
+        let r = run(
+            &s,
+            Some(CLIENT),
+            0,
+            &[
+                raw(
+                    5000,
+                    json!({"kind":"playlist_create","client_uid":other,"name":"Başka"}),
+                ),
+                raw(5001, json!({"kind":"playlist_delete","playlist_id":held})),
+                raw(5002, json!({"kind":"like_set","track":optrack(77)})),
+                raw(5003, add_op(&other, 4000, json!({"pos":"end"}))),
+                raw(5004, add_op(&held, 4001, json!({"pos":"end"}))),
+            ],
+        );
+        let st: Vec<OpStatus> = r.results.iter().map(|x| x.status).collect();
+        assert_eq!(
+            st,
+            [
+                OpStatus::Applied,
+                OpStatus::NotProcessed,
+                OpStatus::Applied,
+                OpStatus::Applied,
+                OpStatus::NotProcessed
+            ],
+            "{:?}",
+            r.results
+        );
+        assert_eq!(r.results[4].code.as_deref(), Some("backup_quota_full"));
+        assert!(r.summary.backup_quota_full);
+        assert!(!order_missing(&s, &held), "the list was not deleted");
     }
 }

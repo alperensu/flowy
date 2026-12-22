@@ -995,6 +995,10 @@ msgstr "The computer does not allow you to control playback."
 msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
 msgstr "Flowy on the computer does not support this yet; update the computer"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bilgisayardaki aynı adlı listeye ekle"
+msgstr "Add to the list of the same name on the computer"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
 msgstr "List on the computer"
@@ -2271,10 +2275,6 @@ msgstr "Undo"
 msgid "Geri alınamadı"
 msgstr "Could not be undone"
 
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)"
-msgstr "Could not undo; the list is in the computer's backup (Devices → history)"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geri bildirim"
 msgstr "Feedback"
@@ -2894,6 +2894,10 @@ msgstr "After you remove the blocks, you can play the song again."
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "Continue where you left off: {title}"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kalıcı olarak sil"
+msgstr "Delete permanently"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
@@ -4643,9 +4647,17 @@ msgstr "Delete: "
 msgid "Silinecek indirme yok"
 msgstr "No downloads to delete"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek liste yedeği yok"
+msgstr "There are no deleted-list backups to clear"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Silinen liste yedeklerini temizle"
 msgstr "Clear deleted-list backups"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
+msgstr "The deletion was sent to the computer. To restore it, open the Devices page in Flowy on the computer (new lists with few songs have no backup)"
 
 #: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
@@ -5164,6 +5176,10 @@ msgstr "The move was stopped. What is already queued will be sent; the rest stay
 #: crates/flowy-app/src/update.rs
 msgid "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
 msgstr "Portable builds don’t update automatically. Download new versions from GitHub."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Taşınan listeleri yeniden göster"
+msgstr "Show moved lists again"
 
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
@@ -5938,6 +5954,10 @@ msgid "bilgisayardaki aynı adlı listeye eklenir"
 msgstr "added to the list of the same name on the computer"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "bir listeyi sildi"
+msgstr "deleted a list"
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "bir şarkıyı taşıdı"
 msgstr "moved a song"
 
@@ -6270,6 +6290,12 @@ msgid "{n} parça tanınmadı"
 msgid_plural "{n} parça tanınmadı"
 msgstr[0] "{n} item wasn’t recognized"
 msgstr[1] "{n} items weren’t recognized"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgid_plural "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgstr[0] "The backup of {n} deleted list will be deleted for good; it can no longer be restored"
+msgstr[1] "The backups of {n} deleted lists will be deleted for good; they can no longer be restored"
 
 #: crates/flowy-app/src/pages/settings.rs
 msgid "{n} sn"

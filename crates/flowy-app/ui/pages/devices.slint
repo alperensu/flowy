@@ -57,6 +57,9 @@ export struct MigRow {
     name: string,
     detail: string,
     checked: bool,
+    // Bilgisayarda aynı adlı liste var: "(Telefon)" ekiyle ayrı liste (varsayılan) ya da ona ekle.
+    can-merge: bool,
+    merge: bool,
 }
 
 // Bağlı bilgisayar (bu bilgisayarın bağlandığı). `level`: 0 bilgi yok, 1 yenileniyor,
@@ -146,6 +149,10 @@ export global DevicesState {
     callback mig-show();
     callback mig-toggle-likes(bool);
     callback mig-toggle-list(int, bool);
+    callback mig-toggle-merge(int, bool);
+    // Taşıma sonrası gizlenen yerel listeler varsa "Yeniden göster".
+    in-out property <int> mig-hidden;
+    callback mig-unhide();
     callback mig-start();
     callback mig-cancel();
     // `true`: bir daha sorma (sihirbaz kendiliğinden açılmaz).
@@ -167,6 +174,10 @@ export global DevicesState {
     in-out property <[EditHistoryRow]> edit-history;
     callback restore-backup(int);
     callback clear-backups();
+    // "Yedekleri temizle" onayı: boş değilse kaç yedeğin kalıcı silineceği yazılı onay satırı gösterilir.
+    in-out property <string> clear-confirm-text;
+    callback confirm-clear-backups();
+    callback cancel-clear-backups();
 
     // --- Başka bir bilgisayara bağlan ---
     // 0 boşta, 1 bağlanıyor / sahibin onayı bekleniyor, 2 bağlandı, 3 hata.
@@ -932,6 +943,28 @@ export component DevicesSection inherits VerticalLayout {
                     clicked => { DevicesState.clear-backups(); }
                 }
             }
+            if DevicesState.clear-confirm-text != "": VerticalLayout {
+                spacing: Theme.sp-8;
+                Text {
+                    text: DevicesState.clear-confirm-text;
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: start;
+                    PillButton {
+                        text: @tr("Vazgeç");
+                        clicked => { DevicesState.cancel-clear-backups(); }
+                    }
+                    PillButton {
+                        text: @tr("Kalıcı olarak sil");
+                        clicked => { DevicesState.confirm-clear-backups(); }
+                    }
+                }
+            }
             for h in DevicesState.edit-history: HorizontalLayout {
                 spacing: Theme.sp-8;
                 Text {
@@ -1029,9 +1062,14 @@ export component DevicesSection inherits VerticalLayout {
                 }
                 HorizontalLayout {
                     alignment: start;
+                    spacing: Theme.sp-8;
                     PillButton {
                         text: @tr("Kitaplığı hesaba taşı…");
                         clicked => { DevicesState.mig-show(); }
+                    }
+                    if DevicesState.mig-hidden > 0: PillButton {
+                        text: @tr("Taşınan listeleri yeniden göster");
+                        clicked => { DevicesState.mig-unhide(); }
                     }
                 }
             }
@@ -1282,28 +1320,47 @@ export component MigrationDialog inherits Rectangle {
                         content-height: lists.preferred-height;
                         lists := VerticalLayout {
                             spacing: Theme.sp-8;
-                            for row[i] in DevicesState.mig-lists: HorizontalLayout {
-                                spacing: Theme.sp-12;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    Text {
-                                        text: row.name;
-                                        font-size: Theme.fs-13;
-                                        font-weight: 600;
-                                        color: Theme.text;
-                                        overflow: elide;
+                            for row[i] in DevicesState.mig-lists: VerticalLayout {
+                                spacing: Theme.sp-4;
+                                HorizontalLayout {
+                                    spacing: Theme.sp-12;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: row.name;
+                                            font-size: Theme.fs-13;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: row.detail;
+                                            font-size: Theme.fs-12;
+                                            color: Theme.text-2;
+                                            wrap: word-wrap;
+                                        }
                                     }
-                                    Text {
-                                        text: row.detail;
-                                        font-size: Theme.fs-12;
-                                        color: Theme.text-2;
-                                        wrap: word-wrap;
+                                    Toggle {
+                                        label: row.name;
+                                        on: row.checked;
+                                        toggled(v) => { DevicesState.mig-toggle-list(i, v); }
                                     }
                                 }
-                                Toggle {
-                                    label: row.name;
-                                    on: row.checked;
-                                    toggled(v) => { DevicesState.mig-toggle-list(i, v); }
+                                if row.can-merge && row.checked: HorizontalLayout {
+                                    spacing: Theme.sp-12;
+                                    Text {
+                                        text: @tr("Bilgisayardaki aynı adlı listeye ekle");
+                                        font-size: Theme.fs-12;
+                                        color: Theme.text-2;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    Toggle {
+                                        label: @tr("Bilgisayardaki aynı adlı listeye ekle");
+                                        on: row.merge;
+                                        toggled(v) => { DevicesState.mig-toggle-merge(i, v); }
+                                    }
                                 }
                             }
                         }

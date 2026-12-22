@@ -986,6 +986,10 @@ msgstr "Bilgisayar çalmayı yönetmene izin vermiyor."
 msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
 msgstr "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bilgisayardaki aynı adlı listeye ekle"
+msgstr "Bilgisayardaki aynı adlı listeye ekle"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
 msgstr "Bilgisayardaki liste"
@@ -2262,10 +2266,6 @@ msgstr "Geri al"
 msgid "Geri alınamadı"
 msgstr "Geri alınamadı"
 
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)"
-msgstr "Geri alınamadı; liste bilgisayarın yedeğinde (Cihazlar → geçmiş)"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geri bildirim"
 msgstr "Geri bildirim"
@@ -2885,6 +2885,10 @@ msgstr "Kaldırdığın engellerden sonra şarkıyı yeniden çalabilirsin."
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Kaldığın yerden devam et: {title}"
 msgstr "Kaldığın yerden devam et: {title}"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kalıcı olarak sil"
+msgstr "Kalıcı olarak sil"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
@@ -4630,9 +4634,17 @@ msgstr "Sil: "
 msgid "Silinecek indirme yok"
 msgstr "Silinecek indirme yok"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Silinecek liste yedeği yok"
+msgstr "Silinecek liste yedeği yok"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Silinen liste yedeklerini temizle"
 msgstr "Silinen liste yedeklerini temizle"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
+msgstr "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
 
 #: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
@@ -5150,6 +5162,10 @@ msgstr "Taşıma durduruldu. Sıraya alınanlar gönderilir, kalanlar telefonda 
 #: crates/flowy-app/src/update.rs
 msgid "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
 msgstr "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Taşınan listeleri yeniden göster"
+msgstr "Taşınan listeleri yeniden göster"
 
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
@@ -5924,6 +5940,10 @@ msgid "bilgisayardaki aynı adlı listeye eklenir"
 msgstr "bilgisayardaki aynı adlı listeye eklenir"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "bir listeyi sildi"
+msgstr "bir listeyi sildi"
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "bir şarkıyı taşıdı"
 msgstr "bir şarkıyı taşıdı"
 
@@ -6243,6 +6263,11 @@ msgstr "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (esk
 msgid "{n} parça tanınmadı"
 msgid_plural "{n} parça tanınmadı"
 msgstr[0] "{n} parça tanınmadı"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgid_plural "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
+msgstr[0] "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
 
 #: crates/flowy-app/src/pages/settings.rs
 msgid "{n} sn"
