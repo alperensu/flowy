@@ -188,9 +188,20 @@ struct PlanList {
     /// The list's id on the computer: the made-up `client_uid` or an existing list.
     target: String,
     create: bool,
-    /// Original positions that are not sent (already in the computer's list).
+    /// Original positions that are not sent (jobs planned by 0.5.1 and older; positions move
+    /// when the local list is reordered while the job runs).
     #[serde(default)]
     skip: Vec<i64>,
+    /// Local entry ids ([`row_key`]) that are not sent because the computer's list already holds
+    /// the song. Bound to the row, not to its place, so a reorder cannot swap a sent song in.
+    #[serde(default)]
+    skip_keys: Vec<String>,
+}
+
+/// The stable key of a local list row: its entry id (a row from before entry ids is named by
+/// its position, as the sender does).
+fn row_key(uid: Option<&str>, position: i64) -> String {
+    uid.map_or_else(|| format!("p{position}"), str::to_string)
 }
 
 fn norm_name(s: &str) -> String {
@@ -359,7 +370,7 @@ impl Store {
                         if let Some(t) = op_track_for(host_id, &e.track, env)
                             && have.contains(&track_identity(&t))
                         {
-                            skip.push(e.position);
+                            skip.push(row_key(e.entry_uid.as_deref(), e.position));
                         }
                     }
                     (existing.clone(), false, mirror_name(&mirror, existing))
@@ -380,7 +391,8 @@ impl Store {
                 name,
                 target,
                 create,
-                skip,
+                skip: Vec::new(),
+                skip_keys: skip,
             });
         }
         if total == 0 {
@@ -599,6 +611,7 @@ impl Store {
             return Ok(Step::Finished);
         };
         let skip: HashSet<i64> = list.skip.iter().copied().collect();
+        let skip_keys: HashSet<&str> = list.skip_keys.iter().map(String::as_str).collect();
         // The cursor is a POSITION (the next one to look at): songs added, removed or moved in
         // the local list while the job runs can neither be skipped nor sent twice.
         let sendable: Vec<(i64, String, OpTrack)> = {
@@ -616,7 +629,8 @@ impl Store {
             let mut v = Vec::new();
             for row in rows {
                 let (pos, json, uid) = row?;
-                if skip.contains(&pos) {
+                if skip.contains(&pos) || skip_keys.contains(row_key(uid.as_deref(), pos).as_str())
+                {
                     continue;
                 }
                 if let Ok(t) = crate::library::track_from_json(json)
@@ -792,6 +806,7 @@ fn finish_in(
         .unwrap_or_default();
     for p in plan {
         let skip: HashSet<i64> = p.skip.iter().copied().collect();
+        let skip_keys: HashSet<&str> = p.skip_keys.iter().map(String::as_str).collect();
         let mut total = 0i64;
         let mut left = 0i64;
         let mut uids = Vec::new();
@@ -815,7 +830,9 @@ fn finish_in(
                     .is_some();
                 if !sendable {
                     left += 1;
-                } else if !skip.contains(&pos) {
+                } else if !skip.contains(&pos)
+                    && !skip_keys.contains(row_key(uid.as_deref(), pos).as_str())
+                {
                     let uid = uid.unwrap_or_else(|| format!("p{pos}"));
                     uids.push(uuid_v5(
                         &MIG_NS,

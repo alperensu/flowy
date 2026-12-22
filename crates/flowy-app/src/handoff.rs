@@ -519,8 +519,9 @@ pub fn install(ui: &crate::AppWindow) {
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let sheet = ui.global::<crate::OptionSheet>();
                 // Başka bir alt sayfa açıksa en son istek onun üstüne açılmaz; eski bir istek
-                // ise (açık devir alt sayfası dahil) hiçbir şeye dokunmaz.
-                let blocked = sheet.get_open();
+                // ise (açık devir alt sayfası dahil) hiçbir şeye dokunmaz. Seçimi işleyen çalar
+                // ekranı (NpLower) okuma sürerken kapandıysa sayfa açılmaz: seçim sahipsiz kalırdı.
+                let blocked = sheet.get_open() || !ui.global::<crate::Phone>().get_now_open();
                 let settings = crate::i18n::t("Cihaz ayarları");
                 let Some(options) =
                     SHEET.with(|s| s.borrow_mut().complete(request, rows, settings, blocked))
@@ -703,30 +704,39 @@ pub fn send(ctx: &Ctx, key: &str, label: &str) -> Sent {
                 }
                 // Özel oturum gönderimden hemen önce başladı: hiçbir şey yola çıkmadı.
                 Err(flowy_lan::LanError::Cancelled) => nothing(),
-                // İstek yola çıkmış olabilir: bilgisayarın alıp almadığı bilinmez, ama burada
-                // çalma sürer (duraklatılmaz).
+                // İstek yola çıkmış olabilir (yanıt kayboldu ya da okunamadı): bilgisayarın alıp
+                // almadığı bilinmez, ama burada çalma sürer (duraklatılmaz); "ulaşılamadı" denmez.
+                Err(flowy_lan::LanError::NoAnswer(_)) => uncertain(),
+                // Bağlantı hiç kurulamadı, yetki ya da kimlik reddi: istek işlenmedi.
                 Err(_) => unreachable(),
             }
         }
         Peer::Device { device_id, .. } => {
             let host = service.host();
-            let ticket = match host.send_handoff_guarded(&device_id, payload, still.clone()) {
-                Ok(t) => t,
-                Err(flowy_lan::SendError::Denied) => {
-                    return not_applied(t("Cihaz çalmayı devralmaya izin vermiyor."));
-                }
-                Err(flowy_lan::SendError::Unsupported) => {
-                    return not_applied(t(
-                        "Bu cihaz çalma devrini desteklemiyor; uygulamasını güncelleyin.",
-                    ));
-                }
-                Err(flowy_lan::SendError::Withdrawn) => return nothing(),
-                Err(_) => return unreachable(),
-            };
-            let until = Instant::now() + ctx.confirm_wait;
+            let ticket =
+                match host.send_handoff_until(&device_id, payload, still.clone(), ctx.confirm_wait)
+                {
+                    Ok(t) => t,
+                    Err(flowy_lan::SendError::Denied) => {
+                        return not_applied(t("Cihaz çalmayı devralmaya izin vermiyor."));
+                    }
+                    Err(flowy_lan::SendError::Unsupported) => {
+                        return not_applied(t(
+                            "Bu cihaz çalma devrini desteklemiyor; uygulamasını güncelleyin.",
+                        ));
+                    }
+                    Err(flowy_lan::SendError::Withdrawn) => return nothing(),
+                    Err(_) => return unreachable(),
+                };
+            // Tek mutlak son tarih: yanıt yuvası da bekleyen de aynı ana kadar sürer; sonradan
+            // gelen yanıt hiç tüketilmez.
+            let until = ticket.deadline;
             // Telefonun gerçek sonucu (bu devrin oturumuna, numarasına, teslimine ve izin
             // dönemine bağlı) beklenir.
             loop {
+                // Süre, sonuç okunmadan ÖNCE ölçülür; yuva yalnız süresi dolmadan kaydedilmiş
+                // yanıtı verir (sonrası hubda reddedilir), bu yüzden geç gelen kabul tüketilmez.
+                let expired = Instant::now() >= until;
                 if let Some(outcome) = host.handoff_result(&ticket) {
                     return match outcome {
                         CmdOutcome::Applied => applied(),
@@ -738,7 +748,7 @@ pub fn send(ctx: &Ctx, key: &str, label: &str) -> Sent {
                 // geri çekilir. Telefon henüz almadıysa hiç çalmaz; aldıysa geri çağrılamaz ve
                 // sonucu bilinmez. Her iki durumda bu cihaz çalmayı sürdürür.
                 let private = !still();
-                if private || Instant::now() >= until {
+                if private || expired {
                     let withdrawn = host.cancel_handoff(&ticket);
                     host.forget_handoff(&ticket);
                     return match (withdrawn, private) {

@@ -3404,6 +3404,10 @@ mod account {
         }
     }
 
+    fn yt_id(n: u32) -> String {
+        format!("abcdefg{n:04}")
+    }
+
     fn key(n: u32) -> OpTrackKey {
         OpTrackKey::Ytmusic {
             id: format!("abcdefg{n:04}"),
@@ -4591,6 +4595,135 @@ mod account {
         assert_eq!(store.lan_account_home().unwrap().as_deref(), Some(other));
     }
 
+    /// A like made on the phone before any computer confirmed edits (the provisional home the
+    /// first like designates, as list adds do): with edits off it is paused and nothing is
+    /// applied; once edits are on it goes out in order, an unlike made after a like that was
+    /// already sent goes after it, and the computer ends with the last word.
+    #[test]
+    fn a_like_made_before_the_home_is_confirmed_waits_and_goes_out_in_order() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let store = &fx.recv_store;
+        // Not a home yet: the outbox refuses; the conditional write designates the computer.
+        assert!(
+            store
+                .lan_outbox_enqueue(&hid, vec![LibraryOp::LikeSet { track: yt(1) }])
+                .unwrap()
+                .is_err()
+        );
+        assert!(store.lan_set_account_home_if_none(&hid).unwrap());
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        // Edits off on the computer: hello pauses the like, nothing is applied.
+        let (hello, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(!hello.perms.edits && !out.edits);
+        assert_eq!(out.paused, 1);
+        assert_eq!(store.lan_outbox_list(&hid).unwrap()[0].state, "paused");
+        assert!(fx.host_store.liked().unwrap().is_empty());
+        // Edits on: the home is confirmed, the like resumes and is applied.
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (_, out) = fx.receiver.hello(&hid).unwrap();
+        assert!(out.edits && out.is_home);
+        assert_eq!(out.resumed, 1);
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+        assert_eq!(fx.host_store.liked().unwrap().len(), 1);
+        // Like 2 leaves the phone but its answer is lost; the unlike made meanwhile must not
+        // overtake it (nor fold into it): both go in the order they were made.
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
+        let taken = store.lan_outbox_take_batch(&hid, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        store
+            .lan_outbox_retry_later(&hid, &[taken[0].op_id.clone()], false)
+            .unwrap();
+        enqueue(&fx, &hid, vec![LibraryOp::LikeUnset { track: key(2) }]);
+        let kinds: Vec<String> = store
+            .lan_outbox_list(&hid)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.kind)
+            .collect();
+        assert_eq!(kinds, ["like_set", "like_unset"], "no folding after a send");
+        // The lost one waits out its short network backoff, then both go together.
+        for _ in 0..120 {
+            if fx.receiver.flush_outbox(&hid).is_ok_and(|r| r.acked > 0) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let ids: Vec<String> = fx
+            .host_store
+            .liked()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, vec![yt_id(1)], "like 2 was undone, like 1 stays");
+    }
+
+    /// 0.5.1 review D1: a send whose answer was lost may be applied; when edits are then turned
+    /// off the paused op is not offered as "not applied" for the owner to drop, and once edits
+    /// are on again the computer answers `already_applied` (the like exists exactly once).
+    #[test]
+    fn an_op_whose_answer_was_lost_is_not_discardable_after_edits_go_off() {
+        let fx = Fixture::new();
+        fx.start();
+        let rec = fx.pair();
+        let hid = rec.host_id.clone();
+        let store = &fx.recv_store;
+        assert!(store.lan_set_account_home_if_none(&hid).unwrap());
+        // A never-sent op of the same unproven home stays discardable next to it.
+        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        // The first send reaches the computer (edits on), but its answer never comes back.
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let taken = store.lan_outbox_take_batch(&hid, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 1);
+        let client = fx.receiver.client(&hid).unwrap();
+        let cid = store.lan_client_id(&hid).unwrap();
+        client
+            .post_ops(&OpsRequestBody {
+                client_id: cid,
+                acked_through: 0,
+                ops: taken.iter().map(|o| o.raw.clone()).collect(),
+            })
+            .unwrap();
+        assert_eq!(fx.host_store.liked().unwrap().len(), 1);
+        store
+            .lan_outbox_retry_later(&hid, &[taken[0].op_id.clone()], false)
+            .unwrap();
+        // The owner turns edits off; the phone's hello pauses the op.
+        fx.host.set_device_edit(&rec.device_id, false).unwrap();
+        let (_, out) = fx.receiver.hello(&hid).unwrap();
+        assert_eq!(out.paused, 1);
+        let ops = store.lan_outbox_list(&hid).unwrap();
+        assert_eq!(
+            (ops[0].state.as_str(), ops[0].last_error.as_deref()),
+            ("paused", Some("edits_off"))
+        );
+        assert_eq!(
+            store.lan_outbox_discardable(&hid),
+            0,
+            "the computer may have applied it"
+        );
+        assert!(!store.lan_outbox_stranded(&hid));
+        assert_eq!(store.lan_outbox_discard_unsent(&hid).unwrap(), 0);
+        assert_eq!(store.lan_outbox_list(&hid).unwrap().len(), 1);
+        // Edits on again: the resent op is answered `already_applied`; one like on the computer.
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (_, out) = fx.receiver.hello(&hid).unwrap();
+        assert_eq!(out.resumed, 1);
+        let mut acked = 0;
+        for _ in 0..120 {
+            acked += fx.receiver.flush_outbox(&hid).map_or(0, |r| r.acked);
+            if acked > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(acked, 1);
+        assert_eq!(fx.host_store.liked().unwrap().len(), 1);
+    }
+
     #[test]
     fn the_account_catalog_is_cut_at_ten_thousand_playlists() {
         let (fx, hid, _) = editable();
@@ -5158,6 +5291,56 @@ mod account {
         assert!(visible(&fx));
         assert_eq!(fx.recv_store.lan_migration_sweep(&hid).unwrap(), 0);
         assert!(visible(&fx));
+    }
+
+    /// 0.5.0 review Y-L4: in merge mode the songs the computer already holds are skipped by
+    /// their local entry id, not their position: reordering the phone's list while the job runs
+    /// cannot make a song the computer lacks vanish or the one it has go twice.
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16c_a_merge_skips_by_entry_not_by_position_when_the_list_is_reordered() {
+        let (fx, hid, _) = editable();
+        let orta = fx.host_store.create_playlist("Orta", None).unwrap();
+        fx.host_store.add_to_playlist(orta, &[track(5)]).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        let local = fx
+            .recv_store
+            .create_playlist_with_tracks("Orta", None, &[track(5), track(6)])
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        let p = preview
+            .playlists
+            .iter()
+            .find(|p| p.existing.is_some())
+            .unwrap();
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(p.local_id, true)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        // The user reorders while the job is queued: the already-present song now sits where
+        // the missing one was.
+        fx.recv_store.reorder_playlist(local, &[1, 0]).unwrap();
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+        let ids: Vec<String> = fx
+            .host_store
+            .playlist_entries(orta)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.track.id)
+            .collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert_eq!(ids.iter().filter(|i| **i == yt_id(5)).count(), 1, "{ids:?}");
+        assert_eq!(ids.iter().filter(|i| **i == yt_id(6)).count(), 1, "{ids:?}");
     }
 
     /// Records what the owner was shown and answers as told.

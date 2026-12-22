@@ -320,10 +320,11 @@ impl Store {
 
     /// Ops of an unproven home the owner may drop: never sent, or refused by the computer
     /// without being applied (paused for `edits_off`, `revoked` or a client-id problem, whether
-    /// or not they left the phone once). Ops in flight (`sending`) or with an unknown answer
-    /// (network backoff) stay.
+    /// or not they left the phone once). Ops in flight (`sending`) or whose outcome is unknown
+    /// (`answer_unknown`: a lost reply, a network error, an interrupted send) stay: the computer
+    /// may have applied them, and a later refusal of the whole request says nothing about that.
     const DISCARDABLE: &'static str = "(o.state IN ('pending', 'paused') AND o.sent_once = 0
-         OR o.state = 'paused' AND o.last_error IN
+         OR o.state = 'paused' AND o.answer_unknown = 0 AND o.last_error IN
             ('edits_off', 'revoked', 'client_id_conflict', 'client_id_mismatch'))";
 
     /// How many ops the owner may drop for `host_id` (0 unless it is an unproven account home).
@@ -765,7 +766,8 @@ impl Store {
     /// `already_applied` for those that did arrive).
     pub fn lan_outbox_recover(&self) -> anyhow::Result<usize> {
         Ok(self.conn().execute(
-            "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0 WHERE state = 'sending'",
+            "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0, answer_unknown = 1
+             WHERE state = 'sending'",
             [],
         )?)
     }
@@ -796,7 +798,7 @@ impl Store {
             if permanent && a >= MAX_ATTEMPTS {
                 tx.execute(
                     "UPDATE lan_outbox SET state = 'failed', attempts = ?1,
-                            last_error = 'protocol' WHERE op_id = ?2",
+                            last_error = 'protocol', answer_unknown = 1 WHERE op_id = ?2",
                     params![a, id],
                 )?;
                 // A list whose create was given up is never made: what names it fails with it
@@ -818,7 +820,8 @@ impl Store {
             } else {
                 until = until.max(now + backoff_secs(a));
                 tx.execute(
-                    "UPDATE lan_outbox SET state = 'pending', attempts = ?1, next_retry_at = ?2
+                    "UPDATE lan_outbox SET state = 'pending', attempts = ?1, next_retry_at = ?2,
+                            answer_unknown = 1
                      WHERE op_id = ?3",
                     params![a, now + backoff_secs(a), id],
                 )?;
@@ -882,7 +885,8 @@ impl Store {
             )?;
             for id in sent {
                 tx.execute(
-                    "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0
+                    "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0,
+                            answer_unknown = 1
                      WHERE op_id = ?1 AND state = 'sending'",
                     [id],
                 )?;
@@ -958,14 +962,15 @@ impl Store {
                         };
                         tx.execute(
                             "UPDATE lan_outbox SET state = 'paused', last_error = ?1,
-                                    next_retry_at = ?4
+                                    next_retry_at = ?4, answer_unknown = 0
                              WHERE op_id = ?2 AND host_id = ?3",
                             params![code, r.op_id, host_id, retry_at],
                         )?;
                         report.paused += 1;
                     } else {
                         tx.execute(
-                            "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0
+                            "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0,
+                                    answer_unknown = 0
                              WHERE op_id = ?1 AND host_id = ?2",
                             params![r.op_id, host_id],
                         )?;
@@ -976,7 +981,7 @@ impl Store {
         // A sent op the answer did not mention goes back to pending.
         for id in sent {
             tx.execute(
-                "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0
+                "UPDATE lan_outbox SET state = 'pending', next_retry_at = 0, answer_unknown = 1
                  WHERE op_id = ?1 AND host_id = ?2 AND state = 'sending'",
                 params![id, host_id],
             )?;
@@ -1010,12 +1015,42 @@ impl Store {
     }
 
     /// Pauses every waiting op of the host (edits were turned off, or the host said no space).
+    /// An op that was in flight (`sending`) is paused with an unknown outcome: nobody told us
+    /// whether it was applied. Ops already marked unknown stay so.
     pub fn lan_outbox_pause(&self, host_id: &str, code: &str) -> anyhow::Result<usize> {
-        Ok(self.conn().execute(
+        self.lan_outbox_pause_refused(host_id, code, &[])
+    }
+
+    /// [`Store::lan_outbox_pause`] after the computer itself refused the request that carried
+    /// `refused` (a 403 answer): those ops were turned away at the door, so if they had never
+    /// been sent before they were not applied. Any other op in flight is paused as unknown.
+    pub fn lan_outbox_pause_refused(
+        &self,
+        host_id: &str,
+        code: &str,
+        refused: &[String],
+    ) -> anyhow::Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let in_flight: Vec<String> = {
+            let mut stmt = tx
+                .prepare("SELECT op_id FROM lan_outbox WHERE host_id = ?1 AND state = 'sending'")?;
+            stmt.query_map([host_id], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        for id in in_flight.iter().filter(|id| !refused.contains(id)) {
+            tx.execute(
+                "UPDATE lan_outbox SET answer_unknown = 1 WHERE op_id = ?1",
+                [id],
+            )?;
+        }
+        let n = tx.execute(
             "UPDATE lan_outbox SET state = 'paused', last_error = ?1
              WHERE host_id = ?2 AND state IN ('pending', 'sending', 'paused')",
             params![code, host_id],
-        )?)
+        )?;
+        tx.commit()?;
+        Ok(n)
     }
 
     /// Paused ops go back to pending (a trigger: the host says edits are on again, or the
@@ -2083,6 +2118,64 @@ mod tests {
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         assert_eq!(taken.len(), 2);
         assert_eq!(taken[0].op_id, add_a);
+    }
+
+    /// D1 of the 0.5.1 review: an op whose answer was lost (it may be on the computer) is never
+    /// offered as "not applied" for the owner to drop, whichever way it gets paused afterwards;
+    /// an op the computer itself turned away at the door, or that never left, is.
+    #[test]
+    fn an_op_with_a_lost_answer_is_never_discardable_but_a_refused_one_is() {
+        let (s, _now) = setup();
+        // Lost answer: sent, the network failed, then edits went off (hello or events).
+        let lost = put(&s, LibraryOp::LikeSet { track: song(1) });
+        assert_eq!(s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap().len(), 1);
+        s.lan_outbox_retry_later(HOST, std::slice::from_ref(&lost), false)
+            .unwrap();
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        // Also an op that was in flight when the pause came is unknown.
+        let flying = put(&s, LibraryOp::LikeSet { track: song(2) });
+        s.lan_outbox_resume(HOST).unwrap();
+        let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        // Never sent: discardable.
+        let fresh = put(&s, LibraryOp::LikeSet { track: song(3) });
+        s.lan_outbox_pause(HOST, "edits_off").unwrap();
+        assert_eq!(s.lan_outbox_discardable(HOST), 1, "only the never-sent op");
+        assert_eq!(s.lan_outbox_discard_unsent(HOST).unwrap(), 1);
+        let left: Vec<String> = s
+            .lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.op_id)
+            .collect();
+        assert!(left.contains(&lost) && left.contains(&flying) && !left.contains(&fresh));
+        assert!(!s.lan_outbox_stranded(HOST));
+        // The resent lost op refused by a 403 stays unknown (the first send may have landed).
+        s.lan_outbox_resume(HOST).unwrap();
+        let again = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        let ids: Vec<String> = again.iter().map(|o| o.op_id.clone()).collect();
+        s.lan_outbox_pause_refused(HOST, "edits_off", &ids).unwrap();
+        assert_eq!(s.lan_outbox_discardable(HOST), 0);
+        // A first send refused with a 403 was not applied: discardable.
+        let (s2, _n) = setup();
+        let first = put(&s2, LibraryOp::LikeSet { track: song(4) });
+        let ids = vec![
+            s2.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap()[0]
+                .op_id
+                .clone(),
+        ];
+        assert_eq!(ids[0], first);
+        s2.lan_outbox_pause_refused(HOST, "edits_off", &ids)
+            .unwrap();
+        assert_eq!(s2.lan_outbox_discardable(HOST), 1);
+        // A resumed refused op that is lost afterwards becomes unknown for good.
+        s2.lan_outbox_resume(HOST).unwrap();
+        let again = s2.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s2.lan_outbox_retry_later(HOST, &[again[0].op_id.clone()], false)
+            .unwrap();
+        s2.lan_outbox_pause(HOST, "edits_off").unwrap();
+        assert_eq!(s2.lan_outbox_discardable(HOST), 0);
     }
 
     #[test]

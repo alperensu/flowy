@@ -55,6 +55,11 @@ pub enum LanError {
     Changed,
     #[error("beklenmeyen yanıt: {0}")]
     Protocol(String),
+    /// The request may have reached the host but no usable answer came back (the connection
+    /// broke or timed out after it was sent, or the answer was unreadable): whether the host
+    /// acted on it is unknown. Never produced before the request left.
+    #[error("cihazdan yanıt alınamadı: {0}")]
+    NoAnswer(String),
     #[error("iptal edildi")]
     Cancelled,
     #[error("{0}")]
@@ -74,6 +79,16 @@ impl LanError {
             return LanError::FingerprintMismatch;
         }
         LanError::Network(e.without_url().to_string())
+    }
+
+    /// [`LanError::from_reqwest`] for a request whose body went out: anything but a failed
+    /// connection means the host may have seen it.
+    fn from_reqwest_sent(e: reqwest::Error) -> Self {
+        let connect = e.is_connect();
+        match Self::from_reqwest(e) {
+            LanError::Network(m) if !connect => LanError::NoAnswer(m),
+            other => other,
+        }
     }
 }
 
@@ -410,12 +425,13 @@ impl LanClient {
             .header("Content-Type", "application/json")
             .body(body)
             .send()
-            .map_err(LanError::from_reqwest)?;
+            .map_err(LanError::from_reqwest_sent)?;
         if !resp.status().is_success() {
             return Err(Self::fail(resp));
         }
-        let body = read_limited(resp, 4 * 1024)?;
-        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+        // The host answered with success: it acted. An unreadable answer is no proof it did not.
+        let body = read_limited(resp, 4 * 1024).map_err(|e| LanError::NoAnswer(e.to_string()))?;
+        serde_json::from_slice(&body).map_err(|e| LanError::NoAnswer(e.to_string()))
     }
 
     /// `POST /v2/handoff/result`: tells the host what this device did with a handoff the host

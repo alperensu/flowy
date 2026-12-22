@@ -1084,18 +1084,22 @@ impl LanReceiver {
                 }
                 Err(e) => {
                     match &e {
+                        // The computer itself turned this request away: its ops were not
+                        // applied by it (unless an earlier send had an unknown outcome).
                         LanError::Refused(code) if code == "edits_off" => {
                             self.store
-                                .lan_outbox_pause(host_id, "edits_off")
+                                .lan_outbox_pause_refused(host_id, "edits_off", &ids)
                                 .map_err(other)?;
                         }
                         LanError::Unauthorized => {
                             self.store
-                                .lan_outbox_pause(host_id, "revoked")
+                                .lan_outbox_pause_refused(host_id, "revoked", &ids)
                                 .map_err(other)?;
                         }
                         LanError::Refused(code) if code.starts_with("client_id_") => {
-                            self.store.lan_outbox_pause(host_id, code).map_err(other)?;
+                            self.store
+                                .lan_outbox_pause_refused(host_id, code, &ids)
+                                .map_err(other)?;
                         }
                         LanError::Refused(code)
                             if matches!(

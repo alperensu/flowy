@@ -77,14 +77,34 @@ fn enqueue_message(e: &EnqueueError) -> String {
 
 /// Bir kalp dokunuşunu yönlendirir. `local` telefonun kendi beğenisi, `mirror` hesabın (etkin
 /// görünümün) beğenisidir. İleti gerekiyorsa ikinci değerde döner.
+///
+/// Telefonda (Android) ortak hesap henüz yokken eşleşmiş ve bağlanılmış bir bilgisayar varsa
+/// beğeni de o bilgisayara (en son bağlananına) geçici hesap bağıyla yazılır; liste eklemeleriyle
+/// aynı koşullu yol. Hiçbir bilgisayar eşleşmemişse beğeni eskisi gibi yerel kalır.
 pub fn route_like(
     store: &Store,
     track: &Track,
     local: bool,
     mirror: bool,
 ) -> (LikeRoute, Option<String>) {
-    let Some(home) = home_host(store) else {
-        return (LikeRoute::Local, None);
+    route_like_with(store, track, local, mirror, cfg!(target_os = "android"))
+}
+
+/// [`route_like`] with the phone-only provisional home switched explicitly (tests).
+pub fn route_like_with(
+    store: &Store,
+    track: &Track,
+    local: bool,
+    mirror: bool,
+    phone: bool,
+) -> (LikeRoute, Option<String>) {
+    let (home, provisional) = match home_host(store) {
+        Some(h) => (h, false),
+        None if phone => match latest_host(store) {
+            Some(h) => (h, true),
+            None => return (LikeRoute::Local, None),
+        },
+        None => return (LikeRoute::Local, None),
     };
     let Some(op) = op_track(&home, track) else {
         // Hesaba yazılamayan şarkı: telefonun kendi beğenisi. Yalnız hesapta beğenilmişse
@@ -115,6 +135,11 @@ pub fn route_like(
         vec![LibraryOp::LikeSet { track: op }]
     };
     if !ops.is_empty() {
+        // The home is only tied once there is a writable like to queue (a failed tap leaves
+        // no home behind).
+        if provisional && let Err(msg) = provisional_home(store, &home) {
+            return (LikeRoute::Refused, Some(msg));
+        }
         match store.lan_outbox_enqueue(&home, ops) {
             Ok(Ok(_)) => crate::lan_live::kick(),
             Ok(Err(e)) => return (LikeRoute::Refused, Some(enqueue_message(&e))),
@@ -127,8 +152,16 @@ pub fn route_like(
             }
         }
     }
+    // A home the computer has not confirmed yet (no hello with edits on) may never take the
+    // like: the phone keeps its own like too, so nothing is lost if the outbox is dropped.
+    let unproven = store
+        .lan_host_sync(&home)
+        .ok()
+        .flatten()
+        .is_none_or(|s| s.mirror_scope != "account");
     match (hearted, local) {
         (true, true) => (LikeRoute::AccountAndLocal, None),
+        (false, false) if unproven => (LikeRoute::AccountAndLocal, None),
         _ => (LikeRoute::Account, None),
     }
 }
@@ -988,6 +1021,83 @@ mod tests {
         assert_eq!(ops[0].state, "pending");
         let after = account_pick(&store, std::slice::from_ref(&track));
         assert!(after.rows[0].enabled && after.rows[0].contains);
+    }
+
+    /// Telefon bir bilgisayarla eşleşmişken (hesap henüz yok) beğeni de o bilgisayara geçici
+    /// hesap bağıyla yazılır; eşleşme yoksa ya da şarkı yazılamıyorsa yerel kalır, masaüstünde
+    /// geçici bağ kurulmaz. Beğeni-geri alma aynı satırı eritir (çelişkili iki işlem gitmez).
+    #[test]
+    fn a_phone_like_reaches_the_paired_computer_through_a_provisional_home() {
+        let track = yt("ytvideo0002");
+        // No computer paired: local, no home.
+        let none = Store::open_in_memory().unwrap();
+        assert_eq!(
+            route_like_with(&none, &track, false, false, true),
+            (LikeRoute::Local, None)
+        );
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, Some(1));
+        connected(&store, HOST);
+        // Desktop build: the provisional home is a phone thing.
+        assert_eq!(
+            route_like_with(&store, &track, false, false, false),
+            (LikeRoute::Local, None)
+        );
+        assert!(home_host(&store).is_none());
+        // A phone-local file is not writable: local, no home left behind.
+        let local = Track {
+            provider: "local".into(),
+            ..yt("x")
+        };
+        assert_eq!(
+            route_like_with(&store, &local, false, false, true).0,
+            LikeRoute::Local
+        );
+        // Removing a like that exists only on the phone queues nothing and ties no home.
+        assert_eq!(
+            route_like_with(&store, &track, true, false, true).0,
+            LikeRoute::AccountAndLocal
+        );
+        assert!(home_host(&store).is_none());
+        // The like: queued for the computer, the phone keeps its own like until the computer
+        // confirmed edits (nothing is lost if the outbox is dropped).
+        assert_eq!(
+            route_like_with(&store, &track, false, false, true),
+            (LikeRoute::AccountAndLocal, None)
+        );
+        assert_eq!(home_host(&store).as_deref(), Some(HOST));
+        let ops = store.lan_outbox_list(HOST).unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(
+            (ops[0].kind.as_str(), ops[0].state.as_str()),
+            ("like_set", "pending")
+        );
+        // The unlike before anything left the phone folds the like away.
+        assert_eq!(
+            route_like_with(&store, &track, true, true, true).0,
+            LikeRoute::AccountAndLocal
+        );
+        assert!(store.lan_outbox_list(HOST).unwrap().is_empty());
+        // A like that already left stays a row; the unlike goes after it, in order.
+        route_like_with(&store, &track, false, false, true);
+        let taken = store.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        store
+            .lan_outbox_retry_later(HOST, &[taken[0].op_id.clone()], false)
+            .unwrap();
+        route_like_with(&store, &track, true, true, true);
+        let kinds: Vec<String> = store
+            .lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.kind)
+            .collect();
+        assert_eq!(kinds, ["like_set", "like_unset"]);
+        // The computer paused the likes (edits off): the like stays an unproven-home op.
+        store.lan_outbox_pause(HOST, "edits_off").unwrap();
+        assert_eq!(
+            store.lan_outbox_pause_reason(HOST).unwrap().as_deref(),
+            Some("edits_off")
+        );
     }
 
     /// Hiç liste bilinmiyorsa tek gri açıklama satırı; "aynı Wi-Fi'de bağla" yalnız bilgisayara

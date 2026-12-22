@@ -333,6 +333,10 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ("lan_outbox", "sent_once", "INTEGER NOT NULL DEFAULT 0"),
     // Phone outbox: the op is kept back (a list deletion's undo window) until this time.
     ("lan_outbox", "hold_until", "INTEGER NOT NULL DEFAULT 0"),
+    // Phone outbox: 1 while the op left the phone and no answer of the computer said whether it
+    // was applied (lost reply, network error, interrupted send). Such an op may already be on the
+    // computer, so it is never offered as "not applied" for the owner to drop.
+    ("lan_outbox", "answer_unknown", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
@@ -712,7 +716,8 @@ const ENSURED_TABLES: &[&str] = &[
         next_retry_at INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
         sent_once INTEGER NOT NULL DEFAULT 0,
-        hold_until INTEGER NOT NULL DEFAULT 0
+        hold_until INTEGER NOT NULL DEFAULT 0,
+        answer_unknown INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS lan_outbox_host_state_seq ON lan_outbox(host_id, state, seq);",
     // Phone: the one-time chunked move of the local library to the account (slice 3).
@@ -806,6 +811,14 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
                 tx.execute_batch(
                     "UPDATE lan_outbox SET sent_once = 1
                      WHERE state IN ('sending', 'acked') OR attempts > 0;",
+                )?;
+            }
+            if *table == "lan_outbox" && *column == "answer_unknown" {
+                // Rows of an older build that already left and were not settled: their outcome
+                // is unknown (the old build did not tell a refusal from a lost reply).
+                tx.execute_batch(
+                    "UPDATE lan_outbox SET answer_unknown = 1
+                     WHERE sent_once = 1 AND state IN ('pending', 'sending', 'paused');",
                 )?;
             }
         }

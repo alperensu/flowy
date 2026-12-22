@@ -3355,16 +3355,32 @@ impl PagesCtl {
 
     /// Hesap listesindeki `index`. satırı taşır (`ACCT_MOVE_*`). Hedef satırlar, açık listenin
     /// satırlarıyla birlikte okunan kimliklerdir.
-    fn account_move_row(&mut self, index: usize, action: i32, acct: Option<AccountRow>) {
+    fn account_move_row(
+        &mut self,
+        index: usize,
+        action: i32,
+        acct: Option<AccountRow>,
+        menu_track: &Track,
+    ) {
         let Some(acct) = acct else {
             toast_owned(crate::account_edit::row_changed());
             self.lan_changed();
             return;
         };
-        let Some(current) = self.lists.get("detail").and_then(|r| r.get(index)).cloned() else {
+        // The song the menu was opened on is the one that moves: a refreshed view that put
+        // another song at this index must not be moved in its place.
+        let Some(current) = self
+            .lists
+            .get("detail")
+            .and_then(|r| r.get(index))
+            .filter(|t| track_key(t) == track_key(menu_track))
+            .cloned()
+        else {
+            toast_owned(crate::account_edit::row_changed());
+            self.lan_changed();
             return;
         };
-        if acct.index != index || !self.account_row_valid(&acct, &current) {
+        if acct.index != index || !self.account_row_valid(&acct, menu_track) {
             return;
         }
         let Some(service) = super::devices::service() else {
@@ -4905,7 +4921,7 @@ impl PagesCtl {
                 acct,
             } => {
                 if matches!(action, ACCT_MOVE_TOP | ACCT_MOVE_UP | ACCT_MOVE_DOWN) {
-                    self.account_move_row(index, action, acct);
+                    self.account_move_row(index, action, acct, &track);
                     return;
                 }
                 if action == menu_ctl::CARD_HIDE_ARTIST && list == "home-card" {
@@ -4997,6 +5013,11 @@ impl PagesCtl {
                                 toast(list_changed_text());
                                 self.reload_detail();
                             }
+                        } else if list == "detail" && self.account_playlist_route().is_some() {
+                            // Bilgisayar listesinde satırın kimliği yok ya da bozuk: çıkarılacak
+                            // satır adlandırılamaz. Sessiz kalmak yerine uyarılır, liste yenilenir.
+                            toast_owned(crate::account_edit::row_changed());
+                            self.lan_changed();
                         }
                     }
                     None => {}
