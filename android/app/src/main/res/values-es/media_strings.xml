@@ -1,0 +1,10 @@
+<resources>
+    <string name="share_target">Compartir con Flowy</string>
+    <string name="save">Guardar</string>
+    <string name="unsave">Quitar de favoritos</string>
+    <string name="play">Reproducir</string>
+    <string name="pause">Pausar</string>
+    <string name="next">Siguiente</string>
+    <string name="widget_empty">Nada en reproducción</string>
+    <string name="widget_cover">Portada</string>
+</resources>

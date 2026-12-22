@@ -723,6 +723,94 @@ pub fn liked_playlist_name(day: u32, month: u32, year: i32) -> String {
     format!("Beğenilenler ({day:02}.{month:02}.{year})")
 }
 
+/// Yalnız gerçekten açılabilen yerel veya tam önbellekli parçalar, anahtar başına bir kez.
+fn offline_filter(
+    tracks: impl IntoIterator<Item = Track>,
+    mut playable: impl FnMut(&Track) -> bool,
+) -> Vec<Track> {
+    let mut seen = HashSet::new();
+    tracks
+        .into_iter()
+        .filter(|t| seen.insert(flowy_core::track_key(t)) && playable(t))
+        .collect()
+}
+
+/// `lan`: LAN hizmeti, **arayüz iş parçacığında** (`devices::service`) alınıp buraya verilir;
+/// depo iş parçacığında thread-local denetleyiciden okunamaz.
+pub fn offline_tracks(
+    st: &flowy_store::Store,
+    cache: Option<&flowy_core::MediaCache>,
+    lan: Option<Arc<crate::lan_service::LanService>>,
+) -> Vec<Track> {
+    let library = flowy_local::LocalLibrary::new(st.clone(), std::path::PathBuf::new());
+    let mut tracks = st.downloaded_tracks().unwrap_or_default();
+    tracks.extend(
+        st.local_all_tracks()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.record.available)
+            .map(|r| r.record.to_track()),
+    );
+    tracks.extend(st.liked().unwrap_or_default());
+    for playlist in st.playlists().unwrap_or_default() {
+        tracks.extend(st.playlist_tracks(playlist.id).unwrap_or_default());
+    }
+    // Önbellekteki çalınmış parçalar, kalıcı listelerde olmayanları da kapsar.
+    tracks.extend(
+        st.recent_plays(50_000)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(t, _)| t),
+    );
+    if let Some(service) = &lan {
+        tracks.extend(
+            service
+                .receiver()
+                .offline_rows(None)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| Track {
+                    provider: flowy_store::LAN_PROVIDER.into(),
+                    id: flowy_store::lan_track_id(&row.host_id, &row.track_id),
+                    title: row.title,
+                    artists: row
+                        .artists
+                        .into_iter()
+                        .map(|name| flowy_plugin_api::ArtistRef { id: None, name })
+                        .collect(),
+                    album: row.album.map(|name| flowy_plugin_api::AlbumRef {
+                        id: String::new(),
+                        name,
+                    }),
+                    duration_ms: row.duration_ms,
+                    thumbnails: vec![],
+                    explicit: false,
+                    view_count: None,
+                }),
+        );
+    }
+    let cached: HashSet<_> = st
+        .audio_cache_all()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.complete)
+        .map(|r| (r.provider, r.track_id))
+        .collect();
+    offline_filter(tracks, |t| {
+        if t.provider == flowy_store::LOCAL_PROVIDER {
+            library.open_track(&t.id).is_ok()
+        } else if t.provider == flowy_store::LAN_PROVIDER {
+            flowy_store::split_lan_track_id(&t.id).is_some_and(|(host, id)| {
+                lan.as_ref()
+                    .is_some_and(|s| s.receiver().open_offline(host, id).is_some())
+            })
+        } else {
+            cached.contains(&(t.provider.clone(), t.id.clone()))
+                && cache.is_some_and(|c| c.lookup(t).is_some())
+        }
+    })
+}
+
 /// Yeni liste/klasör adı: kırpılır, boşsa `None`, 100 karakterde kesilir.
 pub fn clean_name(s: &str) -> Option<String> {
     // Denetim ve yön değiştirme karakterleri atılır (görünüm sahtelenmesin).
@@ -938,6 +1026,58 @@ impl LikedSync {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn offline_filter_keeps_playable_local_and_cached_tracks_once() {
+        let make = |provider: &str, id: &str| Track {
+            provider: provider.into(),
+            id: id.into(),
+            title: id.into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let offline = offline_filter(
+            [
+                make("local", "available"),
+                make("local", "missing"),
+                make("ytmusic", "cached"),
+                make("ytmusic", "stream-only"),
+                make("lan", "remote"),
+                make("ytmusic", "cached"),
+            ],
+            |t| t.id == "available" || t.id == "cached",
+        );
+        assert_eq!(
+            offline.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["available", "cached"]
+        );
+    }
+
+    /// Çevrimdışı liste depo iş parçacığında hazırlanır; LAN hizmeti thread-local olduğundan
+    /// orada okunursa hep `None` döner ve çevrimdışı LAN kopyaları düşer. Hizmet arayüz
+    /// iş parçacığında alınıp parametre olarak geçmelidir.
+    #[test]
+    fn offline_tracks_takes_the_lan_service_as_a_parameter() {
+        let src = include_str!("library.rs");
+        let start = src.find("pub fn offline_tracks(").expect("işlev var");
+        let end = src[start..]
+            .find("/// Yeni liste/klasör adı")
+            .expect("sonraki işlev");
+        let body = &src[start..start + end];
+        assert!(body.contains("lan: Option<Arc<crate::lan_service::LanService>>"));
+        assert!(
+            !body.contains("devices::service()"),
+            "thread-local okunamaz"
+        );
+        let ctl = include_str!("controller.rs");
+        let call = ctl.find("library::offline_tracks(").expect("çağrı var");
+        let before = &ctl[call.saturating_sub(400)..call];
+        assert!(before.contains("let lan = super::devices::service();"));
+    }
 
     fn set(keys: &[&str]) -> HashSet<String> {
         keys.iter().map(|k| k.to_string()).collect()

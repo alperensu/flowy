@@ -1250,6 +1250,7 @@ fn main() {
     } else {
         open_media(&store, &dirs.images)
     };
+    with_pages(|p| p.set_offline_cache(media.clone()));
     {
         let (store, dir, media, images) = (
             store.clone(),

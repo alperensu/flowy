@@ -1,0 +1,10 @@
+<resources>
+    <string name="share_target">Flowy ile paylaş</string>
+    <string name="save">Kaydet</string>
+    <string name="unsave">Beğenilenlerden kaldır</string>
+    <string name="play">Çal</string>
+    <string name="pause">Duraklat</string>
+    <string name="next">Sonraki</string>
+    <string name="widget_empty">Çalan şarkı yok</string>
+    <string name="widget_cover">Kapak</string>
+</resources>

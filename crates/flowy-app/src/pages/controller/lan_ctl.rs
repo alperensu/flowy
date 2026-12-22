@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Model};
 use super::{PagesCtl, post_pages, vec_model};
 use crate::i18n::{t, tf, tn};
 use crate::pages::detail::DetailVm;
-use crate::pages::downloads::{DL_DONE, DL_NONE};
+use crate::pages::downloads::{DL_ACTIVE, DL_DONE, DL_NONE};
 use crate::pages::library::{lan_host_card, lan_list_card};
 use crate::pages::{LanView, Page, PlaylistRoute};
 use crate::{DetailState, LibraryState};
@@ -278,6 +278,14 @@ impl PagesCtl {
         }
         let set: std::collections::HashSet<String> = [key.to_string()].into();
         self.apply_dl_models(Some(&set));
+        if code != DL_ACTIVE
+            && self.route.0 == Page::Library
+            && self
+                .ui()
+                .is_some_and(|ui| ui.global::<LibraryState>().get_offline_only())
+        {
+            self.load_offline_library();
+        }
     }
 
     /// Menü için şarkının indirme kodu: `lan` şarkıları çevrimdışı kopyadan, diğerleri indirme

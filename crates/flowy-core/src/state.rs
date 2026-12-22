@@ -392,6 +392,14 @@ pub enum CoreEvent {
     /// Remaining milliseconds, or `None` when no timer is set. For `EndOfTrack`, the remaining
     /// time of the current track at the moment the timer was set (0 if unknown).
     SleepTimerChanged(Option<u64>),
+    /// Kind and progress of the sleep timer, sent right before every `SleepTimerChanged`:
+    /// `end_of_track` is the "stop when the song ends" timer (no minutes countdown), `running`
+    /// is false while a minutes countdown stands still (paused or buffering), so a UI must not
+    /// count it down on its own. Both are false when no timer is set.
+    SleepTimerMode {
+        end_of_track: bool,
+        running: bool,
+    },
     /// A download was queued, progressed, paused, finished or failed.
     DownloadChanged(DownloadUpdate),
     /// A download was removed (key as in [`crate::track_key`]).

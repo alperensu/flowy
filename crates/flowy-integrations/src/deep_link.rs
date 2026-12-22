@@ -10,6 +10,7 @@ pub enum Kind {
     Song,
     Artist,
     Album,
+    Playlist,
     /// Birlikte dinleme daveti: kimlik, `s2.` ile başlayan ASCII jetondur.
     Join,
 }
@@ -20,6 +21,7 @@ impl Kind {
             Self::Song => "sarki",
             Self::Artist => "sanatci",
             Self::Album => "album",
+            Self::Playlist => "liste",
             Self::Join => "katil",
         }
     }
@@ -29,6 +31,7 @@ impl Kind {
             Self::Song => flowy_core::is_video_id(id),
             Self::Artist => flowy_core::is_channel_id(id),
             Self::Join => join_token_valid(id),
+            Self::Playlist => playlist_id_valid(id),
             Self::Album => id.strip_prefix("MPREb_").is_some_and(|rest| {
                 (1..=64).contains(&rest.len())
                     && rest
@@ -39,7 +42,7 @@ impl Kind {
     }
 
     pub fn web_url(self, id: &str) -> Option<String> {
-        self.accepts(id)
+        (self != Self::Playlist && self.accepts(id))
             .then(|| format!("{RELAY_ORIGIN}/ac?t={}&id={id}", self.wire()))
     }
 }
@@ -68,9 +71,10 @@ impl DeepLink {
         }
         let (kind, id) = input.strip_prefix("flowy://")?.split_once('/')?;
         let kind = match kind {
-            "sarki" => Kind::Song,
-            "sanatci" => Kind::Artist,
+            "sarki" | "track" => Kind::Song,
+            "sanatci" | "artist" => Kind::Artist,
             "album" => Kind::Album,
+            "liste" | "playlist" => Kind::Playlist,
             "katil" => Kind::Join,
             _ => return None,
         };
@@ -83,6 +87,119 @@ impl DeepLink {
     pub fn protocol_url(&self) -> String {
         format!("flowy://{}/{}", self.kind.wire(), self.id)
     }
+}
+
+/// YouTube listelerinin sınırlı kimlik biçimi. Yerel rota/URI kabul edilmez.
+fn playlist_id_valid(id: &str) -> bool {
+    (12..=120).contains(&id.len())
+        && ["PL", "OLAK5uy_", "RD", "UU", "FL"]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// ACTION_SEND yalnız tek bir YouTube HTTPS adresini kabul eder.
+/// Başlık içeren paylaşımlarda URL tek bir boşlukla ayrılmış sözcük olabilir.
+pub fn parse_shared_text(text: &str) -> Option<DeepLink> {
+    if text.len() > 4096
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return None;
+    }
+    let mut links = text.split_whitespace().filter(|s| s.contains("://"));
+    let raw = links.next()?;
+    if links.next().is_some()
+        || !raw.starts_with("https://")
+        || raw.bytes().any(|b| matches!(b, b'%' | b'\\' | b'#' | b'@'))
+    {
+        return None;
+    }
+    // Ham yetke eşleşmesi, URL normalizasyonu öncesinde port, userinfo ve benzer alanları reddeder.
+    let authority = raw.strip_prefix("https://")?.split('/').next()?;
+    if !matches!(
+        authority,
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be"
+    ) {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    // Nokta-segmenti ve tekrar eden parametrelerin normalizasyonuna izin verme.
+    let raw_path = raw
+        .strip_prefix("https://")?
+        .strip_prefix(authority)?
+        .split('?')
+        .next()?;
+    if raw_path != url.path() {
+        return None;
+    }
+    let mut video = None;
+    let mut list = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "v" => {
+                if video.is_some() || !Kind::Song.accepts(&value) {
+                    return None;
+                }
+                video = Some(value.into_owned());
+            }
+            "list" => {
+                if list.is_some()
+                    || !(Kind::Playlist.accepts(&value) || Kind::Album.accepts(&value))
+                {
+                    return None;
+                }
+                list = Some(value.into_owned());
+            }
+            _ => {}
+        }
+    }
+    let (kind, id) = if authority == "youtu.be" {
+        // `/watch` ile aynı kural: geçerli `list` aynı şarkı hedefinde yok sayılır; `v` yoktur.
+        if video.is_some() {
+            return None;
+        }
+        (Kind::Song, url.path().strip_prefix('/')?.to_owned())
+    } else {
+        match url.path() {
+            "/watch" => (Kind::Song, video?),
+            "/playlist" => {
+                if video.is_some() {
+                    return None;
+                }
+                let id = list?;
+                (
+                    if Kind::Album.accepts(&id) {
+                        Kind::Album
+                    } else {
+                        Kind::Playlist
+                    },
+                    id,
+                )
+            }
+            path if video.is_none() && list.is_none() => {
+                if let Some(id) = path.strip_prefix("/channel/") {
+                    (Kind::Artist, id.to_owned())
+                } else if let Some(id) = path.strip_prefix("/browse/") {
+                    (
+                        if Kind::Album.accepts(id) {
+                            Kind::Album
+                        } else {
+                            Kind::Artist
+                        },
+                        id.to_owned(),
+                    )
+                } else {
+                    (Kind::Song, path.strip_prefix("/shorts/")?.to_owned())
+                }
+            }
+            _ => return None,
+        }
+    };
+    kind.accepts(&id).then_some(DeepLink { kind, id })
 }
 
 #[cfg(test)]
@@ -131,6 +248,53 @@ mod tests {
         ] {
             assert!(DeepLink::parse(uri).is_none(), "{uri:?}");
         }
+    }
+
+    #[test]
+    fn youtube_share_targets_are_strict() {
+        for (input, kind) in [
+            ("https://youtu.be/dQw4w9WgXcQ?si=123", Kind::Song),
+            (
+                "https://youtu.be/dQw4w9WgXcQ?list=PLabcdefghijklmnopqrstuvwxyz012345",
+                Kind::Song,
+            ),
+            (
+                "Başlık https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc",
+                Kind::Song,
+            ),
+            (
+                "https://www.youtube.com/playlist?list=PLabcdefghijklmnop",
+                Kind::Playlist,
+            ),
+            ("https://music.youtube.com/browse/MPREb_abc", Kind::Album),
+            (
+                "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv",
+                Kind::Artist,
+            ),
+        ] {
+            assert_eq!(parse_shared_text(input).unwrap().kind, kind);
+        }
+        for input in [
+            "file:///tmp/a",
+            "intent://youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ",
+            "https://evil.test@youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com:443/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/a/../watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&v=bbbbbbbbbbb",
+            "https://youtu.be/dQw4w9WgXcQ%2f",
+            "https://www.youtube.com/playlist?list=local:123",
+            "https://youtu.be/dQw4w9WgXcQ https://youtu.be/bbbbbbbbbbb",
+        ] {
+            assert!(parse_shared_text(input).is_none(), "{input}");
+        }
+        assert_eq!(
+            DeepLink::parse("flowy://liste/PLabcdefghijklmnop")
+                .unwrap()
+                .kind,
+            Kind::Playlist
+        );
+        assert!(DeepLink::parse("flowy://playlist/../../foo").is_none());
     }
 
     #[test]

@@ -253,7 +253,7 @@ msgstr "Fluide"
 msgid "Akıllı geçişler"
 msgstr "Transitions intelligentes"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/prefs.rs
 msgid "Akıllı karıştır"
 msgstr "Lecture aléatoire intelligente"
 
@@ -935,7 +935,7 @@ msgstr[1] "Lecture des titres aimés… {n} titres"
 msgid "Beğenilenlerden liste yap"
 msgstr "Créer une playlist depuis les titres aimés"
 
-#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Beğenilenlere ekle"
 msgstr "Ajouter aux titres aimés"
 
@@ -1325,7 +1325,7 @@ msgstr "Cette suggestion ne sera plus affichée"
 msgid "Bu öneri bu gizli oturumda gösterilmeyecek"
 msgstr "Cette suggestion ne sera pas affichée dans cette session privée"
 
-#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bu öneriyi kaldır"
 msgstr "Retirer cette suggestion"
 
@@ -1577,7 +1577,7 @@ msgstr "Impossible d’effacer l’historique d’écoute"
 msgid "Dinleme geçmişini temizle"
 msgstr "Effacer l’historique d’écoute"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme istatistikleri"
 msgstr "Statistiques d’écoute"
 
@@ -1725,7 +1725,7 @@ msgstr "Autoriser les autres appareils à contrôler la lecture sur ce télépho
 msgid "Diğer sekmelere göz at."
 msgstr "Consultez les autres onglets."
 
-#: crates/flowy-app/ui/components/cards.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/cards.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint
 msgid "Diğer seçenekler"
 msgstr "Plus d’options"
 
@@ -2409,7 +2409,7 @@ msgstr "Taille du cache d’images"
 msgid "Görsel önbelleğini temizle"
 msgstr "Vider le cache d’images"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görünüm"
 msgstr "Apparence"
 
@@ -2781,7 +2781,7 @@ msgstr "Aucun"
 msgid "Hız ve ton"
 msgstr "Vitesse et tonalité"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız, ton ve döngü"
 msgstr "Vitesse, tonalité et boucle"
 
@@ -2817,7 +2817,7 @@ msgstr "Gelée, sobre ou désactivé. Les réglages Windows et de performance pe
 msgid "Kalan süre: {}"
 msgstr "Temps restant : {}"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint
 msgid "Kalan: "
 msgstr "Restant : "
 
@@ -3635,7 +3635,7 @@ msgstr "Pour toute la playlist : ouvrez-la dans Spotify → Ctrl+A → Ctrl+C �
 msgid "Listeye bir ad ver."
 msgstr "Donnez un nom à la playlist."
 
-#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/mod.rs
 msgid "Listeye ekle"
 msgstr "Ajouter à la playlist"
 
@@ -5065,7 +5065,7 @@ msgstr "Saisissez le code dans votre navigateur et autorisez la connexion."
 msgid "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
 msgstr "Les versions portables ne se mettent pas à jour automatiquement ; téléchargez les nouvelles versions depuis GitHub."
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
 msgstr "Répéter un titre"
 
@@ -5089,7 +5089,7 @@ msgstr "Avant le nettoyage des doublons"
 msgid "Tekrarcı"
 msgstr "Adepte de la répétition"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarla"
 msgstr "Répéter"
 
@@ -5101,7 +5101,7 @@ msgstr "Impossible de chercher les doublons"
 msgid "Tekrarları bul"
 msgstr "Trouver les doublons"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarı kapat"
 msgstr "Désactiver la répétition"
 
@@ -5237,13 +5237,9 @@ msgstr "Sur une connexion adaptée, met en cache l’audio du titre suivant. L�
 msgid "Uyku zamanlayıcısı"
 msgstr "Minuteur de veille"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Uyku zamanlayıcısı "
 msgstr "Minuteur de veille "
-
-#: crates/flowy-app/ui/phone.slint
-msgid "Uyku zamanlayıcısı açık"
-msgstr "Minuteur de veille activé"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Uyku zamanlayıcısı sönümleme süresi"
@@ -5749,7 +5745,7 @@ msgstr "Touche pour installer"
 msgid "Yüklenemedi"
 msgstr "Échec du chargement"
 
-#: crates/flowy-app/ui/components/page_parts.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/library.slint
 msgid "Yükleniyor"
 msgstr "Chargement"
 
@@ -5773,7 +5769,7 @@ msgstr "De la neige dans la barre du lecteur au Nouvel An, une légère lueur su
 msgid "Yılbaşında çalar çubuğunda kar."
 msgstr "De la neige sur la barre du lecteur au Nouvel An."
 
-#: crates/flowy-app/src/pages/controller/statistics.rs
+#: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Yılın özeti"
 msgstr "Bilan de l'année"
 
@@ -6429,6 +6425,10 @@ msgstr "Copie hors ligne supprimée"
 msgid "Çevrimdışı kopyayı kaldır"
 msgstr "Supprimer la copie hors ligne"
 
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Çevrimdışı mod"
+msgstr "Mode hors ligne"
+
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid "Çevrimdışı — indirilmedi"
 msgstr "Hors ligne — non téléchargé"
@@ -6549,7 +6549,7 @@ msgstr "Titre précédent"
 msgid "Öne çıkan söz satırı yumuşakça büyür."
 msgstr "La ligne de paroles mise en avant grandit doucement."
 
-#: crates/flowy-app/ui/components/buttons.slint
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/phone.slint
 msgid "Öneri"
 msgstr "Recommandation"
 
@@ -6785,7 +6785,7 @@ msgstr "Annuler"
 msgid "İptal ediliyor…"
 msgstr "Annulation…"
 
-#: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/sidebar.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "İstatistikler"
 msgstr "Statistiques"
 
@@ -6857,7 +6857,7 @@ msgstr "Lecture des informations des titres depuis Spotify avant la recherche su
 msgid "Şarkı bitince"
 msgstr "À la fin du titre"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint
 msgid "Şarkı bitince duracak."
 msgstr "S’arrêtera à la fin du titre."
 

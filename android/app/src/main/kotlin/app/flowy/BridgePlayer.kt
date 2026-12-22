@@ -44,6 +44,9 @@ class BridgePlayer(looper: Looper, private val onWantPlay: () -> Boolean) : Simp
             .setIsPlayable(true)
         // Oturum meta verisine yalnız uzak (https) kapak adresi girer; yerel dosya yolu dışarı verilmez.
         if (s.artUri.startsWith("https://")) meta.setArtworkUri(Uri.parse(s.artUri))
+        else if (s.artUri.startsWith("file://")) {
+            MediaArtwork.dataFor(s.artUri)?.let { meta.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+        }
         val item = MediaItemData.Builder(s.key)
             .setMediaItem(MediaItem.Builder().setMediaId(s.key).setMediaMetadata(meta.build()).build())
             .setMediaMetadata(meta.build())

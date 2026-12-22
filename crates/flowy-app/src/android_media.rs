@@ -23,12 +23,13 @@ pub struct MediaSnapshot {
     pub duration_ms: i64,
     pub position_ms: i64,
     pub playing: bool,
+    pub liked: bool,
     pub has_next: bool,
     pub has_prev: bool,
 }
 
 /// Oturumdan gelen komutlar.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MediaCommand {
     Play,
     Pause,
@@ -36,6 +37,13 @@ pub enum MediaCommand {
     Prev,
     Seek(u64),
     Stop,
+    /// Beğeni/kaydet: hedef parça anahtarı ve istenen durum. Kullanıcının dokunduğu andaki
+    /// parça gösterildiği için çalan parça bu arada değiştiyse komut yürütülmez; uygulama
+    /// içindeki kalple aynı kurallar (bilgisayar beğenisi, yinelenen komut) işler.
+    SetLike {
+        key: String,
+        liked: bool,
+    },
     /// Başka bir uygulama sesi geçici kıstırıyor (ses odağı): sesi kıs / eski düzeye döndür.
     Duck(bool),
 }
@@ -53,6 +61,7 @@ const RESYNC: std::time::Duration = std::time::Duration::from_secs(10);
 struct Hub {
     handle: Option<ControllerHandle>,
     snap: MediaSnapshot,
+    track: Option<flowy_plugin_api::Track>,
     /// Sink'e son bildirilen konum ve anı (çalarken ileri sararak tahmin edilir).
     pushed_pos: i64,
     pushed_at: Instant,
@@ -67,6 +76,7 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
     let mut g = HUB.lock().unwrap_or_else(|e| e.into_inner());
     let hub = g.get_or_insert_with(|| Hub {
         handle: None,
+        track: None,
         snap: MediaSnapshot {
             has_prev: true,
             duration_ms: -1,
@@ -150,12 +160,18 @@ pub fn teardown() {
             ..Default::default()
         };
         h.force_position = false;
+        h.track = None;
         (handle, push(h))
     });
     if let Some(handle) = handle {
         handle.send(AppCommand::Shutdown);
     }
     emit(out);
+}
+
+/// Kalp dolu mu: çekirdeğin beğenisi ya da bağlı bilgisayarın beğenisi.
+fn heart_for_session(key: &str, core_liked: bool) -> bool {
+    crate::pages::library::heart_filled(key, core_liked)
 }
 
 fn push(h: &mut Hub) -> Option<MediaSnapshot> {
@@ -181,6 +197,7 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
         CoreEvent::NowPlaying(np) => {
             let before = h.snap.clone();
             let playing = np.state == PlaybackState::Playing;
+            h.track = np.track.clone();
             match np.track.as_ref() {
                 Some(t) => {
                     let key = flowy_core::track_key(t);
@@ -189,6 +206,8 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
                         h.snap.duration_ms = t.duration_ms.map(|d| d as i64).unwrap_or(-1);
                     }
                     h.snap.has_track = true;
+                    // Uygulamadaki kalple aynı: bilgisayardan gelen beğeni de dolu sayılır.
+                    h.snap.liked = heart_for_session(&key, np.liked);
                     h.snap.key = key;
                     h.snap.title = t.title.clone();
                     h.snap.artist = t.artist_line();
@@ -209,6 +228,14 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
             h.snap.playing = playing && h.snap.has_track;
             if h.snap != before {
                 // Durum/parça değişti: konum tahmini taze değilse de yeniden başlar.
+                return push(h);
+            }
+            None
+        }
+        CoreEvent::LikedChanged { key, liked } if *key == h.snap.key => {
+            let liked = heart_for_session(key, *liked);
+            if h.snap.liked != liked {
+                h.snap.liked = liked;
                 return push(h);
             }
             None
@@ -267,14 +294,27 @@ fn art_for_session(url: &str) -> String {
     url.to_string()
 }
 
+/// Beğeni komutunun hedefi şu an çalan parça mı?
+pub fn like_target_is_current(current: Option<&str>, target: &str) -> bool {
+    !target.is_empty() && current == Some(target)
+}
+
 /// Oturumdan gelen komut: aynı denetleyiciye gider. Oynat/duraklat/durdur denetleyicinin güncel
 /// durumuna göre karar veren (idempotent) komutlardır; gecikmiş bir anlık görüntü onları ters çevirmez.
 pub fn command(cmd: MediaCommand) {
-    let handle = with(|h| h.handle.clone());
+    let (handle, track) = with(|h| (h.handle.clone(), h.track.clone()));
     let Some(handle) = handle else { return };
     match cmd {
         MediaCommand::Play => handle.send(AppCommand::Play),
         MediaCommand::Pause | MediaCommand::Stop => handle.send(AppCommand::Pause),
+        MediaCommand::SetLike { key, liked } => {
+            // Hedef parça artık çalan değilse hiçbir şey yapılmaz (gecikmiş dokunuş başka
+            // parçanın beğenisini değiştirmesin). Kurallar arayüz iş parçacığında, uygulamadaki
+            // kalple aynı yoldan işler.
+            if like_target_is_current(track.as_ref().map(flowy_core::track_key).as_deref(), &key) {
+                crate::bridge::post(move |sh| sh.set_like(&key, liked));
+            }
+        }
         MediaCommand::Next => handle.send(AppCommand::Next),
         MediaCommand::Prev => handle.send(AppCommand::Prev),
         MediaCommand::Seek(ms) => {
@@ -296,6 +336,7 @@ mod tests {
     fn hub() -> Hub {
         Hub {
             handle: None,
+            track: None,
             snap: MediaSnapshot {
                 has_prev: true,
                 duration_ms: -1,
@@ -400,6 +441,15 @@ mod tests {
         );
         assert!(s.is_some());
         assert!(!h.force_position);
+    }
+
+    #[test]
+    fn like_target_must_be_the_current_track() {
+        assert!(like_target_is_current(Some("ytmusic:a"), "ytmusic:a"));
+        // Gecikmiş kaydet: ekranda A vardı, çalan artık B.
+        assert!(!like_target_is_current(Some("ytmusic:b"), "ytmusic:a"));
+        assert!(!like_target_is_current(None, "ytmusic:a"));
+        assert!(!like_target_is_current(Some(""), ""));
     }
 
     #[test]

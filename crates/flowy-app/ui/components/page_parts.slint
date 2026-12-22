@@ -639,9 +639,9 @@ export component CardGrid inherits AutoFlickable {
     mouse-drag-pan-enabled: false;
     in property <bool> dense: false;
     property <length> min-cell: root.dense ? 128px : 188px;
-    property <int> cols: Phone.active ? max(1, floor((self.width + 8px) / 176px)) : clamp(floor((self.width + 8px) / root.min-cell), 2, 9);
-    property <length> cell-w: Phone.active ? 176px : (self.width + 8px) / root.cols;
-    property <length> cell-h: Phone.active ? 228px : root.cell-w + 52px;
+    property <int> cols: Phone.active ? max(1, floor((self.width + 8px) / (root.dense ? 116px : 176px))) : clamp(floor((self.width + 8px) / root.min-cell), 2, 9);
+    property <length> cell-w: Phone.active && !root.dense ? 176px : (self.width + 8px) / root.cols;
+    property <length> cell-h: root.cell-w + 52px;
     content-height: ceil(root.items.length / root.cols) * root.cell-h + Theme.sp-16;
 
     for it[i] in root.items: ArtCard {

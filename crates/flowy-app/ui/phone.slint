@@ -1,6 +1,6 @@
 import { Theme, Motion, Settings, Phone, Animations } from "theme.slint";
-import { AppState, NowState, Page, SettingsState, SaveSheet, Pages, OptionSheet } from "state.slint";
-import { IconButton, PlayButton, ModeButton } from "components/buttons.slint";
+import { AppState, NowState, Page, SettingsState, SaveSheet, Pages, OptionSheet, AudioState } from "state.slint";
+import { IconButton, PlayButton, ModeButton, ShuffleButton } from "components/buttons.slint";
 import { Slider } from "components/slider.slint";
 import { SongCover, SongIdentity } from "components/song_motion.slint";
 import { SwipeDeck } from "components/swipe.slint";
@@ -269,21 +269,26 @@ component NpCard inherits Rectangle {
 // Karıştır, önceki, büyük yuvarlak oynat, sonraki, uyku zamanlayıcısı.
 component NpControls inherits Rectangle {
     in property <length> play-size: 72px;
+    // Dar ekranda (örn. 320 dp) düğmeler orantılı küçülür; sabit genişlik taşmaz (öğe toplamı 280 px).
+    property <float> fit: min(1.0, self.width / 288px);
     HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
         alignment: space-between;
-        IconButton {
-            size: 48px;
-            icon-size: 24px;
+        ShuffleButton {
+            width: 48px * root.fit;
+            height: 48px * root.fit;
             y: (parent.height - self.height) / 2;
-            icon: @image-url("icons/shuffle.svg");
-            active: AppState.now.shuffle-mode != 0;
-            show-dot: true;
-            label: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı") : @tr("Karıştırma açık");
+            mode: AppState.now.shuffle-mode;
+            enabled: AppState.now.has-track;
+            tip: AppState.now.shuffle-mode == 2 ? @tr("Akıllı karıştır") : AppState.now.shuffle-mode == 1 ? @tr("Karıştırma açık") : @tr("Karıştırma kapalı");
             clicked => { AppState.toggle-shuffle(); }
         }
         IconButton {
-            size: 56px;
-            icon-size: 30px;
+            size: 56px * root.fit;
+            icon-size: 30px * root.fit;
             y: (parent.height - self.height) / 2;
             icon: @image-url("icons/skip-back-fill.svg");
             label: @tr("Önceki");
@@ -291,29 +296,29 @@ component NpControls inherits Rectangle {
         }
         PlayButton {
             y: (parent.height - self.height) / 2;
-            width: root.play-size;
-            height: root.play-size;
-            border-radius: root.play-size / 2;
-            glyph: root.play-size * 0.4;
+            width: root.play-size * root.fit;
+            height: root.play-size * root.fit;
+            border-radius: root.play-size * root.fit / 2;
+            glyph: root.play-size * root.fit * 0.4;
             playing: AppState.now.playing;
             clicked => { AppState.toggle-play(); }
         }
         IconButton {
-            size: 56px;
-            icon-size: 30px;
+            size: 56px * root.fit;
+            icon-size: 30px * root.fit;
             y: (parent.height - self.height) / 2;
             icon: @image-url("icons/skip-forward-fill.svg");
             label: @tr("Sonraki");
             clicked => { AppState.next(); }
         }
         IconButton {
-            size: 48px;
-            icon-size: 24px;
+            size: 48px * root.fit;
+            icon-size: 24px * root.fit;
             y: (parent.height - self.height) / 2;
             icon: @image-url("icons/moon.svg");
             active: AppState.sleep-active;
             show-dot: true;
-            label: AppState.sleep-active ? @tr("Uyku zamanlayıcısı açık") : @tr("Uyku zamanlayıcısı");
+            label: AppState.sleep-active ? @tr("Uyku zamanlayıcısı ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı");
             clicked => { OptionSheet.show-sleep(); }
         }
     }
@@ -321,33 +326,65 @@ component NpControls inherits Rectangle {
 
 // Alt satır: cihaz seçici (solda), paylaş + kuyruk (sağda).
 component NpLower inherits Rectangle {
+    // Öneri düğmesi açıkken en çok 324 px gerekir: dar ekranda düğmeler orantılı küçülür.
+    property <float> fit: min(1.0, self.width / 324px);
     HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        spacing: 0px;
         alignment: space-between;
-        IconButton {
-            size: 48px;
-            icon-size: 24px;
-            y: (parent.height - self.height) / 2;
-            icon: @image-url("icons/monitor.svg");
-            label: @tr("Cihazlar");
-            clicked => {
-                Phone.now-open = false;
-                SettingsState.phone-section = 14;
-                AppState.navigate(Page.settings, "");
+        HorizontalLayout {
+            IconButton {
+                size: 48px * root.fit;
+                icon-size: 24px * root.fit;
+                icon: @image-url("icons/monitor.svg");
+                label: @tr("Cihazlar");
+                clicked => {
+                    Phone.now-open = false;
+                    SettingsState.phone-section = 14;
+                    AppState.navigate(Page.settings, "");
+                }
+            }
+            IconButton {
+                size: 48px * root.fit;
+                icon-size: 24px * root.fit;
+                icon: @image-url("icons/gauge.svg");
+                label: @tr("Hız, ton ve döngü");
+                active: AudioState.tuned || AudioState.loop-active;
+                clicked => { AudioState.tune-open = true; }
+            }
+            ModeButton {
+                width: 44px * root.fit;
+                height: 44px * root.fit;
+                kind: "repeat";
+                state: AppState.now.repeat;
+                badge: AppState.now.repeat == 2 ? "1" : "";
+                enabled: AppState.now.has-track;
+                label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
+                clicked => { AppState.cycle-repeat(); }
+            }
+            if AppState.now.recommended: IconButton {
+                size: 44px * root.fit;
+                icon: @image-url("icons/sparkles.svg");
+                label: @tr("Öneri");
+                clicked => { OptionSheet.show("now-recommendation", @tr("Öneri"), [AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle"), @tr("Bu öneriyi kaldır")], -1); }
             }
         }
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 0px;
             IconButton {
-                size: 48px;
-                icon-size: 24px;
+                size: 48px * root.fit;
+                icon-size: 24px * root.fit;
                 y: (parent.height - self.height) / 2;
                 icon: @image-url("icons/share-2.svg");
                 label: @tr("Paylaş");
                 clicked => { NowState.share-now(); }
             }
             IconButton {
-                size: 48px;
-                icon-size: 24px;
+                size: 48px * root.fit;
+                icon-size: 24px * root.fit;
                 y: (parent.height - self.height) / 2;
                 icon: @image-url("icons/list-music.svg");
                 label: @tr("Kuyruk");
@@ -425,6 +462,7 @@ export component PhoneNowPlaying inherits Rectangle {
 
     // --- Üst satır ---
     header := Rectangle {
+        visible: !root.landscape;
         x: root.left-inset + 8px;
         y: root.top-inset + 4px - root.scroll;
         width: root.width - root.left-inset - root.right-inset - 16px;
@@ -442,7 +480,7 @@ export component PhoneNowPlaying inherits Rectangle {
         Text {
             x: 56px;
             width: parent.width - 112px;
-            text: NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+            text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + " " + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
             font-size: Theme.fs-15;
             font-weight: 600;
             color: Theme.text;
@@ -649,7 +687,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 }
                 Text {
                     horizontal-stretch: 1;
-                    text: NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+                    text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + " " + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
                     font-size: Theme.fs-13;
                     font-weight: 600;
                     color: Theme.text;
