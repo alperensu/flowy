@@ -235,9 +235,9 @@ fn a_handoff_is_acknowledged_only_when_something_playable_was_taken() {
             ms: 0,
             playing: true,
             repeat: flowy_core::RepeatMode::Off,
-            accepted: Some(flowy_core::HandoffAck(Arc::new(move |ok| {
+            accepted: Some(flowy_core::HandoffAck::done_only(move |ok| {
                 let _ = tx.send(ok);
-            }))),
+            })),
         });
         rx.recv_timeout(Duration::from_secs(3)).unwrap()
     };
@@ -249,12 +249,13 @@ fn a_handoff_is_acknowledged_only_when_something_playable_was_taken() {
     assert!(ack(vec![common::track("ok")]));
 }
 
-/// M1: the handoff snapshot (queue, play state, repeat, generation) is read in one step and is
-/// refused as a whole during a private session.
+/// M1/Y4/Y6: the handoff snapshot (queue, play state, repeat, play start, private period) is
+/// read in one step, is refused as a whole during a private session or a preview, and a pause
+/// meant for one play never pauses another one (not even of the same track).
 #[test]
-fn the_handoff_snapshot_is_atomic_and_never_leaves_a_private_session() {
+fn the_handoff_snapshot_is_atomic_scoped_to_one_play_and_never_leaves_a_private_session() {
     let r = rig();
-    r.play(&["a", "b"]);
+    r.play(&["a", "a", "b"]);
     r.sink
         .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
     let snap = |r: &Rig| {
@@ -262,13 +263,103 @@ fn the_handoff_snapshot_is_atomic_and_never_leaves_a_private_session() {
         r.handle.send(AppCommand::SnapshotHandoff(tx));
         rx.recv_timeout(Duration::from_secs(3)).unwrap()
     };
-    let s = snap(&r).expect("a snapshot while playing");
-    assert_eq!(s.queue.tracks.first().map(|t| t.id.as_str()), Some("a"));
-    assert_eq!(s.playback_gen, r.handle.playback_gen());
+    let allowed = |r: &Rig, epoch: u64| {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        r.handle.send(AppCommand::HandoffStillAllowed {
+            private_epoch: epoch,
+            reply: tx,
+        });
+        rx.recv_timeout(Duration::from_secs(3)).unwrap()
+    };
+    let s1 = snap(&r).expect("a snapshot while playing");
+    assert_eq!(s1.queue.tracks.first().map(|t| t.id.as_str()), Some("a"));
+    assert!(allowed(&r, s1.private_epoch));
+    // The same track starts again (the queue holds it twice): a new play, a new start id.
+    r.handle.send(AppCommand::Next);
+    let s2 = snap(&r).unwrap();
+    assert_eq!(s2.queue.tracks[0].id, "a");
+    assert_ne!(s1.start_gen, s2.start_gen);
+    // A pause meant for the first play does nothing now.
+    r.handle.send(AppCommand::PauseIfHandedOff {
+        start_gen: s1.start_gen,
+        private_epoch: s1.private_epoch,
+    });
+    assert!(snap(&r).is_some());
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Pause))
+    );
+    // A private session: no snapshot, the old period is no longer allowed, and a pause meant
+    // for the period before it does nothing.
     r.handle.send(AppCommand::SetPrivateSession(true));
     assert!(snap(&r).is_none());
+    assert!(!allowed(&r, s2.private_epoch));
     r.handle.send(AppCommand::SetPrivateSession(false));
+    let s3 = snap(&r).expect("a snapshot after the private session");
+    assert!(s3.private_epoch > s2.private_epoch);
+    assert!(!allowed(&r, s2.private_epoch));
+    r.handle.send(AppCommand::PauseIfHandedOff {
+        start_gen: s3.start_gen,
+        private_epoch: s2.private_epoch,
+    });
     assert!(snap(&r).is_some());
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Pause)),
+        "a pause meant for the period before the private session must do nothing"
+    );
+    // The matching play and period pause (once the engine reports the play as running).
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(3);
+    while !snap(&r).is_some_and(|s| s.playing) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    r.handle.send(AppCommand::PauseIfHandedOff {
+        start_gen: s3.start_gen,
+        private_epoch: s3.private_epoch,
+    });
+    r.sink
+        .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
+    // A preview plays another queue than the one saved: nothing is handed over.
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.sink.wait_for(
+        "preview load",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("p.m4a")),
+    );
+    assert!(snap(&r).is_none());
+}
+
+/// Y3: the handoff's commit is the last decision before the queue changes; when it refuses,
+/// the playing queue stays and the ack reports "not taken".
+#[test]
+fn a_refused_handoff_commit_leaves_the_queue_alone() {
+    let r = rig();
+    r.play(&["keep"]);
+    r.sink
+        .wait_for("first load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::PlayHandoff {
+        tracks: vec![track("new")],
+        start: 0,
+        ms: 0,
+        playing: true,
+        repeat: flowy_core::RepeatMode::Off,
+        accepted: Some(flowy_core::HandoffAck {
+            commit: Arc::new(|| false),
+            done: Arc::new(move |ok| {
+                let _ = tx.send(ok);
+            }),
+        }),
+    });
+    assert!(!rx.recv_timeout(Duration::from_secs(3)).unwrap());
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(!r.sink.loads().iter().any(|u| u.ends_with("new.m4a")));
 }
 
 #[test]

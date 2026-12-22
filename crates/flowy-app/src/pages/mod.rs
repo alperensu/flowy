@@ -730,7 +730,7 @@ impl PlaylistRoute {
             let view = match (parts.next(), parts.next(), parts.next()) {
                 (None, _, _) => LanView::All,
                 (Some("likes"), None, _) => LanView::Likes,
-                (Some("p"), Some(p), None) if flowy_store::is_uuid_like(p) => {
+                (Some("p"), Some(p), None) if flowy_store::is_lan_list_id(p) => {
                     LanView::Playlist(p.to_string())
                 }
                 _ => return None,

@@ -1076,9 +1076,61 @@ impl Store {
         playlist_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<EffectiveEntry>> {
-        let mut list = self.lan_mirror_entries_raw(host_id, playlist_id)?;
         let ops = self.overlay_ops(host_id);
-        for op in &ops {
+        self.lan_effective_entries_with(host_id, playlist_id, limit, &ops)
+    }
+
+    /// The first `limit` effective entries of each of `playlist_ids` (cover generation): the
+    /// device's pending operations are read and parsed once for all lists, and a list no
+    /// operation touches is read with a SQL `LIMIT` only.
+    pub fn lan_effective_heads(
+        &self,
+        host_id: &str,
+        playlist_ids: &[String],
+        limit: usize,
+    ) -> anyhow::Result<std::collections::HashMap<String, Vec<String>>> {
+        let ops = self.overlay_ops(host_id);
+        let mut out = std::collections::HashMap::new();
+        for id in playlist_ids {
+            let heads = self
+                .lan_effective_entries_with(host_id, id, limit, &ops)?
+                .into_iter()
+                .map(|e| e.json)
+                .collect();
+            out.insert(id.clone(), heads);
+        }
+        Ok(out)
+    }
+
+    fn lan_effective_entries_with(
+        &self,
+        host_id: &str,
+        playlist_id: &str,
+        limit: usize,
+        ops: &[LibraryOp],
+    ) -> anyhow::Result<Vec<EffectiveEntry>> {
+        let limit = limit.min(Self::MAX_MIRROR_LIST_ENTRIES);
+        let touched = ops.iter().any(|op| {
+            matches!(
+                op,
+                LibraryOp::EntriesAdd { playlist_id: pl, .. }
+                    | LibraryOp::EntryRemove { playlist_id: pl, .. }
+                    | LibraryOp::EntryMove { playlist_id: pl, .. }
+                    | LibraryOp::PlaylistDelete { playlist_id: pl }
+                    if pl == playlist_id
+            )
+        });
+        // No pending operation changes this list: the first rows are all that is read.
+        let mut list = self.lan_mirror_entries_limited(
+            host_id,
+            playlist_id,
+            if touched {
+                Self::MAX_MIRROR_LIST_ENTRIES
+            } else {
+                limit
+            },
+        )?;
+        for op in ops {
             match op {
                 LibraryOp::EntriesAdd {
                     playlist_id: pl,

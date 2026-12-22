@@ -230,26 +230,32 @@ pub fn apply_at_core(
         return CmdOutcome::TargetOffline;
     };
     execute_at_core(exec, Duration::from_secs(5), move |check| {
-        // "Uygulandı" ancak çekirdek çalınabilir bir sırayı gerçekten kabul edince söylenir:
-        // izin/son tarih denetimi yalnız `judge`, sonucu kabul bildirimi (`accepted`) verir.
-        let done = check.clone();
+        // Hazırlık (depo okumaları) ile geri dönülemez uygulama ayrıdır: ilk bakış yalnız
+        // reddedileni erkenden bildirir; izin, son tarih ve bekleyenin vazgeçmesi çekirdekte,
+        // sıra değişmeden hemen önce `commit` ile tek geçişte karara bağlanır. Uygulandıysa
+        // gönderen hiçbir zaman "süresi doldu" yanıtı almaz; sonucu (`Applied` ya da
+        // `Unplayable`) çekirdek kabulden sonra bildirir.
+        let (commit, done) = (check.clone(), check.clone());
         let cmd = AppCommand::PlayHandoff {
             tracks,
             start,
             ms,
             playing,
             repeat,
-            accepted: Some(HandoffAck(Arc::new(move |ok| {
-                done.finish(if ok {
-                    CmdOutcome::Applied
-                } else {
-                    CmdOutcome::Unplayable
-                });
-            }))),
+            accepted: Some(HandoffAck {
+                commit: Arc::new(move || commit.commit(0)),
+                done: Arc::new(move |ok| {
+                    done.finish(if ok {
+                        CmdOutcome::Applied
+                    } else {
+                        CmdOutcome::Unplayable
+                    });
+                }),
+            }),
         };
         handle.try_send(AppCommand::Guarded {
             cmd: Box::new(cmd),
-            guard: CommandGuard(Arc::new(move |current_gen| check.judge(current_gen))),
+            guard: CommandGuard(Arc::new(move |current_gen| check.precheck(current_gen))),
         })
     })
 }
@@ -365,21 +371,31 @@ pub fn install(ui: &crate::AppWindow) {
     let st = ui.global::<crate::HandoffState>();
     let weak = ui.as_weak();
     st.on_refresh(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let rows = targets();
-        let st = ui.global::<crate::HandoffState>();
-        st.set_targets(ModelRc::new(VecModel::from(
-            rows.iter()
-                .map(|r| crate::HandoffTarget {
-                    key: r.key.as_str().into(),
-                    label: r.label.as_str().into(),
-                })
-                .collect::<Vec<_>>(),
-        )));
-        let mut options: Vec<SharedString> = rows.iter().map(|r| r.label.as_str().into()).collect();
-        options.push(crate::i18n::t("Cihaz ayarları").into());
-        st.set_sheet_options(ModelRc::new(VecModel::from(options)));
-        SHOWN.with(|s| *s.borrow_mut() = rows);
+        // Cihaz okumaları (depo + kilitler) arayüz iş parçacığında yapılmaz: hedefler işçide
+        // okunur, model olay döngüsünde kurulur.
+        let weak = weak.clone();
+        std::thread::Builder::new()
+            .name("flowy-handoff-targets".into())
+            .spawn(move || {
+                let rows = targets();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    let st = ui.global::<crate::HandoffState>();
+                    st.set_targets(ModelRc::new(VecModel::from(
+                        rows.iter()
+                            .map(|r| crate::HandoffTarget {
+                                key: r.key.as_str().into(),
+                                label: r.label.as_str().into(),
+                            })
+                            .collect::<Vec<_>>(),
+                    )));
+                    let mut options: Vec<SharedString> =
+                        rows.iter().map(|r| r.label.as_str().into()).collect();
+                    options.push(crate::i18n::t("Cihaz ayarları").into());
+                    st.set_sheet_options(ModelRc::new(VecModel::from(options)));
+                    SHOWN.with(|s| *s.borrow_mut() = rows);
+                });
+            })
+            .ok();
     });
     st.on_pick(move |i| {
         let row = SHOWN.with(|s| {
@@ -424,11 +440,11 @@ fn send(key: &str, label: &str) -> String {
     } else {
         return t("Cihaz bulunamadı").to_string();
     };
-    // Gizlilik denetimi, sıra, çalma durumu ve çalma nesli çekirdekte tek komutla alınır.
-    let Some((snap, private_epoch)) = crate::lan_live::playback_snapshot() else {
+    // Gizlilik denetimi, sıra, çalma durumu, çalma başlangıcı ve özel oturum dönemi çekirdekte
+    // tek komutla alınır.
+    let Some(snap) = crate::lan_live::playback_snapshot() else {
         return t("Devredilecek bir şey çalmıyor").to_string();
     };
-    let sent_gen = snap.playback_gen;
     let payload = match build_payload(&snap.queue, snap.playing, snap.repeat, &peer) {
         Ok(p) => p,
         Err(BuildError::Nothing) => return t("Devredilecek bir şey çalmıyor").to_string(),
@@ -437,16 +453,25 @@ fn send(key: &str, label: &str) -> String {
         }
     };
     let done = || tf("Çalma “{name}” cihazında sürüyor", &[("name", &label)]);
-    // Özel oturum anlık görüntüden sonra açıldıysa devir hiç gönderilmez.
-    if crate::lan_live::private_epoch() != private_epoch {
+    let no_answer = || {
+        tf(
+            "“{name}” yanıt vermedi; çalma burada sürüyor",
+            &[("name", &label)],
+        )
+    };
+    // Teslimden önce: özel oturum bu arada başladıysa devir hiç gönderilmez.
+    if !crate::lan_live::handoff_still_allowed(&snap) {
         return t("Devredilecek bir şey çalmıyor").to_string();
     }
     match peer {
         Peer::Host { host_id } => {
             match crate::lan_live::send_handoff_to_host(&service, &host_id, payload) {
                 Ok(CmdOutcome::Applied) => {
-                    // Yalnız gönderdiğimiz parça hâlâ çalıyorsa duraklar.
-                    crate::lan_live::pause_here_if_current(sent_gen);
+                    // Yalnız gönderdiğimiz çalma hâlâ sürüyorsa (aynı başlangıç, aynı özel
+                    // oturum dönemi) duraklar.
+                    if snap.playing {
+                        crate::lan_live::pause_here_if_handed_off(&snap);
+                    }
                     done()
                 }
                 Ok(CmdOutcome::Unplayable) => tf(
@@ -456,10 +481,7 @@ fn send(key: &str, label: &str) -> String {
                 Ok(CmdOutcome::Denied) => {
                     t("Bilgisayar çalmayı devralmaya izin vermiyor.").to_string()
                 }
-                Ok(_) => tf(
-                    "“{name}” yanıt vermedi; çalma burada sürüyor",
-                    &[("name", &label)],
-                ),
+                Ok(_) => no_answer(),
                 Err(flowy_lan::LanError::Refused(code)) if code == "control_off" => {
                     t("Bilgisayar çalmayı devralmaya izin vermiyor.").to_string()
                 }
@@ -467,61 +489,53 @@ fn send(key: &str, label: &str) -> String {
             }
         }
         Peer::Device { device_id, .. } => {
-            let current = payload.tracks[0].clone();
-            let want_playing = payload.playing;
             let sent_at = Instant::now();
-            if let Err(e) = service.host().send_handoff(&device_id, payload) {
-                return match e {
-                    flowy_lan::SendError::Denied => {
-                        t("Cihaz çalmayı devralmaya izin vermiyor.").to_string()
-                    }
-                    flowy_lan::SendError::Unsupported => {
-                        t("Bu cihaz çalma devrini desteklemiyor; uygulamasını güncelleyin.")
-                            .to_string()
-                    }
-                    _ => tf("“{name}” cihazına ulaşılamadı", &[("name", &label)]),
-                };
-            }
-            // Telefon devri çaldığını bildirene kadar (en çok birkaç saniye) beklenir.
+            let ticket = match service.host().send_handoff(&device_id, payload) {
+                Ok(t) => t,
+                Err(e) => {
+                    return match e {
+                        flowy_lan::SendError::Denied => {
+                            t("Cihaz çalmayı devralmaya izin vermiyor.").to_string()
+                        }
+                        flowy_lan::SendError::Unsupported => {
+                            t("Bu cihaz çalma devrini desteklemiyor; uygulamasını güncelleyin.")
+                                .to_string()
+                        }
+                        _ => tf("“{name}” cihazına ulaşılamadı", &[("name", &label)]),
+                    };
+                }
+            };
+            // Telefonun gerçek sonucu (bu devrin oturumuna ve numarasına bağlı) beklenir.
             while sent_at.elapsed() < CONFIRM_WAIT {
                 std::thread::sleep(Duration::from_millis(250));
-                // Özel oturum açıldı: henüz alınmamış devir geri çekilir, bu cihaz çalmayı sürdürür.
-                if crate::lan_live::private_epoch() != private_epoch {
-                    service.host().cancel_handoffs(&device_id);
-                    return tf(
-                        "“{name}” yanıt vermedi; çalma burada sürüyor",
-                        &[("name", &label)],
-                    );
+                if let Some(outcome) = service.host().handoff_result(&ticket) {
+                    return match outcome {
+                        CmdOutcome::Applied => {
+                            if snap.playing {
+                                crate::lan_live::pause_here_if_handed_off(&snap);
+                            }
+                            done()
+                        }
+                        CmdOutcome::Unplayable => tf(
+                            "“{name}” cihazında çalınabilir şarkı yok; çalma burada sürüyor",
+                            &[("name", &label)],
+                        ),
+                        _ => t("Cihaz çalmayı devralmaya izin vermiyor.").to_string(),
+                    };
                 }
-                if let Some(p) = service.host().device_presence(&device_id)
-                    && p.age < sent_at.elapsed()
-                    && presence_confirms(&p.report, &current, want_playing)
-                {
-                    if want_playing {
-                        crate::lan_live::pause_here_if_current(sent_gen);
-                    }
-                    return done();
+                // Özel oturum başladı: yalnız bu devir (cihaz + oturum + numara) geri çekilir;
+                // telefon henüz almadıysa hiç çalmaz, bu cihaz çalmayı sürdürür.
+                if !crate::lan_live::handoff_still_allowed(&snap) {
+                    service.host().cancel_handoff(&ticket);
+                    service.host().forget_handoff(&ticket);
+                    return t("Devredilecek bir şey çalmıyor").to_string();
                 }
             }
-            tf(
-                "“{name}” yanıt vermedi; çalma burada sürüyor",
-                &[("name", &label)],
-            )
+            service.host().cancel_handoff(&ticket);
+            service.host().forget_handoff(&ticket);
+            no_answer()
         }
     }
-}
-
-/// Karşı cihazın bildirimi devri gösteriyor mu: aynı şarkı ve (çalıyorduysa) çalıyor.
-pub fn presence_confirms(
-    report: &flowy_lan::wire::PresenceReport,
-    current: &HandoffTrack,
-    want_playing: bool,
-) -> bool {
-    report
-        .track
-        .as_ref()
-        .is_some_and(|t| t.provider == current.provider && t.id == current.id)
-        && (!want_playing || report.playing)
 }
 
 #[cfg(test)]
@@ -694,30 +708,5 @@ mod tests {
             })
             .is_none()
         );
-    }
-
-    #[test]
-    fn only_the_handed_track_playing_confirms_the_handoff() {
-        let current = HandoffTrack {
-            provider: "lan".into(),
-            id: format!("{HOST}_{LOCAL}"),
-            title: String::new(),
-            artist: String::new(),
-            duration_ms: None,
-        };
-        let mut report = flowy_lan::wire::PresenceReport::private_only(true);
-        assert!(!presence_confirms(&report, &current, true));
-        report.private = false;
-        report.track = Some(flowy_lan::wire::PresenceTrack {
-            provider: "lan".into(),
-            id: current.id.clone(),
-            title: "x".into(),
-            artist: "y".into(),
-        });
-        assert!(!presence_confirms(&report, &current, true));
-        report.playing = true;
-        assert!(presence_confirms(&report, &current, true));
-        report.track.as_mut().unwrap().id = format!("{HOST}_{OTHER}");
-        assert!(!presence_confirms(&report, &current, true));
     }
 }

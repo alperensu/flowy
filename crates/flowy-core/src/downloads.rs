@@ -1753,8 +1753,11 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
     }
     let background = row.automatic || row.followed;
     // The disk may have filled while the stream was resolved: a background repair does not
-    // start its copy then (the old file stays; the next repair request tries again).
+    // start its copy then (the old file stays).
     if background && (!inner.room_on_disk() || inner.disk_paused()) {
+        // Not given up: the repair goes back to the queue (like one cut short by a hold) and
+        // is taken again, once, when the disk has room.
+        job.stop_if_running(STOP_HOLD);
         return false;
     }
     let format = format_of(&stream.url);
@@ -1786,6 +1789,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
             inner.media.discard(&stem);
             if background && matches!(&other, Err(e) if e.is_disk_full()) {
                 inner.pause_disk_full();
+                job.stop_if_running(STOP_HOLD);
             }
             return false;
         }
@@ -2527,6 +2531,40 @@ mod tests {
         *r.inner.disk_pause_until.lock().unwrap() = None;
         assert_eq!(r.inner.take_repair().map(|t| t.id), Some("auto".into()));
         assert_eq!(r.inner.take_repair().map(|t| t.id), Some("fol".into()));
+    }
+
+    /// Y7: a background repair stopped by the second disk check is kept and runs once, when the
+    /// disk has room again; a manual repair never waits for the disk.
+    #[test]
+    fn a_background_repair_stopped_by_the_second_disk_check_is_kept_and_runs_when_space_returns() {
+        let r = rig();
+        finished(&r, "auto", true, 10, 0);
+        finished(&r, "mine", false, 10, 0);
+        r.serve("auto", 4096, true);
+        r.serve("mine", 4096, true);
+        let queue = |id: &str| r.inner.repairs.lock().unwrap().push_back(track(id));
+        queue("auto");
+        let t = r.inner.take_repair().expect("room: the repair starts");
+        // The disk fills while the stream is resolved: the second check stops it.
+        r.inner.min_free.store(u64::MAX, Ordering::SeqCst);
+        let job = Job::new(track_key(&t), 0, false);
+        let finished_ok = run_repair(&r.inner, &r.rt, &t, &job);
+        assert!(!finished_ok);
+        assert!(requeue_repair(
+            job.reason.load(Ordering::SeqCst),
+            finished_ok
+        ));
+        // The worker puts it back at the front; it waits while there is no room ...
+        r.inner.repairs.lock().unwrap().push_front(t.clone());
+        assert!(r.inner.take_repair().is_none());
+        assert_eq!(r.inner.repairs.lock().unwrap().len(), 1);
+        // ... a manual repair queued behind it does not wait ...
+        queue("mine");
+        assert_eq!(r.inner.take_repair().map(|t| t.id), Some("mine".into()));
+        // ... and when the space returns it is taken, once.
+        r.inner.min_free.store(0, Ordering::SeqCst);
+        assert_eq!(r.inner.take_repair().map(|t| t.id), Some("auto".into()));
+        assert!(r.inner.take_repair().is_none());
     }
 
     #[test]

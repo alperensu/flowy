@@ -755,7 +755,7 @@ impl LanReceiver {
                         count,
                         updated_at,
                     } => {
-                        if id.is_empty() || id.len() > 64 {
+                        if !flowy_store::is_lan_list_id(&id) {
                             return Err(LanError::Protocol("geçersiz liste".into()));
                         }
                         if known_playlists.len() >= MAX_PLAYLISTS {

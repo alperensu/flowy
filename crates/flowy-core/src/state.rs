@@ -38,10 +38,26 @@ impl std::fmt::Debug for CommandGuard {
     }
 }
 
-/// Reports whether the player really took a handed-over queue (`true`) or found nothing
-/// playable in it (`false`). Called once, on the player thread, after the decision.
+/// How the player talks back about a handed-over queue, on the player thread:
+/// - `commit` is asked once the queue is prepared and playable, right before anything changes;
+///   it takes the final decision (permission, deadline, sender still waiting) and says whether
+///   to apply;
+/// - `done` tells the result afterwards: `true` = the queue was taken.
 #[derive(Clone)]
-pub struct HandoffAck(pub Arc<dyn Fn(bool) + Send + Sync>);
+pub struct HandoffAck {
+    pub commit: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub done: Arc<dyn Fn(bool) + Send + Sync>,
+}
+
+impl HandoffAck {
+    /// Only the result is reported (nothing to decide before applying).
+    pub fn done_only(done: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        Self {
+            commit: Arc::new(|| true),
+            done: Arc::new(done),
+        }
+    }
+}
 
 impl std::fmt::Debug for HandoffAck {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -50,13 +66,15 @@ impl std::fmt::Debug for HandoffAck {
 }
 
 /// What a device hands over, read in one step on the player thread: the queue, whether it is
-/// playing and the repeat mode, with the playback generation they belong to.
+/// playing and the repeat mode, with the identity of this very play (`start_gen` changes with
+/// every new play start, also of the same track) and of the private-session period.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandoffSnapshot {
     pub queue: QueueSnapshot,
     pub playing: bool,
     pub repeat: RepeatMode,
-    pub playback_gen: u64,
+    pub start_gen: u64,
+    pub private_epoch: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +82,18 @@ pub enum AppCommand {
     /// Reads what a handoff would carry, atomically with the private-session check: `None`
     /// during a private session or when nothing plays. Nothing private ever leaves the player.
     SnapshotHandoff(crossbeam_channel::Sender<Option<HandoffSnapshot>>),
+    /// Whether the player still is in the private-session period `private_epoch` and not in a
+    /// private session (a handoff read before is still allowed to leave).
+    HandoffStillAllowed {
+        private_epoch: u64,
+        reply: crossbeam_channel::Sender<bool>,
+    },
+    /// Pauses only if this very play (`start_gen`) still runs in the same private-session
+    /// period: a handoff the other side took must not pause a newer play.
+    PauseIfHandedOff {
+        start_gen: u64,
+        private_epoch: u64,
+    },
     /// A command that is judged by `guard` on the player thread, right before it is applied
     /// (remote control over the LAN: permission, deadline and playback generation must still
     /// hold at the real execution point). A refused command is dropped without effect.

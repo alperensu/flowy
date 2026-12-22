@@ -115,7 +115,12 @@ struct Inner {
     rates: HashMap<(String, RateKind), VecDeque<Instant>>,
     /// Devices that announced the handoff capability on `hello` (bounded like the queues).
     handoff_caps: HashSet<String>,
+    /// Handoffs this host sent to devices and what the device answered (`None`: no answer
+    /// yet). Bounded; the lowest command numbers go first.
+    handoff_results: HashMap<(String, u64), Option<CmdOutcome>>,
 }
+
+const MAX_HANDOFF_RESULTS: usize = 64;
 
 pub(crate) struct LiveHub {
     inner: Mutex<Inner>,
@@ -184,12 +189,14 @@ impl DevQueue {
         self.events = kept;
     }
 
-    /// Drops the handoffs that no poll has taken yet; returns how many.
-    fn remove_handoffs(&mut self) -> usize {
+    /// Drops the one handoff of `session` and command number `n` that no poll has taken yet;
+    /// returns how many were dropped (0 or 1). Other handoffs stay.
+    fn remove_handoff(&mut self, session: &str, n: u64) -> usize {
         let before = self.events.len();
         let mut kept = VecDeque::with_capacity(before);
         for e in self.events.drain(..) {
-            if matches!(e.event, LiveEvent::Handoff { .. }) {
+            if matches!(&e.event, LiveEvent::Handoff { session: s, n: m, .. } if s == session && *m == n)
+            {
                 self.bytes = self.bytes.saturating_sub(e.bytes);
             } else {
                 kept.push_back(e);
@@ -359,6 +366,13 @@ impl LiveHub {
             }
         }
         g.seq = seq_next;
+        while g.handoff_results.len() >= MAX_HANDOFF_RESULTS {
+            let Some(oldest) = g.handoff_results.keys().min_by_key(|(_, n)| *n).cloned() else {
+                break;
+            };
+            g.handoff_results.remove(&oldest);
+        }
+        g.handoff_results.insert((device.to_string(), n), None);
         let epoch = g.epochs.get(device).copied().unwrap_or(0);
         let ev = LiveEvent::Handoff {
             session: session.to_string(),
@@ -382,14 +396,48 @@ impl LiveHub {
         Ok(())
     }
 
-    /// Takes back the handoffs queued for a device that its poll has not picked up yet (the
-    /// sender's situation changed, e.g. a private session started). Returns how many were
-    /// withdrawn; one the device already took cannot be called back.
-    pub(crate) fn cancel_handoffs(&self, device: &str) -> usize {
+    /// Takes back the handoff (`session`, `n`) queued for a device if its poll has not picked
+    /// it up yet; other handoffs of the device stay. True: it was withdrawn (a handoff the
+    /// device already took cannot be called back).
+    pub(crate) fn cancel_handoff(&self, device: &str, session: &str, n: u64) -> bool {
         let mut g = self.lock();
-        g.queues
+        let removed = g
+            .queues
             .get_mut(device)
-            .map_or(0, DevQueue::remove_handoffs)
+            .is_some_and(|q| q.remove_handoff(session, n) > 0);
+        if removed {
+            g.handoff_results.remove(&(device.to_string(), n));
+        }
+        removed
+    }
+
+    /// The device answered a handoff this host sent. Only a pending, unanswered one takes it.
+    pub(crate) fn record_handoff_result(&self, device: &str, n: u64, outcome: CmdOutcome) -> bool {
+        let mut g = self.lock();
+        match g.handoff_results.get_mut(&(device.to_string(), n)) {
+            Some(slot @ None) => {
+                *slot = Some(outcome);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The device's answer to handoff `n`, once; `None` while there is none.
+    pub(crate) fn take_handoff_result(&self, device: &str, n: u64) -> Option<CmdOutcome> {
+        let mut g = self.lock();
+        let key = (device.to_string(), n);
+        let answered = matches!(g.handoff_results.get(&key), Some(Some(_)));
+        if answered {
+            g.handoff_results.remove(&key).flatten()
+        } else {
+            None
+        }
+    }
+
+    /// Stops tracking handoff `n` (the sender gave up).
+    pub(crate) fn forget_handoff(&self, device: &str, n: u64) {
+        self.lock().handoff_results.remove(&(device.to_string(), n));
     }
 
     /// The device said on `hello` whether it can take a handoff.
@@ -629,6 +677,7 @@ impl LiveHub {
         g.queues.remove(device);
         g.epochs.remove(device);
         g.handoff_caps.remove(device);
+        g.handoff_results.retain(|(d, _), _| d != device);
         g.windows.retain(|(r, _), _| r != device);
         g.rates.retain(|(d, _), _| d != device);
         drop(g);
@@ -830,13 +879,16 @@ mod tests {
         assert!(d2.events.is_empty());
     }
 
-    /// M1: a handoff nobody has taken yet can be withdrawn; commands and hints stay.
+    /// Y4: only the named handoff is withdrawn; another one, commands and hints stay. The
+    /// device's answer is recorded once, for a pending handoff only.
     #[test]
-    fn a_pending_handoff_can_be_withdrawn_but_other_events_stay() {
+    fn a_pending_handoff_is_withdrawn_by_session_and_number_and_answers_are_bound_to_it() {
         let hub = LiveHub::new();
+        const S1: &str = "11111111-1111-4111-8111-111111111111";
+        const S2: &str = "22222222-2222-4222-8222-222222222222";
         hub.events_for("d", 0, true, now()).unwrap();
         cmd(&hub, "d", 1).unwrap();
-        let payload = HandoffPayload {
+        let payload = || HandoffPayload {
             tracks: vec![crate::wire::HandoffTrack {
                 provider: "ytmusic".into(),
                 id: "ytvideo0001".into(),
@@ -849,24 +901,39 @@ mod tests {
             playing: true,
             repeat: "off".into(),
         };
-        hub.push_handoff(
-            "d",
-            "11111111-1111-4111-8111-111111111111",
-            2,
-            now() + Duration::from_secs(5),
-            payload,
-        )
-        .unwrap();
-        assert_eq!(hub.cancel_handoffs("d"), 1);
-        assert_eq!(hub.cancel_handoffs("d"), 0);
-        assert_eq!(hub.cancel_handoffs("other"), 0);
+        let push = |n| {
+            hub.push_handoff("d", S1, n, now() + Duration::from_secs(5), payload())
+                .unwrap()
+        };
+        push(2);
+        push(3);
+        // Wrong session or number withdraws nothing.
+        assert!(!hub.cancel_handoff("d", S2, 2));
+        assert!(!hub.cancel_handoff("d", S1, 9));
+        assert!(hub.cancel_handoff("d", S1, 2));
+        assert!(!hub.cancel_handoff("d", S1, 2));
         let d = hub.events_for("d", 0, true, now()).unwrap();
-        assert!(
-            d.events
-                .iter()
-                .all(|e| !matches!(e, LiveEvent::Handoff { .. }))
+        let handoffs: Vec<_> = d
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                LiveEvent::Handoff { n, .. } => Some(*n),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(handoffs, [3]);
+        assert_eq!(d.events.len(), 2);
+        // Answers: not for a withdrawn or unknown handoff, once for a pending one.
+        assert!(!hub.record_handoff_result("d", 2, CmdOutcome::Applied));
+        assert!(!hub.record_handoff_result("other", 3, CmdOutcome::Applied));
+        assert_eq!(hub.take_handoff_result("d", 3), None);
+        assert!(hub.record_handoff_result("d", 3, CmdOutcome::Unplayable));
+        assert!(!hub.record_handoff_result("d", 3, CmdOutcome::Applied));
+        assert_eq!(
+            hub.take_handoff_result("d", 3),
+            Some(CmdOutcome::Unplayable)
         );
-        assert_eq!(d.events.len(), 1);
+        assert_eq!(hub.take_handoff_result("d", 3), None);
     }
 
     #[test]

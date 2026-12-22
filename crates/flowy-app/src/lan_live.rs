@@ -190,35 +190,36 @@ pub(crate) fn core_handle() -> Option<ControllerHandle> {
     handle()
 }
 
-/// Özel oturum her açılıp kapandığında artar (`NowPlaying` olayından): bekleyen bir devir bu
-/// sayıyı başlangıçta okur, değiştiyse iptal edilir.
-static PRIVATE_EPOCH: AtomicU64 = AtomicU64::new(0);
-
-/// Devrin gideceği an görülen özel oturum dönemi.
-pub fn private_epoch() -> u64 {
-    PRIVATE_EPOCH.load(Ordering::SeqCst)
-}
-
-/// Devir için bu cihazın çaldığı: sıra, çalıyor mu, tekrar kipi ve çalma nesli çekirdekte TEK
-/// komutla, özel oturum denetimiyle birlikte okunur (özel oturumda ya da çalan yoksa `None`).
-/// İkinci değer, okumadan önceki özel oturum dönemidir: `private_epoch()` sonradan değiştiyse
-/// devir iptal edilir.
-pub fn playback_snapshot() -> Option<(HandoffSnapshot, u64)> {
+/// Devir için bu cihazın çaldığı: sıra, çalıyor mu, tekrar kipi, bu çalmanın başlangıç kimliği
+/// ve özel oturum dönemi çekirdekte TEK komutla, özel oturum ve önizleme denetimiyle birlikte
+/// okunur (özel oturumda, önizlemede ya da çalan yoksa `None`).
+pub fn playback_snapshot() -> Option<HandoffSnapshot> {
     let h = handle()?;
-    let epoch = private_epoch();
     let (tx, rx) = crossbeam_channel::bounded(1);
     h.send(AppCommand::SnapshotHandoff(tx));
-    let snap = rx.recv_timeout(Duration::from_secs(2)).ok().flatten()?;
-    Some((snap, epoch))
+    rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
 }
 
-/// Devir karşıda sürünce bu cihaz duraklar: yalnız gönderdiğimiz çalma nesli hâlâ geçerliyse
-/// (bu arada başka parçaya geçildiyse yeni parça duraklatılmaz).
-pub fn pause_here_if_current(playback_gen: u64) {
+/// Çekirdek, devrin okunduğu özel oturum döneminde ve özel oturum dışında mı. Çekirdeğin
+/// kendi sayacına bakar (arayüz olayını beklemez); cevap gelmezse devir yapılmaz.
+pub fn handoff_still_allowed(snap: &HandoffSnapshot) -> bool {
+    let Some(h) = handle() else { return false };
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    h.send(AppCommand::HandoffStillAllowed {
+        private_epoch: snap.private_epoch,
+        reply: tx,
+    });
+    rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}
+
+/// Devir karşıda sürünce bu cihaz duraklar: yalnız devredilen çalma (aynı başlangıç) ve aynı
+/// özel oturum dönemi sürüyorsa; bu arada başka bir çalma ya da özel oturum başladıysa
+/// duraklatılmaz.
+pub fn pause_here_if_handed_off(snap: &HandoffSnapshot) {
     if let Some(h) = handle() {
-        h.send(AppCommand::Guarded {
-            cmd: Box::new(AppCommand::Pause),
-            guard: CommandGuard(Arc::new(move |current| current == playback_gen)),
+        h.send(AppCommand::PauseIfHandedOff {
+            start_gen: snap.start_gen,
+            private_epoch: snap.private_epoch,
         });
     }
 }
@@ -248,12 +249,7 @@ pub fn load_accept(store: &flowy_store::Store) {
 /// `Shell::apply` her çekirdek olayında çağırır (arayüz iş parçacığı; yalnız bellek işi).
 pub fn on_core_event(ev: &CoreEvent) {
     match ev {
-        CoreEvent::NowPlaying(np) => with_live(|l| {
-            if l.now.as_ref().map(|n| n.private_session) != Some(np.private_session) {
-                PRIVATE_EPOCH.fetch_add(1, Ordering::SeqCst);
-            }
-            l.now = Some(np.clone());
-        }),
+        CoreEvent::NowPlaying(np) => with_live(|l| l.now = Some(np.clone())),
         CoreEvent::Position { ms, duration_ms } => {
             with_live(|l| l.position = (*ms, *duration_ms, Instant::now()));
         }
@@ -371,7 +367,8 @@ impl RemoteHandler for AppHandler {
 /// Bir bilgisayarın komut kuyruğundaki iş: oynatma komutu ya da çalma devri.
 pub(crate) enum Job {
     Op(RemoteExec),
-    Handoff(RemoteExec, Box<HandoffPayload>),
+    /// Yük, devrin oturumu ve numarası (sonuç bu ikiliye bağlı olarak bilgisayara bildirilir).
+    Handoff(RemoteExec, Box<HandoffPayload>, String, u64),
 }
 
 /// Hostun gönderdiği bir komut ya da devir (telefonda) yürütülmeye aday mı: rıza açık, oturum
@@ -469,12 +466,12 @@ fn run_host_handoff(
     let Some(payload) = payload.validated() else {
         return false;
     };
-    if !accept_host_command(host_id, session, n, cmd_epoch) {
+    if !accept_host_command(host_id, session.clone(), n, cmd_epoch) {
         return false;
     }
     let exec = host_exec(host_id, LanRemoteOp::Play, None, ttl_ms, cmd_epoch);
     queue
-        .try_send(Job::Handoff(exec, Box::new(payload)))
+        .try_send(Job::Handoff(exec, Box::new(payload), session, n))
         .is_ok()
 }
 
@@ -812,8 +809,23 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
                         Job::Op(exec) => {
                             AppHandler.execute(exec);
                         }
-                        Job::Handoff(exec, payload) => {
-                            crate::handoff::receive_on_device(&service, &host, exec, *payload);
+                        Job::Handoff(exec, payload, session, n) => {
+                            let outcome =
+                                crate::handoff::receive_on_device(&service, &host, exec, *payload);
+                            // Gerçek sonuç bilgisayara bildirilir (devrin oturumuna ve
+                            // numarasına bağlı); bilgisayar yalnız eşleşen kabulde duraklar.
+                            let outcome = match outcome {
+                                CmdOutcome::Applied | CmdOutcome::Unplayable => outcome,
+                                _ => CmdOutcome::Denied,
+                            };
+                            if let Ok(client) = service.receiver().client(&host) {
+                                let _ =
+                                    client.post_handoff_result(&flowy_lan::wire::HandoffResult {
+                                        session,
+                                        n,
+                                        outcome,
+                                    });
+                            }
                         }
                     }
                 }
@@ -1122,18 +1134,6 @@ mod tests {
         }
     }
 
-    /// M1: a private-session switch moves the epoch a pending handoff compares against.
-    #[test]
-    fn a_private_session_switch_moves_the_handoff_epoch() {
-        on_core_event(&CoreEvent::NowPlaying(np(1.0, false)));
-        let before = private_epoch();
-        on_core_event(&CoreEvent::NowPlaying(np(1.0, true)));
-        assert!(private_epoch() > before);
-        let mid = private_epoch();
-        on_core_event(&CoreEvent::NowPlaying(np(1.0, false)));
-        assert!(private_epoch() > mid);
-    }
-
     #[test]
     fn volume_converts_with_each_sides_own_scale() {
         // Masaüstü: çekirdek 0..1 = %0..100. Telefon: %0..200.
@@ -1311,7 +1311,7 @@ mod tests {
         assert!(!send(5, 3, bad));
         assert!(send(2, 3, payload.clone()));
         match rx.try_recv().unwrap() {
-            Job::Handoff(exec, p) => {
+            Job::Handoff(exec, p, ..) => {
                 assert_eq!(*p, payload);
                 assert!((exec.permitted)());
                 // The computer changed the permission: the queued handoff dies at its

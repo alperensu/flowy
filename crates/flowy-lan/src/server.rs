@@ -76,6 +76,14 @@ const ONLINE_WITHIN: Duration = Duration::from_secs(45);
 /// The watcher only works while some device polled this recently.
 const WATCH_WHILE_POLLED: Duration = Duration::from_secs(60);
 
+/// A handoff the host queued for a device: what a later cancel or answer is bound to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffTicket {
+    pub device_id: String,
+    pub session: String,
+    pub n: u64,
+}
+
 /// Why the host could not queue a command for a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SendError {
@@ -616,7 +624,11 @@ impl LanHost {
     /// gates as [`LanHost::send_command`] (device active with control on, online), plus the
     /// device must have announced the handoff capability and the payload must validate. The
     /// host cannot see the result: the device's next presence shows it.
-    pub fn send_handoff(&self, device_id: &str, payload: HandoffPayload) -> Result<(), SendError> {
+    pub fn send_handoff(
+        &self,
+        device_id: &str,
+        payload: HandoffPayload,
+    ) -> Result<HandoffTicket, SendError> {
         let Some(payload) = payload.validated() else {
             return Err(SendError::Invalid);
         };
@@ -645,13 +657,35 @@ impl LanHost {
             .map_err(|e| match e {
                 QueueError::Busy => SendError::Busy,
                 QueueError::Full => SendError::Offline,
-            })
+            })?;
+        Ok(HandoffTicket {
+            device_id: device_id.to_string(),
+            session: self.shared.cmd_session.clone(),
+            n,
+        })
     }
 
-    /// Withdraws the handoffs sent to `device_id` that its long poll has not taken yet. Returns
-    /// how many were withdrawn (a handoff the device already took cannot be called back).
-    pub fn cancel_handoffs(&self, device_id: &str) -> usize {
-        self.shared.hub.cancel_handoffs(device_id)
+    /// Withdraws one handoff (by device, session and number) that its device's long poll has
+    /// not taken yet; other handoffs of the device stay. True: it was withdrawn (one the
+    /// device already took cannot be called back).
+    pub fn cancel_handoff(&self, t: &HandoffTicket) -> bool {
+        self.shared
+            .hub
+            .cancel_handoff(&t.device_id, &t.session, t.n)
+    }
+
+    /// What the device answered for this handoff (its real result at the device's execution
+    /// point), once. `None` while it has not answered.
+    pub fn handoff_result(&self, t: &HandoffTicket) -> Option<CmdOutcome> {
+        if t.session != self.shared.cmd_session {
+            return None;
+        }
+        self.shared.hub.take_handoff_result(&t.device_id, t.n)
+    }
+
+    /// The sender stopped waiting for this handoff's answer.
+    pub fn forget_handoff(&self, t: &HandoffTicket) {
+        self.shared.hub.forget_handoff(&t.device_id, t.n);
     }
 
     /// The current catalog revision (recomputed now).
@@ -834,7 +868,8 @@ async fn route(
     }
     let v2_method = match path.as_str() {
         "/v2/hello" | "/v2/events" => Some(Method::GET),
-        "/v2/presence" | "/v2/remote" | "/v2/handoff" | "/v2/library/ops" => Some(Method::POST),
+        "/v2/presence" | "/v2/remote" | "/v2/handoff" | "/v2/handoff/result"
+        | "/v2/library/ops" => Some(Method::POST),
         _ => None,
     };
     let known = path == "/v1/catalog" || path.starts_with("/v1/tracks/") || v2_method.is_some();
@@ -882,6 +917,7 @@ async fn route(
         "/v2/presence" => return presence_route(shared, device_id, req).await,
         "/v2/remote" => return remote_route(shared, device_id, req).await,
         "/v2/handoff" => return handoff_route(shared, device_id, req).await,
+        "/v2/handoff/result" => return handoff_result_route(shared, device_id, req).await,
         _ => {}
     }
     if path == "/v1/catalog" {
@@ -2441,6 +2477,44 @@ async fn handoff_route(shared: Arc<Shared>, device: String, req: Request<Incomin
         .unwrap_or(CmdOutcome::TargetOffline);
     shared.hub.finish_command(&device, &window, cmd.n, outcome);
     reply(outcome)
+}
+
+/// `POST /v2/handoff/result`: the device says what it did with a handoff this host sent it. The
+/// answer is bound to the handoff's session and number and to the authenticated device; only a
+/// pending handoff of that device takes it, once.
+async fn handoff_result_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
+    let allowed = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || permissions(&sh, &dev)).await
+    };
+    match allowed {
+        Ok(Ok((_, true))) => {}
+        Ok(Ok((_, false))) => return err_resp(control_off()),
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+    if !shared.hub.allow(&device, RateKind::Command, Instant::now()) {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    let Some(_reader) = take_ticket(&shared, &device, false) else {
+        return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "busy"));
+    };
+    let bytes = match read_body(req, crate::wire::MAX_HANDOFF_RESULT_BODY).await {
+        Ok(b) => b,
+        Err(e) => return err_resp(e),
+    };
+    drop(_reader);
+    let bad = || err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    let Ok(res) = serde_json::from_slice::<crate::wire::HandoffResult>(&bytes) else {
+        return bad();
+    };
+    if !res.valid() || res.session != shared.cmd_session {
+        return bad();
+    }
+    let recorded = shared
+        .hub
+        .record_handoff_result(&device, res.n, res.outcome);
+    json_resp(StatusCode::OK, &serde_json::json!({ "ok": recorded }))
 }
 
 /// Notices library writes (whoever made them: UI, MCP, import, sync) and tells the connected
