@@ -280,6 +280,9 @@ pub enum AppCommand {
         kind: CollectionKind,
         id: String,
         tracks: Vec<Track>,
+        /// `tracks` is the whole list (not only its first page): members that left it stop
+        /// counting against the collection's room.
+        complete: bool,
     },
     /// The stream quality setting changed: URLs resolved and preloaded under the old one go.
     RefreshStreamQuality,

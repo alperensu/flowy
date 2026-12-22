@@ -365,6 +365,11 @@ pub fn install_metered_query(query: Box<dyn Fn() -> bool + Send + Sync>) {
     flowy_core::network::install_metered_query(query);
 }
 
+/// Android reports that the network changed: waiting downloads look again at once.
+pub fn network_changed() {
+    flowy_core::network::notify_changed();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

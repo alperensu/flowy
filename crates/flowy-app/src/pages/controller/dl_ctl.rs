@@ -7,7 +7,7 @@
 
 use crate::i18n::t;
 use std::collections::{BTreeSet, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flowy_core::{AppCommand, CollectionKind, CoreEvent, DownloadState, QueueSource, track_key};
 use flowy_plugin_api::Track;
@@ -45,6 +45,12 @@ const AUDIO_CACHE_DIR: &str = "audio-cache";
 /// the lists once).
 const OFFLINE_MARK: &str = "\0offline-ready";
 const GIB: u64 = 1024 * 1024 * 1024;
+/// Followed lists of other sources (YouTube Music, a connected computer) are read again this
+/// often even when nothing asked for it, so songs added on another device arrive without the
+/// list's page being opened.
+const FOLLOW_SYNC_EVERY: Duration = Duration::from_secs(30 * 60);
+/// A change event reads the YouTube Music lists again only if the last read is older.
+const FOLLOW_SYNC_MIN_GAP: Duration = Duration::from_secs(60);
 const AUTO_QUOTAS: [u64; 5] = [256 * 1024 * 1024, GIB, 2 * GIB, 5 * GIB, 10 * GIB];
 /// The preset nearest to `quota` (a value saved by another build never picks the wrong chip
 /// silently: it shows the closest one).
@@ -75,13 +81,127 @@ pub(super) struct DlState {
     pub lib: Vec<LibEntry>,
     pub lib_keys: std::collections::HashMap<String, Vec<usize>>,
     pub lib_seq: u64,
+    /// Periodic read of followed lists of other sources.
+    pub follow_timer: slint::Timer,
+    /// A read of followed YouTube Music lists is running (never two at once).
+    pub follow_busy: bool,
+    pub follow_last: Option<Instant>,
 }
 
 fn is_active(s: Option<DownloadState>) -> bool {
     matches!(s, Some(DownloadState::Queued | DownloadState::Downloading))
 }
 
+/// Which followed lists a sync reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FollowSync {
+    /// Only a connected computer's lists (local reads of its mirrored catalog).
+    Lan,
+    /// Those and YouTube Music lists and albums, unless read less than a minute ago.
+    All,
+    /// Everything, whatever the last read (the periodic timer).
+    Periodic,
+}
+
 impl PagesCtl {
+    /// Starts the periodic read of followed lists (once, at startup).
+    pub(super) fn start_follow_timer(&self) {
+        self.dl
+            .follow_timer
+            .start(TimerMode::Repeated, FOLLOW_SYNC_EVERY, || {
+                with_pages(|p| p.sync_followed_lists(FollowSync::Periodic))
+            });
+    }
+
+    /// Downloaded collections that follow a list living elsewhere get its current songs: a
+    /// connected computer's list is read from its mirrored catalog, a YouTube Music list or
+    /// album from the network, in the background. The core queues what they gained (and only
+    /// if the collection still follows its list), exactly as when the page is opened. Runs
+    /// on catalog and library changes, when the network client becomes ready and every
+    /// [`FOLLOW_SYNC_EVERY`]; no page needs to be open.
+    pub(super) fn sync_followed_lists(&mut self, what: FollowSync) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let remote_due = match what {
+            FollowSync::Lan => false,
+            FollowSync::All => self
+                .dl
+                .follow_last
+                .is_none_or(|t| t.elapsed() >= FOLLOW_SYNC_MIN_GAP),
+            FollowSync::Periodic => true,
+        };
+        let meta = (remote_due && !self.dl.follow_busy)
+            .then(|| self.meta.clone())
+            .flatten();
+        if meta.is_some() {
+            self.dl.follow_busy = true;
+            self.dl.follow_last = Some(Instant::now());
+        }
+        let lan = crate::pages::devices::service();
+        self.store(move |st| {
+            let lists = st
+                .download_collections_followed_elsewhere()
+                .unwrap_or_default();
+            let mut remote = Vec::new();
+            for (kind, id, _) in lists {
+                match (kind, super::super::PlaylistRoute::parse(&id)) {
+                    (
+                        CollectionKind::Playlist,
+                        Some(super::super::PlaylistRoute::Lan { host, view }),
+                    ) => {
+                        let Some(service) = &lan else { continue };
+                        if let Some((tracks, complete)) = read_lan_list(service, &host, &view) {
+                            handle.send(AppCommand::SyncCollectionDownload {
+                                kind,
+                                id,
+                                tracks: lan_follow_scope(&tracks),
+                                complete,
+                            });
+                        }
+                    }
+                    (CollectionKind::Playlist, Some(super::super::PlaylistRoute::Remote(_)))
+                    | (CollectionKind::Album, _) => remote.push((kind, id)),
+                    _ => {}
+                }
+            }
+            let Some(meta) = meta else {
+                return;
+            };
+            if remote.is_empty() {
+                post_pages(|p| p.dl.follow_busy = false);
+                return;
+            }
+            meta.clone().spawn(async move {
+                for (kind, id) in remote {
+                    let yt = meta.yt.clone();
+                    let key = id.clone();
+                    let read = crate::meta::guarded(async move {
+                        if kind == CollectionKind::Album {
+                            use flowy_plugin_api::MetadataProvider;
+                            yt.album(&key).await.map(|a| (a.tracks, true))
+                        } else {
+                            yt.playlist_full(&key, flowy_store::Store::MAX_COLLECTION_TRACKS)
+                                .await
+                                .map(|f| (f.playlist.tracks, f.complete))
+                        }
+                    })
+                    .await;
+                    // A list that cannot be read now is read at the next round.
+                    if let Ok((tracks, complete)) = read {
+                        handle.send(AppCommand::SyncCollectionDownload {
+                            kind,
+                            id,
+                            tracks,
+                            complete,
+                        });
+                    }
+                }
+                post_pages(|p| p.dl.follow_busy = false);
+            });
+        });
+    }
+
     /// Açılışta kayıtlı indirmeleri izleyiciye yükler (olaylar yalnız değişimi bildirir).
     pub(super) fn load_downloads(&self) {
         self.store(|st| {
@@ -700,10 +820,20 @@ impl PagesCtl {
             2 => "saver",
             _ => "auto",
         };
-        self.persist(key, value);
-        // A URL resolved or preloaded under the old quality must not be used for the next song.
-        self.send_quiet(AppCommand::RefreshStreamQuality);
-        self.load_auto_download_settings();
+        let handle = self.handle.clone();
+        self.store(move |st| {
+            match st.set(key, &value) {
+                // Only once the new value is saved: the core reads it on this command, and a
+                // URL resolved or preloaded under the old quality must not play the next song.
+                Ok(()) => {
+                    if let Some(h) = handle {
+                        h.send(AppCommand::RefreshStreamQuality);
+                    }
+                }
+                Err(e) => crate::warn(format!("ayar kaydedilemedi ({key}): {e:#}")),
+            }
+            post_pages(|p| p.load_auto_download_settings());
+        });
     }
 
     pub(super) fn set_dl_quality(&mut self, i: i32) {
@@ -843,6 +973,44 @@ pub(super) fn dl_target_for(page: Page, id: &str, title: &str) -> Option<DlTarge
         }),
         _ => None,
     }
+}
+
+/// A connected computer's list from its mirrored catalog: its tracks and whether they are the
+/// whole list (a catalog whose last refresh failed may be behind, so nothing is dropped from
+/// the collection on its basis). `None`: the computer or the list is gone.
+fn read_lan_list(
+    service: &crate::lan_service::LanService,
+    host: &str,
+    view: &super::super::LanView,
+) -> Option<(Vec<Track>, bool)> {
+    let rx = service.receiver();
+    let rec = rx.store().lan_host(host).ok()??;
+    let tracks = match view {
+        super::super::LanView::Likes => rx.liked_tracks(host).ok()?,
+        super::super::LanView::Playlist(id) => {
+            if !rx
+                .playlists(host)
+                .ok()?
+                .iter()
+                .any(|p| &p.playlist_id == id)
+            {
+                return None;
+            }
+            rx.playlist_tracks(host, id).ok()?
+        }
+        super::super::LanView::All => return None,
+    };
+    Some((tracks, !rec.stale && rec.refreshed_at.is_some()))
+}
+
+/// The songs of a computer's list the phone downloads (the download button's rule).
+fn lan_follow_scope(tracks: &[Track]) -> Vec<Track> {
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    tracks
+        .iter()
+        .filter(|t| is_downloadable(t) && seen.insert((t.provider.clone(), t.id.clone())))
+        .cloned()
+        .collect()
 }
 
 /// Koleksiyon indirmesine girebilen şarkı: yalnız YouTube Music ve geçerli 11 karakterlik

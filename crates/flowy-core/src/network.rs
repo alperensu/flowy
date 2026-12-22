@@ -1,10 +1,28 @@
 use flowy_store::Store;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static METERED: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
 
+/// Called when the network changes; a listener returning false is dropped (its owner is gone).
+type Listener = Box<dyn Fn() -> bool + Send>;
+static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
+
 pub fn install_metered_query(query: Box<dyn Fn() -> bool + Send + Sync>) {
     let _ = METERED.set(query);
+}
+
+/// Registers `f` to run on every network change (see [`notify_changed`]).
+pub fn on_change(f: Listener) {
+    LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).push(f);
+}
+
+/// The platform reports a network change (Android: Wi-Fi joined or left): waiting downloads
+/// look again at once instead of at their next periodic wake-up.
+pub fn notify_changed() {
+    LISTENERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|f| f());
 }
 
 #[cfg(test)]

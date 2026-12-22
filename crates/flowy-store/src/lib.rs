@@ -33,7 +33,7 @@ pub use audio_cache::{
 };
 pub use auto_download::*;
 pub use downloads::{
-    CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
+    Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
     LOCAL_COLLECTION_PREFIX,
 };
 pub use home::{

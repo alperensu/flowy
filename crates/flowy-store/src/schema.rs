@@ -136,6 +136,8 @@ const MIGRATIONS: &[&str] = &[
         added_at INTEGER NOT NULL,
         seq INTEGER NOT NULL,
         automatic INTEGER NOT NULL DEFAULT 0,
+        followed INTEGER NOT NULL DEFAULT 0,
+        run INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (provider, track_id)
     );
     CREATE TABLE download_collections (
@@ -259,6 +261,12 @@ const MIGRATIONS: &[&str] = &[
 /// not be upgraded. A later migration that needs the column must not re-add it.
 const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ("downloads", "automatic", "INTEGER NOT NULL DEFAULT 0"),
+    // Queued by a downloaded list that follows its list (not by a click): an ordinary download
+    // (outside the automatic quota, never evicted) that still rests while the disk is full.
+    ("downloads", "followed", "INTEGER NOT NULL DEFAULT 0"),
+    // Bumped by every claim: a worker's progress, finish and failure only touch the row of its
+    // own run (a song removed and queued again meanwhile belongs to a newer run).
+    ("downloads", "run", "INTEGER NOT NULL DEFAULT 0"),
     ("playlists", "auto_download", "INTEGER NOT NULL DEFAULT 0"),
     // A downloaded collection keeps itself up to date: songs added to it later are downloaded
     // too (local playlists use `playlists.auto_download`, the same flag, as their source).
@@ -330,6 +338,22 @@ const ENSURED_TABLES: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS auto_download_skipped (
         provider TEXT NOT NULL, track_id TEXT NOT NULL, play_seq INTEGER NOT NULL,
         quota INTEGER NOT NULL, PRIMARY KEY(provider, track_id)
+    );",
+    // Songs the user removed from the downloads on purpose: no automatic source (frequent, liked,
+    // a followed list) queues them again; only an explicit download clears the mark.
+    "CREATE TABLE IF NOT EXISTS download_removed (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, removed_at INTEGER NOT NULL,
+        PRIMARY KEY(provider, track_id)
+    ) WITHOUT ROWID;",
+    // Run numbers of download claims (AUTOINCREMENT: never handed out twice, even after the
+    // row that held the highest one is deleted). Only the last one is kept.
+    "CREATE TABLE IF NOT EXISTS download_runs (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+    // Sizes learned for automatic candidates (per download quality): the quota admits a song
+    // only when its real size fits, and a refused one is not asked for again.
+    "CREATE TABLE IF NOT EXISTS auto_download_sizes (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, quality TEXT NOT NULL,
+        bytes INTEGER NOT NULL, learned_at INTEGER NOT NULL,
+        PRIMARY KEY(provider, track_id, quality)
     );",
     // List history: saved states of a local playlist (`list_tools.rs`). Rows go with the
     // playlist; the caps live in code.
@@ -655,6 +679,9 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.execute_batch(sql)?;
     }
     backfill_collection_flags(&tx)?;
+    // Remembered cache metadata belongs to a complete cached file only (an interrupted
+    // prefetch of an older build may have left some behind).
+    tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
     tx.commit()?;
     Ok(())
 }

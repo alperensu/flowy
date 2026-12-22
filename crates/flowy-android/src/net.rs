@@ -70,8 +70,28 @@ fn setup(activity_ptr: *mut std::ffi::c_void) -> jni::errors::Result<()> {
                 return Err(e);
             }
         };
-        env.new_global_ref(class)?
+        match env.new_global_ref(class) {
+            Ok(g) => g,
+            Err(e) => {
+                clear_exception(&mut env);
+                return Err(e);
+            }
+        }
     };
+    // Network changes wake the waiting downloads at once (Kotlin calls
+    // `nativeNetworkChanged`); without the listener they look again on their own timer.
+    {
+        let mut env = vm.attach_current_thread()?;
+        let listened = env.with_local_frame(4, |env| {
+            // SAFETY: global başvuru yukarıda kuruldu ve bu blok boyunca yaşar.
+            let cls = unsafe { JClass::from_raw(class.as_obj().as_raw()) };
+            env.call_static_method(&cls, "listen", "()V", &[])
+                .map(|_| ())
+        });
+        if clear_exception(&mut env) || listened.is_err() {
+            log::warn!("Ağ değişikliği dinleyicisi kurulamadı");
+        }
+    }
     flowy_app::pages::settings::install_metered_query(Box::new(move || {
         // Kalıcı bağlanma: iş parçacığı başına bir kez; her sorguda bağlan/ayrıl maliyeti yok.
         let Ok(mut env) = vm.attach_current_thread_permanently() else {
@@ -89,4 +109,13 @@ fn setup(activity_ptr: *mut std::ffi::c_void) -> jni::errors::Result<()> {
         result.unwrap_or(true)
     }));
     Ok(())
+}
+
+/// Kotlin `NetBridge.nativeNetworkChanged()`: the default network changed (metered or not).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_NetBridge_nativeNetworkChanged(
+    _env: jni::JNIEnv,
+    _class: JClass,
+) {
+    flowy_app::pages::settings::network_changed();
 }

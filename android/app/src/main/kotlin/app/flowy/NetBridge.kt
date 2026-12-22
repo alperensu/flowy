@@ -2,6 +2,8 @@ package app.flowy
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 
 object NetBridge {
@@ -24,4 +26,46 @@ object NetBridge {
         }
         true
     }
+
+    private var listening = false
+
+    /**
+     * Reports every change of the default network (Wi-Fi joined or left, metered or not) to the
+     * core, so waiting downloads look again at once. Registered once; a failure is logged and the
+     * core then only notices the change at its next periodic look.
+     */
+    @JvmStatic
+    @Synchronized
+    fun listen() {
+        if (listening) return
+        try {
+            val manager = MediaBridge.context()?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = changed()
+                override fun onLost(network: Network) = changed()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
+            })
+            listening = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Ağ değişikliği dinlenemiyor", e)
+        }
+    }
+
+    /** Last answer reported: only a real change (metered or not) reaches the core. */
+    @Volatile private var lastMetered: Boolean? = null
+
+    private fun changed() {
+        val now = metered()
+        if (lastMetered == now) return
+        lastMetered = now
+        try {
+            nativeNetworkChanged()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Ağ değişikliği bildirilemedi", e)
+        }
+    }
+
+    @JvmStatic
+    external fun nativeNetworkChanged()
 }

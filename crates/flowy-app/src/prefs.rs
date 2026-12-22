@@ -1126,6 +1126,13 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
+/// Ayarın bu platformda görünüp görünmediği (aramada da sayfadaki kuralla aynı): Android'e
+/// özgü satırlar ve ağ türüne göre ayarlar (`net-aware`: mobil veri kalitesi, yalnız Wi-Fi'da
+/// indir) masaüstünde gizlidir.
+pub fn shown_on_platform(id: &str, android: bool) -> bool {
+    android || !(id.starts_with("android-") || matches!(id, "mobile-quality" | "wifi-only"))
+}
+
 /// Sorguyla eşleşen ayarlar (sırayla). Her sözcük ad ya da anahtar sözcüklerde geçmeli.
 pub fn search(query: &str) -> Vec<&'static SettingEntry> {
     let words: Vec<String> = fold(query).split_whitespace().map(str::to_string).collect();
@@ -1134,7 +1141,7 @@ pub fn search(query: &str) -> Vec<&'static SettingEntry> {
     }
     ENTRIES
         .iter()
-        .filter(|e| cfg!(target_os = "android") || !e.id.starts_with("android-"))
+        .filter(|e| shown_on_platform(e.id, cfg!(target_os = "android")))
         .filter(|e| {
             let kw = t(e.keywords);
             let hay = if kw == e.keywords {
@@ -1347,6 +1354,22 @@ mod tests {
         assert_eq!(text_scale_pct(-1), 100);
         assert_eq!(volume_step_pct(volume_step_index(10)), 10);
         assert_eq!(volume_step_pct(9), 5);
+    }
+
+    #[test]
+    fn network_type_settings_are_not_found_where_the_page_hides_them() {
+        // The settings page shows them only where the network type is known (`net-aware`).
+        for id in ["mobile-quality", "wifi-only", "android-update"] {
+            assert!(!shown_on_platform(id, false), "{id} on desktop");
+            assert!(shown_on_platform(id, true), "{id} on Android");
+        }
+        assert!(shown_on_platform("wifi-quality", false));
+        if !cfg!(target_os = "android") {
+            let ids: Vec<_> = search("mobil veri").iter().map(|e| e.id).collect();
+            assert!(!ids.contains(&"mobile-quality"), "{ids:?}");
+            let ids: Vec<_> = search("wi-fi").iter().map(|e| e.id).collect();
+            assert!(!ids.contains(&"wifi-only"), "{ids:?}");
+        }
     }
 
     #[test]

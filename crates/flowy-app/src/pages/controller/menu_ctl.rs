@@ -808,14 +808,25 @@ impl PagesCtl {
                     let result = if let Some(n) = local_id {
                         st.set_playlist_auto_download(n, !st.playlist_auto_download(n))
                     } else if kind == "liked" {
-                        let enabled = !st.get::<bool>(flowy_store::AUTO_LIKED_KEY).unwrap_or(false);
-                        st.set(flowy_store::AUTO_LIKED_KEY, &enabled).and_then(|_| {
-                            if enabled {
-                                st.auto_download_reset_skips(flowy_store::AutoSource::Liked)
-                            } else {
-                                Ok(())
-                            }
-                        })
+                        // One switch for "new liked songs are downloaded": the automatic
+                        // liked source and the follow-up of a downloaded Liked collection go
+                        // on and off together, so the switch shows what really happens.
+                        let enabled = !liked_auto_download(st);
+                        st.set(flowy_store::AUTO_LIKED_KEY, &enabled)
+                            .and_then(|_| {
+                                st.set_download_collection_auto(
+                                    CollectionKind::Liked,
+                                    crate::pages::LIKED_ROUTE,
+                                    enabled,
+                                )
+                            })
+                            .and_then(|_| {
+                                if enabled {
+                                    st.auto_download_reset_skips(flowy_store::AutoSource::Liked)
+                                } else {
+                                    Ok(())
+                                }
+                            })
                     } else {
                         return;
                     };
@@ -1351,7 +1362,7 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
             }
         }
         "liked" => {
-            f.auto_download = st.get(flowy_store::AUTO_LIKED_KEY).unwrap_or(false);
+            f.auto_download = liked_auto_download(st);
             // Android'de birleşik liste; indirme durumu yalnız indirilebilir şarkılardan.
             let tracks = crate::pages::library::liked_for_ui(st).unwrap_or_default();
             f.empty = tracks.is_empty();
@@ -1382,6 +1393,14 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
         _ => {}
     }
     Read { facts: f, keys }
+}
+
+/// Whether new liked songs are downloaded: by the automatic liked source, or because the
+/// downloaded Liked collection follows its list (the card menu's "Otomatik indir" switch
+/// shows and changes both).
+fn liked_auto_download(st: &flowy_store::Store) -> bool {
+    st.get::<bool>(flowy_store::AUTO_LIKED_KEY).unwrap_or(false)
+        || st.download_collection_auto(CollectionKind::Liked, crate::pages::LIKED_ROUTE)
 }
 
 #[cfg(test)]

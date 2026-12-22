@@ -226,6 +226,9 @@ impl PagesCtl {
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.
     pub fn lan_changed(&mut self) {
+        // Bilgisayarın kataloğu yenilendi: telefona indirilmiş ve listesini izleyen
+        // listeleri, sayfaları açılmadan, yeni şarkılarını alır.
+        self.sync_followed_lists(super::dl_ctl::FollowSync::Lan);
         // Bilgisayarın beğenileri telefonun Beğenilenler'ine karışır: kalpler (satırlar ve Şimdi
         // Çalıyor dahil), açık liste, kitaplık sayacı ve kenar çubuğu.
         self.load_liked();

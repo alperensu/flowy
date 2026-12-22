@@ -10,7 +10,7 @@
 use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
-use crate::downloads::{DL_COLS, dl_row};
+use crate::downloads::{DL_COL_COUNT, DL_COLS, dl_row};
 use crate::{DownloadRow, Store};
 
 pub const AUTO_FREQUENT_KEY: &str = "downloads.auto_frequent";
@@ -26,6 +26,8 @@ pub const FREQUENT_MIN_PLAYS: u32 = 3;
 /// When the quota is full a new song replaces an old one only if it was played at least this
 /// many times more: a song at the border does not go in and out (hysteresis).
 pub const EVICT_MARGIN: u32 = 2;
+/// Learned candidate sizes kept (most recent first).
+pub const AUTO_SIZES_CAP: usize = 4000;
 
 /// Where an automatic download comes from (a switched-on source forgets its own suppressions).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,20 +97,48 @@ impl Store {
             .unwrap_or(false)
     }
 
-    /// Switches a local playlist's follow-up on or off. On: its songs are downloaded (and the
-    /// ones added later); they are ordinary downloads, never part of the automatic quota.
+    /// Switches a local playlist's follow-up on or off. On: the playlist is recorded as a
+    /// downloaded collection and its songs are downloaded (and the ones added later); they are
+    /// ordinary downloads, never part of the automatic quota. Off: songs already downloaded
+    /// stay, nothing new is queued.
     pub fn set_playlist_auto_download(&self, id: i64, enabled: bool) -> anyhow::Result<()> {
-        self.conn().execute(
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
             "UPDATE playlists SET auto_download = ?2 WHERE id = ?1",
             params![id, enabled],
         )?;
+        if n > 0 {
+            let cid = format!("{}{id}", crate::LOCAL_COLLECTION_PREFIX);
+            if enabled {
+                tx.execute(
+                    "INSERT INTO download_collections (kind, id, title, added_at, auto_download)
+                     SELECT 'playlist', ?1, name, ?2, 1 FROM playlists WHERE id = ?3
+                     ON CONFLICT(kind, id) DO UPDATE SET auto_download = 1",
+                    params![cid, now, id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE download_collections SET auto_download = 0
+                     WHERE kind = 'playlist' AND id = ?1",
+                    params![cid],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
-    /// Eligible songs not downloaded yet and not suppressed, best first: most played in the
-    /// past 30 days, then most recently played, then a fixed order (so the order never
-    /// shuffles between two scans). At most `limit` rows.
-    pub fn auto_download_candidates(&self, limit: usize) -> anyhow::Result<Vec<AutoCandidate>> {
+    /// Eligible `provider` songs not downloaded yet, not suppressed and not removed by the user,
+    /// best first: most played in the past 30 days, then most recently played, then a fixed
+    /// order (so the order never shuffles between two scans). At most `limit` rows. Songs of
+    /// another provider are filtered here, so they never use up the batch.
+    pub fn auto_download_candidates(
+        &self,
+        provider: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<AutoCandidate>> {
         let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
         if !frequent && !liked {
             return Ok(Vec::new());
@@ -119,8 +149,11 @@ impl Store {
         let mut st = conn.prepare(&format!(
             "WITH {RECENT}, {ELIGIBLE}
              SELECT e.json, MAX(e.n), MAX(e.last_at) FROM eligible e
-             WHERE NOT EXISTS (SELECT 1 FROM downloads d
+             WHERE e.provider = ?7
+               AND NOT EXISTS (SELECT 1 FROM downloads d
                                WHERE d.provider = e.provider AND d.track_id = e.id)
+               AND NOT EXISTS (SELECT 1 FROM download_removed x
+                               WHERE x.provider = e.provider AND x.track_id = e.id)
                AND NOT EXISTS (SELECT 1 FROM auto_download_skipped s
                    WHERE s.provider = e.provider AND s.track_id = e.id AND s.quota = ?5
                      AND s.play_seq = COALESCE((SELECT MAX(seq) FROM plays p
@@ -136,7 +169,8 @@ impl Store {
                 frequent,
                 liked,
                 quota as i64,
-                limit as i64
+                limit as i64,
+                provider
             ],
             |r| {
                 Ok((
@@ -171,6 +205,7 @@ impl Store {
              SELECT ?1, ?2, ?3, 'queued', ?4, (SELECT COALESCE(MAX(seq),0)+1 FROM downloads), 1
              WHERE NOT EXISTS (SELECT 1 FROM auto_download_skipped s WHERE s.provider = ?1 AND s.track_id = ?2
                 AND s.quota = ?5 AND s.play_seq = COALESCE((SELECT MAX(seq) FROM plays WHERE provider = ?1 AND id = ?2),0))
+               AND NOT EXISTS (SELECT 1 FROM download_removed x WHERE x.provider = ?1 AND x.track_id = ?2)
              ON CONFLICT(provider, track_id) DO NOTHING",
             params![
                 track.provider,
@@ -225,7 +260,11 @@ impl Store {
              ORDER BY COALESCE(r.n, 0), COALESCE(r.last_at, 0), d.added_at, d.seq"
         ))?;
         let rows = st.query_map(params![now.saturating_sub(MONTH_SECONDS), now], |r| {
-            Ok((dl_row(r)?, r.get::<_, i64>(8)?, r.get::<_, i64>(9)?))
+            Ok((
+                dl_row(r)?,
+                r.get::<_, i64>(DL_COL_COUNT)?,
+                r.get::<_, i64>(DL_COL_COUNT + 1)?,
+            ))
         })?;
         Ok(rows
             .flatten()
@@ -354,6 +393,103 @@ impl Store {
                 ],
             )?,
         };
+        Ok(())
+    }
+
+    /// Plays of `track` in the past 30 days (the rank the quota compares).
+    pub fn auto_download_plays(&self, track: &Track) -> u32 {
+        let now = self.now();
+        self.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM plays WHERE provider = ?1 AND id = ?2 AND at BETWEEN ?3 AND ?4",
+                params![
+                    track.provider,
+                    track.id,
+                    now.saturating_sub(MONTH_SECONDS),
+                    now
+                ],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_or(0, |n| n.max(0) as u32)
+    }
+
+    /// Whether a switched-on source still makes `track` eligible right now and the user did not
+    /// remove it (checked again when its automatic download starts).
+    pub fn auto_download_eligible(&self, track: &Track) -> bool {
+        let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
+        if self.download_removed_by_user(&track.provider, &track.id) {
+            return false;
+        }
+        (frequent && self.auto_download_plays(track) >= FREQUENT_MIN_PLAYS)
+            || (liked && self.is_liked(&track.provider, &track.id).unwrap_or(false))
+    }
+
+    /// Deletes queued automatic rows that no switched-on source makes eligible any more (one
+    /// source of two was switched off, the song was unliked, removed by the user).
+    pub fn auto_download_drop_ineligible(&self) -> anyhow::Result<usize> {
+        let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
+        let now = self.now();
+        Ok(self.conn().execute(
+            "DELETE FROM downloads
+             WHERE automatic = 1 AND state = 'queued'
+               AND (EXISTS (SELECT 1 FROM download_removed x
+                            WHERE x.provider = downloads.provider AND x.track_id = downloads.track_id)
+                    OR NOT ((?1 AND (SELECT COUNT(*) FROM plays p
+                                     WHERE p.provider = downloads.provider AND p.id = downloads.track_id
+                                       AND p.at BETWEEN ?3 AND ?4) >= ?5)
+                            OR (?2 AND EXISTS (SELECT 1 FROM liked l
+                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id))))",
+            params![
+                frequent,
+                liked,
+                now.saturating_sub(MONTH_SECONDS),
+                now,
+                FREQUENT_MIN_PLAYS as i64
+            ],
+        )?)
+    }
+
+    /// The size learned for `track` at download quality `quality` (see
+    /// [`Self::auto_size_learn`]).
+    pub fn auto_size(&self, track: &Track, quality: &str) -> Option<u64> {
+        self.conn()
+            .query_row(
+                "SELECT bytes FROM auto_download_sizes
+                 WHERE provider = ?1 AND track_id = ?2 AND quality = ?3",
+                params![track.provider, track.id, quality],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|b| b.max(0) as u64)
+    }
+
+    /// Remembers the real size of an automatic candidate (from the stream, or the finished
+    /// file): the quota then judges it without asking the network again. The table keeps the
+    /// most recent [`AUTO_SIZES_CAP`] entries.
+    pub fn auto_size_learn(&self, track: &Track, quality: &str, bytes: u64) -> anyhow::Result<()> {
+        let now = self.now();
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO auto_download_sizes (provider, track_id, quality, bytes, learned_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(provider, track_id, quality)
+                 DO UPDATE SET bytes = excluded.bytes, learned_at = excluded.learned_at",
+            params![
+                track.provider,
+                track.id,
+                quality,
+                bytes.min(i64::MAX as u64) as i64,
+                now
+            ],
+        )?;
+        conn.execute(
+            "DELETE FROM auto_download_sizes WHERE rowid IN (
+                 SELECT rowid FROM auto_download_sizes ORDER BY learned_at DESC
+                 LIMIT -1 OFFSET ?1)",
+            params![AUTO_SIZES_CAP as i64],
+        )?;
         Ok(())
     }
 

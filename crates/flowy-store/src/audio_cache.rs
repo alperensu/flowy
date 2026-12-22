@@ -8,6 +8,12 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
 
+/// Remembered metadata without a complete cached file of the same track goes.
+pub(crate) const PRUNE_CACHE_TRACKS: &str = "DELETE FROM audio_cache_tracks
+     WHERE NOT EXISTS (SELECT 1 FROM audio_cache c
+                       WHERE c.provider = audio_cache_tracks.provider
+                         AND c.track_id = audio_cache_tracks.track_id AND c.complete = 1);";
+
 /// Setting: byte cap for the (unpinned) audio cache; 0 disables caching of played tracks.
 pub const CACHE_MAX_BYTES_KEY: &str = "cache.max_bytes";
 /// Default cap: 2 GiB.
@@ -169,6 +175,13 @@ impl Store {
                 params![provider, track_id],
             )?;
         }
+        Ok(())
+    }
+
+    /// Deletes remembered metadata whose track has no complete cached file (history and cache
+    /// clearing call it; so does every start).
+    pub fn audio_cache_tracks_prune(&self) -> anyhow::Result<()> {
+        self.conn().execute_batch(PRUNE_CACHE_TRACKS)?;
         Ok(())
     }
 

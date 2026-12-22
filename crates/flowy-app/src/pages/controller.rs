@@ -899,6 +899,7 @@ impl PagesCtl {
             p.load_settings();
             p.route_changed();
             p.start_prompt_timer();
+            p.start_follow_timer();
         });
     }
 
@@ -1252,6 +1253,9 @@ impl PagesCtl {
             super::account_library::set_caps(&ui, meta.yt.capabilities());
         }
         self.meta = Some(meta);
+        // Takip edilen başka kaynaklı listeler (YouTube Music, bağlı bilgisayar) ağ hazır
+        // olunca bir kez okunur; sonrası zamanlayıcı ve değişiklik olaylarıyla.
+        self.sync_followed_lists(dl_ctl::FollowSync::All);
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
         self.load_song_link();
@@ -2977,6 +2981,8 @@ impl PagesCtl {
 
     pub(super) fn reload_library_and_sidebar(&mut self) {
         self.send_quiet(AppCommand::ReconcileAutoDownloads);
+        // Kitaplık değişti (hesap eşitlemesi dahil): takip edilen uzak listeler de bakılır.
+        self.sync_followed_lists(dl_ctl::FollowSync::All);
         if self.route.0 == Page::Library {
             let id = self.route.1.clone();
             self.load_library(&id);
@@ -3302,10 +3308,13 @@ impl PagesCtl {
                         } else {
                             CollectionKind::Playlist
                         };
+                        // An album page holds the whole album; a list page may stop at a
+                        // page limit, so it can only add songs.
                         p.send_quiet(AppCommand::SyncCollectionDownload {
                             kind,
                             id: id.clone(),
                             tracks: vm.tracks.clone(),
+                            complete: page == Page::Album,
                         });
                     }
                     p.detail_loaded(seq, page, vm);

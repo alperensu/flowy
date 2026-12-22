@@ -50,7 +50,10 @@ fn frequent_threshold_and_window() {
     for when in [NOW, NOW - 1, NOW + 1] {
         st.record_play(&track("future"), when).unwrap();
     }
-    assert_eq!(ids(st.auto_download_candidates(10).unwrap()), ["yes"]);
+    assert_eq!(
+        ids(st.auto_download_candidates("ytmusic", 10).unwrap()),
+        ["yes"]
+    );
 }
 
 #[test]
@@ -64,13 +67,22 @@ fn candidates_are_ranked_stably_and_skip_downloaded_songs() {
     st.like(&track("liked-a")).unwrap();
     st.like(&track("three")).unwrap();
     // Most played first, then the liked-only songs in a fixed (id) order.
-    let first = ids(st.auto_download_candidates(10).unwrap());
+    let first = ids(st.auto_download_candidates("ytmusic", 10).unwrap());
     assert_eq!(first, ["five", "three", "liked-a", "liked-b"]);
-    assert_eq!(first, ids(st.auto_download_candidates(10).unwrap()));
+    assert_eq!(
+        first,
+        ids(st.auto_download_candidates("ytmusic", 10).unwrap())
+    );
     // The limit keeps the scan small; a downloaded song drops out.
-    assert_eq!(ids(st.auto_download_candidates(1).unwrap()), ["five"]);
+    assert_eq!(
+        ids(st.auto_download_candidates("ytmusic", 1).unwrap()),
+        ["five"]
+    );
     finish(&st, "five", true, 10);
-    assert_eq!(ids(st.auto_download_candidates(1).unwrap()), ["three"]);
+    assert_eq!(
+        ids(st.auto_download_candidates("ytmusic", 1).unwrap()),
+        ["three"]
+    );
 }
 
 #[test]
@@ -121,7 +133,11 @@ fn disabled_sources_keep_complete_files_and_manual_promotion_protects_them() {
     plays(&st, "song", 3);
     finish(&st, "song", true, 20);
     st.set(AUTO_FREQUENT_KEY, &false).unwrap();
-    assert!(st.auto_download_candidates(10).unwrap().is_empty());
+    assert!(
+        st.auto_download_candidates("ytmusic", 10)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(st.auto_download_usage(), 20);
     assert!(st.audio_cache_get("song").unwrap().pinned);
     st.download_enqueue(&track("song")).unwrap();
@@ -147,16 +163,16 @@ fn switching_a_source_on_forgets_only_its_own_suppressions() {
         finish(&st, id, true, 10);
         st.auto_download_remove(&track(id), true).unwrap();
     }
-    assert!(st.auto_download_candidates(10).unwrap().len() == 1); // also-played only
+    assert!(st.auto_download_candidates("ytmusic", 10).unwrap().len() == 1); // also-played only
     st.auto_download_reset_skips(AutoSource::Liked).unwrap();
     assert_eq!(
-        ids(st.auto_download_candidates(10).unwrap()),
+        ids(st.auto_download_candidates("ytmusic", 10).unwrap()),
         ["also-played", "liked"]
     );
     st.auto_download_reset_skips(AutoSource::Frequent).unwrap();
     // "rare" belongs to neither source and stays suppressed.
     assert_eq!(
-        ids(st.auto_download_candidates(10).unwrap()),
+        ids(st.auto_download_candidates("ytmusic", 10).unwrap()),
         ["also-played", "played", "liked"]
     );
     assert!(!st.auto_download_enqueue(&track("rare")).unwrap());
@@ -169,9 +185,16 @@ fn suppressing_eligible_songs_is_one_statement_and_keeps_them_out() {
     for i in 0..50 {
         st.like(&track(&format!("l{i}"))).unwrap();
     }
-    assert_eq!(st.auto_download_candidates(100).unwrap().len(), 50);
+    assert_eq!(
+        st.auto_download_candidates("ytmusic", 100).unwrap().len(),
+        50
+    );
     st.auto_download_suppress_eligible().unwrap();
-    assert!(st.auto_download_candidates(100).unwrap().is_empty());
+    assert!(
+        st.auto_download_candidates("ytmusic", 100)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -215,14 +238,18 @@ fn candidates_and_enqueue_are_idempotent() {
     st.set(AUTO_LIKED_KEY, &true).unwrap();
     st.like(&track("liked")).unwrap();
     st.like(&track("new")).unwrap();
-    let candidates = st.auto_download_candidates(10).unwrap();
+    let candidates = st.auto_download_candidates("ytmusic", 10).unwrap();
     assert_eq!(candidates.len(), 2);
     for c in &candidates {
         assert!(st.auto_download_enqueue(&c.track).unwrap());
         assert!(!st.auto_download_enqueue(&c.track).unwrap());
     }
     // Queued songs are not candidates any more.
-    assert!(st.auto_download_candidates(10).unwrap().is_empty());
+    assert!(
+        st.auto_download_candidates("ytmusic", 10)
+            .unwrap()
+            .is_empty()
+    );
     assert!(st.download_claim_network(false).is_none());
     assert!(st.download_claim_network(true).is_some());
     assert_eq!(st.downloads_list().unwrap().len(), 2);
@@ -417,14 +444,334 @@ fn liked_and_remote_collections_follow_their_list_too() {
             CollectionKind::Playlist,
             "PLremote",
             &[track("r1"), track("r2")],
+            false,
         )
         .unwrap();
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].id, "r2");
     // A list that was never downloaded is left alone.
     assert!(
-        st.download_collection_sync(CollectionKind::Playlist, "PLother", &[track("z")])
+        st.download_collection_sync(CollectionKind::Playlist, "PLother", &[track("z")], true)
             .unwrap()
             .is_empty()
     );
+}
+
+// ---- second review round ------------------------------------------------------------------
+
+fn empty_playlist(st: &Store, n: i64) {
+    let positions: Vec<i64> = st
+        .playlist_entries(n)
+        .unwrap()
+        .iter()
+        .map(|e| e.position)
+        .collect();
+    st.remove_playlist_entries(n, &positions, None).unwrap();
+}
+
+fn queued(st: &Store, id: &str) -> bool {
+    st.download_get("ytmusic", id).is_some()
+}
+
+#[test]
+fn a_removed_or_unfollowed_collection_is_never_recorded_again_by_a_late_scan() {
+    // N4: the scan read the list, then the user removed the download (or switched the
+    // follow-up off); the scan's write must not bring the collection back.
+    let st = store();
+    let n = list(&st, "Liste", &["a"]);
+    let tracks = st.playlist_tracks(n).unwrap();
+    st.download_collection_add(
+        CollectionKind::Playlist,
+        &collection_id(n),
+        "Liste",
+        &tracks,
+    )
+    .unwrap();
+    st.add_to_playlist(n, &[track("b")]).unwrap();
+    let pending = st.auto_collections_pending("ytmusic").unwrap();
+    assert_eq!(pending.len(), 1);
+    st.download_collection_remove(CollectionKind::Playlist, &collection_id(n))
+        .unwrap();
+    let added = st
+        .download_collection_extend(
+            pending[0].kind,
+            &pending[0].id,
+            &pending[0].title,
+            &pending[0].tracks,
+        )
+        .unwrap();
+    assert!(added.is_empty());
+    assert!(!st.download_collection_exists(CollectionKind::Playlist, &collection_id(n)));
+    assert!(!queued(&st, "b"));
+    // Same for a remote list whose follow-up was switched off.
+    st.download_collection_add(CollectionKind::Playlist, "PLr", "Uzak", &[track("r1")])
+        .unwrap();
+    st.set_download_collection_auto(CollectionKind::Playlist, "PLr", false)
+        .unwrap();
+    assert!(
+        st.download_collection_sync(CollectionKind::Playlist, "PLr", &[track("r2")], false)
+            .unwrap()
+            .is_empty()
+    );
+    // And a song that left the local playlist before the write.
+    let m = list(&st, "İkinci", &["x"]);
+    st.set_playlist_auto_download(m, true).unwrap();
+    let pending = st.auto_collections_pending("ytmusic").unwrap();
+    empty_playlist(&st, m);
+    let p = pending.iter().find(|p| p.id == collection_id(m)).unwrap();
+    assert!(
+        st.download_collection_extend(p.kind, &p.id, &p.title, &p.tracks)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_song_the_user_removed_never_comes_back_from_any_automatic_source() {
+    // N6: removed on purpose → not a frequent/liked candidate, not queued by a followed list;
+    // an explicit download clears the mark.
+    let st = store();
+    st.set(AUTO_FREQUENT_KEY, &true).unwrap();
+    st.set(AUTO_LIKED_KEY, &true).unwrap();
+    let n = list(&st, "Liste", &["s"]);
+    let tracks = st.playlist_tracks(n).unwrap();
+    st.download_collection_add(
+        CollectionKind::Playlist,
+        &collection_id(n),
+        "Liste",
+        &tracks,
+    )
+    .unwrap();
+    plays(&st, "s", 9);
+    st.like(&track("s")).unwrap();
+    st.download_remove("ytmusic", "s").unwrap();
+    assert!(st.download_removed_by_user("ytmusic", "s"));
+    assert!(ids(st.auto_download_candidates("ytmusic", 10).unwrap()).is_empty());
+    assert!(!st.auto_download_enqueue(&track("s")).unwrap());
+    assert!(!st.auto_download_eligible(&track("s")));
+    // Another followed list that gains it does not queue it either.
+    let other = list(&st, "Diğer", &[]);
+    st.set_playlist_auto_download(other, true).unwrap();
+    st.add_to_playlist(other, &[track("s")]).unwrap();
+    for p in st.auto_collections_pending("ytmusic").unwrap() {
+        st.download_collection_extend(p.kind, &p.id, &p.title, &p.tracks)
+            .unwrap();
+    }
+    st.download_collection_add(CollectionKind::Playlist, "PLr", "Uzak", &[track("r")])
+        .unwrap();
+    st.download_collection_sync(CollectionKind::Playlist, "PLr", &[track("s")], false)
+        .unwrap();
+    assert!(!queued(&st, "s"));
+    // Played again many times: still out (only an explicit download brings it back).
+    plays(&st, "s", 5);
+    assert!(ids(st.auto_download_candidates("ytmusic", 10).unwrap()).is_empty());
+    st.download_enqueue(&track("s")).unwrap();
+    assert!(!st.download_removed_by_user("ytmusic", "s"));
+    assert!(!st.download_get("ytmusic", "s").unwrap().automatic);
+}
+
+#[test]
+fn members_that_left_the_list_do_not_use_up_the_collection_room() {
+    // N9: a local playlist that dropped its old songs gets new ones even at the member cap.
+    let st = store();
+    let old: Vec<String> = (0..Store::MAX_COLLECTION_TRACKS)
+        .map(|i| format!("o{i}"))
+        .collect();
+    let ids_ref: Vec<&str> = old.iter().map(String::as_str).collect();
+    let n = list(&st, "Büyük", &ids_ref);
+    let tracks = st.playlist_tracks(n).unwrap();
+    st.download_collection_add(
+        CollectionKind::Playlist,
+        &collection_id(n),
+        "Büyük",
+        &tracks,
+    )
+    .unwrap();
+    empty_playlist(&st, n);
+    st.add_to_playlist(n, &[track("new")]).unwrap();
+    for p in st.auto_collections_pending("ytmusic").unwrap() {
+        st.download_collection_extend(p.kind, &p.id, &p.title, &p.tracks)
+            .unwrap();
+    }
+    assert!(queued(&st, "new"));
+    let members = st
+        .download_memberships()
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.1 == collection_id(n))
+        .count();
+    assert_eq!(members, 1, "old members left with the songs");
+    // The old downloads themselves stay (only the membership went).
+    assert!(queued(&st, "o0"));
+    // A complete read of a remote list drops members it no longer holds; an incomplete one
+    // (first page only) never does.
+    st.download_collection_add(
+        CollectionKind::Playlist,
+        "PLr",
+        "Uzak",
+        &[track("r1"), track("r2")],
+    )
+    .unwrap();
+    st.download_collection_sync(CollectionKind::Playlist, "PLr", &[track("r3")], false)
+        .unwrap();
+    let count = |st: &Store| {
+        st.download_memberships()
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.1 == "PLr")
+            .count()
+    };
+    assert_eq!(count(&st), 3);
+    st.download_collection_sync(CollectionKind::Playlist, "PLr", &[track("r3")], true)
+        .unwrap();
+    assert_eq!(count(&st), 1);
+}
+
+#[test]
+fn candidates_of_other_providers_never_fill_the_batch() {
+    // N10: 30 local/foreign songs rank above the one valid candidate.
+    let st = store();
+    st.set(AUTO_FREQUENT_KEY, &true).unwrap();
+    for i in 0..30 {
+        let mut t = track(&format!("f{i:02}"));
+        t.provider = "local".into();
+        for k in 0..9 {
+            st.record_play(&t, NOW - k).unwrap();
+        }
+    }
+    plays(&st, "valid", 3);
+    assert_eq!(
+        ids(st.auto_download_candidates("ytmusic", 25).unwrap()),
+        ["valid"]
+    );
+}
+
+#[test]
+fn a_queued_automatic_song_goes_when_its_source_is_switched_off() {
+    // N11: two sources on, one switched off: its queued request is dropped.
+    let st = store();
+    st.set(AUTO_FREQUENT_KEY, &true).unwrap();
+    st.set(AUTO_LIKED_KEY, &true).unwrap();
+    st.like(&track("liked")).unwrap();
+    plays(&st, "hot", 3);
+    assert!(st.auto_download_enqueue(&track("liked")).unwrap());
+    st.set(AUTO_LIKED_KEY, &false).unwrap();
+    assert!(!st.auto_download_eligible(&track("liked")));
+    assert!(st.auto_download_eligible(&track("hot")));
+    assert_eq!(st.auto_download_drop_ineligible().unwrap(), 1);
+    assert!(!queued(&st, "liked"));
+    // A finished one stays (only requests that have not started are dropped).
+    finish(&st, "keep", true, 10);
+    assert_eq!(st.auto_download_drop_ineligible().unwrap(), 0);
+    assert!(queued(&st, "keep"));
+}
+
+#[test]
+fn claims_are_ordered_gated_and_owned_by_their_run() {
+    // N2 + N8: followed songs can be held back (disk full) apart from the user's own; a
+    // stale run's writes change nothing.
+    let st = store();
+    st.set(AUTO_LIKED_KEY, &true).unwrap();
+    let n = list(&st, "Liste", &[]);
+    st.set_playlist_auto_download(n, true).unwrap();
+    st.add_to_playlist(n, &[track("fol")]).unwrap();
+    for p in st.auto_collections_pending("ytmusic").unwrap() {
+        st.download_collection_extend(p.kind, &p.id, &p.title, &p.tracks)
+            .unwrap();
+    }
+    let row = st.download_get("ytmusic", "fol").unwrap();
+    assert!(row.followed && !row.automatic);
+    st.like(&track("au")).unwrap();
+    st.auto_download_enqueue(&track("au")).unwrap();
+    st.download_enqueue(&track("mine")).unwrap();
+    // Background downloads held back: only the user's own is claimed.
+    let c = st.download_claim(false, false).unwrap();
+    assert_eq!(c.track.id, "mine");
+    assert!(st.download_claim(false, false).is_none());
+    let f = st.download_claim(false, true).unwrap();
+    assert_eq!((f.track.id.as_str(), f.followed), ("fol", true));
+    let a = st.download_claim(true, true).unwrap();
+    assert!(a.automatic);
+    // "mine" is removed and queued again: the old run reports nothing any more.
+    st.download_remove("ytmusic", "mine").unwrap();
+    st.download_enqueue(&track("mine")).unwrap();
+    let again = st.download_claim(false, false).unwrap();
+    assert_ne!(again.run, c.run);
+    st.download_progress_run("ytmusic", "mine", c.run, 50, Some(100))
+        .unwrap();
+    assert!(
+        !st.download_set_state_run("ytmusic", "mine", c.run, DownloadState::Failed, Some("x"))
+            .unwrap()
+    );
+    st.audio_cache_register("mine", "ytmusic", "mine", "m4a", 9, None)
+        .unwrap();
+    st.audio_cache_complete("mine", 9).unwrap();
+    assert!(
+        !st.download_finish_run("ytmusic", "mine", c.run, "mine", 9)
+            .unwrap()
+    );
+    let row = st.download_get("ytmusic", "mine").unwrap();
+    assert_eq!((row.state, row.bytes_done), (DownloadState::Downloading, 0));
+    assert!(
+        st.download_finish_run("ytmusic", "mine", again.run, "mine", 9)
+            .unwrap()
+    );
+    // An automatic song the user then downloads himself becomes an ordinary download.
+    st.download_enqueue(&track("au")).unwrap();
+    let row = st.download_get("ytmusic", "au").unwrap();
+    assert!(!row.automatic && !row.followed);
+}
+
+#[test]
+fn removing_a_collection_returns_its_own_songs_in_one_query() {
+    // N12: orphans are found by one statement; songs shared with another collection stay.
+    let st = store();
+    st.download_collection_add(
+        CollectionKind::Playlist,
+        "A",
+        "A",
+        &[track("a1"), track("shared"), track("a2")],
+    )
+    .unwrap();
+    st.download_collection_add(CollectionKind::Album, "B", "B", &[track("shared")])
+        .unwrap();
+    let orphans = st
+        .download_collection_remove(CollectionKind::Playlist, "A")
+        .unwrap();
+    let ids: Vec<&str> = orphans.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(ids, ["a1", "a2"]);
+    let removed = st
+        .downloads_remove_by_user(&[track("a1"), track("a2")])
+        .unwrap();
+    assert_eq!(removed.len(), 2);
+    assert!(st.download_removed_by_user("ytmusic", "a1"));
+}
+
+#[test]
+fn learned_sizes_are_kept_per_quality() {
+    let st = store();
+    assert_eq!(st.auto_size(&track("a"), "best"), None);
+    st.auto_size_learn(&track("a"), "best", 5_000_000).unwrap();
+    st.auto_size_learn(&track("a"), "saver", 2_000_000).unwrap();
+    assert_eq!(st.auto_size(&track("a"), "best"), Some(5_000_000));
+    assert_eq!(st.auto_size(&track("a"), "saver"), Some(2_000_000));
+}
+
+#[test]
+fn cache_metadata_without_a_complete_file_is_pruned() {
+    // N5: an interrupted prefetch left metadata but no complete file.
+    let st = store();
+    st.remember_cache_track(&track("orphan")).unwrap();
+    st.audio_cache_register("half", "ytmusic", "half", "m4a", 10, None)
+        .unwrap();
+    st.remember_cache_track(&track("half")).unwrap();
+    st.audio_cache_register("full", "ytmusic", "full", "m4a", 10, None)
+        .unwrap();
+    st.audio_cache_complete("full", 10).unwrap();
+    st.remember_cache_track(&track("full")).unwrap();
+    st.clear_history().unwrap();
+    assert_eq!(st.audio_cache_tracks_count(), 1);
+    st.remember_cache_track(&track("orphan")).unwrap();
+    st.audio_cache_tracks_prune().unwrap();
+    assert_eq!(st.audio_cache_tracks_count(), 1);
 }
