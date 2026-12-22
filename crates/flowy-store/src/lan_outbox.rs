@@ -1691,7 +1691,8 @@ mod tests {
             now.fetch_add(1000, Ordering::SeqCst);
             let taken = s.lan_outbox_take_batch(HOST, 1, 1 << 20).unwrap();
             assert_eq!(taken[0].op_id, c);
-            s.lan_outbox_retry_later(HOST, &[c.clone()], true).unwrap();
+            s.lan_outbox_retry_later(HOST, std::slice::from_ref(&c), true)
+                .unwrap();
         }
         let rows = s.lan_outbox_list(HOST).unwrap();
         let state = |kind: &str| {
@@ -1731,7 +1732,7 @@ mod tests {
 
     #[test]
     fn only_never_sent_rows_are_folded() {
-        let (s, _now) = setup();
+        let (s, now) = setup();
         // Never sent: a like and its unlike leave no trace.
         put(&s, LibraryOp::LikeSet { track: song(1) });
         put(
@@ -1767,6 +1768,7 @@ mod tests {
             kinds(&s).iter().filter(|k| *k == "playlist_rename").count(),
             0
         );
+        now.fetch_add(120, Ordering::SeqCst);
         let taken = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
         let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
         s.lan_outbox_retry_later(HOST, &ids, false).unwrap();

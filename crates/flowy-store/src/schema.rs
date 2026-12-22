@@ -751,7 +751,7 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
         }
         if !present {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty};"))?;
-            if table == "lan_outbox" && column == "sent_once" {
+            if *table == "lan_outbox" && *column == "sent_once" {
                 // Rows of an older build that may have left already count as sent (so they are
                 // never folded into another op or taken back).
                 tx.execute_batch(
