@@ -163,8 +163,9 @@ fn next_download_seq(conn: &rusqlite::Connection) -> anyhow::Result<i64> {
     )
 }
 
-/// Queues `t` at queue position `seq` (an existing failed/paused row is re-queued). An
-/// automatic row becomes an ordinary one; `followed` marks a row queued by a followed list (a
+/// Queues `t` at queue position `seq` (an existing failed/paused row is re-queued by the
+/// user's own request only: a followed list never resumes what the user paused, nor retries
+/// what failed for him). An automatic row becomes an ordinary one; `followed` marks a row queued by a followed list (a
 /// row the user queued himself stays his).
 fn enqueue_on(
     conn: &rusqlite::Connection,
@@ -181,10 +182,13 @@ fn enqueue_on(
              followed = CASE WHEN downloads.automatic = 1 THEN excluded.followed
                              ELSE downloads.followed AND excluded.followed END,
              automatic = 0,
-             state = CASE WHEN downloads.state IN ('failed', 'paused') THEN 'queued' ELSE downloads.state END,
-             error = CASE WHEN downloads.state IN ('failed', 'paused') THEN NULL ELSE downloads.error END,
+             state = CASE WHEN excluded.followed = 0 AND downloads.state IN ('failed', 'paused')
+                          THEN 'queued' ELSE downloads.state END,
+             error = CASE WHEN excluded.followed = 0 AND downloads.state IN ('failed', 'paused')
+                          THEN NULL ELSE downloads.error END,
              json = excluded.json
-         WHERE downloads.automatic = 1 OR downloads.state IN ('failed', 'paused')
+         WHERE downloads.automatic = 1
+            OR (excluded.followed = 0 AND downloads.state IN ('failed', 'paused'))
             OR (downloads.followed = 1 AND excluded.followed = 0)",
         params![t.provider, t.id, json, now, seq, followed],
     )?;
@@ -235,9 +239,24 @@ fn remove_row(
     Ok(row)
 }
 
+/// Keeps only the newest [`Store::MAX_REMOVED_MARKS`] "removed on purpose" marks: the table
+/// cannot grow without bound; a song whose mark aged out may come back from an automatic
+/// source like any other.
+fn cap_removed(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
+    tx.execute(
+        "DELETE FROM download_removed WHERE (provider, track_id) IN (
+             SELECT provider, track_id FROM download_removed
+             ORDER BY removed_at DESC, provider, track_id LIMIT -1 OFFSET ?1)",
+        params![Store::MAX_REMOVED_MARKS as i64],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Most tracks one downloaded collection may hold; a bigger list is refused as a whole.
     pub const MAX_COLLECTION_TRACKS: usize = 5_000;
+    /// Most "removed on purpose" marks kept (the newest ones).
+    pub const MAX_REMOVED_MARKS: usize = 20_000;
 
     /// Queues a download. A finished or running one is left alone (returns false); a failed
     /// or paused one is queued again.
@@ -500,18 +519,28 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let row = remove_row(&tx, provider, track_id, now, true)?;
+        cap_removed(&tx)?;
         tx.commit()?;
         Ok(row)
     }
 
-    /// [`Self::download_remove`] for many songs in one transaction (a removed collection).
-    pub fn downloads_remove_by_user(&self, tracks: &[Track]) -> anyhow::Result<Vec<DownloadRow>> {
+    /// Removes several downloads in one transaction. `by_user`: the user removed these very
+    /// songs (each is marked as in [`Self::download_remove`]); the songs of a removed
+    /// collection are not marked, since the user did not remove them one by one.
+    pub fn downloads_remove(
+        &self,
+        tracks: &[Track],
+        by_user: bool,
+    ) -> anyhow::Result<Vec<DownloadRow>> {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let mut rows = Vec::new();
         for t in tracks {
-            rows.extend(remove_row(&tx, &t.provider, &t.id, now, true)?);
+            rows.extend(remove_row(&tx, &t.provider, &t.id, now, by_user)?);
+        }
+        if by_user {
+            cap_removed(&tx)?;
         }
         tx.commit()?;
         Ok(rows)
@@ -831,7 +860,10 @@ impl Store {
                          AND d.track_id = download_collection_tracks.track_id)",
                 params![id],
             )?;
-        } else if complete {
+        } else if complete && !tracks.is_empty() {
+            // An empty "whole list" is far more likely a read that came back empty (an album
+            // page without tracks, a catalog being refreshed) than a list emptied on purpose:
+            // it drops no member.
             let keep: std::collections::HashSet<(&str, &str)> = tracks
                 .iter()
                 .map(|t| (t.provider.as_str(), t.id.as_str()))

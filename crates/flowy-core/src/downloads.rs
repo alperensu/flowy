@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,7 +47,12 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 const SCAN_EVERY: Duration = Duration::from_secs(300);
 /// Candidates read per scan (the best ones; the rest wait for the next scan).
 const AUTO_BATCH: usize = 25;
+/// Pages of [`AUTO_BATCH`] candidates one scan looks through at most.
+const AUTO_PAGES: usize = 8;
 /// No new automatic download after the disk filled up (or the quota cannot be met) for this long.
+/// Background downloads (automatic ones and the songs of followed lists) start only while at
+/// least this much stays free on the download folder's volume; the user's own are not held.
+const MIN_FREE_BYTES: u64 = 500 * 1024 * 1024;
 const DISK_FULL_PAUSE: Duration = Duration::from_secs(20 * 60);
 /// No new automatic download after a failure that is likely to repeat for the next song.
 const AUTO_FAIL_PAUSE: Duration = Duration::from_secs(10 * 60);
@@ -162,6 +167,8 @@ struct Inner {
     repair_jobs: Mutex<Vec<Arc<Job>>>,
     auto_lock: Mutex<()>,
     auto_running: Mutex<Option<String>>,
+    /// [`MIN_FREE_BYTES`] (a test may raise it to stand for a full disk).
+    min_free: AtomicU64,
     /// One automatic scan at a time (it reads a lot; `auto_lock` stays free for the UI).
     reconcile_lock: Mutex<()>,
     /// Something changed that may make a new automatic download worthwhile.
@@ -373,13 +380,14 @@ impl DownloadManager {
 
     /// Removes a download (running or finished): stops it, unpins and deletes its file.
     pub fn remove(&self, t: &Track) {
-        self.remove_batch(std::slice::from_ref(t));
+        self.remove_batch(std::slice::from_ref(t), true);
     }
 
-    /// Removes several downloads the user chose to remove: one transaction under the lock
-    /// (each song is marked so that no automatic source brings it back); files and covers are
-    /// deleted afterwards, once for all of them.
-    fn remove_batch(&self, tracks: &[Track]) {
+    /// Removes several downloads: one transaction under the lock; files and covers are
+    /// deleted afterwards, once for all of them. `by_user`: the user removed these songs
+    /// themselves, so each is marked and no automatic source brings it back (not so for the
+    /// songs of a removed collection).
+    fn remove_batch(&self, tracks: &[Track], by_user: bool) {
         let keys: HashSet<String> = tracks.iter().map(track_key).collect();
         let rows = {
             let _guard = self
@@ -403,7 +411,7 @@ impl DownloadManager {
             }
             self.inner
                 .store
-                .downloads_remove_by_user(tracks)
+                .downloads_remove(tracks, by_user)
                 .unwrap_or_default()
         };
         self.inner.forget_files(&rows);
@@ -446,7 +454,7 @@ impl DownloadManager {
                 view_count: None,
             })
             .collect();
-        self.remove_batch(&tracks);
+        self.remove_batch(&tracks, false);
         // Tracks shared with another collection stay, so no per-track event may follow.
         let _ = self
             .inner
@@ -470,8 +478,9 @@ impl DownloadManager {
             .filter(|t| self.downloadable(t))
             .cloned()
             .collect();
-        // An incomplete read can only add songs; with nothing to add it changes nothing.
-        if online.is_empty() && !complete {
+        // An incomplete read can only add songs; with nothing to add it changes nothing. An
+        // empty read is never taken as the whole list (it would drop every member).
+        if online.is_empty() {
             return;
         }
         let added = {
@@ -724,6 +733,7 @@ impl Inner {
             repair_jobs: Mutex::new(Vec::new()),
             auto_lock: Mutex::new(()),
             auto_running: Mutex::new(None),
+            min_free: AtomicU64::new(MIN_FREE_BYTES),
             reconcile_lock: Mutex::new(()),
             scan_dirty: AtomicBool::new(true),
             last_scan: Mutex::new(None),
@@ -834,6 +844,16 @@ impl Inner {
     /// here cannot come straight back: the eviction stops as soon as the rest fits, so the last
     /// one evicted no longer fits, and the others may only return into room that is free.
     fn enforce_auto_quota(&self) {
+        // An automatic download that is finishing settles the quota itself (`settle_auto`):
+        // its new row must not make an older song of the same rank go first.
+        if self
+            .auto_running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
+            return;
+        }
         let view = self.quota_view();
         let mut used = view.used;
         if used <= view.quota {
@@ -861,16 +881,21 @@ impl Inner {
         let plays = self.store.auto_download_plays(track);
         let view = self.quota_view();
         if let Some(victims) = view.plan(track, plays, bytes) {
-            for v in &victims {
-                self.evict(v);
-            }
-            let after = self.quota_view();
-            let own = after
-                .ranked
-                .iter()
-                .find(|r| same_track(&r.row.track, track))
-                .map_or(0, |r| r.row.bytes_done);
-            if after.used.saturating_sub(own).saturating_add(bytes) <= after.quota {
+            // All of them or none: a victim opened since the plan keeps everyone in place
+            // (no song is evicted for room that cannot be made).
+            let active: HashSet<String> = self
+                .media
+                .audio_cache()
+                .active_stems()
+                .into_iter()
+                .collect();
+            if !victims.iter().any(|v| in_use(v, &active)) {
+                for v in &victims {
+                    // One opened in this very moment: the new song stays anyway and the small
+                    // excess goes at the next scan (`enforce_auto_quota`), the least played
+                    // first, so no victim already gone was evicted for nothing.
+                    self.evict(v);
+                }
                 return;
             }
         }
@@ -927,6 +952,13 @@ impl Inner {
             .auto_pause_until
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + d);
+    }
+
+    /// Whether a background download may start: the download folder's volume keeps at least
+    /// [`MIN_FREE_BYTES`] free (unknown free space holds nothing back).
+    fn room_on_disk(&self) -> bool {
+        let need = self.min_free.load(Ordering::SeqCst);
+        crate::disk::free_bytes(self.media.audio_cache().dir()).is_none_or(|free| free >= need)
     }
 
     /// The disk is full: background downloads rest for [`DISK_FULL_PAUSE`]; the stream cache
@@ -1038,31 +1070,39 @@ impl Inner {
         {
             return false;
         }
-        let Ok(candidates) = self
-            .store
-            .auto_download_candidates(self.provider.id(), AUTO_BATCH)
-        else {
-            return false;
-        };
         // Best first; a song is queued only if it fits at its known (or estimated) size. A
         // song that would be evicted again at once is never queued, and nothing is evicted
-        // before the new file is complete.
+        // before the new file is complete. Songs that do not fit are passed over page after
+        // page (up to AUTO_PAGES), so a top that never fits cannot hide one that does.
         let view = self.quota_view();
-        for c in candidates {
-            if !self.downloadable(&c.track) {
-                continue;
-            }
-            let need = self.auto_need(&c.track);
-            if view.plan(&c.track, c.plays, need).is_none() {
-                continue;
-            }
-            let _guard = self.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
-            if self.store.auto_download_pending() {
+        for page in 0..AUTO_PAGES {
+            let Ok(candidates) = self.store.auto_download_candidates_from(
+                self.provider.id(),
+                page * AUTO_BATCH,
+                AUTO_BATCH,
+            ) else {
                 return false;
+            };
+            let last_page = candidates.len() < AUTO_BATCH;
+            for c in candidates {
+                if !self.downloadable(&c.track) {
+                    continue;
+                }
+                let need = self.auto_need(&c.track);
+                if view.plan(&c.track, c.plays, need).is_none() {
+                    continue;
+                }
+                let _guard = self.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if self.store.auto_download_pending() {
+                    return false;
+                }
+                if self.store.auto_download_enqueue(&c.track).unwrap_or(false) {
+                    self.emit_current(&c.track);
+                    return true;
+                }
             }
-            if self.store.auto_download_enqueue(&c.track).unwrap_or(false) {
-                self.emit_current(&c.track);
-                return true;
+            if last_page {
+                break;
             }
         }
         false
@@ -1352,16 +1392,20 @@ fn work_once(inner: &Inner, rt: &tokio::runtime::Runtime) -> bool {
         }
         return true;
     }
+    // Asked before the lock (a file system call); a song started right after it is checked
+    // again at its next claim.
+    let room = inner.room_on_disk();
     let guard = inner.auto_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let allow_auto = inner.network_allowed(true)
+    let allow_auto = room
+        && inner.network_allowed(true)
         && !inner.auto_paused()
         && inner
             .auto_running
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_none();
-    // Songs a followed list queued wait while the disk is full, like automatic ones.
-    let allow_followed = !inner.disk_paused();
+    // Songs a followed list queued wait while the disk is (nearly) full, like automatic ones.
+    let allow_followed = room && !inner.disk_paused();
     let Some(claim) = inner.store.download_claim(allow_auto, allow_followed) else {
         return false;
     };
@@ -1537,12 +1581,10 @@ fn drop_partial(inner: &Inner, track: &Track) {
     if inner.store.download_get(p, id).is_some() {
         return;
     }
-    if let Some(hit) = inner.store.audio_cache_find(p, id).or_else(|| {
-        inner
-            .store
-            .audio_cache_all()
-            .ok()?
-            .into_iter()
+    // Only an unfinished file: a complete copy (played before) stays in the cache like any
+    // other and is evicted by the cache's own rules.
+    if let Some(hit) = inner.store.audio_cache_all().ok().and_then(|all| {
+        all.into_iter()
             .find(|r| &r.provider == p && &r.track_id == id && !r.complete)
     }) {
         inner.media.drop_file(&hit.stem);
@@ -1552,6 +1594,10 @@ fn drop_partial(inner: &Inner, track: &Track) {
 fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) -> Attempt {
     if job.stop.load(Ordering::SeqCst) {
         return Attempt::Stopped;
+    }
+    // A row queued by an older version with an id this one would refuse is not fetched.
+    if !inner.downloadable(track) {
+        return Attempt::Fail(MSG_UNAVAILABLE);
     }
     let (p, id) = (&track.provider, &track.id);
     let automatic = inner.store.download_get(p, id).is_some_and(|r| r.automatic);
@@ -2561,5 +2607,187 @@ mod tests {
             .map(|m| m.3)
             .collect();
         assert_eq!(members, ["r2", "r3"]);
+    }
+
+    // ---- third review round ------------------------------------------------------------
+
+    #[test]
+    fn a_top_that_never_fits_does_not_hide_a_song_that_does() {
+        // Y1: thirty songs above it are each larger than the quota; the one that fits is found
+        // on a later page.
+        let r = rig();
+        r.store.set(AUTO_QUOTA_KEY, &10_000u64).unwrap();
+        r.store.set(AUTO_FREQUENT_KEY, &true).unwrap();
+        for i in 0..30 {
+            let t = track(&format!("big{i:02}"));
+            r.store.auto_size_learn(&t, "best", 50_000).unwrap();
+            play(&r, &t.id, 9);
+        }
+        r.store
+            .auto_size_learn(&track("fits"), "best", 600)
+            .unwrap();
+        play(&r, "fits", 3);
+        r.serve("fits", 600, true);
+        r.drain();
+        assert_eq!(r.calls(), 1, "only the song that fits is asked for");
+        assert_eq!(
+            r.store.download_get("fake", "fits").map(|d| d.state),
+            Some(DownloadState::Done)
+        );
+    }
+
+    #[test]
+    fn removing_a_collection_does_not_ban_its_songs() {
+        // Y2: only a song the user removes by itself is kept out of automatic sources.
+        let r = rig();
+        let dm = DownloadManager {
+            inner: r.inner.clone(),
+        };
+        dm.download_collection(
+            CollectionKind::Album,
+            "MPREb",
+            "Albüm",
+            &[track("a1"), track("a2")],
+        );
+        dm.remove_collection(CollectionKind::Album, "MPREb");
+        assert!(!has(&r, "a1"));
+        assert!(!r.store.download_removed_by_user("fake", "a1"));
+        r.store.set(AUTO_FREQUENT_KEY, &true).unwrap();
+        play(&r, "a1", 3);
+        assert!(
+            r.store
+                .auto_download_candidates("fake", 10)
+                .unwrap()
+                .iter()
+                .any(|c| c.track.id == "a1")
+        );
+        // A single removal still marks it.
+        dm.download_collection(CollectionKind::Album, "MPREb", "Albüm", &[track("a2")]);
+        dm.remove(&track("a2"));
+        assert!(r.store.download_removed_by_user("fake", "a2"));
+    }
+
+    #[test]
+    fn background_downloads_wait_while_the_disk_is_nearly_full() {
+        // N2 / Y3: below the free-space floor no followed or automatic song starts; the user's
+        // own download does.
+        let r = rig();
+        r.inner.min_free.store(u64::MAX, Ordering::SeqCst);
+        let n = r.store.create_playlist("Liste", None).unwrap();
+        r.store.set_playlist_auto_download(n, true).unwrap();
+        r.store
+            .add_to_playlist(n, &[track("f1"), track("f2")])
+            .unwrap();
+        r.store.set(AUTO_LIKED_KEY, &true).unwrap();
+        r.store.like(&track("l1")).unwrap();
+        r.store.auto_size_learn(&track("l1"), "best", 10).unwrap();
+        r.drain();
+        assert_eq!(r.calls(), 0, "nothing in the background starts");
+        assert!(
+            r.store
+                .download_get("fake", "f1")
+                .is_some_and(|d| d.followed)
+        );
+        r.store.download_enqueue(&track("mine")).unwrap();
+        r.drain();
+        assert_eq!(r.calls(), 4, "the user's own download is not held");
+        // Room again: the followed songs start.
+        r.inner.min_free.store(0, Ordering::SeqCst);
+        r.drain();
+        assert!(r.calls() > 4);
+        assert!(
+            r.store
+                .download_get("fake", "f1")
+                .is_some_and(|d| d.state == DownloadState::Failed)
+        );
+        // The real check answers for a real folder.
+        assert!(crate::disk::free_bytes(r._dir.path()).is_some());
+    }
+
+    #[test]
+    fn an_empty_complete_read_drops_no_member() {
+        // Y4: an album page that came back without tracks is not "the album is empty now".
+        let r = rig();
+        let dm = DownloadManager {
+            inner: r.inner.clone(),
+        };
+        dm.download_collection(
+            CollectionKind::Album,
+            "MPREb",
+            "Albüm",
+            &[track("a1"), track("a2")],
+        );
+        dm.sync_collection(CollectionKind::Album, "MPREb", &[], true);
+        assert_eq!(r.store.download_memberships().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_victim_opened_after_the_plan_keeps_every_song_in_place() {
+        // Y5: the planned victim started playing while the new song downloaded: no song is
+        // evicted for room that cannot be made; the new one goes.
+        let r = rig();
+        r.store.set(AUTO_QUOTA_KEY, &1200u64).unwrap();
+        finished(&r, "never", true, 600, 0);
+        finished(&r, "often", true, 600, 5);
+        finished(&r, "hot", true, 600, 3);
+        let held = r
+            .inner
+            .media
+            .audio_cache()
+            .entry(&CacheKey::new("fake", "never", "m4a"));
+        r.inner.settle_auto(&track("hot"), 600);
+        assert!(has(&r, "never") && has(&r, "often") && !has(&r, "hot"));
+        drop(held);
+        // Not open: the victim goes and the new song stays.
+        finished(&r, "hot", true, 600, 0);
+        r.inner.settle_auto(&track("hot"), 600);
+        assert!(!has(&r, "never") && has(&r, "often") && has(&r, "hot"));
+    }
+
+    #[test]
+    fn the_quota_is_not_enforced_while_an_automatic_song_is_finishing() {
+        // Y6: its own settling decides; an older song of the same rank is not evicted first.
+        let r = rig();
+        r.store.set(AUTO_QUOTA_KEY, &1200u64).unwrap();
+        finished(&r, "old", true, 600, 0);
+        finished(&r, "older", true, 600, 0);
+        finished(&r, "new", true, 600, 0);
+        *r.inner.auto_running.lock().unwrap() = Some(track_key(&track("new")));
+        r.inner.enforce_auto_quota();
+        assert!(has(&r, "old") && has(&r, "older") && has(&r, "new"));
+        r.inner.settle_auto(&track("new"), 600);
+        assert!(has(&r, "old") && has(&r, "older") && !has(&r, "new"));
+    }
+
+    #[test]
+    fn a_refused_song_keeps_the_copy_it_had_in_the_cache() {
+        // Y7: only an unfinished download file is dropped, never a complete cached copy.
+        let r = rig();
+        let stem = stem("x");
+        r.store
+            .audio_cache_register(&stem, "fake", "x", "m4a", 10, None)
+            .unwrap();
+        r.store.audio_cache_complete(&stem, 10).unwrap();
+        let part = CacheKey::new("fake", "y", "m4a").stem();
+        r.store
+            .audio_cache_register(&part, "fake", "y", "m4a", 10, None)
+            .unwrap();
+        drop_partial(&r.inner, &track("x"));
+        drop_partial(&r.inner, &track("y"));
+        assert!(r.store.audio_cache_get(&stem).is_some());
+        assert!(r.store.audio_cache_get(&part).is_none());
+    }
+
+    #[test]
+    fn a_row_with_an_id_this_version_refuses_is_never_fetched() {
+        // Y10: a row an older version queued is checked again when it is taken.
+        let r = rig();
+        r.store.download_enqueue(&track("a b")).unwrap();
+        r.drain();
+        assert_eq!(r.calls(), 0);
+        assert_eq!(
+            r.store.download_get("fake", "a b").map(|d| d.state),
+            Some(DownloadState::Failed)
+        );
     }
 }

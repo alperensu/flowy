@@ -741,7 +741,7 @@ fn removing_a_collection_returns_its_own_songs_in_one_query() {
     let ids: Vec<&str> = orphans.iter().map(|(_, t)| t.as_str()).collect();
     assert_eq!(ids, ["a1", "a2"]);
     let removed = st
-        .downloads_remove_by_user(&[track("a1"), track("a2")])
+        .downloads_remove(&[track("a1"), track("a2")], true)
         .unwrap();
     assert_eq!(removed.len(), 2);
     assert!(st.download_removed_by_user("ytmusic", "a1"));
@@ -774,4 +774,81 @@ fn cache_metadata_without_a_complete_file_is_pruned() {
     st.remember_cache_track(&track("orphan")).unwrap();
     st.audio_cache_tracks_prune().unwrap();
     assert_eq!(st.audio_cache_tracks_count(), 1);
+}
+
+// ---- third review round -------------------------------------------------------------------
+
+#[test]
+fn a_removed_collection_marks_none_of_its_songs_and_the_marks_are_capped() {
+    // Y2: removing many at once for a collection marks nothing; the user's own removals are
+    // marked, and only the newest MAX_REMOVED_MARKS are kept.
+    let st = store();
+    st.download_collection_add(CollectionKind::Album, "B", "B", &[track("c1")])
+        .unwrap();
+    st.downloads_remove(&[track("c1")], false).unwrap();
+    assert!(!st.download_removed_by_user("ytmusic", "c1"));
+    st.download_enqueue(&track("u1")).unwrap();
+    st.download_remove("ytmusic", "u1").unwrap();
+    assert!(st.download_removed_by_user("ytmusic", "u1"));
+    let many: Vec<_> = (0..Store::MAX_REMOVED_MARKS + 5)
+        .map(|i| track(&format!("m{i:05}")))
+        .collect();
+    st.downloads_remove(&many, true).unwrap();
+    let kept = many
+        .iter()
+        .chain(std::iter::once(&track("u1")))
+        .filter(|t| st.download_removed_by_user("ytmusic", &t.id))
+        .count();
+    assert_eq!(kept, Store::MAX_REMOVED_MARKS);
+}
+
+#[test]
+fn an_empty_complete_read_keeps_the_members() {
+    // Y4: a "whole list" that came back empty drops nobody.
+    let st = store();
+    st.download_collection_add(
+        CollectionKind::Playlist,
+        "PLr",
+        "Uzak",
+        &[track("r1"), track("r2")],
+    )
+    .unwrap();
+    st.download_collection_sync(CollectionKind::Playlist, "PLr", &[], true)
+        .unwrap();
+    assert_eq!(st.download_memberships().unwrap().len(), 2);
+}
+
+#[test]
+fn a_followed_list_never_resumes_what_the_user_paused_or_retries_a_failure() {
+    // Y9: a song the user paused (or that failed for him) joins a followed list: it stays as
+    // the user left it; only his own request queues it again.
+    let st = store();
+    st.download_enqueue(&track("p")).unwrap();
+    st.download_set_state("ytmusic", "p", DownloadState::Paused, None)
+        .unwrap();
+    st.download_enqueue(&track("f")).unwrap();
+    st.download_set_state("ytmusic", "f", DownloadState::Failed, Some("x"))
+        .unwrap();
+    st.download_collection_add(CollectionKind::Playlist, "PLr", "Uzak", &[track("r")])
+        .unwrap();
+    st.download_collection_sync(
+        CollectionKind::Playlist,
+        "PLr",
+        &[track("r"), track("p"), track("f")],
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        st.download_get("ytmusic", "p").unwrap().state,
+        DownloadState::Paused
+    );
+    assert_eq!(
+        st.download_get("ytmusic", "f").unwrap().state,
+        DownloadState::Failed
+    );
+    st.download_enqueue(&track("p")).unwrap();
+    assert_eq!(
+        st.download_get("ytmusic", "p").unwrap().state,
+        DownloadState::Queued
+    );
 }

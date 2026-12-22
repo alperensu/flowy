@@ -139,6 +139,17 @@ impl Store {
         provider: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<AutoCandidate>> {
+        self.auto_download_candidates_from(provider, 0, limit)
+    }
+
+    /// [`Self::auto_download_candidates`] from position `offset` of the same order: the next
+    /// page, when every song of the first one is too large for the quota.
+    pub fn auto_download_candidates_from(
+        &self,
+        provider: &str,
+        offset: usize,
+        limit: usize,
+    ) -> anyhow::Result<Vec<AutoCandidate>> {
         let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
         if !frequent && !liked {
             return Ok(Vec::new());
@@ -160,7 +171,7 @@ impl Store {
                                                 WHERE p.provider = e.provider AND p.id = e.id), 0))
              GROUP BY e.provider, e.id
              ORDER BY MAX(e.n) DESC, MAX(e.last_at) DESC, e.provider, e.id
-             LIMIT ?6"
+             LIMIT ?6 OFFSET ?8"
         ))?;
         let rows = st.query_map(
             params![
@@ -170,7 +181,8 @@ impl Store {
                 liked,
                 quota as i64,
                 limit as i64,
-                provider
+                provider,
+                offset as i64
             ],
             |r| {
                 Ok((

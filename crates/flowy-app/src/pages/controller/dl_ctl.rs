@@ -51,6 +51,12 @@ const GIB: u64 = 1024 * 1024 * 1024;
 const FOLLOW_SYNC_EVERY: Duration = Duration::from_secs(30 * 60);
 /// A change event reads the YouTube Music lists again only if the last read is older.
 const FOLLOW_SYNC_MIN_GAP: Duration = Duration::from_secs(60);
+/// One followed YouTube Music list may take this long to read; a read that never answers
+/// is given up (the list is read again at the next round).
+const FOLLOW_READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// A background read that has not reported back after this long is considered lost: the
+/// follow-up of remote lists never stops for good because of one stuck read.
+const FOLLOW_BUSY_MAX: Duration = Duration::from_secs(10 * 60);
 const AUTO_QUOTAS: [u64; 5] = [256 * 1024 * 1024, GIB, 2 * GIB, 5 * GIB, 10 * GIB];
 /// The preset nearest to `quota` (a value saved by another build never picks the wrong chip
 /// silently: it shows the closest one).
@@ -83,9 +89,8 @@ pub(super) struct DlState {
     pub lib_seq: u64,
     /// Periodic read of followed lists of other sources.
     pub follow_timer: slint::Timer,
-    /// A read of followed YouTube Music lists is running (never two at once).
-    pub follow_busy: bool,
-    pub follow_last: Option<Instant>,
+    /// When the remote lists were last read, and whether a read is running.
+    pub follow: FollowGate,
 }
 
 fn is_active(s: Option<DownloadState>) -> bool {
@@ -101,6 +106,44 @@ pub(super) enum FollowSync {
     All,
     /// Everything, whatever the last read (the periodic timer).
     Periodic,
+}
+
+/// Decides when the followed YouTube Music lists are read from the network: never two reads
+/// at once, at most once a minute on catalog and library changes, always on the timer; a
+/// read that never reports back stops blocking after [`FOLLOW_BUSY_MAX`].
+#[derive(Default)]
+pub(super) struct FollowGate {
+    busy_since: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl FollowGate {
+    /// Whether this sync reads the remote lists; if so the read is marked as running.
+    pub(super) fn start(&mut self, what: FollowSync, now: Instant) -> bool {
+        let due = match what {
+            FollowSync::Lan => false,
+            FollowSync::All => self
+                .last
+                .is_none_or(|t| now.saturating_duration_since(t) >= FOLLOW_SYNC_MIN_GAP),
+            FollowSync::Periodic => true,
+        };
+        let busy = self
+            .busy_since
+            .is_some_and(|t| now.saturating_duration_since(t) < FOLLOW_BUSY_MAX);
+        if !due || busy {
+            return false;
+        }
+        self.busy_since = Some(now);
+        self.last = Some(now);
+        true
+    }
+
+    /// The read started at `started` finished (a newer one is not cleared by an old one).
+    pub(super) fn done(&mut self, started: Instant) {
+        if self.busy_since == Some(started) {
+            self.busy_since = None;
+        }
+    }
 }
 
 impl PagesCtl {
@@ -123,21 +166,11 @@ impl PagesCtl {
         let Some(handle) = self.handle.clone() else {
             return;
         };
-        let remote_due = match what {
-            FollowSync::Lan => false,
-            FollowSync::All => self
-                .dl
-                .follow_last
-                .is_none_or(|t| t.elapsed() >= FOLLOW_SYNC_MIN_GAP),
-            FollowSync::Periodic => true,
-        };
-        let meta = (remote_due && !self.dl.follow_busy)
-            .then(|| self.meta.clone())
-            .flatten();
-        if meta.is_some() {
-            self.dl.follow_busy = true;
-            self.dl.follow_last = Some(Instant::now());
-        }
+        let started = Instant::now();
+        let meta = self
+            .meta
+            .clone()
+            .filter(|_| self.dl.follow.start(what, started));
         let lan = crate::pages::devices::service();
         self.store(move |st| {
             let lists = st
@@ -169,26 +202,29 @@ impl PagesCtl {
                 return;
             };
             if remote.is_empty() {
-                post_pages(|p| p.dl.follow_busy = false);
+                post_pages(move |p| p.dl.follow.done(started));
                 return;
             }
             meta.clone().spawn(async move {
                 for (kind, id) in remote {
                     let yt = meta.yt.clone();
                     let key = id.clone();
-                    let read = crate::meta::guarded(async move {
-                        if kind == CollectionKind::Album {
-                            use flowy_plugin_api::MetadataProvider;
-                            yt.album(&key).await.map(|a| (a.tracks, true))
-                        } else {
-                            yt.playlist_full(&key, flowy_store::Store::MAX_COLLECTION_TRACKS)
-                                .await
-                                .map(|f| (f.playlist.tracks, f.complete))
-                        }
-                    })
+                    let read = tokio::time::timeout(
+                        FOLLOW_READ_TIMEOUT,
+                        crate::meta::guarded(async move {
+                            if kind == CollectionKind::Album {
+                                use flowy_plugin_api::MetadataProvider;
+                                yt.album(&key).await.map(|a| (a.tracks, true))
+                            } else {
+                                yt.playlist_full(&key, flowy_store::Store::MAX_COLLECTION_TRACKS)
+                                    .await
+                                    .map(|f| (f.playlist.tracks, f.complete))
+                            }
+                        }),
+                    )
                     .await;
-                    // A list that cannot be read now is read at the next round.
-                    if let Ok((tracks, complete)) = read {
+                    // A list that cannot be read now (or in time) is read at the next round.
+                    if let Ok(Ok((tracks, complete))) = read {
                         handle.send(AppCommand::SyncCollectionDownload {
                             kind,
                             id,
@@ -197,7 +233,7 @@ impl PagesCtl {
                         });
                     }
                 }
-                post_pages(|p| p.dl.follow_busy = false);
+                post_pages(move |p| p.dl.follow.done(started));
             });
         });
     }
@@ -822,16 +858,11 @@ impl PagesCtl {
         };
         let handle = self.handle.clone();
         self.store(move |st| {
-            match st.set(key, &value) {
-                // Only once the new value is saved: the core reads it on this command, and a
-                // URL resolved or preloaded under the old quality must not play the next song.
-                Ok(()) => {
-                    if let Some(h) = handle {
-                        h.send(AppCommand::RefreshStreamQuality);
-                    }
+            save_then_refresh(st, key, value, || {
+                if let Some(h) = handle {
+                    h.send(AppCommand::RefreshStreamQuality);
                 }
-                Err(e) => crate::warn(format!("ayar kaydedilemedi ({key}): {e:#}")),
-            }
+            });
             post_pages(|p| p.load_auto_download_settings());
         });
     }
@@ -1003,6 +1034,16 @@ fn read_lan_list(
     Some((tracks, !rec.stale && rec.refreshed_at.is_some()))
 }
 
+/// Saves a stream quality and only then asks the core to use it: the core reads the stored
+/// value on this command, and a URL resolved or preloaded under the old quality must not play
+/// the next song. A value that could not be saved sends nothing.
+fn save_then_refresh(st: &flowy_store::Store, key: &str, value: &str, refresh: impl FnOnce()) {
+    match st.set(key, &value) {
+        Ok(()) => refresh(),
+        Err(e) => crate::warn(format!("ayar kaydedilemedi ({key}): {e:#}")),
+    }
+}
+
 /// The songs of a computer's list the phone downloads (the download button's rule).
 fn lan_follow_scope(tracks: &[Track]) -> Vec<Track> {
     let mut seen: HashSet<(String, String)> = HashSet::new();
@@ -1108,6 +1149,50 @@ mod lan_dl_tests {
 
     fn route(view: LanView) -> String {
         view.route_id(HOST)
+    }
+
+    #[test]
+    fn followed_remote_lists_are_read_on_changes_at_most_once_a_minute_and_never_stall() {
+        // N3 + Y8: when a catalog/library change, the LAN or the timer reads the followed
+        // YouTube Music lists.
+        let t0 = Instant::now();
+        let mut g = FollowGate::default();
+        assert!(
+            !g.start(FollowSync::Lan, t0),
+            "a LAN change reads only LAN lists"
+        );
+        assert!(
+            g.start(FollowSync::All, t0),
+            "the first library change reads them"
+        );
+        // Running: nothing starts a second read, not even the timer.
+        assert!(!g.start(FollowSync::Periodic, t0 + Duration::from_secs(120)));
+        g.done(t0);
+        // Another change within the minute waits; after it, it reads.
+        assert!(!g.start(FollowSync::All, t0 + Duration::from_secs(30)));
+        assert!(g.start(FollowSync::All, t0 + Duration::from_secs(61)));
+        let second = t0 + Duration::from_secs(61);
+        // A read that never reports back stops blocking after FOLLOW_BUSY_MAX.
+        assert!(!g.start(FollowSync::Periodic, second + Duration::from_secs(300)));
+        let late = second + FOLLOW_BUSY_MAX + Duration::from_secs(1);
+        assert!(g.start(FollowSync::Periodic, late));
+        // The lost read finishing late does not clear the newer one.
+        g.done(second);
+        assert!(!g.start(FollowSync::Periodic, late + Duration::from_secs(1)));
+        g.done(late);
+        assert!(g.start(FollowSync::Periodic, late + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_quality_is_saved_before_the_core_is_told_to_use_it() {
+        // N13: at the moment the refresh is sent, the store already holds the new value.
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        let key = flowy_store::DOWNLOADS_QUALITY_KEY;
+        let mut seen = None;
+        save_then_refresh(&st, key, "saver", || {
+            seen = st.get::<String>(key);
+        });
+        assert_eq!(seen.as_deref(), Some("saver"));
     }
 
     #[test]

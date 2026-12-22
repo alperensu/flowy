@@ -6,6 +6,7 @@ mod alternatives;
 mod audio_extras;
 mod chords;
 mod controller;
+mod disk;
 mod downloads;
 mod listen;
 mod local;
