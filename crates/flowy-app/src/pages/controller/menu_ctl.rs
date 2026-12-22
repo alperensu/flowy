@@ -648,6 +648,7 @@ impl PagesCtl {
                     index: 0,
                     tags: Vec::new(),
                     row: None,
+                    acct: None,
                 },
                 card.title.to_string(),
                 entries,

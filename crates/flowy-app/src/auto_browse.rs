@@ -248,9 +248,11 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
             if nodes.len() >= MAX_CHILDREN {
                 break;
             }
-            let lists: Vec<_> = store
-                .lan_mirror_playlists(&host.host_id)
-                .unwrap_or_default()
+            // Bekleyen ekleme/çıkarma olan listeler tam okunmaz (araç üye sayısını göstermez).
+            let (all_lists, edited) = store
+                .lan_effective_playlists_uncounted(&host.host_id)
+                .unwrap_or_default();
+            let lists: Vec<_> = all_lists
                 .into_iter()
                 .filter(|l| flowy_store::is_lan_list_id(&l.playlist_id))
                 .take(MAX_CHILDREN - nodes.len())
@@ -286,11 +288,15 @@ pub fn children(store: &Store, parent: &str) -> Option<Vec<Node>> {
                     id: f.id(),
                     title: text(&l.name, 100),
                     subtitle: text(
-                        &format!(
-                            "{} · {}",
-                            text(&host.label, 48),
-                            crate::i18n::tn("{n} şarkı", l.track_count as usize)
-                        ),
+                        &if edited.contains(&l.playlist_id) {
+                            text(&host.label, 48)
+                        } else {
+                            format!(
+                                "{} · {}",
+                                text(&host.label, 48),
+                                crate::i18n::tn("{n} şarkı", l.track_count as usize)
+                            )
+                        },
                         200,
                     ),
                     art,

@@ -1278,6 +1278,10 @@ msgstr "Bu liste artık zevkini etkilemeyecek"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu liste telefondan düzenlenemez"
+msgstr "Bu liste telefondan düzenlenemez"
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste yeniden zevkini etkileyecek"
 msgstr "Bu liste yeniden zevkini etkileyecek"
@@ -1389,10 +1393,6 @@ msgstr "Bu öneri bu gizli oturumda gösterilmeyecek"
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bu öneriyi kaldır"
 msgstr "Bu öneriyi kaldır"
-
-#: crates/flowy-app/src/account_edit.rs
-msgid "Bu şarkı bilgisayardaki listeden çıkarılamaz"
-msgstr "Bu şarkı bilgisayardaki listeden çıkarılamaz"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu şarkı bilgisayardaki listeye eklenemez"

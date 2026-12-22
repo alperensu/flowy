@@ -53,7 +53,12 @@ impl PagesCtl {
                 .into_iter()
                 .map(|h| {
                     let count = st.lan_mirror_track_count(&h.host_id).unwrap_or(0);
-                    let lists = st.lan_mirror_playlists(&h.host_id).unwrap_or_default();
+                    let lists: Vec<_> = st
+                        .lan_mirror_playlists(&h.host_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|l| flowy_store::is_lan_list_id(&l.playlist_id))
+                        .collect();
                     let covers = crate::pages::library::lan_covers(&st, &h.host_id, &lists);
                     (h, count, lists, covers)
                 })
@@ -112,7 +117,8 @@ impl PagesCtl {
                 post_pages(move |p| p.detail_failed(seq, "Bu bilgisayarla bağlantı artık yok."));
                 return;
             };
-            let read = || -> anyhow::Result<(String, Vec<Track>)> {
+            let mut uids: Option<Vec<Option<String>>> = None;
+            let mut read = || -> anyhow::Result<(String, Vec<Track>)> {
                 Ok(match &view {
                     LanView::All => {
                         let mut all = Vec::new();
@@ -139,7 +145,10 @@ impl PagesCtl {
                             .find(|p| &p.playlist_id == id)
                             .map(|p| p.name)
                             .unwrap_or_default();
-                        (name, rx.playlist_tracks(&host, id)?)
+                        // Satırlar ve giriş kimlikleri tek okumadan gelir.
+                        let rows = rx.playlist_rows(&host, id)?;
+                        uids = Some(rows.iter().map(|(_, u)| u.clone()).collect());
+                        (name, rows.into_iter().map(|(t, _)| t).collect())
                     }
                 })
             };
@@ -163,7 +172,7 @@ impl PagesCtl {
                 })
                 .collect();
             post_pages(move |p| match res {
-                Ok((name, tracks)) => p.show_lan_page(seq, rec, view, name, tracks, done),
+                Ok((name, tracks)) => p.show_lan_page(seq, rec, view, name, (tracks, uids), done),
                 Err(e) => p.detail_failed(seq, &format!("{e:#}")),
             });
         });
@@ -175,7 +184,7 @@ impl PagesCtl {
         rec: LanHostRecord,
         view: LanView,
         name: String,
-        tracks: Vec<Track>,
+        (tracks, uids): (Vec<Track>, Option<Vec<Option<String>>>),
         done: HashMap<String, (i32, f32)>,
     ) {
         if seq != self.route_gen {
@@ -240,10 +249,32 @@ impl PagesCtl {
             ..DetailVm::default()
         };
         let id = self.route.1.clone();
+        let rows = uids.map(|u| {
+            let keys = vm.tracks.iter().map(super::track_key);
+            keys.zip(u).collect::<Vec<_>>()
+        });
         ui.global::<DetailState>().set_kind("lanhost".into());
         self.show_detail(Page::Playlist, &id, vm);
+        self.account_rows = match (rows, PlaylistRoute::parse(&id)) {
+            (
+                Some(rows),
+                Some(PlaylistRoute::Lan {
+                    host,
+                    view: LanView::Playlist(playlist),
+                }),
+            ) => Some(super::AccountRows {
+                host,
+                playlist,
+                rows,
+            }),
+            _ => None,
+        };
         // Telefondan düzenlenebilen hesap listesi: başlıkta "…" menüsü (ad değiştir, sil).
         let editable = view_is_playlist
+            && PlaylistRoute::parse(&self.route.1).is_some_and(|r| {
+                matches!(r, PlaylistRoute::Lan { view: LanView::Playlist(p), .. }
+                    if crate::account_edit::list_writable(&p))
+            })
             && super::super::devices::service().is_some_and(|s| {
                 let st = s.receiver().store();
                 crate::account_edit::playlist_editable(st, &rec.host_id)

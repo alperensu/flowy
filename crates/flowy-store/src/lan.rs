@@ -1510,6 +1510,54 @@ impl Store {
             .collect())
     }
 
+    /// The first `limit` mirrored entries of each list in `playlist_ids`, in one query.
+    pub(crate) fn lan_mirror_entries_batch(
+        &self,
+        host_id: &str,
+        playlist_ids: &[String],
+        limit: usize,
+    ) -> anyhow::Result<std::collections::HashMap<String, Vec<crate::lan_outbox::EffectiveEntry>>>
+    {
+        let mut out: std::collections::HashMap<_, Vec<_>> = std::collections::HashMap::new();
+        if playlist_ids.is_empty() || limit == 0 {
+            return Ok(out);
+        }
+        let limit = limit.min(Self::MAX_MIRROR_LIST_ENTRIES);
+        let conn = self.conn();
+        for chunk in playlist_ids.chunks(400) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT playlist_id, entry_json, entry_uid FROM (
+                   SELECT playlist_id, entry_json, entry_uid, position,
+                          ROW_NUMBER() OVER (PARTITION BY playlist_id ORDER BY position) AS rn
+                   FROM lan_mirror_entries
+                   WHERE host_id = ? AND playlist_id IN ({marks})
+                     AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?)
+                 ) WHERE rn <= ? ORDER BY playlist_id, position"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut args: Vec<rusqlite::types::Value> = vec![host_id.to_string().into()];
+            args.extend(chunk.iter().map(|c| c.clone().into()));
+            args.push(host_id.to_string().into());
+            args.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
+            let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    crate::lan_outbox::EffectiveEntry {
+                        json: r.get(1)?,
+                        uid: r.get(2)?,
+                        pending: false,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (pl, e) = row?;
+                out.entry(pl).or_default().push(e);
+            }
+        }
+        Ok(out)
+    }
+
     /// [`Store::lan_mirror_playlist_entries_head`] for many lists at once: the device's pending
     /// operations are read once.
     pub fn lan_mirror_playlist_heads(

@@ -1090,14 +1090,34 @@ impl Store {
         limit: usize,
     ) -> anyhow::Result<std::collections::HashMap<String, Vec<String>>> {
         let ops = self.overlay_ops(host_id);
+        let limit = limit.min(Self::MAX_MIRROR_LIST_ENTRIES);
+        let touches = |id: &str| {
+            ops.iter().any(|op| {
+                matches!(
+                    op,
+                    LibraryOp::EntriesAdd { playlist_id: pl, .. }
+                        | LibraryOp::EntryRemove { playlist_id: pl, .. }
+                        | LibraryOp::EntryMove { playlist_id: pl, .. }
+                        | LibraryOp::PlaylistDelete { playlist_id: pl }
+                        if pl == id
+                )
+            })
+        };
+        // Lists no pending operation changes: the first rows of all of them in ONE query.
+        let plain: Vec<String> = playlist_ids
+            .iter()
+            .filter(|id| !touches(id))
+            .cloned()
+            .collect();
+        let mut batch = self.lan_mirror_entries_batch(host_id, &plain, limit)?;
         let mut out = std::collections::HashMap::new();
         for id in playlist_ids {
-            let heads = self
-                .lan_effective_entries_with(host_id, id, limit, &ops)?
-                .into_iter()
-                .map(|e| e.json)
-                .collect();
-            out.insert(id.clone(), heads);
+            let heads = if touches(id) {
+                self.lan_effective_entries_with(host_id, id, limit, &ops)?
+            } else {
+                batch.remove(id).unwrap_or_default()
+            };
+            out.insert(id.clone(), heads.into_iter().map(|e| e.json).collect());
         }
         Ok(out)
     }
@@ -1198,10 +1218,28 @@ impl Store {
     /// Playlist headers with the overlay folded in: made, renamed and deleted lists, and entry
     /// counts adjusted.
     pub fn lan_effective_playlists(&self, host_id: &str) -> anyhow::Result<Vec<MirrorPlaylist>> {
+        let (mut out, touched) = self.lan_effective_playlists_uncounted(host_id)?;
+        for pl in &mut out {
+            if touched.contains(&pl.playlist_id) {
+                let n = self.lan_effective_entries(host_id, &pl.playlist_id, usize::MAX)?;
+                pl.track_count = u32::try_from(n.len()).unwrap_or(u32::MAX);
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`Store::lan_effective_playlists`] without reading any list: the shape (made, renamed,
+    /// deleted lists) is folded in, but the member count of a list with pending adds or
+    /// removes is the mirror's, and such lists are returned in the second value (their count is
+    /// not exact). For surfaces that must not read every edited list in full (the car).
+    pub fn lan_effective_playlists_uncounted(
+        &self,
+        host_id: &str,
+    ) -> anyhow::Result<(Vec<MirrorPlaylist>, std::collections::BTreeSet<String>)> {
         let mut out = self.lan_mirror_playlists_raw(host_id)?;
         let ops = self.overlay_ops(host_id);
         if ops.is_empty() {
-            return Ok(out);
+            return Ok((out, Default::default()));
         }
         let mut shape_changed = false;
         for op in &ops {
@@ -1244,13 +1282,7 @@ impl Store {
                 _ => None,
             })
             .collect();
-        for pl in &mut out {
-            if touched.contains(&pl.playlist_id) {
-                let n = self.lan_effective_entries(host_id, &pl.playlist_id, usize::MAX)?;
-                pl.track_count = u32::try_from(n.len()).unwrap_or(u32::MAX);
-            }
-        }
-        Ok(out)
+        Ok((out, touched))
     }
 
     /// Entry count of the effective likes (no JSON kept).
@@ -2083,5 +2115,61 @@ mod tests {
                 result(&sent_id, OpStatus::Applied, None),
             ]
         ));
+    }
+
+    /// Z8: cover heads of many lists come from one batched read and equal what each list
+    /// reads alone; a list with a pending edit is still folded with the edit, and the
+    /// uncounted headers skip the full read of edited lists.
+    #[test]
+    fn heads_are_batched_equal_the_single_reads_and_edited_lists_are_not_counted() {
+        let (s, _) = setup();
+        let snap = s.lan_mirror_begin(HOST).unwrap();
+        let ids: Vec<String> = (1..=5).map(|i| uid(500 + i)).collect();
+        for id in &ids {
+            s.lan_mirror_put_playlist(
+                HOST,
+                snap,
+                &crate::MirrorPlaylist {
+                    playlist_id: id.clone(),
+                    name: id.clone(),
+                    track_count: 4,
+                },
+            )
+            .unwrap();
+            for pos in 0..4 {
+                let json = format!(
+                    r#"{{"kind":"ref","provider":"ytmusic","id":"vid{pos:08}","title":"t","artists":[],"album":null,"duration_ms":null}}"#
+                );
+                s.lan_mirror_put_entry_uid(HOST, snap, id, pos, &json, Some(&uid(pos as u32 + 1)))
+                    .unwrap();
+            }
+        }
+        s.lan_mirror_activate(HOST, snap, 1, &uid(7)).unwrap();
+        // One list has a pending add at its front.
+        put(&s, add(&ids[2], 77));
+        let heads = s.lan_effective_heads(HOST, &ids, 2).unwrap();
+        assert_eq!(heads.len(), 5);
+        for id in &ids {
+            let alone: Vec<String> = s
+                .lan_effective_entries(HOST, id, 2)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.json)
+                .collect();
+            assert_eq!(heads[id], alone, "{id}");
+            assert_eq!(heads[id].len(), 2);
+        }
+        let (lists, edited) = s.lan_effective_playlists_uncounted(HOST).unwrap();
+        assert_eq!(lists.len(), 5);
+        assert_eq!(edited.iter().collect::<Vec<_>>(), vec![&ids[2]]);
+        // The counted view still folds the edit in.
+        let counted = s.lan_effective_playlists(HOST).unwrap();
+        let n = |ls: &[crate::MirrorPlaylist]| {
+            ls.iter()
+                .find(|p| p.playlist_id == ids[2])
+                .map(|p| p.track_count)
+        };
+        assert_eq!(n(&counted), Some(5));
+        assert_eq!(n(&lists), Some(4));
     }
 }

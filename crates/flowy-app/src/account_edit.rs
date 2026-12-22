@@ -133,6 +133,21 @@ pub fn route_like(
     }
 }
 
+/// Telefondan yazılabilen liste kimliği: yazma protokolü (`library_ops`) yalnız UUID kimliklerini
+/// kabul eder. Okunabilen ama bu biçimde olmayan (eski/başka uygulama) listeler düzenlenemez;
+/// düzenleme eylemleri onlar için hiç sunulmaz.
+pub fn list_writable(playlist_id: &str) -> bool {
+    flowy_store::is_uuid_like(playlist_id)
+}
+
+fn require_writable(playlist_id: &str) -> Result<(), String> {
+    if list_writable(playlist_id) {
+        Ok(())
+    } else {
+        Err(t("Bu liste telefondan düzenlenemez").to_string())
+    }
+}
+
 /// Hesap listelerine eklemek için seçilebilecek listeler (`(kimlik, ad)`), ad sırasıyla.
 pub fn account_playlists(store: &Store) -> Vec<(String, String)> {
     let Some(home) = home_host(store) else {
@@ -142,6 +157,7 @@ pub fn account_playlists(store: &Store) -> Vec<(String, String)> {
         .lan_mirror_playlists(&home)
         .unwrap_or_default()
         .into_iter()
+        .filter(|p| list_writable(&p.playlist_id))
         .map(|p| (p.playlist_id, p.name))
         .collect();
     lists.sort_by_key(|(_, n)| n.to_lowercase());
@@ -155,6 +171,7 @@ pub fn add_to_playlist(
     playlist_id: &str,
     tracks: &[Track],
 ) -> Result<usize, String> {
+    require_writable(playlist_id)?;
     let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
     let mut items = Vec::new();
     for tr in tracks {
@@ -191,30 +208,48 @@ pub fn add_to_playlist(
     }
 }
 
-/// Hesap listesinde `track` şarkısının dokunulan satırını çıkarır. `occurrence`, aynı şarkının
-/// görünen listede bu satırdan önce kaç kez geçtiğidir: aynı şarkı iki kez varsa dokunulan
-/// satır gider, ilki değil. Satır kimliği etkin görünümden bulunur.
-pub fn remove_from_playlist(
+/// Satır bulunamadı ya da değişti: işlem yazılmaz, çağıran listeyi yeniler.
+pub fn row_changed() -> String {
+    t("Satır bulunamadı; liste yenileniyor").to_string()
+}
+
+/// Satır kimliği (UID) hâlâ etkin görünümde ve aynı şarkıya mı ait? Satır oluşturulurken
+/// taşınan UID burada doğrulanır; yeniden sıralanmış bir aynada şarkının başka bir kopyası
+/// asla seçilmez.
+fn row_is_current(
+    entries: &[flowy_store::EffectiveEntry],
+    home: &str,
+    uid: &str,
+    track: &Track,
+) -> bool {
+    let Some(key) = op_key(home, track) else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|e| e.uid.as_deref() == Some(uid) && entry_key(&e.json).as_ref() == Some(&key))
+}
+
+/// Hesap listesinden, satır oluşturulurken taşınan `uid` ile tek satır çıkarır. UID yoksa ya da
+/// artık aynı şarkıya ait değilse hiçbir şey yazılmaz.
+pub fn remove_entry(
     store: &Store,
     playlist_id: &str,
+    uid: &str,
     track: &Track,
-    occurrence: usize,
 ) -> Result<(), String> {
+    require_writable(playlist_id)?;
     let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
-    let key = op_key(&home, track)
-        .ok_or_else(|| t("Bu şarkı bilgisayardaki listeden çıkarılamaz").to_string())?;
     let entries = store
         .lan_mirror_playlist_entries_effective(&home, playlist_id)
         .map_err(|e| format!("{e:#}"))?;
-    let uid = entries
-        .iter()
-        .filter(|e| entry_key(&e.json).as_ref() == Some(&key))
-        .nth(occurrence)
-        .and_then(|e| e.uid.clone())
-        .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?;
+    if !row_is_current(&entries, &home, uid, track) {
+        return Err(row_changed());
+    }
+    let key = op_key(&home, track).ok_or_else(row_changed)?;
     let op = LibraryOp::EntryRemove {
         playlist_id: playlist_id.to_string(),
-        entry_uid: uid,
+        entry_uid: uid.to_string(),
         track_hint: Some(key),
     };
     match store.lan_outbox_enqueue(&home, vec![op]) {
@@ -286,6 +321,7 @@ pub fn create_playlist(store: &Store, name: &str) -> Result<String, String> {
 }
 
 pub fn rename_playlist(store: &Store, playlist_id: &str, name: &str) -> Result<(), String> {
+    require_writable(playlist_id)?;
     let name = flowy_store::clean_playlist_name(name)
         .ok_or_else(|| t("Liste adı boş olamaz").to_string())?;
     enqueue_one(
@@ -302,6 +338,7 @@ pub fn rename_playlist(store: &Store, playlist_id: &str, name: &str) -> Result<(
 /// Listeyi siler. İşlem birkaç saniye bekletilir: bu sürede "Geri al" listeyi hiç göndermeden
 /// geri getirir (`undo_delete_playlist`); gittikten sonra yedek bilgisayarda durur.
 pub fn delete_playlist(store: &Store, playlist_id: &str) -> Result<String, String> {
+    require_writable(playlist_id)?;
     enqueue_one(
         store,
         LibraryOp::PlaylistDelete {
@@ -339,40 +376,38 @@ pub fn undo_delete_playlist(store: &Store, op_id: &str) -> UndoDelete {
     }
 }
 
-/// Listedeki bir satırı `after` şarkısının satırından sonraya (ya da `None`: başa) taşır.
+/// Listedeki bir satırı (`uid`) `after` satırından sonraya (`None`: başa) taşır. İki UID de
+/// satır oluşturulurken taşınmıştır ve burada hâlâ aynı şarkıya ait olduğu doğrulanır.
 pub fn move_entry(
     store: &Store,
     playlist_id: &str,
-    track: &Track,
-    occurrence: usize,
-    after: Option<(&Track, usize)>,
+    row: (&str, &Track),
+    after: Option<(&str, &Track)>,
 ) -> Result<(), String> {
+    require_writable(playlist_id)?;
     let home = home_host(store).ok_or_else(|| t("Ortak hesap bağlı değil").to_string())?;
     let entries = store
         .lan_mirror_playlist_entries_effective(&home, playlist_id)
         .map_err(|e| format!("{e:#}"))?;
-    let find = |tr: &Track, occ: usize| -> Option<String> {
-        let key = op_key(&home, tr)?;
-        entries
-            .iter()
-            .filter(|e| entry_key(&e.json).as_ref() == Some(&key))
-            .nth(occ)
-            .and_then(|e| e.uid.clone())
-    };
-    let uid = find(track, occurrence)
-        .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?;
+    if !row_is_current(&entries, &home, row.0, row.1) {
+        return Err(row_changed());
+    }
     let anchor = match after {
         None => flowy_store::Anchor::Start,
-        Some((tr, occ)) => flowy_store::Anchor::After {
-            entry_uid: find(tr, occ)
-                .ok_or_else(|| t("Satır bulunamadı; liste yenileniyor").to_string())?,
-        },
+        Some((uid, tr)) => {
+            if !row_is_current(&entries, &home, uid, tr) {
+                return Err(row_changed());
+            }
+            flowy_store::Anchor::After {
+                entry_uid: uid.to_string(),
+            }
+        }
     };
     enqueue_one(
         store,
         LibraryOp::EntryMove {
             playlist_id: playlist_id.to_string(),
-            entry_uid: uid,
+            entry_uid: row.0.to_string(),
             anchor,
         },
         0,
@@ -454,4 +489,202 @@ pub fn status_line(store: &Store, host_id: &str) -> String {
         );
     }
     String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowy_plugin_api::ArtistRef;
+
+    const HOST: &str = "11111111-1111-4111-8111-111111111111";
+    const LIST: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn yt(id: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "A".into(),
+            }],
+            album: None,
+            duration_ms: Some(1000),
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn entry(id: &str) -> String {
+        serde_json::json!({
+            "kind": "ref", "provider": "ytmusic", "id": id, "title": id,
+            "artists": ["A"], "album": null, "duration_ms": null
+        })
+        .to_string()
+    }
+
+    fn uid() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    /// An account home host whose mirror of `LIST` holds `rows` (video id, uid) in that order.
+    fn mirror(store: &Store, list: &str, rows: &[(&str, &str)]) {
+        let snap = store.lan_mirror_begin(HOST).unwrap();
+        store
+            .lan_mirror_put_playlist(
+                HOST,
+                snap,
+                &flowy_store::MirrorPlaylist {
+                    playlist_id: list.into(),
+                    name: "Liste".into(),
+                    track_count: rows.len() as u32,
+                },
+            )
+            .unwrap();
+        for (i, (id, u)) in rows.iter().enumerate() {
+            store
+                .lan_mirror_put_entry_uid(HOST, snap, list, i as i64, &entry(id), Some(u))
+                .unwrap();
+        }
+        store.lan_mirror_activate(HOST, snap, 1, "dev").unwrap();
+    }
+
+    fn account() -> Store {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .lan_host_put(&flowy_store::LanHostRecord {
+                host_id: HOST.into(),
+                label: "PC".into(),
+                address: "10.0.0.2".into(),
+                port: 1,
+                fingerprint: String::new(),
+                device_id: "dev".into(),
+                paired_at: 0,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+        store.lan_set_account_home(HOST).unwrap();
+        store.lan_host_caps_put(HOST, &[flowy_lan::wire::CAP_LIBRARY_PLAYLISTS.to_string()]);
+        store
+    }
+
+    fn removed_uids(store: &Store) -> Vec<String> {
+        store
+            .lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "entry_remove")
+            .filter_map(|o| o.raw.op["entry_uid"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// Z6: A1, B, A2 is shown; the mirror then reorders to A2, A1, B. A menu opened on A1
+    /// carries A1's UID, so the removal can only ever take A1 (or nothing), never A2.
+    #[test]
+    fn a_menu_row_keeps_its_own_entry_even_when_the_mirror_reorders() {
+        let store = account();
+        let (a1, b, a2) = (uid(), uid(), uid());
+        mirror(
+            &store,
+            LIST,
+            &[
+                ("ytvideo0001", &a1),
+                ("ytvideo0002", &b),
+                ("ytvideo0001", &a2),
+            ],
+        );
+        // The mirror reorders while the menu is open.
+        mirror(
+            &store,
+            LIST,
+            &[
+                ("ytvideo0001", &a2),
+                ("ytvideo0001", &a1),
+                ("ytvideo0002", &b),
+            ],
+        );
+        remove_entry(&store, LIST, &a1, &yt("ytvideo0001")).unwrap();
+        assert_eq!(removed_uids(&store), vec![a1.clone()]);
+        // Gone from the mirror altogether: refused, nothing is written.
+        mirror(&store, LIST, &[("ytvideo0001", &a2), ("ytvideo0002", &b)]);
+        let before = store.lan_outbox_list(HOST).unwrap().len();
+        let err = remove_entry(&store, LIST, &a1, &yt("ytvideo0001")).unwrap_err();
+        assert_eq!(err, row_changed());
+        // The UID now names a different song: refused too.
+        assert!(remove_entry(&store, LIST, &b, &yt("ytvideo0001")).is_err());
+        assert_eq!(store.lan_outbox_list(HOST).unwrap().len(), before);
+        assert!(!removed_uids(&store).contains(&a2));
+    }
+
+    #[test]
+    fn a_move_names_the_rows_by_their_entry_ids_and_refuses_a_changed_row() {
+        let store = account();
+        let (a1, b, a2) = (uid(), uid(), uid());
+        mirror(
+            &store,
+            LIST,
+            &[
+                ("ytvideo0001", &a1),
+                ("ytvideo0002", &b),
+                ("ytvideo0001", &a2),
+            ],
+        );
+        move_entry(
+            &store,
+            LIST,
+            (&a2, &yt("ytvideo0001")),
+            Some((&a1, &yt("ytvideo0001"))),
+        )
+        .unwrap();
+        let moves: Vec<_> = store
+            .lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "entry_move")
+            .collect();
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].raw.op["entry_uid"], a2.as_str());
+        // The anchor row changed: nothing is queued.
+        assert!(
+            move_entry(
+                &store,
+                LIST,
+                (&a2, &yt("ytvideo0001")),
+                Some((&b, &yt("ytvideo0001")))
+            )
+            .is_err()
+        );
+        assert!(move_entry(&store, LIST, (&uid(), &yt("ytvideo0001")), None).is_err());
+        assert_eq!(
+            store
+                .lan_outbox_list(HOST)
+                .unwrap()
+                .iter()
+                .filter(|o| o.kind == "entry_move")
+                .count(),
+            1
+        );
+    }
+
+    /// Z9: a list the write protocol cannot name (not a UUID) is readable but never editable.
+    #[test]
+    fn only_lists_the_write_protocol_can_name_are_editable() {
+        let store = account();
+        let u = uid();
+        mirror(&store, "list-1", &[("ytvideo0001", &u)]);
+        assert!(!list_writable("list-1"));
+        assert!(!list_writable("a/b"));
+        assert!(list_writable(LIST));
+        assert!(remove_entry(&store, "list-1", &u, &yt("ytvideo0001")).is_err());
+        assert!(add_to_playlist(&store, "list-1", &[yt("ytvideo0001")]).is_err());
+        assert!(rename_playlist(&store, "list-1", "x").is_err());
+        assert!(delete_playlist(&store, "list-1").is_err());
+        assert!(store.lan_outbox_list(HOST).unwrap().is_empty());
+        // The "add to list" picker offers no dead entries either.
+        assert!(account_playlists(&store).is_empty());
+    }
 }

@@ -1296,6 +1296,10 @@ msgstr "Этот список больше не влияет на ваши вк�
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Этот плейлист открыт из файла для обмена. Flowy подключится к сервису только при сохранении или воспроизведении плейлиста. Треки воспроизводятся через ваше подключение к YouTube Music."
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu liste telefondan düzenlenemez"
+msgstr "Этот список нельзя изменить с телефона"
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste yeniden zevkini etkileyecek"
 msgstr "Этот список снова влияет на ваши вкусы"
@@ -1407,10 +1411,6 @@ msgstr "Эта рекомендация не будет показана в эт
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bu öneriyi kaldır"
 msgstr "Убрать эту рекомендацию"
-
-#: crates/flowy-app/src/account_edit.rs
-msgid "Bu şarkı bilgisayardaki listeden çıkarılamaz"
-msgstr ""
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu şarkı bilgisayardaki listeye eklenemez"

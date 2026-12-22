@@ -1287,6 +1287,10 @@ msgstr "This list will no longer affect your taste"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "This list was opened from a share file. Flowy hasn’t connected to anything until you save or play it; the songs play through your own YouTube Music connection."
 
+#: crates/flowy-app/src/account_edit.rs
+msgid "Bu liste telefondan düzenlenemez"
+msgstr "This list cannot be edited from the phone"
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste yeniden zevkini etkileyecek"
 msgstr "This list will affect your taste again"
@@ -1398,10 +1402,6 @@ msgstr "This suggestion won't be shown in this private session"
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bu öneriyi kaldır"
 msgstr "Remove this suggestion"
-
-#: crates/flowy-app/src/account_edit.rs
-msgid "Bu şarkı bilgisayardaki listeden çıkarılamaz"
-msgstr "This song can't be removed from the computer's list"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu şarkı bilgisayardaki listeye eklenemez"

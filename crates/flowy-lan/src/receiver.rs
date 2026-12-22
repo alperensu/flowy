@@ -1145,6 +1145,25 @@ impl LanReceiver {
         self.entries_to_tracks(host_id, jsons)
     }
 
+    /// The shown rows of a mirrored list, each with the entry id (UID) it was made from: one
+    /// read, so a row and its UID can never come from two different states of the mirror.
+    pub fn playlist_rows(
+        &self,
+        host_id: &str,
+        playlist_id: &str,
+    ) -> anyhow::Result<Vec<(Track, Option<String>)>> {
+        let mut out = Vec::new();
+        for e in self
+            .store
+            .lan_mirror_playlist_entries_effective(host_id, playlist_id)?
+        {
+            if let Some(t) = mirror_entry_to_track(&self.store, host_id, &e.json)? {
+                out.push((t, e.uid));
+            }
+        }
+        Ok(out)
+    }
+
     /// At most `MAX_MIRROR_LIKES` entries (the store bounds the read itself).
     pub fn liked_tracks(&self, host_id: &str) -> anyhow::Result<Vec<Track>> {
         let jsons = self.store.lan_mirror_likes(host_id)?;
@@ -1699,47 +1718,57 @@ pub fn mirror_entries_to_tracks(
         if out.len() >= limit {
             break;
         }
-        let Ok(entry) = serde_json::from_str::<LanEntry>(j) else {
-            continue;
-        };
-        match entry {
-            LanEntry::Local { track_id } => {
-                if let Some(t) = store.lan_mirror_track(host_id, &track_id)? {
-                    out.push(t.to_track(host_id));
-                }
-            }
-            LanEntry::Ref {
-                provider,
-                id,
-                title,
-                artists,
-                album,
-                duration_ms,
-            } => {
-                if !ref_is_acceptable(&provider, &id) {
-                    continue;
-                }
-                out.push(Track {
-                    thumbnails: ref_thumbnails(&provider, &id),
-                    provider,
-                    id,
-                    title,
-                    artists: artists
-                        .into_iter()
-                        .map(|name| ArtistRef { id: None, name })
-                        .collect(),
-                    album: album.map(|name| AlbumRef {
-                        id: String::new(),
-                        name,
-                    }),
-                    duration_ms,
-                    explicit: false,
-                    view_count: None,
-                });
-            }
+        if let Some(t) = mirror_entry_to_track(store, host_id, j)? {
+            out.push(t);
         }
     }
     Ok(out)
+}
+
+/// Bir ayna girdisinin gösterilen şarkısı; çözülemeyen (bilinmeyen yerel şarkı, kabul
+/// edilmeyen başvuru, bozuk kayıt) girdi `None` döner.
+pub fn mirror_entry_to_track(
+    store: &flowy_store::Store,
+    host_id: &str,
+    json: &str,
+) -> anyhow::Result<Option<Track>> {
+    let Ok(entry) = serde_json::from_str::<LanEntry>(json) else {
+        return Ok(None);
+    };
+    Ok(match entry {
+        LanEntry::Local { track_id } => store
+            .lan_mirror_track(host_id, &track_id)?
+            .map(|t| t.to_track(host_id)),
+        LanEntry::Ref {
+            provider,
+            id,
+            title,
+            artists,
+            album,
+            duration_ms,
+        } => {
+            if !ref_is_acceptable(&provider, &id) {
+                return Ok(None);
+            }
+            Some(Track {
+                thumbnails: ref_thumbnails(&provider, &id),
+                provider,
+                id,
+                title,
+                artists: artists
+                    .into_iter()
+                    .map(|name| ArtistRef { id: None, name })
+                    .collect(),
+                album: album.map(|name| AlbumRef {
+                    id: String::new(),
+                    name,
+                }),
+                duration_ms,
+                explicit: false,
+                view_count: None,
+            })
+        }
+    })
 }
 
 /// Sıradaki beğeni (0 tabanlı sıra) tavan içinde mi.

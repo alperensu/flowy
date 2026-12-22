@@ -159,6 +159,24 @@ const ALT_BASE: i32 = 200;
 
 const AUDIO_CACHE_PRESETS: [u64; 5] = [1 << 28, 1 << 30, 2 << 30, 5 << 30, 10 << 30];
 
+/// Ortak hesap listesinin satırı: satır oluşturulurken taşınan kimlikler.
+#[derive(Clone, Debug)]
+pub(crate) struct AccountRow {
+    host: String,
+    playlist: String,
+    index: usize,
+    uid: String,
+}
+
+/// Açık ortak hesap listesinin satır anahtarları ve giriş kimlikleri (satırlarla aynı okuma).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AccountRows {
+    host: String,
+    playlist: String,
+    /// (`track_key`, giriş kimliği), `lists["detail"]` ile aynı sırada.
+    rows: Vec<(String, Option<String>)>,
+}
+
 #[derive(Clone)]
 enum MenuCtx {
     /// Telefon: açık hesap listesinin "…" menüsü.
@@ -185,6 +203,9 @@ enum MenuCtx {
         /// Yerel listede: menü açılırken listenin kimliği ve satırın referansı. Kaldırma bu
         /// satırı hedefler (dizin sonradan yenilenen listede başka satırı gösterebilir).
         row: Option<(i64, EntryRef)>,
+        /// Ortak hesap listesinde: satır oluşturulurken taşınan bilgisayar, liste ve giriş
+        /// kimliği (UID). Çıkarma/taşıma bu kimliği hedefler; dizinden yeniden çözülmez.
+        acct: Option<AccountRow>,
     },
     Card(CardItem, Box<menu_ctl::CardSubs>),
     PickPlaylist {
@@ -382,6 +403,8 @@ pub struct PagesCtl {
     game_quiet: bool,
     /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
     lists: HashMap<&'static str, Vec<Track>>,
+    /// Açık ortak hesap listesinin satırlarıyla aynı okumadan gelen giriş kimlikleri.
+    account_rows: Option<AccountRows>,
     /// Kart kimliği → (raf şarkıları, dizin): ana sayfadaki şarkı kartları çalınır.
     card_tracks: HashMap<String, (Vec<Track>, usize)>,
     palette_targets: Vec<PaletteTarget>,
@@ -982,6 +1005,7 @@ impl PagesCtl {
             art_timer_armed: false,
             game_quiet: false,
             lists: HashMap::new(),
+            account_rows: None,
             card_tracks: HashMap::new(),
             palette_targets: Vec::new(),
             liked: HashSet::new(),
@@ -3267,51 +3291,116 @@ impl PagesCtl {
         }
     }
 
-    /// Hesap listesindeki `index`. satırı taşır (`ACCT_MOVE_*`).
-    fn account_move_row(&mut self, index: usize, action: i32) {
-        let Some((_, playlist)) = self.account_playlist_route() else {
+    /// Menü açılırken `i`. satırın satır oluşturulurken taşınan kimliği; satır o sırada
+    /// görünenle uyuşmuyorsa (ya da kimliği yoksa) `None`.
+    fn account_row_at(&self, i: usize, track: &Track) -> Option<AccountRow> {
+        let (host, playlist) = self.account_playlist_route()?;
+        let rows = self.account_rows.as_ref()?;
+        if rows.host != host || rows.playlist != playlist {
+            return None;
+        }
+        let (key, uid) = rows.rows.get(i)?;
+        (key == &track_key(track)).then_some(())?;
+        Some(AccountRow {
+            host,
+            playlist,
+            index: i,
+            uid: uid.clone()?,
+        })
+    }
+
+    /// `acct` hâlâ açık listenin aynı satırı mı (rota, dizin, kimlik)? Değilse kullanıcı
+    /// uyarılır ve liste yenilenir.
+    fn account_row_valid(&mut self, acct: &AccountRow, track: &Track) -> bool {
+        let ok = self
+            .account_playlist_route()
+            .is_some_and(|(h, p)| h == acct.host && p == acct.playlist)
+            && self.account_rows.as_ref().is_some_and(|r| {
+                r.rows.get(acct.index).is_some_and(|(k, u)| {
+                    k == &track_key(track) && u.as_deref() == Some(acct.uid.as_str())
+                })
+            });
+        if !ok {
+            toast_owned(crate::account_edit::row_changed());
+            self.lan_changed();
+        }
+        ok
+    }
+
+    fn account_remove_row(&mut self, acct: &AccountRow, track: &Track) {
+        if !self.account_row_valid(acct, track) {
             return;
-        };
+        }
         let Some(service) = super::devices::service() else {
             return;
         };
-        let Some(rows) = self.lists.get("detail") else {
-            return;
-        };
-        let Some(current) = rows.get(index) else {
-            return;
-        };
-        let occ = |i: usize| {
-            rows.get(i).map_or(0, |row| {
-                rows.iter()
-                    .take(i)
-                    .filter(|r| r.id == row.id && r.provider == row.provider)
-                    .count()
-            })
-        };
-        let track = current.clone();
-        let (target, after): (usize, Option<(Track, usize)>) = match action {
-            ACCT_MOVE_TOP => (0, None),
-            ACCT_MOVE_UP if index >= 1 => match index.checked_sub(2).and_then(|p| rows.get(p)) {
-                Some(prev) => (index - 1, Some((prev.clone(), occ(index - 2)))),
-                None => (0, None),
-            },
-            ACCT_MOVE_DOWN if index + 1 < rows.len() => {
-                (index + 1, Some((rows[index + 1].clone(), occ(index + 1))))
+        match crate::account_edit::remove_entry(
+            service.receiver().store(),
+            &acct.playlist,
+            &acct.uid,
+            track,
+        ) {
+            Ok(()) => {
+                toast(t("Listeden çıkarıldı"));
+                self.lan_changed();
             }
+            Err(msg) => {
+                toast_owned(msg);
+                self.lan_changed();
+            }
+        }
+    }
+
+    /// Hesap listesindeki `index`. satırı taşır (`ACCT_MOVE_*`). Hedef satırlar, açık listenin
+    /// satırlarıyla birlikte okunan kimliklerdir.
+    fn account_move_row(&mut self, index: usize, action: i32, acct: Option<AccountRow>) {
+        let Some(acct) = acct else {
+            toast_owned(crate::account_edit::row_changed());
+            self.lan_changed();
+            return;
+        };
+        let Some(current) = self.lists.get("detail").and_then(|r| r.get(index)).cloned() else {
+            return;
+        };
+        if acct.index != index || !self.account_row_valid(&acct, &current) {
+            return;
+        }
+        let Some(service) = super::devices::service() else {
+            return;
+        };
+        // Bir önceki/sonraki satır, aynı kimlik listesinden ve aynı dizinden alınır.
+        let neighbour = |i: usize| -> Option<(String, Track)> {
+            let track = self.lists.get("detail")?.get(i)?.clone();
+            let (key, uid) = self.account_rows.as_ref()?.rows.get(i)?;
+            (key == &track_key(&track)).then_some(())?;
+            Some((uid.clone()?, track))
+        };
+        let rows_len = self.lists.get("detail").map_or(0, Vec::len);
+        let after: Option<Option<(String, Track)>> = match action {
+            ACCT_MOVE_TOP => Some(None),
+            ACCT_MOVE_UP if index >= 1 => match index.checked_sub(2) {
+                Some(p) => neighbour(p).map(Some),
+                None => Some(None),
+            },
+            ACCT_MOVE_DOWN if index + 1 < rows_len => neighbour(index + 1).map(Some),
             _ => return,
         };
-        let _ = target;
-        let occurrence = occ(index);
+        let Some(after) = after else {
+            toast_owned(crate::account_edit::row_changed());
+            self.lan_changed();
+            return;
+        };
         match crate::account_edit::move_entry(
             service.receiver().store(),
-            &playlist,
-            &track,
-            occurrence,
-            after.as_ref().map(|(t, o)| (t, *o)),
+            &acct.playlist,
+            (&acct.uid, &current),
+            after.as_ref().map(|(u, t)| (u.as_str(), t)),
         ) {
             Ok(()) => self.lan_changed(),
-            Err(msg) => toast_owned(msg),
+            Err(msg) => {
+                toast_owned(msg);
+                self.lan_changed();
+            }
         }
     }
 
@@ -3415,6 +3504,7 @@ impl PagesCtl {
         d.set_reorderable(false);
         self.hide_resume_chip();
         self.local_view = None;
+        self.account_rows = None;
         self.enrich_reset();
         self.clear_playlist_selection();
         d.set_can_pin(false);
@@ -4224,8 +4314,9 @@ impl PagesCtl {
             return None;
         };
         let service = super::devices::service()?;
-        crate::account_edit::playlist_editable(service.receiver().store(), &host)
-            .then_some((host, id))
+        (crate::account_edit::playlist_editable(service.receiver().store(), &host)
+            && crate::account_edit::list_writable(&id))
+        .then_some((host, id))
     }
 
     fn local_playlist_id(&self) -> Option<i64> {
@@ -4601,6 +4692,9 @@ impl PagesCtl {
             .map(|t| t.label.clone())
             .collect();
         let title = track.title.clone();
+        let acct = (list == "detail")
+            .then(|| self.account_row_at(i, &track))
+            .flatten();
         let row = (list == "detail")
             .then(|| {
                 let pid = self.local_playlist_id()?;
@@ -4615,6 +4709,7 @@ impl PagesCtl {
                 index: i,
                 tags,
                 row,
+                acct,
             },
             title,
             entries,
@@ -4805,9 +4900,10 @@ impl PagesCtl {
                 index,
                 tags,
                 row,
+                acct,
             } => {
                 if matches!(action, ACCT_MOVE_TOP | ACCT_MOVE_UP | ACCT_MOVE_DOWN) {
-                    self.account_move_row(index, action);
+                    self.account_move_row(index, action, acct);
                     return;
                 }
                 if action == menu_ctl::CARD_HIDE_ARTIST && list == "home-card" {
@@ -4882,27 +4978,11 @@ impl PagesCtl {
                     }
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
-                            && let Some((_, playlist)) = self.account_playlist_route()
-                            && let Some(service) = super::devices::service()
+                            && let Some(acct) = acct
                         {
-                            let occurrence = self.lists.get("detail").map_or(0, |rows| {
-                                rows.iter()
-                                    .take(index)
-                                    .filter(|r| r.id == track.id && r.provider == track.provider)
-                                    .count()
-                            });
-                            match crate::account_edit::remove_from_playlist(
-                                service.receiver().store(),
-                                &playlist,
-                                &track,
-                                occurrence,
-                            ) {
-                                Ok(()) => {
-                                    toast(t("Listeden çıkarıldı"));
-                                    self.lan_changed();
-                                }
-                                Err(msg) => toast_owned(msg),
-                            }
+                            // Satır oluşturulurken taşınan kimlik hedeflenir; görünüm ya da
+                            // ayna değiştiyse hiçbir satır çıkarılmaz ve liste yenilenir.
+                            self.account_remove_row(&acct, &track);
                         } else if list == "detail"
                             && let Some((pid, row)) = row
                         {
@@ -5087,6 +5167,7 @@ impl PagesCtl {
                 index: 0,
                 tags,
                 row: None,
+                acct: None,
             },
             title,
             entries,
