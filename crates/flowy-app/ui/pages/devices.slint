@@ -52,6 +52,13 @@ export struct EditHistoryRow {
     restorable: bool,
 }
 
+// Taşıma sihirbazı satırı: bir yerel liste (işaretli ise bilgisayardaki hesaba taşınır).
+export struct MigRow {
+    name: string,
+    detail: string,
+    checked: bool,
+}
+
 // Bağlı bilgisayar (bu bilgisayarın bağlandığı). `level`: 0 bilgi yok, 1 yenileniyor,
 // 2 güncel, 3 eski (son yenileme olmadı), 4 ulaşılamıyor / erişim kaldırıldı.
 export struct HostRow {
@@ -120,6 +127,29 @@ export global DevicesState {
     callback close-pairing();
     callback copy-pairing();
     callback answer-approval(bool);
+
+    // Yerel kitaplığı bilgisayardaki ortak hesaba taşıma sihirbazı (telefon alt sayfası).
+    // `mig-available`: bu telefonun ortak hesabı var ve bilgisayar taşımayı destekliyor.
+    in-out property <bool> mig-available;
+    in-out property <bool> mig-open;
+    // 0: seçim ve önizleme, 1: sürüyor, 2: bitti / iptal / hata.
+    in-out property <int> mig-stage;
+    in-out property <string> mig-intro;
+    in-out property <string> mig-likes-label;
+    in-out property <bool> mig-likes-on;
+    in-out property <bool> mig-has-likes;
+    in-out property <[MigRow]> mig-lists;
+    in-out property <string> mig-summary;
+    in-out property <string> mig-progress;
+    // 0..100; sürerken ilerleme çubuğu.
+    in-out property <int> mig-percent;
+    callback mig-show();
+    callback mig-toggle-likes(bool);
+    callback mig-toggle-list(int, bool);
+    callback mig-start();
+    callback mig-cancel();
+    // `true`: bir daha sorma (sihirbaz kendiliğinden açılmaz).
+    callback mig-close(bool);
     callback ask-revoke(int);
     callback confirm-revoke(int);
     callback cancel-revoke();
@@ -989,6 +1019,22 @@ export component DevicesSection inherits VerticalLayout {
                     clicked => { DevicesState.cancel-connect(); }
                 }
             }
+            if DevicesState.mig-available: VerticalLayout {
+                spacing: Theme.sp-8;
+                Text {
+                    text: @tr("Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir.");
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    PillButton {
+                        text: @tr("Kitaplığı hesaba taşı…");
+                        clicked => { DevicesState.mig-show(); }
+                    }
+                }
+            }
             if DevicesState.connect-message != "": Text {
                 text: DevicesState.connect-message;
                 font-size: Theme.fs-12;
@@ -1147,6 +1193,179 @@ export component DeviceApprovalDialog inherits Rectangle {
                         text: @tr("İzin ver");
                         primary: true;
                         clicked => { DevicesState.answer-approval(true); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Taşıma sihirbazı: telefonda alttan açılır, masaüstünde ortada. Önizleme → onay → ilerleme.
+export component MigrationDialog inherits Rectangle {
+    property <bool> sheet-in: Animations.menus-ms == 0;
+    Timer {
+        interval: 16ms;
+        running: !root.sheet-in && Animations.menus-ms > 0;
+        triggered => { root.sheet-in = true; }
+    }
+
+    background: #00000080;
+    TouchArea { }
+
+    FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                DevicesState.mig-close(false);
+                return accept;
+            }
+            reject
+        }
+
+        box := JellyPopup {
+            width: Phone.active ? root.width : min(480px, root.width - 64px);
+            height: min(col.preferred-height + (Phone.active ? 28px : 0px), root.height * 0.9);
+            x: Phone.active ? 0px : (root.width - self.width) / 2;
+            y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
+            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            border-radius: Phone.active ? 28px : Theme.r-panel;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: #00000099;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: @tr("Kitaplığı hesaba taşı");
+
+            TouchArea { }
+
+            col := VerticalLayout {
+                padding: Theme.sp-24;
+                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
+                spacing: Theme.sp-12;
+                Text {
+                    text: @tr("Kitaplığı hesaba taşı");
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if DevicesState.mig-stage == 0: VerticalLayout {
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: DevicesState.mig-intro;
+                        font-size: Theme.fs-13;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                    if DevicesState.mig-has-likes: HorizontalLayout {
+                        spacing: Theme.sp-12;
+                        Text {
+                            text: DevicesState.mig-likes-label;
+                            font-size: Theme.fs-13;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                        Toggle {
+                            label: DevicesState.mig-likes-label;
+                            on: DevicesState.mig-likes-on;
+                            toggled(v) => { DevicesState.mig-toggle-likes(v); }
+                        }
+                    }
+                    Flickable {
+                        height: min(lists.preferred-height, 220px);
+                        content-height: lists.preferred-height;
+                        lists := VerticalLayout {
+                            spacing: Theme.sp-8;
+                            for row[i] in DevicesState.mig-lists: HorizontalLayout {
+                                spacing: Theme.sp-12;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: row.name;
+                                        font-size: Theme.fs-13;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: row.detail;
+                                        font-size: Theme.fs-12;
+                                        color: Theme.text-2;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                Toggle {
+                                    label: row.name;
+                                    on: row.checked;
+                                    toggled(v) => { DevicesState.mig-toggle-list(i, v); }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: DevicesState.mig-summary;
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        alignment: end;
+                        PillButton {
+                            text: @tr("Bir daha sorma");
+                            clicked => { DevicesState.mig-close(true); }
+                        }
+                        PillButton {
+                            text: @tr("Şimdi değil");
+                            clicked => { DevicesState.mig-close(false); }
+                        }
+                        PillButton {
+                            text: @tr("Taşı");
+                            primary: true;
+                            enabled: DevicesState.mig-percent >= 0;
+                            clicked => { DevicesState.mig-start(); }
+                        }
+                    }
+                }
+                if DevicesState.mig-stage >= 1: VerticalLayout {
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: DevicesState.mig-progress;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if DevicesState.mig-stage == 1: Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.text.with-alpha(0.10);
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * max(0, min(DevicesState.mig-percent, 100)) / 100;
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        alignment: end;
+                        if DevicesState.mig-stage == 1: PillButton {
+                            text: @tr("Durdur");
+                            clicked => { DevicesState.mig-cancel(); }
+                        }
+                        PillButton {
+                            text: DevicesState.mig-stage == 1 ? @tr("Arka planda sürsün") : @tr("Tamam");
+                            primary: DevicesState.mig-stage == 2;
+                            clicked => { DevicesState.mig-close(false); }
+                        }
                     }
                 }
             }

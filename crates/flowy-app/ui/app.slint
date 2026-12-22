@@ -27,7 +27,7 @@ import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
 import { ConnectionsState } from "pages/settings_connections.slint";
 import { LocalFilesState, LocalRootRow } from "pages/local_files.slint";
-import { DevicesState, DeviceApprovalDialog, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
+import { DevicesState, DeviceApprovalDialog, MigrationDialog, MigRow, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
 import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -329,6 +329,8 @@ export component AppWindow inherits Window {
                     OptionSheet.open = false;
                 } else if AudioState.tune-open {
                     AudioState.tune-open = false;
+                } else if DevicesState.mig-open {
+                    DevicesState.mig-close(false);
                 } else if DevicesState.approval-open {
                     // Geri, eşleşme isteğini reddeder (güvenli seçenek).
                     DevicesState.answer-approval(false);
@@ -942,6 +944,14 @@ export component AppWindow inherits Window {
 
         // Başka bir cihaz eşleşmek istiyor (Ayarlar → Cihazlar): izin ver / reddet.
         if DevicesState.approval-open: DeviceApprovalDialog {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        // Yerel kitaplığı ortak hesaba taşıma sihirbazı.
+        if DevicesState.mig-open: MigrationDialog {
             x: 0;
             y: 0;
             width: root.width;

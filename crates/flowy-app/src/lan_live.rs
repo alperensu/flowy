@@ -606,6 +606,13 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         };
         // Yedek kotası dolu diye bekleyen silmeler dakikada bir kendiliğinden yeniden denenir.
         let _ = store.lan_outbox_resume_quota(&host, false);
+        // Süren taşıma: parçalar giden kutusuna sınırlı hızla beslenir.
+        if let Ok(rep) = store.lan_migration_pump(&flowy_store::MigEnv {
+            valid_video_id: flowy_ytmusic::is_valid_video_id,
+        }) && (rep.ops > 0 || rep.finished)
+        {
+            crate::pages::devices::migration_changed();
+        }
         if !store.lan_outbox_has_active(&host) {
             continue;
         }

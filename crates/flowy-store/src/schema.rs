@@ -656,6 +656,22 @@ const ENSURED_TABLES: &[&str] = &[
         last_error TEXT
     );
     CREATE INDEX IF NOT EXISTS lan_outbox_host_state_seq ON lan_outbox(host_id, state, seq);",
+    // Phone: the one-time chunked move of the local library to the account (slice 3).
+    "CREATE TABLE IF NOT EXISTS lan_migration_jobs (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        host_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('running', 'done', 'cancelled')),
+        include_likes INTEGER NOT NULL,
+        selected_playlist_ids_json TEXT NOT NULL,
+        likes_cursor_seq INTEGER NOT NULL DEFAULT 0,
+        likes_chunk_idx INTEGER NOT NULL DEFAULT 0,
+        next_playlist_idx INTEGER NOT NULL DEFAULT 0,
+        next_entry_pos INTEGER NOT NULL DEFAULT 0,
+        entry_chunk_idx INTEGER NOT NULL DEFAULT 0,
+        total_items INTEGER NOT NULL,
+        enqueued_items INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );",
 ];
 
 /// SQL expression of a random RFC 4122 version-4 UUID (lower case).

@@ -73,6 +73,29 @@ struct DevCtl {
     last_auto: HashMap<String, Instant>,
     /// Yenileme sürerken yeni bir değişiklik haberi geldi: bitince bir kez daha yenilenir.
     host_dirty: HashSet<String>,
+    /// Taşıma sihirbazı (açıksa): önizleme ve işaretler.
+    mig: Option<MigUi>,
+    /// Sihirbaz bu oturumda kendiliğinden bir kez açıldı.
+    mig_prompted: bool,
+}
+
+/// Taşıma sihirbazının tuttuğu önizleme ve seçim.
+struct MigUi {
+    host_id: String,
+    preview: flowy_store::MigrationPreview,
+    likes: bool,
+    picks: Vec<bool>,
+}
+
+fn mig_env() -> flowy_store::MigEnv {
+    flowy_store::MigEnv {
+        valid_video_id: flowy_ytmusic::is_valid_video_id,
+    }
+}
+
+/// Taşıma kuyruğa yazılırken ilerler; gönderici iş parçacığı buradan arayüzü tazeler.
+pub fn migration_changed() {
+    post_ctl(|c| c.mig_progress());
 }
 
 struct Pairing {
@@ -138,6 +161,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             copied_until: None,
             last_auto: HashMap::new(),
             host_dirty: HashSet::new(),
+            mig: None,
+            mig_prompted: false,
         })
     });
     let s = ui.global::<DevicesState>();
@@ -151,6 +176,12 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_close_pairing(|| with_ctl(|c| c.close_pairing()));
     s.on_copy_pairing(|| with_ctl(|c| c.copy_pairing()));
     s.on_answer_approval(|allow| with_ctl(|c| c.answer_approval(allow)));
+    s.on_mig_show(|| with_ctl(|c| c.mig_show(false)));
+    s.on_mig_toggle_likes(|on| with_ctl(|c| c.mig_toggle_likes(on)));
+    s.on_mig_toggle_list(|i, on| with_ctl(|c| c.mig_toggle_list(i, on)));
+    s.on_mig_start(|| with_ctl(|c| c.mig_start()));
+    s.on_mig_cancel(|| with_ctl(|c| c.mig_cancel()));
+    s.on_mig_close(|never| with_ctl(|c| c.mig_close(never)));
     s.on_ask_revoke(|i| with_ctl(|c| c.ask_revoke(i)));
     s.on_confirm_revoke(|i| with_ctl(|c| c.confirm_revoke(i)));
     s.on_cancel_revoke(|| with_ctl(|c| c.cancel_revoke()));
@@ -1089,6 +1120,286 @@ impl DevCtl {
         }
     }
 
+    // ---- Yerel kitaplığı ortak hesaba taşıma sihirbazı ----
+
+    fn mig_store(&self) -> Option<flowy_store::Store> {
+        self.service.as_ref().map(|s| s.receiver().store().clone())
+    }
+
+    /// Taşıma düğmesi: ortak hesap var, bilgisayar beğeni içe aktarmayı ve liste işlemlerini
+    /// destekliyor ve taşınacak (ya da süren) bir şey var.
+    fn mig_refresh_available(&mut self) {
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        let ready = crate::account_edit::home_host(&store).is_some_and(|h| {
+            crate::account_edit::likes_import_supported(&store, &h)
+                && crate::account_edit::playlists_supported(&store, &h)
+        });
+        let ui = self.ui.clone();
+        if let Some(ui) = ui.upgrade() {
+            ui.global::<DevicesState>().set_mig_available(ready);
+        }
+    }
+
+    /// `auto`: bilgisayara ilk bağlanışta kendiliğinden açılış (yalnız bir kez ve hiç sorulmadıysa).
+    fn mig_show(&mut self, auto: bool) {
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        let Some(host) = crate::account_edit::home_host(&store) else {
+            return;
+        };
+        if !(crate::account_edit::likes_import_supported(&store, &host)
+            && crate::account_edit::playlists_supported(&store, &host))
+        {
+            if !auto {
+                crate::bridge::post(|sh| {
+                    sh.show_toast(t(
+                        "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle",
+                    ));
+                });
+            }
+            return;
+        }
+        if store
+            .lan_migration_state()
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.state == "running")
+        {
+            self.mig_progress();
+            if let Some(ui) = self.ui.upgrade() {
+                ui.global::<DevicesState>().set_mig_open(true);
+            }
+            return;
+        }
+        let preview = match store.lan_migration_preview(&host, &mig_env()) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        if preview.transfer_total() == 0 {
+            if !auto {
+                crate::bridge::post(|sh| {
+                    sh.show_toast(t("Bu telefonda hesaba taşınabilecek bir şey yok"));
+                });
+            }
+            return;
+        }
+        self.mig = Some(MigUi {
+            host_id: host,
+            likes: preview.likes_transferable > 0,
+            picks: vec![true; preview.playlists.len()],
+            preview,
+        });
+        self.mig_render();
+        if let Some(ui) = self.ui.upgrade() {
+            let s = ui.global::<DevicesState>();
+            s.set_mig_stage(0);
+            s.set_mig_open(true);
+        }
+    }
+
+    fn mig_selection(&self) -> Option<flowy_store::MigSelection> {
+        let m = self.mig.as_ref()?;
+        Some(flowy_store::MigSelection {
+            include_likes: m.likes && m.preview.likes_transferable > 0,
+            playlists: m
+                .preview
+                .playlists
+                .iter()
+                .zip(&m.picks)
+                .filter(|(_, on)| **on)
+                .map(|(p, _)| (p.local_id, true))
+                .collect(),
+        })
+    }
+
+    fn mig_render(&mut self) {
+        let Some(m) = self.mig.as_ref() else {
+            return;
+        };
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let s = ui.global::<DevicesState>();
+        let p = &m.preview;
+        s.set_mig_intro(
+            t("Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır.")
+                .into(),
+        );
+        s.set_mig_has_likes(p.likes_transferable > 0);
+        s.set_mig_likes_on(m.likes);
+        s.set_mig_likes_label(tn("Beğenilerim ({n} şarkı)", p.likes_transferable).into());
+        let rows: Vec<crate::MigRow> = p
+            .playlists
+            .iter()
+            .zip(&m.picks)
+            .map(|(pl, on)| {
+                let mut detail = tn("{n} şarkı taşınır", pl.transferable);
+                if pl.total > pl.transferable {
+                    detail.push_str(" · ");
+                    detail.push_str(&tn("{n} şarkı telefonda kalır", pl.total - pl.transferable));
+                }
+                if pl.existing.is_some() {
+                    detail.push_str(" · ");
+                    detail.push_str(t("bilgisayardaki aynı adlı listeye eklenir"));
+                } else if pl.target_name != pl.name {
+                    detail.push_str(" · ");
+                    detail.push_str(&tf(
+                        "bilgisayarda “{name}” adıyla",
+                        &[("name", &crate::pages::ui_text(&pl.target_name))],
+                    ));
+                }
+                crate::MigRow {
+                    name: crate::pages::ui_text(&pl.name),
+                    detail: detail.into(),
+                    checked: *on,
+                }
+            })
+            .collect();
+        s.set_mig_lists(model(rows));
+        let chosen = self.mig_selection();
+        let n = chosen.as_ref().map_or(0, |c| {
+            let likes = if c.include_likes {
+                p.likes_transferable
+            } else {
+                0
+            };
+            likes
+                + p.playlists
+                    .iter()
+                    .filter(|pl| c.playlists.iter().any(|(id, _)| *id == pl.local_id))
+                    .map(|pl| pl.transferable)
+                    .sum::<usize>()
+        });
+        let mut summary = tn("{n} şarkı taşınacak", n);
+        if p.stays_on_phone() > 0 {
+            summary.push_str(" · ");
+            summary.push_str(&tn("{n} şarkı telefonda kalır", p.stays_on_phone()));
+        }
+        s.set_mig_summary(summary.into());
+        s.set_mig_percent(if n == 0 { -1 } else { 0 });
+    }
+
+    fn mig_toggle_likes(&mut self, on: bool) {
+        if let Some(m) = self.mig.as_mut() {
+            m.likes = on;
+        }
+        self.mig_render();
+    }
+
+    fn mig_toggle_list(&mut self, i: i32, on: bool) {
+        if let Some(m) = self.mig.as_mut()
+            && let Some(slot) = usize::try_from(i).ok().and_then(|i| m.picks.get_mut(i))
+        {
+            *slot = on;
+        }
+        self.mig_render();
+    }
+
+    fn mig_start(&mut self) {
+        let (Some(store), Some(m), Some(choice)) =
+            (self.mig_store(), self.mig.as_ref(), self.mig_selection())
+        else {
+            return;
+        };
+        match store.lan_migration_start(&m.host_id, &choice, &mig_env()) {
+            Ok(_) => {
+                let _ = store.lan_migration_mark(&m.host_id);
+                self.mig = None;
+                crate::lan_live::kick();
+                self.mig_progress();
+                if let Some(ui) = self.ui.upgrade() {
+                    let s = ui.global::<DevicesState>();
+                    s.set_mig_stage(1);
+                    s.set_mig_open(true);
+                }
+            }
+            Err(e) => {
+                crate::warn(format!("taşıma başlatılamadı: {e}"));
+                let msg = t("Taşıma başlatılamadı").to_string();
+                crate::bridge::post(move |sh| sh.show_toast(&msg));
+            }
+        }
+    }
+
+    fn mig_cancel(&mut self) {
+        if let Some(store) = self.mig_store() {
+            let _ = store.lan_migration_cancel();
+        }
+        self.mig_progress();
+    }
+
+    /// `never`: bir daha sorma (taşıma işareti konur); aksi halde yalnız kapanır.
+    fn mig_close(&mut self, never: bool) {
+        if never && let (Some(store), Some(m)) = (self.mig_store(), self.mig.as_ref()) {
+            let _ = store.lan_migration_mark(&m.host_id);
+        }
+        self.mig = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<DevicesState>().set_mig_open(false);
+        }
+    }
+
+    /// Süren / biten taşımanın durumunu sihirbaza yazar (sihirbaz açıksa ya da iş sürüyorsa).
+    fn mig_progress(&mut self) {
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let s = ui.global::<DevicesState>();
+        if self.mig.is_some() {
+            return; // seçim ekranı açık
+        }
+        let Ok(Some(job)) = store.lan_migration_state() else {
+            return;
+        };
+        let percent = if job.total_items > 0 {
+            i32::try_from(job.enqueued_items.saturating_mul(100) / job.total_items).unwrap_or(0)
+        } else {
+            0
+        };
+        s.set_mig_percent(percent);
+        match job.state.as_str() {
+            "running" => {
+                s.set_mig_stage(1);
+                s.set_mig_progress(
+                    tf(
+                        "{done} / {total} şarkı bilgisayara gönderilmek üzere sıraya alındı. Uygulamayı kapatsan da kaldığı yerden sürer.",
+                        &[("done", &job.enqueued_items), ("total", &job.total_items)],
+                    )
+                    .into(),
+                );
+            }
+            "done" => {
+                if !s.get_mig_open() && s.get_mig_stage() == 1 {
+                    s.set_mig_stage(2);
+                    crate::bridge::post(|sh| sh.show_toast(t("Kitaplık taşıması bitti")));
+                } else if s.get_mig_stage() == 1 {
+                    s.set_mig_stage(2);
+                    s.set_mig_progress(
+                        tn(
+                            "Taşıma bitti: {n} şarkı bilgisayardaki hesaba gönderildi.",
+                            usize::try_from(job.total_items).unwrap_or(0),
+                        )
+                        .into(),
+                    );
+                }
+            }
+            "cancelled" if s.get_mig_stage() == 1 => {
+                s.set_mig_stage(2);
+                s.set_mig_progress(
+                    t("Taşıma durduruldu. Sıraya alınanlar gönderilir, kalanlar telefonda duruyor.")
+                        .into(),
+                );
+            }
+            _ => {}
+        }
+    }
+
     fn answer_approval(&mut self, allow: bool) {
         let Some((req, _)) = self.approvals.pop_front() else {
             return;
@@ -1590,6 +1901,19 @@ impl DevCtl {
         }
         self.reload_hosts();
         crate::pages::controller::post_pages(|p| p.lan_changed());
+        self.mig_refresh_available();
+        // İlk hesap görüntüsü geldi: yerel kitaplık varsa taşıma sihirbazı bir kez kendiliğinden açılır.
+        if res.is_ok()
+            && !self.mig_prompted
+            && self.mig.is_none()
+            && self.mig_store().is_some_and(|s| {
+                s.lan_account_home().ok().flatten().as_deref() == Some(host_id.as_str())
+                    && s.lan_migration_due()
+            })
+        {
+            self.mig_prompted = true;
+            self.mig_show(true);
+        }
         // Yenileme sürerken yeni bir değişiklik haberi geldiyse bir kez daha.
         if self.host_dirty.remove(&host_id) && res.is_ok() {
             self.refresh_host_id(host_id, None);

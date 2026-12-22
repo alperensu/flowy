@@ -10,6 +10,7 @@ mod home;
 mod images;
 mod lan;
 mod lan_account;
+mod lan_migration;
 mod lan_outbox;
 mod library;
 mod library_ops;
@@ -47,6 +48,10 @@ pub use lan::{
 };
 
 pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
+pub use lan_migration::{
+    MIG_NS, MigEnv, MigPlaylist, MigSelection, MigrationPreview, MigrationState, PACER_MAX_BYTES,
+    PACER_MAX_PENDING, PumpReport, SETTING_MIGRATED, op_track_for, unique_name, uuid_v5,
+};
 pub use lan_outbox::{
     AppliedBatch, BACKOFF_SECS, DELETE_UNDO_SECS, EffectiveEntry, EnqueueError, LanHostSync,
     MAX_ATTEMPTS, MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, QUOTA_RETRY_SECS,

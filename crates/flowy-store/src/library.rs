@@ -679,6 +679,9 @@ impl Store {
                     EXISTS(SELECT 1 FROM pins WHERE kind = 'playlist' AND key = CAST(p.id AS TEXT)),
                     p.updated_at
              FROM playlists p
+             WHERE p.id NOT IN (
+                 SELECT value FROM json_each(COALESCE(
+                     (SELECT value FROM settings WHERE key = 'lan.migrated_lists'), '[]')))
              ORDER BY {order}"
         );
         let conn = self.conn();

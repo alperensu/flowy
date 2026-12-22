@@ -4311,6 +4311,260 @@ mod account {
         assert_eq!(third.copied_lists, 0, "{third:?}");
     }
 
+    fn mig_env() -> flowy_store::MigEnv {
+        fn valid(id: &str) -> bool {
+            id.len() == 11
+        }
+        flowy_store::MigEnv {
+            valid_video_id: valid,
+        }
+    }
+
+    /// Sends everything the phone has queued, until nothing is left (the sender loop).
+    fn drain(fx: &Fixture, hid: &str, peak: &mut (i64, i64)) {
+        for _ in 0..400 {
+            let rep = fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+            let s = fx.recv_store.lan_outbox_summary(hid).unwrap();
+            let waiting = i64::try_from(s.waiting + s.paused + s.failed).unwrap();
+            peak.0 = peak.0.max(waiting);
+            let bytes: i64 = fx
+                .recv_store
+                .lan_outbox_list(hid)
+                .unwrap()
+                .iter()
+                .map(|o| i64::try_from(serde_json::to_string(&o.raw).unwrap().len()).unwrap())
+                .sum();
+            peak.1 = peak.1.max(bytes);
+            let sent = fx.receiver.flush_outbox(hid).unwrap();
+            if rep.ops == 0 && !rep.finished && sent.acked == 0 && waiting == 0 {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T15_chunked_likes_import_exceeding_outbox_cap_and_restart_resume() {
+        let (fx, hid, _) = editable();
+        // 5 200 likes: far more than the outbox may hold (2 000 ops / 4 MiB) if sent as ops of
+        // one song each, and 104 chunks of 50.
+        for n in 0..5_200u32 {
+            fx.recv_store.like(&track(n)).unwrap();
+        }
+        let list_tracks: Vec<Track> = (6_000..6_120).map(track).collect();
+        fx.recv_store
+            .create_playlist_with_tracks("Uzun", None, &list_tracks)
+            .unwrap();
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        assert_eq!(preview.likes_transferable, 5_200);
+        assert_eq!(preview.playlists.len(), 1);
+        let choice = flowy_store::MigSelection {
+            include_likes: true,
+            playlists: vec![(preview.playlists[0].local_id, false)],
+        };
+        let job = fx
+            .recv_store
+            .lan_migration_start(&hid, &choice, &mig_env())
+            .unwrap();
+        assert_eq!(job.total_items, 5_320);
+        // A second job while one runs is refused.
+        assert!(
+            fx.recv_store
+                .lan_migration_start(&hid, &choice, &mig_env())
+                .is_err()
+        );
+
+        // The pacer alone never fills the outbox, whatever the sender does or does not.
+        let r = fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+        assert!(r.ops > 0 && !r.finished);
+        let s = fx.recv_store.lan_outbox_summary(&hid).unwrap();
+        assert!(s.waiting <= 101, "{s:?}");
+        let before_restart = fx.recv_store.lan_outbox_list(&hid).unwrap().len();
+        // Half way: the app "restarts": nothing but the database is left. The same ops are not
+        // queued twice and the job goes on from where it was.
+        let mut peak = (0i64, 0i64);
+        for _ in 0..1 {
+            fx.recv_store.lan_migration_pump(&mig_env()).unwrap();
+            fx.receiver.flush_outbox(&hid).unwrap();
+        }
+        let mid = fx.recv_store.lan_migration_state().unwrap().unwrap();
+        assert!(
+            mid.enqueued_items > 0 && mid.enqueued_items < mid.total_items,
+            "{mid:?}"
+        );
+        assert!(before_restart > 0);
+        fx.recv_store.lan_outbox_recover().unwrap();
+        drain(&fx, &hid, &mut peak);
+        let done = fx.recv_store.lan_migration_state().unwrap().unwrap();
+        assert_eq!(done.state, "done");
+        assert_eq!(done.enqueued_items, done.total_items);
+        assert!(peak.0 <= 102, "outbox peak {peak:?}");
+        assert!(peak.1 < 512 * 1024 + 70 * 1024, "outbox bytes {peak:?}");
+        assert_eq!(fx.host_store.liked().unwrap().len(), 5_200);
+        let uzun: Vec<_> = fx
+            .host_store
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.name == "Uzun")
+            .collect();
+        assert_eq!(uzun.len(), 1);
+        assert_eq!(
+            fx.host_store.playlist_entries(uzun[0].id).unwrap().len(),
+            120
+        );
+
+        // A run that starts from zero again (the progress was lost) repeats the very same ids:
+        // the host answers `already_applied` and nothing is made twice.
+        fx.recv_store.lan_migration_reset_flag().unwrap();
+        fx.recv_store
+            .lan_migration_start(&hid, &choice, &mig_env())
+            .unwrap();
+        drain(&fx, &hid, &mut peak);
+        assert_eq!(fx.host_store.liked().unwrap().len(), 5_200);
+        assert_eq!(
+            fx.host_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .filter(|p| p.name.starts_with("Uzun"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            fx.host_store.playlist_entries(uzun[0].id).unwrap().len(),
+            120
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn T16_migration_lan_to_host_local_partial_skip_unselected_suffix_and_global_flag() {
+        let (fx, hid, _) = editable();
+        let host_track = fx.published[0].0.clone();
+        let lan_track = |host: &str, id: &str| Track {
+            provider: flowy_store::LAN_PROVIDER.into(),
+            id: format!("{host}_{id}"),
+            title: "Bilgisayar şarkısı".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let phone_file = Track {
+            provider: "local".into(),
+            id: "telefon-dosyasi".into(),
+            title: "Telefon dosyası".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let foreign = lan_track(&uid_n(77), &uid_n(78));
+        // The computer already has "Yol" and "Yol (Telefon)".
+        fx.host_store.create_playlist("Yol", None).unwrap();
+        fx.host_store
+            .create_playlist("Yol (Telefon)", None)
+            .unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        // Phone side: a partly transferable list, a list with nothing transferable, likes.
+        fx.recv_store
+            .create_playlist_with_tracks(
+                "Yol",
+                None,
+                &[
+                    lan_track(&hid, &host_track),
+                    track(5),
+                    phone_file.clone(),
+                    foreign.clone(),
+                ],
+            )
+            .unwrap();
+        fx.recv_store
+            .create_playlist_with_tracks("Yalnız telefon", None, std::slice::from_ref(&phone_file))
+            .unwrap();
+        fx.recv_store.like(&phone_file).unwrap();
+        fx.recv_store.like(&foreign).unwrap();
+        fx.recv_store.like(&track(9)).unwrap();
+        assert!(fx.recv_store.lan_migration_due());
+
+        let preview = fx
+            .recv_store
+            .lan_migration_preview(&hid, &mig_env())
+            .unwrap();
+        assert_eq!(
+            preview.playlists.len(),
+            1,
+            "no empty list for the 0-transferable one"
+        );
+        assert_eq!(preview.skipped, vec!["Yalnız telefon".to_string()]);
+        assert_eq!(preview.playlists[0].transferable, 2);
+        assert_eq!(preview.playlists[0].target_name, "Yol (Telefon 2)");
+        assert_eq!(preview.likes_total, 3);
+        assert_eq!(preview.likes_transferable, 1);
+        assert_eq!(preview.stays_on_phone(), 2 + 2);
+        // Only the list is chosen: likes stay out.
+        fx.recv_store
+            .lan_migration_start(
+                &hid,
+                &flowy_store::MigSelection {
+                    include_likes: false,
+                    playlists: vec![(preview.playlists[0].local_id, false)],
+                },
+                &mig_env(),
+            )
+            .unwrap();
+        let mut peak = (0, 0);
+        drain(&fx, &hid, &mut peak);
+
+        let lists = fx.host_store.playlists().unwrap();
+        assert!(!lists.iter().any(|p| p.name == "Yalnız telefon"));
+        let made = lists.iter().find(|p| p.name == "Yol (Telefon 2)").unwrap();
+        let entries = fx.host_store.playlist_entries(made.id).unwrap();
+        assert_eq!(entries.len(), 2, "the host file and the YouTube song only");
+        assert!(entries.iter().any(|e| e.track.id == "abcdefg0005"));
+        assert!(
+            entries.iter().any(
+                |e| e.track.provider == flowy_store::LOCAL_PROVIDER || e.track.id == host_track
+            ),
+            "the computer's own file became a host_local entry: {entries:?}"
+        );
+        assert_eq!(
+            fx.host_store.liked().unwrap().len(),
+            0,
+            "unselected likes do not go"
+        );
+        // What stays is still on the phone and visible; the flag is phone-wide.
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 3);
+        assert!(
+            fx.recv_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Yalnız telefon")
+        );
+        assert!(
+            fx.recv_store
+                .playlists()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Yol"),
+            "a list with songs that stay is not hidden"
+        );
+        assert!(!fx.recv_store.lan_migration_due());
+        // The account moves to a second computer: the wizard does not come back by itself.
+        let host2 = uid_n(4242);
+        fx.recv_store.lan_set_account_home(&host2).ok();
+        assert!(!fx.recv_store.lan_migration_due());
+    }
+
     /// Records what the owner was shown and answers as told.
     struct Rec {
         answer: AtomicBool,
