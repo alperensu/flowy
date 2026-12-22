@@ -400,13 +400,20 @@ impl SheetState {
 
     /// Yenileme `request` bitti. En son istenen ve henüz gösterilmemişse satırlar donar ve
     /// gösterilecek seçenekler (hedef adları + en sonda ayarlar satırı) döner; değilse `None`.
+    /// Eski bir yenileme hiçbir şeyi değiştirmez (açık alt sayfanın donmuş listesine dokunmaz).
+    /// `blocked`: şu an başka bir alt sayfa açık; en son istek o zaman açılmadan biter.
     pub fn complete(
         &mut self,
         request: u64,
         rows: Vec<TargetRow>,
         settings_label: &str,
+        blocked: bool,
     ) -> Option<Vec<String>> {
         if request != self.want || self.frozen.is_some() {
+            return None;
+        }
+        if blocked {
+            self.abandon();
             return None;
         }
         let mut options: Vec<String> = rows.iter().map(|r| r.label.clone()).collect();
@@ -415,8 +422,8 @@ impl SheetState {
         Some(options)
     }
 
-    /// Alt sayfa gösterilemedi (başka bir alt sayfa açık): bu istek biter.
-    pub fn abandon(&mut self) {
+    /// Bu istek gösterilmeden biter.
+    fn abandon(&mut self) {
         self.want += 1;
         self.frozen = None;
     }
@@ -511,14 +518,12 @@ pub fn install(ui: &crate::AppWindow) {
         read_targets_then(move |rows| {
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let sheet = ui.global::<crate::OptionSheet>();
-                if sheet.get_open() {
-                    // Başka bir alt sayfa açıldı: bu istek biter, üstüne açılmaz.
-                    SHEET.with(|s| s.borrow_mut().abandon());
-                    return;
-                }
+                // Başka bir alt sayfa açıksa en son istek onun üstüne açılmaz; eski bir istek
+                // ise (açık devir alt sayfası dahil) hiçbir şeye dokunmaz.
+                let blocked = sheet.get_open();
                 let settings = crate::i18n::t("Cihaz ayarları");
                 let Some(options) =
-                    SHEET.with(|s| s.borrow_mut().complete(request, rows, settings))
+                    SHEET.with(|s| s.borrow_mut().complete(request, rows, settings, blocked))
                 else {
                     return;
                 };
@@ -913,11 +918,14 @@ mod tests {
         let g1 = sh.begin();
         assert_eq!(sh.pick(0), SheetPick::Ignore);
         assert_eq!(
-            sh.complete(g1, vec![row("h:A", "A")], "Ayarlar"),
+            sh.complete(g1, vec![row("h:A", "A")], "Ayarlar", false),
             Some(vec!["A".to_string(), "Ayarlar".to_string()])
         );
         // A second completion for the same request does not reopen or replace it.
-        assert_eq!(sh.complete(g1, vec![row("h:B", "B")], "Ayarlar"), None);
+        assert_eq!(
+            sh.complete(g1, vec![row("h:B", "B")], "Ayarlar", false),
+            None
+        );
         // A left, B joined meanwhile: the open sheet still means A at row 0.
         assert_eq!(sh.pick(0), SheetPick::Start(row("h:A", "A")));
         // Used once.
@@ -926,9 +934,12 @@ mod tests {
         // Reopened twice quickly: the first refresh comes back last and is dropped.
         let g2 = sh.begin();
         let g3 = sh.begin();
-        assert_eq!(sh.complete(g2, vec![row("h:A", "A")], "Ayarlar"), None);
         assert_eq!(
-            sh.complete(g3, vec![row("d:B", "B"), row("h:C", "C")], "Ayarlar"),
+            sh.complete(g2, vec![row("h:A", "A")], "Ayarlar", false),
+            None
+        );
+        assert_eq!(
+            sh.complete(g3, vec![row("d:B", "B"), row("h:C", "C")], "Ayarlar", false),
             Some(vec!["B".into(), "C".into(), "Ayarlar".into()])
         );
         // The settings row is the one after the frozen targets, never a newer target.
@@ -937,22 +948,52 @@ mod tests {
         // No targets: the only row is the settings row.
         let g4 = sh.begin();
         assert_eq!(
-            sh.complete(g4, Vec::new(), "Ayarlar"),
+            sh.complete(g4, Vec::new(), "Ayarlar", false),
             Some(vec!["Ayarlar".to_string()])
         );
         assert_eq!(sh.pick(0), SheetPick::Settings);
 
-        // Another sheet was open: the request ends, its late list is not shown.
+        // Another sheet was open when the latest list came: it is not shown over it, and the
+        // request ends.
         let g5 = sh.begin();
-        sh.abandon();
-        assert_eq!(sh.complete(g5, vec![row("h:A", "A")], "Ayarlar"), None);
+        assert_eq!(
+            sh.complete(g5, vec![row("h:A", "A")], "Ayarlar", true),
+            None
+        );
+        assert_eq!(
+            sh.complete(g5, vec![row("h:A", "A")], "Ayarlar", false),
+            None
+        );
         assert_eq!(sh.pick(0), SheetPick::Ignore);
+        // Double tap: the second request opens the sheet first; the first one comes back
+        // late while that sheet is open and must leave it alone.
+        let first = sh.begin();
+        let second = sh.begin();
+        assert!(
+            sh.complete(second, vec![row("h:B", "B")], "Ayarlar", false)
+                .is_some()
+        );
+        assert_eq!(
+            sh.complete(first, vec![row("h:A", "A")], "Ayarlar", true),
+            None
+        );
+        assert_eq!(sh.pick(0), SheetPick::Start(row("h:B", "B")));
+        // A stale completion while another sheet is open does not cancel the newer request.
+        let old = sh.begin();
+        let newer = sh.begin();
+        assert_eq!(sh.complete(old, Vec::new(), "Ayarlar", true), None);
+        assert_eq!(
+            sh.complete(newer, vec![row("h:C", "C")], "Ayarlar", false),
+            Some(vec!["C".into(), "Ayarlar".into()])
+        );
         // Out-of-range and negative picks do nothing.
         let g6 = sh.begin();
-        sh.complete(g6, vec![row("h:A", "A")], "Ayarlar").unwrap();
+        sh.complete(g6, vec![row("h:A", "A")], "Ayarlar", false)
+            .unwrap();
         assert_eq!(sh.pick(-1), SheetPick::Ignore);
         let g7 = sh.begin();
-        sh.complete(g7, vec![row("h:A", "A")], "Ayarlar").unwrap();
+        sh.complete(g7, vec![row("h:A", "A")], "Ayarlar", false)
+            .unwrap();
         assert_eq!(sh.pick(5), SheetPick::Ignore);
     }
 
