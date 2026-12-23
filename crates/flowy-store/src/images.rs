@@ -176,7 +176,13 @@ impl ImageCache {
 
     /// Stores an already decoded image under `(url, size_px)` without any network access.
     /// `pinned` copies are never evicted (offline songs). Best effort like every disk write.
-    pub fn put(&self, url: &str, size_px: u32, img: &RgbaImage, pinned: bool) -> anyhow::Result<()> {
+    pub fn put(
+        &self,
+        url: &str,
+        size_px: u32,
+        img: &RgbaImage,
+        pinned: bool,
+    ) -> anyhow::Result<()> {
         let stem = Self::file_stem(url, &size_px.to_string());
         let path = if pinned {
             std::fs::create_dir_all(self.dir.join("pinned")).context("klasör oluşturulamadı")?;
@@ -603,10 +609,7 @@ pub fn url_hash(url: &str) -> String {
 /// each folder once (no decoding, no network). Blurred backgrounds (`_bg`), temp files, links
 /// and anything not named exactly `<sha256(url)>_<digits>.webp` are ignored.
 pub fn cached_files(dir: &Path, urls: &[String]) -> Vec<CachedFile> {
-    let wanted: HashSet<String> = urls
-        .iter()
-        .map(|u| url_hash(u))
-        .collect();
+    let wanted: HashSet<String> = urls.iter().map(|u| url_hash(u)).collect();
     let mut found = Vec::new();
     if wanted.is_empty() {
         return found;

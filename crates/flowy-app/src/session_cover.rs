@@ -413,7 +413,10 @@ fn backfill_round(tried: &mut HashMap<String, Instant>) -> Round {
                 }
                 let id = flowy_store::lan_track_id(&r.host_id, &r.track_id);
                 let key = format!("lan:{id}");
-                if tried.get(&key).is_some_and(|t| t.elapsed() < BACKFILL_RETRY) {
+                if tried
+                    .get(&key)
+                    .is_some_and(|t| t.elapsed() < BACKFILL_RETRY)
+                {
                     continue;
                 }
                 let url = format!("{}{id}", flowy_store::LAN_COVER_URL_PREFIX);
@@ -448,7 +451,10 @@ fn backfill_round(tried: &mut HashMap<String, Instant>) -> Round {
     let mut handled = 0;
     for t in missing_covers(&cfg.dir, &tracks) {
         let key = flowy_core::track_key(t);
-        if tried.get(&key).is_some_and(|at| at.elapsed() < BACKFILL_RETRY) {
+        if tried
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < BACKFILL_RETRY)
+        {
             continue;
         }
         if handled >= BACKFILL_BATCH {
@@ -520,11 +526,21 @@ mod tests {
         cache.put(U, 128, &px(), true).unwrap();
         let path = local_file(dir.path(), &t).expect("kapak bulunur");
         assert!(path.to_string_lossy().contains("pinned"));
-        assert!(path.file_name().unwrap().to_string_lossy().ends_with("_128.webp"));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("_128.webp")
+        );
         // Daha büyük bir kopya gelince o seçilir.
         cache.put(U, 480, &px(), false).unwrap();
         let path = local_file(dir.path(), &t).unwrap();
-        assert!(path.file_name().unwrap().to_string_lossy().ends_with("_480.webp"));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("_480.webp")
+        );
     }
 
     #[test]
