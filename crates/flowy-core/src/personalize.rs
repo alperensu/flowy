@@ -221,6 +221,7 @@ fn rank_tracks(
     results: &mut SearchResults,
     join: Join,
 ) -> Vec<(SongText, Place)> {
+    let view = join.view();
     let mut entries: Vec<Entry> = std::mem::take(&mut results.tracks)
         .into_iter()
         .enumerate()
