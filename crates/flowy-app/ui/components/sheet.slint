@@ -11,6 +11,8 @@ export component BottomSheet inherits Rectangle {
     in property <length> bottom-inset: 0px;
     in property <length> content-h: 200px;
     in property <string> label;
+    // Karartmaya dokunmak ve tutamaçtan sürüklemek kapatır; kapalıyken yalnız `request-close` kapatır.
+    in property <bool> dismissible: true;
     // Kullanıcı kapatmak istedi (kapanış animasyonu bittikten sonra çağrılır).
     callback close();
 
@@ -50,7 +52,11 @@ export component BottomSheet inherits Rectangle {
         opacity: self.base * (1 - clamp(root.drag-y / root.panel-h, 0, 1));
         animate opacity { duration: root.dragging ? 0ms : Motion.menus; easing: Motion.ease; }
         TouchArea {
-            clicked => { root.request-close(); }
+            clicked => {
+                if root.dismissible {
+                    root.request-close();
+                }
+            }
         }
     }
 
@@ -88,7 +94,7 @@ export component BottomSheet inherits Rectangle {
                             if e.kind == PointerEventKind.down {
                                 root.start-y = self.absolute-position.y + self.mouse-y;
                             } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
-                                if root.drag-y > min(110px, root.panel-h * 0.3) {
+                                if root.dismissible && root.drag-y > min(110px, root.panel-h * 0.3) {
                                     root.leaving = true;
                                 } else {
                                     root.drag-y = 0px;
@@ -97,7 +103,7 @@ export component BottomSheet inherits Rectangle {
                         }
                     }
                     moved => {
-                        root.drag-y = max(0px, self.absolute-position.y + self.mouse-y - root.start-y);
+                        root.drag-y = root.dismissible ? max(0px, self.absolute-position.y + self.mouse-y - root.start-y) : 0px;
                     }
                     accessible-role: none;
                 }

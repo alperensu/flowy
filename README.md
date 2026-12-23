@@ -136,10 +136,10 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **Share a list with a friend:** an optional setting adds "Send to a friend", which saves a small `.flowy-share` file with song names and YouTube Music links, no audio or account data.
 - **Skip non-music parts:** an optional SponsorBlock setting skips talking and intro sections in music videos.
 - **Year in review:** the Statistics page can play a "Yılın özeti" story of your listening year, on the computer and on the phone; on the computer you can save it as a PNG card.
-- **Settings and playlist files:** Settings > Advanced exports and imports your preferences (with your ratings, notes and tags) as a JSON file, and a playlist's menu exports it as M3U8 or JSON. Importing a playlist from a file is not available yet.
+- **Settings and playlist files:** Settings > Advanced exports and imports your preferences (with your ratings, notes and tags) as a JSON file, and a playlist's menu exports it as M3U8 or JSON.
 - **Phone and computer:** QR pairing, one shared library, remote control, handoff and automatic downloads over your home network (see [Phone and computer](#phone-and-computer)).
 - **Interface languages:** Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese, chosen automatically from your system or set in Settings (Language).
-- **Import:** bring in Spotify and YouTube playlists by pasting a link (Library, then Import playlist). The account-free Spotify route reads at most the first 100 tracks of a list; copying the whole list from Spotify works around that. You can also transfer your YouTube Music profile (liked songs and playlists) by signing in.
+- **Import:** bring in Spotify and YouTube playlists by pasting a link (Library, then Import playlist). The account-free Spotify route reads at most the first 100 tracks of a list; copying the whole list from Spotify works around that. "Import from file" reads Exportify CSV, Apple Music / iTunes library XML, M3U/M3U8, text lists (one "Artist - Song" per line, either order, also pasted) and the Spotify data archive; files are read only on your device and an interrupted import can be resumed. You can also transfer your YouTube Music profile (liked songs and playlists) by signing in.
 - **Connections:** Discord Rich Presence, ListenBrainz and Last.fm scrobbling (you bring your own Last.fm API key). Once Discord is connected, a separate setting lets friends join your session from Discord.
 - **Artist statistics:** public figures on artist pages (Spotify monthly listeners via a MusicBrainz match) and the opt-in Flowy play count for the month. Your own listening statistics are computed on your computer.
 - **Game mode:** while a game is running, Flowy uses as few resources as possible and the music keeps playing.
@@ -380,7 +380,6 @@ These are planned. None of them has shipped yet; there are no dates and the orde
 
 - [ ] **Listen together on the same network:** play the same song in sync on several devices at home.
 - [ ] **Chromecast from the desktop:** send playback to a Chromecast.
-- [ ] **File import:** bring a playlist in from a file.
 - [ ] **Backup and restore in one step:** save your whole library and settings and bring them back. Today you can export and import your settings and export a playlist as a file (see the full feature list).
 - [ ] **Daily mixes:** personal mixes built from your listening.
 - [ ] **Wake-up alarm:** start a playlist at a time you choose.

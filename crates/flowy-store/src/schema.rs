@@ -962,6 +962,16 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     tx.execute_batch(&format!(
         "UPDATE lan_host_state SET library_gen = {SQL_UUID4} WHERE library_gen = '';"
     ))?;
+    if table_exists(&tx, "import_draft_done")? {
+        // Unreleased test builds only: drafts numbered by the clock, in another layout.
+        tx.execute_batch("DROP TABLE import_draft_done; DROP TABLE IF EXISTS import_drafts;")?;
+    }
+    tx.execute_batch(crate::alternatives::IMPORT_DRAFTS_TABLE)?;
+    // Private list names and results must not outlive their limit if the import page is never opened again.
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    crate::alternatives::prune_import_drafts_in(&tx, wall)?;
     if !had_fts {
         // The index was just created: index rows that were already there.
         tx.execute_batch("INSERT INTO local_search(local_search) VALUES ('rebuild');")?;
