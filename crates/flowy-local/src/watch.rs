@@ -39,7 +39,9 @@ pub fn watch_root(
     let (tx, rx) = mpsc::sync_channel::<()>(1);
     let ignore: Vec<PathBuf> = ignore
         .iter()
-        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        // Olaylar izlenen kökün yazıldığı biçimle gelir (ör. 8.3 kısa ad `RUNNER~1`): hem verilen
+        // hem çözülmüş yol karşılaştırılır.
+        .flat_map(|p| std::iter::once(p.clone()).chain(std::fs::canonicalize(p)))
         .collect();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let relevant = match res {
