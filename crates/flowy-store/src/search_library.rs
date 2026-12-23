@@ -512,6 +512,8 @@ struct Cached {
     muted: (Vec<String>, Vec<String>),
     built_at: i64,
     generation: u64,
+    /// Rows were read that `library` does not contain yet (a refresh failed halfway).
+    stale: bool,
     library: Option<Arc<SearchLibrary>>,
 }
 
@@ -547,21 +549,21 @@ impl Store {
         let generation = self.search.generation.load(Ordering::Acquire);
         // Signatures are read before the rows: a change in between is seen by the next call.
         let muted = self.muted_keys()?;
-        let mut changed = c.muted != muted || c.generation != generation;
+        c.stale |= c.muted != muted || c.generation != generation;
         for (i, source) in SOURCE.iter().enumerate() {
             let sig: String = self
                 .conn()
                 .prepare_cached(source.signature)?
                 .query_row([], |r| r.get(0))?;
             if c.signatures[i].as_ref() != Some(&sig) {
+                c.stale = true;
                 c.signatures[i] = None;
                 c.rows[i] = (source.load)(self)?;
                 c.signatures[i] = Some(sig);
-                changed = true;
             }
         }
         if let Some(lib) = &c.library
-            && !changed
+            && !c.stale
             && now_ms.saturating_sub(c.built_at).abs() < REWEIGH_MS
         {
             return Ok(Arc::clone(lib));
@@ -573,6 +575,7 @@ impl Store {
         c.muted = muted;
         c.built_at = now_ms;
         c.generation = generation;
+        c.stale = false;
         c.library = Some(Arc::clone(&lib));
         Ok(lib)
     }
@@ -1116,6 +1119,24 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &s.search_library(NOW_MS + 1000)));
         let other = s.reopen().unwrap();
         other.like(&track("b", "Lodos", "Arda")).unwrap();
+        assert_eq!(found(&s, "lodos", false), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_refresh_that_fails_halfway_is_finished_by_the_next_search() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&track("a", "Lodos", "Mira")).unwrap();
+        assert_eq!(found(&s, "lodos", false), ["a"]);
+        s.like(&track("b", "Lodos", "Umay")).unwrap();
+        // Likes are read before the plays, whose table is gone for a moment.
+        let rename = |from: &str, to: &str| {
+            s.conn()
+                .execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+                .unwrap()
+        };
+        rename("plays", "plays_away");
+        assert_eq!(found(&s, "lodos", false), ["a"], "last known library");
+        rename("plays_away", "plays");
         assert_eq!(found(&s, "lodos", false), ["a", "b"]);
     }
 
