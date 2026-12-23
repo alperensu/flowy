@@ -2388,6 +2388,15 @@ impl DevCtl {
         // Önce canlı bağlantı kesilir: yolda olan komutlar artık yürütülmez.
         crate::lan_live::on_host_forgotten(&id);
         std::thread::spawn(move || {
+            // Silinecek çevrimdışı kopyaların sabitlenmiş kapakları da bırakılır (forget satırları siler).
+            if let Ok(rows) = service.receiver().offline_rows(Some(&id)) {
+                for r in rows {
+                    crate::session_cover::forget_lan_cover(&flowy_store::lan_track_id(
+                        &r.host_id,
+                        &r.track_id,
+                    ));
+                }
+            }
             if let Err(e) = service.receiver().forget(&id) {
                 crate::warn(format!("bağlantı kaldırılamadı: {e:#}"));
             }

@@ -37,8 +37,24 @@ pub(super) struct SaveState {
     toggle_existing: bool,
     history: EditHistory,
     history_busy: bool,
-    /// Beğenilenler satırında gösterilen sayı (dokununca bir artar/azalır).
+    /// Beğenilenler satırında gösterilen sayı (Store'dan okunan gerçek sayı).
     liked_shown: usize,
+    /// Satır işlemlerinin sıra numarası: aynı satırda yalnız en son dokunuşun sonucu uygulanır.
+    op_seq: u64,
+    latest_op: std::collections::HashMap<String, u64>,
+}
+
+/// Yerel liste satırı işleminin sonucu (arka plan işçisinden).
+struct Applied {
+    epoch: u64,
+    seq: u64,
+    id: i64,
+    name: String,
+    add: bool,
+    /// Şarkı işlemden sonra listede mi (Store'dan okunan gerçek durum; okunamadıysa `None`).
+    has: Option<bool>,
+    count: usize,
+    result: anyhow::Result<()>,
 }
 
 impl PagesCtl {
@@ -58,6 +74,7 @@ impl PagesCtl {
 
     fn save_open(&mut self, track: Track) {
         self.save.epoch += 1;
+        self.save.latest_op.clear();
         let epoch = self.save.epoch;
         let key = track_key(&track);
         let pick_track = track.clone();
@@ -131,11 +148,18 @@ impl PagesCtl {
         }
         let Some(ui) = self.ui() else { return };
         self.save.liked_shown = liked_count;
+        // Kalp gerçek durumu gösterir ("+" beğeniyi sonuçlanmadan açılır; sonuç gelince
+        // `save_heart_changed` düzeltir, reddedilen beğeni dolu görünmez).
+        let hearted = self
+            .save
+            .track
+            .as_ref()
+            .is_some_and(|t| self.is_hearted(&track_key(t)));
         let mut rows = vec![SaveRow {
             name: t("Beğenilen şarkılar").into(),
             detail: tn("{n} şarkı", liked_count).into(),
             kind: 0,
-            contains: true,
+            contains: hearted,
             art_url: Default::default(),
             art: Default::default(),
         }];
@@ -190,20 +214,13 @@ impl PagesCtl {
         if i == 0 {
             let cmd = AppCommand::ToggleLike(track);
             if self.pc_only_like_blocked(&cmd) {
+                // Hesap beğenisi giden kutusuna yazıldıysa ya da reddedildiyse satır gerçek
+                // durumu gösterir (`load_liked` bitince `save_heart_changed` çalışır).
                 return;
             }
-            if !self.try_send(cmd) {
-                return;
-            }
-            data.contains = !data.contains;
-            // Sayı beğeniyle birlikte oynar (komut sonucu beklenmeden).
-            self.save.liked_shown = if data.contains {
-                self.save.liked_shown + 1
-            } else {
-                self.save.liked_shown.saturating_sub(1)
-            };
-            data.detail = tn("{n} şarkı", self.save.liked_shown).into();
-            self.save.rows.set_row_data(0, data);
+            // Satır tahmin edilmez: beğeni yazılınca `LikedChanged` gelir ve kalp ile sayı
+            // gerçek durumdan güncellenir.
+            let _ = self.try_send(cmd);
             return;
         }
         if i > self.save.lists.len() {
@@ -218,6 +235,8 @@ impl PagesCtl {
         data.contains = add;
         self.save.rows.set_row_data(i, data);
         let epoch = self.save.epoch;
+        let seq = self.save_next_op(format!("l:{id}"));
+        let key = track_key(&track);
         self.store(move |st| {
             let result = if add {
                 st.add_to_playlist(id, std::slice::from_ref(&track))
@@ -226,11 +245,70 @@ impl PagesCtl {
                 st.remove_tracks_from_playlist(id, std::slice::from_ref(&track))
                     .map(|_| ())
             };
-            let count = st.playlist_tracks(id).map(|v| v.len()).unwrap_or(0);
+            let tracks = st.playlist_tracks(id).ok();
+            let has = tracks
+                .as_ref()
+                .map(|v| v.iter().any(|t| track_key(t) == key));
+            let count = tracks.map(|v| v.len()).unwrap_or(0);
             post_pages(move |p| {
-                p.save_applied(epoch, id, name, add, result.is_ok(), count, result)
+                p.save_applied(Applied {
+                    epoch,
+                    seq,
+                    id,
+                    name,
+                    add,
+                    has,
+                    count,
+                    result,
+                })
             });
         });
+    }
+
+    /// Satır için yeni işlem numarası verir; sonuç geldiğinde yalnız en sonuncusu uygulanır.
+    fn save_next_op(&mut self, row_key: String) -> u64 {
+        self.save.op_seq += 1;
+        self.save.latest_op.insert(row_key, self.save.op_seq);
+        self.save.op_seq
+    }
+
+    fn save_is_latest(&self, row_key: &str, seq: u64) -> bool {
+        self.save.latest_op.get(row_key) == Some(&seq)
+    }
+
+    /// Beğeni kümeleri değişti (`LikedChanged` ya da `load_liked` bitişi): Beğenilenler satırının
+    /// kalbi gerçek durumdan okunur, sayı Store'dan yeniden sayılır.
+    pub(super) fn save_heart_changed(&mut self) {
+        let Some(track) = self.save.track.as_ref() else {
+            return;
+        };
+        if self.save.rows.row_count() == 0 {
+            return;
+        }
+        let hearted = self.is_hearted(&track_key(track));
+        if let Some(mut row) = self.save.rows.row_data(0)
+            && row.contains != hearted
+        {
+            row.contains = hearted;
+            self.save.rows.set_row_data(0, row);
+        }
+        let epoch = self.save.epoch;
+        self.store(move |st| {
+            let count = crate::pages::library::liked_count_ui(st).unwrap_or(0);
+            post_pages(move |p| p.save_liked_count(epoch, count));
+        });
+    }
+
+    /// Beğenilenler satırının sayısı (Store'dan okunan gerçek sayı).
+    fn save_liked_count(&mut self, epoch: u64, count: usize) {
+        if epoch != self.save.epoch || self.save.rows.row_count() == 0 {
+            return;
+        }
+        self.save.liked_shown = count;
+        if let Some(mut row) = self.save.rows.row_data(0) {
+            row.detail = tn("{n} şarkı", count).into();
+            self.save.rows.set_row_data(0, row);
+        }
     }
 
     /// Bilgisayardaki bir liste satırına dokunuldu. Gri satır yalnız nedenini söyler; seçilebilir
@@ -248,79 +326,104 @@ impl PagesCtl {
             toast_owned(hint);
             return;
         }
-        let Some(service) = crate::pages::devices::service() else {
-            return;
-        };
-        match crate::account_edit::toggle_song(service.receiver().store(), &item, &track) {
-            Ok(done) => {
-                let (contains, count, msg) = match done {
-                    crate::account_edit::AccountToggle::Added => (
-                        true,
-                        item.count as usize + 1,
-                        tf("“{name}” listesine eklendi", &[("name", &item.name)]),
-                    ),
-                    crate::account_edit::AccountToggle::Removed(n) => (
-                        false,
-                        (item.count as usize).saturating_sub(n),
-                        tf("“{name}” listesinden çıkarıldı", &[("name", &item.name)]),
-                    ),
-                };
-                data.contains = contains;
-                data.detail = tn("{n} şarkı", count).into();
-                self.save.rows.set_row_data(row, data);
-                if let Some(a) = self.save.account.get_mut(idx) {
-                    a.contains = contains;
-                    a.count = count as u32;
-                }
-                toast_owned(msg);
-                self.lan_changed();
-            }
-            Err(msg) => {
-                // Hata söylenir; satır gerçek durumuna döner (liste bu arada değişmiş olabilir).
-                toast_owned(msg);
-                let truth = crate::account_edit::account_pick(
-                    service.receiver().store(),
-                    std::slice::from_ref(&track),
-                );
-                if let Some(now) = truth
-                    .rows
-                    .iter()
-                    .find(|r| r.host_id == item.host_id && r.id == item.id)
-                {
-                    data.contains = now.contains;
-                    data.detail = tn("{n} şarkı", now.count as usize).into();
-                    self.save.rows.set_row_data(row, data);
-                    if let Some(a) = self.save.account.get_mut(idx) {
-                        *a = now.clone();
-                    }
-                }
-                self.lan_changed();
-            }
-        }
+        let key = format!("a:{}:{}", item.host_id, item.id);
+        let seq = self.save_next_op(key);
+        // İşlem, satırın şimdi gösterdiği duruma göre seçilir (art arda dokunuşlar sırayla gider);
+        // satır hemen döner, yazma arka plan işçisinde yapılır.
+        let mut item = item;
+        item.contains = data.contains;
+        data.contains = !data.contains;
+        self.save.rows.set_row_data(row, data);
+        let epoch = self.save.epoch;
+        self.store(move |_| {
+            let Some(service) = crate::pages::devices::service() else {
+                return;
+            };
+            let store = service.receiver().store();
+            let done = crate::account_edit::toggle_song(store, &item, &track);
+            let truth = crate::account_edit::account_pick(store, std::slice::from_ref(&track));
+            post_pages(move |p| p.save_account_applied(epoch, seq, item, done, truth));
+        });
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn save_applied(
+    /// Bilgisayar listesi işleminin sonucu: yalnız o satırın son dokunuşu uygulanır; satır
+    /// gerçek durumu gösterir (liste salt okunur olduysa gri, kaybolduysa kalkar).
+    fn save_account_applied(
         &mut self,
         epoch: u64,
-        id: i64,
-        name: String,
-        add: bool,
-        ok: bool,
-        count: usize,
-        result: anyhow::Result<()>,
+        seq: u64,
+        item: crate::account_edit::AccountPickRow,
+        done: Result<crate::account_edit::AccountToggle, String>,
+        truth: crate::account_edit::AccountPick,
     ) {
+        let latest = epoch == self.save.epoch
+            && self.save_is_latest(&format!("a:{}:{}", item.host_id, item.id), seq);
+        match &done {
+            Ok(crate::account_edit::AccountToggle::Added) => {
+                toast_owned(tf("“{name}” listesine eklendi", &[("name", &item.name)]))
+            }
+            Ok(crate::account_edit::AccountToggle::Removed(_)) => toast_owned(tf(
+                "“{name}” listesinden çıkarıldı",
+                &[("name", &item.name)],
+            )),
+            Err(msg) => toast_owned(msg.clone()),
+        }
+        if latest
+            && let Some(idx) = self
+                .save
+                .account
+                .iter()
+                .position(|a| a.host_id == item.host_id && a.id == item.id)
+        {
+            let row = 1 + self.save.lists.len() + idx;
+            match truth
+                .rows
+                .iter()
+                .find(|r| r.host_id == item.host_id && r.id == item.id)
+            {
+                Some(now) => {
+                    self.save.account[idx] = now.clone();
+                    let mut data = account_save_row(now, &truth.rows);
+                    if let Some(old) = self.save.rows.row_data(row) {
+                        data.art_url = old.art_url;
+                        data.art = old.art;
+                    }
+                    self.save.rows.set_row_data(row, data);
+                }
+                None => {
+                    // Liste bu arada bilgisayardan kalktı.
+                    self.save.account.remove(idx);
+                    self.save.rows.remove(row);
+                }
+            }
+        }
+        self.lan_changed();
+    }
+
+    fn save_applied(&mut self, a: Applied) {
+        let Applied {
+            epoch,
+            seq,
+            id,
+            name,
+            add,
+            has,
+            count,
+            result,
+        } = a;
+        let ok = result.is_ok();
         if let Err(e) = &result {
             warn(format!("kaydet sayfası liste işlemi: {e:#}"));
         }
+        // Art arda dokunuşlarda yalnız son işlemin sonucu satıra yazılır (gerçek üyelik + sayı).
         if epoch == self.save.epoch
+            && self.save_is_latest(&format!("l:{id}"), seq)
             && let Some(pos) = self.save.lists.iter().position(|l| *l == id)
             && let Some(mut data) = self.save.rows.row_data(pos + 1)
         {
+            data.contains = has.unwrap_or(if ok { add } else { !add });
             if ok {
                 data.detail = tn("{n} şarkı", count).into();
-            } else {
-                data.contains = !add;
             }
             self.save.rows.set_row_data(pos + 1, data);
         }
@@ -711,5 +814,20 @@ mod tests {
         let prod = &src[..src.find("#[cfg(test)]").unwrap()];
         assert!(prod.contains("liked_count_ui(st)"));
         assert!(!prod.contains("st.liked_count()"));
+    }
+
+    /// Kalp ve sayı tahmin edilmez; satır işlemleri arka planda, satır başına son dokunuş kazanır.
+    #[test]
+    fn the_sheet_reads_true_state_and_applies_only_the_last_tap_per_row() {
+        let src = include_str!("save_ctl.rs");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(!prod.contains("liked_shown + 1"));
+        assert!(!prod.contains("data.contains = !data.contains;\n            // Sayı"));
+        assert!(prod.contains("fn save_heart_changed") && prod.contains("fn save_liked_count"));
+        assert!(prod.contains("self.save_is_latest("));
+        // Bilgisayar listesi yazımı arayüz iş parçacığında değil, `store` işçisinde yapılır.
+        let ui_part = &prod[prod.find("fn save_toggle_account").unwrap()
+            ..prod.find("self.store(move |_|").unwrap()];
+        assert!(!ui_part.contains("toggle_song("));
     }
 }

@@ -517,11 +517,9 @@ pub fn remove_song(
     track: &Track,
 ) -> Result<usize, String> {
     require_writable(playlist_id)?;
-    match home_host(store) {
-        Some(h) if h == host => {}
-        Some(_) => return Err(t("Bu liste telefondan düzenlenemez").to_string()),
-        None => return Err(t("Ortak hesap bağlı değil").to_string()),
-    }
+    // Ekleme ile aynı kural: ortak hesap henüz bağlanmamışsa (ama bilgisayar tanınıyorsa) bu
+    // bilgisayar geçici ev olur; yoksa ekleme çalışıp çıkarma reddedilirdi.
+    provisional_home(store, host)?;
     let key = op_key(host, track).ok_or_else(row_changed)?;
     let entries = store
         .lan_mirror_playlist_entries_effective(host, playlist_id)
@@ -878,6 +876,11 @@ mod tests {
     }
 
     fn account() -> Store {
+        account_with(true)
+    }
+
+    /// `home`: ortak hesap bilgisayarı bağlı mı (değilse bilgisayar yine de tanınıyor).
+    fn account_with(home: bool) -> Store {
         let store = Store::open_in_memory().unwrap();
         store
             .lan_host_put(&flowy_store::LanHostRecord {
@@ -890,11 +893,13 @@ mod tests {
                 paired_at: 0,
                 active_snapshot: None,
                 catalog_revision: 0,
-                refreshed_at: None,
+                refreshed_at: if home { None } else { Some(1) },
                 stale: false,
             })
             .unwrap();
-        store.lan_set_account_home(HOST).unwrap();
+        if home {
+            store.lan_set_account_home(HOST).unwrap();
+        }
         store.lan_host_caps_put(HOST, &[flowy_lan::wire::CAP_LIBRARY_PLAYLISTS.to_string()]);
         store
     }
@@ -1387,6 +1392,23 @@ mod tests {
         let other = "33333333-3333-4333-8333-333333333333";
         assert!(remove_song(&store, other, LIST, &yt("ytvideo0003")).is_err());
         assert!(remove_song(&store, HOST, "list-1", &yt("ytvideo0003")).is_err());
+    }
+
+    #[test]
+    fn removing_works_like_adding_when_no_home_computer_is_set_yet() {
+        let store = account_with(false);
+        assert_eq!(home_host(&store), None);
+        let u = uid();
+        mirror(&store, LIST, &[("ytvideo0001", &u)]);
+        assert_eq!(
+            remove_song(&store, HOST, LIST, &yt("ytvideo0001")),
+            Ok(1),
+            "eklemeyle aynı kural: geçici ev kurulur, çıkarma reddedilmez"
+        );
+        assert_eq!(removed_uids(&store), vec![u]);
+        // Tanınmayan bilgisayar yine reddedilir.
+        let store = Store::open_in_memory().unwrap();
+        assert!(remove_song(&store, HOST, LIST, &yt("ytvideo0001")).is_err());
     }
 
     fn pick_row(host: &str, label: &str, name: &str) -> AccountPickRow {

@@ -495,9 +495,9 @@ impl ImageLoader {
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
-                let cache = ImageCache::new(dir, MEM_LIMIT);
                 let first = limit_rx.try_iter().last().unwrap_or(disk_limit);
-                let cache = Arc::new(cache.with_disk_limit(first));
+                // Kullanıcının bütçesi ilk temizlikten önce uygulanır (varsayılana kırpma olmaz).
+                let cache = Arc::new(ImageCache::with_limit(dir, MEM_LIMIT, first));
                 let _ = slot2.set(cache.clone());
                 let prune_cache = cache.clone();
                 let _ = std::thread::Builder::new()

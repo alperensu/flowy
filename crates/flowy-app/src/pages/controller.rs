@@ -6042,6 +6042,7 @@ impl PagesCtl {
                 p.refresh_row_hearts();
                 p.publish_queue_likes();
                 p.refresh_now_heart();
+                p.save_heart_changed();
                 // Kalp kümeleri gerçek durumla tazelendi: uzlaştırılan şarkıların kapısı ancak
                 // şimdi açılır (öncesinde ikinci dokunuş eski kümelere bakıp komut gönderirdi).
                 super::library::like_reconciled(&reconciling);
@@ -6601,6 +6602,7 @@ impl PagesCtl {
                 // satır Beğenilenler'de durur.
                 let hearted = *liked || self.liked_mirror.contains(key);
                 self.set_liked_rows(key, hearted);
+                self.save_heart_changed();
                 self.publish_queue_likes();
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
                     if *liked || hearted {

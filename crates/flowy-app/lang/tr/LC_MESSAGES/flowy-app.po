@@ -689,7 +689,7 @@ msgstr "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalk
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 
-#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/src/pages/controller/save_ctl.rs
+#: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Bazı şarkılar bu çalma listesinde zaten var."
 msgstr "Bazı şarkılar bu çalma listesinde zaten var."
 

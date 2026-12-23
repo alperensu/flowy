@@ -36,8 +36,6 @@ const BACKFILL_BATCH: usize = 4;
 const BACKFILL_GAP: Duration = Duration::from_secs(20);
 /// Yapacak iş kalmadığında yeniden bakma aralığı.
 const BACKFILL_IDLE: Duration = Duration::from_secs(30 * 60);
-/// Ağ uygun değilken (mobil veri) yeniden bakma aralığı.
-const BACKFILL_BLOCKED: Duration = Duration::from_secs(5 * 60);
 /// Aynı şarkının kapağı başarısız olduktan sonra bu süre geçmeden yeniden denenmez.
 const BACKFILL_RETRY: Duration = Duration::from_secs(6 * 3600);
 
@@ -54,6 +52,22 @@ static CACHE: Mutex<Option<(PathBuf, Arc<ImageCache>)>> = Mutex::new(None);
 /// Görsel önbelleği klasörünü bildirir (çekirdek kurulurken).
 pub fn configure(dir: PathBuf, disk_limit: u64) {
     *CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = Some(Config { dir, disk_limit });
+}
+
+/// Kullanıcı görsel önbelleği boyutunu değiştirince oturum kapakları da aynı bütçeyi izler.
+pub fn set_disk_limit(bytes: u64) {
+    if let Some(c) = CONFIG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        c.disk_limit = bytes;
+    }
+    // Önbellek kurulmuşsa yeni bütçe hemen uygulanır (kurulmadıysa kurulurken okunur).
+    let built = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(_, c)| c.clone());
+    if let Some(c) = built {
+        c.set_disk_limit(bytes);
+    }
 }
 
 fn config() -> Option<Config> {
@@ -184,13 +198,21 @@ enum Outcome {
     Retry,
 }
 
+/// `attempt`. denemeden sonraki bekleme; geri çekilmeler bitince `None` (artık zamanlayıcı yok,
+/// yalnız ağ dönüşü ya da indirme bitişi yeniden açar).
+fn retry_wait(attempt: usize) -> Option<Duration> {
+    BACKOFF.get(attempt).copied()
+}
+
 fn run(rx: &Receiver<Msg>) {
     let mut current: Option<(String, Box<Track>)> = None;
     let mut attempt = 0usize;
     let mut done = true;
     loop {
-        let msg = if current.is_some() && !done {
-            match rx.recv_timeout(BACKOFF[attempt.min(BACKOFF.len() - 1)]) {
+        // Sınırlı deneme: bütün geri çekilmeler bitince uyanma yok; ağ dönünce (`Poke`) ya da
+        // indirme bitince yeniden denenir (mobil veride boşuna uyanıp ağa çıkmasın).
+        let msg = if let (true, Some(wait)) = (current.is_some() && !done, retry_wait(attempt)) {
+            match rx.recv_timeout(wait) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -215,11 +237,14 @@ fn run(rx: &Receiver<Msg>) {
                 done = false;
             }
             Some(Msg::Poke) => {
+                // Biten iş ağ değişikliğiyle yeniden açılmaz.
+                if current.is_none() || done {
+                    continue;
+                }
                 if let Some(c) = cache() {
                     c.clear_failures();
                 }
                 attempt = 0;
-                done = false;
             }
             None => attempt += 1,
         }
@@ -276,7 +301,17 @@ fn attempt_once(key: &str, track: &Track) -> Outcome {
         return Outcome::Done;
     }
     match cache.get_or_fetch(&url, SESSION_PX) {
-        Ok(_) => publish_cached(key, &cfg.dir, track),
+        Ok(img) => match publish_cached(key, &cfg.dir, track) {
+            Outcome::Retry => {
+                // Bellekten geldi ama dosya yok (disk yazımı olmadı): bir kez yazmayı dene;
+                // olmazsa sonsuz döngüye girme, vazgeç.
+                if cache.put(&url, SESSION_PX, &img, false).is_ok() {
+                    publish_cached(key, &cfg.dir, track);
+                }
+                Outcome::Done
+            }
+            done => done,
+        },
         Err(_) => Outcome::Retry,
     }
 }
@@ -355,16 +390,24 @@ pub fn start_backfill(store: Store) {
             .spawn(move || {
                 let mut tried: HashMap<String, Instant> = HashMap::new();
                 // Açılışta hemen yük bindirme: ilk tur biraz sonra.
-                let mut wait = Duration::from_secs(30);
+                let mut wait = Some(Duration::from_secs(30));
                 loop {
-                    match rx.recv_timeout(wait) {
-                        Err(RecvTimeoutError::Disconnected) => return,
-                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                    match wait {
+                        Some(w) => match rx.recv_timeout(w) {
+                            Err(RecvTimeoutError::Disconnected) => return,
+                            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                        },
+                        // Ölçülü ağda uyanma yok: ağ değişince (`poke_backfill`) tekrar bakılır.
+                        None => {
+                            if rx.recv().is_err() {
+                                return;
+                            }
+                        }
                     }
                     wait = match backfill_round(&mut tried) {
-                        Round::More => BACKFILL_GAP,
-                        Round::Idle => BACKFILL_IDLE,
-                        Round::Blocked => BACKFILL_BLOCKED,
+                        Round::More => Some(BACKFILL_GAP),
+                        Round::Idle => Some(BACKFILL_IDLE),
+                        Round::Blocked => None,
                     };
                 }
             });
@@ -398,31 +441,41 @@ fn backfill_round(tried: &mut HashMap<String, Instant>) -> Round {
         return Round::Idle;
     };
     let mut more = false;
+    // Ölçülü ağda (mobil veri) hiçbir ağ işi yapılmaz; bilgisayara bağlanma dahil.
+    if flowy_core::network::metered() {
+        return Round::Blocked;
+    }
     // Bilgisayardan kopyalanan şarkılar: yalnız bilgisayar ulaşılabilirken (kendi ağımız).
     if let Some(service) = crate::pages::devices::service() {
         let receiver = service.receiver();
         if let Ok(rows) = receiver.offline_rows(None) {
-            let mut done = 0;
-            for r in rows
+            let rows: Vec<_> = rows
                 .into_iter()
                 .filter(|r| r.state == flowy_store::OFFLINE_COMPLETE)
-            {
+                .map(|r| {
+                    let id = flowy_store::lan_track_id(&r.host_id, &r.track_id);
+                    let url = format!("{}{id}", flowy_store::LAN_COVER_URL_PREFIX);
+                    (id, url)
+                })
+                .collect();
+            // Dizin tek kez okunur (satır başına okuma O(N·M) olurdu).
+            let urls: Vec<String> = rows.iter().map(|(_, u)| u.clone()).collect();
+            let pinned: HashSet<String> = cached_files(&cfg.dir, &urls)
+                .into_iter()
+                .filter(|f| f.pinned)
+                .map(|f| f.hash)
+                .collect();
+            let mut done = 0;
+            for (id, url) in rows {
                 if done >= BACKFILL_BATCH {
                     more = true;
                     break;
                 }
-                let id = flowy_store::lan_track_id(&r.host_id, &r.track_id);
                 let key = format!("lan:{id}");
                 if tried
                     .get(&key)
                     .is_some_and(|t| t.elapsed() < BACKFILL_RETRY)
-                {
-                    continue;
-                }
-                let url = format!("{}{id}", flowy_store::LAN_COVER_URL_PREFIX);
-                if cached_files(&cfg.dir, std::slice::from_ref(&url))
-                    .iter()
-                    .any(|f| f.pinned)
+                    || pinned.contains(&url_hash(&url))
                 {
                     continue;
                 }
@@ -432,10 +485,7 @@ fn backfill_round(tried: &mut HashMap<String, Instant>) -> Round {
             }
         }
     }
-    // İndirilmiş şarkılar: yalnız ölçüsüz (Wi-Fi) ağda.
-    if flowy_core::network::metered() {
-        return if more { Round::More } else { Round::Blocked };
-    }
+    // İndirilmiş şarkılar (aynı ölçüsüz ağ).
     let Ok(rows) = store.downloads_list() else {
         return Round::Idle;
     };
@@ -504,6 +554,24 @@ mod tests {
     }
 
     const U: &str = "https://lh3.googleusercontent.com/abc=w544-h544";
+
+    #[test]
+    fn retries_are_bounded_and_then_wait_for_the_network() {
+        assert!(retry_wait(0).is_some());
+        assert!(retry_wait(BACKOFF.len() - 1).is_some());
+        assert_eq!(retry_wait(BACKOFF.len()), None);
+    }
+
+    #[test]
+    fn the_disk_budget_follows_the_setting_for_a_built_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        configure(dir.path().to_path_buf(), 50 << 20);
+        let c = cache().unwrap();
+        assert_eq!(c.disk_limit(), 50 << 20);
+        set_disk_limit(80 << 20);
+        assert_eq!(c.disk_limit(), 80 << 20);
+        assert_eq!(config().unwrap().disk_limit, 80 << 20);
+    }
 
     #[test]
     fn the_session_size_is_one_of_the_pinned_download_keys() {

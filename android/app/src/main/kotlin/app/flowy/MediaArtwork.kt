@@ -108,6 +108,9 @@ object MediaArtwork {
             bmp.compress(Bitmap.CompressFormat.JPEG, 88, it)
             it.toByteArray()
         }
+        // Ara bitmap'ler hemen bırakılır (dönen ikisi hariç).
+        if (square !== bmp && square !== widget) square.recycle()
+        if (bmp !== src) src.recycle()
         return Art(bmp, jpeg, widget)
     }
 

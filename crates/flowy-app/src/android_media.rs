@@ -26,6 +26,9 @@ pub struct MediaSnapshot {
     pub liked: bool,
     pub has_next: bool,
     pub has_prev: bool,
+    /// Merkezin kilidi altında verilen artan sıra numarası: Kotlin eski görüntüyü yok sayar
+    /// (kilit dışında iletim sırası karışabilir). Merkezde tutulmaz, `push` doldurur.
+    pub seq: u64,
 }
 
 /// Oturumdan gelen komutlar.
@@ -67,6 +70,8 @@ struct Hub {
     pushed_at: Instant,
     /// Bir sonraki konum olayı (kullanıcı araması) eşiğe bakılmadan bildirilsin.
     force_position: bool,
+    /// Son verilen anlık görüntü sıra numarası.
+    seq: u64,
     /// Parça değişti: kapağı arka planda hazırlanacak (kilit dışında istenir).
     cover_req: Option<(String, flowy_plugin_api::Track)>,
 }
@@ -87,6 +92,7 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
         pushed_pos: 0,
         pushed_at: Instant::now(),
         force_position: false,
+        seq: 0,
         cover_req: None,
     });
     f(hub)
@@ -181,7 +187,10 @@ fn heart_for_session(key: &str, core_liked: bool) -> bool {
 fn push(h: &mut Hub) -> Option<MediaSnapshot> {
     h.pushed_pos = h.snap.position_ms;
     h.pushed_at = Instant::now();
-    Some(h.snap.clone())
+    h.seq += 1;
+    let mut s = h.snap.clone();
+    s.seq = h.seq;
+    Some(s)
 }
 
 fn emit(snap: Option<MediaSnapshot>) {
@@ -201,9 +210,14 @@ pub fn on_event(ev: &CoreEvent) {
     // Çalan parçanın indirmesi bitti: kapağı da sabitlenmiş olabilir.
     if let CoreEvent::DownloadChanged(u) = ev
         && u.state == flowy_core::DownloadState::Done
-        && is_current(&u.key)
+        && let Some(track) = with(|h| {
+            (h.snap.has_track && h.snap.key == u.key)
+                .then(|| h.track.clone())
+                .flatten()
+        })
     {
-        crate::session_cover::poke();
+        // Biten iş ağ değişikliğiyle açılmaz; ama indirme bitince kapak yeniden istenir.
+        crate::session_cover::request(u.key.clone(), track);
     }
 }
 
@@ -373,6 +387,7 @@ mod tests {
             pushed_pos: 0,
             pushed_at: Instant::now(),
             force_position: false,
+            seq: 0,
             cover_req: None,
         }
     }
@@ -541,6 +556,19 @@ mod tests {
         let _ = apply(&mut h, &np("b"));
         assert_eq!(h.snap.art_url, "file:///b.webp");
         assert!(h.cover_req.is_none(), "aynı parça için yeniden istenmez");
+    }
+
+    #[test]
+    fn every_pushed_snapshot_gets_a_higher_sequence_number() {
+        let mut h = hub();
+        let a = apply(&mut h, &np("a")).unwrap();
+        let (key_a, _) = h.cover_req.take().unwrap();
+        let late_a = set_art(&mut h, &key_a, "file:///a.webp").unwrap();
+        let b = apply(&mut h, &np("b")).unwrap();
+        // Kilit dışında iletim sırası karışsa da Kotlin numaraya bakar: A'nın geç gelen kopyası
+        // B'den küçük numara taşır ve yok sayılır.
+        assert!(a.seq < late_a.seq && late_a.seq < b.seq);
+        assert_eq!(late_a.key, "ytmusic:a");
     }
 
     #[test]
