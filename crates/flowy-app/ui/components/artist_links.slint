@@ -11,6 +11,7 @@ component ArtistSegment inherits Text {
     in property <color> base-color;
     // Sağ tık satırın bağlam menüsüne iletilir (mutlak koordinat).
     callback context-menu(length, length);
+    callback pressed();
 
     color: seg-ta.has-hover ? root.hover-color : root.base-color;
     animate color { duration: Motion.fast; easing: Motion.ease; }
@@ -23,6 +24,7 @@ component ArtistSegment inherits Text {
         mouse-cursor: MouseCursor.pointer;
         clicked => { AppState.navigate(Page.artist, root.id); }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.pressed(); }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -54,6 +56,8 @@ export component ArtistLinks inherits HorizontalLayout {
     in property <string> font-family;
     in property <color> base-color: Theme.text-2;
     in property <color> hover-color: Theme.text;
+    // Bir ada basıldı (arama listesinde sırayı dondurur).
+    callback pressed();
     callback context-menu(length, length);
 
     alignment: start;
@@ -88,6 +92,7 @@ export component ArtistLinks inherits HorizontalLayout {
             hover-color: root.hover-color;
             min-width: 0px;
             context-menu(x, y) => { root.context-menu(x, y); }
+            pressed => { root.pressed(); }
         }
         if i < root.artists.length - 1: Text {
             text: ", ";

@@ -709,4 +709,43 @@ fn timing_with_fifty_thousand_songs() {
     let left = IN_USE.load(Ordering::Relaxed).saturating_sub(empty);
     println!("after switching the setting off: {:.1} MB", mb(left));
     assert!(used < 80 * 1024 * 1024 && left < used / 10);
+
+    // The largest mirror that is read: 60 000 references in one list.
+    let s = Store::open_in_memory().unwrap();
+    let case = Case {
+        own: (0..60_000)
+            .map(|i| {
+                let mut t = track(&format!("Şarkı {i}"), &format!("Sanatçı {}", i % 3_000));
+                t.id = format!("{i:011}");
+                (Own::MirrorList, t)
+            })
+            .collect(),
+        ..Default::default()
+    };
+    mirror(&s, &case);
+    drop(case);
+    let empty = IN_USE.load(Ordering::Relaxed);
+    let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watch = {
+        let (peak, done) = (Arc::clone(&peak), Arc::clone(&done));
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                peak.fetch_max(IN_USE.load(Ordering::Relaxed), Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        })
+    };
+    let t = Instant::now();
+    let lib = s.search_library(NOW * 1000);
+    let took = ms(t);
+    done.store(true, Ordering::Relaxed);
+    watch.join().unwrap();
+    println!(
+        "mirror of {} songs: {took:.1} ms, {:.1} MB, peak while reading {:.1} MB",
+        lib.len(),
+        mb(IN_USE.load(Ordering::Relaxed) - empty),
+        mb(peak.load(Ordering::Relaxed).saturating_sub(empty))
+    );
+    assert_eq!(lib.len(), 60_000);
 }

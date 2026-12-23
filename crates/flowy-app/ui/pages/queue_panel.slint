@@ -358,11 +358,11 @@ component QueueRow inherits Rectangle {
                     opacity: self.saved || row-ta.has-hover || kf.has-focus ? 1 : 0;
                     enabled: self.opacity > 0;
                     clicked => {
-                        if self.saved { PlaylistPicker.open-row("queue", root.index, self.absolute-position.x, self.absolute-position.y); }
+                        if self.saved { PlaylistPicker.open-row("queue", root.index, Pages.queue-keys[root.index], self.absolute-position.x, self.absolute-position.y); }
                         else {
                             AppState.save-toast-key = Pages.queue-keys[root.index];
                             AppState.save-toast-art = root.item.art;
-                            Pages.row-like("queue", root.index);
+                            Pages.row-like("queue", root.index, Pages.queue-keys[root.index]);
                         }
                     }
                 }

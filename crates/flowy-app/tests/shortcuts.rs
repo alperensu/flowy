@@ -62,7 +62,7 @@ fn setup() -> (AppWindow, Rc<RefCell<Calls>>) {
     s.on_set_volume(move |v| c.borrow_mut().volume.push(v));
     let c = calls.clone();
     ui.global::<Pages>()
-        .on_play_row(move |_, _| c.borrow_mut().play_row += 1);
+        .on_play_row(move |_, _, _| c.borrow_mut().play_row += 1);
     let c = calls.clone();
     ui.global::<DetailState>()
         .on_play_all(move || c.borrow_mut().play_all += 1);

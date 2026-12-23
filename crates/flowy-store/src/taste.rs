@@ -162,6 +162,10 @@ impl TasteProfile {
     /// A new play, without building the profile again.
     pub(crate) fn add_play<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, w: f32) {
         for a in artists {
+            // Bounded between two builds too.
+            if self.names.len() >= 2 * MAX_ARTISTS && !self.names.contains_key(&a.name) {
+                continue;
+            }
             let mut total = w;
             if let Some(id) = &a.id {
                 let slot = self.ids.entry(id.clone()).or_insert(0.0);
@@ -283,9 +287,10 @@ pub(crate) fn like_weight(age_ms: Option<i64>) -> f64 {
 impl Store {
     /// Taste profile at `now_ms` (unix milliseconds), cached with the search library and
     /// refreshed when plays, likes, lists or downloads change. On a database error returns an
-    /// empty profile (personalization is best-effort and must never break search).
+    /// empty profile (personalization is best-effort and must never break search). Does not
+    /// wait for a build under way: the last known profile is returned then.
     pub fn taste_profile(&self, now_ms: i64) -> Arc<TasteProfile> {
-        Arc::clone(self.search_library(now_ms).taste())
+        Arc::clone(self.search_library_now(now_ms).taste())
     }
 
     /// Nothing to do any more: the database counts its own changes (`library_revision`), also

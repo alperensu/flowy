@@ -254,6 +254,10 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
     window.set_size(PhysicalSize::new(412, 860));
     render(window, 412, 860, "");
     search.set_touched(false);
+    let asked = Rc::new(std::cell::RefCell::new(Vec::<(i32, String)>::new()));
+    let heard = Rc::clone(&asked);
+    ui.global::<Pages>()
+        .on_row_menu(move |_, i, key, _, _| heard.borrow_mut().push((i, key.to_string())));
     let more = rect(&by_label(ui, "Diğer seçenekler")[1]);
     let at = LogicalPosition::new((more.0 + more.2) / 2.0, (more.1 + more.3) / 2.0);
     window.dispatch_event(WindowEvent::PointerPressed {
@@ -262,11 +266,34 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
     });
     slint::platform::update_timers_and_animations();
     assert!(search.get_touched(), "satır içi düğmeye basınca sıra donar");
-    assert_eq!(search.get_pressed_key(), songs[1].key);
     window.dispatch_event(WindowEvent::PointerReleased {
         position: at,
         button: PointerEventButton::Left,
     });
+    // Satırın her yerinden açılan menü o satırın anahtarını taşır: önce 2. satırın düğmesi,
+    // sonra 3. satırın sanatçı adına ve notuna sağ tık.
+    let mut noted = songs.clone();
+    noted[2].note = "Kısa not".into();
+    noted[2].artists = model(vec![ArtistLink {
+        name: "Kerem Aytun".into(),
+        id: "UC3".into(),
+    }]);
+    search.set_tracks(model(noted));
+    render(window, 412, 860, "");
+    for label in ["Sanatçıya git: Kerem Aytun", "Notu var"] {
+        search.set_touched(false);
+        let r = rect(&by_label(ui, label)[0]);
+        let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+        let button = PointerEventButton::Right;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        assert!(search.get_touched(), "{label}: basınca sıra donar");
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+    let third = (2, songs[2].key.to_string());
+    assert_eq!(
+        *asked.borrow(),
+        [(1, songs[1].key.to_string()), third.clone(), third]
+    );
     // Sekme değiştirmek sırayı dondurmaz.
     search.set_touched(false);
     let click = |label: &str| {

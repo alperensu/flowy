@@ -879,7 +879,7 @@ component TrackRowBody inherits Rectangle {
             DetailState.select-row(root.index, false, false);
         } else {
             root.note-press();
-            Pages.play-row(root.list, root.index);
+            Pages.play-row(root.list, root.index, root.track.key);
         }
     }
 
@@ -900,11 +900,11 @@ component TrackRowBody inherits Rectangle {
         }
     }
 
-    // Arama sonucunda bir satıra ya da içindeki düğmeye basıldı: sıra donar, eylem bu şarkınındır.
+    // Arama sonucunda satırın herhangi bir yerine basıldı: sıra donar. Eylemler ayrıca satırın
+    // anahtarını taşır (`root.track.key`), Rust satırı onunla bulur.
     function note-press() {
         if root.list == "search" {
             SearchState.touched = true;
-            SearchState.pressed-key = root.track.key;
         }
     }
 
@@ -920,7 +920,7 @@ component TrackRowBody inherits Rectangle {
             root.lp-armed = false;
             root.lp-fired = true;
             MenuState.keyboard = false;
-            Pages.row-menu(root.list, root.index, root.lp-x, root.lp-y);
+            Pages.row-menu(root.list, root.index, root.track.key, root.lp-x, root.lp-y);
         }
     }
     ta := TouchArea {
@@ -938,14 +938,14 @@ component TrackRowBody inherits Rectangle {
             }
             // Telefon: tek dokunuş çalar (seçim kipi yok).
             if Phone.active {
-                Pages.play-row(root.list, root.index);
+                Pages.play-row(root.list, root.index, root.track.key);
                 return;
             }
             // Sürükleme bırakması tıklama sayılmaz.
             if (root.selectable || !Phone.active) && !Drag.blocks-click {
                 kf.focus();
                 if root.selectable { DetailState.select-row(root.index, self.control-click, self.shift-click); }
-                else { Pages.multi-select(root.list, root.index, self.control-click, self.shift-click); }
+                else { Pages.multi-select(root.list, root.index, root.track.key, self.control-click, self.shift-click); }
             }
         }
         double-clicked => {
@@ -953,7 +953,7 @@ component TrackRowBody inherits Rectangle {
                 return;
             }
             if Phone.active || (!self.control-click && !self.shift-click) {
-                Pages.play-row(root.list, root.index);
+                Pages.play-row(root.list, root.index, root.track.key);
             }
         }
         pointer-event(e) => {
@@ -975,7 +975,7 @@ component TrackRowBody inherits Rectangle {
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
-                Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
 
@@ -1024,7 +1024,7 @@ component TrackRowBody inherits Rectangle {
                 tab-stop: false;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 changed pressed => { if self.pressed { root.note-press(); } }
-                clicked => { Pages.play-row(root.list, root.index); }
+                clicked => { Pages.play-row(root.list, root.index, root.track.key); }
             }
         }
 
@@ -1132,9 +1132,10 @@ component TrackRowBody inherits Rectangle {
                             root.note-x = self.absolute-position.x - root.absolute-position.x;
                         }
                         pointer-event(e) => {
+                            if e.kind == PointerEventKind.down { root.note-press(); }
                             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                                 MenuState.keyboard = false;
-                                Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }
                         }
                     }
@@ -1150,10 +1151,11 @@ component TrackRowBody inherits Rectangle {
             ArtistLinks {
                 artists: root.track.artists;
                 fallback: root.track.artist;
+                pressed => { root.note-press(); }
                 font-size: root.phone-detail ? Theme.fs-13 : Theme.fs-12;
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
-                    Pages.row-menu(root.list, root.index, x, y);
+                    Pages.row-menu(root.list, root.index, root.track.key, x, y);
                 }
             }
         }
@@ -1275,9 +1277,9 @@ component TrackRowBody inherits Rectangle {
                     changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
                         if !root.track.liked {
-                            Pages.row-like(root.list, root.index);
+                            Pages.row-like(root.list, root.index, root.track.key);
                         }
-                        SaveSheet.open-row(root.list, root.index);
+                        SaveSheet.open-row(root.list, root.index, root.track.key);
                     }
                 }
                 if !Phone.active: SaveButton {
@@ -1288,11 +1290,11 @@ component TrackRowBody inherits Rectangle {
                     changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
                         if root.track.liked {
-                            PlaylistPicker.open-row(root.list, root.index, self.absolute-position.x, self.absolute-position.y);
+                            PlaylistPicker.open-row(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y);
                         } else {
                             AppState.save-toast-key = root.track.key;
                             AppState.save-toast-art = root.track.art;
-                            Pages.row-like(root.list, root.index);
+                            Pages.row-like(root.list, root.index, root.track.key);
                         }
                     }
                 }
@@ -1323,7 +1325,7 @@ component TrackRowBody inherits Rectangle {
                 changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => {
                     MenuState.keyboard = false;
-                    Pages.row-menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height);
+                    Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
         }
@@ -1393,11 +1395,11 @@ component TrackRowBody inherits Rectangle {
         radius: Theme.r-cover-s + 2px;
         arrows: true;
         has-menu: true;
-        activate => { root.note-press(); Pages.play-row(root.list, root.index); }
+        activate => { root.note-press(); Pages.play-row(root.list, root.index, root.track.key); }
         menu => {
             root.note-press();
             MenuState.keyboard = true;
-            Pages.row-menu(root.list, root.index, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
+            Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
         }
         step(d) => {
             if root.index + d >= 0 && root.index + d < root.count {
@@ -1428,7 +1430,7 @@ component TrackRowBody inherits Rectangle {
                     heart-slot.popping = true;
                 }
                 root.note-press();
-                Pages.row-like(root.list, root.index);
+                Pages.row-like(root.list, root.index, root.track.key);
                 return accept;
             }
             reject

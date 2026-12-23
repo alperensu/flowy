@@ -9,7 +9,7 @@
 use flowy_plugin_api::{SearchResults, Track};
 use flowy_store::{
     Candidate, ChoiceKind, NamedItem, Place, Query, SearchChoice, SearchLibrary, Signals, SongText,
-    Store, TextClass, TopKind, pick_top, rank_named, rank_songs, text_class,
+    Store, TextClass, TopKind, View, pick_top, rank_named, rank_songs, text_class,
 };
 
 /// Settings key for the "personalize search by my listening history" toggle
@@ -25,11 +25,28 @@ const MAX_JOINED: usize = 30;
 pub enum Join {
     /// The user's own matching songs join the results.
     Library,
-    /// Only songs from the likes and playlists of this device join: what an MCP client can read
-    /// with its other tools. History, downloads and the paired computer stay private.
+    /// For another program (MCP): only the likes and playlists of this device exist, which it
+    /// can read with its other tools, as songs and as signals. Neither the results nor their
+    /// order tell anything about the history, the downloads, the paired computer or what was
+    /// picked in searches.
     Shareable,
     /// Only reorder what the provider sent (further pages of a list already shown).
     None,
+}
+
+impl Join {
+    fn view(self) -> View {
+        match self {
+            Join::Shareable => View::Shareable,
+            Join::Library | Join::None => View::Full,
+        }
+    }
+}
+
+/// Whether a search is ordered at once: the index is there, or the setting is off. Never waits
+/// for a build.
+pub fn search_ready(store: &Store, now_ms: i64) -> bool {
+    !enabled(store) || store.search_library_ready(now_ms)
 }
 
 /// Whether the setting is on. Off, the index is dropped too.
@@ -73,8 +90,12 @@ pub fn personalize_with_store(
         return first_kind(results);
     }
     let lib = store.search_library(now_ms);
+    let view = join.view();
     // A blocked song is no longer a choice, whatever was picked before.
-    let mut choices = store.search_choices(query).unwrap_or_default();
+    let mut choices = match view {
+        View::Full => store.search_choices(query).unwrap_or_default(),
+        View::Shareable => Vec::new(),
+    };
     choices.retain(|c| !lib.is_blocked(&c.provider, &c.id));
     let songs = rank_tracks(store, &lib, &choices, &q, results, join);
     // Nothing lifts a hidden artist, or an album or list of theirs.
@@ -94,7 +115,7 @@ pub fn personalize_with_store(
         .iter()
         .map(|a| NamedItem {
             text: SongText::new(&a.name, [], None, None),
-            weight: lib.weight(Some(&a.id), &a.name),
+            weight: lib.weight(Some(&a.id), &a.name, view),
             chosen: chosen(
                 ChoiceKind::Artist,
                 &a.id,
@@ -116,7 +137,7 @@ pub fn personalize_with_store(
             weight: a
                 .artists
                 .iter()
-                .map(|x| lib.weight(x.id.as_deref(), &x.name))
+                .map(|x| lib.weight(x.id.as_deref(), &x.name, view))
                 .fold(0.0, f32::max),
             chosen: chosen(
                 ChoiceKind::Album,
@@ -134,7 +155,10 @@ pub fn personalize_with_store(
         .map(|p| NamedItem {
             text: SongText::new(&p.title, [], None, None),
             // Playlists carry no artist; an owner named like a known artist counts.
-            weight: p.owner.as_deref().map_or(0.0, |o| lib.weight(None, o)),
+            weight: p
+                .owner
+                .as_deref()
+                .map_or(0.0, |o| lib.weight(None, o, view)),
             chosen: chosen(
                 ChoiceKind::Playlist,
                 &p.id,
@@ -202,7 +226,7 @@ fn rank_tracks(
         .enumerate()
         .map(|(base, t)| {
             let text = SongText::of(&t);
-            let mut signals = lib.signals(&t, &text);
+            let mut signals = lib.signals(&t, &text, view);
             signals.chosen = choice_weight(choices, &t.provider, &t.id, &text);
             Entry {
                 track: Some(t),
@@ -213,21 +237,19 @@ fn rank_tracks(
             }
         })
         .collect();
-    merge_repeats(lib, &mut entries);
+    merge_repeats(lib, &mut entries, view);
     if join != Join::None {
-        let usable = |s: &u32| join == Join::Library || lib.is_shareable(*s);
-        let mut own = lib.find(q, false);
+        let mut own = lib.find(q, false, view);
         // Misspelled? Only when nothing carries the words as typed: "yara" is not a slip for
         // "para" while there are songs called "Yara".
         let as_typed =
             |t: &SongText| matches!(text_class(q, t), TextClass::Full | TextClass::Close);
         if !own.iter().any(|&s| as_typed(lib.text(s))) && !entries.iter().any(|e| as_typed(&e.text))
         {
-            own = lib.find(q, true);
+            own = lib.find(q, true, view);
         }
-        own.retain(usable);
-        own.sort_by_cached_key(|&s| lib.keep_order(s));
-        join_own(lib, choices, own, &mut entries);
+        own.sort_by_cached_key(|&s| lib.keep_order(s, view));
+        join_own(store, lib, choices, own, &mut entries, view);
     }
     let candidates: Vec<Candidate<'_>> = entries
         .iter()
@@ -271,10 +293,12 @@ fn rank_tracks(
 
 /// Adds the user's songs (best copy first) to the provider's, each song once.
 fn join_own(
+    store: &Store,
     lib: &SearchLibrary,
     choices: &[SearchChoice],
     own: Vec<u32>,
     entries: &mut Vec<Entry>,
+    view: View,
 ) {
     use std::collections::{HashMap, HashSet};
     let theirs = entries.len();
@@ -292,7 +316,9 @@ fn join_own(
     }
     for s in own {
         let (provider, id) = lib.id(s);
-        if lib.is_blocked(provider, id) {
+        let mut signals = lib.song_signals(s, view);
+        // Blocked, or by a hidden artist: not offered.
+        if signals.muted {
             continue;
         }
         if !ids.insert((provider.to_string(), id.to_string())) {
@@ -313,22 +339,20 @@ fn join_own(
                 .track
                 .as_ref()
                 .is_some_and(|t| lib.is_blocked(&t.provider, &t.id));
-            let known = e
+            let stands_in = e
                 .track
                 .as_ref()
-                .is_some_and(|t| lib.has(&t.provider, &t.id));
-            if e.song.is_none() && (blocked || !known) {
+                .is_none_or(|t| !lib.has(&t.provider, &t.id, view) && store.may_replace(lib, s, t));
+            if e.song.is_none() && (blocked || stands_in) {
                 e.song = Some(s);
             }
             if blocked {
                 e.track = None;
-                let chosen = e.signals.chosen;
-                e.signals = lib.song_signals(s);
-                e.signals.chosen = chosen;
+                signals.chosen = e.signals.chosen;
+                e.signals = signals;
             }
             continue;
         }
-        let mut signals = lib.song_signals(s);
         signals.chosen = choice_weight(choices, provider, id, text);
         let base = theirs + entries.len();
         titles
@@ -348,12 +372,12 @@ fn join_own(
 /// The provider often sends one recording twice, as a song and as its clip. One row stays, at
 /// the better of the two places: never a blocked id, then the id the user already has, then the
 /// song rather than the clip.
-fn merge_repeats(lib: &SearchLibrary, entries: &mut Vec<Entry>) {
+fn merge_repeats(lib: &SearchLibrary, entries: &mut Vec<Entry>, view: View) {
     let worse = |e: &Entry| {
         let t = e.track.as_ref();
         (
             t.is_some_and(|t| lib.is_blocked(&t.provider, &t.id)),
-            !t.is_some_and(|t| lib.has(&t.provider, &t.id)),
+            !t.is_some_and(|t| lib.has(&t.provider, &t.id, view)),
             e.text.is_clip(),
             t.is_some_and(|t| t.album.is_none()),
             e.base,
@@ -660,8 +684,7 @@ mod tests {
             .unwrap();
         let mut r = results(&[("1", "Lodos", "Yabancı"), ("2", "Lodos", "Umay")]);
         personalize_with_store(&s, &mut r, "lodos", NOW_MS, Join::Shareable);
-        // The history may order what the provider sent, but its own id stays unseen.
-        assert_eq!(ids(&r), ["liked", "2", "1"]);
+        assert_eq!(ids(&r), ["liked", "1", "2"]);
         let own = own_results(&s, "lodos", NOW_MS, Join::Shareable);
         assert_eq!(ids(&own), ["liked"]);
     }

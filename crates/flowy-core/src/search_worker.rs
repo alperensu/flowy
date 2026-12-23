@@ -19,6 +19,8 @@ pub fn on_search_thread(store: &Store, job: impl FnOnce(&Store) + Send + 'static
         job(store);
         return;
     };
+    // One thread per file, however its path was written.
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
     let mut threads = THREADS
         .get_or_init(Mutex::default)
         .lock()

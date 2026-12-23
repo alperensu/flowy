@@ -59,9 +59,6 @@ const CHOICE_SURE: f32 = 1.6;
 const SAME_SONG_TOLERANCE_MS: u64 = 10_000;
 /// A clip has an intro or an outro around the same recording.
 const SAME_SONG_VIDEO_TOLERANCE_MS: u64 = 60_000;
-/// When only the artist lists differ (a solo take or a duet under one name) the lengths must
-/// be known and practically equal.
-const SAME_SONG_ARTIST_TOLERANCE_MS: u64 = 3_000;
 
 /// Bounds the matching work for absurdly long titles and queries.
 const MAX_TOKENS: usize = 24;
@@ -182,6 +179,19 @@ fn version_marks(words: &[&str], zone: bool) -> Vec<u16> {
                 marks[i] = V_SPED;
             }
             ("slowed", "reverb") => marks[i] = V_SLOWED,
+            // "Slowed and Reverb"
+            ("and" | "ve", "reverb") if i > 1 && words[i - 2] == "slowed" => {
+                marks[i - 1] = V_SLOWED;
+                marks[i] = V_SLOWED;
+            }
+            // "Acoustic Version" at the end, without brackets.
+            (kind, "version" | "versiyon") if i > 1 && i == last => {
+                let mark = version_flag(kind, true);
+                if mark != 0 {
+                    marks[i - 1] = mark;
+                    marks[i] = mark;
+                }
+            }
             _ => {}
         }
     }
@@ -190,6 +200,20 @@ fn version_marks(words: &[&str], zone: bool) -> Vec<u16> {
 
 /// Words that only join the parts of a version note ("Live in Izmir").
 const JOINING_WORDS: &[&str] = &["in", "at", "from", "and", "ve", "the", "by"];
+/// What follows "official" when it is a note about the upload.
+const CLIP_NOTES: &[&str] = &[
+    "video",
+    "videosu",
+    "klip",
+    "klibi",
+    "clip",
+    "mv",
+    "audio",
+    "lyric",
+    "lyrics",
+    "visualizer",
+    "visualiser",
+];
 /// Title words that say the recording is a clip.
 const VIDEO_WORDS: &[&str] = &["video", "videosu", "klip", "klibi", "clip", "mv"];
 
@@ -246,6 +270,16 @@ impl SongText {
             for w in zones.iter().flat_map(|z| z.split(' ')) {
                 t.versions |= version_flag(w, true) & V_LIVE;
             }
+            // "Live at Izmir", "Konser Kayıtları"; not "Live Your Life".
+            let words: Vec<&str> = main.split(' ').collect();
+            if words.iter().any(|w| matches!(*w, "konser" | "konseri"))
+                || (words[0] == "live"
+                    && words
+                        .get(1)
+                        .is_some_and(|w| matches!(*w, "at" | "in" | "from")))
+            {
+                t.versions |= V_LIVE;
+            }
             t.album = main.into();
         }
         t
@@ -282,11 +316,17 @@ impl SongText {
                 push_words(&mut feat, &words[p + 2..]);
                 words.truncate(p + 1);
             }
-            // "Title Official Video" without brackets; "My Official Story" stays whole.
-            if let Some(p) = (1..words.len().saturating_sub(1)).find(|&p| {
-                words[p] == "official"
-                    && (NOISE_WORDS.contains(&words[p + 1])
-                        || version_flag(words[p + 1], true) != 0)
+            // "Title Official Video" without brackets; "My Official Story" and "My Official
+            // Music" stay whole.
+            let clip = |i: usize| words.get(i).is_some_and(|w| CLIP_NOTES.contains(w));
+            if let Some(p) = (1..words.len()).find(|&p| {
+                matches!(words[p], "official" | "resmi")
+                    && (clip(p + 1)
+                        || (words
+                            .get(p + 1)
+                            .is_some_and(|w| matches!(*w, "music" | "muzik"))
+                            && clip(p + 2))
+                        || words.get(p + 1).is_some_and(|w| version_flag(w, true) != 0))
             }) {
                 let end = (p..words.len())
                     .find(|&e| !NOISE_WORDS.contains(&words[e]))
@@ -401,6 +441,12 @@ impl SongText {
             return false;
         }
         let (a, b) = (self.credits(), other.credits());
+        // A solo take and a duet are two songs. Only a clip names nobody but its channel: one
+        // name that is among the artists of the song.
+        let bare_clip = |s: &SongText| s.video && s.artist_names().count() == 1;
+        if a != b && !(bare_clip(self) && a.is_subset(&b) || bare_clip(other) && b.is_subset(&a)) {
+            return false;
+        }
         let guests = |s: &SongText, of: &BTreeSet<&str>| {
             s.feat.split(' ').all(|w| w.is_empty() || of.contains(w))
         };
@@ -411,9 +457,6 @@ impl SongText {
             (Some(a), Some(b)) => Some(a.abs_diff(b)),
             _ => None,
         };
-        if a != b {
-            return gap.is_some_and(|g| g <= SAME_SONG_ARTIST_TOLERANCE_MS);
-        }
         let most = if self.video || other.video {
             SAME_SONG_VIDEO_TOLERANCE_MS
         } else {
@@ -628,7 +671,8 @@ fn match_word(typed: &str, word: &str) -> Option<WordMatch> {
 /// from eight. Short words need the same first letter: there one letter makes another word.
 pub(crate) fn is_typo(typed: &str, word: &str) -> bool {
     // Cheap rejects before any allocation: this runs over every word of the library.
-    if typed.len() < 4 || word.len() < 3 || typed.len().abs_diff(word.len()) > 6 {
+    // Two letters are at most eight bytes.
+    if typed.len() < 4 || word.len() < 3 || typed.len().abs_diff(word.len()) > 8 {
         return false;
     }
     if typed.is_ascii() && word.is_ascii() {
@@ -720,6 +764,14 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
         if let Some(j) = (0..title.len()).find(|&j| used[j].is_none() && title[j] == w) {
             used[j] = Some(WordMatch::Exact);
             *f = Some(WordMatch::Exact);
+        }
+    }
+    // "birtanem ozan": the title written as one word, next to the artist.
+    if title.len() > 1 && used.iter().all(Option::is_none) {
+        let whole = title.concat();
+        if let Some(i) = q.words.iter().position(|w| *w == whole) {
+            used.fill(Some(WordMatch::Exact));
+            found[i] = Some(WordMatch::Exact);
         }
     }
     let mut wanted = 0u16;
@@ -947,14 +999,25 @@ pub fn rank_songs(q: &Query, songs: &[Candidate<'_>]) -> Vec<(usize, Place)> {
         .filter(|(_, m)| m.class == TextClass::Full && !m.names_artist)
         .map(|(c, _)| (c.text.title(), c.text.first_artist()))
         .collect();
+    // The part of the singer's name that was typed ("lodos mira" for Mira Solen).
+    let singer_words = |name: &'_ str| {
+        name.split(' ')
+            .filter(|w| q.words.iter().any(|x| x == w))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .into_iter()
+    };
     let is_upload = |c: &Candidate<'_>| {
         let title: Vec<&str> = c.text.title_words().collect();
-        let real = c.signals.tier() <= Tier::Own
-            || titled.iter().filter(|(t, _)| *t == c.text.title()).count() > 1;
+        // Several singers recorded it: a title, also for somebody who listens to the singer.
+        let recorded = titled.iter().filter(|(t, _)| *t == c.text.title()).count() > 1;
+        let own = c.signals.tier() <= Tier::Own;
         named.iter().any(|(name, base, known)| {
-            (*known || *base < c.base || !real)
-                && name.split(' ').count() < title.len()
-                && name.split(' ').all(|w| title.contains(&w))
+            !recorded
+                && (*known || *base < c.base || !own)
+                && singer_words(name).count() > 0
+                && singer_words(name).count() < title.len()
+                && singer_words(name).all(|w| title.contains(&w.as_str()))
         })
     };
     let mut out: Vec<(usize, Place)> = songs

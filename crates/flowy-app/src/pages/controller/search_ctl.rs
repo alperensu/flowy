@@ -34,23 +34,30 @@ fn on_search_thread(store_tx: &Sender<StoreJob>, job: impl FnOnce(&Store) + Send
 }
 
 /// Başarılı arama sonucunu kullanıcıya göre sıralar (ayar kapalıysa dokunmaz), sonra `done`
-/// çağrılır.
+/// çağrılır. Dizin hazır değilse sonuç beklemeden önce sağlayıcının sırasıyla verilir
+/// (`done(…, true)`), sıralanmışı ardından gelir. Ek sayfalar (`Join::None`) yalnız bir kez.
 pub(super) fn personalized(
     store_tx: &Sender<StoreJob>,
     query: String,
     join: Join,
     res: ProviderResult<SearchResults>,
-    done: impl FnOnce(ProviderResult<(SearchResults, TopKind)>) + Send + 'static,
+    done: impl Fn(ProviderResult<(SearchResults, TopKind)>, bool) + Send + 'static,
 ) {
     match res {
         Ok(mut r) => {
-            on_search_thread(store_tx, move |st| {
-                let top = flowy_core::personalize_with_store(st, &mut r, &query, now_ms(), join);
-                fill_thumbnails(&mut r.tracks);
-                done(Ok((r, top)));
-            });
+            let _ = store_tx.send(Box::new(move |st: &Store| {
+                if join != Join::None && !flowy_core::search_ready(st, now_ms()) {
+                    done(Ok((r.clone(), flowy_core::first_kind(&r))), true);
+                }
+                flowy_core::on_search_thread(st, move |st| {
+                    let top =
+                        flowy_core::personalize_with_store(st, &mut r, &query, now_ms(), join);
+                    fill_thumbnails(&mut r.tracks);
+                    done(Ok((r, top)), false);
+                });
+            }));
         }
-        Err(e) => done(Err(e)),
+        Err(e) => done(Err(e), false),
     }
 }
 
@@ -75,47 +82,113 @@ impl PagesCtl {
         });
     }
 
-    /// Müzik servisi hazır oldu: onsuz gönderilmiş arama hâlâ ekrandaysa yinelenir.
+    /// Sorguyu son aramalara yazar (gizli oturumda yazmaz).
+    pub(super) fn note_recent_search(&self, q: &str) {
+        if !self.remembers_choices() {
+            return;
+        }
+        let limit = if self
+            .ui()
+            .is_some_and(|ui| ui.global::<crate::Phone>().get_active())
+        {
+            20
+        } else {
+            15
+        };
+        let q = q.to_string();
+        self.store(move |st| {
+            if let Err(e) = st.add_search_with_limit(&q, limit) {
+                warn(format!("arama geçmişi yazılamadı: {e:#}"));
+            }
+        });
+        self.load_recent_searches();
+    }
+
+    /// Aramanın ağ kısmı. Servis hazır değilse yeniden kurulur ve arama onu bekler.
+    pub(super) fn search_fetch(&mut self, seq: u64, q: String) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        self.search_waits_for_meta = self.meta.is_none();
+        let Some(meta) = self.meta.clone() else {
+            self.retry_core();
+            if s.get_status() == 2 {
+                s.set_more_status(3);
+            } else {
+                s.set_status(4);
+            }
+            return;
+        };
+        let tx = self.store_tx.clone();
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let q2 = q.clone();
+            let res = guarded(async move { yt.search(&q2).await }).await;
+            personalized(&tx, q, Join::Library, res, move |res, early| {
+                post_pages(move |p| p.search_done(seq, res, early), false);
+            });
+        });
+    }
+
+    /// Müzik servisi hazır oldu: onsuz gönderilmiş arama hâlâ ekrandaysa ağdan sürdürülür
+    /// (dokunulmuş listede yeni sonuçlar sona eklenir). Açık hızlı arama da.
     pub(super) fn repeat_waiting_search(&mut self) {
-        if !std::mem::take(&mut self.search_waits_for_meta) || self.route.0 != Page::Search {
+        if self.meta.is_none() {
             return;
         }
         let Some(ui) = self.ui() else { return };
-        let s = ui.global::<SearchState>();
-        if s.get_status() != 0 && !s.get_touched() {
-            self.search_submit(s.get_result_query());
+        if std::mem::take(&mut self.search_waits_for_meta) && self.route.0 == Page::Search {
+            let s = ui.global::<SearchState>();
+            match s.get_status() {
+                0 => {}
+                2 => {
+                    s.set_more_status(2);
+                    self.search_failed = false;
+                    self.search_fetch(self.search_gen, s.get_result_query().to_string());
+                }
+                _ => {
+                    s.set_status(1);
+                    self.search_failed = false;
+                    self.search_fetch(self.search_gen, s.get_result_query().to_string());
+                }
+            }
+        }
+        if std::mem::take(&mut self.palette_waits_for_meta)
+            && ui.global::<PaletteState>().get_open()
+            && !self.palette_query.is_empty()
+        {
+            self.palette_net(self.palette_gen, self.palette_query.clone());
         }
     }
 
-    /// Eylemin uygulanacağı satır: arama listesinde basılan şarkının şimdiki yeri (`index`
-    /// basıldıktan sonra kaymış olabilir), öteki listelerde `index`.
-    pub(super) fn pressed_row(&self, list: &str, index: i32) -> i32 {
-        if list != "search" {
+    /// Eylemin uygulanacağı satır: `index`, orada hâlâ `key` anahtarlı şarkı varsa; yoksa o
+    /// şarkının şimdiki yeri. Arama listesinde şarkı artık yoksa -1: başka satıra dokunulmaz.
+    pub(super) fn keyed_row(&self, list: &str, index: i32, key: &str) -> i32 {
+        let Some(rows) = self.lists.get(list).filter(|_| !key.is_empty()) else {
+            return index;
+        };
+        let here = usize::try_from(index).ok().and_then(|i| rows.get(i));
+        if here.is_some_and(|t| track_key(t) == key) {
             return index;
         }
-        let key = self
-            .ui()
-            .map(|ui| ui.global::<SearchState>().get_pressed_key())
-            .unwrap_or_default();
-        self.lists
-            .get(list)
-            .filter(|_| !key.is_empty())
-            .and_then(|rows| rows.iter().position(|t| track_key(t) == key.as_str()))
-            .map_or(index, |i| i as i32)
+        match rows.iter().position(|t| track_key(t) == key) {
+            Some(i) => i as i32,
+            None if list == "search" => -1,
+            None => index,
+        }
     }
 
-    /// Paletteki karşılığı: basılan satırın şimdiki yeri, klavyede `index`.
-    pub(super) fn pressed_palette_row(&self, index: i32) -> i32 {
+    /// Paletteki karşılığı.
+    pub(super) fn palette_row(&self, index: i32, key: &str) -> i32 {
         let Some(ui) = self.ui() else { return index };
-        let ps = ui.global::<PaletteState>();
-        let key = ps.get_pressed_key();
-        if key.is_empty() {
+        let items = ui.global::<PaletteState>().get_items();
+        let here = usize::try_from(index).ok().and_then(|i| items.row_data(i));
+        if key.is_empty() || here.is_some_and(|it| it.key == key) {
             return index;
         }
-        ps.get_items()
+        items
             .iter()
             .position(|it| it.key == key)
-            .map_or(index, |i| i as i32)
+            .map_or(-1, |i| i as i32)
     }
 
     /// Kendi şarkıların: sonuç gelene kadar (ve çevrimdışıyken) gösterilir.
@@ -147,8 +220,22 @@ impl PagesCtl {
         self.search_failed = !waiting;
     }
 
-    pub(super) fn search_done(&mut self, seq: u64, res: ProviderResult<(SearchResults, TopKind)>) {
+    /// `early`: dizin hazır değildi, sıra sağlayıcının; sıralanmış sonuç ardından gelir.
+    pub(super) fn search_done(
+        &mut self,
+        seq: u64,
+        res: ProviderResult<(SearchResults, TopKind)>,
+        early: bool,
+    ) {
         if seq != self.search_gen {
+            return;
+        }
+        let pinned = self
+            .pinned_search_track
+            .as_ref()
+            .is_some_and(|(pin_seq, _)| *pin_seq == seq);
+        // Ekranda zaten bir şey varken ara sıra gösterilmez: tek birleşme olur.
+        if early && (pinned || self.search_own_shown == seq) {
             return;
         }
         let Some(ui) = self.ui() else { return };
@@ -165,7 +252,11 @@ impl PagesCtl {
                 if let Some(pin) = pinned {
                     pin_first(&mut r.tracks, pin);
                 }
-                if own_shown && s.get_touched() {
+                if early {
+                    self.search_early_shown = seq;
+                }
+                let shown = own_shown || (self.search_early_shown == seq && !early);
+                if shown && s.get_touched() {
                     self.append_search_results(r);
                 } else {
                     self.show_search_results(r, top, focus_first);
@@ -217,7 +308,9 @@ impl PagesCtl {
                 .map(crate::pages::playlist_card)
                 .collect(),
         ));
-        self.search_more_pages = 0;
+        if self.search_early_shown != self.search_gen {
+            self.search_more_pages = 0;
+        }
         s.set_more_status(1);
     }
 
@@ -228,8 +321,16 @@ impl PagesCtl {
         let s = ui.global::<SearchState>();
         let mut tracks = self.lists.get("search").cloned().unwrap_or_default();
         let before = tracks.len();
-        let fresh = flowy_store::new_songs(&tracks, fresh);
-        tracks.extend(fresh);
+        if s.get_status() != 2 {
+            return false;
+        }
+        if ui.global::<SettingsState>().get_search_personalize() {
+            tracks.extend(flowy_store::new_songs(&tracks, fresh));
+        } else {
+            // Ayar kapalı: 0.5.4'teki gibi yalnız aynı kimlik atlanır.
+            let mut seen: HashSet<String> = tracks.iter().map(track_key).collect();
+            tracks.extend(fresh.into_iter().filter(|t| seen.insert(track_key(t))));
+        }
         if tracks.len() == before {
             return false;
         }
@@ -340,8 +441,7 @@ impl PagesCtl {
             return;
         }
         self.palette_query = key.clone();
-        let meta = self.meta.clone();
-        let online = meta.is_some();
+        let online = self.meta.is_some();
         own_results(&self.store_tx, key.clone(), move |r| {
             post_pages(move |p| {
                 if seq != p.palette_gen {
@@ -356,9 +456,16 @@ impl PagesCtl {
                 p.palette_show_results(&r, TopKind::Song);
             })
         });
-        let Some(meta) = meta else {
+        self.palette_net(seq, key);
+    }
+
+    /// Hızlı aramanın ağ kısmı.
+    fn palette_net(&mut self, seq: u64, key: String) {
+        self.palette_waits_for_meta = self.meta.is_none();
+        let Some(meta) = self.meta.clone() else {
             // Müzik servisi hazır değil (çevrimdışı ya da başlatılamadı): kendi şarkıların
-            // gösterilir, eşleşme yoksa hata durumu görünür; başlatma başarısızsa yeniden denenir.
+            // gösterilir, eşleşme yoksa hata durumu görünür. Başlatma başarısızsa yeniden denenir;
+            // hazır olunca açık arama sürer.
             self.retry_core();
             return;
         };
@@ -367,9 +474,13 @@ impl PagesCtl {
             let yt = meta.yt.clone();
             let q2 = key.clone();
             let res = guarded(async move { yt.search(&q2).await }).await;
-            personalized(&tx, key, Join::Library, res, move |res| {
+            personalized(&tx, key, Join::Library, res, move |res, early| {
                 post_pages(move |p| {
-                    if seq != p.palette_gen {
+                    // Listede zaten satır varken ara sıra gösterilmez.
+                    let shown = p
+                        .ui()
+                        .is_some_and(|ui| ui.global::<PaletteState>().get_status() == 2);
+                    if seq != p.palette_gen || (early && shown) {
                         return;
                     }
                     match res {
@@ -523,7 +634,7 @@ mod tests {
         let seq = start(&mut p);
         assert_eq!(ids(&p), ["own1", "own2"]);
         // Dokunulmadı: ağ sonucuyla bir kez birleşir.
-        p.search_done(seq, Ok((net(), TopKind::Artist)));
+        p.search_done(seq, Ok((net(), TopKind::Artist)), false);
         assert_eq!(ids(&p), ["own1", "n1", "n2", "own2"]);
         assert_eq!((s.get_top_kind(), s.get_more_status()), (1, 1));
         // Geç kalan kendi sonucu artık listeyi değiştirmez.
@@ -535,7 +646,7 @@ mod tests {
         p.note_search_touch("detail");
         assert!(!s.get_touched());
         p.note_search_touch("search");
-        p.search_done(seq, Ok((net(), TopKind::Artist)));
+        p.search_done(seq, Ok((net(), TopKind::Artist)), false);
         assert_eq!(ids(&p), ["own1", "own2", "n1", "n2"]);
         assert_eq!(titles(&ui), ["Lodos", "Lodos Vakti", "Lodos", "Lodos"]);
         assert_eq!((s.get_top_kind(), s.get_more_status()), (0, 1));
@@ -544,7 +655,7 @@ mod tests {
         // Ağ yok: kendi şarkıların kalır, liste sonunda yeniden denenebilir.
         let seq = start(&mut p);
         let err = || ProviderError::new(ErrorKind::Network, "yok");
-        p.search_done(seq, Err(err()));
+        p.search_done(seq, Err(err()), false);
         assert_eq!((s.get_status(), s.get_more_status()), (2, 3));
         assert_eq!(ids(&p), ["own1", "own2"]);
         p.search_more();
@@ -555,30 +666,51 @@ mod tests {
         p.search_own_done(seq, own());
         assert_eq!((s.get_status(), s.get_more_status()), (2, 3));
         // Eski aramanın sonucu yeni aramaya yazılmaz.
-        p.search_done(seq - 1, Ok((net(), TopKind::Song)));
+        p.search_done(seq - 1, Ok((net(), TopKind::Song)), false);
         assert_eq!(ids(&p), ["own1", "own2"]);
-
-        // Eylem basılan şarkınındır, sırası değişmiş olsa da.
-        s.set_pressed_key("ytmusic:own2".into());
-        assert_eq!(p.pressed_row("search", 0), 1);
-        assert_eq!(p.pressed_row("detail", 0), 0);
-        s.set_pressed_key("ytmusic:artik-yok".into());
-        assert_eq!(p.pressed_row("search", 0), 0);
 
         // Servis yokken gönderilen arama, servis hazır olunca yinelenir.
         p.route = (Page::Search, String::new());
         p.search_submit("lodos".into());
         assert!(p.search_waits_for_meta);
-        let seq = p.search_gen;
         p.repeat_waiting_search();
-        assert!(p.search_gen > seq);
+        assert!(p.search_waits_for_meta, "servis gelene kadar bekler");
 
-        // Y3-ESKI: 1. satıra basıldıktan sonra 2. satırın sanatçı adına sağ tıklandı.
-        s.set_pressed_key("ytmusic:own1".into());
-        let stale_row = p.pressed_row("search", 1);
-        s.set_pressed_key("".into());
-        assert_eq!(stale_row, 1, "eylem başka satıra gitti");
-        // Y3-ESKI-SON
+        // Eylem anahtarı taşıyan satırındır; önceki basışlar hiçbir şeyi değiştirmez.
+        assert_eq!(p.keyed_row("search", 1, "ytmusic:own2"), 1);
+        assert_eq!(p.keyed_row("search", 0, "ytmusic:own2"), 1, "satır kaymış");
+        assert_eq!(p.keyed_row("search", 0, "ytmusic:yok"), -1);
+        assert_eq!(p.keyed_row("search", 1, ""), 1);
+        assert_eq!(p.keyed_row("detail", 3, "ytmusic:own1"), 3);
+
+        // Dizin hazır değil: ağ sonucu beklemeden sağlayıcının sırasıyla görünür, sonra bir kez
+        // sıralanır; bu arada dokunulduysa satırlar yerinde kalır, sekme de kullanıcınındır.
+        for touched in [false, true] {
+            p.search_submit("lodos".into());
+            s.set_status(1);
+            let seq = p.search_gen;
+            let raw = || results(&[("n1", "Lodos", "Yabancı"), ("own1", "Lodos", "Mira")]);
+            p.search_done(seq, Ok((raw(), TopKind::Song)), true);
+            assert_eq!(ids(&p), ["n1", "own1"]);
+            assert_eq!(s.get_status(), 2);
+            // Kendi şarkıların geç gelirse listeyi değiştirmez.
+            p.search_own_done(seq, own());
+            assert_eq!(ids(&p), ["n1", "own1"]);
+            s.set_tab(1);
+            s.set_touched(touched);
+            p.search_done(seq, Ok((net(), TopKind::Artist)), false);
+            let want: &[&str] = if touched {
+                &["n1", "own1", "n2", "own2"]
+            } else {
+                &["own1", "n1", "n2", "own2"]
+            };
+            assert_eq!(ids(&p), want);
+            assert_eq!(s.get_tab(), 1);
+        }
+        // Kendi şarkıların ekrandayken ara sıra gösterilmez.
+        let seq = start(&mut p);
+        p.search_done(seq, Ok((net(), TopKind::Song)), true);
+        assert_eq!(ids(&p), ["own1", "own2"]);
 
         // Ayar kapalıyken ek sayfalar yalnız kimliğe göre süzülür (0.5.4).
         let shown = p.lists["search"].len();
@@ -616,11 +748,11 @@ mod tests {
             }
         };
         ui.global::<SettingsState>().set_private_session(true);
-        p.search_submit("gizli sorgu".into());
+        p.note_recent_search("gizli sorgu");
         run(&rx);
         assert!(store.recent_searches().unwrap().is_empty());
         ui.global::<SettingsState>().set_private_session(false);
-        p.search_submit("lodos".into());
+        p.note_recent_search("lodos");
         run(&rx);
         assert_eq!(store.recent_searches().unwrap(), ["lodos"]);
         s.set_status(1);
@@ -653,11 +785,11 @@ mod tests {
         p.palette_show_results(&net(), TopKind::Artist);
         assert_eq!(songs(&p), ["own1", "own2", "n1", "n2", "UC1"]);
         assert_eq!(ps.get_selected(), 1);
-        // Basılan satır anahtarıyla bulunur, sırası ne olursa olsun; klavye sırayı kullanır.
-        ps.set_pressed_key("song:ytmusic:n1".into());
-        assert_eq!(p.pressed_palette_row(0), 2);
-        ps.set_pressed_key("".into());
-        assert_eq!(p.pressed_palette_row(1), 1);
+        // Satır anahtarıyla bulunur, sırası ne olursa olsun; artık yoksa hiçbir şey açılmaz.
+        assert_eq!(p.palette_row(0, "song:ytmusic:n1"), 2);
+        assert_eq!(p.palette_row(1, "song:ytmusic:own2"), 1);
+        assert_eq!(p.palette_row(1, "song:ytmusic:yok"), -1);
+        assert_eq!(p.palette_row(1, ""), 1);
         // İlk satıra basmak da (seçim 0 kalsa bile) sırayı dondurur, model yerinde büyür.
         ps.set_status(1);
         ps.set_touched(false);

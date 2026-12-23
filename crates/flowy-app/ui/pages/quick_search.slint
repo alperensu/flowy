@@ -116,8 +116,7 @@ export component QuickSearch inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Return {
-                PaletteState.pressed-key = "";
-                if Phone.active { PaletteState.activate(PaletteState.selected); } else { PaletteState.activate-mode(PaletteState.selected, e.modifiers.control ? 2 : e.modifiers.shift ? 1 : 0); }
+                if Phone.active { PaletteState.activate(PaletteState.selected, PaletteState.items[PaletteState.selected].key); } else { PaletteState.activate-mode(PaletteState.selected, PaletteState.items[PaletteState.selected].key, e.modifiers.control ? 2 : e.modifiers.shift ? 1 : 0); }
                 return accept;
             }
             reject
@@ -183,9 +182,9 @@ export component QuickSearch inherits Rectangle {
                         PaletteRow {
                             item: it;
                             selected: i == PaletteState.selected;
-                            clicked => { PaletteState.activate(i); }
-                            hovered => { PaletteState.touched = true; PaletteState.selected = i; }
-                            pressed => { PaletteState.touched = true; PaletteState.pressed-key = it.key; }
+                            clicked => { PaletteState.activate(i, it.key); }
+                            hovered => { PaletteState.selected = i; }
+                            pressed => { PaletteState.touched = true; }
                         }
                     }
                 }

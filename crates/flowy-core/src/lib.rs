@@ -49,6 +49,7 @@ pub use peaks::{BUCKETS as PEAK_BUCKETS, PEAKS_VERSION, PeakBuilder};
 pub use personalize::{
     Join, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, first_kind, library_results,
     own_results, personalize_with_store, prepare_search, remember_opened, remember_song,
+    search_ready,
 };
 pub use queue::{Queue, QueueSource, RemovedUpcoming, RepeatMode, SharedContext, track_key};
 pub use search_worker::on_search_thread;

@@ -101,7 +101,7 @@ pub use personal::{
 };
 pub use playlist_edit::{AddMode, AddOutcome, AddedEntry, EntryRef, ListChanged, PlaylistChange};
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
-pub use search_library::{ChoiceKind, MAX_SEARCH_CHOICES, SearchChoice, SearchLibrary};
+pub use search_library::{ChoiceKind, MAX_SEARCH_CHOICES, SearchChoice, SearchLibrary, View};
 pub use search_rank::{
     Candidate, NamedItem, Place, Query, Signals, SongText, TextClass, Tier, TopKind, new_songs,
     pick_top, rank_named, rank_songs, text_class,

@@ -371,27 +371,27 @@ export component SearchPage inherits Rectangle {
                 if !Phone.active: Chip {
                     text: @tr("Tümü");
                     selected: SearchState.tab == 5;
-                    clicked => { SearchState.touched = true; SearchState.tab = 5; }
+                    clicked => { SearchState.tab = 5; }
                 }
                 t0 := Chip {
                     text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
-                    clicked => { SearchState.touched = true; SearchState.tab = 0; }
+                    clicked => { SearchState.tab = 0; }
                 }
                 t1 := Chip {
                     text: @tr("Sanatçılar") + " " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
-                    clicked => { SearchState.touched = true; SearchState.tab = 1; }
+                    clicked => { SearchState.tab = 1; }
                 }
                 t2 := Chip {
                     text: @tr("Albümler") + " " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
-                    clicked => { SearchState.touched = true; SearchState.tab = 2; }
+                    clicked => { SearchState.tab = 2; }
                 }
                 t3 := Chip {
                     text: @tr("Listeler") + " " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
-                    clicked => { SearchState.touched = true; SearchState.tab = 3; }
+                    clicked => { SearchState.tab = 3; }
                 }
                 // Yerel kitaplıkta eşleşen şarkı varken görünür.
                 t4 := Chip {
@@ -400,7 +400,7 @@ export component SearchPage inherits Rectangle {
                     max-width: SearchState.local-count > 0 ? 400px : 0px;
                     text: @tr("Yerel") + " " + SearchState.local-count;
                     selected: SearchState.tab == 4;
-                    clicked => { SearchState.touched = true; SearchState.tab = 4; }
+                    clicked => { SearchState.tab = 4; }
                 }
               }
             }
@@ -456,12 +456,8 @@ export component SearchPage inherits Rectangle {
                                     Text { text: SearchState.tracks[0].artist; color: Theme.text-2; overflow: elide; }
                                     PillButton {
                                         text: @tr("Çal");
-                                        // Basınca sıra donar: bırakınca da ilk satır aynı şarkıdır.
                                         changed pressed => { if self.pressed { SearchState.touched = true; } }
-                                        clicked => {
-                                            SearchState.pressed-key = SearchState.tracks[0].key;
-                                            Pages.play-row("search", 0);
-                                        }
+                                        clicked => { Pages.play-row("search", 0, SearchState.tracks[0].key); }
                                     }
                                 }
                             }
