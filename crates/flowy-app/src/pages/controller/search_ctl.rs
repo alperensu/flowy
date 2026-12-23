@@ -163,7 +163,7 @@ impl PagesCtl {
     /// Bağlantı geri geldi: yanıtsız kalan arama ("Yeniden dene" görünürken) bir kez yinelenir.
     /// İstek hâlâ yoldaysa sonucu beklenir, düşerse yinelenir. Arama aynı arama olarak sürer:
     /// dokunulmuş listede satırlar yerinde kalır, yeniler sona eklenir.
-    pub(super) fn search_network_back(&mut self) {
+    pub(in crate::pages) fn search_network_back(&mut self) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
         let (status, more) = (s.get_status(), s.get_more_status());
