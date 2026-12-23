@@ -3,35 +3,42 @@
 //! songs match these words" without the network and tells the ranking (`search_rank.rs`) what is
 //! known about a provider result. Also the remembered search choices.
 //!
-//! Every source keeps its rows with a cheap signature of its tables; a source is read again only
-//! when its signature changed (by this or another connection), so a play does not re-read the
-//! playlists. Everything stays on the device.
+//! Freshness: triggers raise a counter per source on every write that matters
+//! (`library_revision`, see `schema.rs`), so a change is seen no matter which connection,
+//! thread or process made it. A new play is added to the existing index; any other change
+//! builds it again. There is one index per database file in the process, whatever the number
+//! of [`Store`]s. Everything stays on the device.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::hash::{BuildHasher, RandomState};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 
+use crate::lan::split_lan_track_id;
 use crate::library::track_from_json;
-use crate::search_rank::{self, CHOICE_MIN, MIN_PREFIX, Query, Signals, SongText, TextClass};
-use crate::taste::{Acc, ArtistKey, TasteProfile, artist_keys, decay, like_weight, normalize_name};
-use crate::{LAN_PROVIDER, LanEntry, OFFLINE_COMPLETE, Store, hidden_artist_key, lan_track_id};
+use crate::search_fold::fold_search;
+use crate::search_rank::{self, CHOICE_MIN, Query, Signals, SongText, TextClass};
+use crate::taste::{ArtistKey, TasteBuilder, TasteProfile, artist_keys, decay, like_weight};
+use crate::{LAN_PROVIDER, LanEntry, OFFLINE_COMPLETE, Store, lan_track_id};
 
 /// Rows with larger JSON are skipped.
 const MAX_JSON_BYTES: usize = 16 * 1024;
-/// Upper bound on rows read per source.
+/// Upper bound on rows read per table.
 const MAX_ROWS: usize = 200_000;
-/// Rows read per lock of the connection, so playback never waits for a whole library.
+/// Upper bound on mirrored rows (likes, list entries and files of all computers together).
+const MAX_MIRROR_ROWS: usize = 60_000;
+/// Rows read per lock of the connection, so nobody waits for a whole library.
 const PAGE_ROWS: usize = 4_000;
 /// Most songs one lookup returns; a two-letter query matches thousands, of which a list shows a
 /// few dozen. The best readings and, among them, the most used songs stay.
 const MAX_FOUND: usize = 400;
-/// Decay drifts slowly: an unchanged library is weighed again after this long.
-const REWEIGH_MS: i64 = 6 * 60 * 60 * 1000;
+/// Weights are relative to the time of the build and drift slowly: a day is close enough.
+const REWEIGH_MS: i64 = 24 * 60 * 60 * 1000;
 /// Remembered choices kept; the oldest go first.
 pub const MAX_SEARCH_CHOICES: usize = 500;
 /// Longest remembered query, in characters.
@@ -41,7 +48,7 @@ const MAX_CHOICE_QUERY: usize = 200;
 const REF_PROVIDER: &str = "ytmusic";
 const REF_ID_LEN: usize = 11;
 
-// ---- rows -----------------------------------------------------------------------------------
+// ---- what is read ---------------------------------------------------------------------------
 
 /// The parts of a stored track the index needs.
 #[derive(Deserialize)]
@@ -67,198 +74,116 @@ struct LiteArtist<'a> {
 #[derive(Deserialize)]
 struct LiteAlbum<'a> {
     #[serde(borrow)]
-    id: Cow<'a, str>,
-    #[serde(borrow)]
     name: Cow<'a, str>,
 }
 
-#[derive(Debug)]
-struct SongMeta {
-    provider: Box<str>,
-    id: Box<str>,
-    text: SongText,
-    artists: Vec<ArtistKey>,
-    album_id: Option<Box<str>>,
-}
-
-impl SongMeta {
-    fn parse(provider: &str, id: &str, json: &str) -> Option<SongMeta> {
-        if json.len() > MAX_JSON_BYTES {
-            return None;
-        }
-        let t: Lite = serde_json::from_str(json).ok()?;
-        Some(SongMeta {
-            provider: provider.into(),
-            id: id.into(),
-            text: SongText::new(
-                &t.title,
-                t.artists.iter().map(|a| a.name.as_ref()),
-                t.album.as_ref().map(|a| a.name.as_ref()),
-                t.duration_ms,
-            ),
-            artists: artist_keys(t.artists.iter().map(|a| (a.id.as_deref(), a.name.as_ref()))),
-            album_id: t
-                .album
-                .map(|a| a.id)
-                .filter(|i| !i.is_empty())
-                .map(|i| i.as_ref().into()),
-        })
-    }
-
-    fn of(t: &Track) -> SongMeta {
-        SongMeta {
-            provider: t.provider.as_str().into(),
-            id: t.id.as_str().into(),
-            text: SongText::of(t),
-            artists: keys_of(t),
-            album_id: t
-                .album
-                .as_ref()
-                .filter(|a| !a.id.is_empty())
-                .map(|a| a.id.as_str().into()),
-        }
-    }
-}
-
-fn keys_of(t: &Track) -> Vec<ArtistKey> {
-    artist_keys(t.artists.iter().map(|a| (a.id.as_deref(), a.name.as_str())))
-}
-
-/// Where the full track is read from when the song is shown.
+/// Where the full track is read from when the song is shown (only its folded text is kept).
 #[derive(Debug, Clone)]
 enum Loc {
+    /// Table and `rowid` of a row with the track JSON.
     Row(&'static str, i64),
-    /// Mirrored songs have no track JSON of their own.
-    Track(Arc<Track>),
+    /// A mirrored reference: its short entry JSON.
+    Ref(Box<str>),
+    /// A file of the paired computer, read from the mirror by its id.
+    File,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum How {
-    Liked,
-    Listed,
-    /// In a playlist the user keeps out of their taste: findable, but no boost.
-    ListedQuiet,
-    Downloaded,
-    Played,
-    /// A file of the paired computer: part of the user's music, not in any list.
-    Kept,
-}
+const LIKED: u8 = 1;
+const LISTED: u8 = 1 << 1;
+/// In a playlist the user keeps out of their taste: findable, but no boost.
+const QUIET: u8 = 1 << 2;
+const DOWNLOADED: u8 = 1 << 3;
+const MIRROR_LIKED: u8 = 1 << 4;
+/// In a list of the paired computer, or one of its files.
+const MIRRORED: u8 = 1 << 5;
+const PLAYED: u8 = 1 << 6;
 
-#[derive(Debug, Clone)]
-struct Row {
-    meta: Arc<SongMeta>,
-    loc: Loc,
-    how: How,
-    /// When it happened (unix seconds), when known.
-    at: Option<i64>,
-}
+const SAVED: u8 = LISTED | DOWNLOADED | MIRRORED;
+/// What an MCP client can read with its other tools: this device's likes and playlists.
+const SHAREABLE: u8 = LIKED | LISTED | QUIET;
 
-const SOURCES: usize = 5;
+/// A table with track JSON: name, what a row means, and the query (columns: key, provider, id,
+/// json, time, quiet).
+type Table = (&'static str, u8, &'static str);
 
-struct Source {
-    /// One value that changes with the rows.
-    signature: &'static str,
-    load: fn(&Store) -> anyhow::Result<Vec<Row>>,
-}
-
-/// In order of preference: the first source that knows a song provides its track.
-/// The signatures only touch indexes and small tables.
-const SOURCE: [Source; SOURCES] = [
-    Source {
-        signature: "SELECT COUNT(*) || ',' || COALESCE(MAX(seq), 0) || ',' || TOTAL(seq) FROM liked",
-        load: |s| {
-            s.rows_of(
-                "liked",
-                "SELECT seq, provider, id, json, liked_at, 0 FROM liked WHERE seq > ?1
-                 ORDER BY seq LIMIT ?2",
-                |_| How::Liked,
-            )
-        },
-    },
-    Source {
-        signature: "SELECT COUNT(*) || ',' || COALESCE(MAX(seq), 0) || ',' || TOTAL(seq)
-                    FROM downloads WHERE state = 'done'",
-        load: |s| {
-            s.rows_of(
-                "downloads",
-                "SELECT rowid, provider, track_id, json, NULL, 0 FROM downloads
-                 WHERE rowid > ?1 AND state = 'done' ORDER BY rowid LIMIT ?2",
-                |_| How::Downloaded,
-            )
-        },
-    },
-    Source {
-        signature: "SELECT (SELECT COUNT(*) || ',' || COALESCE(MAX(rowid), 0) || ',' || TOTAL(rowid)
-                            FROM playlist_tracks)
-                    || ';' || (SELECT COUNT(*) || ',' || TOTAL(playlist_id) FROM playlist_taste_off)",
-        load: |s| {
-            s.rows_of(
-                "playlist_tracks",
-                "SELECT rowid, provider, id, json, NULL,
-                        playlist_id IN (SELECT playlist_id FROM playlist_taste_off)
-                 FROM playlist_tracks WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
-                |quiet| {
-                    if quiet { How::ListedQuiet } else { How::Listed }
-                },
-            )
-        },
-    },
-    Source {
-        // The outbox: edits of the shared account show before the computer confirms them.
-        signature: "SELECT (SELECT COALESCE(group_concat(host_id || ':' || COALESCE(active_snapshot, 0)
-                                || ':' || device_applied_seq || ':' || account_home), '') FROM lan_hosts)
-                    || ';' || (SELECT COALESCE(group_concat(x), '') FROM (
-                        SELECT state || COUNT(*) || ':' || TOTAL(seq) || ':'
-                               || TOTAL(COALESCE(acked_host_seq, 0)) AS x
-                        FROM lan_outbox GROUP BY state))
-                    || ';' || (SELECT COUNT(*) || ',' || TOTAL(updated_at)
-                               FROM lan_offline WHERE state = 'complete')",
-        load: Store::mirror_rows,
-    },
-    Source {
-        signature: "SELECT COUNT(*) || ',' || COALESCE(MAX(seq), 0) FROM plays",
-        load: |s| {
-            s.rows_of(
-                "plays",
-                "SELECT seq, provider, id, json, at, 0 FROM plays
-                 WHERE seq > ?1 AND taste_off = 0 ORDER BY seq LIMIT ?2",
-                |_| How::Played,
-            )
-        },
-    },
+/// In order of preference: the first one that knows a song provides its text and its track.
+const TABLES: [Table; 3] = [
+    (
+        "liked",
+        LIKED,
+        "SELECT rowid, provider, id, json, liked_at, 0 FROM liked
+         WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+    ),
+    (
+        "downloads",
+        DOWNLOADED,
+        "SELECT rowid, provider, track_id, json, NULL, 0 FROM downloads
+         WHERE rowid > ?1 AND state = 'done' ORDER BY rowid LIMIT ?2",
+    ),
+    (
+        "playlist_tracks",
+        LISTED,
+        "SELECT rowid, provider, id, json, NULL,
+                playlist_id IN (SELECT playlist_id FROM playlist_taste_off)
+         FROM playlist_tracks WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+    ),
 ];
+const PLAYS: Table = (
+    "plays",
+    PLAYED,
+    "SELECT seq, provider, id, json, at, 0 FROM plays
+     WHERE seq > ?1 AND taste_off = 0 ORDER BY seq LIMIT ?2",
+);
 
 // ---- index ----------------------------------------------------------------------------------
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct LibSong {
-    meta: Arc<SongMeta>,
+    id: Box<str>,
+    text: SongText,
+    /// Indices into `artists`.
+    artists: Box<[u32]>,
     loc: Loc,
+    /// Index into `providers`.
+    provider: u8,
+    flags: u8,
+    blocked: bool,
+    /// Decayed plays at the time of the build.
     plays: f32,
-    liked: bool,
-    listed: bool,
-    downloaded: bool,
 }
 
 /// Snapshot of the user's songs, searchable by word.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SearchLibrary {
     songs: Vec<LibSong>,
-    /// `provider\nid` to song.
-    ids: HashMap<Box<str>, u32>,
-    /// Folded title to songs, for "the same song under another id".
-    titles: HashMap<Box<str>, Vec<u32>>,
-    /// Folded words of title, artist and album in order, each with the songs that have it.
+    providers: Vec<Box<str>>,
+    artists: Vec<ArtistKey>,
+    artist_ids: HashMap<ArtistKey, u32>,
+    hasher: RandomState,
+    /// Hash of provider and id to song.
+    ids: HashMap<u64, u32>,
+    /// Hash of the folded title to the last song with it; `chain` leads to the others.
+    titles: HashMap<u64, u32>,
+    chain: Vec<u32>,
+    /// Folded words of title, artist and album in order, each with the songs that have it (in
+    /// rising order).
     words: Vec<(Box<str>, Vec<u32>)>,
     taste: Arc<TasteProfile>,
     /// Blocked songs (`provider\nid`).
     blocked: HashSet<Box<str>>,
-    /// Hidden artists (`hidden_artist_key` values, also by name).
-    hidden: HashSet<String>,
+    hidden_ids: HashSet<Box<str>>,
+    hidden_names: HashSet<Box<str>>,
 }
+
+/// End of a title chain.
+const NO_SONG: u32 = u32::MAX;
 
 fn id_key(provider: &str, id: &str) -> Box<str> {
     format!("{provider}\n{id}").into()
+}
+
+fn keys_of(t: &Track) -> Vec<ArtistKey> {
+    artist_keys(t.artists.iter().map(|a| (a.id.as_deref(), a.name.as_str())))
 }
 
 impl SearchLibrary {
@@ -277,24 +202,42 @@ impl SearchLibrary {
 
     /// Folded text of a song.
     pub fn text(&self, song: u32) -> &SongText {
-        &self.songs[song as usize].meta.text
+        &self.songs[song as usize].text
     }
 
     /// Provider and id of a song.
     pub fn id(&self, song: u32) -> (&str, &str) {
-        let m = &self.songs[song as usize].meta;
-        (&m.provider, &m.id)
+        let s = &self.songs[song as usize];
+        (&self.providers[usize::from(s.provider)], &s.id)
+    }
+
+    fn song_of(&self, provider: &str, id: &str) -> Option<u32> {
+        let i = *self.ids.get(&self.hasher.hash_one((provider, id)))?;
+        (self.id(i) == (provider, id)).then_some(i)
     }
 
     /// Whether the library has a song under this very id.
     pub fn has(&self, provider: &str, id: &str) -> bool {
-        self.ids.contains_key(&id_key(provider, id))
+        self.song_of(provider, id).is_some()
     }
 
-    /// Whether the user blocked this song from playing.
-    pub fn is_blocked(&self, song: u32) -> bool {
-        let (provider, id) = self.id(song);
-        self.blocked.contains(&id_key(provider, id))
+    /// Whether the user blocked this id from playing.
+    pub fn is_blocked(&self, provider: &str, id: &str) -> bool {
+        !self.blocked.is_empty() && self.blocked.contains(&id_key(provider, id))
+    }
+
+    /// Whether the song is in the likes or a playlist of this device (what MCP clients can
+    /// read anyway).
+    pub fn is_shareable(&self, song: u32) -> bool {
+        self.songs[song as usize].flags & SHAREABLE != 0
+    }
+
+    /// Songs with this folded title.
+    fn titled(&self, title: &str) -> impl Iterator<Item = u32> + '_ {
+        let last = self.titles.get(&self.hasher.hash_one(title)).copied();
+        std::iter::successors(last, |i| {
+            Some(self.chain[*i as usize]).filter(|n| *n != NO_SONG)
+        })
     }
 
     /// The user's songs that contain every word of the query (or its beginning; with `typos`
@@ -313,9 +256,10 @@ impl SearchLibrary {
                     hits[*s as usize / 64] |= 1 << (s % 64);
                 }
             };
+            let prefix = search_rank::is_prefix_long(w);
             let from = self.words.partition_point(|(x, _)| x.as_ref() < w);
             for (x, songs) in &self.words[from..] {
-                if x.as_ref() != w && (w.len() < MIN_PREFIX || !x.starts_with(w)) {
+                if x.as_ref() != w && !(prefix && x.starts_with(w)) {
                     break;
                 }
                 mark(songs);
@@ -355,280 +299,393 @@ impl SearchLibrary {
             }
         }
         if out.len() > MAX_FOUND {
-            let use_of = |s: u32| {
-                let l = &self.songs[s as usize];
-                Signals {
-                    plays: l.plays,
-                    liked: l.liked,
-                    listed: l.listed,
-                    downloaded: l.downloaded,
-                    ..Default::default()
-                }
-                .score()
-            };
             out.sort_by_cached_key(|(class, s)| {
-                (*class, std::cmp::Reverse((use_of(*s) * 1000.0) as i64), *s)
+                let used = self.own_signals(*s).score();
+                (*class, std::cmp::Reverse((used * 1000.0) as i64), *s)
             });
             out.truncate(MAX_FOUND);
         }
         out.into_iter().map(|(_, s)| s).collect()
     }
 
-    /// Weight of the best of these artists; `None` when one of them is hidden.
-    fn artist_weight(&self, artists: &[ArtistKey]) -> Option<f32> {
-        let hidden = !self.hidden.is_empty()
-            && artists.iter().any(|a| {
-                a.id.as_ref()
-                    .is_some_and(|i| self.hidden.contains(&format!("id:{i}")))
-                    || self.hidden.contains(&format!("name:{}", a.name))
-            });
-        (!hidden).then(|| {
-            artists
-                .iter()
-                .map(|a| self.taste.weight_of(a))
-                .fold(0.0, f32::max)
-        })
+    fn hides(&self, a: &ArtistKey) -> bool {
+        a.id.as_ref().is_some_and(|i| self.hidden_ids.contains(i))
+            || (!a.name.is_empty() && self.hidden_names.contains(&a.name))
+    }
+
+    /// Whether the user hid this artist (by id or by name).
+    pub fn is_hidden(&self, id: Option<&str>, name: &str) -> bool {
+        artist_keys([(id, name)]).iter().any(|a| self.hides(a))
     }
 
     /// The user's weight for an artist; 0 when hidden.
     pub fn weight(&self, id: Option<&str>, name: &str) -> f32 {
-        self.artist_weight(&artist_keys([(id, name)]))
-            .unwrap_or(0.0)
+        artist_keys([(id, name)])
+            .iter()
+            .filter(|a| !self.hides(a))
+            .map(|a| self.taste.weight_of(a))
+            .fold(0.0, f32::max)
     }
 
-    fn signals_with(
+    /// What the rows of one song say, without its artist and its other ids.
+    fn own_signals(&self, song: u32) -> Signals {
+        let s = &self.songs[song as usize];
+        Signals {
+            plays: s.plays,
+            liked: s.flags & (LIKED | MIRROR_LIKED) != 0,
+            listed: s.flags & (LISTED | MIRRORED) != 0,
+            downloaded: s.flags & DOWNLOADED != 0,
+            ..Default::default()
+        }
+    }
+
+    fn signals_with<'a>(
         &self,
         provider: &str,
         id: &str,
         text: &SongText,
-        artists: &[ArtistKey],
+        artists: impl Iterator<Item = &'a ArtistKey> + Clone,
     ) -> Signals {
-        let key = id_key(provider, id);
-        let artist = self.artist_weight(artists);
-        let mut s = Signals {
-            artist: artist.unwrap_or(0.0),
-            muted: artist.is_none() || self.blocked.contains(&key),
-            ..Default::default()
-        };
-        let by_id = self.ids.get(&key).copied();
-        let same = self.titles.get(text.title()).into_iter().flatten().copied();
-        for i in by_id
-            .into_iter()
-            .chain(same.filter(|i| Some(*i) != by_id && self.text(*i).same_song(text)))
-        {
-            let l = &self.songs[i as usize];
-            s.plays += l.plays;
-            s.liked |= l.liked;
-            s.listed |= l.listed;
-            s.downloaded |= l.downloaded;
+        let mut out = Signals::default();
+        if self.is_blocked(provider, id) || artists.clone().any(|a| self.hides(a)) {
+            out.muted = true;
+            return out;
         }
-        s
+        out.artist = artists.map(|a| self.taste.weight_of(a)).fold(0.0, f32::max);
+        let by_id = self.song_of(provider, id);
+        let same = self
+            .titled(text.title())
+            .filter(|i| Some(*i) != by_id && self.text(*i).same_song(text));
+        for i in by_id.into_iter().chain(same) {
+            // A blocked copy passes nothing on to the song's other ids.
+            if self.songs[i as usize].blocked {
+                continue;
+            }
+            let one = self.own_signals(i);
+            out.plays += one.plays;
+            out.liked |= one.liked;
+            out.listed |= one.listed;
+            out.downloaded |= one.downloaded;
+        }
+        out
     }
 
     /// What is known about a provider result: its own row and the same song under other ids.
     pub fn signals(&self, track: &Track, text: &SongText) -> Signals {
-        self.signals_with(&track.provider, &track.id, text, &keys_of(track))
+        self.signals_with(&track.provider, &track.id, text, keys_of(track).iter())
     }
 
     /// [`SearchLibrary::signals`] of a library song.
     pub fn song_signals(&self, song: u32) -> Signals {
-        let m = &self.songs[song as usize].meta;
-        self.signals_with(&m.provider, &m.id, &m.text, &m.artists)
+        let s = &self.songs[song as usize];
+        let (provider, id) = self.id(song);
+        let artists = s.artists.iter().map(|a| &self.artists[*a as usize]);
+        self.signals_with(provider, id, &s.text, artists)
     }
 
     /// How firmly a song is the user's: of several ids of one song the best is shown.
     pub fn keep_order(&self, song: u32) -> impl Ord + use<> {
         let s = &self.songs[song as usize];
-        (!s.downloaded, !s.liked, !s.listed, song)
+        let without = |f: u8| s.flags & f == 0;
+        (
+            without(DOWNLOADED),
+            without(LIKED | MIRROR_LIKED),
+            without(LISTED | MIRRORED),
+            song,
+        )
     }
 
-    fn build(sources: &[Vec<Row>], now_ms: i64) -> SearchLibrary {
-        let mut lib = SearchLibrary::default();
-        let mut acc = Acc::default();
-        for r in sources.iter().flatten() {
-            let m = &r.meta;
-            let next = lib.songs.len() as u32;
-            let i = *lib.ids.entry(id_key(&m.provider, &m.id)).or_insert(next);
-            if i == next {
-                lib.songs.push(LibSong {
-                    meta: Arc::clone(m),
-                    loc: r.loc.clone(),
-                    plays: 0.0,
-                    liked: false,
-                    listed: false,
-                    downloaded: false,
-                });
-            }
-            let s = &mut lib.songs[i as usize];
-            let age =
-                r.at.map(|at| now_ms.saturating_sub(at.saturating_mul(1000)));
-            let saved = s.listed || s.downloaded;
-            match r.how {
-                How::Liked => {
-                    if !s.liked {
-                        acc.add(&m.artists, m.album_id.as_deref(), like_weight(age));
-                    }
-                    s.liked = true;
-                }
-                How::Played => {
-                    let w = decay(age.unwrap_or(i64::MAX));
-                    acc.add(&m.artists, m.album_id.as_deref(), w);
-                    s.plays += w as f32;
-                }
-                How::Listed | How::Kept => s.listed = true,
-                How::Downloaded => s.downloaded = true,
-                How::ListedQuiet => {}
-            }
-            if !saved && (s.listed || s.downloaded) {
-                acc.add_saved(&m.artists);
-            }
-        }
-        lib.taste = Arc::new(acc.finish());
+    // ----- building -----
 
-        let songs = &lib.songs;
-        let mut words: HashMap<&str, Vec<u32>> = HashMap::new();
-        let mut joined: Vec<(Box<str>, u32)> = Vec::new();
-        for (i, s) in songs.iter().enumerate() {
+    fn provider(&mut self, name: &str) -> u8 {
+        let at = self.providers.iter().position(|p| p.as_ref() == name);
+        at.unwrap_or_else(|| {
+            self.providers.push(name.into());
+            self.providers.len() - 1
+        }) as u8
+    }
+
+    fn intern(&mut self, artists: Vec<ArtistKey>) -> Box<[u32]> {
+        let known = &mut self.artists;
+        let ids = &mut self.artist_ids;
+        artists
+            .into_iter()
+            .map(|a| {
+                *ids.entry(a).or_insert_with_key(|a| {
+                    known.push(a.clone());
+                    known.len() as u32 - 1
+                })
+            })
+            .collect()
+    }
+
+    fn insert(
+        &mut self,
+        provider: &str,
+        id: &str,
+        text: SongText,
+        artists: Vec<ArtistKey>,
+        loc: Loc,
+    ) -> u32 {
+        let i = self.songs.len() as u32;
+        let song = LibSong {
+            id: id.into(),
+            text,
+            artists: self.intern(artists),
+            loc,
+            provider: self.provider(provider),
+            flags: 0,
+            blocked: self.is_blocked(provider, id),
+            plays: 0.0,
+        };
+        self.ids.insert(self.hasher.hash_one((provider, id)), i);
+        let title = self.hasher.hash_one(song.text.title());
+        self.chain
+            .push(self.titles.insert(title, i).unwrap_or(NO_SONG));
+        self.songs.push(song);
+        i
+    }
+
+    fn insert_track(&mut self, t: &Track, loc: impl FnOnce() -> Loc) -> u32 {
+        match self.song_of(&t.provider, &t.id) {
+            Some(i) => i,
+            None => self.insert(&t.provider, &t.id, SongText::of(t), keys_of(t), loc()),
+        }
+    }
+
+    /// Notes one row about a song. The taste follows, except for blocked songs.
+    fn note(&mut self, song: u32, flag: u8, age_ms: Option<i64>, taste: &mut impl TasteSink) {
+        let s = &mut self.songs[song as usize];
+        let before = s.flags;
+        s.flags |= flag;
+        let mut played = 0.0;
+        if flag == PLAYED {
+            played = decay(age_ms.unwrap_or(i64::MAX));
+            s.plays += played as f32;
+        }
+        if s.blocked {
+            return;
+        }
+        let artists = s.artists.iter().map(|a| &self.artists[*a as usize]);
+        let liked = LIKED | MIRROR_LIKED;
+        if flag == PLAYED {
+            taste.heard(artists, played);
+        } else if flag & liked != 0 && before & liked == 0 {
+            taste.heard(artists, like_weight(age_ms));
+        } else if flag & SAVED != 0 && before & SAVED == 0 {
+            taste.kept(artists);
+        }
+    }
+
+    /// Adds the words of the songs from `from` on to the sorted word list.
+    fn index_words(&mut self, from: usize) {
+        let mut fresh: HashMap<Cow<'_, str>, Vec<u32>> = HashMap::new();
+        for (i, s) in self.songs.iter().enumerate().skip(from) {
             let i = i as u32;
-            let text = &s.meta.text;
-            for w in text.words() {
-                let list = words.entry(w).or_default();
-                if list.last() != Some(&i) {
-                    list.push(i);
+            let mut add = |w: Cow<'_, str>| {
+                if let Some(list) = fresh.get_mut(w.as_ref()) {
+                    if list.last() != Some(&i) {
+                        list.push(i);
+                    }
+                } else {
+                    fresh.insert(Cow::Owned(w.into_owned()), vec![i]);
+                }
+            };
+            for w in s.text.words() {
+                add(Cow::Borrowed(w));
+            }
+            if s.text.title().contains(' ') {
+                add(Cow::Owned(s.text.title_joined()));
+            }
+        }
+        if from > 0 {
+            for (w, songs) in fresh {
+                match self
+                    .words
+                    .binary_search_by(|(x, _)| x.as_ref().cmp(w.as_ref()))
+                {
+                    Ok(at) => self.words[at].1.extend(songs),
+                    Err(at) => self.words.insert(at, (w.into(), songs)),
                 }
             }
-            if text.title().contains(' ') {
-                joined.push((text.title_joined().into(), i));
-            }
+            return;
         }
-        for (w, i) in &joined {
-            words.entry(w).or_default().push(*i);
-        }
-        let mut words: Vec<(Box<str>, Vec<u32>)> =
-            words.into_iter().map(|(w, s)| (w.into(), s)).collect();
-        words.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let mut titles: HashMap<Box<str>, Vec<u32>> = HashMap::with_capacity(songs.len());
-        for (i, s) in songs.iter().enumerate() {
-            let title = s.meta.text.title();
-            match titles.get_mut(title) {
-                Some(list) => list.push(i as u32),
-                None => {
-                    titles.insert(title.into(), vec![i as u32]);
-                }
-            }
-        }
-        lib.words = words;
-        lib.titles = titles;
-        lib
+        self.words = fresh
+            .into_iter()
+            .map(|(w, mut songs)| {
+                songs.shrink_to_fit();
+                (w.into(), songs)
+            })
+            .collect();
+        self.words.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     }
+}
+
+/// Where the meaning of the rows for the taste goes: a profile being built, or the existing one
+/// after a play.
+trait TasteSink {
+    /// Plays or a like, as a number of plays.
+    fn heard<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, weight: f64);
+    fn kept<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>);
+}
+
+impl TasteSink for TasteBuilder {
+    fn heard<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, weight: f64) {
+        self.add(artists, weight);
+    }
+
+    fn kept<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>) {
+        self.add_saved(artists);
+    }
+}
+
+impl TasteSink for TasteProfile {
+    fn heard<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, weight: f64) {
+        self.add_play(artists, weight as f32);
+    }
+
+    /// Lists and downloads change the revision: the profile is then built again.
+    fn kept<'a>(&mut self, _artists: impl Iterator<Item = &'a ArtistKey>) {}
 }
 
 // ---- cache ----------------------------------------------------------------------------------
 
 #[derive(Default)]
 struct Cached {
-    signatures: [Option<String>; SOURCES],
-    rows: [Vec<Row>; SOURCES],
-    /// Hidden artists and blocked songs the library was built with.
-    muted: (Vec<String>, Vec<String>),
+    /// `library_revision` the library was built from.
+    revision: Vec<i64>,
+    /// Newest play it contains.
+    last_play: i64,
     built_at: i64,
-    generation: u64,
-    /// Rows were read that `library` does not contain yet (a refresh failed halfway).
-    stale: bool,
     library: Option<Arc<SearchLibrary>>,
 }
 
-/// Shared by every clone of the store. The lock is held while a changed source is read, so
-/// concurrent searches wait for one reader instead of all reading.
+/// The index of one database, shared by every store of the process that opened it. The lock is
+/// held while it is read, so concurrent searches wait for one reader instead of all reading.
 #[derive(Default)]
-pub(crate) struct SearchCache {
-    cached: Mutex<Cached>,
-    /// Lock-free: callers may hold the connection.
-    generation: AtomicU64,
-}
+pub(crate) struct SearchCache(Mutex<Cached>);
 
-impl SearchCache {
-    pub(crate) fn invalidate(&self) {
-        self.generation.fetch_add(1, Ordering::Release);
+/// The cache of a database file: the same one for every store of the process.
+pub(crate) fn shared_cache(path: Option<PathBuf>) -> Arc<SearchCache> {
+    static CACHES: OnceLock<Mutex<HashMap<PathBuf, Weak<SearchCache>>>> = OnceLock::new();
+    let Some(path) = path else {
+        return Arc::default();
+    };
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let mut caches = CACHES
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(cache) = caches.get(&path).and_then(Weak::upgrade) {
+        return cache;
     }
+    caches.retain(|_, c| c.strong_count() > 0);
+    let cache = Arc::<SearchCache>::default();
+    caches.insert(path, Arc::downgrade(&cache));
+    cache
 }
 
 impl Store {
-    /// The user's songs at `now_ms` (unix milliseconds), read again only where something
-    /// changed. Best-effort: on a database error the last known library (or an empty one) is
-    /// returned, a search never fails because of it. Reads the database: not for the UI thread.
+    /// The user's songs at `now_ms` (unix milliseconds). Best-effort: on a database error an
+    /// empty library is returned (a search never fails because of it) and the next call tries
+    /// again. Reads the database: not for the UI thread.
     pub fn search_library(&self, now_ms: i64) -> Arc<SearchLibrary> {
-        let mut c = self.search.cached.lock().unwrap_or_else(|e| e.into_inner());
-        let c = &mut *c;
-        match self.refresh_library(c, now_ms) {
-            Ok(lib) => lib,
-            Err(_) => c.library.clone().unwrap_or_default(),
-        }
+        let mut c = self.search.0.lock().unwrap_or_else(|e| e.into_inner());
+        self.refresh_library(&mut c, now_ms).unwrap_or_else(|_| {
+            *c = Cached::default();
+            Arc::default()
+        })
+    }
+
+    /// Gives the memory of the index back (personal search was switched off).
+    pub fn release_search_library(&self) {
+        *self.search.0.lock().unwrap_or_else(|e| e.into_inner()) = Cached::default();
+    }
+
+    /// Counters of the sources and the newest play.
+    fn library_state(&self) -> anyhow::Result<(Vec<i64>, i64)> {
+        let conn = self.conn();
+        let revision = conn
+            .prepare_cached("SELECT n FROM library_revision ORDER BY source")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let last = conn
+            .prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM plays")?
+            .query_row([], |r| r.get(0))?;
+        Ok((revision, last))
     }
 
     fn refresh_library(&self, c: &mut Cached, now_ms: i64) -> anyhow::Result<Arc<SearchLibrary>> {
-        let generation = self.search.generation.load(Ordering::Acquire);
-        // Signatures are read before the rows: a change in between is seen by the next call.
-        let muted = self.muted_keys()?;
-        c.stale |= c.muted != muted || c.generation != generation;
-        for (i, source) in SOURCE.iter().enumerate() {
-            let sig: String = self
-                .conn()
-                .prepare_cached(source.signature)?
-                .query_row([], |r| r.get(0))?;
-            if c.signatures[i].as_ref() != Some(&sig) {
-                c.stale = true;
-                c.signatures[i] = None;
-                c.rows[i] = (source.load)(self)?;
-                c.signatures[i] = Some(sig);
-            }
-        }
-        if let Some(lib) = &c.library
-            && !c.stale
+        // Read before the rows: a change in between is seen by the next call.
+        let (revision, last_play) = self.library_state()?;
+        if let Some(lib) = &mut c.library
+            && c.revision == revision
+            && last_play >= c.last_play
             && now_ms.saturating_sub(c.built_at).abs() < REWEIGH_MS
         {
+            if last_play > c.last_play {
+                // Copied only when a search still holds the previous state.
+                let lib = Arc::make_mut(lib);
+                let known = lib.songs.len();
+                let mut taste = std::mem::take(&mut lib.taste);
+                let profile = Arc::make_mut(&mut taste);
+                c.last_play = self.read_table(lib, profile, &PLAYS, c.last_play, c.built_at)?;
+                lib.taste = taste;
+                if lib.songs.len() > known {
+                    lib.index_words(known);
+                }
+            }
             return Ok(Arc::clone(lib));
         }
-        let mut lib = SearchLibrary::build(&c.rows, now_ms);
-        lib.hidden = muted.0.iter().cloned().collect();
-        lib.blocked = muted.1.iter().map(|k| k.as_str().into()).collect();
+        // The old index goes first: a phone should not hold two.
+        *c = Cached::default();
+        let mut lib = self.muted_library()?;
+        let mut taste = TasteBuilder::default();
+        for table in &TABLES {
+            self.read_table(&mut lib, &mut taste, table, i64::MIN, now_ms)?;
+        }
+        self.read_mirror(&mut lib, &mut taste)?;
+        let last_play = self.read_table(&mut lib, &mut taste, &PLAYS, i64::MIN, now_ms)?;
+        lib.taste = Arc::new(taste.finish());
+        lib.songs.shrink_to_fit();
+        lib.chain.shrink_to_fit();
+        lib.index_words(0);
         let lib = Arc::new(lib);
-        c.muted = muted;
-        c.built_at = now_ms;
-        c.generation = generation;
-        c.stale = false;
-        c.library = Some(Arc::clone(&lib));
+        *c = Cached {
+            revision,
+            last_play: last_play.max(0),
+            built_at: now_ms,
+            library: Some(Arc::clone(&lib)),
+        };
         Ok(lib)
     }
 
-    /// Hidden artist keys and blocked song keys (both lists are short).
-    fn muted_keys(&self) -> anyhow::Result<(Vec<String>, Vec<String>)> {
-        let mut hidden = Vec::new();
+    /// An empty library that knows the hidden artists and blocked songs (both lists are short).
+    fn muted_library(&self) -> anyhow::Result<SearchLibrary> {
+        let mut lib = SearchLibrary::default();
         for h in self.hidden_artists()? {
-            hidden.extend(hidden_artist_key(None, &h.name));
-            hidden.push(h.key);
+            lib.hidden_names.insert(fold_search(&h.name).into());
+            lib.hidden_ids.extend(h.id.map(Box::<str>::from));
         }
         let conn = self.conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT provider || char(10) || id FROM blocked_tracks ORDER BY provider, id",
-        )?;
-        let blocked = stmt
-            .query_map([], |r| r.get(0))?
+        let mut stmt =
+            conn.prepare_cached("SELECT provider || char(10) || id FROM blocked_tracks")?;
+        lib.blocked = stmt
+            .query_map([], |r| Ok(r.get::<_, String>(0)?.into()))?
             .collect::<Result<_, _>>()?;
-        Ok((hidden, blocked))
+        Ok(lib)
     }
 
-    /// Reads one table in pages (`sql`: key, provider, id, json, time, quiet).
-    fn rows_of(
+    /// Adds the rows of one table after `after`, in pages; returns the last key read.
+    fn read_table(
         &self,
-        table: &'static str,
-        sql: &str,
-        how: fn(bool) -> How,
-    ) -> anyhow::Result<Vec<Row>> {
-        let mut out: Vec<Row> = Vec::new();
-        // The same song is often in several rows (plays, lists): parsed once.
-        let mut metas: HashMap<Box<str>, Option<Arc<SongMeta>>> = HashMap::new();
-        let mut after = i64::MIN;
+        lib: &mut SearchLibrary,
+        taste: &mut impl TasteSink,
+        &(table, meaning, sql): &Table,
+        mut after: i64,
+        now_ms: i64,
+    ) -> anyhow::Result<i64> {
+        let mut total = 0;
         loop {
             let conn = self.conn();
             let mut stmt = conn.prepare_cached(sql)?;
@@ -644,109 +701,136 @@ impl Store {
                 ) else {
                     continue;
                 };
-                let meta = metas
-                    .entry(id_key(provider, id))
-                    .or_insert_with(|| SongMeta::parse(provider, id, json).map(Arc::new));
-                if let Some(meta) = meta {
-                    out.push(Row {
-                        meta: Arc::clone(meta),
-                        loc: Loc::Row(table, after),
-                        how: how(r.get(5)?),
-                        at: r.get(4)?,
-                    });
-                }
+                // Known songs are not parsed again: all their rows share one text.
+                let song = match lib.song_of(provider, id) {
+                    Some(i) => i,
+                    None => {
+                        let Some((text, artists)) = read_json(json) else {
+                            continue;
+                        };
+                        lib.insert(provider, id, text, artists, Loc::Row(table, after))
+                    }
+                };
+                let flag = if r.get(5)? { QUIET } else { meaning };
+                let at: Option<i64> = r.get(4)?;
+                let age = at.map(|at| now_ms.saturating_sub(at.saturating_mul(1000)));
+                lib.note(song, flag, age, taste);
             }
-            if read < PAGE_ROWS || out.len() >= MAX_ROWS {
-                return Ok(out);
+            total += read;
+            if read < PAGE_ROWS || total >= MAX_ROWS {
+                return Ok(after);
             }
         }
     }
 
-    /// The paired computers' library as this device shows it (pending edits included).
-    fn mirror_rows(&self) -> anyhow::Result<Vec<Row>> {
-        let mut out = Vec::new();
-        let row = |t: Track, how: How| Row {
-            meta: Arc::new(SongMeta::of(&t)),
-            loc: Loc::Track(Arc::new(t)),
-            how,
-            at: None,
-        };
+    /// Adds the paired computers' library as this device shows it (pending edits included).
+    fn read_mirror(&self, lib: &mut SearchLibrary, taste: &mut TasteBuilder) -> anyhow::Result<()> {
+        let mut left = MAX_MIRROR_ROWS;
         for host in self.lan_hosts()? {
             let host = host.host_id;
-            let mut files: HashMap<String, Row> = HashMap::new();
+            let mut lists = vec![(MIRROR_LIKED, self.lan_mirror_likes_head(&host, left)?)];
+            left -= lists[0].1.len().min(left);
+            for list in self.lan_effective_playlists_uncounted(&host)?.0 {
+                if left == 0 {
+                    break;
+                }
+                let rows = self.lan_mirror_playlist_entries_head(&host, &list.playlist_id, left)?;
+                left -= rows.len().min(left);
+                lists.push((MIRRORED, rows));
+            }
             let mut after: Option<String> = None;
-            loop {
-                let page = self.lan_mirror_tracks(&host, after.as_deref(), PAGE_ROWS)?;
-                let done = page.len() < PAGE_ROWS || files.len() >= MAX_ROWS;
+            while left > 0 {
+                let page = self.lan_mirror_tracks(&host, after.as_deref(), PAGE_ROWS.min(left))?;
+                let done = page.len() < PAGE_ROWS;
+                left -= page.len();
                 after = page.last().map(|t| t.track_id.clone());
                 for t in page {
-                    let r = row(t.to_track(&host), How::Kept);
-                    files.insert(t.track_id, r);
+                    let song = lib.insert_track(&t.to_track(&host), || Loc::File);
+                    lib.note(song, MIRRORED, None, taste);
                 }
                 if done {
                     break;
                 }
             }
-            let mut push = |jsons: Vec<String>, how: How| {
-                for j in jsons {
-                    match serde_json::from_str::<LanEntry>(&j) {
+            for (flag, rows) in lists {
+                for json in rows {
+                    let song = match serde_json::from_str::<LanEntry>(&json) {
+                        // Files are known by now; an entry of an unknown one is skipped.
                         Ok(LanEntry::Local { track_id }) => {
-                            if let Some(r) = files.get(&track_id) {
-                                out.push(Row { how, ..r.clone() });
-                            }
+                            lib.song_of(LAN_PROVIDER, &lan_track_id(&host, &track_id))
                         }
                         Ok(entry @ LanEntry::Ref { .. }) => {
-                            out.extend(ref_track(entry).map(|t| row(t, how)));
+                            ref_track(entry).map(|t| lib.insert_track(&t, || Loc::Ref(json.into())))
                         }
-                        Err(_) => {}
+                        Err(_) => None,
+                    };
+                    if let Some(song) = song {
+                        lib.note(song, flag, None, taste);
                     }
                 }
-            };
-            push(self.lan_mirror_likes(&host)?, How::Liked);
-            for list in self.lan_effective_playlists_uncounted(&host)?.0 {
-                push(
-                    self.lan_mirror_playlist_entries(&host, &list.playlist_id)?,
-                    How::Listed,
-                );
             }
-            out.extend(files.into_values());
         }
-        for r in self.lan_offline_list(None)? {
-            if r.state != OFFLINE_COMPLETE {
-                continue;
+        for r in self.lan_offline_list(None)?.into_iter().take(left) {
+            if r.state == OFFLINE_COMPLETE {
+                let song = lib.insert_track(&offline_track(r), || Loc::File);
+                lib.note(song, DOWNLOADED, None, taste);
             }
-            let t = plain_track(
-                LAN_PROVIDER.to_string(),
-                lan_track_id(&r.host_id, &r.track_id),
-                r.title,
-                r.artists,
-                r.album,
-                r.duration_ms,
-            );
-            out.push(row(t, How::Downloaded));
         }
-        Ok(out)
+        Ok(())
     }
 
     /// The full track of a library song; `None` when it is gone since the snapshot.
     pub fn search_library_track(&self, lib: &SearchLibrary, song: u32) -> Option<Track> {
         let s = lib.songs.get(song as usize)?;
-        let (table, key) = match &s.loc {
-            Loc::Track(t) => return Some(Track::clone(t)),
-            Loc::Row(table, key) => (table, key),
+        let (provider, id) = lib.id(song);
+        let track = match &s.loc {
+            Loc::Ref(json) => ref_track(serde_json::from_str(json).ok()?)?,
+            Loc::File => {
+                let (host, file) = split_lan_track_id(id)?;
+                match self.lan_mirror_track(host, file).ok().flatten() {
+                    Some(t) => t.to_track(host),
+                    None => offline_track(self.lan_offline_get(host, file).ok().flatten()?),
+                }
+            }
+            // `rowid` is the name of the key of all these tables.
+            Loc::Row(table, key) => self
+                .conn()
+                .prepare_cached(&format!("SELECT json FROM {table} WHERE rowid = ?1"))
+                .and_then(|mut st| {
+                    st.query_row([key], |r| track_from_json(r.get(0)?))
+                        .optional()
+                })
+                .ok()
+                .flatten()?,
         };
-        // `rowid` is the name of the key of all four tables.
-        let track = self
-            .conn()
-            .prepare_cached(&format!("SELECT json FROM {table} WHERE rowid = ?1"))
-            .and_then(|mut st| {
-                st.query_row([key], |r| track_from_json(r.get(0)?))
-                    .optional()
-            })
-            .ok()
-            .flatten()?;
-        (track.provider == *s.meta.provider && track.id == *s.meta.id).then_some(track)
+        (track.provider == provider && track.id == id).then_some(track)
     }
+}
+
+fn read_json(json: &str) -> Option<(SongText, Vec<ArtistKey>)> {
+    if json.len() > MAX_JSON_BYTES {
+        return None;
+    }
+    let t: Lite = serde_json::from_str(json).ok()?;
+    let text = SongText::new(
+        &t.title,
+        t.artists.iter().map(|a| a.name.as_ref()),
+        t.album.as_ref().map(|a| a.name.as_ref()),
+        t.duration_ms,
+    );
+    let artists = artist_keys(t.artists.iter().map(|a| (a.id.as_deref(), a.name.as_ref())));
+    Some((text, artists))
+}
+
+fn offline_track(r: crate::LanOfflineRow) -> Track {
+    plain_track(
+        LAN_PROVIDER.to_string(),
+        lan_track_id(&r.host_id, &r.track_id),
+        r.title,
+        r.artists,
+        r.album,
+        r.duration_ms,
+    )
 }
 
 fn plain_track(
@@ -833,7 +917,7 @@ pub struct SearchChoice {
 
 /// Key of a remembered query: folded, bounded.
 pub(crate) fn choice_query(q: &str) -> String {
-    normalize_name(q).chars().take(MAX_CHOICE_QUERY).collect()
+    fold_search(q).chars().take(MAX_CHOICE_QUERY).collect()
 }
 
 impl Store {
@@ -1046,7 +1130,10 @@ mod tests {
         s.block_track(&track("a", "Lodos", "Mira")).unwrap();
         let lib = s.search_library(NOW_MS);
         assert!(of(&lib, &track("a", "Lodos", "Mira")).muted);
-        assert!(!of(&lib, &track("c", "Lodos", "Mira")).muted);
+        // The blocked copy passes nothing on; the other id keeps its own play.
+        let other = of(&lib, &track("c", "Lodos", "Mira"));
+        assert!(!other.muted && !other.liked);
+        assert!(other.plays > 0.9 && other.artist < 1.5, "{other:?}");
         s.hide_artist(None, "Mira").unwrap();
         let lib = s.search_library(NOW_MS);
         assert!(of(&lib, &track("c", "Lodos", "Mira")).muted);
@@ -1160,24 +1247,133 @@ mod tests {
         let other = s.reopen().unwrap();
         other.like(&track("b", "Lodos", "Arda")).unwrap();
         assert_eq!(found(&s, "lodos", false), ["a", "b"]);
+        assert!(Arc::ptr_eq(
+            &s.search_library(NOW_MS),
+            &other.search_library(NOW_MS)
+        ));
+        let third = Store::open(&dir.path().join("flowy.db")).unwrap();
+        assert!(Arc::ptr_eq(&s.search, &third.search));
     }
 
     #[test]
-    fn a_refresh_that_fails_halfway_is_finished_by_the_next_search() {
+    fn a_refresh_that_fails_halfway_is_repeated_by_the_next_search() {
         let s = Store::open_in_memory().unwrap();
         s.like(&track("a", "Lodos", "Mira")).unwrap();
         assert_eq!(found(&s, "lodos", false), ["a"]);
         s.like(&track("b", "Lodos", "Umay")).unwrap();
-        // Likes are read before the plays, whose table is gone for a moment.
         let rename = |from: &str, to: &str| {
             s.conn()
                 .execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
                 .unwrap()
         };
-        rename("plays", "plays_away");
-        assert_eq!(found(&s, "lodos", false), ["a"], "last known library");
-        rename("plays_away", "plays");
+        // Likes are read before the downloads, whose table is gone for a moment.
+        rename("downloads", "downloads_away");
+        assert!(found(&s, "lodos", false).is_empty());
+        rename("downloads_away", "downloads");
         assert_eq!(found(&s, "lodos", false), ["a", "b"]);
+    }
+
+    /// The counts, largest and summed keys of the tables stay the same in these edits.
+    #[test]
+    fn a_song_that_takes_the_place_of_another_is_seen() {
+        let s = Store::open_in_memory().unwrap();
+        let list = s.create_playlist("Yol", None).unwrap();
+        s.add_to_playlist(
+            list,
+            &[track("a", "Fener", "Mira"), track("b", "Lodos", "Mira")],
+        )
+        .unwrap();
+        assert_eq!(found(&s, "lodos", false), ["b"]);
+        s.remove_from_playlist(list, 1).unwrap();
+        s.add_to_playlist(list, &[track("c", "Poyraz", "Mira")])
+            .unwrap();
+        assert!(found(&s, "lodos", false).is_empty());
+        assert_eq!(found(&s, "poyraz", false), ["c"]);
+
+        let download = |id: &str, title: &str| {
+            s.download_enqueue(&track(id, title, "Umay")).unwrap();
+            s.download_claim_next().unwrap();
+            s.audio_cache_register(id, "p", id, "m4a", 1, None).unwrap();
+            s.download_finish("p", id, id, 1).unwrap();
+        };
+        download("d", "Kelebek");
+        assert_eq!(found(&s, "kelebek", false), ["d"]);
+        s.download_remove("p", "d").unwrap();
+        download("e", "Yankı");
+        assert!(found(&s, "kelebek", false).is_empty());
+        assert_eq!(found(&s, "yanki", false), ["e"]);
+        // A deleted list takes its rows along (foreign key).
+        s.delete_playlist(list).unwrap();
+        assert!(found(&s, "poyraz", false).is_empty());
+    }
+
+    #[test]
+    fn a_play_is_added_to_the_index_and_equals_a_fresh_build() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&track("a", "Lodos", "Mira")).unwrap();
+        s.record_play(&track("a", "Lodos", "Mira"), NOW - DAY)
+            .unwrap();
+        let revision = || s.library_state().unwrap().0;
+        s.search_library(NOW_MS);
+        let before = revision();
+        s.record_play(&track("a", "Lodos", "Mira"), NOW).unwrap();
+        s.record_play(&track("n", "Kara Lodos", "Umay"), NOW)
+            .unwrap();
+        assert_eq!(revision(), before, "a play does not ask for a new build");
+        assert_eq!(found(&s, "lodos", false), ["a", "n"]);
+        assert_eq!(found(&s, "karalodos", false), ["n"]);
+        let grown = s.search_library(NOW_MS);
+        s.release_search_library();
+        let built = s.search_library(NOW_MS);
+        assert!(!Arc::ptr_eq(&grown, &built));
+        for id in ["a", "n"] {
+            let of = |l: &SearchLibrary| l.song_signals(l.song_of("p", id).unwrap());
+            let (g, b) = (of(&grown), of(&built));
+            assert!((g.plays - b.plays).abs() < 1e-3, "{g:?} {b:?}");
+            assert!((g.artist - b.artist).abs() < 1e-3, "{g:?} {b:?}");
+            assert_eq!(g.liked, b.liked);
+        }
+        // Removing a play is a change.
+        s.clear_history().unwrap();
+        assert_eq!(found(&s, "lodos", false), ["a"]);
+    }
+
+    #[test]
+    fn trimming_the_oldest_plays_is_not_a_change() {
+        let s = Store::open_in_memory().unwrap();
+        s.conn()
+            .execute(
+                "INSERT INTO plays (seq, provider, id, json, at) VALUES (1, 'p', 'old', '{}', 1)",
+                [],
+            )
+            .unwrap();
+        s.conn()
+            .execute(
+                "INSERT INTO plays (seq, provider, id, json, at) VALUES (?1, 'p', 'x', '{}', 1)",
+                [crate::history::MAX_PLAYS],
+            )
+            .unwrap();
+        let before = s.library_state().unwrap().0;
+        s.record_play(&track("a", "Lodos", "Mira"), NOW).unwrap();
+        let left: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM plays", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 2, "the oldest row was trimmed");
+        assert_eq!(s.library_state().unwrap().0, before);
+        s.remove_play(crate::history::MAX_PLAYS + 1).unwrap();
+        assert_ne!(s.library_state().unwrap().0, before);
+    }
+
+    #[test]
+    fn only_likes_and_lists_of_this_device_are_shareable() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&track("liked", "Lodos", "Mira")).unwrap();
+        s.record_play(&track("played", "Lodos", "Umay"), NOW)
+            .unwrap();
+        let lib = s.search_library(NOW_MS);
+        let shareable = |id: &str| lib.is_shareable(lib.song_of("p", id).unwrap());
+        assert!(shareable("liked") && !shareable("played"));
     }
 
     fn clocked() -> (Store, Arc<AtomicI64>) {

@@ -13,11 +13,11 @@
 //! 4. **Score** inside the tier (the `W_*` weights), then the provider's order.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use flowy_plugin_api::Track;
 
-use crate::taste::{fold_char, normalize_name};
+use crate::search_fold::fold_search;
 
 // ---- weights --------------------------------------------------------------------------------
 
@@ -55,8 +55,13 @@ pub(crate) const CHOICE_MIN: f32 = 0.1;
 const CHOICE_SURE: f32 = 1.6;
 
 /// Two recordings with the same title, version and artist are one song when their lengths are
-/// this close (a video often has a few seconds of intro). An unmarked live take differs more.
+/// this close. An unmarked live take differs more.
 const SAME_SONG_TOLERANCE_MS: u64 = 10_000;
+/// A clip has an intro or an outro around the same recording.
+const SAME_SONG_VIDEO_TOLERANCE_MS: u64 = 60_000;
+/// When only the artist lists differ (a solo take or a duet under one name) the lengths must
+/// be known and practically equal.
+const SAME_SONG_ARTIST_TOLERANCE_MS: u64 = 3_000;
 
 /// Bounds the matching work for absurdly long titles and queries.
 const MAX_TOKENS: usize = 24;
@@ -92,7 +97,6 @@ const VERSION_WORDS: &[(&str, u16, bool)] = &[
     ("unplugged", V_ACOUSTIC, false),
     ("karaoke", V_KARAOKE, true),
     ("nightcore", V_SPED, true),
-    ("sped", V_SPED, false),
     ("spedup", V_SPED, true),
     ("hizlandirilmis", V_SPED, true),
     ("slowed", V_SLOWED, true),
@@ -162,6 +166,33 @@ fn version_flag(word: &str, zone: bool) -> u16 {
         .map_or(0, |(_, f, _)| *f)
 }
 
+/// Version marks of the words of one part of a title (or of the query, `zone`); phrases of two
+/// words ("sped up", "slowed reverb") mark both.
+fn version_marks(words: &[&str], zone: bool) -> Vec<u16> {
+    let last = words.len().saturating_sub(1);
+    let mut marks: Vec<u16> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| version_flag(w, zone || (i > 0 && i == last)))
+        .collect();
+    for i in 1..words.len() {
+        match (words[i - 1], words[i]) {
+            ("sped" | "speed", "up") => {
+                marks[i - 1] = V_SPED;
+                marks[i] = V_SPED;
+            }
+            ("slowed", "reverb") => marks[i] = V_SLOWED,
+            _ => {}
+        }
+    }
+    marks
+}
+
+/// Words that only join the parts of a version note ("Live in Izmir").
+const JOINING_WORDS: &[&str] = &["in", "at", "from", "and", "ve", "the", "by"];
+/// Title words that say the recording is a clip.
+const VIDEO_WORDS: &[&str] = &["video", "videosu", "klip", "klibi", "clip", "mv"];
+
 fn is_year(w: &str) -> bool {
     w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit())
 }
@@ -178,6 +209,10 @@ pub struct SongText {
     feat: Box<str>,
     album: Box<str>,
     versions: u16,
+    /// What tells two versions of one kind apart ("dj ali" of "Dj Ali Remix", "izmir" of
+    /// "Live in Izmir"), folded words.
+    detail: Box<str>,
+    video: bool,
     duration_ms: Option<u64>,
 }
 
@@ -190,7 +225,7 @@ impl SongText {
     ) -> SongText {
         let mut names = String::new();
         for a in artists.into_iter().take(10) {
-            let n = normalize_name(a.trim().trim_end_matches(" - Topic"));
+            let n = fold_search(a.trim().trim_end_matches(" - Topic"));
             if n.is_empty() {
                 continue;
             }
@@ -229,6 +264,7 @@ impl SongText {
         let (main, zones) = split_zones(title);
         let split = !zones.is_empty();
         let mut feat = String::new();
+        let mut detail = String::new();
         let mut kept: Vec<&str> = Vec::new();
         let mut first = "";
         for (i, part) in std::iter::once(&main).chain(&zones).enumerate() {
@@ -241,22 +277,38 @@ impl SongText {
                 push_words(&mut feat, &words[1..]);
                 continue;
             }
-            // "Title feat. Somebody" and "Title Official Video" without brackets.
+            // "Title feat. Somebody" without brackets.
             if let Some(p) = words.iter().skip(1).position(|w| FEAT_WORDS.contains(w)) {
                 push_words(&mut feat, &words[p + 2..]);
                 words.truncate(p + 1);
             }
-            if let Some(p) = words.iter().skip(1).position(|w| *w == "official") {
-                words.truncate(p + 1);
+            // "Title Official Video" without brackets; "My Official Story" stays whole.
+            if let Some(p) = (1..words.len().saturating_sub(1))
+                .find(|&p| words[p] == "official" && NOISE_WORDS.contains(&words[p + 1]))
+            {
+                let end = (p..words.len())
+                    .find(|&e| !NOISE_WORDS.contains(&words[e]))
+                    .unwrap_or(words.len());
+                self.video |= words[p..end].iter().any(|w| VIDEO_WORDS.contains(w));
+                words.drain(p..end);
             }
-            let last = words.len() - 1;
-            let flag = |j: usize, w: &str| version_flag(w, zone || (j > 0 && j == last));
-            let flags = words.iter().enumerate().fold(0, |f, (j, w)| f | flag(j, w));
+            let marks = version_marks(&words, zone);
+            let flags = marks.iter().fold(0, |f, m| f | m);
             if zone && flags != 0 {
                 self.versions |= flags;
+                let rest: Vec<&str> = words
+                    .iter()
+                    .zip(&marks)
+                    .filter(|(w, m)| {
+                        **m == 0 && !NOISE_WORDS.contains(w) && !JOINING_WORDS.contains(w)
+                    })
+                    .map(|(w, _)| *w)
+                    .collect();
+                push_words(&mut detail, &rest);
                 continue;
             }
             if zone && words.iter().all(|w| NOISE_WORDS.contains(w) || is_year(w)) {
+                self.video |= words.iter().any(|w| VIDEO_WORDS.contains(w));
                 continue;
             }
             if first.is_empty() {
@@ -270,9 +322,9 @@ impl SongText {
             kept.extend(
                 words
                     .iter()
-                    .enumerate()
-                    .filter(|(j, w)| flag(*j, w) == 0)
-                    .map(|(_, w)| *w),
+                    .zip(&marks)
+                    .filter(|(_, m)| **m == 0)
+                    .map(|(w, _)| *w),
             );
             if kept.len() == before {
                 // The title is nothing but such a word ("Remix"): it is the title.
@@ -287,6 +339,7 @@ impl SongText {
             kept.join(" ").into()
         };
         self.feat = feat.into();
+        self.detail = detail.into();
     }
 
     fn title_words(&self) -> impl Iterator<Item = &str> {
@@ -313,35 +366,74 @@ impl SongText {
         self.album.split(' ').filter(|w| !w.is_empty())
     }
 
+    fn detail_words(&self) -> impl Iterator<Item = &str> {
+        self.detail.split(' ').filter(|w| !w.is_empty())
+    }
+
     /// Every word a query can find this song by.
     pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
         self.title_words()
             .chain(self.artist_words())
             .chain(self.album_words())
+            .chain(self.detail_words())
     }
 
-    /// The same song, possibly under another id: equal title and version, a shared artist and
-    /// close lengths. A live, remix or cover recording is another song.
+    /// Everybody credited, in the artist list or inside the title.
+    fn credits(&self) -> BTreeSet<&str> {
+        self.artist_words().collect()
+    }
+
+    /// The same recording, possibly under another id: equal title and version, the same people
+    /// and close lengths. Another remix, concert or cover, or a take with a guest, is another
+    /// song.
     pub fn same_song(&self, other: &SongText) -> bool {
-        self.versions == other.versions
-            && !self.title.is_empty()
-            && self.title == other.title
-            && self
+        if self.versions != other.versions
+            || self.title.is_empty()
+            || self.title != other.title
+            || self.detail_words().collect::<BTreeSet<_>>()
+                != other.detail_words().collect::<BTreeSet<_>>()
+            || !self
                 .artist_names()
                 .any(|a| other.artist_names().any(|b| a == b))
-            && match (self.duration_ms, other.duration_ms) {
-                (Some(a), Some(b)) => a.abs_diff(b) <= SAME_SONG_TOLERANCE_MS,
-                _ => true,
-            }
+        {
+            return false;
+        }
+        let (a, b) = (self.credits(), other.credits());
+        let guests = |s: &SongText, of: &BTreeSet<&str>| {
+            s.feat.split(' ').all(|w| w.is_empty() || of.contains(w))
+        };
+        if !guests(self, &b) || !guests(other, &a) {
+            return false;
+        }
+        let gap = match (self.duration_ms, other.duration_ms) {
+            (Some(a), Some(b)) => Some(a.abs_diff(b)),
+            _ => None,
+        };
+        if a != b {
+            return gap.is_some_and(|g| g <= SAME_SONG_ARTIST_TOLERANCE_MS);
+        }
+        let most = if self.video || other.video {
+            SAME_SONG_VIDEO_TOLERANCE_MS
+        } else {
+            SAME_SONG_TOLERANCE_MS
+        };
+        gap.is_none_or(|g| g <= most)
+    }
+
+    /// A plain upload of the song rather than a clip (the better copy of two provider rows).
+    pub fn is_clip(&self) -> bool {
+        self.video
     }
 
     /// Text that identifies the song independent of its id (what a remembered choice stores).
     pub fn identity(&self) -> String {
         format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}|{}",
             self.title,
             self.versions,
-            self.artist_names().next().unwrap_or("")
+            self.detail,
+            self.artist_names().next().unwrap_or(""),
+            self.feat
         )
     }
 
@@ -397,7 +489,7 @@ fn split_zones(s: &str) -> (String, Vec<String>) {
         }
         after_space = c == ' ';
     }
-    let mut it = parts.into_iter().map(|p| normalize_name(&p));
+    let mut it = parts.into_iter().map(|p| fold_search(&p));
     let main = it.next().unwrap_or_default();
     (main, it.filter(|p| !p.is_empty()).collect())
 }
@@ -411,6 +503,9 @@ pub struct Query {
     words: Vec<String>,
     /// The word may be missing from a result (filler, or a suffix after an apostrophe).
     optional: Vec<bool>,
+    /// Version marks of the words ("remix", "sped" + "up").
+    marks: Vec<u16>,
+    /// The words that must be there, written as one.
     joined: String,
     wants_album: bool,
 }
@@ -419,23 +514,17 @@ impl Query {
     pub fn new(q: &str) -> Query {
         let mut words: Vec<String> = Vec::new();
         let mut optional: Vec<bool> = Vec::new();
-        let mut word = String::new();
         // "Mira'nın lodosu": what follows an apostrophe is a suffix, not a word to look for.
-        let mut suffix = false;
-        for c in q.chars().chain([' ']) {
-            let Some(f) = fold_char(c) else { continue };
-            if f.is_alphanumeric() {
-                word.push(f);
-                continue;
+        for (i, part) in q.split(['\'', '\u{2019}']).enumerate() {
+            let suffix = i > 0 && part.chars().next().is_some_and(char::is_alphanumeric);
+            for (j, w) in fold_search(part).split(' ').enumerate() {
+                if w.is_empty() {
+                    continue;
+                }
+                let filler = FILLER_WORDS.contains(&w) || ALBUM_WORDS.contains(&w);
+                optional.push(filler || (suffix && j == 0 && w.chars().count() <= 4));
+                words.push(w.to_string());
             }
-            if !word.is_empty() {
-                let w = std::mem::take(&mut word);
-                let filler =
-                    FILLER_WORDS.contains(&w.as_str()) || ALBUM_WORDS.contains(&w.as_str());
-                optional.push(filler || (suffix && w.chars().count() <= 4));
-                words.push(w);
-            }
-            suffix = matches!(c, '\'' | '\u{2019}');
         }
         words.truncate(MAX_TOKENS);
         optional.truncate(MAX_TOKENS);
@@ -447,11 +536,18 @@ impl Query {
             .iter()
             .zip(&optional)
             .any(|(w, o)| *o && ALBUM_WORDS.contains(&w.as_str()));
+        let marks = version_marks(&words.iter().map(String::as_str).collect::<Vec<_>>(), true);
         Query {
-            text: normalize_name(q),
-            joined: words.concat(),
+            text: fold_search(q),
+            joined: words
+                .iter()
+                .zip(&optional)
+                .filter(|(_, o)| !**o)
+                .map(|(w, _)| w.as_str())
+                .collect(),
             words,
             optional,
+            marks,
             wants_album,
         }
     }
@@ -477,8 +573,11 @@ impl Query {
     /// version mark instead, so it is left out unless it is all there is.
     pub(crate) fn index_words(&self) -> Vec<&str> {
         let plain: Vec<&str> = self
-            .required()
-            .filter(|w| version_flag(w, true) == 0)
+            .words
+            .iter()
+            .zip(self.optional.iter().zip(&self.marks))
+            .filter(|(_, (optional, mark))| !**optional && **mark == 0)
+            .map(|(w, _)| w.as_str())
             .collect();
         if plain.is_empty() {
             self.required().collect()
@@ -506,12 +605,17 @@ enum WordMatch {
 }
 
 /// Fewest letters of an unfinished word that is still looked up.
-pub(crate) const MIN_PREFIX: usize = 2;
+const MIN_PREFIX: usize = 2;
+
+/// Counted in characters: one Cyrillic or Japanese letter is not yet the beginning of a word.
+pub(crate) fn is_prefix_long(typed: &str) -> bool {
+    typed.chars().nth(MIN_PREFIX - 1).is_some()
+}
 
 fn match_word(typed: &str, word: &str) -> Option<WordMatch> {
     if typed == word {
         Some(WordMatch::Exact)
-    } else if typed.len() >= MIN_PREFIX && word.starts_with(typed) {
+    } else if word.starts_with(typed) && is_prefix_long(typed) {
         Some(WordMatch::Prefix)
     } else {
         is_typo(typed, word).then_some(WordMatch::Typo)
@@ -619,8 +723,8 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
     let mut wanted = 0u16;
     let mut names_artist = false;
     let mut by_version = false;
-    for (w, f) in q.words.iter().zip(&mut found) {
-        let flag = version_flag(w, true);
+    for ((w, flag), f) in q.words.iter().zip(&q.marks).zip(&mut found) {
+        let flag = *flag;
         wanted |= flag;
         if f.is_some() {
             continue;
@@ -632,6 +736,11 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
         }
         if flag & s.versions != 0 {
             by_version = true;
+            *f = Some(WordMatch::Exact);
+            continue;
+        }
+        if s.detail_words().any(|d| d == w) {
+            // "dj ali" of "Lodos (Dj Ali Remix)".
             *f = Some(WordMatch::Exact);
             continue;
         }
@@ -827,10 +936,21 @@ pub fn rank_songs(q: &Query, songs: &[Candidate<'_>]) -> Vec<(usize, Place)> {
     let spelled_out = matches
         .iter()
         .any(|m| m.class == TextClass::Full && !m.by_version);
+    // Without knowing that singer a whole title keeps its class only when it is clearly a title
+    // of its own: several artists recorded it, or the user has it ("Kara Sevda" is a song even
+    // though somebody called Sevda sings one called "Kara").
+    let titled: HashSet<(&str, &str)> = songs
+        .iter()
+        .zip(&matches)
+        .filter(|(_, m)| m.class == TextClass::Full && !m.names_artist)
+        .map(|(c, _)| (c.text.title(), c.text.first_artist()))
+        .collect();
     let is_upload = |c: &Candidate<'_>| {
         let title: Vec<&str> = c.text.title_words().collect();
+        let real = c.signals.tier() <= Tier::Own
+            || titled.iter().filter(|(t, _)| *t == c.text.title()).count() > 1;
         named.iter().any(|(name, base, known)| {
-            (*known || *base < c.base)
+            (*known || *base < c.base || !real)
                 && name.split(' ').count() < title.len()
                 && name.split(' ').all(|w| title.contains(&w))
         })
@@ -1041,6 +1161,11 @@ mod tests {
         assert_eq!(t("Live Forever"), "live forever");
         assert_eq!(t("Arda Velin (Official Video)"), "arda velin");
         assert_eq!(t("(Kuzey) Rüzgarı"), "ruzgari kuzey");
+        assert_eq!(t("My Official Story"), "my official story");
+        assert_eq!(t("Kırık Pusula Official Remix"), "kirik pusula");
+        assert_eq!(t("Kırık Pusula Sped Up"), "kirik pusula");
+        assert_eq!(t("Kırık Pusula (Slowed + Reverb)"), "kirik pusula");
+        assert_eq!(t("Speed Up"), "speed up");
         assert_eq!(t("!!!"), "");
     }
 
@@ -1065,6 +1190,25 @@ mod tests {
             ("lodos remix", "Lodos (Remix)", "X", TextClass::Full),
             ("lodos remix", "Lodos", "X", TextClass::Weak),
             ("lodos canlı", "Lodos (Live)", "X", TextClass::Full),
+            ("lodos sped up", "Lodos Sped Up", "X", TextClass::Full),
+            ("lodos sped up", "Lodos", "X", TextClass::Weak),
+            (
+                "lodos dj ali remix",
+                "Lodos (Dj Ali Remix)",
+                "X",
+                TextClass::Full,
+            ),
+            (
+                "lodos dj ali remix",
+                "Lodos (Dj Veli Remix)",
+                "X",
+                TextClass::Weak,
+            ),
+            ("bir tanem şarkısı", "Birtanem", "X", TextClass::Full),
+            ("birtanem'in", "Bir Tanem", "X", TextClass::Full),
+            ("м", "Мост", "X", TextClass::Weak),
+            ("мо", "Мост", "X", TextClass::Close),
+            ("夜", "夜の港", "X", TextClass::Weak),
         ] {
             assert_eq!(class(q, title, artist), want, "{q} / {title} / {artist}");
         }
@@ -1103,6 +1247,36 @@ mod tests {
         assert!(!base.same_song(&s("Lodos (Cover)", "Mira", 200_000)));
         assert!(!base.same_song(&s("Lodos", "Başkası", 200_000)));
         assert!(!base.same_song(&s("Lodos", "Mira", 260_000)));
+        // A clip may be longer; an unmarked take may not.
+        assert!(base.same_song(&s("Lodos (Official Video)", "Mira", 240_000)));
+        for other in [
+            "Lodos (Official Video) (Dj Ali Remix)",
+            "Lodos Official Remix",
+            "Lodos Sped Up",
+            "Lodos (Slowed)",
+            "Lodos (feat. Arda)",
+        ] {
+            assert!(!base.same_song(&s(other, "Mira", 200_000)), "{other}");
+        }
+        for (a, b) in [
+            ("Lodos (Dj Ali Remix)", "Lodos (Dj Veli Remix)"),
+            ("Lodos (Live in Izmir)", "Lodos (Live in Ankara)"),
+            ("Lodos (Canlı 2019)", "Lodos (Canlı 2021)"),
+        ] {
+            assert!(!s(a, "Mira", 200_000).same_song(&s(b, "Mira", 200_000)));
+        }
+        assert!(s("Lodos (Live at Izmir)", "Mira", 1_000).same_song(&s(
+            "Lodos (İzmir Canlı)",
+            "Mira",
+            1_000
+        )));
+        // The guest in the title or in the artist list is the same guest.
+        let duet = SongText::new("Lodos", ["Mira", "Arda"], None, Some(200_000));
+        assert!(duet.same_song(&s("Lodos (feat. Arda)", "Mira", 200_000)));
+        // One name missing from a list: only when the lengths are practically equal.
+        assert!(duet.same_song(&s("Lodos", "Mira", 201_000)));
+        assert!(!duet.same_song(&s("Lodos", "Mira", 209_000)));
+        assert!(!duet.same_song(&song("Lodos", "Mira")));
     }
 
     fn order(q: &str, songs: &[(&str, &str, Signals)]) -> Vec<usize> {
@@ -1212,6 +1386,22 @@ mod tests {
         assert_eq!(list(1.0), [0, 2, 1]);
         assert_eq!(list(2.0), [2, 0, 1]);
         assert_eq!(list(0.05), [0, 1, 2]);
+    }
+
+    #[test]
+    fn an_unknown_singer_named_in_the_query_wins_unless_the_words_are_a_title() {
+        let songs = [
+            ("Poyraz Umay", "Depo", NONE),
+            ("Poyraz", "Selim", NONE),
+            ("Poyraz", "Umay", NONE),
+        ];
+        assert_eq!(order("poyraz umay", &songs)[0], 2);
+        let songs = [
+            ("Kara Sevda", "Naz", NONE),
+            ("Kara Sevda", "Bora", NONE),
+            ("Kara", "Sevda", NONE),
+        ];
+        assert_eq!(order("kara sevda", &songs), [0, 1, 2]);
     }
 
     #[test]

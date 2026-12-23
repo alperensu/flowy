@@ -172,6 +172,8 @@ export struct MenuEntry {
 
 // Hızlı arama paleti satırı.
 export struct PaletteItem {
+    // Satırın neyi açtığı ("song:…", "artist:…"): basılan satır bununla bulunur.
+    key: string,
     kind: string,
     title: string,
     subtitle: string,
@@ -449,6 +451,9 @@ export global SearchState {
     // Sonuçlar gösterildikten sonra kaydırıldı ya da dokunuldu: ağ sonucu gelince satırlar yer
     // değiştirmez, yeniler sona eklenir. Yeni aramada Rust sıfırlar.
     in-out property <bool> touched;
+    // Son basılan (ya da klavyeyle seçilen) satırın anahtarı: eylem sıraya değil, bu şarkıya
+    // uygulanır.
+    in-out property <string> pressed-key;
     callback more();
     // Rust arama kutusuna odak ister (sayfa açılınca).
     in-out property <int> focus-seq;
@@ -465,8 +470,10 @@ export global PaletteState {
     in-out property <int> selected: -1;
     // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
     in-out property <int> status: 0;
-    // Liste kaydırıldı: ağ sonucu gelince satırlar yer değiştirmez.
+    // Basıldı, üzerinde gezildi ya da kaydırıldı: ağ sonucu gelince satırlar yer değiştirmez.
     in-out property <bool> touched;
+    // Basılan satırın anahtarı (`PaletteItem.key`); klavyeyle seçimde boş.
+    in-out property <string> pressed-key;
     callback show();
     callback edited(string);
     callback activate(int);

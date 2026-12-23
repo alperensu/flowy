@@ -8,7 +8,7 @@ use crate::library::track_from_json;
 
 const MAX_SEARCHES: i64 = 20;
 /// Retention: only the most recent plays are kept.
-const MAX_PLAYS: i64 = 10_000;
+pub(crate) const MAX_PLAYS: i64 = 10_000;
 /// Upper bound for `recent_plays`.
 const MAX_RECENT_LIMIT: usize = 10_000;
 

@@ -165,43 +165,41 @@ fn stats_preset(r: StatsRange) -> StatsPreset {
     }
 }
 
-/// Same order as the search page. The user's own matching songs join too (they are the answer
-/// when the network fails), but only those with a YouTube id: the other tools take nothing else.
+/// Same order as the search page. Songs from the likes and playlists join too (they are the
+/// answer when the network fails): the other tools can read those anyway. The history,
+/// downloads and the paired computer only order what the provider sent. Every song has a
+/// YouTube id, the other tools take nothing else.
 async fn personal_search(
     store: &Store,
     query: &str,
     found: Result<SearchResults, String>,
     songs: bool,
 ) -> Result<SearchResults, String> {
+    use flowy_core::Join;
     let usable = |t: &Track| t.provider == flowy_ytmusic::PROVIDER_ID;
-    let (store, query) = (store.clone(), query.to_string());
-    tokio::task::spawn_blocking(move || {
+    let query = query.to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    flowy_core::on_search_thread(store, move |store| {
         let now = flowy_store::unix_now_ms();
-        let mut r = match found {
+        let result = match found {
             Ok(mut r) => {
-                flowy_core::personalize_with_store(
-                    &store,
-                    &mut r,
-                    &query,
-                    now,
-                    flowy_core::Join::Library,
-                );
-                r
+                flowy_core::personalize_with_store(store, &mut r, &query, now, Join::Shareable);
+                r.tracks.retain(usable);
+                Ok(r)
             }
             Err(e) => {
-                let mut own = flowy_core::library_results(&store, &query, now);
+                let mut own = flowy_core::own_results(store, &query, now, Join::Shareable);
                 own.tracks.retain(usable);
                 if !songs || own.tracks.is_empty() {
-                    return Err(e);
+                    Err(e)
+                } else {
+                    Ok(own)
                 }
-                own
             }
         };
-        r.tracks.retain(usable);
-        Ok(r)
-    })
-    .await
-    .map_err(|_| "search failed".to_string())?
+        let _ = tx.send(result);
+    });
+    rx.await.map_err(|_| "search failed".to_string())?
 }
 
 pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Value, String> {
@@ -776,6 +774,12 @@ mod tests {
         };
         st.like(&named("ccccccccccc", "ytmusic")).unwrap();
         st.like(&named("ddddddddddd", "local")).unwrap();
+        // Dinleme geçmişi başka programlara açılmaz.
+        st.record_play(
+            &named("eeeeeeeeeee", "ytmusic"),
+            flowy_store::unix_now_ms() / 1000,
+        )
+        .unwrap();
         let found = || SearchResults {
             tracks: vec![
                 named("aaaaaaaaaaa", "ytmusic"),

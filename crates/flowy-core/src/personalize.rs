@@ -25,14 +25,22 @@ const MAX_JOINED: usize = 30;
 pub enum Join {
     /// The user's own matching songs join the results.
     Library,
+    /// Only songs from the likes and playlists of this device join: what an MCP client can read
+    /// with its other tools. History, downloads and the paired computer stay private.
+    Shareable,
     /// Only reorder what the provider sent (further pages of a list already shown).
     None,
 }
 
+/// Whether the setting is on. Off, the index is dropped too.
 fn enabled(store: &Store) -> bool {
-    store
+    let on = store
         .get::<bool>(SEARCH_PERSONALIZE_KEY)
-        .unwrap_or(SEARCH_PERSONALIZE_DEFAULT)
+        .unwrap_or(SEARCH_PERSONALIZE_DEFAULT);
+    if !on {
+        store.release_search_library();
+    }
+    on
 }
 
 /// The section "Best result" shows when nothing is personalized: the first one with results.
@@ -65,9 +73,15 @@ pub fn personalize_with_store(
         return first_kind(results);
     }
     let lib = store.search_library(now_ms);
-    let choices = store.search_choices(query).unwrap_or_default();
+    // A blocked song is no longer a choice, whatever was picked before.
+    let mut choices = store.search_choices(query).unwrap_or_default();
+    choices.retain(|c| !lib.is_blocked(&c.provider, &c.id));
     let songs = rank_tracks(store, &lib, &choices, &q, results, join);
-    let chosen = |kind: ChoiceKind, id: &str| {
+    // Nothing lifts a hidden artist, or an album or list of theirs.
+    let chosen = |kind: ChoiceKind, id: &str, hidden: bool| {
+        if hidden {
+            return 0.0;
+        }
         choices
             .iter()
             .filter(|c| c.kind == kind && c.id == id)
@@ -81,7 +95,11 @@ pub fn personalize_with_store(
         .map(|a| NamedItem {
             text: SongText::new(&a.name, [], None, None),
             weight: lib.weight(Some(&a.id), &a.name),
-            chosen: chosen(ChoiceKind::Artist, &a.id),
+            chosen: chosen(
+                ChoiceKind::Artist,
+                &a.id,
+                lib.is_hidden(Some(&a.id), &a.name),
+            ),
         })
         .collect();
     let artists = reorder(&q, &mut results.artists, artists);
@@ -100,7 +118,13 @@ pub fn personalize_with_store(
                 .iter()
                 .map(|x| lib.weight(x.id.as_deref(), &x.name))
                 .fold(0.0, f32::max),
-            chosen: chosen(ChoiceKind::Album, &a.id),
+            chosen: chosen(
+                ChoiceKind::Album,
+                &a.id,
+                a.artists
+                    .iter()
+                    .any(|x| lib.is_hidden(x.id.as_deref(), &x.name)),
+            ),
         })
         .collect();
     let albums = reorder(&q, &mut results.albums, albums);
@@ -111,7 +135,11 @@ pub fn personalize_with_store(
             text: SongText::new(&p.title, [], None, None),
             // Playlists carry no artist; an owner named like a known artist counts.
             weight: p.owner.as_deref().map_or(0.0, |o| lib.weight(None, o)),
-            chosen: chosen(ChoiceKind::Playlist, &p.id),
+            chosen: chosen(
+                ChoiceKind::Playlist,
+                &p.id,
+                p.owner.as_deref().is_some_and(|o| lib.is_hidden(None, o)),
+            ),
         })
         .collect();
     let playlists = reorder(&q, &mut results.playlists, playlists);
@@ -149,6 +177,7 @@ struct Entry {
     base: usize,
 }
 
+/// How often the song was picked for this query, under this id or another.
 fn choice_weight(choices: &[SearchChoice], provider: &str, id: &str, text: &SongText) -> f32 {
     let song = text.identity();
     choices
@@ -184,7 +213,9 @@ fn rank_tracks(
             }
         })
         .collect();
-    if join == Join::Library {
+    merge_repeats(lib, &mut entries);
+    if join != Join::None {
+        let usable = |s: &u32| join == Join::Library || lib.is_shareable(*s);
         let mut own = lib.find(q, false);
         // Misspelled? Only when nothing carries the words as typed: "yara" is not a slip for
         // "para" while there are songs called "Yara".
@@ -194,6 +225,7 @@ fn rank_tracks(
         {
             own = lib.find(q, true);
         }
+        own.retain(usable);
         own.sort_by_cached_key(|&s| lib.keep_order(s));
         join_own(lib, choices, own, &mut entries);
     }
@@ -211,10 +243,7 @@ fn rank_tracks(
     let mut out = Vec::with_capacity(order.len());
     for (i, place) in order {
         let Some(e) = slots[i].take() else { continue };
-        let own = e
-            .song
-            .filter(|_| e.track.is_none() || join == Join::Library);
-        let track = match (own, e.track) {
+        let track = match (e.song, e.track) {
             (Some(s), None) => {
                 if joined == MAX_JOINED {
                     continue;
@@ -261,34 +290,42 @@ fn join_own(
             .or_default()
             .push(i);
     }
-    let mut dropped: HashSet<usize> = HashSet::new();
     for s in own {
-        if lib.is_blocked(s) {
+        let (provider, id) = lib.id(s);
+        if lib.is_blocked(provider, id) {
             continue;
         }
-        let (provider, id) = lib.id(s);
         if !ids.insert((provider.to_string(), id.to_string())) {
             continue;
         }
         let text = lib.text(s);
-        let same: Vec<usize> = titles
+        let same = titles
             .get(text.title())
             .into_iter()
             .flatten()
             .copied()
-            .filter(|&i| !dropped.contains(&i) && entries[i].text.same_song(text))
-            .collect();
-        if let Some((&first, rest)) = same.split_first() {
-            // A provider row that already is one of the user's ids stays as it is.
-            let e = &mut entries[first];
+            .find(|&i| entries[i].text.same_song(text));
+        if let Some(i) = same {
+            // A row that already is one of the user's ids stays as it is; a blocked one gives
+            // way to the copy that plays.
+            let e = &mut entries[i];
+            let blocked = e
+                .track
+                .as_ref()
+                .is_some_and(|t| lib.is_blocked(&t.provider, &t.id));
             let known = e
                 .track
                 .as_ref()
                 .is_some_and(|t| lib.has(&t.provider, &t.id));
-            if e.song.is_none() && !known {
+            if e.song.is_none() && (blocked || !known) {
                 e.song = Some(s);
             }
-            dropped.extend(rest);
+            if blocked {
+                e.track = None;
+                let chosen = e.signals.chosen;
+                e.signals = lib.song_signals(s);
+                e.signals.chosen = chosen;
+            }
             continue;
         }
         let mut signals = lib.song_signals(s);
@@ -306,11 +343,36 @@ fn join_own(
             base,
         });
     }
-    let mut i = 0;
-    entries.retain(|_| {
-        i += 1;
-        !dropped.contains(&(i - 1))
-    });
+}
+
+/// The provider often sends one recording twice, as a song and as its clip. One row stays, at
+/// the better of the two places: never a blocked id, then the id the user already has, then the
+/// song rather than the clip.
+fn merge_repeats(lib: &SearchLibrary, entries: &mut Vec<Entry>) {
+    let worse = |e: &Entry| {
+        let t = e.track.as_ref();
+        (
+            t.is_some_and(|t| lib.is_blocked(&t.provider, &t.id)),
+            !t.is_some_and(|t| lib.has(&t.provider, &t.id)),
+            e.text.is_clip() || t.is_some_and(|t| t.album.is_none()),
+            e.base,
+        )
+    };
+    let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
+    for mut e in entries.drain(..) {
+        let Some(k) = kept.iter_mut().find(|k| k.text.same_song(&e.text)) else {
+            kept.push(e);
+            continue;
+        };
+        let base = k.base.min(e.base);
+        let chosen = k.signals.chosen.max(e.signals.chosen);
+        if worse(&e) < worse(k) {
+            std::mem::swap(k, &mut e);
+        }
+        k.base = base;
+        k.signals.chosen = chosen;
+    }
+    *entries = kept;
 }
 
 /// `ours` with the fields only the provider's copy has.
@@ -332,6 +394,11 @@ fn complete(mut ours: Track, theirs: Track) -> Track {
 /// The user's own songs for a query, without any provider: shown at once and offline. Empty
 /// with the setting off.
 pub fn library_results(store: &Store, query: &str, now_ms: i64) -> SearchResults {
+    own_results(store, query, now_ms, Join::Library)
+}
+
+/// [`library_results`], limited to what `join` allows.
+pub fn own_results(store: &Store, query: &str, now_ms: i64, join: Join) -> SearchResults {
     let mut r = SearchResults {
         tracks: vec![],
         albums: vec![],
@@ -339,7 +406,7 @@ pub fn library_results(store: &Store, query: &str, now_ms: i64) -> SearchResults
         playlists: vec![],
     };
     if enabled(store) {
-        personalize_with_store(store, &mut r, query, now_ms, Join::Library);
+        personalize_with_store(store, &mut r, query, now_ms, join);
     }
     r
 }
@@ -466,6 +533,7 @@ mod tests {
         r.tracks[1].view_count = Some(7);
         run(&s, &mut r, "lodos");
         assert_eq!(ids(&r), ["mine", "live", "remix", "1"]);
+        assert!(r.tracks[0].title.contains("Official"));
         assert_eq!(r.tracks[0].view_count, Some(7));
     }
 
@@ -501,6 +569,100 @@ mod tests {
         let mut r = strangers();
         run(&s, &mut r, "lodos");
         assert_eq!(ids(&r), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_blocked_copy_gives_way_to_the_one_that_plays() {
+        let s = store();
+        let bad = track("bad", "Lodos", "Mira");
+        s.like(&bad).unwrap();
+        s.block_track(&bad).unwrap();
+        // The other id gets nothing from the blocked one, not even its remembered choice.
+        remember_song(&s, "lodos", &bad).unwrap();
+        remember_song(&s, "lodos", &bad).unwrap();
+        let sent = || {
+            results(&[
+                ("1", "Lodos", "Yabancı"),
+                ("bad", "Lodos", "Mira"),
+                ("good", "Lodos", "Mira"),
+            ])
+        };
+        let mut r = sent();
+        run(&s, &mut r, "lodos");
+        assert_eq!(ids(&r), ["1", "good"]);
+        // Heard under the good id: that one is the user's.
+        s.record_play(&track("good", "Lodos", "Mira"), NOW_MS / 1000)
+            .unwrap();
+        let mut r = results(&[("1", "Lodos", "Yabancı"), ("bad", "Lodos", "Mira")]);
+        run(&s, &mut r, "lodos");
+        assert_eq!(ids(&r), ["good", "1"]);
+    }
+
+    #[test]
+    fn the_providers_repeats_are_shown_once() {
+        let s = store();
+        let sent = || {
+            let mut r = results(&[
+                ("clip", "Lodos (Official Video)", "Mira"),
+                ("1", "Lodos", "Yabancı"),
+                ("song", "Lodos", "Mira"),
+                ("ali", "Lodos (Dj Ali Remix)", "Mira"),
+                ("veli", "Lodos (Dj Veli Remix)", "Mira"),
+            ]);
+            r.tracks[0].duration_ms = Some(225_000);
+            r
+        };
+        let mut r = sent();
+        run(&s, &mut r, "lodos");
+        assert_eq!(ids(&r), ["song", "1", "ali", "veli"]);
+        // The user's own id stays, clip or not.
+        s.like(&sent().tracks[0]).unwrap();
+        let mut r = sent();
+        run(&s, &mut r, "lodos");
+        assert_eq!(ids(&r)[0], "clip");
+        assert!(!ids(&r).contains(&"song"));
+    }
+
+    #[test]
+    fn a_hidden_artist_is_not_lifted_by_choices() {
+        let s = store();
+        for _ in 0..3 {
+            remember_opened(&s, "lodos", ChoiceKind::Artist, "l").unwrap();
+            remember_opened(&s, "lodos", ChoiceKind::Album, "al").unwrap();
+            remember_song(&s, "lodos", &track("3", "Lodos Vakti", "Lodos")).unwrap();
+        }
+        s.hide_artist(Some("l"), "Lodos").unwrap();
+        let mut r = strangers();
+        r.tracks[2].artists[0].name = "Lodos".into();
+        r.artists = vec![artist("z", "Lodosçu"), artist("l", "Lodos")];
+        r.albums = vec![AlbumSummary {
+            provider: "p".into(),
+            id: "al".into(),
+            title: "Bambaşka".into(),
+            artists: vec![ArtistRef {
+                id: Some("l".into()),
+                name: "Lodos".into(),
+            }],
+            year: None,
+            thumbnails: vec![],
+            kind: None,
+        }];
+        assert_eq!(run(&s, &mut r, "lodos"), TopKind::Song);
+        assert_eq!(ids(&r)[0], "1");
+    }
+
+    #[test]
+    fn only_shareable_songs_join_for_other_programs() {
+        let s = store();
+        s.like(&track("liked", "Lodos", "Mira")).unwrap();
+        s.record_play(&track("played", "Lodos", "Umay"), NOW_MS / 1000)
+            .unwrap();
+        let mut r = results(&[("1", "Lodos", "Yabancı"), ("2", "Lodos", "Umay")]);
+        personalize_with_store(&s, &mut r, "lodos", NOW_MS, Join::Shareable);
+        // The history may order what the provider sent, but its own id stays unseen.
+        assert_eq!(ids(&r), ["liked", "2", "1"]);
+        let own = own_results(&s, "lodos", NOW_MS, Join::Shareable);
+        assert_eq!(ids(&own), ["liked"]);
     }
 
     #[test]

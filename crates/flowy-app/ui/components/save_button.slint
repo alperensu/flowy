@@ -10,6 +10,7 @@ export component SaveButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> size: 48px;
     in property <length> icon-size: 26px;
+    out property <bool> pressed: ta.pressed;
     callback clicked;
 
     width: root.size;

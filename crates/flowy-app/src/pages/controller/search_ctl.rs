@@ -25,8 +25,16 @@ fn fill_thumbnails(tracks: &mut [Track]) {
     }
 }
 
-/// Başarılı arama sonucunu depo iş parçacığında kullanıcıya göre sıralar (ayar kapalıysa
-/// dokunmaz), sonra `done` çağrılır. UI iş parçacığı beklemez.
+/// Arama işini kendi düşük öncelikli iş parçacığında çalıştırır. Depo iş parçacığından yalnız
+/// geçer: önceki yazımlar (beğeni, liste) bitmiş olur, ama o iş parçacığı aramayı beklemez.
+fn on_search_thread(store_tx: &Sender<StoreJob>, job: impl FnOnce(&Store) + Send + 'static) {
+    let _ = store_tx.send(Box::new(move |st: &Store| {
+        flowy_core::on_search_thread(st, job);
+    }));
+}
+
+/// Başarılı arama sonucunu kullanıcıya göre sıralar (ayar kapalıysa dokunmaz), sonra `done`
+/// çağrılır.
 pub(super) fn personalized(
     store_tx: &Sender<StoreJob>,
     query: String,
@@ -36,11 +44,11 @@ pub(super) fn personalized(
 ) {
     match res {
         Ok(mut r) => {
-            let _ = store_tx.send(Box::new(move |st: &Store| {
+            on_search_thread(store_tx, move |st| {
                 let top = flowy_core::personalize_with_store(st, &mut r, &query, now_ms(), join);
                 fill_thumbnails(&mut r.tracks);
                 done(Ok((r, top)));
-            }));
+            });
         }
         Err(e) => done(Err(e)),
     }
@@ -52,17 +60,62 @@ fn own_results(
     query: String,
     done: impl FnOnce(SearchResults) + Send + 'static,
 ) {
-    let _ = store_tx.send(Box::new(move |st: &Store| {
+    on_search_thread(store_tx, move |st| {
         let mut r = flowy_core::library_results(st, &query, now_ms());
         fill_thumbnails(&mut r.tracks);
         done(r);
-    }));
+    });
 }
 
 impl PagesCtl {
     /// Arama açılınca: kitaplıkta değişen varsa ilk sorgudan önce okunur.
     pub(super) fn prepare_search(&self) {
-        self.store(|st| flowy_core::prepare_search(st, now_ms()));
+        on_search_thread(&self.store_tx, |st| {
+            flowy_core::prepare_search(st, now_ms())
+        });
+    }
+
+    /// Müzik servisi hazır oldu: onsuz gönderilmiş arama hâlâ ekrandaysa yinelenir.
+    pub(super) fn repeat_waiting_search(&mut self) {
+        if !std::mem::take(&mut self.search_waits_for_meta) || self.route.0 != Page::Search {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        if s.get_status() != 0 && !s.get_touched() {
+            self.search_submit(s.get_result_query());
+        }
+    }
+
+    /// Eylemin uygulanacağı satır: arama listesinde basılan şarkının şimdiki yeri (`index`
+    /// basıldıktan sonra kaymış olabilir), öteki listelerde `index`.
+    pub(super) fn pressed_row(&self, list: &str, index: i32) -> i32 {
+        if list != "search" {
+            return index;
+        }
+        let key = self
+            .ui()
+            .map(|ui| ui.global::<SearchState>().get_pressed_key())
+            .unwrap_or_default();
+        self.lists
+            .get(list)
+            .filter(|_| !key.is_empty())
+            .and_then(|rows| rows.iter().position(|t| track_key(t) == key.as_str()))
+            .map_or(index, |i| i as i32)
+    }
+
+    /// Paletteki karşılığı: basılan satırın şimdiki yeri, klavyede `index`.
+    pub(super) fn pressed_palette_row(&self, index: i32) -> i32 {
+        let Some(ui) = self.ui() else { return index };
+        let ps = ui.global::<PaletteState>();
+        let key = ps.get_pressed_key();
+        if key.is_empty() {
+            return index;
+        }
+        ps.get_items()
+            .iter()
+            .position(|it| it.key == key)
+            .map_or(index, |i| i as i32)
     }
 
     /// Kendi şarkıların: sonuç gelene kadar (ve çevrimdışıyken) gösterilir.
@@ -227,8 +280,10 @@ impl PagesCtl {
     // --- Seçimden öğrenme (yalnız bu cihazda; gizli oturumda hiç) ---
 
     fn remembers_choices(&self) -> bool {
-        self.ui()
-            .is_some_and(|ui| !ui.global::<SettingsState>().get_private_session())
+        !self.counter_private
+            && self
+                .ui()
+                .is_some_and(|ui| !ui.global::<SettingsState>().get_private_session())
     }
 
     /// Bu sorguda bu şarkı çalındı.
@@ -347,7 +402,7 @@ impl PagesCtl {
         let ps = ui.global::<PaletteState>();
         let mut items = palette_items_for(r, top);
         // Kendi şarkıların arasında seçim yapılmaya başlandı: satırlar yerinde kalır.
-        if ps.get_status() == 2 && (ps.get_selected() > 0 || ps.get_touched()) {
+        if ps.get_status() == 2 && ps.get_touched() {
             let shown: Vec<Track> = self
                 .palette_targets
                 .iter()
@@ -371,12 +426,14 @@ impl PagesCtl {
                 }
                 _ => true,
             });
-            let mut rows: Vec<PaletteItem> = ps.get_items().iter().collect();
-            for (row, target) in items {
-                rows.push(row);
-                self.palette_targets.push(target);
+            // Var olan modele eklenir: liste baştan kurulmaz, kaydırma konumu korunur.
+            let model = ps.get_items();
+            let (rows, targets): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+            match model.as_any().downcast_ref::<VecModel<PaletteItem>>() {
+                Some(vm) => vm.extend(rows),
+                None => ps.set_items(vec_model(model.iter().chain(rows).collect())),
             }
-            ps.set_items(vec_model(rows));
+            self.palette_targets.extend(targets);
             return;
         }
         ps.set_status(if items.is_empty() { 3 } else { 2 });
@@ -501,6 +558,21 @@ mod tests {
         p.search_done(seq - 1, Ok((net(), TopKind::Song)));
         assert_eq!(ids(&p), ["own1", "own2"]);
 
+        // Eylem basılan şarkınındır, sırası değişmiş olsa da.
+        s.set_pressed_key("ytmusic:own2".into());
+        assert_eq!(p.pressed_row("search", 0), 1);
+        assert_eq!(p.pressed_row("detail", 0), 0);
+        s.set_pressed_key("ytmusic:artik-yok".into());
+        assert_eq!(p.pressed_row("search", 0), 0);
+
+        // Servis yokken gönderilen arama, servis hazır olunca yinelenir.
+        p.route = (Page::Search, String::new());
+        p.search_submit("lodos".into());
+        assert!(p.search_waits_for_meta);
+        let seq = p.search_gen;
+        p.repeat_waiting_search();
+        assert!(p.search_gen > seq);
+
         // Hızlı arama: aynı kural.
         let ps = ui.global::<PaletteState>();
         let songs = |p: &PagesCtl| -> Vec<String> {
@@ -527,6 +599,20 @@ mod tests {
         p.palette_show_results(&net(), TopKind::Artist);
         assert_eq!(songs(&p), ["own1", "own2", "n1", "n2", "UC1"]);
         assert_eq!(ps.get_selected(), 1);
+        // Basılan satır anahtarıyla bulunur, sırası ne olursa olsun; klavye sırayı kullanır.
+        ps.set_pressed_key("song:ytmusic:n1".into());
+        assert_eq!(p.pressed_palette_row(0), 2);
+        ps.set_pressed_key("".into());
+        assert_eq!(p.pressed_palette_row(1), 1);
+        // İlk satıra basmak da (seçim 0 kalsa bile) sırayı dondurur, model yerinde büyür.
+        ps.set_status(1);
+        ps.set_touched(false);
+        p.palette_show_results(&only_songs, TopKind::Song);
+        let model = ps.get_items();
+        ps.set_touched(true);
+        p.palette_show_results(&net(), TopKind::Artist);
+        assert_eq!(songs(&p), ["own1", "own2", "n1", "n2", "UC1"]);
+        assert_eq!(model.row_count(), 5, "aynı model");
         p.palette_failed();
         assert_eq!(ps.get_status(), 2);
 
@@ -537,7 +623,12 @@ mod tests {
         p.remember_song("lodos", &track("n1", "Lodos", "Yabancı"));
         p.remember_opened("lodos", Page::Artist, "UC1");
         assert!(rx.try_recv().is_err());
+        // Çekirdeğin geç yanıtı anahtarı geri çevirse de istenen durum geçerlidir.
         ui.global::<SettingsState>().set_private_session(false);
+        p.counter_private = true;
+        p.remember_song("lodos", &track("n1", "Lodos", "Yabancı"));
+        assert!(rx.try_recv().is_err());
+        p.counter_private = false;
         p.remember_song("lodos", &track("n1", "Lodos", "Yabancı"));
         p.remember_opened("lodos", Page::Artist, "UC1");
         while let Ok(job) = rx.try_recv() {

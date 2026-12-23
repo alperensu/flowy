@@ -23,6 +23,7 @@ mod personal;
 mod playlist_edit;
 mod schema;
 mod scrobble_queue;
+mod search_fold;
 mod search_library;
 mod search_rank;
 mod settings;
@@ -163,14 +164,26 @@ impl Store {
         self.persistent
     }
 
+    /// File of the database; `None` in memory.
+    pub fn database_path(&self) -> Option<std::path::PathBuf> {
+        self.conn()
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from)
+    }
+
     fn init(mut conn: Connection, persistent: bool) -> anyhow::Result<Store> {
+        let path = conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from);
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         schema::migrate(&mut conn)?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
             clock: system_clock(),
-            search: Arc::default(),
+            search: search_library::shared_cache(path),
             persistent,
         })
     }

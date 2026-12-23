@@ -9,6 +9,7 @@ component PaletteRow inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     callback hovered;
+    callback pressed;
     height: 48px;
     border-radius: 10px;
     background: root.selected ? Theme.pressed : transparent;
@@ -83,6 +84,7 @@ component PaletteRow inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
         moved => { root.hovered(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { root.pressed(); } }
     }
 }
 
@@ -114,6 +116,7 @@ export component QuickSearch inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Return {
+                PaletteState.pressed-key = "";
                 if Phone.active { PaletteState.activate(PaletteState.selected); } else { PaletteState.activate-mode(PaletteState.selected, e.modifiers.control ? 2 : e.modifiers.shift ? 1 : 0); }
                 return accept;
             }
@@ -181,7 +184,8 @@ export component QuickSearch inherits Rectangle {
                             item: it;
                             selected: i == PaletteState.selected;
                             clicked => { PaletteState.activate(i); }
-                            hovered => { PaletteState.selected = i; }
+                            hovered => { PaletteState.touched = true; PaletteState.selected = i; }
+                            pressed => { PaletteState.touched = true; PaletteState.pressed-key = it.key; }
                         }
                     }
                 }

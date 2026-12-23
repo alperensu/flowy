@@ -447,6 +447,8 @@ pub struct PagesCtl {
     search_own_shown: u64,
     /// Son aramada ağ yanıt vermedi: listede yalnız kendi şarkıların var.
     search_failed: bool,
+    /// Son arama gönderildiğinde müzik servisi hazır değildi: hazır olunca yinelenir.
+    search_waits_for_meta: bool,
     /// Paletin sonuçlarının ait olduğu sorgu.
     palette_query: String,
     suggest_gen: u64,
@@ -1026,6 +1028,7 @@ impl PagesCtl {
             search_shown: 0,
             search_own_shown: 0,
             search_failed: false,
+            search_waits_for_meta: false,
             palette_query: String::new(),
             suggest_gen: 0,
             palette_gen: 0,
@@ -1346,6 +1349,7 @@ impl PagesCtl {
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
         self.load_song_link();
+        self.repeat_waiting_search();
     }
 
     /// Arka uç kurulamadı (main.rs). Açık sayfa hata durumuna geçer.
@@ -2628,8 +2632,6 @@ impl PagesCtl {
         if seq != self.suggest_gen {
             return;
         }
-        // Bu arada çalınan ya da eklenen şarkılar arama gönderilmeden dizine girsin.
-        self.prepare_search();
         let Some(meta) = self.meta.clone() else {
             return;
         };
@@ -2668,6 +2670,7 @@ impl PagesCtl {
         s.set_status(1);
         s.set_more_status(0);
         s.set_touched(false);
+        s.set_pressed_key(SharedString::new());
         s.set_top_kind(0);
         s.set_result_query(q.as_str().into());
         self.search_failed = false;
@@ -2675,7 +2678,10 @@ impl PagesCtl {
         self.clear_local_search();
         self.search_local(&q);
         self.search_own(self.search_gen, q.clone());
+        self.search_waits_for_meta = self.meta.is_none();
         let Some(meta) = self.meta.clone() else {
+            // Arka uç hiç kurulamadıysa yeniden denenir; hazır olunca arama kendiliğinden yinelenir.
+            self.retry_core();
             s.set_status(4);
             return;
         };
@@ -2813,6 +2819,7 @@ impl PagesCtl {
         ps.set_items(vec_model(Vec::new()));
         ps.set_selected(-1);
         ps.set_touched(false);
+        ps.set_pressed_key(SharedString::new());
         self.palette_targets.clear();
         let seq = self.palette_gen;
         self.palette_timer
@@ -2824,6 +2831,7 @@ impl PagesCtl {
     fn palette_move(&mut self, delta: i32) {
         let Some(ui) = self.ui() else { return };
         let ps = ui.global::<PaletteState>();
+        ps.set_touched(true);
         ps.set_selected(move_selection(
             ps.get_selected(),
             delta,
@@ -2832,6 +2840,7 @@ impl PagesCtl {
     }
 
     fn palette_activate(&mut self, i: i32, mode: i32) {
+        let i = self.pressed_palette_row(i);
         let Some(target) = usize::try_from(i)
             .ok()
             .and_then(|i| self.palette_targets.get(i).cloned())
@@ -4532,6 +4541,7 @@ impl PagesCtl {
 
     fn row_menu(&mut self, list: SharedString, index: i32, x: f32, y: f32) {
         self.note_search_touch(list.as_str());
+        let index = self.pressed_row(&list, index);
         let Ok(i) = usize::try_from(index) else {
             return;
         };
@@ -7125,7 +7135,7 @@ fn wire(ui: &AppWindow) {
     pg.on_want_art_sticky(|url, px| with_pages(|p| p.want_art(url, px, true)));
     pg.on_play_row(|list, i| {
         with_pages(|p| {
-            if let Ok(i) = usize::try_from(i) {
+            if let Ok(i) = usize::try_from(p.pressed_row(&list, i)) {
                 p.play_row(list.as_str(), i)
             }
         })
@@ -7133,6 +7143,7 @@ fn wire(ui: &AppWindow) {
     pg.on_row_like(|list, i| {
         with_pages(|p| {
             p.note_search_touch(list.as_str());
+            let i = p.pressed_row(&list, i);
             if let Some(t) = usize::try_from(i)
                 .ok()
                 .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
@@ -7150,7 +7161,7 @@ fn wire(ui: &AppWindow) {
     save.on_open_now(|| with_pages(|p| p.save_open_now()));
     save.on_open_row(|list, i| {
         with_pages(|p| {
-            if let Ok(i) = usize::try_from(i) {
+            if let Ok(i) = usize::try_from(p.pressed_row(&list, i)) {
                 p.save_open_row(list.as_str(), i)
             }
         })
@@ -7168,6 +7179,8 @@ fn wire(ui: &AppWindow) {
     });
     picker.on_open_row(|list, i, x, y| {
         with_pages(|p| {
+            p.note_search_touch(list.as_str());
+            let i = p.pressed_row(&list, i);
             if let Some(track) = usize::try_from(i)
                 .ok()
                 .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
@@ -7744,6 +7757,8 @@ fn wire(ui: &AppWindow) {
             }
             p.counter_private = on;
             if let Some(ui) = p.ui() {
+                // Çekirdeğin yanıtı beklenmez: hemen ardından seçilen bir arama sonucu yazılmasın.
+                ui.global::<SettingsState>().set_private_session(on);
                 p.update_counter_access(ui.global::<SettingsState>().get_counter());
             }
             p.send(AppCommand::SetPrivateSession(on));
@@ -7760,6 +7775,9 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_search_personalize(on);
             }
             p.persist(flowy_core::SEARCH_PERSONALIZE_KEY, on);
+            if !on {
+                p.store(|st| st.release_search_library());
+            }
         })
     });
     st.on_set_home_generic(|on| {

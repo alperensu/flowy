@@ -615,6 +615,26 @@ fn big_library(n: usize) -> Store {
     s
 }
 
+/// Bytes in use, for the memory figure below.
+struct Counting;
+static IN_USE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+// SAFETY: every call goes unchanged to the system allocator; only a counter is kept.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        IN_USE.fetch_add(l.size(), Ordering::Relaxed);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        IN_USE.fetch_sub(l.size(), Ordering::Relaxed);
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
 /// `cargo test --release -p flowy-core --test search_eval -- --ignored --nocapture timing`
 #[test]
 #[ignore = "ölçüm: release derlemesinde elle çalıştırılır"]
@@ -622,14 +642,29 @@ fn timing_with_fifty_thousand_songs() {
     use std::time::Instant;
     let s = big_library(50_000);
     let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let mb = |b: usize| b as f64 / (1024.0 * 1024.0);
+    let empty = IN_USE.load(Ordering::Relaxed);
     let t = Instant::now();
     let lib = s.search_library(NOW * 1000);
     println!("first read: {:.1} ms ({} songs)", ms(t), lib.len());
+    let used = IN_USE.load(Ordering::Relaxed) - empty;
+    println!("memory of the index: {:.1} MB", mb(used));
     let any = s.search_library_track(&lib, 25_000).unwrap();
+    // The search that used the previous state is over.
+    drop(lib);
     s.record_play(&any, NOW).unwrap();
     let t = Instant::now();
     s.search_library(NOW * 1000);
-    println!("after one play: {:.1} ms", ms(t));
+    let known = ms(t);
+    let mut new = any.clone();
+    new.id = "yeni0000001".into();
+    new.title = "Bambaşka Bir Şarkı".into();
+    s.record_play(&new, NOW).unwrap();
+    let t = Instant::now();
+    s.search_library(NOW * 1000);
+    let unknown = ms(t);
+    println!("after one play: known song {known:.1} ms, new song {unknown:.1} ms");
+    assert!(known < 30.0 && unknown < 30.0);
     let mut provider = Vec::new();
     for i in 0..40 {
         let mut t = track(&any.title, &format!("Yabancı {i}"));
@@ -670,4 +705,8 @@ fn timing_with_fifty_thousand_songs() {
         );
         assert!(times[25] < 30.0, "{name}: {:.1} ms", times[25]);
     }
+    s.release_search_library();
+    let left = IN_USE.load(Ordering::Relaxed).saturating_sub(empty);
+    println!("after switching the setting off: {:.1} MB", mb(left));
+    assert!(used < 80 * 1024 * 1024 && left < used / 10);
 }

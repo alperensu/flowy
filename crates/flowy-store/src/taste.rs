@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::Store;
+use crate::search_fold::fold_search;
 
 /// Half-life of a play's influence, in days.
 const HALF_LIFE_DAYS: f64 = 30.0;
@@ -23,12 +24,8 @@ const SAVED_MAX: f64 = 3.0;
 /// An artist found only by name although both sides carry an id: the same artist under a second
 /// channel, or a namesake. Counts half.
 const NAMESAKE_FACTOR: f32 = 0.5;
-/// Album weight relative to artist weight.
-const ALBUM_FACTOR: f64 = 0.5;
 /// Only the strongest artists are kept.
 const MAX_ARTISTS: usize = 1000;
-/// Only the strongest albums are kept.
-const MAX_ALBUMS: usize = 200;
 /// Raw weight at which affinity saturates to 1.0 (about five recent plays);
 /// keeps a single play from producing a full-strength signal.
 const SATURATION: f64 = 5.0;
@@ -47,7 +44,7 @@ fn is_combining_mark(c: char) -> bool {
 /// Folds one char to at most one output char; `None` drops it (combining
 /// marks). Turkish letters fold to their ASCII base so "İstanbul" ==
 /// "istanbul".
-pub(crate) fn fold_char(c: char) -> Option<char> {
+fn fold_char(c: char) -> Option<char> {
     if is_combining_mark(c) {
         return None;
     }
@@ -82,8 +79,8 @@ pub fn normalize_name(s: &str) -> String {
 /// Truncates to `MAX_KEY_CHARS` chars, then normalizes.
 fn normalize_capped(s: &str) -> String {
     match s.char_indices().nth(MAX_KEY_CHARS) {
-        Some((i, _)) => normalize_name(&s[..i]),
-        None => normalize_name(s),
+        Some((i, _)) => fold_search(&s[..i]),
+        None => fold_search(s),
     }
 }
 
@@ -92,7 +89,7 @@ fn cap_chars(s: &str) -> String {
 }
 
 /// Artist of a song as the profile looks it up.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ArtistKey {
     pub id: Option<Box<str>>,
     /// Normalized, at most `MAX_KEY_CHARS` characters of the original.
@@ -121,15 +118,13 @@ pub struct TasteProfile {
     ids: HashMap<Box<str>, f32>,
     /// Weight by normalized name, and whether it was collected under an id.
     names: HashMap<Box<str>, (f32, bool)>,
-    /// Weight by album id.
-    albums: HashMap<String, f32>,
     /// Weight that counts as affinity 1.0.
     scale: f32,
 }
 
 impl TasteProfile {
     pub fn is_empty(&self) -> bool {
-        self.ids.is_empty() && self.names.is_empty() && self.albums.is_empty()
+        self.ids.is_empty() && self.names.is_empty()
     }
 
     fn affinity(&self, weight: f32) -> f32 {
@@ -164,9 +159,28 @@ impl TasteProfile {
         self.affinity(self.artist_weight(id, name))
     }
 
-    /// Affinity for an album id.
-    pub fn album_affinity(&self, album_id: &str) -> f32 {
-        self.affinity(self.albums.get(album_id).copied().unwrap_or(0.0))
+    /// A new play, without building the profile again.
+    pub(crate) fn add_play<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, w: f32) {
+        for a in artists {
+            let mut total = w;
+            if let Some(id) = &a.id {
+                let slot = self.ids.entry(id.clone()).or_insert(0.0);
+                *slot += w;
+                total = *slot;
+            }
+            if !a.name.is_empty() {
+                let has_id = a.id.is_some();
+                let slot = self.names.entry(a.name.clone()).or_insert((0.0, has_id));
+                slot.0 = if has_id {
+                    slot.0.max(total)
+                } else {
+                    slot.0 + w
+                };
+                slot.1 &= has_id;
+                total = slot.0;
+            }
+            self.scale = self.scale.max(total).max(SATURATION as f32);
+        }
     }
 
     /// Number of distinct artists in the profile.
@@ -183,13 +197,12 @@ struct ArtistAcc {
 
 /// Collects the weights of one profile.
 #[derive(Default)]
-pub(crate) struct Acc {
+pub(crate) struct TasteBuilder {
     /// By id, or by name for artists without one.
     artists: HashMap<Box<str>, ArtistAcc>,
-    albums: HashMap<Box<str>, f64>,
 }
 
-impl Acc {
+impl TasteBuilder {
     fn artist(&mut self, a: &ArtistKey) -> Option<&mut ArtistAcc> {
         // Ids and names cannot collide: a name key never holds the separator.
         let key: Box<str> = match &a.id {
@@ -207,23 +220,16 @@ impl Acc {
     }
 
     /// A play or a like of weight `w`.
-    pub(crate) fn add(&mut self, artists: &[ArtistKey], album: Option<&str>, w: f64) {
+    pub(crate) fn add<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, w: f64) {
         for a in artists {
             if let Some(e) = self.artist(a) {
                 e.weight += w;
             }
         }
-        if let Some(al) = album.filter(|a| !a.is_empty()) {
-            if let Some(v) = self.albums.get_mut(al) {
-                *v += w * ALBUM_FACTOR;
-            } else if self.albums.len() < MAX_ACC_KEYS {
-                self.albums.insert(al.into(), w * ALBUM_FACTOR);
-            }
-        }
     }
 
     /// A song kept in a list or downloaded (once per song).
-    pub(crate) fn add_saved(&mut self, artists: &[ArtistKey]) {
+    pub(crate) fn add_saved<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>) {
         for a in artists {
             if let Some(e) = self.artist(a) {
                 e.saved = (e.saved + SAVED_WEIGHT).min(SAVED_MAX);
@@ -240,10 +246,6 @@ impl Acc {
         // Strongest first; ties by name for determinism.
         artists.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
         artists.truncate(MAX_ARTISTS);
-        let mut albums: Vec<_> = self.albums.into_iter().collect();
-        albums.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        albums.truncate(MAX_ALBUMS);
-
         let top = artists.first().map_or(0.0, |a| a.0);
         let mut profile = TasteProfile {
             scale: top.max(SATURATION) as f32,
@@ -260,9 +262,6 @@ impl Acc {
                 slot.0 = slot.0.max(w);
                 slot.1 &= has_id;
             }
-        }
-        for (id, w) in albums {
-            profile.albums.insert(id.into(), w as f32);
         }
         profile
     }
@@ -289,10 +288,9 @@ impl Store {
         Arc::clone(self.search_library(now_ms).taste())
     }
 
-    /// Forces a recomputation on next use.
-    pub fn invalidate_taste(&self) {
-        self.search.invalidate();
-    }
+    /// Nothing to do any more: the database counts its own changes (`library_revision`), also
+    /// those of other connections. Kept because every writer of a taste source calls it.
+    pub fn invalidate_taste(&self) {}
 }
 
 #[cfg(test)]
@@ -325,11 +323,11 @@ mod tests {
     const NOW_MS: i64 = 1_800_000_000_000;
 
     #[test]
-    fn plays_build_artist_and_album_affinity() {
+    fn plays_build_artist_affinity() {
         let s = Store::open_in_memory().unwrap();
         for i in 0..5 {
             s.record_play(
-                &track(&i.to_string(), (Some("A1"), "Alpha"), Some("AL1")),
+                &track(&i.to_string(), (Some("A1"), "Alpha"), None),
                 NOW_MS / 1000,
             )
             .unwrap();
@@ -338,7 +336,6 @@ mod tests {
         assert!((p.artist_affinity(Some("A1"), "x") - 1.0).abs() < 1e-6);
         // Name fallback when the result carries no id.
         assert!((p.artist_affinity(None, "  ALPHA ") - 1.0).abs() < 1e-6);
-        assert!((p.album_affinity("AL1") - 0.5).abs() < 1e-6);
         assert_eq!(p.artist_affinity(Some("zzz"), "Nobody"), 0.0);
     }
 
@@ -436,18 +433,16 @@ mod tests {
 
     #[test]
     fn accumulator_stops_admitting_new_keys() {
-        let mut acc = Acc::default();
+        let mut acc = TasteBuilder::default();
         for i in 0..(MAX_ACC_KEYS + 100) {
             acc.add(
-                &artist_keys([(None, format!("artist {i}").as_str())]),
-                Some(&format!("al{i}")),
+                artist_keys([(None, format!("artist {i}").as_str())]).iter(),
                 1.0,
             );
         }
         assert_eq!(acc.artists.len(), MAX_ACC_KEYS);
-        assert_eq!(acc.albums.len(), MAX_ACC_KEYS);
         // Existing keys still update.
-        acc.add(&artist_keys([(None, "artist 0")]), None, 1.0);
+        acc.add(artist_keys([(None, "artist 0")]).iter(), 1.0);
         assert_eq!(acc.artists["\nartist 0"].weight, 2.0);
     }
 

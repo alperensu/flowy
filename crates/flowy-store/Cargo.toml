@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 flowy-plugin-api = { path = "../flowy-plugin-api" }
+# Unicode forms for search folding; already in the tree through `url` (idna).
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 image.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true

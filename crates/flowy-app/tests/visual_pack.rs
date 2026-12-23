@@ -237,6 +237,37 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
         );
         phone.set_active(false);
     }
+    // Yalnız sanatçı ve albüm bulundu: en iyi sonuç yine gösterilir.
+    search.set_top_kind(1);
+    search.set_tracks(model(Vec::new()));
+    search.set_tab_counts(model(vec![0, 2, 1, 0]));
+    search.set_more_status(0);
+    search.set_tab(5);
+    window.set_size(PhysicalSize::new(1100, 800));
+    render(window, 1100, 800, "arama-masaustu-sarkisiz");
+    assert!(!by_label(ui, "Aç").is_empty(), "şarkısız en iyi sonuç");
+    // Bir satırın içindeki düğmeye basmak sırayı dondurur ve şarkıyı işaretler.
+    search.set_top_kind(0);
+    search.set_tracks(model(songs.clone()));
+    phone.set_active(true);
+    search.set_tab(0);
+    window.set_size(PhysicalSize::new(412, 860));
+    render(window, 412, 860, "");
+    search.set_touched(false);
+    let more = rect(&by_label(ui, "Diğer seçenekler")[1]);
+    let at = LogicalPosition::new((more.0 + more.2) / 2.0, (more.1 + more.3) / 2.0);
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    slint::platform::update_timers_and_animations();
+    assert!(search.get_touched(), "satır içi düğmeye basınca sıra donar");
+    assert_eq!(search.get_pressed_key(), songs[1].key);
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    phone.set_active(false);
     // Ağ beklenirken (2) ve çevrimdışıyken (3) yalnız kendi şarkıların.
     search.set_top_kind(0);
     search.set_artists(model(Vec::new()));

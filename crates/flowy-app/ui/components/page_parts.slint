@@ -878,6 +878,7 @@ component TrackRowBody inherits Rectangle {
         if root.selectable {
             DetailState.select-row(root.index, false, false);
         } else {
+            root.note-press();
             Pages.play-row(root.list, root.index);
         }
     }
@@ -896,6 +897,14 @@ component TrackRowBody inherits Rectangle {
     changed track => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
             Pages.want-art(root.track.art-url, root.phone-detail ? 128 : 72);
+        }
+    }
+
+    // Arama sonucunda bir satıra ya da içindeki düğmeye basıldı: sıra donar, eylem bu şarkınındır.
+    function note-press() {
+        if root.list == "search" {
+            SearchState.touched = true;
+            SearchState.pressed-key = root.track.key;
         }
     }
 
@@ -948,8 +957,8 @@ component TrackRowBody inherits Rectangle {
             }
         }
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down && root.list == "search" {
-                SearchState.touched = true;
+            if e.kind == PointerEventKind.down {
+                root.note-press();
             }
             if (root.selectable || !Phone.active) && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 self.control-click = e.modifiers.control || e.modifiers.meta;
@@ -1014,6 +1023,7 @@ component TrackRowBody inherits Rectangle {
                 enabled: root.hot;
                 tab-stop: false;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
+                changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => { Pages.play-row(root.list, root.index); }
             }
         }
@@ -1262,6 +1272,7 @@ component TrackRowBody inherits Rectangle {
                     size: root.phone-detail ? 48px : 44px;
                     icon-size: 24px;
                     saved: root.track.liked;
+                    changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
                         if !root.track.liked {
                             Pages.row-like(root.list, root.index);
@@ -1274,6 +1285,7 @@ component TrackRowBody inherits Rectangle {
                     icon-size: 20px;
                     saved: root.track.liked;
                     enabled: root.track.liked || root.hot;
+                    changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
                         if root.track.liked {
                             PlaylistPicker.open-row(root.list, root.index, self.absolute-position.x, self.absolute-position.y);
@@ -1308,6 +1320,7 @@ component TrackRowBody inherits Rectangle {
                 enabled: root.hot || Phone.active;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 tab-stop: false;
+                changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => {
                     MenuState.keyboard = false;
                     Pages.row-menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height);
@@ -1380,8 +1393,9 @@ component TrackRowBody inherits Rectangle {
         radius: Theme.r-cover-s + 2px;
         arrows: true;
         has-menu: true;
-        activate => { Pages.play-row(root.list, root.index); }
+        activate => { root.note-press(); Pages.play-row(root.list, root.index); }
         menu => {
+            root.note-press();
             MenuState.keyboard = true;
             Pages.row-menu(root.list, root.index, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
         }
@@ -1413,6 +1427,7 @@ component TrackRowBody inherits Rectangle {
                 if !root.track.liked && Animations.likes-ms > 0 && Animations.jelly && !AppState.window-minimized {
                     heart-slot.popping = true;
                 }
+                root.note-press();
                 Pages.row-like(root.list, root.index);
                 return accept;
             }

@@ -773,6 +773,92 @@ fn versioned_triggers_sql() -> String {
     )
 }
 
+/// Counters of the sources of the search library (`search_library.rs`): every write that can
+/// change what a search finds or how it ranks raises one, whoever makes it (any connection, any
+/// process). New plays are not counted, they are read by their `seq`; trimming the oldest plays
+/// is not a change either.
+fn library_revision_sql() -> String {
+    let kept = format!(
+        "OLD.seq > COALESCE((SELECT MAX(seq) FROM plays), 0) - {}",
+        crate::history::MAX_PLAYS
+    );
+    let done = "OLD.state = 'done' OR NEW.state = 'done'";
+    // Source, table, event, condition.
+    let triggers: &[(&str, &str, &str, &str)] = &[
+        ("liked", "liked", "INSERT", ""),
+        ("liked", "liked", "DELETE", ""),
+        ("liked", "liked", "UPDATE", ""),
+        ("downloads", "downloads", "INSERT", "NEW.state = 'done'"),
+        ("downloads", "downloads", "DELETE", "OLD.state = 'done'"),
+        ("downloads", "downloads", "UPDATE OF state, json", done),
+        ("lists", "playlist_tracks", "INSERT", ""),
+        ("lists", "playlist_tracks", "DELETE", ""),
+        (
+            "lists",
+            "playlist_tracks",
+            "UPDATE OF playlist_id, provider, id, json",
+            "",
+        ),
+        ("lists", "playlist_taste_off", "INSERT", ""),
+        ("lists", "playlist_taste_off", "DELETE", ""),
+        ("mirror", "lan_hosts", "INSERT", ""),
+        ("mirror", "lan_hosts", "DELETE", ""),
+        (
+            "mirror",
+            "lan_hosts",
+            "UPDATE OF active_snapshot, device_applied_seq, account_home",
+            "",
+        ),
+        ("mirror", "lan_outbox", "INSERT", ""),
+        ("mirror", "lan_outbox", "DELETE", ""),
+        (
+            "mirror",
+            "lan_outbox",
+            "UPDATE OF state, acked_host_seq, payload_json",
+            "",
+        ),
+        ("mirror", "lan_offline", "INSERT", ""),
+        ("mirror", "lan_offline", "DELETE", ""),
+        (
+            "mirror",
+            "lan_offline",
+            "UPDATE OF state, title, artists_json",
+            "",
+        ),
+        ("muted", "blocked_tracks", "INSERT", ""),
+        ("muted", "blocked_tracks", "DELETE", ""),
+        ("muted", "home_hidden_artists", "INSERT", ""),
+        ("muted", "home_hidden_artists", "DELETE", ""),
+        ("muted", "home_hidden_artists", "UPDATE", ""),
+        ("plays", "plays", "DELETE", &kept),
+        ("plays", "plays", "UPDATE", ""),
+    ];
+    let mut sql = String::from(
+        "CREATE TABLE IF NOT EXISTS library_revision (
+             source TEXT PRIMARY KEY, n INTEGER NOT NULL
+         ) WITHOUT ROWID;",
+    );
+    for source in ["downloads", "liked", "lists", "mirror", "muted", "plays"] {
+        sql.push_str(&format!(
+            "INSERT OR IGNORE INTO library_revision (source, n) VALUES ('{source}', 0);"
+        ));
+    }
+    for (source, table, event, when) in triggers {
+        let kind = event[..3].to_lowercase();
+        let when = if when.is_empty() {
+            String::new()
+        } else {
+            format!("WHEN {when}")
+        };
+        // A faulty trigger is replaced under a new version name, like the ones above.
+        sql.push_str(&format!(
+            "CREATE TRIGGER IF NOT EXISTS {table}_rev_{kind}_v1 AFTER {event} ON {table} {when}
+             BEGIN UPDATE library_revision SET n = n + 1 WHERE source = '{source}'; END;"
+        ));
+    }
+    sql
+}
+
 /// Fills the ids the new columns lack (idempotent). `public_id` first adopts the id a
 /// published playlist already shows its receivers, so published lists keep their identity.
 fn backfill_sql() -> String {
@@ -881,6 +967,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.execute_batch(sql)?;
     }
     tx.execute_batch(&versioned_triggers_sql())?;
+    tx.execute_batch(&library_revision_sql())?;
     tx.execute_batch(&backfill_sql())?;
     if !had_fts {
         // The index was just created: index rows that were already there.
