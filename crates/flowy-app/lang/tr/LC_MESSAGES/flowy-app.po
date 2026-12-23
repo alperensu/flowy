@@ -1182,6 +1182,10 @@ msgstr "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgid "Bitti"
 msgstr "Bitti"
 
+#: crates/flowy-app/ui/components/card_sheet.slint
+msgid "Biçim"
+msgstr "Biçim"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor."
 msgstr "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor."
@@ -2442,6 +2446,14 @@ msgstr "Flowy’de çalacak"
 msgid "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı."
 msgstr "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı."
 
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Galeriye kaydedildi"
+msgstr "Galeriye kaydedildi"
+
+#: crates/flowy-app/src/lyric_card.rs
+msgid "Gece"
+msgstr "Gece"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Gece 22.00 ile 04.00 arasında çaldıkların"
 msgstr "Gece 22.00 ile 04.00 arasında çaldıkların"
@@ -2654,6 +2666,10 @@ msgstr "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi
 msgid "Gönder"
 msgstr "Gönder"
 
+#: crates/flowy-app/ui/components/card_sheet.slint
+msgid "Gönderi"
+msgstr "Gönderi"
+
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Gönderiliyor…"
 msgstr "Gönderiliyor…"
@@ -2670,11 +2686,19 @@ msgstr "Görsel önbellek boyutu"
 msgid "Görsel önbelleğini temizle"
 msgstr "Görsel önbelleğini temizle"
 
-#: crates/flowy-app/ui/components/lyric_card.slint
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Görüntü kopyalanamadı"
+msgstr "Görüntü kopyalanamadı"
+
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Görüntü kopyalandı"
+msgstr "Görüntü kopyalandı"
+
+#: crates/flowy-app/ui/components/card_sheet.slint
 msgid "Görüntüyü kopyala"
 msgstr "Görüntüyü kopyala"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görünüm"
 msgstr "Görünüm"
 
@@ -2870,6 +2894,10 @@ msgstr "Hayır"
 msgid "Hazır ayar"
 msgstr "Hazır ayar"
 
+#: crates/flowy-app/ui/components/card_sheet.slint
+msgid "Hazırlanıyor"
+msgstr "Hazırlanıyor"
+
 #: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Hazırlanıyor…"
 msgstr "Hazırlanıyor…"
@@ -3042,6 +3070,10 @@ msgstr "Hesaplanıyor…"
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 
+#: crates/flowy-app/ui/components/card_sheet.slint
+msgid "Hikâye"
+msgstr "Hikâye"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Hiç atlamadıkların"
 msgstr "Hiç atlamadıkların"
@@ -3134,6 +3166,10 @@ msgstr "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eş
 msgid "Kanal"
 msgstr "Kanal"
 
+#: crates/flowy-app/src/lyric_card.rs
+msgid "Kapak"
+msgstr "Kapak"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kapak arka planı"
 msgstr "Kapak arka planı"
@@ -3194,7 +3230,7 @@ msgstr "Kapalıyken yeni dinlemeler istatistiklere sayılmaz. Gizli oturumdakile
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/lyric_card.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "Kapat"
 
@@ -3246,9 +3282,29 @@ msgstr "Kar"
 msgid "Karakter sayacı: "
 msgstr "Karakter sayacı: "
 
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Kart hazırlanamadı. Yeniden dene."
+msgstr "Kart hazırlanamadı. Yeniden dene."
+
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Kart kaydedildi"
+msgstr "Kart kaydedildi"
+
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Kart kaydedilemedi"
+msgstr "Kart kaydedilemedi"
+
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Kart kaydedilemedi. Depolama iznini denetle."
+msgstr "Kart kaydedilemedi. Depolama iznini denetle."
+
 #: crates/flowy-app/ui/components/lyric_card.slint
 msgid "Kart oluştur"
 msgstr "Kart oluştur"
+
+#: crates/flowy-app/ui/components/card_sheet.slint
+msgid "Kart önizlemesi"
+msgstr "Kart önizlemesi"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kart, hedef vurgusu ve açılan bırakma aralığı."
@@ -3265,6 +3321,10 @@ msgstr "Kartlar"
 #: crates/flowy-app/src/lyric_card.rs
 msgid "Kartta en çok 5 satır olabilir"
 msgstr "Kartta en çok 5 satır olabilir"
+
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Kartı kaydet"
+msgstr "Kartı kaydet"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Karıştır"
@@ -3330,11 +3390,11 @@ msgstr "Kaydedilemedi"
 msgid "Kaydediliyor…"
 msgstr "Kaydediliyor…"
 
-#: crates/flowy-app/ui/components/lyric_card.slint crates/flowy-app/ui/components/save_button.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/save_button.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kaydet"
 msgstr "Kaydet"
 
-#: crates/flowy-app/src/lyric_card.rs crates/flowy-app/src/pages/controller/statistics.rs
+#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Kaydetme penceresi açılamadı"
 msgstr "Kaydetme penceresi açılamadı"
 
@@ -4045,6 +4105,14 @@ msgstr "Menülerin ve iletişim kutularının açılışı ve kapanışı."
 msgid "Metal"
 msgstr "Metal"
 
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Metin kopyalanamadı"
+msgstr "Metin kopyalanamadı"
+
+#: crates/flowy-app/src/card_sheet.rs
+msgid "Metin kopyalandı"
+msgstr "Metin kopyalandı"
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Metin listesi"
 msgstr "Metin listesi"
@@ -4057,15 +4125,11 @@ msgstr "Metin listesi yapıştır"
 msgid "Metin listesini kapat"
 msgstr "Metin listesini kapat"
 
-#: crates/flowy-app/ui/components/lyric_card.slint
-msgid "Metin olarak paylaş"
-msgstr "Metin olarak paylaş"
-
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Metin panoya kopyalanamadı."
 msgstr "Metin panoya kopyalanamadı."
 
-#: crates/flowy-app/ui/components/lyric_card.slint crates/flowy-app/ui/pages/devices.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/lyric_card.rs
 msgid "Metni kopyala"
 msgstr "Metni kopyala"
 
@@ -4441,7 +4505,7 @@ msgstr "Pano’dan yapıştır"
 msgid "Parti"
 msgstr "Parti"
 
-#: crates/flowy-app/ui/components/lyric_card.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Paylaş"
 msgstr "Paylaş"
 
@@ -4465,7 +4529,7 @@ msgstr "Paylaşılıyor: {addr}"
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 
-#: crates/flowy-app/src/lyric_card.rs
+#: crates/flowy-app/src/card_sheet.rs
 msgid "Paylaşım açılamadı"
 msgstr "Paylaşım açılamadı"
 
@@ -5266,33 +5330,13 @@ msgstr "Stereo"
 msgid "Sönümleme süresi"
 msgstr "Sönümleme süresi"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint
+#: crates/flowy-app/src/lyric_card.rs
+msgid "Söz"
+msgstr "Söz"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/src/lyric_card.rs
 msgid "Söz kartı"
 msgstr "Söz kartı"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Söz kartı kaydedildi"
-msgstr "Söz kartı kaydedildi"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Söz kartı kaydedilemedi"
-msgstr "Söz kartı kaydedilemedi"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Söz kartı kopyalanamadı"
-msgstr "Söz kartı kopyalanamadı"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Söz kartı oluşturulamadı"
-msgstr "Söz kartı oluşturulamadı"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Söz kartı panoya kopyalandı"
-msgstr "Söz kartı panoya kopyalandı"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Söz kartını kaydet"
-msgstr "Söz kartını kaydet"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Söz paneli ve akor gösterimi."
@@ -5317,14 +5361,6 @@ msgstr "Sözler LRCLib ve YouTube Music'te arandı; bu şarkı için kayıt yok.
 #: crates/flowy-app/ui/shell/now_panel.slint
 msgid "Sözler aranıyor…"
 msgstr "Sözler aranıyor…"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Sözler kopyalanamadı"
-msgstr "Sözler kopyalanamadı"
-
-#: crates/flowy-app/src/lyric_card.rs
-msgid "Sözler kopyalandı"
-msgstr "Sözler kopyalandı"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir."

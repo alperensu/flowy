@@ -52,6 +52,12 @@ pub trait Platform: Send + Sync {
         let _ = path;
         false
     }
+    /// Paylaşım klasöründeki bir PNG'yi galeriye (Resimler/Flowy) kopyalar. Köprü
+    /// desteklemiyorsa ya da depolama izni yoksa `false`.
+    fn save_image(&self, path: &std::path::Path) -> bool {
+        let _ = path;
+        false
+    }
 }
 
 static SHARE_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
@@ -69,10 +75,17 @@ pub fn share_dir() -> Option<std::path::PathBuf> {
 /// Paylaşım klasöründeki bir PNG'yi sistem paylaşım sayfasıyla paylaşır. Klasör dışındaki ya da
 /// PNG olmayan dosya paylaşılmaz (Kotlin de aynı denetimi yapar).
 pub fn share_image(path: &std::path::Path) -> bool {
-    let Some(dir) = share_dir() else { return false };
-    path.parent() == Some(dir.as_path())
+    is_share_png(path) && platform().is_some_and(|p| p.share_image(path))
+}
+
+/// Paylaşım klasöründeki bir PNG'yi galeriye kopyalar (aynı dosya denetimiyle).
+pub fn save_image(path: &std::path::Path) -> bool {
+    is_share_png(path) && platform().is_some_and(|p| p.save_image(path))
+}
+
+fn is_share_png(path: &std::path::Path) -> bool {
+    share_dir().is_some_and(|dir| path.parent() == Some(dir.as_path()))
         && path.extension().is_some_and(|e| e == "png")
-        && platform().is_some_and(|p| p.share_image(path))
 }
 
 static PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();

@@ -23,7 +23,8 @@ export { AudioState, OptionSheet, SaveSheet, SaveRow } from "state.slint";
 import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
 import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
 import { EnrichState, EnrichRow } from "components/enrich.slint";
-import { LyricCard, LyricCardOverlay } from "components/lyric_card.slint";
+import { LyricCard } from "components/lyric_card.slint";
+import { CardSheet, CardSheetOverlay, CardLook } from "components/card_sheet.slint";
 import { LyricsPanel } from "pages/lyrics_panel.slint";
 export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem, SearchState, SettingsState } from "state.slint";
 export { LocalFilesState, LocalRootRow }
@@ -32,7 +33,7 @@ export { LibraryState, CardItem } from "state.slint";
 export { PaletteState, PaletteItem } from "state.slint";
 export { ImportCandidate, ImportRow, ImportState } from "pages/import.slint";
 export { Settings }
-export { HandoffState, HandoffTarget, EnrichState, EnrichRow, LyricCard }
+export { HandoffState, HandoffTarget, EnrichState, EnrichRow, LyricCard, CardSheet, CardLook }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): görsel paketin ekranları
 // (şarkı tablosu, sanatçı başlığı, kenar çubuğu, çalar çubuğu, aktarma, menü) başsız çizim için.
@@ -153,7 +154,7 @@ export component VisualHarness inherits Window {
     }
     // 25: telefon "Kaydedildiği çalma listesi" sayfası (bilgisayar listeleri gri + ipucu).
     if root.scene == 25: SaveSheetLayer { }
-    if root.scene == 24: LyricCardOverlay {
+    if root.scene == 24: CardSheetOverlay {
         x: 0px;
         y: 0px;
         width: root.width;

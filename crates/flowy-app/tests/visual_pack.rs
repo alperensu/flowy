@@ -1139,13 +1139,22 @@ fn visual_pack_screens() {
         !by_label(&ui, "Kart oluştur").is_empty(),
         "söz seçimi: kart oluştur"
     );
-    card.set_lines(model(vec![
-        "Bir şarkı çalıyor uzaktan".into(),
-        "Sesin geliyor rüzgârla".into(),
-    ]));
-    card.set_title("Örnek şarkı".into());
-    card.set_artist("Örnek sanatçı".into());
-    card.set_font_size(26.0);
+    // Kart sayfası (kartın kendisi tests/cards.rs'de, akışı tests/card_sheet.rs'de denenir).
+    let sheet = ui.global::<CardSheet>();
+    sheet.set_title("Söz kartı".into());
+    sheet.set_text_action("Metni kopyala".into());
+    sheet.set_preview_a(cover(1));
+    sheet.set_looks(model(
+        ["Kapak", "Söz", "Gece"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| CardLook {
+                id: i as i32,
+                name: name.into(),
+                thumb: cover(i as u8),
+            })
+            .collect(),
+    ));
     ui.set_scene(24);
     window.set_size(PhysicalSize::new(1100, 800));
     render(&window, 1100, 800, "d3-soz-karti-masaustu");

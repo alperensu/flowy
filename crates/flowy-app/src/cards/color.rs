@@ -246,6 +246,19 @@ fn push([l, c, h]: Lch, ground: Rgb, min: f64, light: bool) -> Rgb {
     to_rgb([l.clamp(0.08, 0.985), c, h])
 }
 
+/// Kapağın rengini koyu bir arayüz yüzeyinde seçim rengi yapar; renksiz kapakta Flowy vurgusu.
+pub fn on_surface(seed: Option<&Seed>, surface: Rgb) -> Rgb {
+    let color = seed.and_then(|s| {
+        [Some(s.ground), s.accent]
+            .into_iter()
+            .flatten()
+            .find(|c| c[1] >= 0.05)
+    });
+    color.map_or(BRAND, |[l, c, h]| {
+        push([l, c.min(0.16), h], surface, 5.5, false)
+    })
+}
+
 impl Palette {
     /// Tohumdan palet; `None` kapaksız şarkıdır (Flowy tonu).
     pub fn new(seed: Option<&Seed>, mode: Mode) -> Palette {
@@ -522,6 +535,22 @@ mod tests {
         assert!((250.0..290.0).contains(&s.ground[2]), "{:?}", s.ground);
         let accent = s.accent.expect("turuncu ayrı bir renktir");
         assert!((40.0..90.0).contains(&accent[2]), "{accent:?}");
+    }
+
+    #[test]
+    fn the_selection_color_is_readable_on_the_sheet() {
+        let sheet = [0x1c, 0x1d, 0x23];
+        assert_eq!(on_surface(None, sheet), BRAND);
+        let mut r = rng(5);
+        for _ in 0..500 {
+            let ground = [r(), r() * 0.3, r() * 360.0];
+            let seed = Seed {
+                ground,
+                accent: None,
+                mean: ground,
+            };
+            assert!(contrast(on_surface(Some(&seed), sheet), sheet) >= 5.4);
+        }
     }
 
     #[test]

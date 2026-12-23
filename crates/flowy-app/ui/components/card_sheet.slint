@@ -1,0 +1,542 @@
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
+
+// Paylaşım kartı önizlemesi (telefonda alt sayfa, geniş pencerede iki sütunlu panel). Kartın
+// kendisi Rust'ta çizilir (src/cards/paint.rs); burada görülen görüntü, kaydedilecek kartın ta
+// kendisidir. Rust: src/card_sheet.rs. Şimdilik söz kartı kullanır; öteki kart türleri de aynı
+// sayfayı kullanacak.
+export struct CardLook {
+    // Rust'taki görünüm numarası.
+    id: int,
+    name: string,
+    thumb: image,
+}
+
+export global CardSheet {
+    in-out property <bool> open;
+    in property <string> title;
+    // Kapaktan türeyen seçim rengi.
+    in property <color> accent: #e6b980;
+    // Tek görünüm varsa seçici çizilmez.
+    in property <[CardLook]> looks;
+    in property <int> look;
+    // 0 gönderi (4:5), 1 hikâye (9:16).
+    in property <int> format;
+    // İki katman: yeni kart eskisinin üstünde belirir.
+    in property <image> preview-a;
+    in property <image> preview-b;
+    in-out property <bool> preview-show-b;
+    // Dışa aktarma sürüyor (200 ms'den uzun sürerse gösterilir).
+    in property <bool> busy;
+    // Metin eyleminin adı; boşsa eylem yoktur.
+    in property <string> text-action;
+    callback choose-look(int);
+    callback choose-format(int);
+    // Önizlemenin görünen genişliği değişti (mantıksal piksel).
+    callback preview-width(length);
+    callback share();
+    callback save();
+    callback copy-image();
+    callback copy-text();
+    callback close();
+}
+
+global Tone {
+    out property <color> surface: #1c1d23;
+    out property <color> well: #2b2c34;
+    out property <color> text: #f2f1ee;
+    out property <color> text-2: #a9a8a8;
+    out property <color> line: #ffffff1f;
+}
+
+component SheetButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> primary;
+    in property <bool> bare;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    callback clicked();
+    height: 40px;
+    border-radius: self.height / 2;
+    background: root.primary ? Tone.text : root.bare ? (touch.pressed ? #ffffff1a : touch.has-hover ? #ffffff0f : transparent) : touch.has-hover ? #ffffff1a : #ffffff0f;
+    border-width: root.primary || root.bare ? 0px : 1px;
+    border-color: #ffffff24;
+    opacity: root.enabled ? 1 : 0.6;
+    animate background { duration: touch.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.has-icon: Image {
+            y: (parent.height - self.height) / 2;
+            width: root.height >= 44px ? 18px : 16px;
+            height: self.width;
+            source: root.icon;
+            colorize: root.primary ? #17181d : Tone.text;
+        }
+        Text {
+            text: root.text;
+            font-family: Theme.font-text;
+            font-size: root.font-size;
+            font-weight: 600;
+            color: root.primary ? #17181d : Tone.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+component CloseButton inherits Rectangle {
+    width: 44px;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: @tr("Kapat");
+    accessible-action-default => { CardSheet.close(); }
+    Rectangle {
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+        background: #ffffff14;
+        opacity: touch.has-hover ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    }
+    Image {
+        width: 22px;
+        height: 22px;
+        source: @image-url("../icons/x.svg");
+        colorize: Tone.text;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { CardSheet.close(); }
+    }
+    KeyFocus {
+        radius: 22px;
+        activate => { CardSheet.close(); }
+    }
+}
+
+// Görünüm seçici: küçük resimler kartın kendisidir.
+component LookPicker inherits HorizontalLayout {
+    in property <length> thumb-w;
+    alignment: start;
+    spacing: 14px;
+    for it in CardSheet.looks: option := Rectangle {
+        property <bool> selected: it.id == CardSheet.look;
+        width: root.thumb-w + 6px;
+        height: root.thumb-w * 1.25 + 6px + 25px;
+        accessible-role: radio-button;
+        accessible-label: it.name;
+        accessible-checkable: true;
+        accessible-checked: self.selected;
+        accessible-action-default => { CardSheet.choose-look(it.id); }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.thumb-w + 6px;
+            height: root.thumb-w * 1.25 + 6px;
+            border-radius: 9px;
+            border-width: option.selected ? 2px : 0px;
+            border-color: CardSheet.accent;
+            Rectangle {
+                x: 3px;
+                y: 3px;
+                width: root.thumb-w;
+                height: root.thumb-w * 1.25;
+                border-radius: 6px;
+                clip: true;
+                background: Tone.well;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: it.thumb;
+                    image-fit: fill;
+                }
+            }
+        }
+        Text {
+            x: -7px;
+            y: root.thumb-w * 1.25 + 6px + 8px;
+            width: option.width + 14px;
+            text: it.name;
+            font-family: Theme.font-text;
+            font-size: 13px;
+            font-weight: option.selected ? 600 : 400;
+            color: option.selected ? Tone.text : Tone.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { CardSheet.choose-look(it.id); }
+        }
+        KeyFocus {
+            radius: 9px;
+            activate => { CardSheet.choose-look(it.id); }
+        }
+    }
+}
+
+component FormatOption inherits Rectangle {
+    in property <int> id;
+    in property <string> name;
+    in property <length> shape-w;
+    in property <length> shape-h;
+    property <bool> selected: CardSheet.format == root.id;
+    min-width: max(44px, label.preferred-width);
+    height: 101px;
+    accessible-role: radio-button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { CardSheet.choose-format(root.id); }
+    Rectangle {
+        y: (76px - self.height) / 2;
+        width: root.shape-w;
+        height: root.shape-h;
+        border-radius: 4px;
+        background: root.selected ? CardSheet.accent : transparent;
+        border-width: root.selected ? 0px : 1.75px;
+        border-color: Tone.text-2;
+    }
+    label := Text {
+        y: 84px;
+        text: root.name;
+        font-family: Theme.font-text;
+        font-size: 13px;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected ? Tone.text : Tone.text-2;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { CardSheet.choose-format(root.id); }
+    }
+    KeyFocus {
+        radius: 6px;
+        activate => { CardSheet.choose-format(root.id); }
+    }
+}
+
+component FormatPicker inherits HorizontalLayout {
+    alignment: start;
+    spacing: 18px;
+    FormatOption {
+        id: 0;
+        name: @tr("Gönderi");
+        shape-w: 30px;
+        shape-h: 37.5px;
+    }
+    FormatOption {
+        id: 1;
+        name: @tr("Hikâye");
+        shape-w: 27px;
+        shape-h: 48px;
+    }
+}
+
+// Kartın durduğu kuyu: kart biçimine göre en büyük boyda, ortada.
+component Well inherits Rectangle {
+    in property <length> pad-post;
+    in property <length> pad-story;
+    in property <length> pad-x;
+    in property <length> max-w;
+    property <bool> story: CardSheet.format == 1;
+    property <length> room-h: max(40px, root.height - 2 * (root.story ? root.pad-story : root.pad-post));
+    property <length> room-w: max(40px, min(root.max-w, root.width - 2 * root.pad-x));
+    property <length> card-w: round(min(root.room-w, root.room-h * (root.story ? 0.5625 : 0.8)) / 1px) * 1px;
+    background: Tone.well;
+    changed card-w => { CardSheet.preview-width(self.card-w); }
+    init => { CardSheet.preview-width(self.card-w); }
+    Rectangle {
+        width: root.card-w;
+        height: root.card-w * (root.story ? 16 / 9 : 1.25);
+        border-radius: 12px;
+        clip: true;
+        background: Tone.surface;
+        accessible-role: image;
+        accessible-label: @tr("Kart önizlemesi");
+        for i in 2: Image {
+            width: 100%;
+            height: 100%;
+            source: i == 0 ? CardSheet.preview-a : CardSheet.preview-b;
+            image-fit: fill;
+            opacity: (i == 1) == CardSheet.preview-show-b ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.short-2; easing: Motion.ease; }
+        }
+    }
+}
+
+export component CardSheetOverlay inherits Rectangle {
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
+    // Dar telefonda alt sayfa; geniş ve yatay ekranda iki sütun.
+    property <bool> narrow: Phone.active && !Phone.landscape;
+    property <bool> entered: Animations.panels-ms == 0;
+    background: #000000b3.with-alpha(root.entered ? 0.7 : 0);
+    animate background { duration: Motion.panels; easing: Motion.ease; }
+
+    Timer {
+        interval: 16ms;
+        running: !root.entered;
+        triggered => { root.entered = true; }
+    }
+
+    TouchArea { clicked => { CardSheet.close(); } }
+
+    forward-focus: keys;
+    init => { keys.focus(); }
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == Key.Back {
+                CardSheet.close();
+                return accept;
+            }
+            // Sayfa açıkken uygulama kısayolları (boşluk, oklar) çalışmaz.
+            if e.modifiers.control || e.modifiers.alt || e.text == Key.Tab || e.text == Key.Backtab { return reject; }
+            accept
+        }
+
+        if root.narrow: sheet := Rectangle {
+            property <length> safe-h: root.height - root.top-inset - root.bottom-inset;
+            // 844'ten kısa ekranda üstteki boşluk azalır, sonra kuyu küçülür; eylemler hep görünür.
+            property <length> gap: max(16px, min(60px - root.top-inset, 60px - (760px - self.safe-h)));
+            property <length> well-h: max(120px, min(456px, self.height - 328px - root.bottom-inset));
+            property <length> pick-y: 72px + self.well-h + 18px;
+            x: 0px;
+            width: root.width;
+            height: root.height - root.top-inset - self.gap;
+            y: root.entered ? root.height - self.height : root.height;
+            animate y { duration: Motion.panels; easing: Motion.enter; }
+            background: Tone.surface;
+            border-top-left-radius: 16px;
+            border-top-right-radius: 16px;
+            accessible-role: groupbox;
+            accessible-label: CardSheet.title;
+            TouchArea { }
+            Rectangle {
+                y: 8px;
+                width: 36px;
+                height: 4px;
+                border-radius: 2px;
+                background: #ffffff3d;
+            }
+            Text {
+                x: 24px;
+                y: 24px;
+                width: root.width - 100px;
+                height: 30px;
+                text: CardSheet.title;
+                font-family: Theme.font-display;
+                font-size: 20px;
+                font-weight: 600;
+                color: Tone.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            CloseButton {
+                x: root.width - self.width - 13px;
+                y: 17px;
+            }
+            Well {
+                x: 0px;
+                y: 72px;
+                width: root.width;
+                height: sheet.well-h;
+                pad-post: 21px;
+                pad-story: 16px;
+                pad-x: 24px;
+                max-w: 480px;
+            }
+            Rectangle {
+                x: max(21px, (root.width - 480px) / 2);
+                y: sheet.pick-y;
+                width: root.width - self.x - max(32px, (root.width - 480px) / 2);
+                height: 101px;
+                HorizontalLayout {
+                    alignment: CardSheet.looks.length > 1 ? space-between : center;
+                    if CardSheet.looks.length > 1: LookPicker { thumb-w: 56px; }
+                    if CardSheet.looks.length > 1: Rectangle {
+                        width: 1px;
+                        Rectangle {
+                            y: 2px;
+                            height: 92px;
+                            background: Tone.line;
+                        }
+                    }
+                    FormatPicker { }
+                }
+            }
+            SheetButton {
+                x: 24px;
+                y: sheet.pick-y + 122px;
+                width: root.width - 48px;
+                height: 48px;
+                primary: true;
+                font-size: 15px;
+                enabled: !CardSheet.busy;
+                has-icon: !CardSheet.busy;
+                icon: @image-url("../icons/share-2.svg");
+                text: CardSheet.busy ? @tr("Hazırlanıyor") : @tr("Paylaş");
+                clicked => { CardSheet.share(); }
+            }
+            HorizontalLayout {
+                x: 24px;
+                y: sheet.pick-y + 178px;
+                width: root.width - 48px;
+                height: 44px;
+                SheetButton {
+                    horizontal-stretch: 1;
+                    height: 44px;
+                    bare: true;
+                    font-size: 14px;
+                    enabled: !CardSheet.busy;
+                    has-icon: true;
+                    icon: @image-url("../icons/download.svg");
+                    text: @tr("Kaydet");
+                    clicked => { CardSheet.save(); }
+                }
+                if CardSheet.text-action != "": SheetButton {
+                    horizontal-stretch: 1;
+                    height: 44px;
+                    bare: true;
+                    font-size: 14px;
+                    has-icon: true;
+                    icon: @image-url("../icons/copy.svg");
+                    text: CardSheet.text-action;
+                    clicked => { CardSheet.copy-text(); }
+                }
+            }
+        }
+
+        if !root.narrow: panel := Rectangle {
+            width: min(880px, root.width - 32px);
+            height: min(664px, root.height - root.top-inset - root.bottom-inset - 32px);
+            border-radius: 16px;
+            clip: true;
+            background: Tone.surface;
+            opacity: root.entered ? 1 : 0;
+            animate opacity { duration: Motion.panels; easing: Motion.ease; }
+            accessible-role: groupbox;
+            accessible-label: CardSheet.title;
+            property <length> side-w: 340px;
+            property <length> actions-h: CardSheet.text-action != "" ? 136px : 88px;
+            TouchArea { }
+            Well {
+                x: 0px;
+                y: 0px;
+                width: panel.width - panel.side-w;
+                height: panel.height;
+                pad-post: 24px;
+                pad-story: 32px;
+                pad-x: 24px;
+                max-w: 432px;
+            }
+            Text {
+                x: panel.width - panel.side-w + 28px;
+                y: 26px;
+                width: 230px;
+                height: 30px;
+                text: CardSheet.title;
+                font-family: Theme.font-display;
+                font-size: 20px;
+                font-weight: 600;
+                color: Tone.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            CloseButton {
+                x: panel.width - self.width - 16px;
+                y: 19px;
+            }
+            // Alçak pencerede seçiciler kayar, eylemler hep görünür.
+            Flickable {
+                x: panel.width - panel.side-w + 25px;
+                y: 76px;
+                width: 290px;
+                height: max(0px, panel.height - self.y - panel.actions-h - 40px);
+                viewport-height: options.preferred-height;
+                options := VerticalLayout {
+                    alignment: start;
+                    if CardSheet.looks.length > 1: VerticalLayout {
+                        spacing: 12px;
+                        padding-bottom: 28px;
+                        HorizontalLayout {
+                            padding-left: 3px;
+                            Text {
+                                text: @tr("Görünüm");
+                                font-family: Theme.font-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Tone.text-2;
+                            }
+                        }
+                        LookPicker { thumb-w: 72px; }
+                    }
+                    HorizontalLayout {
+                        padding-left: 3px;
+                        VerticalLayout {
+                            Text {
+                                text: @tr("Biçim");
+                                font-family: Theme.font-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Tone.text-2;
+                            }
+                            FormatPicker { }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                x: panel.width - panel.side-w + 28px;
+                y: panel.height - panel.actions-h - 28px;
+                width: 284px;
+                height: panel.actions-h;
+                spacing: 8px;
+                SheetButton {
+                    primary: true;
+                    enabled: !CardSheet.busy;
+                    has-icon: !CardSheet.busy;
+                    icon: Phone.enabled ? @image-url("../icons/share-2.svg") : @image-url("../icons/download.svg");
+                    text: CardSheet.busy ? @tr("Hazırlanıyor") : Phone.enabled ? @tr("Paylaş") : @tr("Kaydet");
+                    clicked => {
+                        if Phone.enabled { CardSheet.share(); } else { CardSheet.save(); }
+                    }
+                }
+                SheetButton {
+                    enabled: !CardSheet.busy;
+                    text: Phone.enabled ? @tr("Kaydet") : @tr("Görüntüyü kopyala");
+                    clicked => {
+                        if Phone.enabled { CardSheet.save(); } else { CardSheet.copy-image(); }
+                    }
+                }
+                if CardSheet.text-action != "": SheetButton {
+                    text: CardSheet.text-action;
+                    clicked => { CardSheet.copy-text(); }
+                }
+            }
+            Rectangle {
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: Tone.line;
+            }
+        }
+    }
+}

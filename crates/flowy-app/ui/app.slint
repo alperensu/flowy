@@ -46,7 +46,9 @@ import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscro
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 import { HandoffState, HandoffTarget, HandoffSection } from "components/handoff.slint";
 import { EnrichState, EnrichRow } from "components/enrich.slint";
-import { LyricCard, LyricCardOverlay } from "components/lyric_card.slint";
+import { LyricCard } from "components/lyric_card.slint";
+import { CardSheet, CardSheetOverlay, CardLook } from "components/card_sheet.slint";
+export { CardCanvas, CardRuler, CanvasItem } from "components/card_canvas.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
@@ -59,7 +61,7 @@ export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { HandoffState, HandoffTarget }
 export { EnrichState, EnrichRow }
-export { LyricCard }
+export { LyricCard, CardSheet, CardLook }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");
@@ -138,7 +140,7 @@ export component AppWindow inherits Window {
     // kendi alanını odaklar, menünün kapanması onu geri almasın. Ara sayfasında odak
     // arama kutusuna, diğer sayfalarda kök kısayol alanına döner.
     function restore-focus() {
-        if PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || root.shortcuts-help-open {
+        if PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || CardSheet.open || root.shortcuts-help-open {
             return;
         }
         if AppState.page == Page.search && !root.phone {
@@ -164,7 +166,7 @@ export component AppWindow inherits Window {
     property <bool> menu-open: MenuState.open;
     changed menu-open => { if !self.menu-open { root.restore-focus(); } }
     // Palet, menü, iletişim kutusu, geri bildirim, aktarma ve hesap kitaplığı: çal/duraklat kısayolları kapalı.
-    property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || PlaylistPicker.open || SaveSheet.open || OptionSheet.open;
+    property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || PlaylistPicker.open || SaveSheet.open || OptionSheet.open || CardSheet.open;
     changed any-modal => { ModalState.open = self.any-modal; }
     // Shift+ok sarmada bekleyen hedef (ms); -1: yok. Kısa süre sonra düşer, konum çubuğuna döner.
     property <int> seek-pending-ms: -1;
@@ -320,7 +322,9 @@ export component AppWindow inherits Window {
                 if DialogState.open || FeedbackState.open || ImportState.open || AccountLibraryState.open {
                     return reject;
                 }
-                if MenuState.open {
+                if CardSheet.open {
+                    CardSheet.close();
+                } else if MenuState.open {
                     // Telefon: alt menü açıksa Geri önce ana menüye döner.
                     if Phone.active && MenuState.sub-open >= 0 {
                         MenuState.close-sub();
@@ -892,13 +896,14 @@ export component AppWindow inherits Window {
             bottom-inset: root.safe-bottom;
         }
 
-        // Söz kartı önizlemesi (her şeyin üstünde; bildirimler yine görünür).
-        if LyricCard.open: LyricCardOverlay {
+        // Paylaşım kartı sayfası (her şeyin üstünde; bildirimler yine görünür).
+        if CardSheet.open: CardSheetOverlay {
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
             top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
         }
 
         // Telefon: yeni Android sürümü şeridi (üstte, engellemez).
@@ -1036,7 +1041,9 @@ export component AppWindow inherits Window {
 
         Toast {
             x: (root.width - self.width) / 2;
-            y: root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height - Theme.sp-4;
+            // Kart sayfası açıkken telefonda üstte: alttaki eylemleri örtmez.
+            y: CardSheet.open && Phone.active ? root.safe-top + Theme.sp-8
+                : root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height - Theme.sp-4;
             max-w: root.width - 32px;
             text: AppState.toast-text;
             art: AppState.toast-art;

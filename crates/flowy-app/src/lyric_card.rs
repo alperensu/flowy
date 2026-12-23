@@ -1,14 +1,18 @@
-//! Söz kartı: sözlerden 1–5 satır seçilir, kapak renginde Flowy biçimli bir kart olarak
-//! kaydedilir (masaüstü), panoya görüntü olarak kopyalanır (masaüstü) ya da sistem paylaşım
-//! sayfasıyla paylaşılır (Android); satırlar metin olarak da paylaşılabilir.
-//!
-//! Kart arayüzde (Slint) çizilir ve pencere görüntüsünden kesilir (yılın özeti kartı gibi):
-//! uygulamada ayrıca yazı tipi gömülmez. Seçim, satır temizliği, yazı boyutu ve pano biçimi
-//! burada, saf işlevlerdir (test edilir).
+//! Söz kartı: sözlerden 1–5 satır seçilir ve paylaşım kartı sayfasında (`card_sheet`) açılır.
+//! Kartın yerleşimi `cards::lyrics`'tedir; burada seçim, satır temizliği, şarkının o anki
+//! kapağı, dalgası ve sözlerin şarkıdaki yeri toplanır.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use crate::card_sheet::{self, CardSource, Spec};
+use crate::cards::color;
+use crate::cards::draw::{Card, Cover, Format};
+use crate::cards::fit::Measure;
+use crate::cards::lyrics::{self, Look, Lyrics};
+use crate::i18n::t;
 
 /// Kartta en çok bu kadar satır.
 pub const MAX_LINES: usize = 5;
@@ -61,6 +65,11 @@ impl Selection {
         self.picked.len()
     }
 
+    /// Seçili satırların sözlerdeki sıraları.
+    pub fn picked(&self) -> &[usize] {
+        &self.picked
+    }
+
     pub fn clear(&mut self) {
         self.picked.clear();
     }
@@ -85,28 +94,6 @@ impl Selection {
             .filter(|l| !l.is_empty())
             .collect()
     }
-}
-
-/// Kart metninin yazı boyutu (mantıksal piksel): kısa ve az satır büyük, uzun ve çok satır
-/// küçük yazılır; kart yüksekliği sabittir (4:5), metin taşmaz.
-pub fn font_px(lines: &[String]) -> f32 {
-    let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-    let total: usize = lines.iter().map(|l| l.chars().count()).sum();
-    let by_width: f32 = match longest {
-        0..=18 => 30.0,
-        19..=28 => 26.0,
-        29..=44 => 22.0,
-        45..=70 => 19.0,
-        _ => 16.0,
-    };
-    let by_amount: f32 = match (lines.len(), total) {
-        (_, 0..=60) if lines.len() <= 2 => 30.0,
-        (0..=3, 0..=140) => 26.0,
-        (_, 0..=200) => 22.0,
-        (_, 0..=320) => 19.0,
-        _ => 16.0,
-    };
-    by_width.min(by_amount)
 }
 
 /// Satırların metin paylaşımı: tırnak içinde satırlar, altında şarkı ve sanatçı.
@@ -152,46 +139,35 @@ pub fn dib(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Pencere görüntüsünden kartın bölgesini keser (mantıksal koordinatlar).
-fn crop(window: &slint::Window, x: f32, y: f32, w: f32, h: f32) -> Option<image::RgbaImage> {
-    let pixels = window.take_snapshot().ok()?;
-    let scale = window.scale_factor();
-    let units = |v: f32| (v * scale).round().max(0.0) as u32;
-    let (x, y, w, h) = (units(x), units(y), units(w), units(h));
-    if w == 0
-        || h == 0
-        || x.saturating_add(w) > pixels.width()
-        || y.saturating_add(h) > pixels.height()
-    {
-        return None;
+/// Kartın çizimi: veri sabittir, görünüm ve biçim sayfada değişir.
+struct LyricSource(Lyrics);
+
+impl CardSource for LyricSource {
+    fn card(&self, look: i32, format: Format, measure: &dyn Measure) -> Card {
+        lyrics::card(&self.0, Look::from_index(look), format, measure)
     }
-    let mut card = image::RgbaImage::new(w, h);
-    for (i, line) in card
-        .as_flat_samples_mut()
-        .samples
-        .chunks_exact_mut((w * 4) as usize)
-        .enumerate()
-    {
-        let start = ((y as usize + i) * pixels.width() as usize + x as usize) * 4;
-        line.copy_from_slice(&pixels.as_bytes()[start..start + line.len()]);
-    }
-    Some(card)
 }
 
+/// Seçim başladığında okunan şarkı: kart hazırlanırken şarkı değişse de karışmaz.
 #[derive(Default)]
 struct State {
-    /// Seçim başladığında okunan sözler (seçim sıraları bunlara göredir).
     lines: Vec<String>,
+    /// Satır başlangıçları (ms); düz sözde boş.
+    starts: Vec<i32>,
     selection: Selection,
     title: String,
     artist: String,
+    duration_ms: i32,
+    cover: Option<slint::Image>,
+    peaks: Vec<u8>,
+    /// Geç gelen dalganın başka seçime karışmaması için.
+    serial: u64,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// Bildirim (her iş parçacığından; kabuğa postalanır).
 fn toast(msg: &str) {
     let msg = msg.to_string();
     crate::bridge::post(move |sh| sh.show_toast(&msg));
@@ -199,8 +175,7 @@ fn toast(msg: &str) {
 
 fn publish(ui: &crate::AppWindow) {
     let c = ui.global::<crate::LyricCard>();
-    STATE.with(|s| {
-        let s = s.borrow();
+    STATE.with_borrow(|s| {
         c.set_marks(ModelRc::new(VecModel::from(
             s.selection.marks(s.lines.len()),
         )));
@@ -208,257 +183,156 @@ fn publish(ui: &crate::AppWindow) {
     });
 }
 
+/// Çalan şarkının kaydedilmiş dalgası geldi.
+fn on_peaks(serial: u64, peaks: Vec<u8>) {
+    STATE.with_borrow_mut(|s| {
+        if s.serial == serial {
+            s.peaks = peaks;
+        }
+    });
+}
+
+fn begin(ui: &crate::AppWindow) {
+    let n = ui.global::<crate::NowState>();
+    let timed = n.get_lyrics_kind() == 1;
+    let model = if timed {
+        n.get_lines()
+    } else {
+        n.get_plain_lines()
+    };
+    let lines: Vec<String> = model.iter().map(|l| l.to_string()).collect();
+    if lines.is_empty() {
+        return;
+    }
+    let app = ui.global::<crate::AppState>();
+    let now = app.get_now();
+    // Büyük kapak yoksa çalar çubuğundaki küçüğü; o da yoksa kart kapaksız çizilir.
+    let cover = if n.get_has_art() {
+        Some(n.get_art())
+    } else {
+        app.get_has_cover().then(|| app.get_cover())
+    };
+    let starts = if timed {
+        n.get_line_times().iter().collect()
+    } else {
+        Vec::new()
+    };
+    let serial = STATE.with_borrow_mut(|s| {
+        let serial = s.serial.wrapping_add(1);
+        *s = State {
+            lines,
+            starts,
+            title: now.title.to_string(),
+            artist: now.artist.to_string(),
+            duration_ms: now.duration_ms,
+            cover,
+            serial,
+            ..State::default()
+        };
+        serial
+    });
+    // Dalga seçim yapılırken okunur; kart açıldığında hazırdır.
+    crate::pages::controller::with_pages(|p| {
+        p.stored_peaks(now.track_key.as_str(), move |peaks| on_peaks(serial, peaks))
+    });
+    ui.global::<crate::LyricCard>().set_selecting(true);
+    publish(ui);
+}
+
+fn make(ui: &crate::AppWindow) {
+    let data = STATE.with_borrow(|s| {
+        let lines = s.selection.lines(&s.lines);
+        if lines.is_empty() {
+            return None;
+        }
+        let cover = s.cover.as_ref().and_then(|i| i.to_rgba8()).map(|px| Cover {
+            width: px.width(),
+            height: px.height(),
+            rgba: px.as_bytes().to_vec(),
+        });
+        let seed = cover
+            .as_ref()
+            .and_then(|c| color::seed(&c.rgba, c.width as usize, c.height as usize));
+        Some(Lyrics {
+            lines,
+            title: clean_line(&s.title),
+            artist: clean_line(&s.artist),
+            seed,
+            // Rengi okunamayan (boş) görüntü kapak sayılmaz.
+            cover: cover.filter(|_| seed.is_some()).map(Arc::new),
+            peaks: s.peaks.clone(),
+            moment: lyrics::moment(&s.starts, s.selection.picked(), s.duration_ms),
+        })
+    });
+    let Some(data) = data else { return };
+    let name = |l: Look| match l {
+        Look::Cover => t("Kapak"),
+        Look::Words => t("Söz"),
+        Look::Night => t("Gece"),
+    };
+    let looks = data.looks();
+    card_sheet::open(
+        ui,
+        Spec {
+            kind: "lyrics",
+            title: t("Söz kartı").to_string(),
+            looks: looks
+                .iter()
+                .map(|l| (l.index(), name(*l).to_string()))
+                .collect(),
+            accent: color::on_surface(data.seed.as_ref(), [0x1c, 0x1d, 0x23]),
+            text: Some((
+                t("Metni kopyala").to_string(),
+                share_text(&data.lines, &data.title, &data.artist),
+            )),
+            file: card_sheet::file_stem("Flowy", &data.title),
+            source: Arc::new(LyricSource(data)),
+        },
+    );
+}
+
 /// Kartı bağlar.
 pub fn install(ui: &crate::AppWindow) {
     let c = ui.global::<crate::LyricCard>();
-
     let weak = ui.as_weak();
     c.on_begin(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let n = ui.global::<crate::NowState>();
-        let model = if n.get_lyrics_kind() == 1 {
-            n.get_lines()
-        } else {
-            n.get_plain_lines()
-        };
-        let lines: Vec<String> = model.iter().map(|l| l.to_string()).collect();
-        if lines.is_empty() {
-            return;
+        if let Some(ui) = weak.upgrade() {
+            begin(&ui);
         }
-        let now = ui.global::<crate::AppState>().get_now();
-        STATE.with(|s| {
-            *s.borrow_mut() = State {
-                lines,
-                selection: Selection::default(),
-                title: now.title.to_string(),
-                artist: now.artist.to_string(),
-            }
-        });
-        let c = ui.global::<crate::LyricCard>();
-        c.set_open(false);
-        c.set_selecting(true);
-        publish(&ui);
     });
-
+    let weak = ui.as_weak();
+    c.on_make(move || {
+        if let Some(ui) = weak.upgrade() {
+            make(&ui);
+        }
+    });
     let weak = ui.as_weak();
     c.on_toggle(move |i| {
         let Some(ui) = weak.upgrade() else { return };
         let Ok(i) = usize::try_from(i) else { return };
-        let res = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            let State {
-                lines, selection, ..
-            } = &mut *s;
-            selection.toggle(i, lines)
-        });
+        let res = STATE.with_borrow_mut(|s| s.selection.toggle(i, &s.lines));
         if res == Toggle::Full {
-            toast(crate::i18n::t("Kartta en çok 5 satır olabilir"));
+            toast(t("Kartta en çok 5 satır olabilir"));
         }
         publish(&ui);
     });
-
     let weak = ui.as_weak();
     c.on_cancel(move || {
         let Some(ui) = weak.upgrade() else { return };
-        STATE.with(|s| *s.borrow_mut() = State::default());
-        let c = ui.global::<crate::LyricCard>();
-        c.set_selecting(false);
-        c.set_open(false);
+        STATE.with_borrow_mut(|s| {
+            *s = State {
+                serial: s.serial,
+                ..State::default()
+            }
+        });
+        ui.global::<crate::LyricCard>().set_selecting(false);
         publish(&ui);
     });
-
-    let weak = ui.as_weak();
-    c.on_make(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let (lines, title, artist) = STATE.with(|s| {
-            let s = s.borrow();
-            (
-                s.selection.lines(&s.lines),
-                clean_line(&s.title),
-                clean_line(&s.artist),
-            )
-        });
-        if lines.is_empty() {
-            return;
-        }
-        let c = ui.global::<crate::LyricCard>();
-        c.set_font_size(font_px(&lines));
-        c.set_lines(ModelRc::new(VecModel::from(
-            lines
-                .into_iter()
-                .map(SharedString::from)
-                .collect::<Vec<_>>(),
-        )));
-        c.set_title(title.into());
-        c.set_artist(artist.into());
-        c.set_open(true);
-    });
-
-    let weak = ui.as_weak();
-    c.on_close(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<crate::LyricCard>().set_open(false);
-        }
-    });
-
-    let weak = ui.as_weak();
-    c.on_share_text(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let c = ui.global::<crate::LyricCard>();
-        let lines: Vec<String> = c.get_lines().iter().map(|l| l.to_string()).collect();
-        let text = share_text(&lines, &c.get_title(), &c.get_artist());
-        #[cfg(target_os = "android")]
-        {
-            std::thread::spawn(move || {
-                if !crate::android_platform::share_text(&text) {
-                    toast(crate::i18n::t("Paylaşım açılamadı"));
-                }
-            });
-        }
-        #[cfg(not(target_os = "android"))]
-        if crate::pages::share::copy_text(&text) {
-            toast(crate::i18n::t("Sözler kopyalandı"));
-        } else {
-            toast(crate::i18n::t("Sözler kopyalanamadı"));
-        }
-    });
-
-    let weak = ui.as_weak();
-    c.on_export(move |action, x, y, w, h| {
-        let Some(ui) = weak.upgrade() else { return };
-        let Some(card) = crop(ui.window(), x, y, w, h) else {
-            toast(crate::i18n::t("Söz kartı oluşturulamadı"));
-            return;
-        };
-        export(&ui, action, card);
-    });
 }
-
-/// 0: kaydet (masaüstü), 1: görüntüyü panoya kopyala (masaüstü), 2: paylaş (Android).
-fn export(ui: &crate::AppWindow, action: i32, card: image::RgbaImage) {
-    match action {
-        0 => {
-            if !crate::window::save_png(
-                ui.window(),
-                crate::i18n::t("Söz kartını kaydet"),
-                move |path| {
-                    let Some(path) = path else { return };
-                    let ok = card.save_with_format(path, image::ImageFormat::Png).is_ok();
-                    toast(if ok {
-                        crate::i18n::t("Söz kartı kaydedildi")
-                    } else {
-                        crate::i18n::t("Söz kartı kaydedilemedi")
-                    });
-                },
-            ) {
-                toast(crate::i18n::t("Kaydetme penceresi açılamadı"));
-            }
-        }
-        1 => {
-            let ok = copy_image(&card);
-            toast(if ok {
-                crate::i18n::t("Söz kartı panoya kopyalandı")
-            } else {
-                crate::i18n::t("Söz kartı kopyalanamadı")
-            });
-        }
-        2 => share_image(card),
-        _ => {}
-    }
-}
-
-#[cfg(windows)]
-fn copy_image(card: &image::RgbaImage) -> bool {
-    dib(card.width(), card.height(), card.as_raw())
-        .is_some_and(|bytes| crate::pages::share::copy_dib(&bytes))
-}
-
-#[cfg(not(windows))]
-fn copy_image(_card: &image::RgbaImage) -> bool {
-    false
-}
-
-/// Paylaşım klasöründe bu süreden eski kartlar silinir. Yeni kartlar kalır: alıcı uygulama
-/// (hızlı ikinci paylaşımda bile) önceki kartı okumayı bitirebilir.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const SHARE_KEEP: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-
-/// `dir` içindeki, `keep` süresinden eski sıradan dosyaları siler (alt klasör ve bağlantılara
-/// dokunmaz). Silinen dosya sayısını döner.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn prune_old(dir: &std::path::Path, keep: std::time::Duration) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let now = std::time::SystemTime::now();
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else { continue };
-        if !meta.file_type().is_file() {
-            continue;
-        }
-        let old = meta
-            .modified()
-            .ok()
-            .and_then(|m| now.duration_since(m).ok())
-            .is_some_and(|age| age >= keep);
-        if old && std::fs::remove_file(entry.path()).is_ok() {
-            removed += 1;
-        }
-    }
-    removed
-}
-
-/// Android: kart uygulamanın önbellek klasöründeki `share/` altına yazılır (yalnız bu klasör
-/// FileProvider ile paylaşılır), sonra sistem paylaşım sayfası açılır. Bir saatten eski kartlar
-/// silinir.
-#[cfg(target_os = "android")]
-fn share_image(card: image::RgbaImage) {
-    let Some(dir) = crate::android_platform::share_dir() else {
-        toast(crate::i18n::t("Paylaşım açılamadı"));
-        return;
-    };
-    std::thread::spawn(move || {
-        prune_old(&dir, SHARE_KEEP);
-        let path = dir.join(format!(
-            "flowy-soz-{}.png",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0)
-        ));
-        let ok = std::fs::create_dir_all(&dir).is_ok()
-            && card
-                .save_with_format(&path, image::ImageFormat::Png)
-                .is_ok()
-            && crate::android_platform::share_image(&path);
-        if !ok {
-            toast(crate::i18n::t("Paylaşım açılamadı"));
-        }
-    });
-}
-
-#[cfg(not(target_os = "android"))]
-fn share_image(_card: image::RgbaImage) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sharing_prunes_only_old_files() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.png"), b"x").unwrap();
-        std::fs::create_dir(dir.path().join("alt")).unwrap();
-        // Yeni kart kalır.
-        assert_eq!(prune_old(dir.path(), SHARE_KEEP), 0);
-        assert!(dir.path().join("a.png").exists());
-        // Süresi geçen gider; klasörlere dokunulmaz.
-        assert_eq!(prune_old(dir.path(), std::time::Duration::ZERO), 1);
-        assert!(!dir.path().join("a.png").exists());
-        assert!(dir.path().join("alt").is_dir());
-        assert_eq!(prune_old(&dir.path().join("yok"), SHARE_KEEP), 0);
-    }
 
     fn lines(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -497,25 +371,6 @@ mod tests {
         let c = clean_line(&long);
         assert_eq!(c.chars().count(), MAX_LINE_CHARS);
         assert!(c.ends_with('…'));
-    }
-
-    #[test]
-    fn the_font_shrinks_with_longer_and_more_lines() {
-        let short = font_px(&lines(&["Kısa satır"]));
-        let two = font_px(&lines(&["Biraz daha uzun bir satır", "ve ikincisi"]));
-        let five = font_px(&lines(&[
-            "Bu satır kartın genişliğine yakın uzunlukta",
-            "ikinci satır da neredeyse aynı uzunlukta",
-            "üçüncü satır kısa",
-            "dördüncü satırda biraz daha fazla kelime var",
-            "beşinci",
-        ]));
-        let a = "a".repeat(120);
-        let huge = font_px(&lines(&[a.as_str(); 5]));
-        assert_eq!(short, 30.0);
-        assert!(short > two && two > five && five >= huge);
-        assert_eq!(huge, 16.0);
-        assert_eq!(font_px(&[]), 30.0);
     }
 
     #[test]

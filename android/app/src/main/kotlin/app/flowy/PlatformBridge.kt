@@ -31,6 +31,9 @@ object PlatformBridge {
     /** Pano / paylaşım metni için üst sınır (UTF-16 birimi). */
     private const val MAX_TEXT = 64 * 1024
 
+    /** Depolama izni isteği (yalnız Android 8 ve 9). */
+    private const val STORAGE_REQUEST = 4102
+
     private fun ctx(): Context? = MediaBridge.context()
 
     /**
@@ -97,6 +100,64 @@ object PlatformBridge {
             launch(Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (e: Exception) {
             android.util.Log.w("flowy", "görüntü paylaşılamadı: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * Paylaşım kartını galeriye kopyalar (Resimler/Flowy, MediaStore). Yalnız uygulama önbelleğindeki
+     * `share/` klasöründe duran bir PNG kopyalanır. Android 10 ve sonrası izin istemez; Android 8 ve 9'da
+     * depolama izni yoksa istenir ve `false` döner (kullanıcı izin verince yeniden dener).
+     */
+    @JvmStatic
+    fun saveImage(path: String): Boolean {
+        val c = ctx() ?: return false
+        var target: android.net.Uri? = null
+        val resolver = c.contentResolver
+        return try {
+            val dir = java.io.File(c.cacheDir, "share").canonicalFile
+            val f = java.io.File(path).canonicalFile
+            if (f.parentFile != dir || !f.name.endsWith(".png") || !f.isFile) return false
+            val scoped = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, f.name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+            }
+            if (scoped) {
+                values.put(
+                    android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                    android.os.Environment.DIRECTORY_PICTURES + "/Flowy",
+                )
+                // Yazım bitene kadar öteki uygulamalar yarım dosyayı görmez.
+                values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+            } else {
+                val permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                if (c.checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    val act = MediaBridge.currentActivity() ?: return false
+                    act.runOnUiThread { act.requestPermissions(arrayOf(permission), STORAGE_REQUEST) }
+                    return false
+                }
+            }
+            target = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            val uri = target ?: return false
+            val out = resolver.openOutputStream(uri) ?: throw java.io.IOException("akış açılamadı")
+            out.use { o -> f.inputStream().use { it.copyTo(o) } }
+            if (scoped) {
+                values.clear()
+                values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "görüntü kaydedilemedi: ${e.javaClass.simpleName}")
+            // Yarım kalan kayıt galeride boş görüntü olarak durmasın.
+            target?.let { uri ->
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (d: Exception) {
+                    android.util.Log.w("flowy", "yarım görüntü silinemedi: ${d.javaClass.simpleName}")
+                }
+            }
             false
         }
     }

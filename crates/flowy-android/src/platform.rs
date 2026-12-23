@@ -84,6 +84,12 @@ impl Platform for Plat {
             .is_some_and(|p| self.string_to_bool("shareImage", p))
     }
 
+    fn save_image(&self, path: &std::path::Path) -> bool {
+        // Kotlin yolu yeniden denetler; galeriye kopyalama Kotlin'dedir (MediaStore).
+        path.to_str()
+            .is_some_and(|p| self.string_to_bool("saveImage", p))
+    }
+
     fn haptic(&self, kind: HapticKind) {
         let code = match kind {
             HapticKind::Click => 0,

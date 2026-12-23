@@ -455,7 +455,7 @@ pub fn pick_file(
         let title = title.to_string();
         std::thread::Builder::new()
             .name("flowy-file-dialog".into())
-            .spawn(move || done(pick_file_blocking(owner, &title, label, pattern, false)))
+            .spawn(move || done(pick_file_blocking(owner, &title, label, pattern, None)))
             .is_ok()
     }
     #[cfg(target_os = "android")]
@@ -567,10 +567,20 @@ pub fn save_png(
     title: &str,
     done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
 ) -> bool {
+    save_png_as(window, title, "Flowy-yilin-ozeti.png", done)
+}
+
+/// [`save_png`] gibi; pencerede önerilen dosya adı `name`.
+pub fn save_png_as(
+    window: &slint::Window,
+    title: &str,
+    name: &str,
+    done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
+) -> bool {
     #[cfg(windows)]
     {
         let owner = win32_hwnd(window).map_or(0, |h| h.0 as isize);
-        let title = title.to_string();
+        let (title, name) = (title.to_string(), name.to_string());
         std::thread::Builder::new()
             .name("flowy-png-dialog".into())
             .spawn(move || {
@@ -579,14 +589,14 @@ pub fn save_png(
                     &title,
                     "PNG görüntüsü",
                     "*.png",
-                    true,
+                    Some(&name),
                 ));
             })
             .is_ok()
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, title, done);
+        let _ = (window, title, name, done);
         false
     }
 }
@@ -597,7 +607,7 @@ fn pick_file_blocking(
     title: &str,
     label: &str,
     pattern: &str,
-    save: bool,
+    save: Option<&str>,
 ) -> Option<std::path::PathBuf> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
@@ -617,11 +627,11 @@ fn pick_file_blocking(
     unsafe {
         let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let result = (|| -> windows::core::Result<Option<std::path::PathBuf>> {
-            let dlg: IFileDialog = if save {
+            let dlg: IFileDialog = if let Some(name) = save {
                 let dlg: IFileSaveDialog =
                     CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
                 dlg.SetDefaultExtension(windows::core::w!("png"))?;
-                dlg.SetFileName(windows::core::w!("Flowy-yilin-ozeti.png"))?;
+                dlg.SetFileName(&HSTRING::from(name))?;
                 dlg.cast()?
             } else {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?

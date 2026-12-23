@@ -976,6 +976,7 @@ impl PagesCtl {
         crate::connections::install(ui, &store_tx);
         crate::handoff::install(ui);
         crate::lyric_card::install(ui);
+        crate::card_sheet::install(ui, &store_tx);
         super::account_library::install(ui, store_tx);
         statistics::install(ui);
         with_pages(|p| {

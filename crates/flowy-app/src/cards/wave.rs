@@ -136,6 +136,89 @@ pub fn cover_bars(peaks: &[u8], width: f32, height: f32) -> String {
     d
 }
 
+/// Kapağın alt kenarını dalga keser (kart): `y0`'ın altı zemin renginde dolar, kapak yalnız
+/// `depth`'e kadar sarkan çubuklarda sürer. `step` adım, `bar` çubuk genişliği.
+pub fn cut_edge(
+    peaks: &[u8],
+    width: f32,
+    y0: f32,
+    depth: f32,
+    bottom: f32,
+    step: f32,
+    bar: f32,
+) -> String {
+    let n = (width / step).round() as usize;
+    let mut d = format!("M0 {bottom:.2}V{y0:.2}");
+    for (i, v) in buckets(peaks, n).into_iter().enumerate() {
+        let x = i as f32 * step + (step - bar) / 2.0;
+        let y = y0 + (depth * v).max(2.0);
+        let _ = write!(d, "H{x:.2}V{y:.2}H{:.2}V{y0:.2}", x + bar);
+    }
+    let _ = write!(d, "H{width:.2}V{bottom:.2}Z");
+    d
+}
+
+/// Kapak bandını dalga keser (kart): alttan yükselen çubukların dışı zemin renginde dolar.
+pub fn cut_band(peaks: &[u8], width: f32, y0: f32, height: f32, step: f32, bar: f32) -> String {
+    let n = (width / step).round() as usize;
+    // Bir birim taşma: kapağın kenarında ince çizgi kalmaz.
+    let (top, base) = (y0 - 1.0, y0 + height + 1.0);
+    let mut d = format!("M-1 {top:.2}V{base:.2}");
+    for (i, v) in buckets(peaks, n).into_iter().enumerate() {
+        let x = i as f32 * step + (step - bar) / 2.0;
+        let y = y0 + height - (height * v).max(3.0);
+        let _ = write!(d, "H{x:.2}V{y:.2}H{:.2}V{base:.2}", x + bar);
+    }
+    let _ = write!(d, "H{:.2}V{top:.2}Z", width + 1.0);
+    d
+}
+
+/// Kapaksız kartta kapağın yerini tutan, yukarıdan sarkan `n` çizgi.
+pub fn hanging_lines(peaks: &[u8], n: usize, step: f32, height: f32, min: f32) -> String {
+    let mut d = String::new();
+    for (i, v) in buckets(peaks, n).into_iter().enumerate() {
+        let x = (i as f32 + 0.5) * step;
+        let _ = write!(d, "M{x:.2} 0V{:.2}", (height * v).max(min));
+    }
+    d
+}
+
+/// Kapaksız kartta `base`'den yükselen `n` çizgi.
+pub fn rising_lines(peaks: &[u8], n: usize, step: f32, base: f32, height: f32, min: f32) -> String {
+    let mut d = String::new();
+    for (i, v) in buckets(peaks, n).into_iter().enumerate() {
+        let x = (i as f32 + 0.5) * step;
+        let _ = write!(d, "M{x:.2} {base:.2}V{:.2}", base - (height * v).max(min));
+    }
+    d
+}
+
+/// İnce dalga (üç birimde bir çizgi, `middle` çevresinde). İkinci yol `moment` aralığıdır.
+pub fn fine_lines(
+    peaks: &[u8],
+    x: f32,
+    width: f32,
+    middle: f32,
+    half: f32,
+    moment: Option<(f32, f32)>,
+) -> (String, String) {
+    let n = (width / 3.0).floor().max(0.0) as usize;
+    let (mut rest, mut lit) = (String::new(), String::new());
+    for (i, v) in buckets(peaks, n).into_iter().enumerate() {
+        let at = i as f32 / n as f32;
+        let inside = moment.is_some_and(|(a, b)| at >= a && at < b);
+        let h = (half * v).max(1.0);
+        let _ = write!(
+            if inside { &mut lit } else { &mut rest },
+            "M{:.2} {:.2}V{:.2}",
+            x + i as f32 * 3.0 + 1.0,
+            middle - h,
+            middle + h
+        );
+    }
+    (rest, lit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +314,43 @@ mod tests {
         assert_eq!(b.path(&[], 96.0, false), "");
         assert_eq!(cover_bars(&ramp(), 104.0, 104.0).matches('M').count(), 13);
         assert_eq!(cover_bars(&[], 104.0, 104.0), "");
+    }
+
+    #[test]
+    fn card_cuts_close_around_every_bar() {
+        let edge = cut_edge(&ramp(), 360.0, 100.0, 40.0, 450.0, 5.0, 3.0);
+        assert!(
+            edge.starts_with("M0 450.00V100.00H1.00V102.00H4.00V100.00"),
+            "{edge}"
+        );
+        assert!(edge.ends_with("H360.00V450.00Z"));
+        assert_eq!(edge.matches("V100.00").count(), 73);
+        assert!(edge.contains("V140.00"), "en uzun çubuk tam derinlikte");
+        let band = cut_band(&ramp(), 360.0, 338.0, 112.0, 10.0, 7.0);
+        assert!(
+            band.starts_with("M-1 337.00V451.00H1.50V447.00H8.50V451.00"),
+            "{band}"
+        );
+        assert!(band.contains("V338.00") && band.ends_with("H361.00V337.00Z"));
+        assert_eq!(
+            hanging_lines(&ramp(), 36, 10.0, 200.0, 4.0)
+                .matches('M')
+                .count(),
+            36
+        );
+        assert!(
+            rising_lines(&ramp(), 36, 10.0, 450.0, 112.0, 3.0).ends_with("M355.00 450.00V338.00")
+        );
+    }
+
+    #[test]
+    fn the_moment_splits_the_fine_wave() {
+        let (rest, lit) = fine_lines(&ramp(), 28.0, 300.0, 300.0, 18.0, Some((0.27, 0.35)));
+        let count = |s: &str| s.matches('M').count();
+        assert_eq!((count(&rest), count(&lit)), (92, 8));
+        let (rest, lit) = fine_lines(&ramp(), 28.0, 300.0, 300.0, 18.0, None);
+        assert_eq!((count(&rest), lit.as_str()), (100, ""));
+        assert_eq!(fine_lines(&[], 0.0, 300.0, 0.0, 9.0, None).0, "");
+        assert_eq!(fine_lines(&ramp(), 0.0, 1.0, 0.0, 9.0, None).0, "");
     }
 }

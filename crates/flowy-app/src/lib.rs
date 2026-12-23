@@ -17,6 +17,7 @@ pub mod auto_browse;
 pub mod autoscroll;
 pub mod backend;
 pub mod bridge;
+pub mod card_sheet;
 pub mod cards;
 pub mod connections;
 pub mod diag;

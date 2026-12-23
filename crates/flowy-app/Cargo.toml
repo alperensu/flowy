@@ -46,11 +46,11 @@ uuid.workspace = true
 qrcode = { version = "0.15.0", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-slint = { workspace = true, features = ["backend-winit", "renderer-skia-opengl", "renderer-skia-software", "unstable-winit-030"] }
+slint = { workspace = true, features = ["backend-winit", "renderer-skia-opengl", "renderer-skia-software", "renderer-software", "software-renderer-systemfonts", "unstable-winit-030"] }
 window-vibrancy.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg"] }
+slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts"] }
 log = "0.4"
 
 [target.'cfg(windows)'.dependencies]

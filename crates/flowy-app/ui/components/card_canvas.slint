@@ -1,0 +1,109 @@
+import { Theme, Settings } from "../theme.slint";
+
+// Paylaşım kartının görünmeyen çizim yüzeyi; Rust: src/cards/paint.rs. Hiçbir pencerede
+// gösterilmez: kendi iş parçacığında, istenen ölçekte bir görüntüye çizilir. Bütün hesap
+// Rust'tadır (src/cards), burada yalnız öğeler sırayla çizilir.
+export struct CanvasItem {
+    // 0 kutu, 1 görüntü, 2 dolu yol, 3 çizgi yolu, 4 yazı, 5 Flowy işareti.
+    kind: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    tint: color,
+    picture: image,
+    path: string,
+    stroke: length,
+    text: string,
+    size: length,
+    weight: int,
+    // Başlık yazı tipi ve dar harf aralığı.
+    display: bool,
+}
+
+export component CardCanvas inherits Window {
+    in property <length> card-w: 360px;
+    in property <length> card-h: 450px;
+    in property <color> ground;
+    in property <[CanvasItem]> items;
+    preferred-width: root.card-w;
+    preferred-height: root.card-h;
+    background: root.ground;
+
+    for it in root.items: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.card-w;
+        height: root.card-h;
+        if it.kind == 0: Rectangle {
+            x: it.x;
+            y: it.y;
+            width: it.w;
+            height: it.h;
+            background: it.tint;
+        }
+        if it.kind == 1: Image {
+            x: it.x;
+            y: it.y;
+            width: it.w;
+            height: it.h;
+            source: it.picture;
+            image-fit: fill;
+        }
+        if it.kind == 2: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.card-w / 1px;
+            viewbox-height: root.card-h / 1px;
+            commands: it.path;
+            fill: it.tint;
+        }
+        if it.kind == 3: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.card-w / 1px;
+            viewbox-height: root.card-h / 1px;
+            commands: it.path;
+            stroke: it.tint;
+            stroke-width: it.stroke;
+        }
+        if it.kind == 4: Text {
+            x: it.x;
+            y: it.y;
+            width: it.w;
+            height: it.h;
+            text: it.text;
+            font-family: it.display ? Theme.font-display : Theme.font-text;
+            font-size: it.size;
+            font-weight: it.weight;
+            letter-spacing: it.display ? it.size * -0.015 : 0px;
+            color: it.tint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if it.kind == 5: Image {
+            // İşaretin çizili alanı 512'lik ızgarada 60,48 köşesinden 396×414'tür.
+            property <float> k: it.h / 414px;
+            x: it.x + (it.h - 396px * self.k) / 2 - 60px * self.k;
+            y: it.y - 48px * self.k;
+            width: 512px * self.k;
+            height: 512px * self.k;
+            source: @image-url("../brand/flowy-mark-mono.svg");
+            colorize: it.tint;
+        }
+    }
+}
+
+// Yazı genişliğini kartta kullanılacak yazı tipiyle ölçer (100 pikselde; genişlik boyla orantılı).
+export component CardRuler inherits Window {
+    in property <string> text;
+    in property <int> weight: 650;
+    out property <length> measured: probe.preferred-width;
+    probe := Text {
+        text: root.text;
+        font-family: Theme.font-display;
+        font-size: 100px;
+        font-weight: root.weight;
+        letter-spacing: -1.5px;
+    }
+}

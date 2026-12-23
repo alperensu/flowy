@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- QR ile eşleşme: kamera izni yalnız tarayıcı ekranı açılınca istenir; kamerasız cihazlar da kurabilir. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Kartı galeriye kaydetme: yalnız Android 8 ve 9 izin ister, sonrası MediaStore ile izinsizdir. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 

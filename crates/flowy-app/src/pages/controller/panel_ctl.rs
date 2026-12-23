@@ -497,6 +497,20 @@ impl PagesCtl {
         }));
     }
 
+    /// Çalan şarkının daha önce hesaplanmış dalgası (400 tepe) varsa `done`'a verir; yoksa hiç
+    /// çağırmaz. Ses çözülmez, yalnız tek satır okunur.
+    pub(crate) fn stored_peaks(&self, key: &str, done: impl FnOnce(Vec<u8>) + Send + 'static) {
+        let Some(t) = self.now_track.as_ref().filter(|t| track_key(t) == key) else {
+            return;
+        };
+        let (provider, id) = (t.provider.clone(), t.id.clone());
+        let _ = self.store_tx.send(Box::new(move |st: &flowy_store::Store| {
+            if let Some(peaks) = st.peaks_get(&provider, &id, flowy_core::PEAKS_VERSION) {
+                let _ = slint::invoke_from_event_loop(move || done(peaks));
+            }
+        }));
+    }
+
     /// "Dalga biçimi" ayarı değişti.
     pub(super) fn waveform_changed(&mut self, _on: bool) {
         self.request_peaks();
