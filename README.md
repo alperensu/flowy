@@ -2,40 +2,43 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg">
-  <img alt="Flowy: ad-free music for Windows. No account needed." src="assets/readme/banner-light.svg" width="100%">
+  <img alt="Flowy: ad-free music for Windows and Android. No account needed." src="assets/readme/banner-light.svg" width="100%">
 </picture>
 
 **English** · [Türkçe](README.tr.md) · [Español](docs/i18n/README.es.md) · [Deutsch](docs/i18n/README.de.md) · [Português (BR)](docs/i18n/README.pt-BR.md) · [Français](docs/i18n/README.fr.md) · [Русский](docs/i18n/README.ru.md) · [日本語](docs/i18n/README.ja.md)
 
-A music player for Windows that plays YouTube Music without the ads, the browser tab or the account.<br>
-Open source, written in Rust, and it keeps everything on your own computer.
+A music player for Windows and Android that plays YouTube Music without the ads, the browser tab or the account.<br>
+Pair your phone with your computer and they share one library over your home network, with no cloud server in between.<br>
+Open source, written in Rust, and it keeps everything on your own devices.
 
 [![Release](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=e6b980&label=release)](https://github.com/alperensu/flowy/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=e6b980&label=downloads)](https://github.com/alperensu/flowy/releases)
 [![Stars](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=e6b980)](https://github.com/alperensu/flowy/stargazers)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-e6b980?style=flat-square)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-e6b980?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%C2%B7%20Android%208%2B-e6b980?style=flat-square)
 ![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-e6b980?style=flat-square)
-![Interface](https://img.shields.io/badge/interface-T%C3%BCrk%C3%A7e-e6b980?style=flat-square)
+![Interface](https://img.shields.io/badge/interface-8%20languages-e6b980?style=flat-square)
 
 <a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Download for Windows" height="56" src="https://img.shields.io/badge/Download%20for%20Windows-installer%20or%20portable-e6b980?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
+<a href="#android"><img alt="Get the Android app" height="56" src="https://img.shields.io/badge/Android-APK%20from%20GitHub-e6b980?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
 
-[Why Flowy](#why-flowy) · [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy) · [FAQ](#faq) · [Roadmap](#roadmap) · [Build](#build-from-source)
+[Why Flowy](#why-flowy) · [Features](#features) · [Phone and computer](#phone-and-computer) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy) · [FAQ](#faq) · [Roadmap](#roadmap) · [Build](#build-from-source)
 
 <br>
 
 <img alt="Flowy home page with demo data" src="assets/readme/home.webp" width="100%">
 
-<sub>Every screenshot in this README is rendered by Flowy's own offscreen test harness with made-up demo data: invented artists, songs and generated cover art. The interface is currently Turkish only; see <a href="#faq">FAQ</a>.</sub>
+<sub>Every screenshot in this README is rendered by Flowy's own offscreen test harness with made-up demo data: invented artists, songs and generated cover art. The interface comes in eight languages; see <a href="#faq">FAQ</a>.</sub>
 
 </div>
 
 ## Why Flowy
 
 - **No ads, no account.** Flowy takes its catalogue from YouTube Music and plays it in a native window. There is nothing to sign up for and nothing to pay for. Signing in is optional, for example to bring your YouTube Music liked songs and playlists across.
-- **Your data stays with you.** Your history, library and settings live in a local database. No analytics or tracking. The only things that ever leave your computer besides the music requests are opt-in: an anonymous play counter and crash reports, both off until you say yes (details in [Privacy](#privacy)).
-- **A real desktop app.** Rust and [Slint](https://slint.dev), with no browser engine inside. It has a game mode that keeps the music playing while a game runs, performance presets, and a software-rendering fallback for machines where OpenGL cannot start.
-- **Made for listening.** A 10-band equalizer, crossfade, synced lyrics, local chord detection, a smart shuffle, offline downloads and a quick search palette are built in.
+- **One library on your phone and your computer.** Scan a QR code once and the two behave as a single account: playlists stay in step both ways, the computer's likes show up on the phone, the phone can play the computer's songs and control its playback, and either device can hand the queue to the other. It all runs over your home network, with no cloud server in between (the devices need to be on the same network; see [Phone and computer](#phone-and-computer)).
+- **Your data stays with you.** Your history, library and settings live in a local database. No analytics or tracking. The only things that ever leave your devices besides the music requests are opt-in: an anonymous play counter and crash reports, both off until you say yes (details in [Privacy](#privacy)).
+- **A real native app.** Rust and [Slint](https://slint.dev), with no browser engine inside. On Windows it has a game mode that keeps the music playing while a game runs, performance presets, and a software-rendering fallback for machines where OpenGL cannot start.
+- **Made for listening.** A 10-band equalizer, crossfade, synced lyrics, local chord detection, a smart shuffle, offline downloads, your own music files and a quick search palette are built in. The interface is available in Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese.
 
 ## Features
 
@@ -102,7 +105,20 @@ Open source, written in Rust, and it keeps everything on your own computer.
   </tr>
 </table>
 
-Also in the box: search and browse for songs, videos, artists, albums and playlists; liked songs; downloads and offline playback with a quality choice; playlist import from Spotify and YouTube by pasting a link; Discord Rich Presence, ListenBrainz and Last.fm scrobbling (you bring your own Last.fm API key); Windows media controls and taskbar buttons; a private session; and signed automatic updates for the installer version.
+Also in the box: search and browse for songs, videos, artists, albums and playlists; liked songs; downloads and offline playback with a quality choice; playing your own music files (MP3, FLAC, M4A, OGG, Opus, WAV); playlist import from Spotify and YouTube by pasting a link; Discord Rich Presence, ListenBrainz and Last.fm scrobbling (you bring your own Last.fm API key); Windows media controls and taskbar buttons; a private session; and signed automatic updates for the installer version.
+
+## Phone and computer
+
+Flowy for Android is the same player on your phone. The computer is the home of your library; a paired phone keeps a full copy and edits it directly. Nothing goes through a Flowy server.
+
+- **Pair with a QR code.** On the computer, open Settings > Devices (Cihazlar), turn on sharing and choose "Add device" (Cihaz ekle). It shows a QR code and a pairing text that expire after 2 minutes. Scan the code from the phone (the camera permission is asked only when the scanner opens) and approve the request on the computer. Nothing is shared until you approve, and "Remove access" cuts a device off at once.
+- **One shared account.** Library changes on the computer (likes, playlists, shared folders) reach the phone within a couple of seconds. On the phone you can create, rename, delete and reorder playlists and add or remove songs; edits made while the computer is out of reach wait in a queue and are sent in order. Each device can be allowed to edit or not, and to control playback or not.
+- **Play the computer's music on the phone.** Stream it from the computer or download it for offline listening. Often-played songs can also be downloaded automatically, within a size limit you set.
+- **Remote control and handoff.** The phone can play, pause, skip, seek and set the volume on the computer. "Continue on this device" (Bu cihazda devam et) hands the current queue and position to a paired device in either direction.
+- **Made for the phone.** Bottom-sheet menus, swipe to change songs, speed, pitch and loop controls, lock-screen and notification controls, a home-screen widget, a sleep timer, lyrics cards you can save or share as an image, and Android Auto browsing (open Flowy once on the phone first).
+- **Private.** Connections use pinned TLS, per-device tokens and private network addresses only. A private session shares nothing with the other device.
+
+<sub>The interface follows the language of your phone. Phone likes do not reach the computer yet (see [known limits](#known-limits)).</sub>
 
 <details>
 <summary><b>The full feature list</b></summary>
@@ -114,9 +130,17 @@ Also in the box: search and browse for songs, videos, artists, albums and playli
 - **Smart shuffle:** mixes recommended tracks into the queue, and the normal shuffle avoids recently played tracks and repeated artists.
 - **Downloads and offline play:** download tracks explicitly, choose the quality and listen without a connection.
 - **Chords and instrument panel:** chords and key are recognised locally from the audio (no network involved), with guitar, ukulele and piano diagrams, transposing and capo.
-- **Library:** liked songs, local playlists, filtering and sorting, and a quick search palette (Ctrl+K).
+- **Library:** liked songs, local playlists, filtering and sorting, a duplicate finder, and a quick search palette (Ctrl+K).
+- **Your own music:** add folders in Settings > Library > Local files and Flowy plays MP3, FLAC, M4A, OGG Vorbis, Opus and WAV with their tags and covers, mixed with YouTube Music songs. Files are only read, never copied or uploaded.
+- **Smart playlists:** favourites of the last 30 days, forgotten liked songs and new discoveries, all computed on your computer.
+- **Share a list with a friend:** an optional setting adds "Send to a friend", which saves a small `.flowy-share` file with song names and YouTube Music links, no audio or account data.
+- **Skip non-music parts:** an optional SponsorBlock setting skips talking and intro sections in music videos.
+- **Year in review:** the Statistics page can play a "Yılın özeti" story of your listening year, on the computer and on the phone; on the computer you can save it as a PNG card.
+- **Settings and playlist files:** Settings > Advanced exports and imports your preferences (with your ratings, notes and tags) as a JSON file, and a playlist's menu exports it as M3U8 or JSON.
+- **Phone and computer:** QR pairing, one shared library, remote control, handoff and automatic downloads over your home network (see [Phone and computer](#phone-and-computer)).
+- **Interface languages:** Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese, chosen automatically from your system or set in Settings (Language).
 - **Import:** bring in Spotify and YouTube playlists by pasting a link (Library, then Import playlist). The account-free Spotify route reads at most the first 100 tracks of a list; copying the whole list from Spotify works around that. "Import from file" reads Exportify CSV, Apple Music / iTunes library XML, M3U/M3U8, text lists (one "Artist - Song" per line, either order, also pasted) and the Spotify data archive; files are read only on your device and an interrupted import can be resumed. You can also transfer your YouTube Music profile (liked songs and playlists) by signing in.
-- **Connections:** Discord Rich Presence, ListenBrainz and Last.fm scrobbling (you bring your own Last.fm API key).
+- **Connections:** Discord Rich Presence, ListenBrainz and Last.fm scrobbling (you bring your own Last.fm API key). Once Discord is connected, a separate setting lets friends join your session from Discord.
 - **Artist statistics:** public figures on artist pages (Spotify monthly listeners via a MusicBrainz match) and the opt-in Flowy play count for the month. Your own listening statistics are computed on your computer.
 - **Game mode:** while a game is running, Flowy uses as few resources as possible and the music keeps playing.
 - **Performance presets:** Battery-friendly, Balanced and Smooth, plus a light mode that turns off visual effects.
@@ -139,12 +163,20 @@ The other columns describe the providers' public free tiers; blank means this RE
 
 ## Install
 
+### Windows
+
 Get the latest version from the [GitHub Releases page](https://github.com/alperensu/flowy/releases/latest). There are two files:
 
 - **`Flowy_<version>_x64-setup.exe` (recommended):** the installer. It needs no administrator rights and installs for your user only, into `%LOCALAPPDATA%\Flowy`. It adds Start menu and desktop shortcuts and can be removed from "Apps & features".
 - **`Flowy_<version>_x64-portable.zip`:** the portable version. Extract the zip into a folder and run `Flowy.exe`. It does not update itself; download the new zip when a new version comes out.
 
 Windows 10 or 11 (64-bit) is required.
+
+### Android
+
+The Android app is not on Google Play. It is installed from GitHub: open the [Releases page](https://github.com/alperensu/flowy/releases), pick the newest release whose name starts with "Flowy for Android" (its tag looks like `v0.5.3-android.1`) and download the signed APK. Use `arm64-v8a` for almost every phone; `x86_64` is for emulators and x86 devices. Android 8.0 or newer is required, and Android will ask you to allow installing apps from the browser or file manager you used. The release notes list SHA-256 hashes of the APKs.
+
+Android releases are separate from the Windows ones and use their own `-android.N` numbers. The app can check for updates itself and asks the system installer to confirm them.
 
 <details>
 <summary><b>The "Windows protected your PC" warning</b></summary>
@@ -223,6 +255,7 @@ there into your agent's MCP configuration. It points at `flowy-mcp.exe`, which s
 
 - Flowy has no server of its own for your data and needs no account. No analytics or tracking: the only things that ever leave your computer besides the music requests are opt-in, an anonymous play counter and crash reports, both off until you say yes.
 - Your listening history, library and settings stay on your computer: the database in `%APPDATA%\Flowy`, caches in `%LOCALAPPDATA%\Flowy`.
+- Sharing with your phone is off until you turn it on and approve a device. It runs over your local network only; no library data goes to a Flowy server.
 - You can delete your listening history in Settings > Privacy, and uninstalling does not touch your data folders.
 
 <details>
@@ -235,6 +268,9 @@ there into your agent's MCP configuration. It points at `flowy-mcp.exe`, which s
 - It contacts GitHub (api.github.com and the release files) to look for new versions. Automatic updates can be turned off in Settings > Updates. A Spotify or YouTube link you give to the playlist import is sent to that service.
 - **Opt-in play counter:** Flowy can count listens per artist. It is off by default and you are asked once. If you agree, only the YouTube channel id of the artist and, optionally, the YouTube video id of the song are sent to a small Cloudflare Worker (source in [`services/sayac`](services/sayac)). No IP address, user agent or account is stored. Nothing is sent in a private session. You can turn it off any time in Settings.
 - **Crash and freeze reports:** Settings > Privacy has an option with three states: Ask (the default), Always and Never. A report holds the app version, the Windows version, the error message and the last log lines. Your folders and account details are not included, and memory dumps stay on your computer.
+- **Phone and computer:** a paired device receives only the folders, playlists and (if you allow it) likes you chose to share, plus what is playing unless you are in a private session. Connections are encrypted with a pinned certificate, use per-device tokens and only accept private network addresses. Flowy does not add firewall rules.
+- **Optional SponsorBlock:** when you turn it on, a short digest of the playing song's id is sent to SponsorBlock to look up non-music sections.
+- **Optional listening together through Discord:** when you connect Discord and allow it in Settings > Connections, the playing song and position are relayed through the same Worker as the play counter.
 - Discord, ListenBrainz and Last.fm only receive data if you connect them. Secrets such as tokens are kept in the Windows credential store, not in plain files. A private session sends nothing to them.
 - If you send feedback from Settings, the rating, the text you wrote and the app version are sent to the same Worker.
 - You can delete your listening history in Settings > Privacy.
@@ -263,20 +299,42 @@ No. Search, browsing and playback work without one. Signing in is optional, for 
 </details>
 
 <details>
-<summary><b>Why is the interface in Turkish?</b></summary>
+<summary><b>Which languages does the interface support?</b></summary>
 
 <br>
 
-Flowy started as a Turkish project and its texts are written directly into the interface files. There is no translation system yet. Adding one is on the [roadmap](#roadmap), and [CONTRIBUTING.md](CONTRIBUTING.md) explains the first step for anyone who wants to help with a language.
+Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese. Flowy picks one from your system language and falls back to English; you can change it in Settings (Language). Turkish and English are complete. About 4% of the texts (76 of 1,919 in this version) are not translated yet in the other six languages and show in English until someone translates them. The translation catalogues are in `crates/flowy-app/lang`, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to fix or add a language.
 
 </details>
 
 <details>
-<summary><b>Does it run on macOS or Linux?</b></summary>
+<summary><b>Does it run on macOS, Linux or iPhone?</b></summary>
 
 <br>
 
-No. Flowy targets Windows 10 and 11 (64-bit) only.
+No. Flowy runs on Windows 10 and 11 (64-bit) and on Android 8.0 or newer.
+
+</details>
+
+<details>
+<summary><b>Do my phone and computer need the internet or an account to sync?</b></summary>
+
+<br>
+
+No account and no Flowy server. They sync directly over your local network, so both need to be on the same network (for example the same Wi-Fi) for changes to move. The phone keeps working without the computer: it shows the last copy and plays your offline downloads, and edits wait until the computer can be reached again. Streaming songs from YouTube Music still needs the internet.
+
+</details>
+
+<details id="known-limits">
+<summary><b>What are the known limits?</b></summary>
+
+<br>
+
+- Sharing between devices works on the same local network only.
+- Likes you make on the phone stay on the phone for now; they do not reach the computer.
+- The Android app is installed from GitHub, not from Google Play.
+- The phone and computer features are tested with automated tests and on the Android emulator, not yet on many real phones, and Android Auto has not been tried in a real car.
+- Some interface texts are untranslated in six of the eight languages (see above).
 
 </details>
 
@@ -318,19 +376,20 @@ The installer is signed with Flowy's own key rather than a paid Windows certific
 
 ## Roadmap
 
-These are planned or in progress. None of them has shipped yet, and the order is not a promise.
+These are planned. None of them has shipped yet; there are no dates and the order is not a promise.
 
+- [ ] **Listen together on the same network:** play the same song in sync on several devices at home.
+- [ ] **Chromecast from the desktop:** send playback to a Chromecast.
+- [ ] **Backup and restore in one step:** save your whole library and settings and bring them back. Today you can export and import your settings and export a playlist as a file (see the full feature list).
+- [ ] **Daily mixes:** personal mixes built from your listening.
+- [ ] **Wake-up alarm:** start a playlist at a time you choose.
 - [ ] **Shuffle mode per playlist:** each playlist, album, artist page and search remembers its own Off, Shuffle or Smart setting.
-- [ ] **Listen together on Discord:** join a friend's listening session from Discord.
-- [ ] **Jelly motion:** a softer, springier animation style for drag cards and track changes, each animation with its own switch.
-- [ ] **Settings redesign:** reorganised categories and more ways to customise.
-- [ ] **In-app translations:** move the interface texts into translation catalogues so the app can be offered in more languages. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Ideas and votes are welcome in the [issues](https://github.com/alperensu/flowy/issues).
 
 ## Build from source
 
-You need Rust (stable, MSVC toolchain) and Visual Studio Build Tools (C++ workload).
+You need Rust (stable, MSVC toolchain) and Visual Studio Build Tools (C++ workload). The Android app is built from the `android/` folder with Gradle and the Android NDK.
 
 ```
 cargo build --workspace
@@ -355,7 +414,7 @@ For the release files (installer, portable zip, signature) see [docs/release.md]
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. **Translations are welcome too**, both for these README files and for the app interface. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and send a change. CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
+Bug reports, ideas and pull requests are welcome. **Translations are welcome too**, both for these README files and for the app interface (the missing texts are listed by `python scripts/i18n-extract.py --stats`). See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and send a change. CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
 
 ## Star history
 

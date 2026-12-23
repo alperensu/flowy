@@ -69,10 +69,12 @@ fn current_user_sid() -> io::Result<String> {
     }
 }
 
+/// Sahibi açıkça geçerli kullanıcıdır: yönetici olarak çalışan süreçte Windows varsayılan sahibi
+/// Administrators yapar ve istemcinin sahiplik denetimi anahtar dosyasını reddederdi.
 /// Yalnız geçerli kullanıcıya tam erişim veren, kalıtımı kapalı (`P`) DACL; ayrıca orta bütünlük
 /// etiketi (`ML ... ME`, yazma/okuma/çalıştırma yasak: daha düşük bütünlüklü süreçler erişemez).
 pub(crate) fn user_only_sddl(sid: &str) -> String {
-    format!("D:P(A;;GA;;;{sid})S:(ML;;NWNRNX;;;ME)")
+    format!("O:{sid}D:P(A;;GA;;;{sid})S:(ML;;NWNRNX;;;ME)")
 }
 
 /// Klasörün bulunduğu sürücü kalıcı erişim listelerini (ACL) destekliyor mu? (FAT'ta hayır:
@@ -199,7 +201,10 @@ mod tests {
     #[test]
     fn sddl_grants_only_the_given_user_and_blocks_inheritance() {
         let s = user_only_sddl("S-1-5-21-1-2-3-1001");
-        assert_eq!(s, "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)S:(ML;;NWNRNX;;;ME)");
+        assert_eq!(
+            s,
+            "O:S-1-5-21-1-2-3-1001D:P(A;;GA;;;S-1-5-21-1-2-3-1001)S:(ML;;NWNRNX;;;ME)"
+        );
         for bad in ["WD", "BU", "AU", "NU", "IU", "BA", "SY", ";;;WD"] {
             assert!(!s.contains(&format!(";{bad})")), "{bad}");
         }

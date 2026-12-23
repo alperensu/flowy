@@ -26,6 +26,9 @@ pub struct MediaSnapshot {
     pub liked: bool,
     pub has_next: bool,
     pub has_prev: bool,
+    /// Merkezin kilidi altında verilen artan sıra numarası: Kotlin eski görüntüyü yok sayar
+    /// (kilit dışında iletim sırası karışabilir). Merkezde tutulmaz, `push` doldurur.
+    pub seq: u64,
 }
 
 /// Oturumdan gelen komutlar.
@@ -67,6 +70,10 @@ struct Hub {
     pushed_at: Instant,
     /// Bir sonraki konum olayı (kullanıcı araması) eşiğe bakılmadan bildirilsin.
     force_position: bool,
+    /// Son verilen anlık görüntü sıra numarası.
+    seq: u64,
+    /// Parça değişti: kapağı arka planda hazırlanacak (kilit dışında istenir).
+    cover_req: Option<(String, flowy_plugin_api::Track)>,
 }
 
 static HUB: Mutex<Option<Hub>> = Mutex::new(None);
@@ -85,6 +92,8 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
         pushed_pos: 0,
         pushed_at: Instant::now(),
         force_position: false,
+        seq: 0,
+        cover_req: None,
     });
     f(hub)
 }
@@ -160,6 +169,7 @@ pub fn teardown() {
             ..Default::default()
         };
         h.force_position = false;
+        h.cover_req = None;
         h.track = None;
         (handle, push(h))
     });
@@ -177,7 +187,10 @@ fn heart_for_session(key: &str, core_liked: bool) -> bool {
 fn push(h: &mut Hub) -> Option<MediaSnapshot> {
     h.pushed_pos = h.snap.position_ms;
     h.pushed_at = Instant::now();
-    Some(h.snap.clone())
+    h.seq += 1;
+    let mut s = h.snap.clone();
+    s.seq = h.seq;
+    Some(s)
 }
 
 fn emit(snap: Option<MediaSnapshot>) {
@@ -188,8 +201,43 @@ fn emit(snap: Option<MediaSnapshot>) {
 
 /// Çekirdek olayını işler; oturumun görmesi gereken bir şey değiştiyse Kotlin'e bildirir.
 pub fn on_event(ev: &CoreEvent) {
-    let out = with(|h| apply(h, ev));
+    let (out, cover) = with(|h| (apply(h, ev), h.cover_req.take()));
     emit(out);
+    // Disk ve ağ işi medya merkezinin kilidi dışında, arka plan iş parçacığında yapılır.
+    if let Some((key, track)) = cover {
+        crate::session_cover::request(key, track);
+    }
+    // Çalan parçanın indirmesi bitti: kapağı da sabitlenmiş olabilir.
+    if let CoreEvent::DownloadChanged(u) = ev
+        && u.state == flowy_core::DownloadState::Done
+        && let Some(track) = with(|h| {
+            (h.snap.has_track && h.snap.key == u.key)
+                .then(|| h.track.clone())
+                .flatten()
+        })
+    {
+        // Biten iş ağ değişikliğiyle açılmaz; ama indirme bitince kapak yeniden istenir.
+        crate::session_cover::request(u.key.clone(), track);
+    }
+}
+
+/// `key` şu an oturumdaki parça mı (gecikmiş kapak sonucu başka şarkıya yazılmasın).
+pub fn is_current(key: &str) -> bool {
+    with(|h| h.snap.has_track && h.snap.key == key)
+}
+
+/// Hazırlanan kapağı oturuma verir. Parça bu arada değiştiyse hiçbir şey yapmaz.
+pub fn publish_art(key: &str, art_url: &str) {
+    let out = with(|h| set_art(h, key, art_url));
+    emit(out);
+}
+
+fn set_art(h: &mut Hub, key: &str, art_url: &str) -> Option<MediaSnapshot> {
+    if !h.snap.has_track || h.snap.key != key || h.snap.art_url == art_url {
+        return None;
+    }
+    h.snap.art_url = art_url.to_string();
+    push(h)
 }
 
 fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
@@ -204,6 +252,9 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
                     if key != h.snap.key {
                         h.snap.position_ms = 0;
                         h.snap.duration_ms = t.duration_ms.map(|d| d as i64).unwrap_or(-1);
+                        // Önceki şarkının kapağı kalmaz; yenisi arka planda hazırlanır.
+                        h.snap.art_url = String::new();
+                        h.cover_req = Some((key.clone(), t.clone()));
                     }
                     h.snap.has_track = true;
                     // Uygulamadaki kalple aynı: bilgisayardan gelen beğeni de dolu sayılır.
@@ -212,10 +263,6 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
                     h.snap.title = t.title.clone();
                     h.snap.artist = t.artist_line();
                     h.snap.album = t.album.as_ref().map(|a| a.name.clone()).unwrap_or_default();
-                    h.snap.art_url = t
-                        .best_thumbnail(512)
-                        .map(|x| art_for_session(&x.url))
-                        .unwrap_or_default();
                 }
                 None => {
                     h.snap = MediaSnapshot {
@@ -282,18 +329,6 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
     }
 }
 
-/// Oturuma gidecek kapak adresi: uzak kapaklar olduğu gibi; yerel kitaplığın `local-cover:`
-/// adresleri uygulamanın kendi önbellek dosyasına (`file://`) çevrilir; çözülemezse boş.
-fn art_for_session(url: &str) -> String {
-    if url.starts_with(flowy_store::LOCAL_COVER_URL_PREFIX) {
-        return crate::images::local_cover_file(url)
-            .filter(|p| p.is_file())
-            .map(|p| format!("file://{}", p.to_string_lossy().replace('\\', "/")))
-            .unwrap_or_default();
-    }
-    url.to_string()
-}
-
 /// Oturumun (Android Auto göz atma ağacı) seçtiği bir bağlamı aynı denetleyiciye gönderir.
 /// `true`: denetleyici vardı ve komut kuyruğa girdi.
 pub fn send(cmd: AppCommand) -> bool {
@@ -352,6 +387,8 @@ mod tests {
             pushed_pos: 0,
             pushed_at: Instant::now(),
             force_position: false,
+            seq: 0,
+            cover_req: None,
         }
     }
 
@@ -470,5 +507,74 @@ mod tests {
             shared_context: None,
         };
         assert!(apply(&mut h, &ev).is_none());
+    }
+
+    fn np(id: &str) -> CoreEvent {
+        CoreEvent::NowPlaying(flowy_core::NowPlaying {
+            track: Some(flowy_plugin_api::Track {
+                provider: "ytmusic".into(),
+                id: id.into(),
+                title: id.into(),
+                artists: Vec::new(),
+                album: None,
+                duration_ms: Some(1000),
+                thumbnails: Vec::new(),
+                explicit: false,
+                view_count: None,
+            }),
+            state: PlaybackState::Playing,
+            liked: false,
+            repeat: Default::default(),
+            shuffle: false,
+            volume: 1.0,
+            private_session: false,
+            source: None,
+            recommended: false,
+            smart: false,
+            smart_status: Default::default(),
+        })
+    }
+
+    #[test]
+    fn a_new_track_drops_the_old_cover_and_asks_for_its_own() {
+        let mut h = hub();
+        apply(&mut h, &np("a")).expect("ilk parça bildirilir");
+        let (key_a, _) = h.cover_req.take().expect("kapak istenir");
+        assert!(set_art(&mut h, &key_a, "file:///a.webp").is_some());
+        assert_eq!(h.snap.art_url, "file:///a.webp");
+        // B'ye geçince A'nın kapağı hemen gider, B'nin kapağı istenir.
+        apply(&mut h, &np("b")).expect("parça değişti");
+        assert_eq!(h.snap.art_url, "");
+        assert_eq!(h.cover_req.as_ref().map(|r| r.1.id.as_str()), Some("b"));
+        // Gecikmiş A sonucu B'nin üstüne yazılmaz.
+        assert!(set_art(&mut h, &key_a, "file:///a.webp").is_none());
+        assert_eq!(h.snap.art_url, "");
+        let key_b = h.cover_req.take().unwrap().0;
+        assert!(set_art(&mut h, &key_b, "file:///b.webp").is_some());
+        // Aynı kapak tekrar bildirilmez; durum olayı kapağı silmez.
+        assert!(set_art(&mut h, &key_b, "file:///b.webp").is_none());
+        let _ = apply(&mut h, &np("b"));
+        assert_eq!(h.snap.art_url, "file:///b.webp");
+        assert!(h.cover_req.is_none(), "aynı parça için yeniden istenmez");
+    }
+
+    #[test]
+    fn every_pushed_snapshot_gets_a_higher_sequence_number() {
+        let mut h = hub();
+        let a = apply(&mut h, &np("a")).unwrap();
+        let (key_a, _) = h.cover_req.take().unwrap();
+        let late_a = set_art(&mut h, &key_a, "file:///a.webp").unwrap();
+        let b = apply(&mut h, &np("b")).unwrap();
+        // Kilit dışında iletim sırası karışsa da Kotlin numaraya bakar: A'nın geç gelen kopyası
+        // B'den küçük numara taşır ve yok sayılır.
+        assert!(a.seq < late_a.seq && late_a.seq < b.seq);
+        assert_eq!(late_a.key, "ytmusic:a");
+    }
+
+    #[test]
+    fn no_cover_is_published_without_a_track() {
+        let mut h = hub();
+        assert!(set_art(&mut h, "ytmusic:a", "file:///a.webp").is_none());
+        assert_eq!(h.snap.art_url, "");
     }
 }

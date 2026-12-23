@@ -110,11 +110,19 @@ object MediaBridge {
         }
     }
 
+    /** Son kabul edilen anlık görüntünün sıra numarası (Rust merkezin kilidi altında verir). */
+    private var lastSeq = 0L
+
     @JvmStatic
+    @Synchronized
     fun update(
         hasTrack: Boolean, key: String, title: String, artist: String, album: String, artUri: String,
         durationMs: Long, positionMs: Long, playing: Boolean, hasNext: Boolean, hasPrev: Boolean, liked: Boolean,
+        seq: Long,
     ) {
+        // İletim sırası karışabilir (farklı Rust iş parçacıkları): eski görüntü yeniyi ezmez.
+        if (seq <= lastSeq) return
+        lastSeq = seq
         snapshot = MediaSnapshot(hasTrack, key, title, artist, album, artUri, durationMs, positionMs, playing, hasNext, hasPrev, liked)
         val rp = playing && hasTrack
         rustPlaying = rp

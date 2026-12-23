@@ -331,6 +331,7 @@ export component AppWindow inherits Window {
                     PlaylistPicker.open = false;
                 } else if SaveSheet.open {
                     SaveSheet.open = false;
+                    SaveSheet.closed();
                 } else if OptionSheet.open {
                     OptionSheet.open = false;
                 } else if AudioState.tune-open {
