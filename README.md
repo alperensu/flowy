@@ -123,7 +123,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 <details>
 <summary><b>The full feature list</b></summary>
 
-- **Search and browse:** songs and videos on YouTube Music, plus artist, album and playlist pages.
+- **Search and browse:** songs and videos on YouTube Music, plus artist, album and playlist pages. Results are ordered with your own listening in mind, and songs from your library show up right away, also offline. This happens on your device and can be turned off in Settings.
 - **Personalised home:** the home page can follow your listening history. The history never leaves your computer. You can switch to generic lists or hide artists you do not want to see.
 - **Playback:** now-playing view, lyrics from LRCLIB, a play queue you can reorder, crossfade, loudness normalisation, skip silence and a sleep timer.
 - **10-band equalizer** with presets and a preamp.
@@ -145,6 +145,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **Game mode:** while a game is running, Flowy uses as few resources as possible and the music keeps playing.
 - **Performance presets:** Battery-friendly, Balanced and Smooth, plus a light mode that turns off visual effects.
 - **Look and feel:** custom title bar, accent colour from the cover art, Mica or Acrylic transparency, software rendering on computers where OpenGL cannot start.
+- **Mini player (Windows):** a small window that stays on top, in three sizes, with colours taken from the cover, the current lyric line, and like, volume and seek controls. It keeps working in game mode.
 - **Keyboard shortcuts:** press F1 or Ctrl+/ inside the app for the full list.
 - **Private session** and **automatic updates** with a signature check (installer version only).
 

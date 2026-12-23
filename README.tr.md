@@ -123,7 +123,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 <details>
 <summary><b>Özelliklerin tam listesi</b></summary>
 
-- **Arama ve gezinme:** YouTube Music'te şarkı ve video arama; sanatçı, albüm ve çalma listesi sayfaları.
+- **Arama ve gezinme:** YouTube Music'te şarkı ve video arama; sanatçı, albüm ve çalma listesi sayfaları. Sonuçlar dinlediklerinize göre sıralanır; kitaplığınızdaki şarkılar bağlantı yokken de hemen görünür. Sıralama cihazınızda yapılır, Ayarlar'dan kapatılabilir.
 - **Kişiselleştirilmiş ana sayfa:** ana sayfa dinleme geçmişinize göre şekillenebilir. Geçmiş bilgisayarınızdan çıkmaz. İsterseniz genel listelere geçebilir ya da görmek istemediğiniz sanatçıları gizleyebilirsiniz.
 - **Oynatma:** şimdi çalıyor ekranı, LRCLIB'den şarkı sözleri, yeniden sıralanabilir çalma sırası, şarkılar arası geçiş (crossfade), ses düzeyini eşitleme, sessizliği atlama ve uyku zamanlayıcısı.
 - **10 bantlı ekolayzır:** hazır ayarlar ve ön yükselticiyle.
@@ -145,6 +145,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 - **Oyun modu:** bir oyun çalışırken Flowy en az kaynakla çalışır, müzik sürer.
 - **Performans ön ayarları:** Pil dostu, Dengeli ve Akıcı; ayrıca görsel efektleri kapatan hafif mod.
 - **Görünüm:** özel başlık çubuğu, kapaktan vurgu rengi, Mica ya da Acrylic saydamlık; OpenGL açılamayan bilgisayarlarda yazılımla çizim.
+- **Mini oynatıcı (Windows):** hep üstte duran, üç boyda küçük bir pencere. Renklerini kapaktan alır; o anki söz satırını, beğeni, ses ve şarkı konumu denetimlerini gösterir. Oyun modunda da çalışır.
 - **Klavye kısayolları:** uygulamada F1 ya da Ctrl+/ ile tam liste açılır.
 - **Gizli oturum** ve imza denetimli **otomatik güncelleme** (yalnız kurulum dosyasıyla yüklenen sürümde).
 

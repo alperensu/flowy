@@ -8,7 +8,7 @@ Flowy est un lecteur de musique sans publicité, léger et open source pour Wind
 
 ## Fonctionnalités
 
-- **Recherche et navigation :** titres et vidéos de YouTube Music, ainsi que les pages d'artistes, d'albums et de playlists.
+- **Recherche et navigation :** titres et vidéos de YouTube Music, ainsi que les pages d'artistes, d'albums et de playlists. Les résultats sont classés selon ce que vous écoutez, et les titres de votre bibliothèque apparaissent aussitôt, même hors ligne. Tout se passe sur votre appareil et se désactive dans les paramètres.
 - **Accueil personnalisé :** la page d'accueil peut suivre votre historique d'écoute. Cet historique ne quitte jamais votre ordinateur. Si vous préférez, passez à des listes génériques ou masquez les artistes que vous ne voulez pas voir.
 - **Lecture :** écran de lecture en cours, paroles via LRCLIB, file d'attente réorganisable, fondu enchaîné (crossfade), normalisation du volume, saut des silences et minuteur de mise en veille.
 - **Égaliseur 10 bandes** avec préréglages et préampli.
@@ -26,6 +26,7 @@ Flowy est un lecteur de musique sans publicité, léger et open source pour Wind
 - **Mode jeu :** pendant qu'un jeu tourne, Flowy consomme un minimum de ressources et la musique continue.
 - **Profils de performance :** Économie de batterie, Équilibré et Fluide, plus un mode léger qui coupe les effets visuels.
 - **Apparence :** barre de titre personnalisée, couleur d'accentuation tirée de la pochette, transparence Mica ou Acrylic, et rendu logiciel sur les ordinateurs où OpenGL ne démarre pas.
+- **Mini-lecteur (Windows) :** une petite fenêtre toujours au premier plan, en trois tailles, aux couleurs de la pochette, avec la ligne de paroles en cours et les commandes J'aime, volume et position. Il fonctionne aussi en mode jeu.
 - **Raccourcis clavier :** dans l'application, F1 ou Ctrl+/ affiche la liste complète.
 - **Session privée** et **mises à jour automatiques** avec vérification de la signature (uniquement pour la version installée avec le programme d'installation).
 
