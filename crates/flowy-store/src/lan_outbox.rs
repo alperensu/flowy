@@ -3237,7 +3237,7 @@ mod tests {
         assert!(send(&s).is_empty());
         now.fetch_add(BACKOFF_SECS[0] + 1, Ordering::SeqCst);
         let sent = send(&s);
-        assert_eq!(sent, [a.clone()]);
+        assert_eq!(sent.as_slice(), std::slice::from_ref(&a));
         let long = "y".repeat(10_000);
         s.lan_outbox_apply_response(
             HOST,
