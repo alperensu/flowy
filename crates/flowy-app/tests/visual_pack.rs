@@ -279,6 +279,7 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
         id: "UC3".into(),
     }]);
     search.set_tracks(model(noted));
+    search.set_tab_counts(model(vec![5, 2, 1, 0]));
     // İç içe listeler yeni modeli bir sonraki çizimde kurar.
     render(window, 412, 860, "");
     render(window, 412, 860, "");

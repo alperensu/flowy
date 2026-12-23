@@ -137,6 +137,19 @@ fn parse_plural_forms(lang: &str, catalog: &POFile) -> (usize, String, bool) {
     }
 }
 
+/// `rspolib` yazarken çevirinin sonundaki boşluğu siler; "Kalan: " + değer gibi metinler
+/// bitişik görünürdü. Son boşluk yazılana kadar bu imle korunur.
+const KEPT_SPACE: char = '\u{E000}';
+
+fn keep_last_space(entry: &mut POEntry) {
+    for text in entry.msgstr.iter_mut().chain(&mut entry.msgstr_plural) {
+        if text.ends_with(' ') {
+            text.pop();
+            text.push(KEPT_SPACE);
+        }
+    }
+}
+
 fn write_if_changed(path: &Path, contents: &str) {
     if !std::fs::read_to_string(path).is_ok_and(|existing| existing == contents) {
         std::fs::write(path, contents).expect("Çeviri çıktısı yazılamadı");
@@ -271,7 +284,9 @@ pub fn bundle() -> PathBuf {
         plurals.push_str("],\n");
         let directory = bundle_dir.join(lang).join("LC_MESSAGES");
         std::fs::create_dir_all(&directory).expect("Çeviri dizini oluşturulamadı");
-        write_if_changed(&directory.join("flowy-app.po"), &resolved.to_string());
+        resolved.entries.iter_mut().for_each(keep_last_space);
+        let text = resolved.to_string().replace(KEPT_SPACE, " ");
+        write_if_changed(&directory.join("flowy-app.po"), &text);
     }
     rust.push_str("];\n");
     plurals.push_str("];\n");
