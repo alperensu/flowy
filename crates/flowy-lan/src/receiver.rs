@@ -1277,7 +1277,13 @@ impl LanReceiver {
     /// Brings the offline rows and files back in step (run at startup): rows whose file is
     /// gone or the wrong size are dropped, partial progress follows the real `.part` size, and
     /// files nobody owns are deleted.
+    ///
+    /// Only on a database file: the in-memory fallback has no rows, so every real copy would
+    /// look like nobody's.
     pub fn reconcile_offline(&self) -> anyhow::Result<()> {
+        if !self.store.is_persistent() {
+            return Ok(());
+        }
         let rows = self.store.lan_offline_list(None)?;
         let mut owned = std::collections::HashSet::new();
         for r in rows {
@@ -1356,6 +1362,12 @@ impl LanReceiver {
             .lan_mirror_track(host_id, track_id)
             .map_err(other)?
             .ok_or(LanError::NotFound)?;
+        // A copy whose row dies with the process would be an orphan at the next start.
+        if !self.store.is_persistent() {
+            return Err(LanError::Other(
+                "veritabanı açılamadı: indirme kapalı".into(),
+            ));
+        }
         let expected = track.size_bytes;
         if expected > MAX_OFFLINE_TRACK_BYTES {
             return Err(LanError::Other("dosya çok büyük".into()));

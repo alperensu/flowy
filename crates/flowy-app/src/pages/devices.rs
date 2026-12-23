@@ -37,6 +37,9 @@ use crate::{
 const APPROVE_FOR: Duration = Duration::from_secs(60);
 /// Açılıştan sonra bağlı bilgisayarların ilk yenilenmesi için bekleme.
 const STARTUP_REFRESH: Duration = Duration::from_secs(6);
+/// Açılıştaki bildirimle aynı metin.
+const NO_DATABASE: &str =
+    "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı";
 /// "Kopyalandı" ibaresinin ekranda kalma süresi.
 const COPIED_FOR: Duration = Duration::from_secs(2);
 /// Aynı anda en çok bu kadar çevrimdışı indirme çalışır.
@@ -47,6 +50,8 @@ const AUTO_REFRESH_EVERY: Duration = Duration::from_secs(60);
 struct DevCtl {
     ui: Weak<AppWindow>,
     service: Option<Arc<LanService>>,
+    /// Veritabanı açılamadı: hizmet bu oturumda kurulmaz.
+    no_database: bool,
     adapters: Vec<LanInterface>,
     selected: Option<Ipv4Addr>,
     running: Option<SocketAddr>,
@@ -140,17 +145,21 @@ fn post_ctl(f: impl FnOnce(&mut DevCtl) + Send + 'static) {
 
 /// Arayüzü bağlar. `data_dir`: uygulama veri klasörü.
 pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
-    // Yeni arayüz = yeni yaşam döngüsü: eski hizmet hiçbir iş parçacığına sızmaz; kurulum
-    // başarısız olursa `service()` None kalır.
-    set_service(None);
-    let old_ctl = CTL.with(|c| c.borrow_mut().take());
-    if let Some(mut old) = old_ctl {
-        drop_off_thread(old.service.take());
-    }
+    // Yeni arayüz (Android'de etkinlik yeniden oluştu): LAN hizmeti süreç başına TEK'tir ve
+    // yeniden kullanılır; eski arayüz denetleyicisi yalnız bırakılır. Hizmet kapatılıp
+    // yeniden kurulmadığı için eski işçi, geç gelen `clear_lan_audio` ya da bayat bir hizmeti
+    // yayımlayan geç kurulum sonucu olamaz.
+    let mut old_ctl = CTL.with(|c| c.borrow_mut().take());
+    // Süren bağlanma isteği hizmetle birlikte yaşar: sırası ve iptal bayrağı yeni arayüze geçer.
+    let (connect_gen, connect_cancel) = old_ctl
+        .as_mut()
+        .map_or((0, None), |o| (o.connect_gen, o.connect_cancel.take()));
+    drop(old_ctl);
     CTL.with(|c| {
         *c.borrow_mut() = Some(DevCtl {
             ui: ui.as_weak(),
             service: None,
+            no_database: false,
             adapters: Vec::new(),
             selected: None,
             running: None,
@@ -167,8 +176,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             discard_confirm: None,
             pairing: None,
             approvals: VecDeque::new(),
-            connect_gen: 0,
-            connect_cancel: None,
+            connect_gen,
+            connect_cancel,
             visible: false,
             tick: Timer::default(),
             ticks: 0,
@@ -231,28 +240,58 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
 
     let data = data_dir.to_path_buf();
     let _ = store_tx.send(Box::new(move |st: &Store| {
-        let st = st.clone();
-        // Sahibin onayı: istekler arayüze iletilir, kullanıcı "İzin ver" / "Reddet" der.
-        let (approver, requests) = ChannelApprover::new(APPROVE_FOR);
-        let lib = LocalLibrary::new(st.clone(), crate::pages::local_music::cover_dir(&data));
-        let service = LanService::new(st, lib, &data, Arc::new(approver), ServiceConfig::default());
-        let service = match service {
-            Ok(s) => s,
-            Err(e) => {
-                crate::warn(format!("cihaz paylaşımı kurulamadı: {e:#}"));
-                return;
-            }
-        };
-        std::thread::Builder::new()
-            .name("flowy-lan-approvals".into())
-            .spawn(move || {
-                while let Ok(req) = requests.recv() {
-                    post_ctl(move |c| c.approval_in(req));
-                }
-            })
-            .ok();
-        post_ctl(move |c| c.service_ready(service));
+        let made = service_for_install(st, || {
+            // Sahibin onayı: istekler o anki arayüze iletilir (`post_ctl` güncel denetleyiciye
+            // gider), kullanıcı "İzin ver" / "Reddet" der.
+            let (approver, requests) = ChannelApprover::new(APPROVE_FOR);
+            let lib = LocalLibrary::new(st.clone(), crate::pages::local_music::cover_dir(&data));
+            let service = LanService::new(
+                st.clone(),
+                lib,
+                &data,
+                Arc::new(approver),
+                ServiceConfig::default(),
+            )?;
+            std::thread::Builder::new()
+                .name("flowy-lan-approvals".into())
+                .spawn(move || {
+                    while let Ok(req) = requests.recv() {
+                        post_ctl(move |c| c.approval_in(req));
+                    }
+                })
+                .ok();
+            Ok(service)
+        });
+        match made {
+            Ok(Some(service)) => post_ctl(move |c| c.service_attach(service)),
+            Ok(None) => post_ctl(|c| c.database_missing()),
+            Err(e) => crate::warn(format!("cihaz paylaşımı kurulamadı: {e:#}")),
+        }
     }));
+}
+
+/// Süreçteki hizmeti verir; yoksa `create` ile kurar. Kurulum tek kilit altındadır: arka
+/// arkaya iki etkinlik iki hizmet kuramaz.
+///
+/// `None`: veritabanı açılamadı (`store` bellek içi yedek). Hizmet o zaman hiç kurulmaz: boş
+/// yedeğe bağlanan bir hizmet indirilmiş dosyaları sahipsiz sanır, eşleşmeleri ve bekleyen
+/// değişiklikleri süreçle birlikte kaybeder. Sonraki etkinlik veritabanını açabilirse hizmet
+/// doğrudan ona kurulur.
+fn service_for_install(
+    store: &Store,
+    create: impl FnOnce() -> anyhow::Result<Arc<LanService>>,
+) -> anyhow::Result<Option<Arc<LanService>>> {
+    static INIT: Mutex<()> = Mutex::new(());
+    let _one = INIT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = service() {
+        return Ok(Some(s));
+    }
+    if !store.is_persistent() {
+        return Ok(None);
+    }
+    let s = create()?;
+    set_service(Some(s.clone()));
+    Ok(Some(s))
 }
 
 /// Uygulama çıkışı: dinleyici ve çalma geçidi kapanır; "paylaşım açık" ayarı korunur.
@@ -324,7 +363,7 @@ pub fn service() -> Option<Arc<LanService>> {
     SERVICE.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Çalışan LAN hizmeti; `service_ready` kurar, her iş parçacığından okunur.
+/// Çalışan LAN hizmeti; `service_for_install` kurar, her iş parçacığından okunur.
 static SERVICE: std::sync::RwLock<Option<Arc<LanService>>> = std::sync::RwLock::new(None);
 
 /// Genel hizmeti değiştirir (`CTL.service` ile aynı yaşam döngüsü). Eski hizmet kilit altında
@@ -645,8 +684,42 @@ impl DevCtl {
         self.ui.upgrade()
     }
 
+    /// Arayüz süreçteki tek hizmete bağlanır. İlk bağlanan (ya da `shutdown` sonrası ilk
+    /// bağlanan) hizmeti ayağa kaldırır; sonrakilerde dinleyici, çalma geçidi ve canlı
+    /// döngüler olduğu gibi sürer.
+    fn service_attach(&mut self, service: Arc<LanService>) {
+        if service.begin_boot() {
+            return self.service_ready(service);
+        }
+        self.service = Some(service.clone());
+        self.busy = false;
+        self.running = service.running_addr();
+        if let Some(SocketAddr::V4(v4)) = self.running {
+            self.selected = Some(*v4.ip());
+        }
+        self.publish_accept();
+        self.publish_share_state();
+        std::thread::spawn(move || {
+            // Eski arayüzün eşleşme paneli gitti: kodu ekranda olmayan pencere açık kalmaz.
+            service.host().close_pairing();
+            // Geçit açılışta kurulamadıysa yeniden denenir (kuruluysa dokunmaz).
+            if let Err(e) = service.install_audio() {
+                crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
+            }
+            let adapters = private_interfaces();
+            post_ctl(move |c| c.set_adapters(adapters));
+        });
+        self.reload_all();
+        Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
+    }
+
+    /// Veritabanı açılamadı: cihaz paylaşımı bu oturumda yok; nedeni sayfada yazar.
+    fn database_missing(&mut self) {
+        self.no_database = true;
+        self.notice(t(NO_DATABASE).to_string(), true);
+    }
+
     fn service_ready(&mut self, service: Arc<LanService>) {
-        set_service(Some(service.clone()));
         self.service = Some(service.clone());
         // Startup restore runs in the same "busy" state as a manual start/stop: the switch
         // and the network picker are locked until it reports back.
@@ -819,6 +892,8 @@ impl DevCtl {
 
     fn set_share(&mut self, on: bool) {
         let Some(service) = self.service.clone() else {
+            // Anahtar yerine döner; veritabanı yoksa nedeni zaten yazılı.
+            self.publish_share_state();
             return;
         };
         if self.busy {
@@ -1733,6 +1808,9 @@ impl DevCtl {
 
     fn connect(&mut self, text: String) {
         let Some(service) = self.service.clone() else {
+            if self.no_database {
+                self.set_connect(3, t(NO_DATABASE));
+            }
             return;
         };
         let text = text.trim().to_string();
@@ -2498,8 +2576,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Yeniden kurulumda (Activity yeniden oluşur) eski hizmet görünmez kalmaz; kurulum
-    /// başarısız olsa bile `service()` bayat hizmet vermez.
+    /// Genel hizmet değişince her okuyan yenisini görür; kaldırılınca bayat hizmet kalmaz.
     #[test]
     fn service_follows_lifecycle_and_never_stays_stale() {
         let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
@@ -2509,9 +2586,66 @@ mod tests {
         let b = test_service();
         set_service(Some(b.clone()));
         assert!(Arc::ptr_eq(&service().unwrap(), &b));
-        // `install` başında yaptığı sıfırlama: başarısız kurulum sonrası None.
         set_service(None);
         assert!(service().is_none());
+    }
+
+    fn service_on(st: &Store, dir: &Path) -> anyhow::Result<Arc<LanService>> {
+        let (approver, _requests) = ChannelApprover::new(APPROVE_FOR);
+        LanService::new(
+            st.clone(),
+            LocalLibrary::new(st.clone(), dir.join("covers")),
+            dir,
+            Arc::new(approver),
+            ServiceConfig::default(),
+        )
+    }
+
+    /// Etkinlik yeniden oluşunca hizmet kapatılıp yeniden kurulmaz; ikinci kurulum aynı hizmeti
+    /// verir ve yeni bir hizmet kurmaz.
+    #[test]
+    fn a_second_install_reuses_the_one_process_service() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        set_service(None);
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let a = service_for_install(&st, || service_on(&st, dir.path()))
+            .unwrap()
+            .unwrap();
+        // İkinci etkinlik aynı dosyayı kendi bağlantısıyla açar.
+        let st2 = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let b = service_for_install(&st2, || panic!("ikinci hizmet kurulmamalı"))
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&a, &b) && Arc::ptr_eq(&service().unwrap(), &a));
+        // Kurulum hatası bayat hizmet bırakmaz.
+        set_service(None);
+        assert!(service_for_install(&st, || anyhow::bail!("olmadı")).is_err());
+        assert!(service().is_none());
+    }
+
+    /// M-01: veritabanı ilk etkinlikte açılamadı (bellek içi yedek), ikincisinde açıldı. Süreç
+    /// hizmeti yedeğe hiç bağlanmaz; ikinci etkinlikte kalıcı depoya kurulur.
+    #[test]
+    fn the_service_is_never_bound_to_the_in_memory_fallback() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        set_service(None);
+        let dir = tempfile::tempdir().unwrap();
+        let fallback = Store::open_in_memory().unwrap();
+        let none =
+            service_for_install(&fallback, || panic!("yedek depoya hizmet kurulmamalı")).unwrap();
+        assert!(none.is_none() && service().is_none());
+
+        let st = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let s = service_for_install(&st, || service_on(&st, dir.path()))
+            .unwrap()
+            .unwrap();
+        assert!(s.store().is_persistent() && s.receiver().store().is_persistent());
+        assert!(Arc::ptr_eq(&service().unwrap(), &s));
+        // Tersi: çalışan kalıcı hizmet, sonradan yedekle açılan bir arayüz yüzünden bırakılmaz.
+        let same = service_for_install(&fallback, || panic!("yeniden kurulmamalı")).unwrap();
+        assert!(Arc::ptr_eq(&same.unwrap(), &s));
+        set_service(None);
     }
 
     /// 0.5.1 hatası: `service()` yalnız arayüz iş parçacığındaki thread-local'dan okuyordu;

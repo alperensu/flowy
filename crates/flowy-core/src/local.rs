@@ -39,6 +39,15 @@ pub fn clear_lan_audio() {
     *LAN_AUDIO.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Yalnız `provider` hâlâ kurulu olan ise kaldırır: yerine yenisi kurulmuşsa ona dokunmaz
+/// (eski hizmetin geç kapanışı yeni hizmetin sağlayıcısını silmez).
+pub fn clear_lan_audio_if(provider: &Arc<dyn AudioProvider>) {
+    let mut g = LAN_AUDIO.write().unwrap_or_else(|e| e.into_inner());
+    if g.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, provider)) {
+        *g = None;
+    }
+}
+
 fn lan_audio() -> Option<Arc<dyn AudioProvider>> {
     LAN_AUDIO.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
