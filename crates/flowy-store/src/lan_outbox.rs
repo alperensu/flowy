@@ -1322,15 +1322,7 @@ impl Store {
     /// The mirrored likes with the overlay folded in (newest first).
     pub fn lan_effective_likes(&self, host_id: &str, limit: usize) -> anyhow::Result<Vec<String>> {
         let mut list = self.lan_mirror_likes_raw(host_id, usize::MAX)?;
-        let hidden = hidden_songs_in(&self.conn(), host_id)?;
-        if !hidden.is_empty() {
-            list.retain(|j| key_of_entry(j).is_none_or(|k| !hidden.contains(&k)));
-        }
         let ops = self.overlay_ops(host_id);
-        if ops.is_empty() {
-            list.truncate(limit);
-            return Ok(list);
-        }
         for op in &ops {
             match op {
                 LibraryOp::LikeSet { track } => {
@@ -1347,6 +1339,10 @@ impl Store {
                 }
                 _ => {}
             }
+        }
+        let hidden = hidden_songs_in(&self.conn(), host_id)?;
+        if !hidden.is_empty() {
+            list.retain(|j| key_of_entry(j).is_none_or(|k| !hidden.contains(&k)));
         }
         list.truncate(limit.min(Self::MAX_MIRROR_LIKES));
         Ok(list)
@@ -1730,7 +1726,7 @@ fn is_last_word(rows: &[LikeRow], row: &LikeRow) -> bool {
 // - a like that is sent leaves one, in the transaction that marks it as sent: from then on the
 //   computer may have the song, whatever becomes of the op;
 // - an unlike that ends without the computer taking it hides the song: what the computer shows of
-//   it, now or later, does not count on this phone;
+//   it, now or later, does not count on this phone, until the user likes it again;
 // - a note is deleted in one place, `forget_notes_in`, when the computer's own list has settled
 //   the matter (and with the computer).
 
@@ -1751,12 +1747,20 @@ fn note_in(
     Ok(())
 }
 
+/// The user's last word is an unlike the computer does not take: the song is hidden, and every
+/// like of it still in the outbox is from before that word and goes (left alone it would pass for
+/// the last word once the unlike's own row is gone).
 fn hide_in(
     tx: &rusqlite::Transaction<'_>,
     host_id: &str,
     key: &SongKey,
     now: i64,
 ) -> anyhow::Result<()> {
+    for row in like_rows_in(tx, host_id)? {
+        if row.key == *key && row.set.is_some() {
+            delete_in(tx, row.seq)?;
+        }
+    }
     note_in(tx, host_id, key, Some(true), now)
 }
 
@@ -1900,13 +1904,16 @@ fn take_from_import_in(
     Ok(())
 }
 
-/// Whether the host's likes show the song: the last op that counts over the mirror, else the
-/// mirror unless the song is hidden. One indexed lookup and the like ops, never the whole list.
+/// Whether the host's likes show the song: not when it is hidden; else as the last op that counts
+/// over the mirror says, else the mirror. One indexed lookup and the like ops, never the whole list.
 pub(crate) fn shows_like_in(
     conn: &rusqlite::Connection,
     host_id: &str,
     key: &SongKey,
 ) -> anyhow::Result<bool> {
+    if note_of_in(conn, host_id, key)? == Some(true) {
+        return Ok(false);
+    }
     let payloads: Vec<String> = conn
         .prepare_cached(&format!(
             "SELECT o.payload_json FROM lan_outbox o JOIN lan_hosts h ON h.host_id = o.host_id
@@ -1925,8 +1932,7 @@ pub(crate) fn shows_like_in(
         });
     match word {
         Some(w) => Ok(w),
-        None => Ok(note_of_in(conn, host_id, key)? != Some(true)
-            && mirror_has_like_in(conn, host_id, key)?),
+        None => mirror_has_like_in(conn, host_id, key),
     }
 }
 
@@ -2516,6 +2522,11 @@ fn compact_in(
             // taken back on the computer meanwhile. For the computer a second like is a no-op.
             let key = song_key(&track.key());
             drop_failed_likes_in(tx, host_id, &key)?;
+            tx.execute(
+                "UPDATE lan_like_notes SET hidden = 0
+                 WHERE host_id = ?1 AND provider = ?2 AND song_id = ?3",
+                params![host_id, key.0, key.1],
+            )?;
             for (seq, raw) in pending(tx, "like_unset")? {
                 if let Ok(LibraryOp::LikeUnset { track: t }) = serde_json::from_value(raw.op)
                     && song_key(&t) == key
