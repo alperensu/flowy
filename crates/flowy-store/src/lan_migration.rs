@@ -414,10 +414,19 @@ impl Store {
         if total == 0 {
             bail!("taşınacak bir şey seçilmedi");
         }
-        let now = self.now();
         {
             let mut conn = self.conn();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            // `created_at` names the run in its op ids: two runs never share one, also when the
+            // second starts within the same second (or the clock went back).
+            let before: Option<i64> = tx
+                .query_row(
+                    "SELECT created_at FROM lan_migration_jobs WHERE id = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let run = before.map_or(self.now(), |b| self.now().max(b.saturating_add(1)));
             let running: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM lan_migration_jobs WHERE id = 1 AND state = 'running')",
                 [],
@@ -437,7 +446,7 @@ impl Store {
                     choice.include_likes && preview.likes_transferable > 0,
                     serde_json::to_string(&plan)?,
                     total,
-                    now
+                    run
                 ],
             )?;
             tx.commit()?;
@@ -765,15 +774,7 @@ impl Store {
                 let op = op_track_for(&host, &t, env)?;
                 // A song too big for an op of its own is left out (the list then stays on the
                 // phone: it is hidden only when all of it is on the computer).
-                let alone = LibraryOp::EntriesAdd {
-                    playlist_id: list.target.clone(),
-                    items: vec![OpEntryAdd {
-                        entry_uid: entry_id(client_id, &host, list.id, key),
-                        track: op.clone(),
-                    }],
-                    anchor: Anchor::End,
-                };
-                if op_size(&alone) > MAX_SINGLE_OP_BYTES {
+                if !fits_alone(&list.target, &op) {
                     return None;
                 }
                 Some((i64::try_from(idx).ok()?, key.clone(), op))
@@ -781,7 +782,8 @@ impl Store {
             .collect();
         let mut take = MAX_ITEMS_PER_OP.min(sendable.len());
         let mut ops: Vec<(String, LibraryOp)> = Vec::new();
-        if job.entry_pos == 0 && job.entry_chunk == 0 && list.create {
+        // (a list none of whose songs can be sent is not made on the computer)
+        if job.entry_pos == 0 && job.entry_chunk == 0 && list.create && !sendable.is_empty() {
             ops.push((
                 id(&format!("run{run}:op:pl_create:{}", list.id)),
                 LibraryOp::PlaylistCreate {
@@ -1001,6 +1003,18 @@ fn op_size(op: &LibraryOp) -> usize {
     serde_json::to_string(op).map_or(usize::MAX, |s| s.len().saturating_add(256))
 }
 
+/// Whether the song fits an add of its own.
+fn fits_alone(list: &str, track: &OpTrack) -> bool {
+    op_size(&LibraryOp::EntriesAdd {
+        playlist_id: list.to_string(),
+        items: vec![OpEntryAdd {
+            entry_uid: "00000000-0000-4000-8000-000000000000".to_string(),
+            track: track.clone(),
+        }],
+        anchor: Anchor::End,
+    }) <= MAX_SINGLE_OP_BYTES
+}
+
 /// The local rows ([`row_key`]) the computer's list already holds: a row that was sent before is
 /// known by its id; any other song counts once for every copy the computer has beyond those, so
 /// the second copy of a song the computer has once is still sent.
@@ -1082,7 +1096,7 @@ fn finish_in(
                 let sendable = crate::library::track_from_json(json)
                     .ok()
                     .and_then(|t| op_track_for(host_id, &t, env))
-                    .is_some();
+                    .is_some_and(|op| fits_alone(&p.target, &op));
                 if !sendable {
                     left += 1;
                 } else {
@@ -1465,6 +1479,55 @@ mod tests {
         mirror(&s, HOST, &[(1, sent[0].1.clone()), (3, sent[1].1.clone())]);
         assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 0);
         assert_eq!(s.playlists().unwrap().len(), 1);
+    }
+
+    /// D-1: the list with the big song is no candidate for hiding (it could never be complete),
+    /// and one of which nothing can be sent is not made on the computer at all.
+    #[test]
+    fn a_list_that_cannot_be_sent_whole_leaves_no_loose_ends() {
+        let s = with_hosts();
+        let mut big = song(2);
+        big.id = format!("v{}", "x".repeat(MAX_SINGLE_OP_BYTES));
+        let mixed = s
+            .create_playlist_with_tracks("Uzun", None, &[song(1), big.clone()])
+            .unwrap();
+        start(&s, mixed, false);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        assert_eq!(s.lan_outbox_list(HOST).unwrap().len(), 2);
+        assert!(
+            s.get::<Vec<Cand>>(SETTING_MIGRATED_CANDS)
+                .unwrap()
+                .is_empty()
+        );
+        let s = with_hosts();
+        let only = s
+            .create_playlist_with_tracks("Tek", None, &[big])
+            .unwrap();
+        start(&s, only, false);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        assert!(s.lan_outbox_list(HOST).unwrap().is_empty());
+    }
+
+    /// O-7: stopped and started again within the same second: the second run's ops are its own.
+    #[test]
+    fn a_run_started_in_the_same_second_has_its_own_op_ids() {
+        let s = with_hosts().with_clock(std::sync::Arc::new(|| 1_700_000_000));
+        let a = s
+            .create_playlist_with_tracks("Orta", None, &[song(1)])
+            .unwrap();
+        start(&s, a, false);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        s.add_to_playlist(a, &[song(2)]).unwrap();
+        start(&s, a, false);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        let ids: HashSet<String> = s
+            .lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.op_id)
+            .collect();
+        assert_eq!(ids.len(), 4, "a create and an add of each run");
+        assert_eq!(queued(&s).len(), 3);
     }
 
     /// G6: only the computer a list was sent to can make it go out of sight; D8d: a candidate

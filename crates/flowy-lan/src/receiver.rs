@@ -1054,7 +1054,8 @@ impl LanReceiver {
                         &resp.results,
                         resp.device_applied_seq,
                         resp.account_revision,
-                    ) {
+                    ) || !flowy_store::library_gen_valid(&resp.library_gen)
+                    {
                         self.store
                             .lan_outbox_retry_later(host_id, &ids, true, true)
                             .map_err(other)?;

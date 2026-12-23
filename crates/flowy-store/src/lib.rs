@@ -20,6 +20,7 @@ mod listening;
 mod local_library;
 mod peaks;
 mod personal;
+mod phone_likes;
 mod playlist_edit;
 mod schema;
 mod scrobble_queue;
@@ -62,7 +63,7 @@ pub use lan_migration::{
 pub use lan_outbox::{
     AppliedBatch, BACKOFF_SECS, DELETE_UNDO_SECS, EffectiveEntry, EnqueueError, LanHostSync,
     MAX_ATTEMPTS, MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, QUOTA_RETRY_SECS,
-    backoff_secs, ops_reply_matches, ops_reply_valid,
+    backoff_secs, library_gen_valid, ops_reply_matches, ops_reply_valid,
 };
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
@@ -95,6 +96,7 @@ pub use personal::{
     MAX_NOTE_CHARS, MAX_PERSONAL_TRACKS, MAX_RATING, MAX_TAG_CHARS, MAX_TAGS_PER_TRACK,
     PersonalEntry, TagCount, TrackPersonal, clean_note, clean_tag, clean_tags, tag_key,
 };
+pub use phone_likes::{LikeOutcome, PhoneHost};
 pub use playlist_edit::{AddMode, AddOutcome, AddedEntry, EntryRef, ListChanged, PlaylistChange};
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use settings::keys;

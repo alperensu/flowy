@@ -682,7 +682,7 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
                         if let Some(h) = handle() {
                             h.send(AppCommand::LocalPlaylistChanged);
                         }
-                        crate::pages::controller::post_pages(|p| p.lan_changed());
+                        crate::likes::lan_changed();
                     }
                 });
             });
@@ -708,7 +708,7 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
             )
         } else if !s.lists_deleted.is_empty() {
             // Silme bildirimi geri al çubuğunda.
-            crate::pages::controller::post_pages(|p| p.lan_changed());
+            crate::likes::lan_changed();
             return;
         } else if s.likes_changed || s.lists_changed || s.entries_added > 0 || s.entries_removed > 0
         {
@@ -717,7 +717,7 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
             return;
         };
         crate::bridge::post(move |sh| sh.show_toast(&msg));
-        crate::pages::controller::post_pages(|p| p.lan_changed());
+        crate::likes::lan_changed();
     }
 }
 
@@ -784,7 +784,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
             swept = Some((host.clone(), snapshot));
             sweep_in = 30;
             if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
-                crate::pages::controller::post_pages(|p| p.lan_changed());
+                crate::likes::lan_changed();
             }
         }
         if !store.lan_outbox_has_active(&host) {
@@ -793,7 +793,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         match service.receiver().flush_outbox(&host) {
             Ok(rep) => {
                 if rep.acked > 0 || rep.dropped > 0 || rep.failed > 0 || rep.refreshed {
-                    crate::pages::controller::post_pages(|p| p.lan_changed());
+                    crate::likes::lan_changed();
                 }
                 if rep.dropped > 0 {
                     let msg = crate::i18n::t(
@@ -805,7 +805,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
             }
             Err(_) => {
                 // Bağlantı yok / reddedildi: durum giden kutusunda (bekliyor, duraklatıldı) durur.
-                crate::pages::controller::post_pages(|p| p.lan_changed());
+                crate::likes::lan_changed();
             }
         }
     }

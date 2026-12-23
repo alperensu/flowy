@@ -100,9 +100,8 @@ impl PagesCtl {
         }
         let Some(ui) = self.ui() else { return };
         // "+" beğeniyi bu sayfadan önce istedi. Telefonda bekleyen istek kalpte görünür ve
-        // yazılamazsa geri döner; masaüstünde (ve veritabanı yokken) komutun sonucu beklenmez.
-        let contains = !crate::account_edit::like_needs_store()
-            || !cfg!(target_os = "android")
+        // yazılamazsa geri döner; masaüstünde komutun sonucu beklenmez.
+        let contains = !crate::account_edit::likes_use_account()
             || self
                 .save
                 .track
@@ -240,23 +239,47 @@ impl PagesCtl {
             toast(t("Bazı şarkılar bu çalma listesinde zaten var."));
             return;
         }
-        let Some(service) = crate::pages::devices::service() else {
-            return;
-        };
-        match crate::account_edit::add_to_playlist(
-            service.receiver().store(),
-            &item.host_id,
-            &item.id,
-            std::slice::from_ref(&track),
-        ) {
-            Ok(_) => {
-                data.contains = true;
+        // Yazma kilidi arayüz iş parçacığında beklenmez; satır hemen işaretlenir, yazılamazsa
+        // geri döner.
+        data.contains = true;
+        self.save.rows.set_row_data(row, data);
+        if let Some(a) = self.save.account.get_mut(idx) {
+            a.contains = true;
+        }
+        let epoch = self.save.epoch;
+        self.store(move |st| {
+            let done = crate::account_edit::add_to_playlist(
+                st,
+                &item.host_id,
+                &item.id,
+                std::slice::from_ref(&track),
+            );
+            post_pages(move |p| p.save_account_added(epoch, (row, idx), &item, done));
+        });
+    }
+
+    fn save_account_added(
+        &mut self,
+        epoch: u64,
+        (row, idx): (usize, usize),
+        item: &crate::account_edit::AccountPickRow,
+        done: Result<usize, String>,
+    ) {
+        if epoch == self.save.epoch
+            && let Some(mut data) = self.save.rows.row_data(row)
+        {
+            data.contains = done.is_ok();
+            if done.is_ok() {
                 data.detail = tn("{n} şarkı", item.count as usize + 1).into();
-                self.save.rows.set_row_data(row, data);
-                if let Some(a) = self.save.account.get_mut(idx) {
-                    a.contains = true;
-                    a.count += 1;
-                }
+            }
+            self.save.rows.set_row_data(row, data);
+            if let Some(a) = self.save.account.get_mut(idx) {
+                a.contains = done.is_ok();
+                a.count = item.count + u32::from(done.is_ok());
+            }
+        }
+        match done {
+            Ok(_) => {
                 toast_owned(tf("“{name}” listesine eklendi", &[("name", &item.name)]));
                 self.lan_changed();
             }

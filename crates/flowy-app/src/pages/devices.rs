@@ -465,12 +465,45 @@ pub fn refresh_host_if_old(host_id: &str) {
 /// Canlı bağlantıdan: bağlı bilgisayarın kataloğu değişti. Yenileme sürüyorsa bitince bir kez
 /// daha yapılır (haber kaybolmaz).
 pub fn request_refresh(host_id: &str) {
+    if !crate::android_media::ui_alive() && crate::account_edit::likes_use_account() {
+        return refresh_without_ui(host_id);
+    }
     let host_id = host_id.to_string();
     post_ctl(move |c| {
         if c.host_busy.contains(&host_id) {
             c.host_dirty.insert(host_id);
         } else {
             c.refresh_host_id(host_id, None);
+        }
+    });
+}
+
+/// Etkinlik kapalı, yalnız ön plan hizmeti çalıyor: bilgisayarın listesi yine yenilenir (bildirimin
+/// kalbi ona bakar). Aynı bilgisayar için süren bir yenileme varsa bitince bir kez daha yapılır.
+fn refresh_without_ui(host_id: &str) {
+    /// Süren yenilemeler; `true`: bitince bir daha.
+    static BUSY: std::sync::Mutex<std::collections::BTreeMap<String, bool>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let busy = || BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(service) = service() else { return };
+    if let Some(again) = busy().get_mut(host_id) {
+        *again = true;
+        return;
+    }
+    busy().insert(host_id.to_string(), false);
+    let host = host_id.to_string();
+    std::thread::spawn(move || {
+        loop {
+            if service.receiver().refresh(&host).is_ok() {
+                crate::likes::lan_changed();
+            }
+            let mut b = busy();
+            if b.get(&host) == Some(&true) {
+                b.insert(host.clone(), false);
+            } else {
+                b.remove(&host);
+                return;
+            }
         }
     });
 }
@@ -1697,10 +1730,13 @@ impl DevCtl {
     }
 
     fn mig_cancel(&mut self) {
-        if let Some(store) = self.mig_store() {
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        std::thread::spawn(move || {
             let _ = store.lan_migration_cancel();
-        }
-        self.mig_progress();
+            post_ctl(|c| c.mig_progress());
+        });
     }
 
     /// `never`: bir daha sorma (taşıma işareti konur); aksi halde yalnız kapanır.
@@ -1708,11 +1744,14 @@ impl DevCtl {
         if let (Some(store), Some(m)) = (self.mig_store(), self.mig.as_ref()) {
             // "Bir daha sorma": işaret konur. "Şimdi değil": bu bilgisayar için hatırlanır,
             // uygulama yeniden açılınca sihirbaz kendiliğinden gelmez (ayarlardan açılır).
-            let _ = if never {
-                store.lan_migration_mark(&m.host_id)
-            } else {
-                store.lan_migration_dismiss(&m.host_id)
-            };
+            let host = m.host_id.clone();
+            std::thread::spawn(move || {
+                let _ = if never {
+                    store.lan_migration_mark(&host)
+                } else {
+                    store.lan_migration_dismiss(&host)
+                };
+            });
         }
         self.mig = None;
         if let Some(ui) = self.ui.upgrade() {

@@ -737,6 +737,7 @@ pub fn run(paths: AndroidPaths) {
     );
     with_shell(|sh| sh.set_images(loader));
     let store_tx = spawn_store_worker(store.clone());
+    crate::likes::set_worker(store_tx.clone());
     wire_callbacks(&ui, &store_tx);
     PagesCtl::install(
         &ui,
@@ -833,4 +834,6 @@ pub fn run(paths: AndroidPaths) {
         save_queue(&store, &handle);
     }
     crate::android_media::activity_alive(false);
+    // Arayüze yetişemeyen son beğeni değişiklikleri bildirimde kalmasın.
+    crate::likes::refresh_without_ui();
 }

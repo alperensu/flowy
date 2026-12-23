@@ -861,12 +861,6 @@ pub fn heart_filled(key: &str, core_liked: bool) -> bool {
     heart_wanted(key).unwrap_or_else(|| core_liked || hearts().1.contains(key))
 }
 
-/// Kalp kümelerinde şarkının durumu: (telefonun kendi beğenisi, hesabın/bilgisayarın beğenisi).
-pub fn hearts_state(key: &str) -> (bool, bool) {
-    let h = hearts();
-    (h.0.contains(key), h.1.contains(key))
-}
-
 /// Yalnız bilgisayarın beğendiği şarkı mı (telefonda beğeni kaydı yok)?
 pub fn pc_only_liked(key: &str) -> bool {
     let h = hearts();
@@ -885,7 +879,7 @@ pub fn hearted(key: &str) -> bool {
 
 /// Yalnız Android: depo iş parçacığında henüz sonuçlanmamış kalp dokunuşları. Kalp dokunulduğu
 /// anda istenen durumu gösterir; yazım bitip kümeler Store'dan yeniden okununca gerçek durum
-/// geçerli olur (yazılamayan dokunuş böylece geri döner).
+/// geçerli olur. Hiç yazılamayan dokunuşu [`crate::likes`] geri alır.
 #[derive(Default)]
 pub struct LikeTaps {
     taps: HashMap<String, LikeTap>,
@@ -895,24 +889,19 @@ pub struct LikeTaps {
 struct LikeTap {
     want: bool,
     id: u64,
-    at: std::time::Instant,
     /// Yazım bitti; kümelerin yeniden okunması bekleniyor.
     written: bool,
 }
 
 impl LikeTaps {
-    /// Sonucu hiç gelmeyen dokunuş kalbi bundan uzun tutmaz.
-    pub const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
-
     /// Yeni dokunuş: aynı şarkının öncekinin yerine geçer. Dönen kimlik sonucunu eşler.
-    pub fn tap(&mut self, key: &str, want: bool, now: std::time::Instant) -> u64 {
+    pub fn tap(&mut self, key: &str, want: bool) -> u64 {
         self.next += 1;
         self.taps.insert(
             key.to_string(),
             LikeTap {
                 want,
                 id: self.next,
-                at: now,
                 written: false,
             },
         );
@@ -933,10 +922,10 @@ impl LikeTaps {
     }
 
     /// Şimdi başlayan bir okumanın sonucunu göreceği dokunuşlar.
-    pub fn settled(&self, now: std::time::Instant) -> Vec<u64> {
+    pub fn settled(&self) -> Vec<u64> {
         self.taps
             .values()
-            .filter(|t| t.written || now.saturating_duration_since(t.at) > Self::GIVE_UP_AFTER)
+            .filter(|t| t.written)
             .map(|t| t.id)
             .collect()
     }
@@ -1236,29 +1225,22 @@ mod tests {
     #[test]
     fn the_last_tap_shows_until_its_own_write_is_read_back() {
         let mut p = LikeTaps::default();
-        let t0 = Instant::now();
-        let first = p.tap("a", true, t0);
+        let first = p.tap("a", true);
         assert_eq!(p.wanted("a"), Some(true));
-        let second = p.tap("a", false, t0);
+        let second = p.tap("a", false);
         // The first write ends after the second tap: the heart does not jump back.
         p.written("a", first);
-        assert!(p.settled(t0).is_empty());
+        assert!(p.settled().is_empty());
         p.forget(&[first]);
         assert_eq!(p.wanted("a"), Some(false));
         // A read that began before the write ended does not know its result.
-        let early = p.settled(t0);
+        let early = p.settled();
         p.written("a", second);
         p.forget(&early);
         assert_eq!(p.wanted("a"), Some(false));
-        let read = p.settled(t0);
+        let read = p.settled();
         p.forget(&read);
         assert_eq!(p.wanted("a"), None);
-        // A result that never comes does not hold the heart for good.
-        p.tap("b", true, t0);
-        let late = t0 + LikeTaps::GIVE_UP_AFTER + Duration::from_secs(1);
-        let ids = p.settled(late);
-        p.forget(&ids);
-        assert_eq!(p.wanted("b"), None);
     }
 
     #[test]

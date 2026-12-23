@@ -139,6 +139,11 @@ pub fn activity_alive(alive: bool) {
     life_changed(|l| l.activity = alive);
 }
 
+/// Arayüz var mı (olay döngüsüne gönderilen işler çalışır mı).
+pub fn ui_alive() -> bool {
+    LIFE.lock().unwrap_or_else(|e| e.into_inner()).activity
+}
+
 /// Ön plan medya hizmeti var/yok (Kotlin bildirir).
 pub fn service_alive(alive: bool) {
     life_changed(|l| l.service = alive);
@@ -335,10 +340,13 @@ pub fn command(cmd: MediaCommand) {
         MediaCommand::Pause | MediaCommand::Stop => handle.send(AppCommand::Pause),
         MediaCommand::SetLike { key, liked } => {
             // Hedef parça artık çalan değilse hiçbir şey yapılmaz (gecikmiş dokunuş başka
-            // parçanın beğenisini değiştirmesin). Kurallar arayüz iş parçacığında, uygulamadaki
-            // kalple aynı yoldan işler.
-            if like_target_is_current(track.as_ref().map(flowy_core::track_key).as_deref(), &key) {
-                crate::bridge::post(move |sh| sh.set_like(&key, liked));
+            // parçanın beğenisini değiştirmesin). Uygulamadaki kalple aynı yol; arayüz kapalıyken
+            // de işler.
+            if let Some(track) = track
+                && like_target_is_current(Some(&flowy_core::track_key(&track)), &key)
+            {
+                crate::likes::request(Some(handle), &track, liked);
+                crate::pages::controller::post_pages(move |p| p.show_heart(&key));
             }
         }
         MediaCommand::Next => handle.send(AppCommand::Next),

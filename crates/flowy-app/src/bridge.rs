@@ -996,33 +996,16 @@ impl Shell {
 
     // --- Çalma denetimleri ---
 
-    /// Widget, bildirim ve medya oturumunun kaydet isteği: hedef parça ve istenen durum
-    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan gider. İstenen durum yönlendirmeye kadar
-    /// taşınır: zaten o durumdaysa hiçbir şey yazılmaz, ekrandaki kalp eski olsa bile.
-    pub fn set_like(&self, key: &str, liked: bool) {
-        let current = self.track.as_ref().map(track_key);
-        if crate::android_media::like_target_is_current(current.as_deref(), key) {
-            self.change_like(Some(liked));
-        }
-    }
-
+    /// Çalan şarkının kalbi. Telefonda istek [`crate::likes`] yoluyla ortak hesaba da gidebilir;
+    /// masaüstünde çekirdeğin kendi beğenisidir.
     pub fn toggle_like(&self) {
-        self.change_like(None);
-    }
-
-    /// `want`: istenen durum; `None` aç/kapat.
-    fn change_like(&self, want: Option<bool>) {
         let Some(tr) = &self.track else { return };
-        if crate::account_edit::like_needs_store() {
+        if crate::account_edit::likes_use_account() {
             let tr = tr.clone();
-            crate::pages::controller::post_pages(move |p| p.like_request(&tr, want));
+            crate::pages::controller::post_pages(move |p| p.like_request(&tr));
             return;
         }
-        let key = track_key(tr);
-        if want == Some(crate::pages::library::hearted(&key)) {
-            return;
-        }
-        if crate::pages::library::pc_only_liked(&key) {
+        if crate::pages::library::pc_only_liked(&track_key(tr)) {
             let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
                 .to_string();
             post(move |sh| sh.show_toast(&msg));

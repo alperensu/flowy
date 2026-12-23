@@ -6,26 +6,17 @@
 
 use flowy_plugin_api::Track;
 use flowy_store::{
-    EnqueueError, LibraryOp, OpEntryAdd, OpTrack, OpTrackKey, OutboxSummary, Store,
-    split_lan_track_id,
+    EnqueueError, LibraryOp, LikeOutcome, OpEntryAdd, OpTrack, OpTrackKey, OutboxSummary, PhoneHost,
+    Store, split_lan_track_id,
 };
 
 use crate::i18n::{t, tf, tn};
 
-/// Bir beğeni dokunuşunun nereye gideceği.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LikeRoute {
-    /// Eski yol: telefonun kendi beğenisi (ortak hesap yok ya da şarkı hesaba yazılamaz).
-    Local,
-    /// Yalnız hesaba yazıldı; telefonda ayrıca bir şey yapılmaz.
-    Account,
-    /// Beğeni kaldırma: telefonun kendi beğenisi de kaldırılmalı (hesapta da varsa oradan
-    /// kaldırma işlemi yazıldı). Beğenirken hiç dönmez.
-    AccountAndLocal,
-    /// İstenen durum zaten geçerli: hiçbir şey yazılmaz.
-    Unchanged,
-    /// Yazılamadı; kullanıcıya mesaj gösterildi.
-    Refused,
+/// TEK platform denetimi: kalp ortak hesaba yalnız telefonda bağlanır. Masaüstü, başka bir
+/// bilgisayara düzenleme izniyle bağlansa da kendi beğenisini değiştirir (çekirdeğin
+/// `ToggleLike` komutu) ve o bilgisayara beğeni yazmaz.
+pub fn likes_use_account() -> bool {
+    cfg!(target_os = "android")
 }
 
 /// Ortak hesap bilgisayarının kimliği (varsa).
@@ -78,46 +69,18 @@ fn enqueue_message(e: &EnqueueError) -> String {
     .to_string()
 }
 
-/// Bir beğeni isteğini yönlendirir. `want`: istenen durum (bildirim, widget); `None` kalbe
-/// dokunmaktır (aç/kapat). İleti gerekiyorsa ikinci değerde döner.
-///
-/// Telefonda (Android) kararı ekranın kümeleri değil depo verir: bekleyen işlemler dahil gerçek
-/// durum okunur, bu yüzden hızlı ikinci dokunuş ya da yinelenen istek eski kalbe bakıp ters
-/// işlem yazmaz. Ortak hesap henüz yokken eşleşmiş ve bağlanılmış bir bilgisayar varsa beğeni o
-/// bilgisayara (en son bağlananına) geçici hesap bağıyla yazılır; liste eklemeleriyle aynı
-/// koşullu yol. Yazılan beğeni yalnız giden kutusundadır ve oradan ekranda görünür; telefona
-/// ayrıca kopyalanmaz. Bilgisayar onu hiç almadan işlem silinir, bilgisayar unutulur ya da hesap
-/// olmaktan çıkarsa depo onu aynı işlemde telefonun kendi beğenisine çevirir.
-///
-/// Masaüstünde `local` ve `mirror` (ekranın kümeleri) kullanılır; davranış ortak hesap
-/// geldiğinden beri aynıdır.
-pub fn route_like(
-    store: &Store,
-    track: &Track,
-    local: bool,
-    mirror: bool,
-    want: Option<bool>,
-) -> (LikeRoute, Option<String>) {
-    route_like_with(
-        store,
-        track,
-        local,
-        mirror,
-        want,
-        cfg!(target_os = "android"),
-    )
-}
-
-/// `host`un etkin beğenilerinde (bekleyen işlemler dahil) bu şarkı var mı? Tek dizinli arama.
-fn host_likes(store: &Store, host: &str, track: &Track) -> bool {
-    op_key(host, track).is_some_and(|key| store.lan_effective_has_like(host, &key))
-}
-
-/// Kalp isteği depo iş parçacığında mı işlenir: telefonda her zaman, masaüstünde yalnız başka bir
-/// bilgisayar bu cihazın hesabıysa. Yoksa istek doğrudan çekirdeğe gider.
-pub fn like_needs_store() -> bool {
-    crate::pages::devices::service()
-        .is_some_and(|s| cfg!(target_os = "android") || home_host(s.receiver().store()).is_some())
+/// Eşleşmiş bilgisayarlar, bu şarkı açısından.
+fn phone_hosts(store: &Store, track: &Track) -> Vec<PhoneHost> {
+    store
+        .lan_hosts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| PhoneHost {
+            takes_ops: ops_supported(store, &h.host_id),
+            song: op_track(&h.host_id, track),
+            host_id: h.host_id,
+        })
+        .collect()
 }
 
 /// Bir kalp isteğinin telefondaki sonucu.
@@ -128,136 +91,35 @@ pub struct PhoneLike {
     pub message: Option<String>,
 }
 
-/// Telefonda bir şarkıyı `want` durumuna getirir: kararı verir ve bütün yazımları (giden kutusu,
-/// telefonun kendi beğenisi) yapar. Depo iş parçacığında çağrılır; istekler orada sırayla
-/// işlendiği için art arda dokunuşların sonuncusu geçerli olur.
+/// Telefonda bir şarkıyı `want` durumuna getirir. Karar ve bütün yazımlar (giden kutusu,
+/// telefonun kendi beğenisi) depoda TEK işlemdedir ([`Store::phone_set_like`]): bilgisayar o anda
+/// unutulsa ya da hesap değişse de istek kaybolmaz. Depo iş parçacığında çağrılır; istekler
+/// orada sırayla işlendiği için art arda dokunuşların sonuncusu geçerli olur.
 pub fn like_on_phone(store: &Store, track: &Track, want: bool) -> PhoneLike {
-    let (route, message) = route_like_with(store, track, false, false, Some(want), true);
-    let write = match route {
-        LikeRoute::Local if !want && !stored_hearts(store, track).0 => {
-            // Yalnız hesap olmayan bir bilgisayarda beğenili.
-            return PhoneLike {
-                local_changed: false,
-                message: Some(
-                    t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
-                        .to_string(),
-                ),
-            };
-        }
-        LikeRoute::Local => want,
-        LikeRoute::AccountAndLocal => false,
-        LikeRoute::Account | LikeRoute::Refused | LikeRoute::Unchanged => {
-            return PhoneLike {
-                local_changed: false,
-                message,
-            };
-        }
-    };
-    let done = if write {
-        store.like(track)
-    } else {
-        store.unlike(&track.provider, &track.id)
-    };
-    match done {
-        Ok(()) => PhoneLike {
-            local_changed: true,
-            message,
-        },
+    let outcome = match store.phone_set_like(track, want, &phone_hosts(store, track)) {
+        Ok(o) => o,
         Err(e) => {
             crate::warn(format!("beğeni yazılamadı: {e:#}"));
-            PhoneLike {
+            return PhoneLike {
                 local_changed: false,
                 message: Some(t("Değişiklik kaydedilemedi").to_string()),
-            }
+            };
         }
-    }
-}
-
-/// Telefonun kendi beğenisi ve bağlı bilgisayarların (bekleyen işlemler dahil) beğenisi,
-/// depodan.
-pub fn stored_hearts(store: &Store, track: &Track) -> (bool, bool) {
-    (
-        store.is_liked(&track.provider, &track.id).unwrap_or(false),
-        store
-            .lan_hosts()
-            .unwrap_or_default()
-            .iter()
-            .any(|h| host_likes(store, &h.host_id, track)),
-    )
-}
-
-/// [`route_like`] with the platform given explicitly (tests).
-pub fn route_like_with(
-    store: &Store,
-    track: &Track,
-    local: bool,
-    mirror: bool,
-    want: Option<bool>,
-    phone: bool,
-) -> (LikeRoute, Option<String>) {
-    let (local, mirror) = if phone {
-        stored_hearts(store, track)
-    } else {
-        (local, mirror)
     };
-    let hearted = local || mirror;
-    if want == Some(hearted) {
-        return (LikeRoute::Unchanged, None);
-    }
-    let (home, provisional) = match home_host(store) {
-        // A computer that never proved to be the account and cannot take ops (an older Flowy):
-        // the like stays on the phone.
-        Some(h) if phone && !takes_ops(store, &h) => return (LikeRoute::Local, None),
-        Some(h) => (h, false),
-        None if phone => match latest_host(store).filter(|h| ops_supported(store, h)) {
-            Some(h) => (h, true),
-            None => return (LikeRoute::Local, None),
-        },
-        None => return (LikeRoute::Local, None),
-    };
-    let Some(op) = op_track(&home, track) else {
-        // Hesaba yazılamayan şarkı: telefonun kendi beğenisi. Yalnız hesapta beğenilmişse
-        // (başka kaynaktan) kaldırma yolu yoktur.
-        return (LikeRoute::Local, None);
-    };
-    // `mirror` is the union over every connected computer; only the account home's own like
-    // can be removed through the outbox. A like that comes from another computer only keeps the
-    // old "it comes from the computer" notice (the caller handles `Local`).
-    let in_home = mirror && host_likes(store, &home, track);
-    if mirror && !in_home && !local {
-        return (LikeRoute::Local, None);
-    }
-    let ops = if hearted {
-        if in_home {
-            vec![LibraryOp::LikeUnset { track: op.key() }]
-        } else {
-            Vec::new()
+    let message = match outcome {
+        LikeOutcome::Refused(e) => Some(enqueue_message(&e)),
+        LikeOutcome::OtherComputer => Some(
+            t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır").to_string(),
+        ),
+        LikeOutcome::Account | LikeOutcome::AccountAndLocal => {
+            crate::lan_live::kick();
+            None
         }
-    } else {
-        vec![LibraryOp::LikeSet { track: op }]
+        LikeOutcome::Local | LikeOutcome::Unchanged => None,
     };
-    if !ops.is_empty() {
-        // The home is only tied once there is a writable like to queue (a failed tap leaves
-        // no home behind).
-        if provisional && let Err(msg) = provisional_check(store, &home) {
-            return (LikeRoute::Refused, Some(msg));
-        }
-        match enqueue_with_home(store, &home, ops) {
-            Ok(Ok(_)) => crate::lan_live::kick(),
-            Ok(Err(e)) => return (LikeRoute::Refused, Some(enqueue_message(&e))),
-            Err(e) => {
-                crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
-                return (
-                    LikeRoute::Refused,
-                    Some(t("Değişiklik kaydedilemedi").to_string()),
-                );
-            }
-        }
-    }
-    if hearted && local {
-        (LikeRoute::AccountAndLocal, None)
-    } else {
-        (LikeRoute::Account, None)
+    PhoneLike {
+        local_changed: outcome.local_changed(),
+        message,
     }
 }
 
@@ -453,25 +315,19 @@ pub fn ops_supported(store: &Store, host_id: &str) -> bool {
         .any(|c| c == flowy_lan::wire::CAP_LIBRARY_OPS)
 }
 
-/// Hesap bilgisayarına işlem yazılabilir mi: hesap olduğu kesinleşmiş ya da işlemleri biliyor.
-fn takes_ops(store: &Store, home: &str) -> bool {
-    ops_supported(store, home)
-        || store
-            .lan_host_sync(home)
-            .ok()
-            .flatten()
-            .is_some_and(|s| s.mirror_scope == "account")
-}
-
-/// Bir bilgisayar daha önce bağlandıysa en son bağlananı.
+/// Daha önce bağlanılmış bilgisayarlardan en son bağlananı; kitaplık işlemlerini bilen bir
+/// bilgisayar, daha yeni bağlanmış ama bilmeyen bir eskisinin gölgesinde kalmaz.
 fn latest_host(store: &Store) -> Option<String> {
     store
         .lan_hosts()
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|h| h.refreshed_at.map(|r| (r, h.host_id)))
+        .filter_map(|h| {
+            h.refreshed_at
+                .map(|r| (ops_supported(store, &h.host_id), r, h.host_id))
+        })
         .max()
-        .map(|(_, id)| id)
+        .map(|(_, _, id)| id)
 }
 
 /// Ortak hesap yoksa, `host`un geçici hesap olarak kurulabilip kurulamayacağını denetler (hiçbir
@@ -1182,13 +1038,28 @@ mod tests {
         assert!(after.rows[0].enabled && after.rows[0].contains);
     }
 
-    fn tap(store: &Store, track: &Track) -> LikeRoute {
-        // Ekranın kümeleri hep boş (bayat) verilir: telefonda kararı depo verir.
-        route_like_with(store, track, false, false, None, true).0
+    fn set(store: &Store, track: &Track, want: bool) -> LikeOutcome {
+        store
+            .phone_set_like(track, want, &phone_hosts(store, track))
+            .unwrap()
     }
 
-    fn set(store: &Store, track: &Track, want: bool) -> LikeRoute {
-        route_like_with(store, track, false, false, Some(want), true).0
+    fn tap(store: &Store, track: &Track) -> LikeOutcome {
+        let shown = store
+            .phone_heart(track, &phone_hosts(store, track))
+            .unwrap();
+        set(store, track, !shown)
+    }
+
+    /// (telefonun kendi beğenisi, bir bilgisayarın gösterdiği beğeni)
+    fn stored_hearts(store: &Store, track: &Track) -> (bool, bool) {
+        (
+            store.is_liked(&track.provider, &track.id).unwrap(),
+            store.lan_hosts().unwrap().iter().any(|h| {
+                op_track(&h.host_id, track)
+                    .is_some_and(|o| store.lan_effective_has_like(&h.host_id, &o.key()))
+            }),
+        )
     }
 
     fn op_kinds(store: &Store) -> Vec<String> {
@@ -1202,39 +1073,34 @@ mod tests {
 
     /// Telefon bir bilgisayarla eşleşmişken (hesap henüz yok) beğeni yalnız o bilgisayarın giden
     /// kutusuna yazılır ve oradan görünür; telefona kopyalanmaz. Eşleşme yoksa ya da şarkı
-    /// yazılamıyorsa yerel kalır, masaüstünde geçici bağ kurulmaz.
+    /// yazılamıyorsa yerel kalır.
     #[test]
     fn a_phone_like_goes_to_the_paired_computers_outbox_only() {
         let track = yt("ytvideo0002");
         let none = Store::open_in_memory().unwrap();
-        assert_eq!(tap(&none, &track), LikeRoute::Local);
+        assert_eq!(tap(&none, &track), LikeOutcome::Local);
         let store = Store::open_in_memory().unwrap();
         paired_only(&store, Some(1));
         connected(&store, HOST);
-        // Desktop build: the provisional home is a phone thing.
-        assert_eq!(
-            route_like_with(&store, &track, false, false, None, false),
-            (LikeRoute::Local, None)
-        );
         // A phone-local file is not writable: local, no home left behind.
         let file = Track {
             provider: "local".into(),
             ..yt("x")
         };
-        assert_eq!(tap(&store, &file), LikeRoute::Local);
+        assert_eq!(tap(&store, &file), LikeOutcome::Local);
         // Removing a like that exists only on the phone queues nothing and ties no home.
         store.like(&track).unwrap();
-        assert_eq!(tap(&store, &track), LikeRoute::AccountAndLocal);
+        assert_eq!(tap(&store, &track), LikeOutcome::Local);
         store.unlike("ytmusic", &track.id).unwrap();
         assert!(home_host(&store).is_none());
 
-        assert_eq!(tap(&store, &track), LikeRoute::Account);
+        assert_eq!(tap(&store, &track), LikeOutcome::Account);
         assert_eq!(home_host(&store).as_deref(), Some(HOST));
         assert_eq!(op_kinds(&store), ["like_set"]);
         assert!(!store.is_liked("ytmusic", &track.id).unwrap());
         assert_eq!(stored_hearts(&store, &track), (false, true));
         // The unlike before anything left the phone folds the like away.
-        assert_eq!(tap(&store, &track), LikeRoute::Account);
+        assert_eq!(tap(&store, &track), LikeOutcome::Account);
         assert!(op_kinds(&store).is_empty());
         assert_eq!(stored_hearts(&store, &track), (false, false));
         // A like that already left stays a row; the unlike goes after it, in order.
@@ -1256,14 +1122,14 @@ mod tests {
         mirror(&store, LIST, &[("ytvideo0001", &u)]);
         store.lan_host_caps_put(HOST, &[]);
         let track = yt("ytvideo0002");
-        assert_eq!(tap(&store, &track), LikeRoute::Local);
+        assert_eq!(tap(&store, &track), LikeOutcome::Local);
         assert!(add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&track)).is_err());
         let pick = account_pick(&store, std::slice::from_ref(&track));
         assert!(!pick.rows[0].enabled && !pick.hint.is_empty());
         assert!(home_host(&store).is_none());
         // One an older build chose anyway, before it ever answered as the account.
         store.lan_set_account_home(HOST).unwrap();
-        assert_eq!(tap(&store, &track), LikeRoute::Local);
+        assert_eq!(tap(&store, &track), LikeOutcome::Local);
         assert!(store.lan_outbox_list(HOST).unwrap().is_empty());
     }
 
@@ -1317,50 +1183,66 @@ mod tests {
         paired_only(&store, Some(1));
         connected(&store, HOST);
         let track = yt("ytvideo0002");
-        assert_eq!(set(&store, &track, true), LikeRoute::Account);
-        assert_eq!(set(&store, &track, true), LikeRoute::Unchanged);
+        assert_eq!(set(&store, &track, true), LikeOutcome::Account);
+        assert_eq!(set(&store, &track, true), LikeOutcome::Unchanged);
         assert_eq!(op_kinds(&store), ["like_set"]);
         // The request that left is still the like: a repeat does not undo it either.
         store.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
-        assert_eq!(set(&store, &track, true), LikeRoute::Unchanged);
-        assert_eq!(set(&store, &track, false), LikeRoute::Account);
-        assert_eq!(set(&store, &track, false), LikeRoute::Unchanged);
+        assert_eq!(set(&store, &track, true), LikeOutcome::Unchanged);
+        assert_eq!(set(&store, &track, false), LikeOutcome::Account);
+        assert_eq!(set(&store, &track, false), LikeOutcome::Unchanged);
         assert_eq!(op_kinds(&store), ["like_set", "like_unset"]);
         // The phone's own like counts, with or without a computer.
         let own = yt("ytvideo0003");
         store.like(&own).unwrap();
-        assert_eq!(set(&store, &own, true), LikeRoute::Unchanged);
+        assert_eq!(set(&store, &own, true), LikeOutcome::Unchanged);
         let alone = Store::open_in_memory().unwrap();
         alone.like(&own).unwrap();
-        assert_eq!(set(&alone, &own, true), LikeRoute::Unchanged);
-        assert_eq!(set(&alone, &own, false), LikeRoute::Local);
+        assert_eq!(set(&alone, &own, true), LikeOutcome::Unchanged);
+        assert_eq!(set(&alone, &own, false), LikeOutcome::Local);
     }
 
-    /// H-02: masaüstünde kalp boş görünür (bilgisayar beğenileri orada kalbe katılmaz); boş
-    /// kalbe basmak 0.5.2'deki gibi beğenir, öteki bilgisayardaki beğeniyi kaldırmaz.
+    /// Y-1: masaüstü yapısında kalp hiçbir koşulda ortak hesap yoluna girmez (düzenleme izniyle
+    /// bağlanılmış bir bilgisayar olsa da). Kalbin iki çağıranı da yalnız bu denetime bakar.
     #[test]
-    fn an_empty_heart_on_the_desktop_never_removes_the_other_computers_like() {
-        let store = account();
+    fn a_desktop_never_likes_through_another_computers_account() {
+        assert_eq!(likes_use_account(), cfg!(target_os = "android"));
+        for file in [
+            include_str!("bridge.rs"),
+            include_str!("pages/controller.rs"),
+        ] {
+            assert_eq!(file.matches("likes_use_account()").count(), 1);
+            assert!(!file.contains("phone_set_like"));
+        }
+    }
+
+    /// Dolu kalbe dokunmak bilgisayardaki beğeniyi telefondan kaldırır.
+    #[test]
+    fn a_like_the_computer_shows_is_removed_there() {
         let track = yt("ytvideo0002");
-        let snap = store.lan_mirror_begin(HOST).unwrap();
-        store
-            .lan_mirror_put_like(HOST, snap, 0, &entry(&track.id))
-            .unwrap();
-        store.lan_mirror_activate(HOST, snap, 1, "dev").unwrap();
-        assert_eq!(
-            route_like_with(&store, &track, false, false, None, false),
-            (LikeRoute::Account, None)
-        );
-        assert_eq!(op_kinds(&store), ["like_set"]);
-        // On the phone the same heart is full: the tap removes it there.
         let phone = account();
         let snap = phone.lan_mirror_begin(HOST).unwrap();
         phone
             .lan_mirror_put_like(HOST, snap, 0, &entry(&track.id))
             .unwrap();
         phone.lan_mirror_activate(HOST, snap, 1, "dev").unwrap();
-        assert_eq!(tap(&phone, &track), LikeRoute::Account);
+        assert_eq!(tap(&phone, &track), LikeOutcome::Account);
         assert_eq!(op_kinds(&phone), ["like_unset"]);
+    }
+
+    /// D-2: daha yeni bağlanılmış ama işlemleri bilmeyen bir bilgisayar, bilen ötekini
+    /// gölgelemez.
+    #[test]
+    fn an_old_computer_does_not_hide_the_one_that_takes_edits() {
+        let store = Store::open_in_memory().unwrap();
+        paired_only(&store, Some(10));
+        let mut old = store.lan_host(HOST).unwrap().unwrap();
+        old.host_id = "33333333-3333-4333-8333-333333333333".into();
+        old.refreshed_at = Some(20);
+        store.lan_host_put(&old).unwrap();
+        assert_eq!(latest_host(&store).as_deref(), Some(HOST));
+        assert_eq!(tap(&store, &yt("ytvideo0002")), LikeOutcome::Account);
+        assert_eq!(home_host(&store).as_deref(), Some(HOST));
     }
 
     /// H-01: bekleyenler silinince beğeni telefonun kendi beğenisi olur ve sonradan hiçbir
