@@ -99,6 +99,8 @@ fn import_file_entry_renders_on_desktop_and_phone() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     let ui = VisualHarness::new().expect("pencere");
+    // Etiketler Türkçe aranır; sistem dili başka olan makinede (CI) de Türkçe çizilsin.
+    slint::select_bundled_translation("tr").expect("Türkçe çeviri");
     ui.show().expect("göster");
     ui.global::<Settings>().set_motion_level(0);
     ui.set_scene(4);
