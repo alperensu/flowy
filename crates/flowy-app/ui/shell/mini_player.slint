@@ -60,7 +60,8 @@ component MiniButton inherits Rectangle {
         width: root.icon-size;
         height: root.icon-size;
         colorize: root.filled ? root.colors.ground : root.icon-color;
-        opacity: root.enabled ? 1 : 0.4;
+        // Dolu düğmede yalnız daire solar; simge koyu kalır ki okunsun.
+        opacity: root.enabled || root.filled ? 1 : 0.4;
     }
     touch := TouchArea {
         enabled: root.reachable;
@@ -244,7 +245,7 @@ export component MiniPlayer inherits Window {
     }
 
     // Klavye odağını düğmelerden kaldırır (kısayollar çalışmaya devam eder).
-    public function clear-focus() { keys.focus(); }
+    public function release-keys() { keys.focus(); }
 
     animate background { duration: root.lively ? 180ms : 0ms; easing: Motion.ease; }
 
@@ -325,7 +326,7 @@ export component MiniPlayer inherits Window {
                     fill: root.colors.played;
                 }
                 if !root.has-cover && root.cover-bars == "": Image {
-                    width: round(min(root.cw, root.ch) / 1px * 0.52) * 1px;
+                    width: round(min(root.cw, root.ch) / 1px * 0.495) * 1px;
                     height: self.width;
                     source: @image-url("../brand/flowy-mark-mono.svg");
                     colorize: root.has-track ? root.colors.secondary : root.colors.brand;
@@ -536,7 +537,7 @@ export component MiniPlayer inherits Window {
                         y: root.strip ? 5px : root.large ? 266px : 29px;
                         width: root.strip ? max(0px, self.strip-room) : root.tw;
                         height: root.strip ? 21px : root.large ? 18px : 16px;
-                        visible: !root.strip || self.strip-room > 36px;
+                        visible: !root.strip || (root.has-track && self.strip-room > 36px);
                         // Düğmenin adı ayrı pencere açmadan bu satırda görünür.
                         text: self.hinted ? root.hint : root.artist;
                         font-size: (root.large ? 13px : 12px) * root.ts;
@@ -569,6 +570,8 @@ export component MiniPlayer inherits Window {
                     }
                     Line {
                         x: slot.icon > 0 ? 18px : 0px;
+                        // İki satırlık söz 289–325 arasındadır; tek satır yuvanın ortasında kalır.
+                        y: root.large && slot.lyric && self.preferred-width > self.width ? -2px : 0px;
                         width: slot.width - self.x;
                         height: slot.height;
                         text: root.scrubbing ? root.pointer-text : root.slot-text;
@@ -778,7 +781,7 @@ export component MiniPlayer inherits Window {
                 property <length> px: root.strip ? 12px : root.large ? 184px : 8px;
                 property <length> py: root.strip ? 12px : 8px;
                 // Şeritte boyut ve kapat denetim sırasındadır.
-                property <bool> row: root.strip ? root.controls-on : root.active;
+                property <bool> row-on: root.strip ? root.controls-on : root.active;
                 width: root.w;
                 height: root.h;
                 opacity: root.active ? 1 : 0;
@@ -807,13 +810,13 @@ export component MiniPlayer inherits Window {
                 Rectangle {
                     width: root.w;
                     height: root.h;
-                    opacity: tools.row ? 1 : 0;
+                    opacity: tools.row-on ? 1 : 0;
                     animate opacity { duration: root.lively ? 80ms : 0ms; }
                     b-size := MiniButton {
                         x: root.strip ? 258px : tools.px + 30px;
                         y: root.strip ? 1px : tools.py + 2px;
                         colors: root.colors;
-                        reachable: tools.row;
+                        reachable: tools.row-on;
                         icon: @image-url("../icons/mini-size.svg");
                         label: root.strip ? @tr("Normal boya geç") : root.large ? @tr("Şeride geç") : @tr("Büyük boya geç");
                         clicked => { root.next-size(); }
@@ -823,7 +826,7 @@ export component MiniPlayer inherits Window {
                         x: root.strip ? 288px : tools.px + 58px;
                         y: root.strip ? 1px : tools.py + 2px;
                         colors: root.colors;
-                        reachable: tools.row;
+                        reachable: tools.row-on;
                         icon: @image-url("../icons/x.svg");
                         label: @tr("Kapat");
                         clicked => { root.close-mini(); }

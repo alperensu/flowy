@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use flowy_app::{AppState, AppWindow, MiniPlayer, NowPlayingView, Pages, Settings, mini_player};
-use flowy_core::{CoreEvent, NowPlaying, PlaybackState, RepeatMode, track_key};
+use flowy_audio::PlaybackState;
+use flowy_core::{CoreEvent, NowPlaying, RepeatMode, track_key};
 use flowy_plugin_api::{Thumbnail, Track};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -137,7 +138,6 @@ struct Rig {
     store: flowy_store::Store,
     size: Cell<usize>,
     scale: Cell<f32>,
-    shift: Cell<bool>,
 }
 
 fn wait(ms: u64) {
@@ -189,7 +189,6 @@ impl Rig {
             store,
             size: Cell::new(1),
             scale: Cell::new(1.0),
-            shift: Cell::new(false),
         };
         rig.fit();
         settle();
@@ -496,7 +495,7 @@ fn every_state_is_drawn_in_every_size() {
         rig.leave();
         rig.mini
             .dispatch_event(WindowEvent::WindowActiveChanged(true));
-        rig.ui().invoke_clear_focus();
+        rig.ui().invoke_release_keys();
         rig.leave();
     }
 }
@@ -727,4 +726,59 @@ fn light_mode_and_reduced_motion_change_instantly() {
             assert!(ui.get_text_shown() && ui.get_wave_up() && !ui.get_covered());
         }
     }
+}
+
+/// Olaylar gerçek köprüden geçer. Oyun modunda köprü ana pencerenin konumunu ve kapağını
+/// bekletir; mini oynatıcı oyunun yanında durduğu için güncel kalmalıdır.
+#[test]
+fn it_stays_live_through_the_bridge_while_the_app_is_quiet_for_a_game() {
+    use flowy_app::bridge::{Shell, with_shell};
+    use flowy_app::images::{ImageKind, ImageResult};
+
+    let rig = Rig::new();
+    Shell::install(&rig.main);
+    with_shell(|s| s.set_quiet(true));
+    let track = song("gol");
+    let key = track_key(&track);
+    with_shell(|s| {
+        s.apply(CoreEvent::NowPlaying(NowPlaying {
+            track: Some(track),
+            state: PlaybackState::Playing,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 0.62,
+            liked: true,
+            private_session: false,
+            source: None,
+            recommended: false,
+            smart: false,
+            smart_status: Default::default(),
+        }));
+        s.apply(CoreEvent::Peaks {
+            key: key.clone(),
+            peaks: peaks("gol"),
+        });
+        s.apply(CoreEvent::Position {
+            ms: 77_000,
+            duration_ms: Some(248_000),
+        });
+        for kind in [ImageKind::Cover, ImageKind::Mini] {
+            s.on_image(ImageResult {
+                key: key.clone(),
+                kind,
+                buffer: Some(cover("gol")),
+                accent: (0, 0, 0),
+            });
+        }
+    });
+    settle();
+    let ui = rig.ui();
+    assert_eq!(ui.get_track_title(), "İki Balık");
+    assert_eq!(ui.get_position_text(), "1:17 / 4:08");
+    assert!(ui.get_liked() && ui.get_is_playing() && !ui.get_loading());
+    assert!(ui.get_has_cover() && ui.get_has_wave());
+    // Ana pencere gerçekten bekletiliyor.
+    let a = rig.main.global::<AppState>();
+    assert_eq!(a.get_position_ms(), 0);
+    assert!(!a.get_has_cover());
 }

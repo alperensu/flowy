@@ -139,6 +139,9 @@ pub fn mix(from: Rgb, to: Rgb, t: f64) -> Rgb {
     std::array::from_fn(|i| (255.0 * (a[i] + (b[i] - a[i]) * t)).round() as u8)
 }
 
+/// Tohum adayı: payı, OKLab ortalaması ve aynı rengin OKLCH hâli.
+type Candidate = (f64, [f64; 3], Lch);
+
 /// Kapaktan tohum renkler. `rgba`: `width`×`height` 8 bit RGBA. Boyut tutarsızsa `None`.
 pub fn seed(rgba: &[u8], width: usize, height: usize) -> Option<Seed> {
     if width == 0 || height == 0 || rgba.len() != width.checked_mul(height)?.checked_mul(4)? {
@@ -182,7 +185,7 @@ pub fn seed(rgba: &[u8], width: usize, height: usize) -> Option<Seed> {
         }
     }
     let total = (SEED_SIDE * SEED_SIDE) as f64;
-    let mut all: Vec<(f64, [f64; 3], Lch)> = buckets
+    let mut all: Vec<Candidate> = buckets
         .iter()
         .flatten()
         .filter(|b| b.count > 0)
@@ -193,7 +196,7 @@ pub fn seed(rgba: &[u8], width: usize, height: usize) -> Option<Seed> {
         .collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-    let best = |score: &dyn Fn(&(f64, [f64; 3], Lch)) -> Option<f64>| {
+    let best = |score: &dyn Fn(&Candidate) -> Option<f64>| {
         let mut top = None;
         let mut top_score = 0.0;
         for b in &all {

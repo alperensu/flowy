@@ -522,8 +522,7 @@ fn crop_cover(px: &SharedPixelBuffer<Rgba8Pixel>, w: u32, h: u32) -> Option<Imag
     if w == 0 || h == 0 || sw == 0 || sh == 0 {
         return None;
     }
-    let source: image::ImageBuffer<image::Rgba<u8>, &[u8]> =
-        image::ImageBuffer::from_raw(sw, sh, px.as_bytes())?;
+    let source = image::RgbaImage::from_raw(sw, sh, px.as_bytes().to_vec())?;
     let zoom = (w as f32 / sw as f32).max(h as f32 / sh as f32);
     let cw = ((w as f32 / zoom).round() as u32).clamp(1, sw);
     let ch = ((h as f32 / zoom).round() as u32).clamp(1, sh);

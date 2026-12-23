@@ -1510,13 +1510,15 @@ impl Shell {
                     self.release_accent();
                 }
                 // Yalnız tam ekran sözler için istenen zemin: kapak zemini etkilenmez.
-                ImageKind::Background(_) => {}
+                ImageKind::Background(_) | ImageKind::Mini => {}
             }
             return;
         };
         let img = Image::from_rgba8(buf);
         match res.kind {
             ImageKind::Cover => self.show_cover(res.key, img, res.accent),
+            // Yukarıda mini oynatıcıya verildi.
+            ImageKind::Mini => {}
             ImageKind::Background(px) => {
                 // Tam ekran sözlerin zemini kapak zemini kapalıyken de istenir.
                 ui.global::<NowState>()
