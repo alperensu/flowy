@@ -18,6 +18,8 @@ pub const DEFAULT_ACCENT: (u8, u8, u8) = (0xE6, 0xB9, 0x80);
 const MEM_LIMIT: usize = 1024 * 1024;
 /// Çalar çubuğundaki kapak 56 px; yüksek DPI için iki katı.
 pub const COVER_PX: u32 = 128;
+/// Mini oynatıcının büyük boyundaki kapak (280 mantıksal piksel, %200 ölçekte de keskin).
+pub const MINI_COVER_PX: u32 = 544;
 
 const MIN_LIGHTNESS: f32 = 0.68;
 const MAX_LIGHTNESS: f32 = 0.74;
@@ -447,6 +449,8 @@ fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
     Cover,
+    /// Mini oynatıcının büyük kapağı (`MINI_COVER_PX`).
+    Mini,
     Background(u32),
 }
 
@@ -706,17 +710,21 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
     while let Ok(first) = rx.recv() {
         // Biriken isteklerden her tür için yalnız sonuncusu.
         let mut cover = None;
+        let mut mini = None;
         let mut bg = None;
         for job in std::iter::once(first).chain(rx.try_iter()) {
             match job.kind {
                 ImageKind::Cover => cover = Some(job),
+                ImageKind::Mini => mini = Some(job),
                 ImageKind::Background(_) => bg = Some(job),
             }
         }
-        for job in [cover, bg].into_iter().flatten() {
+        for job in [cover, mini, bg].into_iter().flatten() {
             let res = match job.kind {
                 ImageKind::Cover => local_cover(&job.url, COVER_PX)
                     .unwrap_or_else(|| cache.get_or_fetch(&job.url, COVER_PX)),
+                ImageKind::Mini => local_cover(&job.url, MINI_COVER_PX)
+                    .unwrap_or_else(|| cache.get_or_fetch(&job.url, MINI_COVER_PX)),
                 // Yerel kapakta bulanık zemin üretilmez (varsayılan zemin kalır).
                 ImageKind::Background(_)
                     if job.url.starts_with(flowy_store::LOCAL_COVER_URL_PREFIX) =>

@@ -29,7 +29,45 @@ fn selector(name: &str, backdrop: Backdrop) -> slint::BackendSelector {
     slint::BackendSelector::new()
         .backend_name(backend.into())
         .renderer_name(renderer.into())
-        .with_winit_window_attributes_hook(move |attrs| creation_backdrop(attrs, backdrop))
+        .with_winit_window_attributes_hook(move |attrs| {
+            if MINI_WINDOW.with(std::cell::Cell::get) {
+                mini_window(attrs)
+            } else {
+                creation_backdrop(attrs, backdrop)
+            }
+        })
+}
+
+#[cfg(not(target_os = "android"))]
+thread_local! {
+    static MINI_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `build` içinde oluşturulan pencere mini oynatıcınınkidir: opak, çerçevesiz, odak almadan ve
+/// görev çubuğu düğmesi olmadan açılır.
+#[cfg(not(target_os = "android"))]
+pub fn for_mini_window<T>(build: impl FnOnce() -> T) -> T {
+    MINI_WINDOW.with(|m| m.set(true));
+    let out = build();
+    MINI_WINDOW.with(|m| m.set(false));
+    out
+}
+
+#[cfg(not(target_os = "android"))]
+fn mini_window(
+    attrs: slint::winit_030::winit::window::WindowAttributes,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    let attrs = attrs
+        .with_transparent(false)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_active(false);
+    #[cfg(target_os = "windows")]
+    let attrs = {
+        use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+        attrs.with_skip_taskbar(true)
+    };
+    attrs
 }
 
 /// Mica/Acrylic pencere oluşturulurken istenir: ilk karede saydam/siyah titreme olmaz.
