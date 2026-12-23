@@ -1967,6 +1967,7 @@ version = "0.5.4"
 dependencies = [
  "anyhow",
  "flowy-plugin-api",
+ "icu_normalizer",
  "image",
  "reqwest",
  "rusqlite",

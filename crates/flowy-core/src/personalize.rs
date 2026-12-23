@@ -354,7 +354,8 @@ fn merge_repeats(lib: &SearchLibrary, entries: &mut Vec<Entry>) {
         (
             t.is_some_and(|t| lib.is_blocked(&t.provider, &t.id)),
             !t.is_some_and(|t| lib.has(&t.provider, &t.id)),
-            e.text.is_clip() || t.is_some_and(|t| t.album.is_none()),
+            e.text.is_clip(),
+            t.is_some_and(|t| t.album.is_none()),
             e.base,
         )
     };

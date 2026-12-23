@@ -1023,7 +1023,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicI64;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
     const NOW: i64 = 1_800_000_000;
     const NOW_MS: i64 = NOW * 1000;

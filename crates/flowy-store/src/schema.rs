@@ -850,9 +850,9 @@ fn library_revision_sql() -> String {
         } else {
             format!("WHEN {when}")
         };
-        // A faulty trigger is replaced under a new version name, like the ones above.
+        // A faulty trigger can be replaced later under a new number (`library_rev2_…`).
         sql.push_str(&format!(
-            "CREATE TRIGGER IF NOT EXISTS {table}_rev_{kind}_v1 AFTER {event} ON {table} {when}
+            "CREATE TRIGGER IF NOT EXISTS library_rev1_{table}_{kind} AFTER {event} ON {table} {when}
              BEGIN UPDATE library_revision SET n = n + 1 WHERE source = '{source}'; END;"
         ));
     }

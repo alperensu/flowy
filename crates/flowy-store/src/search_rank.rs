@@ -283,9 +283,11 @@ impl SongText {
                 words.truncate(p + 1);
             }
             // "Title Official Video" without brackets; "My Official Story" stays whole.
-            if let Some(p) = (1..words.len().saturating_sub(1))
-                .find(|&p| words[p] == "official" && NOISE_WORDS.contains(&words[p + 1]))
-            {
+            if let Some(p) = (1..words.len().saturating_sub(1)).find(|&p| {
+                words[p] == "official"
+                    && (NOISE_WORDS.contains(&words[p + 1])
+                        || version_flag(words[p + 1], true) != 0)
+            }) {
                 let end = (p..words.len())
                     .find(|&e| !NOISE_WORDS.contains(&words[e]))
                     .unwrap_or(words.len());
