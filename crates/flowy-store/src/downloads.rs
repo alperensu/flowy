@@ -7,6 +7,7 @@ use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
+use crate::auto_download::ALL_LIKED;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadState {
@@ -251,6 +252,9 @@ fn cap_removed(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     )?;
     Ok(())
 }
+
+/// Most songs of the liked collection that wait for their download at a time.
+pub const LIKED_PORTION: i64 = 50;
 
 impl Store {
     /// Most tracks one downloaded collection may hold; a bigger list is refused as a whole.
@@ -754,22 +758,37 @@ impl Store {
                 });
             }
         }
+        // Songs the liked collection gained go in portions: a computer's whole library that turns
+        // up at once must not become thousands of waiting downloads. More follow as
+        // these finish.
+        let waiting: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM downloads WHERE state IN ('queued', 'downloading')
+               AND automatic = 0",
+            [],
+            |r| r.get(0),
+        )?;
+        let room = LIKED_PORTION - waiting;
         let liked: Vec<(String, String)> = conn
             .prepare("SELECT id, title FROM download_collections WHERE kind = 'liked' AND auto_download = 1")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        for (id, title) in liked {
+        if !liked.is_empty() {
+            crate::phone_likes::computer_likes_ready(&conn, self.phone)?;
+        }
+        for (id, title) in liked.into_iter().filter(|_| room > 0) {
             let tracks = new_members(
                 &conn,
-                "SELECT l.json FROM liked l
+                &format!(
+                    "WITH {ALL_LIKED} SELECT l.json FROM all_liked l
                  WHERE l.provider = ?1
                    AND NOT EXISTS (SELECT 1 FROM download_collection_tracks m
                        WHERE m.kind = 'liked' AND m.id = ?2
                          AND m.provider = l.provider AND m.track_id = l.id)
                    AND NOT EXISTS (SELECT 1 FROM download_removed r
                        WHERE r.provider = l.provider AND r.track_id = l.id)
-                 ORDER BY l.liked_at, l.seq LIMIT ?3",
-                params![provider, id, limit],
+                 ORDER BY l.liked_at, l.seq LIMIT ?3"
+                ),
+                params![provider, id, room.min(limit)],
             )?;
             if !tracks.is_empty() {
                 out.push(CollectionSync {
@@ -829,6 +848,9 @@ impl Store {
         if !follows(&tx, kind, id)? {
             return Ok(Vec::new());
         }
+        if kind == CollectionKind::Liked {
+            crate::phone_likes::computer_likes_ready(&tx, self.phone)?;
+        }
         if let Some(title) = title {
             tx.execute(
                 "UPDATE download_collections SET title = ?3 WHERE kind = ?1 AND id = ?2",
@@ -847,12 +869,14 @@ impl Store {
                 params![id, n],
             )?;
         } else if kind == CollectionKind::Liked {
-            // Unliked songs whose download is gone; one still downloaded keeps its place (the
-            // phone's liked view also shows the computer's likes, which this table lacks).
+            // Unliked songs whose download is gone; one still downloaded keeps its place.
             tx.execute(
                 "DELETE FROM download_collection_tracks
                  WHERE kind = 'liked' AND id = ?1
                    AND NOT EXISTS (SELECT 1 FROM liked l
+                       WHERE l.provider = download_collection_tracks.provider
+                         AND l.id = download_collection_tracks.track_id)
+                   AND NOT EXISTS (SELECT 1 FROM temp.computer_likes l
                        WHERE l.provider = download_collection_tracks.provider
                          AND l.id = download_collection_tracks.track_id)
                    AND NOT EXISTS (SELECT 1 FROM downloads d
@@ -896,7 +920,14 @@ impl Store {
             let mut in_playlist = tx.prepare(
                 "SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND provider = ?2 AND id = ?3",
             )?;
-            let mut in_liked = tx.prepare("SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2")?;
+            // (the second table exists only once it was asked for)
+            let mut in_liked = tx.prepare(if kind == CollectionKind::Liked {
+                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2
+                 UNION ALL
+                 SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2"
+            } else {
+                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2"
+            })?;
             for t in tracks {
                 if added.len() >= room {
                     break;

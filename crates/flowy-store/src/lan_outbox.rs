@@ -568,6 +568,8 @@ impl Store {
             params![device_applied_seq, generation, reset, host_id],
         )?;
         let kept = drop_covered_in(&tx, host_id, device_applied_seq, now)?;
+        // The list the phone holds is confirmed as the computer's own.
+        forget_notes_in(&tx, host_id, true, now)?;
         tx.commit()?;
         drop(conn);
         if kept > 0 {
@@ -933,6 +935,22 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        // Only what is still being sent is settled by the answer: an op that was paused, retired
+        // or taken over meanwhile has a state of its own (sent again, the log knows it).
+        let in_flight: std::collections::HashMap<String, i64> = tx
+            .prepare("SELECT op_id, seq FROM lan_outbox WHERE host_id = ?1 AND state = 'sending'")?
+            .query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let known: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM lan_hosts WHERE host_id = ?1)",
+            [host_id],
+            |r| r.get(0),
+        )?;
+        if known && !sent.iter().any(|id| in_flight.contains_key(id)) {
+            // Nobody waits for this answer any more (the home moved on, edits went off): nothing
+            // of it is written down, not even the counters.
+            return Ok(AppliedBatch::default());
+        }
         let row: Option<(String, i64, i64, bool)> = tx
             .query_row(
                 "SELECT library_gen, catalog_revision, device_applied_seq,
@@ -972,12 +990,6 @@ impl Store {
         let mut top = 0i64;
         let mut refused_lists: Vec<String> = Vec::new();
         let mut defer_until = 0i64;
-        // Only what is still being sent is settled by the answer: an op that was paused, retired
-        // or taken over meanwhile has a state of its own (sent again, the log knows it).
-        let in_flight: std::collections::HashMap<String, i64> = tx
-            .prepare("SELECT op_id, seq FROM lan_outbox WHERE host_id = ?1 AND state = 'sending'")?
-            .query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
         // Which likes stay with the phone is decided once, from every row as it was before this
         // answer: the order of the results says nothing.
         let rows = like_rows_in(&tx, host_id)?;
@@ -1091,8 +1103,10 @@ impl Store {
         for list in &refused_lists {
             fail_dependents_in(&tx, host_id, list)?;
         }
-        // What the answer means for the songs whose last word it settles: taken, the computer's
-        // list counts; an unlike not taken, what the computer shows does not.
+        // What the answer means for the songs whose last word it settles: a like that was taken,
+        // the computer's list counts; an unlike not taken, what the computer shows does not. (An
+        // unlike that was taken changes nothing here: the song may be hidden since, by a later
+        // unlike this computer was not told of.)
         for r in results {
             let Some(row) = in_flight
                 .get(&r.op_id)
@@ -1103,7 +1117,8 @@ impl Store {
             };
             match r.status {
                 OpStatus::Applied | OpStatus::AlreadyApplied => {
-                    note_in(&tx, host_id, &row.key, Some(false), now)?;
+                    let hidden = row.set.is_some().then_some(false);
+                    note_in(&tx, host_id, &row.key, hidden, now)?;
                 }
                 OpStatus::Dropped | OpStatus::Rejected if row.set.is_none() => {
                     hide_in(&tx, host_id, &row.key, now)?;
@@ -1298,22 +1313,8 @@ impl Store {
 
     // ----- the effective view -----
 
-    /// Ops that still count over the mirror, oldest first.
     fn overlay_ops(&self, host_id: &str) -> Vec<LibraryOp> {
-        let conn = self.conn();
-        let Ok(mut stmt) = conn.prepare(&format!(
-            "SELECT o.payload_json FROM lan_outbox o JOIN lan_hosts h ON h.host_id = o.host_id
-             WHERE o.host_id = ?1 AND {OVERLAY} ORDER BY o.seq"
-        )) else {
-            return Vec::new();
-        };
-        let Ok(rows) = stmt.query_map([host_id], |r| r.get::<_, String>(0)) else {
-            return Vec::new();
-        };
-        rows.flatten()
-            .filter_map(|p| serde_json::from_str::<RawOp>(&p).ok())
-            .filter_map(|raw| serde_json::from_value::<LibraryOp>(raw.op).ok())
-            .collect()
+        overlay_ops_in(&self.conn(), host_id)
     }
 
     /// Whether the song is among the host's likes with the overlay folded in: one indexed lookup
@@ -1324,31 +1325,7 @@ impl Store {
 
     /// The mirrored likes with the overlay folded in (newest first).
     pub fn lan_effective_likes(&self, host_id: &str, limit: usize) -> anyhow::Result<Vec<String>> {
-        let mut list = self.lan_mirror_likes_raw(host_id, usize::MAX)?;
-        let ops = self.overlay_ops(host_id);
-        for op in &ops {
-            match op {
-                LibraryOp::LikeSet { track } => {
-                    let key = song_key(&track.key());
-                    if !list.iter().any(|j| key_of_entry(j).as_ref() == Some(&key))
-                        && let Ok(j) = serde_json::to_string(&entry_of_op_track(track))
-                    {
-                        list.insert(0, j);
-                    }
-                }
-                LibraryOp::LikeUnset { track } => {
-                    let key = song_key(track);
-                    list.retain(|j| key_of_entry(j).as_ref() != Some(&key));
-                }
-                _ => {}
-            }
-        }
-        let hidden = hidden_songs_in(&self.conn(), host_id)?;
-        if !hidden.is_empty() {
-            list.retain(|j| key_of_entry(j).is_none_or(|k| !hidden.contains(&k)));
-        }
-        list.truncate(limit.min(Self::MAX_MIRROR_LIKES));
-        Ok(list)
+        effective_likes_in(&self.conn(), host_id, limit)
     }
 
     /// The mirrored entries of a playlist with the overlay folded in, with their ids.
@@ -1718,6 +1695,109 @@ fn like_rows_in(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result<Ve
         .collect())
 }
 
+/// Ops that still count over the mirror, oldest first.
+fn overlay_ops_in(conn: &rusqlite::Connection, host_id: &str) -> Vec<LibraryOp> {
+    let Ok(mut stmt) = conn.prepare(&format!(
+        "SELECT o.payload_json FROM lan_outbox o JOIN lan_hosts h ON h.host_id = o.host_id
+         WHERE o.host_id = ?1 AND {OVERLAY} ORDER BY o.seq"
+    )) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([host_id], |r| r.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.flatten().filter_map(|p| op_of_payload(&p)).collect()
+}
+
+/// [`Store::lan_effective_likes`] on a connection the caller already holds.
+pub(crate) fn effective_likes_in(
+    conn: &rusqlite::Connection,
+    host_id: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<String>> {
+    let mut list: Vec<String> = conn
+        .prepare_cached(
+            "SELECT entry_json FROM lan_mirror_likes
+             WHERE host_id = ?1
+               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
+             ORDER BY position LIMIT ?2",
+        )?
+        .query_map(
+            params![host_id, i64::try_from(Store::MAX_MIRROR_LIKES)?],
+            |r| r.get(0),
+        )?
+        .collect::<Result<_, _>>()?;
+    for op in overlay_ops_in(conn, host_id) {
+        match op {
+            LibraryOp::LikeSet { track } => {
+                let key = song_key(&track.key());
+                if !list.iter().any(|j| key_of_entry(j).as_ref() == Some(&key))
+                    && let Ok(j) = serde_json::to_string(&entry_of_op_track(&track))
+                {
+                    list.insert(0, j);
+                }
+            }
+            LibraryOp::LikeUnset { track } => {
+                let key = song_key(&track);
+                list.retain(|j| key_of_entry(j).as_ref() != Some(&key));
+            }
+            _ => {}
+        }
+    }
+    let hidden = hidden_songs_in(conn, host_id)?;
+    if !hidden.is_empty() {
+        list.retain(|j| key_of_entry(j).is_none_or(|k| !hidden.contains(&k)));
+    }
+    list.truncate(limit.min(Store::MAX_MIRROR_LIKES));
+    Ok(list)
+}
+
+/// A YouTube Music song of a computer's list as the phone holds its own songs.
+pub(crate) fn yt_track(entry_json: &str) -> Option<Track> {
+    match serde_json::from_str(entry_json).ok()? {
+        LanEntry::Ref {
+            provider,
+            id,
+            title,
+            artists,
+            album,
+            duration_ms,
+        } if provider == "ytmusic" => Some(phone_track(id, title, artists, album, duration_ms)),
+        _ => None,
+    }
+}
+
+fn phone_track(
+    id: String,
+    title: String,
+    artists: Vec<String>,
+    album: Option<String>,
+    duration_ms: Option<u64>,
+) -> Track {
+    Track {
+        provider: "ytmusic".into(),
+        // The cover the phone also shows for the computer's songs.
+        thumbnails: vec![Thumbnail {
+            url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+            width: 480,
+            height: 360,
+        }],
+        id,
+        title,
+        artists: artists
+            .into_iter()
+            .map(|name| ArtistRef { id: None, name })
+            .collect(),
+        album: album.map(|name| AlbumRef {
+            id: String::new(),
+            name,
+        }),
+        duration_ms,
+        explicit: false,
+        view_count: None,
+    }
+}
+
 /// Whether no later op of the outbox is about the same song.
 fn is_last_word(rows: &[LikeRow], row: &LikeRow) -> bool {
     !rows.iter().any(|r| r.key == row.key && r.seq > row.seq)
@@ -1791,11 +1871,11 @@ fn hidden_songs_in(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result
         .collect::<Result<_, _>>()?)
 }
 
-/// THE place where notes are deleted. `list_read`: the computer's account list was just read. For
+/// THE place where notes are deleted. `list_read`: the computer's list was just read whole. For
 /// a song nothing waits for, and that no like left for lately, that list says all there is to
 /// know; one it still shows stays hidden if it is. In any case only the newest [`MAX_NOTES`] stay
 /// (hidden songs before others).
-fn forget_notes_in(
+pub(crate) fn forget_notes_in(
     tx: &rusqlite::Transaction<'_>,
     host_id: &str,
     list_read: bool,
@@ -1960,7 +2040,15 @@ pub(crate) fn hide_like_in(
     now: i64,
 ) -> anyhow::Result<()> {
     drop_failed_likes_in(tx, host_id, key)?;
-    if note_of_in(tx, host_id, key)?.is_some() || mirror_has_like_in(tx, host_id, key)? {
+    for import in imports_with_in(tx, host_id, key)? {
+        if import.at_rest && !import.sent {
+            take_from_import_in(tx, import, key)?;
+        }
+    }
+    if note_of_in(tx, host_id, key)?.is_some()
+        || mirror_has_like_in(tx, host_id, key)?
+        || shows_like_in(tx, host_id, key)?
+    {
         hide_in(tx, host_id, key, now)?;
     }
     Ok(())
@@ -2120,6 +2208,11 @@ fn repeat_overtaken_in(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         if tries >= MAX_ATTEMPTS {
+            // Not asked again. An unlike still counts here (a like stays by itself, see
+            // `keep_last_likes_in`).
+            if last.set.is_none() {
+                hide_in(tx, host_id, &last.key, now)?;
+            }
             continue;
         }
         let retry_at = if tries == 0 {
@@ -2356,28 +2449,7 @@ fn track_of_op_in(
             artists,
             album,
             duration_ms,
-        } => Some(Track {
-            provider: "ytmusic".into(),
-            // The cover the phone also shows for the computer's songs.
-            thumbnails: vec![Thumbnail {
-                url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
-                width: 480,
-                height: 360,
-            }],
-            id,
-            title,
-            artists: artists
-                .into_iter()
-                .map(|name| ArtistRef { id: None, name })
-                .collect(),
-            album: album.map(|name| AlbumRef {
-                id: String::new(),
-                name,
-            }),
-            duration_ms,
-            explicit: false,
-            view_count: None,
-        }),
+        } => Some(phone_track(id, title, artists, album, duration_ms)),
         OpTrack::HostLocal { track_id } => {
             crate::lan::mirror_track_in(tx, host_id, &track_id)?.map(|t| t.to_track(host_id))
         }

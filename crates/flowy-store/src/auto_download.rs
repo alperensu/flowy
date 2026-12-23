@@ -11,6 +11,7 @@ use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
 use crate::downloads::{DL_COL_COUNT, DL_COLS, dl_row};
+use crate::phone_likes::computer_likes_ready;
 use crate::{DownloadRow, Store};
 
 pub const AUTO_FREQUENT_KEY: &str = "downloads.auto_frequent";
@@ -64,7 +65,15 @@ const ELIGIBLE: &str = "eligible AS (
         FROM recent r WHERE ?3 AND r.n >= 3
     UNION ALL
     SELECT l.provider, l.id, COALESCE(r.n, 0), COALESCE(r.last_at, 0), l.json
-        FROM liked l LEFT JOIN recent r ON r.provider = l.provider AND r.id = l.id WHERE ?4)";
+        FROM all_liked l LEFT JOIN recent r ON r.provider = l.provider AND r.id = l.id WHERE ?4)";
+
+/// Every liked song: the own likes, then (on a phone) those a computer has or gets. Needs
+/// [`computer_likes_ready`] on the same connection.
+pub(crate) const ALL_LIKED: &str = "all_liked AS (
+    SELECT provider, id, json, liked_at, seq FROM liked
+    UNION ALL
+    SELECT c.provider, c.id, c.json, 9223372036854775807, c.place FROM temp.computer_likes c
+        WHERE NOT EXISTS (SELECT 1 FROM liked o WHERE o.provider = c.provider AND o.id = c.id))";
 
 impl Store {
     pub fn auto_frequent_enabled(&self) -> bool {
@@ -157,8 +166,9 @@ impl Store {
         let now = self.now();
         let quota = self.auto_quota();
         let conn = self.conn();
+        computer_likes_ready(&conn, self.phone)?;
         let mut st = conn.prepare(&format!(
-            "WITH {RECENT}, {ELIGIBLE}
+            "WITH {RECENT}, {ALL_LIKED}, {ELIGIBLE}
              SELECT e.json, MAX(e.n), MAX(e.last_at) FROM eligible e
              WHERE e.provider = ?7
                AND NOT EXISTS (SELECT 1 FROM downloads d
@@ -361,9 +371,11 @@ impl Store {
         let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
         let now = self.now();
         let quota = self.auto_quota();
-        self.conn().execute(
+        let conn = self.conn();
+        computer_likes_ready(&conn, self.phone)?;
+        conn.execute(
             &format!(
-                "WITH {RECENT}, {ELIGIBLE}
+                "WITH {RECENT}, {ALL_LIKED}, {ELIGIBLE}
                  INSERT INTO auto_download_skipped (provider, track_id, play_seq, quota)
                  SELECT e.provider, e.id,
                         COALESCE((SELECT MAX(seq) FROM plays p
@@ -387,13 +399,18 @@ impl Store {
     /// removed from the other source stay removed.
     pub fn auto_download_reset_skips(&self, source: AutoSource) -> anyhow::Result<()> {
         let now = self.now();
+        let conn = self.conn();
         match source {
-            AutoSource::Liked => self.conn().execute(
-                "DELETE FROM auto_download_skipped
-                 WHERE (provider, track_id) IN (SELECT provider, id FROM liked)",
-                [],
-            )?,
-            AutoSource::Frequent => self.conn().execute(
+            AutoSource::Liked => {
+                computer_likes_ready(&conn, self.phone)?;
+                conn.execute(
+                    "DELETE FROM auto_download_skipped
+                     WHERE (provider, track_id) IN (SELECT provider, id FROM liked
+                           UNION ALL SELECT provider, id FROM temp.computer_likes)",
+                    [],
+                )?
+            }
+            AutoSource::Frequent => conn.execute(
                 "DELETE FROM auto_download_skipped
                  WHERE (provider, track_id) IN (
                      SELECT provider, id FROM plays WHERE at BETWEEN ?1 AND ?2
@@ -433,7 +450,19 @@ impl Store {
             return false;
         }
         (frequent && self.auto_download_plays(track) >= FREQUENT_MIN_PLAYS)
-            || (liked && self.is_liked(&track.provider, &track.id).unwrap_or(false))
+            || (liked && self.shown_as_liked(track).unwrap_or(false))
+    }
+
+    /// Whether the song is among the liked songs this device shows.
+    pub(crate) fn shown_as_liked(&self, track: &Track) -> anyhow::Result<bool> {
+        let conn = self.conn();
+        computer_likes_ready(&conn, self.phone)?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2)
+                 OR EXISTS(SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2)",
+            params![track.provider, track.id],
+            |r| r.get(0),
+        )?)
     }
 
     /// Deletes queued automatic rows that no switched-on source makes eligible any more (one
@@ -441,7 +470,9 @@ impl Store {
     pub fn auto_download_drop_ineligible(&self) -> anyhow::Result<usize> {
         let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
         let now = self.now();
-        Ok(self.conn().execute(
+        let conn = self.conn();
+        computer_likes_ready(&conn, self.phone)?;
+        Ok(conn.execute(
             "DELETE FROM downloads
              WHERE automatic = 1 AND state = 'queued'
                AND (EXISTS (SELECT 1 FROM download_removed x
@@ -449,8 +480,10 @@ impl Store {
                     OR NOT ((?1 AND (SELECT COUNT(*) FROM plays p
                                      WHERE p.provider = downloads.provider AND p.id = downloads.track_id
                                        AND p.at BETWEEN ?3 AND ?4) >= ?5)
-                            OR (?2 AND EXISTS (SELECT 1 FROM liked l
-                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id))))",
+                            OR (?2 AND (EXISTS (SELECT 1 FROM liked l
+                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id)
+                                 OR EXISTS (SELECT 1 FROM temp.computer_likes l
+                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id)))))",
             params![
                 frequent,
                 liked,

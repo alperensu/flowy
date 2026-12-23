@@ -773,6 +773,7 @@ pub fn run(paths: AndroidPaths) {
         });
     }
     crate::android_media::set_idle_hook(shutdown_core);
+    crate::android_media::set_loop_ended(false);
     crate::android_media::activity_alive(true);
     // Çekirdek yoksa kurar; hazırsa ya da kuruluyorsa dokunmaz; eski çekirdek kapanıyorsa kapanış
     // bitince başlamak üzere sıraya girer. Hazır olunca (ya da hazırsa hemen) bu arayüze bağlanır.
@@ -812,6 +813,8 @@ pub fn run(paths: AndroidPaths) {
     if let Err(e) = ui.run() {
         log::error!("olay döngüsü hatası: {e}");
     }
+    // Bundan sonra gelen istekler (bildirimdeki kalp) arayüzü beklemez.
+    crate::android_media::set_loop_ended(true);
     // Etkinlik arayüzü bitti: eşleşme penceresi kapanır, bekleyen onaylar reddedilir; LAN
     // hizmeti çalışmaya devam eder.
     crate::pages::devices::detach_ui();

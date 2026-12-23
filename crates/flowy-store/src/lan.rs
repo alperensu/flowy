@@ -342,11 +342,6 @@ fn lan_entry_for(track: &Track, published: &dyn Fn(&str) -> bool) -> Option<LanE
     }
 }
 
-/// A `usize` row limit as the signed SQLite `LIMIT` value (never negative = unlimited).
-fn sql_limit(limit: usize) -> i64 {
-    i64::try_from(limit).unwrap_or(i64::MAX)
-}
-
 /// [`Store::lan_published_track`] inside the caller's transaction (no `Store` call).
 pub(crate) fn published_track_in(
     conn: &rusqlite::Connection,
@@ -1312,6 +1307,14 @@ impl Store {
                 params![host_id, snapshot],
             )?;
         }
+        // Notes of a computer that is not the account home (`lan_outbox`): its list settles them
+        // too, but one without any like may only mean that it does not share them.
+        let shares_likes: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM lan_mirror_likes WHERE host_id = ?1 AND snapshot_id = ?2)",
+            params![host_id, snapshot],
+            |r| r.get(0),
+        )?;
+        crate::lan_outbox::forget_notes_in(&tx, host_id, shares_likes, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -1591,24 +1594,6 @@ impl Store {
         limit: usize,
     ) -> anyhow::Result<Vec<String>> {
         self.lan_effective_likes(host_id, limit)
-    }
-
-    pub(crate) fn lan_mirror_likes_raw(
-        &self,
-        host_id: &str,
-        limit: usize,
-    ) -> anyhow::Result<Vec<String>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT entry_json FROM lan_mirror_likes
-             WHERE host_id = ?1
-               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
-             ORDER BY position LIMIT ?2",
-        )?;
-        let limit = limit.min(Self::MAX_MIRROR_LIKES);
-        Ok(stmt
-            .query_map(params![host_id, sql_limit(limit)], |r| r.get(0))?
-            .collect::<Result<_, _>>()?)
     }
 
     /// The mirrored likes in order (at most `MAX_MIRROR_LIKES`).

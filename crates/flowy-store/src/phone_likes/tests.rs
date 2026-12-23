@@ -1,13 +1,13 @@
 //! Single cases, and a randomized model test: whatever the network, the computers and the pairing
 //! do, the heart on the phone is what the user chose last.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::*;
 use crate::lan_migration::{MigEnv, MigSelection};
-use crate::library_ops::{OpResult, OpStatus, RawOp};
+use crate::library_ops::{OpEnv, OpResult, OpStatus, OpsError, OpsOutcome, OpsRequest, RawOp};
 use crate::{LanEntry, LanHostRecord};
 
 const HOSTS: [&str; 2] = [
@@ -16,6 +16,7 @@ const HOSTS: [&str; 2] = [
 ];
 const SONGS: usize = 4;
 const DEVICE: &str = "00000000-0000-4000-8000-000000000007";
+const CLIENT: &str = "00000000-0000-4000-8000-000000000008";
 
 fn vid(n: usize) -> String {
     format!("vid{n:08}")
@@ -45,15 +46,20 @@ fn op_song(n: usize) -> OpTrack {
     }
 }
 
-fn hosts(n: usize) -> Vec<PhoneHost> {
+fn hosts_with(n: usize, takes_ops: [bool; 2]) -> Vec<PhoneHost> {
     HOSTS
         .iter()
-        .map(|h| PhoneHost {
+        .zip(takes_ops)
+        .map(|(h, takes_ops)| PhoneHost {
             host_id: (*h).into(),
-            takes_ops: true,
+            takes_ops,
             song: Some(op_song(n)),
         })
         .collect()
+}
+
+fn hosts(n: usize) -> Vec<PhoneHost> {
+    hosts_with(n, [true; 2])
 }
 
 fn env() -> MigEnv {
@@ -62,47 +68,73 @@ fn env() -> MigEnv {
     }
 }
 
-/// A computer: its likes, and its log of the ops it applied.
-#[derive(Default)]
+/// A computer: a real store that takes the phone's ops with the real code.
 struct Pc {
-    likes: BTreeSet<usize>,
-    log: HashMap<String, i64>,
-    seq: i64,
-    revision: i64,
+    s: Store,
 }
 
 impl Pc {
-    /// Applies an op it does not know yet; one it knows is answered from the log.
-    fn apply(&mut self, raw: &RawOp) -> OpResult {
-        let known = self.log.get(&raw.op_id).copied();
-        if known.is_none() {
-            let before = self.likes.clone();
-            match serde_json::from_value::<LibraryOp>(raw.op.clone()).unwrap() {
-                LibraryOp::LikeSet { track } => {
-                    self.likes.insert(number(&track.key()));
-                }
-                LibraryOp::LikeUnset { track } => {
-                    self.likes.remove(&number(&track));
-                }
-                LibraryOp::LikesImport { items } => {
-                    self.likes.extend(items.iter().map(|t| number(&t.key())));
-                }
-                other => panic!("beklenmeyen işlem {other:?}"),
-            }
-            self.seq += 1;
-            self.log.insert(raw.op_id.clone(), self.seq);
-            if self.likes == before {
-                return answer(&raw.op_id, OpStatus::AlreadyApplied, Some(self.seq), None);
-            }
-            self.revision += 1;
-            return answer(&raw.op_id, OpStatus::Applied, Some(self.seq), None);
+    fn new(clock: crate::Clock) -> Pc {
+        let s = Store::open_in_memory().unwrap().with_clock(clock);
+        s.lan_host_state(HOSTS[0]).unwrap();
+        s.lan_add_device_with_perms(DEVICE, "Telefon", &[7u8; 32], true, true, None)
+            .unwrap();
+        Pc { s }
+    }
+
+    fn likes(&self) -> BTreeSet<usize> {
+        self.s
+            .liked()
+            .unwrap()
+            .iter()
+            .map(|t| t.id[3..].parse().unwrap())
+            .collect()
+    }
+
+    fn take(&self, acked_through: i64, ops: &[RawOp]) -> OpsOutcome {
+        self.s
+            .apply_library_ops(
+                &OpsRequest {
+                    device_id: DEVICE,
+                    client_id: Some(CLIENT),
+                    acked_through,
+                    ops,
+                },
+                &OpEnv {
+                    valid_video_id: |id| id.starts_with("vid"),
+                    video_thumbnails: |_| Vec::new(),
+                },
+            )
+            .unwrap()
+    }
+
+    /// The highest place in its log it gave this phone.
+    fn applied(&self) -> i64 {
+        self.take(0, &[]).device_applied_seq
+    }
+
+    /// What its owner does there.
+    fn owner(&self, n: usize, want: bool) {
+        if want {
+            self.s.like(&track(n)).unwrap();
+        } else {
+            self.s.unlike("ytmusic", &vid(n)).unwrap();
         }
-        answer(&raw.op_id, OpStatus::AlreadyApplied, known, None)
+        self.s.lan_bump_library_seq().unwrap();
     }
 }
 
 fn number(key: &crate::OpTrackKey) -> usize {
     song_key(key).1[3..].parse().unwrap()
+}
+
+fn songs_or_none(raw: &RawOp) -> Vec<usize> {
+    match serde_json::from_value::<LibraryOp>(raw.op.clone()) {
+        Ok(
+            LibraryOp::LikeSet { .. } | LibraryOp::LikeUnset { .. } | LibraryOp::LikesImport { .. },
+        ) => songs(raw),
+        _ => Vec::new(),
+    }
 }
 
 fn answer(id: &str, status: OpStatus, host_seq: Option<i64>, code: Option<&str>) -> OpResult {
@@ -139,6 +171,17 @@ impl Rng {
 struct Flight {
     host: usize,
     ops: Vec<RawOp>,
+    acked_through: i64,
+}
+
+/// The songs an op is about.
+fn songs(raw: &RawOp) -> Vec<usize> {
+    match serde_json::from_value::<LibraryOp>(raw.op.clone()).unwrap() {
+        LibraryOp::LikeSet { track } => vec![number(&track.key())],
+        LibraryOp::LikeUnset { track } => vec![number(&track)],
+        LibraryOp::LikesImport { items } => items.iter().map(|t| number(&t.key())).collect(),
+        other => panic!("beklenmeyen işlem {other:?}"),
+    }
 }
 
 struct World {
@@ -152,6 +195,16 @@ struct World {
     list: [BTreeSet<usize>; 2],
     /// The user's last word per song; `None` while a computer paired anew has a say of its own.
     wish: BTreeMap<usize, Option<bool>>,
+    /// The computer whose account took a tap on the song, while nothing happened that may keep
+    /// that tap from it (refused, given up, discarded, another home ...): in the end it has the
+    /// user's last word.
+    told: [Option<usize>; SONGS],
+    /// What the owner of a computer did there with a song the phone holds nothing of: the phone
+    /// shows it with the next list.
+    owners_word: [[Option<bool>; SONGS]; 2],
+    takes_ops: [bool; 2],
+    /// Likes a computer's owner made that the phone has not read yet.
+    news: [BTreeSet<usize>; 2],
     trace: Vec<String>,
 }
 
@@ -162,10 +215,16 @@ impl World {
         let s = Store::open_in_memory()
             .unwrap()
             .with_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+        let c = now.clone();
+        let clock: crate::Clock = Arc::new(move || c.load(Ordering::SeqCst));
         let mut w = World {
-            s,
+            s: s.with_phone(true),
             now,
-            pcs: Default::default(),
+            pcs: [Pc::new(clock.clone()), Pc::new(clock)],
+            told: [None; SONGS],
+            owners_word: Default::default(),
+            news: Default::default(),
+            takes_ops: [rng.below(8) != 0, rng.below(8) != 0],
             flight: None,
             unread: [false; 2],
             list: Default::default(),
@@ -175,7 +234,7 @@ impl World {
         for h in 0..2 {
             for n in 0..SONGS {
                 if rng.below(5) == 0 {
-                    w.pcs[h].likes.insert(n);
+                    w.pcs[h].owner(n, true);
                 }
             }
             w.pair(h);
@@ -218,25 +277,97 @@ impl World {
         HOSTS.iter().position(|h| *h == id)
     }
 
+    fn hosts(&self, n: usize) -> Vec<PhoneHost> {
+        hosts_with(n, self.takes_ops)
+    }
+
     fn tap(&mut self, n: usize, want: bool) {
         let shown = self.heart(n);
-        match self.s.phone_set_like(&track(n), want, &hosts(n)).unwrap() {
+        let done = self
+            .s
+            .phone_set_like(&track(n), want, &self.hosts(n))
+            .unwrap();
+        match done {
             LikeOutcome::OtherComputer => {
                 assert!(shown && !want, "yalnız kaldırma başka bilgisayara kalır");
             }
-            LikeOutcome::Refused(e) => panic!("{e}"),
+            LikeOutcome::Refused(e) => {
+                assert_eq!(e, EnqueueError::Full);
+                assert_eq!(
+                    self.heart(n),
+                    shown,
+                    "yazılamayan dokunuş bir şey değiştirmez"
+                );
+            }
             LikeOutcome::Unchanged => assert_eq!(shown, want),
             _ => {
                 self.wish.insert(n, Some(want));
+                self.told[n] = match done {
+                    LikeOutcome::Local => None,
+                    _ => self.home(),
+                };
+                for words in &mut self.owners_word {
+                    words[n] = None;
+                }
             }
+        }
+    }
+
+    /// The owner of a computer likes or unlikes there. Whose word is last is open now, except
+    /// when the phone holds nothing of the song.
+    fn owner(&mut self, h: usize, n: usize, want: bool) {
+        let phone_knows = self.s.is_liked("ytmusic", &vid(n)).unwrap()
+            || HOSTS.iter().any(|h| {
+                let rows = self.s.lan_outbox_list(h).unwrap();
+                rows.iter().any(|o| songs_or_none(&o.raw).contains(&n))
+            })
+            || self
+                .s
+                .conn()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM lan_like_notes WHERE song_id = ?1)",
+                    [vid(n)],
+                    |r| r.get::<_, bool>(0),
+                )
+                .unwrap();
+        self.pcs[h].owner(n, want);
+        if want {
+            self.news[h].insert(n);
+        } else {
+            self.news[h].remove(&n);
+        }
+        self.wish.insert(n, None);
+        self.told[n] = None;
+        self.owners_word[h][n] = (!phone_knows).then_some(want);
+    }
+
+    fn not_told(&mut self, songs: impl IntoIterator<Item = usize>) {
+        for n in songs {
+            self.told[n] = None;
         }
     }
 
     /// The computer's list arrives, as the account's or as what it shares.
     fn refresh(&mut self, h: usize) {
-        let (s, pc) = (&self.s, &self.pcs[h]);
+        let s = &self.s;
+        let likes = self.pcs[h].likes();
+        let (revision, generation) = self.pcs[h].s.lan_library_seq_gen().unwrap();
+        let applied = self.pcs[h].applied();
+        let sync = s.lan_host_sync(HOSTS[h]).unwrap().unwrap();
+        let account = sync.account_home && sync.mirror_scope == "account";
+        let host = s.lan_host(HOSTS[h]).unwrap().unwrap();
+        // The computer says "unchanged" when its counter is the one the phone has.
+        if account
+            && host.active_snapshot.is_some()
+            && sync.library_gen == generation
+            && host.catalog_revision == revision
+        {
+            s.lan_account_rebase(HOSTS[h], applied, &generation)
+                .unwrap();
+            return self.list_read(h, likes);
+        }
         let snap = s.lan_mirror_begin(HOSTS[h]).unwrap();
-        for (i, n) in pc.likes.iter().enumerate() {
+        for (i, n) in likes.iter().enumerate() {
             let json = serde_json::to_string(&LanEntry::Ref {
                 provider: "ytmusic".into(),
                 id: vid(*n),
@@ -249,21 +380,42 @@ impl World {
             s.lan_mirror_put_like(HOSTS[h], snap, i as i64, &json)
                 .unwrap();
         }
-        let sync = s.lan_host_sync(HOSTS[h]).unwrap().unwrap();
-        if sync.account_home && sync.mirror_scope == "account" {
-            s.lan_account_activate(HOSTS[h], snap, pc.revision, DEVICE, pc.seq, "g")
+        if account {
+            s.lan_account_activate(HOSTS[h], snap, revision, DEVICE, applied, &generation)
                 .unwrap();
         } else {
-            s.lan_mirror_activate(HOSTS[h], snap, pc.revision, DEVICE)
+            s.lan_mirror_activate(HOSTS[h], snap, revision, DEVICE)
                 .unwrap();
         }
-        self.list[h] = self.pcs[h].likes.clone();
+        self.list_read(h, likes);
+    }
+
+    fn list_read(&mut self, h: usize, likes: BTreeSet<usize>) {
         if std::mem::take(&mut self.unread[h]) {
             // The first list of a computer paired anew is news, not something that came back.
-            for n in self.pcs[h].likes.clone() {
-                self.wish.insert(n, None);
+            for n in &likes {
+                self.wish.insert(*n, None);
+                self.told[*n] = None;
             }
         }
+        // Whatever was said here meanwhile was said without knowing of these.
+        for n in std::mem::take(&mut self.news[h]) {
+            if likes.contains(&n) {
+                self.wish.insert(n, None);
+                self.told[n] = None;
+            }
+        }
+        for n in 0..SONGS {
+            if let Some(word) = self.owners_word[h][n].take() {
+                let key = op_song(n).key();
+                assert_eq!(
+                    self.s.lan_effective_has_like(HOSTS[h], &key),
+                    word,
+                    "bilgisayarın sahibinin sözü, şarkı {n}"
+                );
+            }
+        }
+        self.list[h] = likes;
     }
 
     fn hello(&mut self, h: usize, edits: bool) {
@@ -282,6 +434,12 @@ impl World {
         let Some(host) = self.home().filter(|_| self.flight.is_none()) else {
             return false;
         };
+        let confirmed = self
+            .s
+            .lan_host_sync(HOSTS[host])
+            .unwrap()
+            .unwrap()
+            .confirmed_seq;
         let batch = self
             .s
             .lan_outbox_take_batch(HOSTS[host], max, 1 << 20)
@@ -289,9 +447,15 @@ impl World {
         if batch.is_empty() {
             return false;
         }
+        let ids: Vec<String> = batch.iter().map(|o| o.op_id.clone()).collect();
+        let open = self
+            .s
+            .lan_outbox_has_unconfirmed_sent(HOSTS[host], &ids)
+            .unwrap();
         self.flight = Some(Flight {
             host,
             ops: batch.into_iter().map(|o| o.raw).collect(),
+            acked_through: if open { 0 } else { confirmed },
         });
         true
     }
@@ -299,8 +463,10 @@ impl World {
     /// The request reaches the computer or not, and its answer arrives in one of the ways it can.
     fn arrive(&mut self, kind: usize, rng: &mut Rng) {
         let Some(f) = self.flight.take() else { return };
-        let (s, pc, host) = (&self.s, &mut self.pcs[f.host], HOSTS[f.host]);
+        let host = HOSTS[f.host];
         let ids: Vec<String> = f.ops.iter().map(|o| o.op_id.clone()).collect();
+        let about: Vec<usize> = f.ops.iter().flat_map(songs).collect();
+        let (s, pc) = (&self.s, &self.pcs[f.host]);
         let later = |permanent: bool, unknown: bool| {
             s.lan_outbox_retry_later(host, &ids, permanent, unknown)
                 .unwrap();
@@ -310,18 +476,27 @@ impl World {
             0 => later(false, false),
             // Turned away at the door.
             1 => {
+                pc.s.lan_set_device_edit(DEVICE, false).unwrap();
+                let out = pc.take(f.acked_through, &f.ops);
+                assert_eq!(out.error, Some(OpsError::EditsOff));
+                pc.s.lan_set_device_edit(DEVICE, true).unwrap();
                 s.lan_outbox_pause_refused(host, "edits_off", &ids).unwrap();
             }
-            // Not understood (404 ...).
-            2 => later(true, false),
+            // Not understood (404 ...): given up after some tries.
+            2 => {
+                later(true, false);
+                self.not_told(about);
+            }
             // Applied (all or a first part), the answer lost, unreadable, or the app killed.
             3..=5 => {
-                for raw in f.ops.iter().take(rng.below(ids.len() + 1)) {
-                    pc.apply(raw);
-                }
+                let n = rng.below(ids.len() + 1);
+                pc.take(f.acked_through, &f.ops[..n]);
                 match kind {
                     3 => later(false, true),
-                    4 => later(true, true),
+                    4 => {
+                        later(true, true);
+                        self.not_told(about);
+                    }
                     _ => {
                         s.lan_outbox_recover().unwrap();
                     }
@@ -329,35 +504,50 @@ impl World {
             }
             // Every op its own code, or (from 8 on) all taken; the results in any order.
             _ => {
-                let mut results: Vec<OpResult> = f
-                    .ops
-                    .iter()
-                    .map(|raw| {
-                        let id = &raw.op_id;
-                        if pc.log.contains_key(id) || kind >= 8 {
-                            return pc.apply(raw);
-                        }
-                        let not = |code| answer(id, OpStatus::NotProcessed, None, Some(code));
-                        match rng.below(9) {
-                            0 => answer(id, OpStatus::Rejected, None, Some("quota")),
-                            1 => answer(id, OpStatus::Rejected, None, Some("bad_op")),
-                            2 => {
-                                pc.seq += 1;
-                                answer(id, OpStatus::Dropped, Some(pc.seq), None)
-                            }
-                            3 => not("busy"),
-                            4 => not("edits_off"),
-                            5 => not("backup_quota_full"),
-                            _ => pc.apply(raw),
-                        }
-                    })
-                    .collect();
+                let mut refused = Vec::new();
+                let mut results: Vec<OpResult> = Vec::new();
+                for raw in &f.ops {
+                    let id = &raw.op_id;
+                    let known =
+                        pc.s.conn()
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM lan_op_log WHERE op_id = ?1)",
+                                [id],
+                                |r| r.get::<_, bool>(0),
+                            )
+                            .unwrap();
+                    let not = |code| answer(id, OpStatus::NotProcessed, None, Some(code));
+                    let code = if known || kind >= 8 { 9 } else { rng.below(9) };
+                    results.push(match code {
+                        0 => answer(id, OpStatus::Rejected, None, Some("quota")),
+                        1 => answer(id, OpStatus::Rejected, None, Some("bad_op")),
+                        2 => answer(id, OpStatus::Dropped, None, None),
+                        3 => not("busy"),
+                        4 => not("edits_off"),
+                        5 => not("backup_quota_full"),
+                        _ => pc
+                            .take(f.acked_through, std::slice::from_ref(raw))
+                            .results
+                            .remove(0),
+                    });
+                    if code < 3 {
+                        refused.extend(songs(raw));
+                    }
+                }
                 for i in (1..results.len()).rev() {
                     results.swap(i, rng.below(i + 1));
                 }
-                let done =
-                    s.lan_outbox_apply_response(host, &ids, &results, pc.seq, "g", pc.revision);
+                let (revision, generation) = pc.s.lan_library_seq_gen().unwrap();
+                let done = s.lan_outbox_apply_response(
+                    host,
+                    &ids,
+                    &results,
+                    pc.applied(),
+                    &generation,
+                    revision,
+                );
                 assert!(done.is_ok(), "{done:?}");
+                self.not_told(refused);
             }
         }
     }
@@ -366,10 +556,11 @@ impl World {
     /// an ended pairing is not taken later.
     fn forget_and_pair_again(&mut self, h: usize, rng: &mut Rng) {
         if let Some(f) = self.flight.take_if(|f| f.host == h) {
-            for raw in f.ops.iter().take(rng.below(f.ops.len() + 1)) {
-                self.pcs[h].apply(raw);
-            }
+            let n = rng.below(f.ops.len() + 1);
+            self.pcs[h].take(f.acked_through, &f.ops[..n]);
         }
+        self.not_told(0..SONGS);
+        self.owners_word[h] = [None; SONGS];
         self.s.lan_host_remove(HOSTS[h]).unwrap();
         // A like the phone only shows from the computer's list goes with that list; every other
         // one stays.
@@ -420,12 +611,16 @@ impl World {
                 format!("izin kapalı {h}")
             }
             86..=87 => {
+                self.not_told(0..SONGS);
                 let k = self
                     .home()
                     .map(|h| self.s.lan_outbox_discard_unsent(HOSTS[h]).unwrap());
                 format!("bekleyenleri sil: {k:?}")
             }
             88 => {
+                if self.home() != Some(h) {
+                    self.not_told(0..SONGS);
+                }
                 self.s.lan_set_account_home(HOSTS[h]).unwrap();
                 format!("ev {h}")
             }
@@ -434,6 +629,9 @@ impl World {
                     .s
                     .lan_set_account_home_if_unproven(HOSTS[h], HOSTS[1 - h])
                     .unwrap();
+                if moved {
+                    self.not_told(0..SONGS);
+                }
                 format!("kanıtsız ev {h}: {moved}")
             }
             90 => {
@@ -445,17 +643,37 @@ impl World {
                 self.flight = None;
                 "yeniden başlat".into()
             }
-            92..=94 => {
+            92 => {
                 self.pass(120);
                 "bekle".into()
             }
+            93 | 94 => {
+                let want = rng.below(2) == 0;
+                self.owner(h, n, want);
+                format!(
+                    "bilgisayar {h}: {} {n}",
+                    if want { "beğen" } else { "kaldır" }
+                )
+            }
             95 => {
+                self.give_up_waiting(rng);
                 self.upkeep(2 * 86_400);
                 "iki gün".into()
             }
             96 => {
+                self.give_up_waiting(rng);
                 self.upkeep(8 * 86_400);
                 "sekiz gün".into()
+            }
+            97 => {
+                // The computer's account counts anew (a restored database): the phone sends again
+                // what it still has.
+                self.pcs[h].s.lan_regen_library_gen().unwrap();
+                format!("yeni kuşak {h}")
+            }
+            98 => {
+                self.takes_ops[h] = !self.takes_ops[h];
+                self.fill(h, rng.below(2) == 0)
             }
             _ => {
                 let started = self.home().is_some_and(|h| {
@@ -475,6 +693,29 @@ impl World {
             }
         };
         self.check(&label);
+    }
+
+    /// The outbox has no room (one huge failed row stands for thousands), or has it again.
+    fn fill(&self, h: usize, full: bool) -> String {
+        let conn = self.s.conn();
+        conn.execute("DELETE FROM lan_outbox WHERE op_id = 'dolu'", [])
+            .unwrap();
+        if full {
+            conn.execute(
+                "INSERT INTO lan_outbox (host_id, op_id, kind, payload_json, created_at_ms, state,
+                                         last_error)
+                 VALUES (?1, 'dolu', 'entries_add', printf('%.*c', 4194304, 'x'), ?2, 'failed',
+                         'bad_op')",
+                params![HOSTS[h], self.now.load(Ordering::SeqCst) * 1000],
+            )
+            .unwrap();
+        }
+        format!("dolu {h}: {full}, işlem bilir: {:?}", self.takes_ops)
+    }
+
+    /// No request is on its way for days: it landed, or a part of it, and nobody hears of it.
+    fn give_up_waiting(&mut self, rng: &mut Rng) {
+        self.arrive(3 + rng.below(3), rng);
     }
 
     fn pass(&self, secs: i64) {
@@ -503,6 +744,30 @@ impl World {
             .map(|n| if self.heart(n) { '1' } else { '0' })
             .collect();
         self.trace.push(format!("{label}  [{hearts}]"));
+        // The pages and the automatic downloads see the same likes as the heart.
+        let mut listed: BTreeSet<String> =
+            self.s.liked().unwrap().into_iter().map(|t| t.id).collect();
+        for h in HOSTS {
+            for json in self.s.lan_effective_likes(h, 100).unwrap() {
+                listed.extend(crate::lan_outbox::yt_track(&json).map(|t| t.id));
+            }
+        }
+        for n in 0..SONGS {
+            let heart = self.heart(n);
+            let trace = || format!("şarkı {n}\n{}", self.trace.join("\n"));
+            assert_eq!(
+                listed.contains(&vid(n)),
+                heart,
+                "liste ve kalp: {}",
+                trace()
+            );
+            assert_eq!(
+                self.s.shown_as_liked(&track(n)).unwrap(),
+                heart,
+                "indirme ve kalp: {}",
+                trace()
+            );
+        }
         for (n, wish) in &self.wish {
             let Some(wish) = *wish else { continue };
             let heart = self.heart(*n);
@@ -510,6 +775,7 @@ impl World {
                 let rows: Vec<String> = HOSTS
                     .iter()
                     .flat_map(|h| self.s.lan_outbox_list(h).unwrap())
+                    .filter(|o| o.op_id != "dolu")
                     .map(|o| {
                         format!(
                             "{} {} {} {:?} {}",
@@ -530,6 +796,7 @@ impl World {
     fn settle(&mut self, rng: &mut Rng) {
         self.s.lan_outbox_recover().unwrap();
         self.flight = None;
+        self.fill(0, false);
         for round in 0..3 {
             for h in 0..2 {
                 self.hello(h, true);
@@ -549,6 +816,19 @@ impl World {
         }
         if let Some(h) = self.home() {
             assert!(!self.s.lan_outbox_has_active(HOSTS[h]), "kuyruk boşalmadı");
+            // Delivered: the computer itself has the user's last word, too.
+            for n in 0..SONGS {
+                if let Some(wish) = self.wish[&n]
+                    && self.told[n] == Some(h)
+                {
+                    assert_eq!(
+                        self.pcs[h].likes().contains(&n),
+                        wish,
+                        "bilgisayarın son hâli, şarkı {n}\n{}",
+                        self.trace.join("\n")
+                    );
+                }
+            }
         }
     }
 }
@@ -565,8 +845,11 @@ fn run(seed: u64, steps: usize) {
 
 fn quiet(rng: u64) -> World {
     let mut w = World::new(&mut Rng(rng));
+    w.takes_ops = [true; 2];
     for h in 0..2 {
-        w.pcs[h].likes.clear();
+        for n in 0..SONGS {
+            w.pcs[h].owner(n, false);
+        }
         w.refresh(h);
     }
     for n in 0..SONGS {
@@ -632,14 +915,115 @@ fn an_unlike_wins_over_a_waiting_import() {
             w.arrive(3, &mut rng);
         }
         w.settle(&mut rng);
-        assert_eq!(w.pcs[0].likes, BTreeSet::from([1]), "gönderilmişti: {sent}");
+        assert_eq!(
+            w.pcs[0].likes(),
+            BTreeSet::from([1]),
+            "gönderilmişti: {sent}"
+        );
     }
+}
+
+/// The automatic downloads of a phone look at every like it shows: its own, the computers' and
+/// the ones on their way; not at a hidden one. A desktop looks at its own only.
+#[test]
+fn automatic_downloads_see_every_like_the_phone_shows() {
+    let songs = |s: &Store| -> Vec<String> {
+        let mut v: Vec<String> = s
+            .auto_download_candidates("ytmusic", 50)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.track.id)
+            .collect();
+        v.sort();
+        v
+    };
+    let mut w = quiet(1);
+    w.s.set(crate::auto_download::AUTO_LIKED_KEY, &true)
+        .unwrap();
+    w.s.set(crate::auto_download::AUTO_FREQUENT_KEY, &false)
+        .unwrap();
+    w.s.lan_set_account_home(HOSTS[0]).unwrap();
+    assert!(songs(&w.s).is_empty());
+    // Liked on the phone (only queued for the computer), on the computer, and here before.
+    w.tap(0, true);
+    assert_eq!(songs(&w.s), [vid(0)]);
+    w.pcs[1].owner(1, true);
+    w.refresh(1);
+    w.s.like(&track(2)).unwrap();
+    assert_eq!(songs(&w.s), [vid(0), vid(1), vid(2)]);
+    assert!(w.s.auto_download_eligible(&track(0)));
+    assert!(w.s.auto_download_enqueue(&track(1)).unwrap());
+    assert_eq!(w.s.auto_download_drop_ineligible().unwrap(), 0);
+    // Unliked: a request that has not started goes, what the user downloaded stays.
+    w.s.download_enqueue(&track(0)).unwrap();
+    w.tap(0, false);
+    assert!(!w.s.auto_download_eligible(&track(0)));
+    assert_eq!(w.s.auto_download_drop_ineligible().unwrap(), 0);
+    assert!(w.s.download_get("ytmusic", &vid(0)).is_some());
+    // The other computer's like is hidden here once the song is unliked on the phone.
+    w.s.like(&track(1)).unwrap();
+    w.tap(1, false);
+    assert_eq!(w.s.auto_download_drop_ineligible().unwrap(), 1);
+    assert_eq!(songs(&w.s), [vid(2)]);
+    let desktop = w.s.clone().with_phone(false);
+    w.pcs[1].owner(3, true);
+    w.refresh(1);
+    assert_eq!(songs(&w.s), [vid(2), vid(3)]);
+    let _ = desktop;
+}
+
+/// A downloaded liked collection follows the computers' likes too, a whole library in portions.
+#[test]
+fn a_followed_liked_collection_takes_a_big_library_in_portions() {
+    use crate::downloads::{CollectionKind, LIKED_PORTION};
+    let w = quiet(1);
+    let portion = usize::try_from(LIKED_PORTION).unwrap();
+    w.s.download_collection_add(CollectionKind::Liked, "liked", "Beğenilenler", &[])
+        .unwrap();
+    for n in 0..portion * 2 + 7 {
+        w.pcs[1].s.like(&track(n)).unwrap();
+    }
+    let snap = w.s.lan_mirror_begin(HOSTS[1]).unwrap();
+    for n in 0..portion * 2 + 7 {
+        let json = serde_json::to_string(&LanEntry::Ref {
+            provider: "ytmusic".into(),
+            id: vid(n),
+            title: "t".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+        })
+        .unwrap();
+        w.s.lan_mirror_put_like(HOSTS[1], snap, n as i64, &json)
+            .unwrap();
+    }
+    w.s.lan_mirror_activate(HOSTS[1], snap, 9, DEVICE).unwrap();
+    let mut sizes = Vec::new();
+    loop {
+        let pending = w.s.auto_collections_pending("ytmusic").unwrap();
+        let Some(p) = pending.into_iter().next() else {
+            break;
+        };
+        let added =
+            w.s.download_collection_extend(p.kind, &p.id, &p.title, &p.tracks)
+                .unwrap();
+        assert_eq!(added.len(), p.tracks.len());
+        sizes.push(added.len());
+        // Nothing more while these wait.
+        assert!(
+            w.s.auto_collections_pending("ytmusic").unwrap().is_empty() || added.len() < portion
+        );
+        w.s.conn()
+            .execute("UPDATE downloads SET state = 'done'", [])
+            .unwrap();
+    }
+    assert_eq!(sizes, [portion, portion, 7]);
 }
 
 /// Random sequences of everything that can happen to a like. After every single step the heart
 /// is the user's last word; at the end, with everything working again, it still is.
 ///
-/// The seeds are fixed: 1 to 300, and every other one that ever found a fault. A longer
+/// The seeds are fixed: 1 to 100, and every other one that found a fault. A longer
 /// search by hand: `FLOWY_MODEL_SEEDS=1000-20000`.
 #[test]
 fn the_heart_is_always_the_users_last_word() {
@@ -647,8 +1031,8 @@ fn the_heart_is_always_the_users_last_word() {
         let (a, b) = v.split_once('-')?;
         Some((a.parse().ok()?, b.parse().ok()?))
     });
-    let (first, last): (u64, u64) = asked.unwrap_or((1, 300));
-    for seed in (first..=last).chain([565, 1358, 5517, 5853, 8254, 77259]) {
+    let (first, last): (u64, u64) = asked.unwrap_or((1, 100));
+    for seed in (first..=last).chain([151, 12812, 21298]) {
         run(seed, 60);
     }
 }

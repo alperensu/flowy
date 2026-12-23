@@ -80,10 +80,13 @@ pub fn request(core: Option<ControllerHandle>, track: &Track, want: bool) {
     crate::android_media::refresh_heart();
     submit(Box::new(move |st: &Store| {
         let r = crate::account_edit::like_on_phone(st, &track, want);
-        if r.local_changed
-            && let Some(h) = core
-        {
-            h.send(AppCommand::RefreshLiked);
+        if let Some(h) = core {
+            if r.local_changed {
+                h.send(AppCommand::RefreshLiked);
+            }
+            // "Beğenilenleri otomatik indir" ve indirilmiş Beğenilenler listesi: hesaba yazılan
+            // beğeni de sayılır.
+            h.send(AppCommand::ReconcileAutoDownloads);
         }
         let key = pending.finish();
         if !crate::android_media::ui_alive() {
@@ -108,10 +111,13 @@ fn reread(st: &Store) {
     crate::android_media::refresh_heart();
 }
 
-/// Bilgisayarın beğenileri ya da listeleri değişti: arayüz varsa o yenilenir, yoksa yalnız
-/// bildirimin kalbi.
+/// Bilgisayarın beğenileri ya da listeleri değişti: arayüz varsa o yenilenir (ve otomatik
+/// indirmelere bakılır), yoksa yalnız bildirimin kalbi ve otomatik indirmeler.
 pub fn lan_changed() {
     post_pages(|p| p.lan_changed());
+    if cfg!(target_os = "android") && !crate::android_media::ui_alive() {
+        crate::android_media::send(AppCommand::ReconcileAutoDownloads);
+    }
     refresh_without_ui();
 }
 

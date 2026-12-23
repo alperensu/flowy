@@ -1447,6 +1447,9 @@ fn work_once(inner: &Inner, rt: &tokio::runtime::Runtime) -> bool {
         drop(slot);
         // The next automatic song is looked at as soon as this one is out of the way.
         inner.scan_dirty.store(true, Ordering::SeqCst);
+    } else if claim.followed {
+        // The liked collection queues its new songs in portions: this one made room.
+        inner.scan_dirty.store(true, Ordering::SeqCst);
     }
     true
 }

@@ -131,6 +131,8 @@ pub struct Store {
     taste_flight: Arc<Mutex<()>>,
     /// Backed by a database file (not the in-memory fallback used when the file failed).
     persistent: bool,
+    /// This is a phone: the likes of its computers count as the user's likes (`phone_likes`).
+    phone: bool,
 }
 
 fn system_clock() -> Clock {
@@ -172,6 +174,7 @@ impl Store {
             taste: Arc::default(),
             taste_flight: Arc::default(),
             persistent,
+            phone: cfg!(target_os = "android"),
         })
     }
 
@@ -187,12 +190,18 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL").ok()?;
         Self::init(conn, true)
             .ok()
-            .map(|s| s.with_clock(self.clock.clone()))
+            .map(|s| s.with_clock(self.clock.clone()).with_phone(self.phone))
     }
 
     /// Replaces the clock (used for TTLs and timestamps).
     pub fn with_clock(mut self, clock: Clock) -> Store {
         self.clock = clock;
+        self
+    }
+
+    /// Whether this store is a phone's (tests; otherwise the platform decides).
+    pub fn with_phone(mut self, phone: bool) -> Store {
+        self.phone = phone;
         self
     }
 

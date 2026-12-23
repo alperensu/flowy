@@ -838,6 +838,9 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
+/// Bağlı bir bilgisayar: kaydı, şarkı sayısı, silinebilecek ve gönderilmemiş değişiklik sayısı.
+type HostFacts = (LanHostRecord, u64, usize, usize);
+
 /// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş `waiting` değişiklik: başka bir
 /// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
 fn stranded_text(h: &LanHostRecord, waiting: usize) -> String {
@@ -1760,10 +1763,19 @@ impl DevCtl {
     }
 
     /// Süren / biten taşımanın durumunu sihirbaza yazar (sihirbaz açıksa ya da iş sürüyorsa).
+    /// Depo arayüz iş parçacığında beklenmez: taşımanın kendisi o sırada yazıyor olabilir.
     fn mig_progress(&mut self) {
         let Some(store) = self.mig_store() else {
             return;
         };
+        std::thread::spawn(move || {
+            if let Ok(Some(job)) = store.lan_migration_state() {
+                post_ctl(move |c| c.mig_show_progress(job));
+            }
+        });
+    }
+
+    fn mig_show_progress(&mut self, job: flowy_store::MigrationState) {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -1771,9 +1783,6 @@ impl DevCtl {
         if self.mig.is_some() {
             return; // seçim ekranı açık
         }
-        let Ok(Some(job)) = store.lan_migration_state() else {
-            return;
-        };
         let percent = if job.total_items > 0 {
             i32::try_from(job.enqueued_items.saturating_mul(100) / job.total_items).unwrap_or(0)
         } else {
@@ -2208,7 +2217,7 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            let rows: Vec<(LanHostRecord, u64, usize)> = service
+            let rows: Vec<HostFacts> = service
                 .receiver()
                 .hosts()
                 .unwrap_or_default()
@@ -2220,15 +2229,19 @@ impl DevCtl {
                         .lan_mirror_song_count(&h.host_id)
                         .unwrap_or(0);
                     let waiting = service.store().lan_outbox_discardable(&h.host_id);
-                    (h, n, waiting)
+                    let s = service
+                        .store()
+                        .lan_outbox_summary(&h.host_id)
+                        .unwrap_or_default();
+                    (h, n, waiting, s.waiting + s.paused + s.failed)
                 })
                 .collect();
             post_ctl(move |c| c.hosts_loaded(rows));
         });
     }
 
-    fn hosts_loaded(&mut self, rows: Vec<(LanHostRecord, u64, usize)>) {
-        let ids: HashSet<String> = rows.iter().map(|(h, _, _)| h.host_id.clone()).collect();
+    fn hosts_loaded(&mut self, rows: Vec<HostFacts>) {
+        let ids: HashSet<String> = rows.iter().map(|(h, ..)| h.host_id.clone()).collect();
         self.host_failed.retain(|k, _| ids.contains(k));
         self.host_busy.retain(|k| ids.contains(k));
         if self
@@ -2238,11 +2251,11 @@ impl DevCtl {
         {
             self.forget_confirm = None;
         }
-        self.hosts = rows.iter().map(|(h, _, _)| h.clone()).collect();
+        self.hosts = rows.iter().map(|(h, ..)| h.clone()).collect();
         let Some(ui) = self.ui() else { return };
         let out: Vec<HostRow> = rows
             .iter()
-            .map(|(h, n, waiting)| {
+            .map(|(h, n, waiting, unsent)| {
                 let (level, status) = host_status(
                     h.stale,
                     h.refreshed_at.is_some(),
@@ -2270,7 +2283,7 @@ impl DevCtl {
                     tracks: tn("{n} şarkı", *n as usize).as_str().into(),
                     busy: self.host_busy.contains(&h.host_id),
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
-                    unsent: self.unsent_text(&h.host_id).as_str().into(),
+                    unsent: self.unsent_text(&h.host_id, *unsent).as_str().into(),
                     stranded: stranded_text(h, *waiting).as_str().into(),
                     discard_confirm: self.discard_confirm.as_deref() == Some(h.host_id.as_str()),
                 }
@@ -2380,18 +2393,10 @@ impl DevCtl {
     }
 
     /// Bu bilgisayara gönderilmemiş değişiklik sayısını anlatır; yoksa boş.
-    fn unsent_text(&self, host_id: &str) -> String {
+    fn unsent_text(&self, host_id: &str, n: usize) -> String {
         if self.forget_confirm.as_deref() != Some(host_id) {
             return String::new();
         }
-        let Some(service) = self.service.as_ref() else {
-            return String::new();
-        };
-        let s = service
-            .store()
-            .lan_outbox_summary(host_id)
-            .unwrap_or_default();
-        let n = s.waiting + s.paused + s.failed;
         if n == 0 {
             return String::new();
         }

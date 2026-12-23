@@ -845,15 +845,21 @@ const LIKE_NOTES_OF_OLDER_BUILDS: &str = "
            CAST(strftime('%s', 'now') AS INTEGER)
     FROM (SELECT host_id, json_extract(payload_json, '$.op.track') AS track
           FROM lan_outbox
-          WHERE kind = 'like_set' AND json_valid(payload_json)
+          WHERE kind = 'like_set'
+            AND CASE WHEN json_valid(payload_json)
+                     THEN json_type(payload_json, '$.op.track') = 'object' ELSE 0 END
             AND (sent_once = 1 OR attempts > 0 OR state IN ('sending', 'acked'))
           UNION ALL
           SELECT o.host_id, i.value
           FROM (SELECT host_id, payload_json FROM lan_outbox
-                WHERE kind = 'likes_import' AND json_valid(payload_json)
+                WHERE kind = 'likes_import'
+                  AND CASE WHEN json_valid(payload_json)
+                           THEN json_type(payload_json, '$.op.items') = 'array' ELSE 0 END
                   AND (sent_once = 1 OR attempts > 0 OR state IN ('sending', 'acked'))) o,
-               json_each(o.payload_json, '$.op.items') i)
-    WHERE COALESCE(json_extract(track, '$.id'), json_extract(track, '$.track_id')) IS NOT NULL;";
+               json_each(o.payload_json, '$.op.items') i
+          WHERE i.type = 'object')
+    WHERE json_type(track, '$.id') = 'text'
+       OR json_type(track, '$.id') IS NULL AND json_type(track, '$.track_id') = 'text';";
 
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     for (table, column, ty) in ENSURED_COLUMNS {
@@ -1073,6 +1079,45 @@ mod tests {
             ("like_set", track("flying"), "sending", 0, 0),
             ("like_set", track("fresh"), "pending", 0, 0),
             ("like_set", "{".to_string(), "acked", 1, 0),
+            // Valid JSON of any other shape must not stop the database from opening.
+            (
+                "like_set",
+                r#"{"op":{"track":"x"}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            (
+                "like_set",
+                r#"{"op":{"track":{"id":["x"]}}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            (
+                "like_set",
+                r#"{"op":{"track":{"id":7}}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            ("like_set", r#"[1]"#.to_string(), "acked", 1, 0),
+            ("like_set", "null".to_string(), "acked", 1, 0),
+            (
+                "likes_import",
+                r#"{"op":{"items":["x",3,null,[1]]}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            (
+                "likes_import",
+                r#"{"op":{"items":{"a":1}}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            ("likes_import", r#"{"op":5}"#.to_string(), "acked", 1, 0),
             ("like_set", file, "acked", 1, 0),
             ("likes_import", import.to_string(), "sending", 1, 0),
             ("like_unset", track("unset"), "acked", 1, 0),

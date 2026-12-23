@@ -148,9 +148,18 @@ pub fn activity_alive(alive: bool) {
     life_changed(|l| l.activity = alive);
 }
 
+/// Olay döngüsü bitti (etkinlik henüz kapanış işlerini yaparken de).
+static LOOP_ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Etkinliğin olay döngüsü başlayacak (`false`) ya da bitti (`true`).
+pub fn set_loop_ended(ended: bool) {
+    LOOP_ENDED.store(ended, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Arayüz var mı (olay döngüsüne gönderilen işler çalışır mı).
 pub fn ui_alive() -> bool {
-    LIFE.lock().unwrap_or_else(|e| e.into_inner()).activity
+    !LOOP_ENDED.load(std::sync::atomic::Ordering::SeqCst)
+        && LIFE.lock().unwrap_or_else(|e| e.into_inner()).activity
 }
 
 /// Ön plan medya hizmeti var/yok (Kotlin bildirir).

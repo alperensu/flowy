@@ -12,7 +12,8 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
 use crate::lan_outbox::{
-    EnqueueError, enqueue_ops_in, hide_like_in, may_have_like_in, shows_like_in, song_key,
+    EnqueueError, effective_likes_in, enqueue_ops_in, hide_like_in, may_have_like_in,
+    shows_like_in, song_key, yt_track,
 };
 use crate::library_ops::{LibraryOp, OpTrack};
 
@@ -74,7 +75,7 @@ impl Store {
         let target = target_in(&tx, hosts)?;
         let mut told: Option<&str> = None;
         let outcome = if want {
-            match target {
+            let outcome = match target {
                 Some((host, song, provisional)) => {
                     let op = LibraryOp::LikeSet {
                         track: song.clone(),
@@ -90,7 +91,13 @@ impl Store {
                     crate::library::like_in(&tx, track, now)?;
                     LikeOutcome::Local
                 }
-            }
+            };
+            // A new like may be downloaded by itself again.
+            tx.execute(
+                "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                params![track.provider, track.id],
+            )?;
+            outcome
         } else {
             if let Some((host, song, provisional)) = target
                 && may_have_like_in(&tx, &host.host_id, &song_key(&song.key()))?
@@ -129,6 +136,71 @@ impl Store {
         }
         Ok(outcome)
     }
+}
+
+/// Fills `temp.computer_likes` (private to this connection) with the songs the phone shows as
+/// liked because a computer has them, or gets them: what a query about "the liked songs" has to
+/// look at besides `liked`. Only YouTube Music songs (a computer's own files are kept offline in
+/// their own way). Rebuilt only when something it is made from changed. On a desktop it stays
+/// empty: there only the own likes count.
+pub(crate) fn computer_likes_ready(conn: &rusqlite::Connection, phone: bool) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS computer_likes (
+             provider TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, place INTEGER NOT NULL,
+             PRIMARY KEY (provider, id)) WITHOUT ROWID;
+         CREATE TEMP TABLE IF NOT EXISTS computer_likes_state (made_from TEXT NOT NULL);",
+    )?;
+    if !phone {
+        return Ok(());
+    }
+    let made_from: String = conn.query_row(
+        "SELECT COALESCE((SELECT group_concat(host_id || ' ' || COALESCE(active_snapshot, 0) || ' '
+                              || account_home || ' ' || device_applied_seq) FROM lan_hosts), '')
+             || '/' || COALESCE((SELECT group_concat(seq || state || op_id
+                              || COALESCE(acked_host_seq, '')) FROM lan_outbox
+                              WHERE kind IN ('like_set', 'like_unset')), '')
+             || '/' || COALESCE((SELECT group_concat(host_id || provider || song_id)
+                              FROM lan_like_notes WHERE hidden = 1), '')",
+        [],
+        |r| r.get(0),
+    )?;
+    let before: Option<String> = conn
+        .query_row("SELECT made_from FROM computer_likes_state", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if before.as_ref() == Some(&made_from) {
+        return Ok(());
+    }
+    let hosts: Vec<String> = conn
+        .prepare("SELECT host_id FROM lan_hosts ORDER BY host_id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    conn.execute_batch("DELETE FROM computer_likes; DELETE FROM computer_likes_state;")?;
+    let mut place = 0i64;
+    for host in hosts {
+        for json in effective_likes_in(conn, &host, Store::MAX_MIRROR_LIKES)? {
+            let Some(track) = yt_track(&json) else {
+                continue;
+            };
+            place += 1;
+            conn.prepare_cached(
+                "INSERT OR IGNORE INTO computer_likes (provider, id, json, place)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                track.provider,
+                track.id,
+                serde_json::to_string(&track)?,
+                place
+            ])?;
+        }
+    }
+    conn.execute(
+        "INSERT INTO computer_likes_state (made_from) VALUES (?1)",
+        [&made_from],
+    )?;
+    Ok(())
 }
 
 fn liked_in(conn: &rusqlite::Connection, track: &Track) -> anyhow::Result<bool> {
