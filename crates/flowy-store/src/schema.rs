@@ -409,6 +409,15 @@ const ENSURED_INDEXES: &[&str] = &[
 /// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
 /// alter it, never re-create it.
 const ENSURED_TABLES: &[&str] = &[
+    // What the phone knows about a song and a computer beyond the computer's list and the outbox:
+    // a like of it was sent there, and `hidden`, it was unliked here without the computer taking
+    // that (rules: "notes" in `lan_outbox`).
+    "CREATE TABLE IF NOT EXISTS lan_like_notes (
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        provider TEXT NOT NULL, song_id TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0, noted_at INTEGER NOT NULL,
+        PRIMARY KEY (host_id, provider, song_id)
+    ) WITHOUT ROWID;",
     "CREATE TABLE IF NOT EXISTS audio_cache_tracks (
         provider TEXT NOT NULL, track_id TEXT NOT NULL, json TEXT NOT NULL,
         PRIMARY KEY(provider, track_id)
@@ -826,6 +835,26 @@ fn table_exists(tx: &rusqlite::Transaction, name: &str) -> anyhow::Result<bool> 
     Ok(n > 0)
 }
 
+/// Once, when the notes table is made: every like an older build has in its outbox that may have
+/// left the phone, whatever became of it.
+const LIKE_NOTES_OF_OLDER_BUILDS: &str = "
+    INSERT OR IGNORE INTO lan_like_notes (host_id, provider, song_id, noted_at)
+    SELECT host_id,
+           CASE json_extract(track, '$.kind') WHEN 'ytmusic' THEN 'ytmusic' ELSE 'local' END,
+           COALESCE(json_extract(track, '$.id'), json_extract(track, '$.track_id')),
+           CAST(strftime('%s', 'now') AS INTEGER)
+    FROM (SELECT host_id, json_extract(payload_json, '$.op.track') AS track
+          FROM lan_outbox
+          WHERE kind = 'like_set' AND json_valid(payload_json)
+            AND (sent_once = 1 OR attempts > 0 OR state IN ('sending', 'acked'))
+          UNION ALL
+          SELECT o.host_id, i.value
+          FROM (SELECT host_id, payload_json FROM lan_outbox
+                WHERE kind = 'likes_import' AND json_valid(payload_json)
+                  AND (sent_once = 1 OR attempts > 0 OR state IN ('sending', 'acked'))) o,
+               json_each(o.payload_json, '$.op.items') i)
+    WHERE COALESCE(json_extract(track, '$.id'), json_extract(track, '$.track_id')) IS NOT NULL;";
+
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     for (table, column, ty) in ENSURED_COLUMNS {
         let present = tx
@@ -917,8 +946,12 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     }
     ensure_columns(&tx)?;
     let had_fts = table_exists(&tx, "local_search")?;
+    let had_like_notes = table_exists(&tx, "lan_like_notes")?;
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
+    }
+    if !had_like_notes {
+        tx.execute_batch(LIKE_NOTES_OF_OLDER_BUILDS)?;
     }
     // The triggers give every new row its ids, so rows without one exist only from before the
     // triggers did: once they are there, no opening has to look through the whole library again.

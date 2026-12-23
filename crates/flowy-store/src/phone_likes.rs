@@ -113,7 +113,7 @@ impl Store {
                 if let Some(song) = &h.song
                     && told != Some(h.host_id.as_str())
                 {
-                    hide_like_in(&tx, &h.host_id, &song.key(), now)?;
+                    hide_like_in(&tx, &h.host_id, &song_key(&song.key()), now)?;
                 }
             }
             match (told, local) {
