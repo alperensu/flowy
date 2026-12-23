@@ -16,18 +16,12 @@ pub const MAX_LINES: usize = 5;
 pub const MAX_LINE_CHARS: usize = 120;
 
 /// Satırı kart/metin için temizler: görünmez/denetim karakterleri atılır, boşluklar teke
-/// iner, uzunluk sınırlanır. Boş satır boş döner (seçilemez).
+/// iner, uzunluk tam sözcükte sınırlanır. Boş satır boş döner (seçilemez).
 pub fn clean_line(s: &str) -> String {
     let safe = flowy_store::safe_text(s, MAX_LINE_CHARS * 4);
     let words: Vec<&str> = safe.split_whitespace().collect();
     let joined = words.join(" ");
-    if joined.chars().count() <= MAX_LINE_CHARS {
-        return joined;
-    }
-    let mut cut: String = joined.chars().take(MAX_LINE_CHARS - 1).collect();
-    cut = cut.trim_end().to_string();
-    cut.push('…');
-    cut
+    crate::cards::fit::shorten(&joined, MAX_LINE_CHARS)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
