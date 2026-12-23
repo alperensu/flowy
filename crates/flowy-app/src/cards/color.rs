@@ -510,7 +510,7 @@ mod tests {
         for y in 0..100 {
             for x in 0..100 {
                 // Büyük lacivert alan, küçük turuncu daire.
-                let sun = (x as i32 - 70).pow(2) + (y as i32 - 30).pow(2) < 200;
+                let sun = (x - 70_i32).pow(2) + (y - 30_i32).pow(2) < 200;
                 px.extend_from_slice(if sun {
                     &[240, 150, 40, 255]
                 } else {
