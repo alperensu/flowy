@@ -237,6 +237,10 @@ msgstr "Nichts zum Importieren ausgewählt."
 msgid "Aktarılacak dosyayı seç"
 msgstr "Datei zum Importieren auswählen"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Aktarılacak listeler"
+msgstr "Zu importierende Listen"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Aktarılan liste"
 msgstr "Importierte Liste"
@@ -1175,6 +1179,14 @@ msgstr "Diese Windows-Version unterstützt weder Mica noch Acrylic, daher wird e
 msgid "Bu adla sanatçı bulunamadı."
 msgstr "Kein Künstler mit diesem Namen gefunden."
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu aktarma kaydedilemiyor; uygulama kapanırsa baştan başlar."
+msgstr "Dieser Import kann nicht gespeichert werden; schließt die App, beginnt er von vorn."
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu aktarma kaydedilemiyor; uygulama kapanırsa en son kayıt ({done}/{total} şarkı) kullanılır."
+msgstr "Dieser Import kann nicht gespeichert werden; schließt die App, gilt der letzte Stand ({done}/{total} Titel)."
+
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Bu albümde şarkı yok"
 msgstr "Keine Titel auf diesem Album"
@@ -1950,10 +1962,6 @@ msgstr "Die Datei enthält keine Titel."
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Dosyadaki bir metin geçersiz ya da çok uzun."
 msgstr "Ein Text in der Datei ist ungültig oder zu lang."
-
-#: crates/flowy-app/ui/pages/import.slint
-msgid "Dosyadaki listeler"
-msgstr "Listen in der Datei"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Dosyadan aktar"
@@ -2944,6 +2952,10 @@ msgid "Her gruptan en az bir şarkı kalmalı"
 msgstr "In jeder Gruppe muss mindestens ein Titel bleiben"
 
 #: crates/flowy-app/ui/pages/import.slint
+msgid "Her liste kendi adıyla oluşturulur; sırayla eşleştirilir ve gözden geçirilir."
+msgstr "Jede Liste wird unter ihrem eigenen Namen angelegt; sie werden nacheinander abgeglichen und geprüft."
+
+#: crates/flowy-app/ui/pages/import.slint
 msgid "Her satıra bir şarkı yaz ya da yapıştır: Sanatçı - Şarkı (sıra fark etmez)"
 msgstr "Gib einen Song pro Zeile ein oder füge ihn ein: Künstler - Titel (Reihenfolge egal)"
 
@@ -3838,6 +3850,10 @@ msgstr "Playlist {index}/{total} wird geladen…"
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Liste {index}/{total}: {n} şarkı alındı…"
 msgstr "Playlist {index}/{total}: {n} Titel geladen…"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Liste {n}/{total}"
+msgstr "Liste {n}/{total}"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Listede kaldığın yeri hatırla"
@@ -4895,7 +4911,7 @@ msgstr "Die Auswahl konnte nicht gespeichert werden"
 msgid "Seçimi bırak"
 msgstr "Auswahl aufheben"
 
-#: crates/flowy-app/ui/pages/library.slint
+#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint
 msgid "Seçimi temizle"
 msgstr "Auswahl aufheben"
 
@@ -4906,6 +4922,10 @@ msgstr "Auswahl konnte nicht gespeichert werden"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "Keine Künstler für deine Auswahl gefunden. Prüfe deine Internetverbindung und versuche es erneut."
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Seçimlerin ve liste adın yarım kalan aktarmaya kaydedilir; sonra “Sürdür” ile devam edebilirsin."
+msgstr "Deine Auswahl und der Listenname werden mit dem unfertigen Import gespeichert; du kannst später mit „Fortsetzen“ weitermachen."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır."
@@ -5142,6 +5162,10 @@ msgstr "Spotify-Playlist konnte nicht geladen werden; versuche es gleich noch ei
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify sınırı"
 msgstr "Spotify-Limit"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Spotify uygulamasında listeyi aç, ••• → Paylaş → Bağlantıyı kopyala; sonra “Pano’dan yapıştır”a dokun."
+msgstr "Öffne die Liste in der Spotify-App, ••• → Teilen → Link kopieren; tippe dann auf „Aus Zwischenablage einfügen“."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify veri dosyası"
@@ -5529,6 +5553,12 @@ msgstr "In der portablen Version gibt es keine automatischen Updates; lade neue 
 msgid "Taşınan listeleri yeniden göster"
 msgstr ""
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Tek seferde en çok {n} liste aktarılır."
+msgid_plural "Tek seferde en çok {n} liste aktarılır."
+msgstr[0] "Es kann höchstens {n} Liste auf einmal importiert werden."
+msgstr[1] "Es können höchstens {n} Listen auf einmal importiert werden."
+
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
 msgstr "Einen Titel wiederholen"
@@ -5656,6 +5686,10 @@ msgstr "Alle"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/downloads.rs
 msgid "Tümünü duraklat"
 msgstr "Alle pausieren"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Tümünü seç"
+msgstr "Alle auswählen"
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/downloads.rs
 msgid "Tümünü sürdür"
@@ -6503,6 +6537,10 @@ msgstr "{0} Spotify-Podcast-Folge(n) gefunden. Die Zuordnung unterstützt keine 
 msgid "{0} listesini aktar"
 msgstr "Playlist {0} importieren"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "{0} listeyi eşleştirmeye başla"
+msgstr "{0} Listen abgleichen"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "{0}. perdeden"
 msgstr "Ab {0}. Bund"
@@ -6708,6 +6746,12 @@ msgid "{n} kişi seninle dinliyor"
 msgid_plural "{n} kişi seninle dinliyor"
 msgstr[0] "{n} Person hört mit dir"
 msgstr[1] "{n} Personen hören mit dir"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{n} liste seçildi"
+msgid_plural "{n} liste seçildi"
+msgstr[0] "{n} Liste ausgewählt"
+msgstr[1] "{n} Listen ausgewählt"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"

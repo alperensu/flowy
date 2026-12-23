@@ -237,6 +237,10 @@ msgstr "Nothing selected to import."
 msgid "Aktarılacak dosyayı seç"
 msgstr "Choose the file to import"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Aktarılacak listeler"
+msgstr "Lists to import"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Aktarılan liste"
 msgstr "Imported list"
@@ -1175,6 +1179,14 @@ msgstr "This version of Windows supports neither Mica nor Acrylic, so Flowy uses
 msgid "Bu adla sanatçı bulunamadı."
 msgstr "No artist found with that name."
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu aktarma kaydedilemiyor; uygulama kapanırsa baştan başlar."
+msgstr "This import cannot be saved; if the app closes, it starts over."
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu aktarma kaydedilemiyor; uygulama kapanırsa en son kayıt ({done}/{total} şarkı) kullanılır."
+msgstr "This import cannot be saved; if the app closes, the last saved state ({done}/{total} songs) is used."
+
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Bu albümde şarkı yok"
 msgstr "No songs on this album"
@@ -1950,10 +1962,6 @@ msgstr "The file has no songs."
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Dosyadaki bir metin geçersiz ya da çok uzun."
 msgstr "A text in the file is invalid or too long."
-
-#: crates/flowy-app/ui/pages/import.slint
-msgid "Dosyadaki listeler"
-msgstr "Lists in the file"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Dosyadan aktar"
@@ -2944,6 +2952,10 @@ msgid "Her gruptan en az bir şarkı kalmalı"
 msgstr "Keep at least one song in each group"
 
 #: crates/flowy-app/ui/pages/import.slint
+msgid "Her liste kendi adıyla oluşturulur; sırayla eşleştirilir ve gözden geçirilir."
+msgstr "Each list is created under its own name; they are matched and reviewed one after another."
+
+#: crates/flowy-app/ui/pages/import.slint
 msgid "Her satıra bir şarkı yaz ya da yapıştır: Sanatçı - Şarkı (sıra fark etmez)"
 msgstr "Type or paste one song per line: Artist - Song (either order works)"
 
@@ -3838,6 +3850,10 @@ msgstr "Getting playlist {index}/{total}…"
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Liste {index}/{total}: {n} şarkı alındı…"
 msgstr "Playlist {index}/{total}: {n} songs retrieved…"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Liste {n}/{total}"
+msgstr "List {n}/{total}"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Listede kaldığın yeri hatırla"
@@ -4895,7 +4911,7 @@ msgstr "Couldn't save the choice"
 msgid "Seçimi bırak"
 msgstr "Clear selection"
 
-#: crates/flowy-app/ui/pages/library.slint
+#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint
 msgid "Seçimi temizle"
 msgstr "Clear selection"
 
@@ -4906,6 +4922,10 @@ msgstr "Couldn’t save your selections"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "No artists found for your selection. Check your internet connection and try again."
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Seçimlerin ve liste adın yarım kalan aktarmaya kaydedilir; sonra “Sürdür” ile devam edebilirsin."
+msgstr "Your choices and list name are saved with the unfinished import; you can continue later with “Resume”."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır."
@@ -5142,6 +5162,10 @@ msgstr "Couldn’t read the Spotify playlist. Try again in a moment."
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify sınırı"
 msgstr "Spotify limit"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Spotify uygulamasında listeyi aç, ••• → Paylaş → Bağlantıyı kopyala; sonra “Pano’dan yapıştır”a dokun."
+msgstr "In the Spotify app open the list, ••• → Share → Copy link; then tap “Paste from clipboard”."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify veri dosyası"
@@ -5529,6 +5553,12 @@ msgstr "Portable builds don’t update automatically. Download new versions from
 msgid "Taşınan listeleri yeniden göster"
 msgstr "Show moved lists again"
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Tek seferde en çok {n} liste aktarılır."
+msgid_plural "Tek seferde en çok {n} liste aktarılır."
+msgstr[0] "Up to {n} list can be imported at once."
+msgstr[1] "Up to {n} lists can be imported at once."
+
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tek şarkıyı tekrarla"
 msgstr "Repeat one song"
@@ -5656,6 +5686,10 @@ msgstr "All"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/downloads.rs
 msgid "Tümünü duraklat"
 msgstr "Pause all"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Tümünü seç"
+msgstr "Select all"
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/downloads.rs
 msgid "Tümünü sürdür"
@@ -6503,6 +6537,10 @@ msgstr "Found {0} Spotify podcast episode(s). Podcast episodes can’t be matche
 msgid "{0} listesini aktar"
 msgstr "Import {0} playlist"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "{0} listeyi eşleştirmeye başla"
+msgstr "Start matching {0} lists"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "{0}. perdeden"
 msgstr "From fret {0}"
@@ -6708,6 +6746,12 @@ msgid "{n} kişi seninle dinliyor"
 msgid_plural "{n} kişi seninle dinliyor"
 msgstr[0] "{n} person is listening with you"
 msgstr[1] "{n} people are listening with you"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{n} liste seçildi"
+msgid_plural "{n} liste seçildi"
+msgstr[0] "{n} list selected"
+msgstr[1] "{n} lists selected"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
