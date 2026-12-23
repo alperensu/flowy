@@ -466,6 +466,21 @@ export component SearchPage inherits Rectangle {
                             }
                         }
                     }
+                    // Yalnız kendi şarkıların listeleniyor: ağ bekleniyor ya da yanıt vermedi.
+                    if SearchState.tracks.length > 0 && SearchState.more-status >= 2: HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.sp-12;
+                        Text {
+                            text: SearchState.more-status == 2 ? @tr("Daha fazla şarkı aranıyor…") : @tr("Daha fazla sonuç alınamadı.");
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                        if SearchState.more-status == 3: PillButton {
+                            text: @tr("Yeniden dene");
+                            clicked => { SearchState.more(); }
+                        }
+                    }
                     if SearchState.artists.length > 0: ShelfView { title: @tr("Sanatçılar"); items: SearchState.artists; }
                     if SearchState.albums.length > 0: ShelfView { title: @tr("Albümler"); items: SearchState.albums; }
                     if SearchState.playlists.length > 0: ShelfView { title: @tr("Listeler"); items: SearchState.playlists; }

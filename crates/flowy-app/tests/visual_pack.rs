@@ -239,21 +239,28 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
     }
     // Ağ beklenirken (2) ve çevrimdışıyken (3) yalnız kendi şarkıların.
     search.set_top_kind(0);
-    search.set_tracks(model(vec![songs[0].clone(), songs[3].clone()]));
+    search.set_artists(model(Vec::new()));
+    search.set_albums(model(Vec::new()));
+    let second = TrackRow {
+        number: "2".into(),
+        ..songs[3].clone()
+    };
+    search.set_tracks(model(vec![songs[0].clone(), second]));
     search.set_tab_counts(model(vec![2, 0, 0, 0]));
     for (status, name) in [(2, "bekliyor"), (3, "cevrimdisi")] {
         search.set_more_status(status);
         search.set_tab(5);
         window.set_size(PhysicalSize::new(1100, 800));
         render(window, 1100, 800, &format!("arama-masaustu-{name}"));
+        // Çevrimdışıyken iki düzende de yeniden denenebilir.
+        assert_eq!(!by_label(ui, "Yeniden dene").is_empty(), status == 3);
         phone.set_active(true);
         search.set_tab(0);
         window.set_size(PhysicalSize::new(412, 860));
         render(window, 412, 860, &format!("arama-telefon-{name}"));
+        assert_eq!(!by_label(ui, "Yeniden dene").is_empty(), status == 3);
         phone.set_active(false);
     }
-    search.set_artists(model(Vec::new()));
-    search.set_albums(model(Vec::new()));
     search.set_more_status(0);
     window.set_size(PhysicalSize::new(1100, 800));
 }

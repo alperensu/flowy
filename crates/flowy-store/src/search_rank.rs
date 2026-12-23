@@ -521,9 +521,19 @@ fn match_word(typed: &str, word: &str) -> Option<WordMatch> {
 /// One slip (missing, extra, wrong or swapped letter) in a word of four letters or more, two
 /// from eight. Short words need the same first letter: there one letter makes another word.
 pub(crate) fn is_typo(typed: &str, word: &str) -> bool {
-    // Cheap reject before any allocation.
+    // Cheap rejects before any allocation: this runs over every word of the library.
     if typed.len() < 4 || word.len() < 3 || typed.len().abs_diff(word.len()) > 6 {
         return false;
+    }
+    if typed.is_ascii() && word.is_ascii() {
+        // A slip changes at most two letters of the set of letters.
+        let letters = |s: &str| s.bytes().fold(0u32, |m, b| m | 1 << (b & 31));
+        let max = if typed.len() < 8 { 1 } else { 2 };
+        if typed.len().abs_diff(word.len()) > max
+            || (letters(typed) ^ letters(word)).count_ones() as usize > 2 * max
+        {
+            return false;
+        }
     }
     let a: Vec<char> = typed.chars().collect();
     let b: Vec<char> = word.chars().collect();

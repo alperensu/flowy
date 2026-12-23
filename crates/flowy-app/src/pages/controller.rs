@@ -2621,6 +2621,8 @@ impl PagesCtl {
         if seq != self.suggest_gen {
             return;
         }
+        // Bu arada çalınan ya da eklenen şarkılar arama gönderilmeden dizine girsin.
+        self.prepare_search();
         let Some(meta) = self.meta.clone() else {
             return;
         };
