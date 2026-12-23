@@ -53,7 +53,7 @@ struct Instance {
 /// Onay isteklerini iletişim kutusundaki gibi yanıtlar (`respond`), `allow` ile.
 fn instance(allow: bool) -> Instance {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_in_memory().unwrap();
+    let store = Store::open(&dir.path().join("flowy.db")).unwrap();
     let lib = LocalLibrary::new(store.clone(), dir.path().join("covers"));
     let (approver, requests) = ChannelApprover::new(Duration::from_secs(10));
     std::thread::spawn(move || {
