@@ -87,6 +87,8 @@ struct DevCtl {
     host_dirty: HashSet<String>,
     /// Taşıma sihirbazı (açıksa): önizleme ve işaretler.
     mig: Option<MigUi>,
+    /// Gösterilen taşıma durumunun okuma sırası (`MIG_READ`).
+    mig_shown: u64,
     /// Sihirbaz bu oturumda kendiliğinden bir kez açıldı.
     mig_prompted: bool,
 }
@@ -154,6 +156,21 @@ enum HostFail {
     Revoked,
     /// Kimlik (sertifika) uymuyor.
     Identity,
+}
+
+/// Taşıma durumunun son okunuşunun sırası: her okuma ayrı iş parçacığındadır, haberi geç varabilir.
+static MIG_READ: ReadOrder = ReadOrder(std::sync::Mutex::new(0));
+
+/// Okumaları tek tek yaptırır ve numaralar: büyük numara daha yeni durumdur.
+struct ReadOrder(std::sync::Mutex<u64>);
+
+impl ReadOrder {
+    fn read<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let value = read();
+        *last += 1;
+        (*last, value)
+    }
 }
 
 /// Her `install` çağrısında artan süreç genelindeki kurulum nesli: eski bir etkinlikten
@@ -310,6 +327,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             last_auto: HashMap::new(),
             host_dirty: HashSet::new(),
             mig: None,
+            mig_shown: 0,
             mig_prompted: false,
         })
     });
@@ -1769,8 +1787,14 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            if let Ok(Some(job)) = store.lan_migration_state() {
-                post_ctl(move |c| c.mig_show_progress(job));
+            if let (nth, Ok(Some(job))) = MIG_READ.read(|| store.lan_migration_state()) {
+                post_ctl(move |c| {
+                    // Daha önce okunmuş bir durum sonrakinin üstüne yazılmaz.
+                    if nth > c.mig_shown {
+                        c.mig_shown = nth;
+                        c.mig_show_progress(job);
+                    }
+                });
             }
         });
     }
@@ -2840,6 +2864,37 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
 mod tests {
     use super::*;
 
+    /// Taşıma durumunu sonra okuyan her zaman daha büyük numara alır; geç varan eski "sürüyor"
+    /// haberi böylece "bitti"nin üstüne yazılmaz.
+    #[test]
+    fn a_later_read_of_the_move_has_the_higher_number() {
+        static ORDER: ReadOrder = ReadOrder(Mutex::new(0));
+        static STATE: AtomicU64 = AtomicU64::new(0);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    (0..200)
+                        .map(|_| {
+                            let read = ORDER.read(|| STATE.load(Ordering::SeqCst));
+                            STATE.fetch_add(1, Ordering::SeqCst);
+                            read
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut reads: Vec<(u64, u64)> = threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect();
+        reads.sort_unstable();
+        assert!(
+            reads
+                .windows(2)
+                .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1)
+        );
+    }
+
     /// Genel hizmeti değiştiren testler birbirini ezmesin.
     static SERVICE_TEST: Mutex<()> = Mutex::new(());
 
@@ -2934,6 +2989,7 @@ mod tests {
             last_auto: HashMap::new(),
             host_dirty: HashSet::new(),
             mig: None,
+            mig_shown: 0,
             mig_prompted: false,
         }
     }

@@ -256,6 +256,32 @@ fn cap_removed(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
 /// Most songs of the liked collection that wait for their download at a time.
 pub const LIKED_PORTION: i64 = 50;
 
+/// Set by "pause all" ([`Store::download_pause_all`]).
+const ALL_PAUSED_KEY: &str = "downloads.all_paused";
+
+/// Whether "pause all" still holds: something it paused waits (or is just stopping). Until then
+/// no scan queues more songs. The mark goes when nothing is left to resume.
+pub(crate) fn all_paused_in(conn: &rusqlite::Connection) -> anyhow::Result<bool> {
+    let marked: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
+        [ALL_PAUSED_KEY],
+        |r| r.get(0),
+    )?;
+    if !marked {
+        return Ok(false);
+    }
+    let waits: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM downloads
+                       WHERE automatic = 0 AND state IN ('paused', 'downloading'))",
+        [],
+        |r| r.get(0),
+    )?;
+    if !waits {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [ALL_PAUSED_KEY])?;
+    }
+    Ok(waits)
+}
+
 impl Store {
     /// Most tracks one downloaded collection may hold; a bigger list is refused as a whole.
     pub const MAX_COLLECTION_TRACKS: usize = 5_000;
@@ -425,6 +451,39 @@ impl Store {
             .filter_map(|j| serde_json::from_str(&j).ok())
             .collect();
         Ok(rows)
+    }
+
+    /// "Pause all": every waiting download of the user's (and of followed lists) is paused, and
+    /// lists that follow themselves queue nothing more until they are resumed
+    /// ([`Self::download_resume_lists`]). Returns the paused tracks; the running ones are stopped
+    /// by the caller. Automatic downloads are not touched.
+    pub fn download_pause_all(&self) -> anyhow::Result<Vec<Track>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let paused: Vec<String> = tx
+            .prepare(
+                "UPDATE downloads SET state = 'paused', error = NULL
+                 WHERE state = 'queued' AND automatic = 0 RETURNING json",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, 'true')",
+            [ALL_PAUSED_KEY],
+        )?;
+        all_paused_in(&tx)?; // nothing was there to pause: no mark
+        tx.commit()?;
+        Ok(paused
+            .iter()
+            .filter_map(|j| serde_json::from_str(j).ok())
+            .collect())
+    }
+
+    /// The end of "pause all" for lists that follow themselves.
+    pub fn download_resume_lists(&self) -> anyhow::Result<()> {
+        self.conn()
+            .execute("DELETE FROM settings WHERE key = ?1", [ALL_PAUSED_KEY])?;
+        Ok(())
     }
 
     pub fn download_progress(
@@ -721,10 +780,22 @@ impl Store {
     /// liked songs (the collection's flag), restricted to downloadable `provider` tracks and to
     /// songs the user did not remove. A list that is gone or whose members are all known is
     /// not reported. Lists of other devices are read by the app
-    /// ([`Self::download_collections_followed_elsewhere`]).
+    /// ([`Self::download_collections_followed_elsewhere`]). Nothing while "pause all" holds.
+    ///
+    /// On a phone the liked collection gains the phone's own likes here; songs only a computer
+    /// likes come as automatic downloads, within their quota (`auto_download.rs`).
     pub fn auto_collections_pending(&self, provider: &str) -> anyhow::Result<Vec<CollectionSync>> {
-        let conn = self.conn();
+        let follows_liked: bool = self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM download_collections
+                           WHERE kind = 'liked' AND auto_download = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        let conn = self.conn_with_computer_likes(follows_liked)?;
         let mut out = Vec::new();
+        if all_paused_in(&conn)? {
+            return Ok(out);
+        }
         let lists: Vec<(i64, String)> = conn
             .prepare(
                 "SELECT p.id, p.name FROM playlists p
@@ -758,12 +829,12 @@ impl Store {
                 });
             }
         }
-        // Songs the liked collection gained go in portions: a computer's whole library that turns
-        // up at once must not become thousands of waiting downloads. More follow as
-        // these finish.
+        // Songs the liked collection gained go in portions: a whole library that turns up at once
+        // must not become thousands of waiting downloads. More follow as these finish. One the
+        // user paused keeps its place: pausing is not finishing.
         let waiting: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM downloads WHERE state IN ('queued', 'downloading')
-               AND automatic = 0",
+            "SELECT COUNT(*) FROM downloads WHERE automatic = 0
+               AND (state IN ('queued', 'downloading') OR state = 'paused' AND followed = 1)",
             [],
             |r| r.get(0),
         )?;
@@ -772,15 +843,15 @@ impl Store {
             .prepare("SELECT id, title FROM download_collections WHERE kind = 'liked' AND auto_download = 1")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        if !liked.is_empty() {
-            crate::phone_likes::computer_likes_ready(&conn, self.phone)?;
+        if !follows_liked {
+            return Ok(out); // (switched on this very moment: the next scan)
         }
         for (id, title) in liked.into_iter().filter(|_| room > 0) {
             let tracks = new_members(
                 &conn,
                 &format!(
                     "WITH {ALL_LIKED} SELECT l.json FROM all_liked l
-                 WHERE l.provider = ?1
+                 WHERE l.provider = ?1 AND l.own
                    AND NOT EXISTS (SELECT 1 FROM download_collection_tracks m
                        WHERE m.kind = 'liked' AND m.id = ?2
                          AND m.provider = l.provider AND m.track_id = l.id)
@@ -843,13 +914,11 @@ impl Store {
         complete: bool,
     ) -> anyhow::Result<Vec<Track>> {
         let now = self.now();
-        let mut conn = self.conn();
+        let mut conn = self.conn_with_computer_likes(kind == CollectionKind::Liked)?;
         let tx = conn.transaction()?;
-        if !follows(&tx, kind, id)? {
+        // (`title`: found by a scan, which "pause all" may have overtaken)
+        if !follows(&tx, kind, id)? || title.is_some() && all_paused_in(&tx)? {
             return Ok(Vec::new());
-        }
-        if kind == CollectionKind::Liked {
-            crate::phone_likes::computer_likes_ready(&tx, self.phone)?;
         }
         if let Some(title) = title {
             tx.execute(
@@ -924,7 +993,7 @@ impl Store {
             let mut in_liked = tx.prepare(if kind == CollectionKind::Liked {
                 "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2
                  UNION ALL
-                 SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2"
+                 SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2 AND own"
             } else {
                 "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2"
             })?;

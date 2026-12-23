@@ -1104,9 +1104,10 @@ impl Store {
             fail_dependents_in(&tx, host_id, list)?;
         }
         // What the answer means for the songs whose last word it settles: a like that was taken,
-        // the computer's list counts; an unlike not taken, what the computer shows does not. (An
-        // unlike that was taken changes nothing here: the song may be hidden since, by a later
-        // unlike this computer was not told of.)
+        // the computer's list counts; an unlike not taken, what the computer shows does not. An
+        // unlike that was taken ends what hid the song before it, or for giving it up; not a
+        // later unlike this computer was not told of. "Taken before" is no proof (a like sent
+        // twice may have gone in after it).
         for r in results {
             let Some(row) = in_flight
                 .get(&r.op_id)
@@ -1119,6 +1120,14 @@ impl Store {
                 OpStatus::Applied | OpStatus::AlreadyApplied => {
                     let hidden = row.set.is_some().then_some(false);
                     note_in(&tx, host_id, &row.key, hidden, now)?;
+                    if row.set.is_none() && r.status == OpStatus::Applied {
+                        tx.execute(
+                            "UPDATE lan_like_notes SET hidden = 0
+                             WHERE host_id = ?1 AND provider = ?2 AND song_id = ?3
+                               AND hidden_from <= ?4",
+                            params![host_id, row.key.0, row.key.1, row.seq],
+                        )?;
+                    }
                 }
                 OpStatus::Dropped | OpStatus::Rejected if row.set.is_none() => {
                     hide_in(&tx, host_id, &row.key, now)?;
@@ -1325,7 +1334,9 @@ impl Store {
 
     /// The mirrored likes with the overlay folded in (newest first).
     pub fn lan_effective_likes(&self, host_id: &str, limit: usize) -> anyhow::Result<Vec<String>> {
-        effective_likes_in(&self.conn(), host_id, limit)
+        // Folded after the connection is free again: a long list takes a while.
+        let read = LikesRead::of(&self.conn(), host_id)?;
+        Ok(read.fold(limit))
     }
 
     /// The mirrored entries of a playlist with the overlay folded in, with their ids.
@@ -1709,47 +1720,106 @@ fn overlay_ops_in(conn: &rusqlite::Connection, host_id: &str) -> Vec<LibraryOp> 
     rows.flatten().filter_map(|p| op_of_payload(&p)).collect()
 }
 
-/// [`Store::lan_effective_likes`] on a connection the caller already holds.
-pub(crate) fn effective_likes_in(
-    conn: &rusqlite::Connection,
-    host_id: &str,
-    limit: usize,
-) -> anyhow::Result<Vec<String>> {
-    let mut list: Vec<String> = conn
-        .prepare_cached(
-            "SELECT entry_json FROM lan_mirror_likes
-             WHERE host_id = ?1
-               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
-             ORDER BY position LIMIT ?2",
-        )?
-        .query_map(
-            params![host_id, i64::try_from(Store::MAX_MIRROR_LIKES)?],
-            |r| r.get(0),
-        )?
-        .collect::<Result<_, _>>()?;
-    for op in overlay_ops_in(conn, host_id) {
-        match op {
-            LibraryOp::LikeSet { track } => {
-                let key = song_key(&track.key());
-                if !list.iter().any(|j| key_of_entry(j).as_ref() == Some(&key))
-                    && let Ok(j) = serde_json::to_string(&entry_of_op_track(&track))
-                {
-                    list.insert(0, j);
+/// Everything a host's likes are made of, read at one moment.
+pub(crate) struct LikesRead {
+    /// The mirrored list, newest first.
+    list: Vec<String>,
+    ops: Vec<LibraryOp>,
+    hidden: HashSet<SongKey>,
+}
+
+impl LikesRead {
+    pub(crate) fn of(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result<LikesRead> {
+        Ok(LikesRead {
+            list: conn
+                .prepare_cached(
+                    "SELECT entry_json FROM lan_mirror_likes
+                     WHERE host_id = ?1
+                       AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts
+                                           WHERE host_id = ?1)
+                     ORDER BY position LIMIT ?2",
+                )?
+                .query_map(
+                    params![host_id, i64::try_from(Store::MAX_MIRROR_LIKES)?],
+                    |r| r.get(0),
+                )?
+                .collect::<Result<_, _>>()?,
+            ops: overlay_ops_in(conn, host_id)
+                .into_iter()
+                .filter(|op| matches!(op, LibraryOp::LikeSet { .. } | LibraryOp::LikeUnset { .. }))
+                .collect(),
+            hidden: hidden_songs_in(conn, host_id)?,
+        })
+    }
+
+    /// The list with the waiting likes and unlikes folded in and the hidden songs left out,
+    /// newest first. Every entry of the list is looked into once, however many ops wait.
+    pub(crate) fn fold(self, limit: usize) -> Vec<String> {
+        let limit = limit.min(Store::MAX_MIRROR_LIKES);
+        let mut list = self.list;
+        if self.ops.is_empty() && self.hidden.is_empty() {
+            list.truncate(limit);
+            return list;
+        }
+        let keys: Vec<Option<SongKey>> = list.iter().map(|j| key_of_entry(j)).collect();
+        // Songs in the list whose entry still counts, and the likes made on top of it.
+        let mut listed: HashSet<&SongKey> = keys.iter().flatten().collect();
+        let mut added: std::collections::HashMap<SongKey, (usize, String)> = Default::default();
+        for (i, op) in self.ops.iter().enumerate() {
+            match op {
+                LibraryOp::LikeSet { track } => {
+                    let key = song_key(&track.key());
+                    if !listed.contains(&key)
+                        && !added.contains_key(&key)
+                        && let Ok(j) = serde_json::to_string(&entry_of_op_track(track))
+                    {
+                        added.insert(key, (i, j));
+                    }
                 }
+                LibraryOp::LikeUnset { track } => {
+                    let key = song_key(track);
+                    listed.remove(&key);
+                    added.remove(&key);
+                }
+                _ => {}
             }
-            LibraryOp::LikeUnset { track } => {
-                let key = song_key(&track);
-                list.retain(|j| key_of_entry(j).as_ref() != Some(&key));
-            }
-            _ => {}
+        }
+        let mut added: Vec<(usize, String)> = added
+            .into_iter()
+            .filter(|(key, _)| !self.hidden.contains(key))
+            .map(|(_, a)| a)
+            .collect();
+        added.sort_unstable_by_key(|(i, _)| std::cmp::Reverse(*i));
+        let kept = list.into_iter().zip(&keys).filter(|(_, key)| {
+            key.as_ref()
+                .is_none_or(|k| listed.contains(k) && !self.hidden.contains(k))
+        });
+        added
+            .into_iter()
+            .map(|(_, j)| j)
+            .chain(kept.map(|(j, _)| j))
+            .take(limit)
+            .collect()
+    }
+}
+
+/// The songs liked on this phone that a computer was, or will be, told of: a like of them is in
+/// the outbox, or was sent lately. What else a computer's list holds comes from the computer.
+pub(crate) fn told_likes_in(conn: &rusqlite::Connection) -> anyhow::Result<HashSet<SongKey>> {
+    let mut songs: HashSet<SongKey> = conn
+        .prepare_cached("SELECT provider, song_id FROM lan_like_notes WHERE hidden = 0")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let payloads: Vec<String> = conn
+        .prepare_cached("SELECT payload_json FROM lan_outbox WHERE kind = 'like_set'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for op in payloads.iter().filter_map(|p| op_of_payload(p)) {
+        if let LibraryOp::LikeSet { track } = op {
+            songs.insert(song_key(&track.key()));
         }
     }
-    let hidden = hidden_songs_in(conn, host_id)?;
-    if !hidden.is_empty() {
-        list.retain(|j| key_of_entry(j).is_none_or(|k| !hidden.contains(&k)));
-    }
-    list.truncate(limit.min(Store::MAX_MIRROR_LIKES));
-    Ok(list)
+    Ok(songs)
 }
 
 /// A YouTube Music song of a computer's list as the phone holds its own songs.
@@ -1813,7 +1883,7 @@ fn is_last_word(rows: &[LikeRow], row: &LikeRow) -> bool {
 // - a note is deleted in one place, `forget_notes_in`, when the computer's own list has settled
 //   the matter (and with the computer).
 
-/// Writes the note on a song; `hidden`: `None` leaves it as it is.
+/// Writes the note on a song that is not hidden any more; `hidden`: `None` leaves it as it is.
 fn note_in(
     tx: &rusqlite::Transaction<'_>,
     host_id: &str,
@@ -1839,12 +1909,36 @@ fn hide_in(
     key: &SongKey,
     now: i64,
 ) -> anyhow::Result<()> {
+    let next: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'lan_outbox'",
+        [],
+        |r| r.get(0),
+    )?;
+    hide_from_in(tx, host_id, key, now, next)
+}
+
+/// [`hide_in`] until the computer takes an unlike whose `seq` is `from` or higher: one the user
+/// makes later, or the very one that was given up and is tried again.
+fn hide_from_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    key: &SongKey,
+    now: i64,
+    from: i64,
+) -> anyhow::Result<()> {
     for row in like_rows_in(tx, host_id)? {
         if row.key == *key && row.set.is_some() {
             delete_in(tx, row.seq)?;
         }
     }
-    note_in(tx, host_id, key, Some(true), now)
+    tx.execute(
+        "INSERT INTO lan_like_notes (host_id, provider, song_id, hidden, noted_at, hidden_from)
+         VALUES (?1, ?2, ?3, 1, ?4, ?5)
+         ON CONFLICT DO UPDATE SET hidden = 1, noted_at = ?4,
+             hidden_from = CASE hidden WHEN 1 THEN MAX(COALESCE(hidden_from, ?5), ?5) ELSE ?5 END",
+        params![host_id, key.0, key.1, now, from],
+    )?;
+    Ok(())
 }
 
 /// The note on a song: `Some(hidden)`.
@@ -2282,7 +2376,7 @@ fn drop_covered_in(
 /// Too many tries for the ops `seqs` (no longer in flight). A like becomes the phone's own and is
 /// not tried again.
 /// Anything else stays failed and can be tried again ([`Store::lan_outbox_retry_failed`]), with
-/// what is known about its outcome. Returns how many likes were kept.
+/// what is known about its outcome; an unlike hides its song until it is taken after all. Returns how many likes were kept.
 fn give_up_in(
     tx: &rusqlite::Transaction<'_>,
     host_id: &str,
@@ -2294,21 +2388,52 @@ fn give_up_in(
     }
     let rows = like_rows_in(tx, host_id)?;
     let kept = keep_last_likes_in(tx, host_id, &rows, seqs, now)?;
+    // A given-up like the computer may have all the same, with an unlike behind it that was sent,
+    // too: the computer may have taken them the other way round and nobody would hear of it. The
+    // unlike goes out as a new op.
+    for last in rows
+        .iter()
+        .filter(|r| r.set.is_none() && r.sent && !seqs.contains(&r.seq) && is_last_word(&rows, r))
+    {
+        if last.at == At::Waiting
+            && rows
+                .iter()
+                .any(|r| r.key == last.key && r.set.is_some() && r.sent && seqs.contains(&r.seq))
+        {
+            let payload: String = tx.query_row(
+                "SELECT payload_json FROM lan_outbox WHERE seq = ?1",
+                [last.seq],
+                |r| r.get(0),
+            )?;
+            let mut raw: RawOp = serde_json::from_str(&payload)?;
+            raw.op_id = uuid_in(tx)?;
+            tx.execute(
+                "UPDATE lan_outbox SET op_id = ?1, payload_json = ?2, sent_once = 0,
+                        answer_unknown = 0
+                 WHERE seq = ?3",
+                params![raw.op_id, serde_json::to_string(&raw)?, last.seq],
+            )?;
+        }
+    }
     let mut never_made: Vec<String> = Vec::new();
     for seq in seqs {
         let row = rows.iter().find(|r| r.seq == *seq);
         if let Some(r) = row.filter(|r| r.set.is_none() && is_last_word(&rows, r)) {
-            hide_in(tx, host_id, &r.key, now)?;
+            hide_from_in(tx, host_id, &r.key, now, r.seq)?;
         }
         match row.filter(|r| kept.contains(&r.key)) {
             Some(_) => delete_in(tx, *seq)?,
             None => {
-                let payload: String = tx.query_row(
-                    "UPDATE lan_outbox SET state = 'failed', last_error = 'protocol'
+                let payload: Option<String> = tx
+                    .query_row(
+                        "UPDATE lan_outbox SET state = 'failed', last_error = 'protocol'
                      WHERE seq = ?1 RETURNING payload_json",
-                    [seq],
-                    |r| r.get(0),
-                )?;
+                        [seq],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                // (gone already: a like that the given-up unlike behind it took back)
+                let Some(payload) = payload else { continue };
                 // A list whose create was given up is never made: what names it fails with it
                 // (otherwise the adds would go on alone and be refused by the computer).
                 if let Some(LibraryOp::PlaylistCreate { client_uid, .. }) = op_of_payload(&payload)
@@ -3940,6 +4065,79 @@ mod tests {
         let _ = now;
     }
 
+    /// The fold before it looked into each entry only once: the meaning of the list.
+    fn fold_one_by_one(read: &LikesRead, limit: usize) -> Vec<String> {
+        let mut list = read.list.clone();
+        for op in &read.ops {
+            match op {
+                LibraryOp::LikeSet { track } => {
+                    let key = song_key(&track.key());
+                    if !list.iter().any(|j| key_of_entry(j).as_ref() == Some(&key)) {
+                        let j = serde_json::to_string(&entry_of_op_track(track)).unwrap();
+                        list.insert(0, j);
+                    }
+                }
+                LibraryOp::LikeUnset { track } => {
+                    let key = song_key(track);
+                    list.retain(|j| key_of_entry(j).as_ref() != Some(&key));
+                }
+                _ => {}
+            }
+        }
+        list.retain(|j| key_of_entry(j).is_none_or(|k| !read.hidden.contains(&k)));
+        list.truncate(limit);
+        list
+    }
+
+    #[test]
+    fn the_folded_likes_are_the_same_as_one_op_at_a_time() {
+        let mut x = 88_172_645_463_325_252u64;
+        let mut below = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as usize % n
+        };
+        for round in 0..4000 {
+            let songs = 1 + below(9);
+            let mut track = |marker: &str| {
+                let n = below(songs);
+                if below(4) == 0 {
+                    OpTrack::HostLocal {
+                        track_id: format!("yerel{n}"),
+                    }
+                } else {
+                    OpTrack::Ytmusic {
+                        id: format!("vid{n:08}"),
+                        title: format!("{marker} {n}"),
+                        artists: vec![],
+                        album: None,
+                        duration_ms: None,
+                    }
+                }
+            };
+            let list = (0..round % 11)
+                .map(|i| match i {
+                    7 => "okunamaz".to_string(), // stays, whatever it is
+                    _ => serde_json::to_string(&entry_of_op_track(&track("liste"))).unwrap(),
+                })
+                .collect();
+            let songs: Vec<OpTrack> = (0..round % 13).map(|i| track(&format!("{i}"))).collect();
+            let hidden = (0..round % 4).map(|_| song_key(&track("").key())).collect();
+            let ops = songs
+                .into_iter()
+                .map(|track| match below(2) {
+                    0 => LibraryOp::LikeSet { track },
+                    _ => LibraryOp::LikeUnset { track: track.key() },
+                })
+                .collect();
+            let read = LikesRead { list, ops, hidden };
+            let limit = if below(3) == 0 { below(5) } else { 100 };
+            let before = fold_one_by_one(&read, limit);
+            assert_eq!(read.fold(limit), before, "tur {round}");
+        }
+    }
+
     /// G1: `dropped` means the computer did not take the like: it stays with the phone.
     #[test]
     fn a_dropped_like_becomes_the_phones_own() {
@@ -3957,6 +4155,45 @@ mod tests {
         .unwrap();
         assert!(kinds(&s).is_empty());
         assert_eq!(own(&s), ["Şarkı 1"]);
+    }
+
+    /// Tried again after it was given up: only an unlike the computer takes now, and that is the
+    /// user's last one, ends the hiding. And a like and its unlike given up together do not fail.
+    #[test]
+    fn only_the_last_unlike_taken_now_ends_the_hiding() {
+        for (status, unliked_later, hidden) in [
+            (OpStatus::Applied, false, false),
+            (OpStatus::AlreadyApplied, false, true),
+            (OpStatus::Applied, true, true),
+        ] {
+            let (s, now) = setup();
+            let key = song_key(&song(1).key());
+            put(&s, like(1));
+            assert_eq!(send(&s).len(), 1);
+            let id = put(&s, unlike(1));
+            s.lan_outbox_recover().unwrap();
+            now.fetch_add(600, Ordering::SeqCst);
+            let ids = send(&s);
+            assert_eq!(ids.len(), 2);
+            s.conn()
+                .execute("UPDATE lan_outbox SET attempts = ?1", [MAX_ATTEMPTS])
+                .unwrap();
+            s.lan_outbox_retry_later(HOST, &ids, true, false).unwrap();
+            assert_eq!(kinds(&s), ["like_unset"]);
+            assert_eq!(note_of_in(&s.conn(), HOST, &key).unwrap(), Some(true));
+            assert_eq!(s.lan_outbox_retry_failed(HOST).unwrap(), 1);
+            assert_eq!(send(&s), [id.as_str()]);
+            if unliked_later {
+                let mut conn = s.conn();
+                let tx = conn.transaction().unwrap();
+                hide_like_in(&tx, HOST, &key, 5).unwrap();
+                tx.commit().unwrap();
+            }
+            let answer = [result(&id, status, None)];
+            s.lan_outbox_apply_response(HOST, std::slice::from_ref(&id), &answer, 1, "g", 1)
+                .unwrap();
+            assert_eq!(note_of_in(&s.conn(), HOST, &key).unwrap(), Some(hidden));
+        }
     }
 
     /// G2a: the computer says it applied the like and that nothing changed. The like stays in

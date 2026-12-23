@@ -7,13 +7,15 @@
 //! writes: a pairing that changes in the same moment can neither lose the tap nor send it to the
 //! wrong computer.
 
+use std::collections::{HashMap, HashSet};
+
 use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
 use crate::lan_outbox::{
-    EnqueueError, effective_likes_in, enqueue_ops_in, hide_like_in, may_have_like_in,
-    shows_like_in, song_key, yt_track,
+    EnqueueError, LikesRead, enqueue_ops_in, hide_like_in, may_have_like_in, shows_like_in,
+    song_key, told_likes_in, yt_track,
 };
 use crate::library_ops::{LibraryOp, OpTrack};
 
@@ -138,69 +140,193 @@ impl Store {
     }
 }
 
-/// Fills `temp.computer_likes` (private to this connection) with the songs the phone shows as
-/// liked because a computer has them, or gets them: what a query about "the liked songs" has to
-/// look at besides `liked`. Only YouTube Music songs (a computer's own files are kept offline in
-/// their own way). Rebuilt only when something it is made from changed. On a desktop it stays
-/// empty: there only the own likes count.
-pub(crate) fn computer_likes_ready(conn: &rusqlite::Connection, phone: bool) -> anyhow::Result<()> {
-    conn.execute_batch(
-        "CREATE TEMP TABLE IF NOT EXISTS computer_likes (
-             provider TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, place INTEGER NOT NULL,
-             PRIMARY KEY (provider, id)) WITHOUT ROWID;
-         CREATE TEMP TABLE IF NOT EXISTS computer_likes_state (made_from TEXT NOT NULL);",
-    )?;
-    if !phone {
-        return Ok(());
+// ----- temp.computer_likes -----
+//
+// The songs the phone shows as liked because a computer has them, or gets them: what a query about
+// "the liked songs" has to look at besides `liked`. Private to the connection. Only YouTube Music
+// songs (a computer's own files are kept offline in their own way). `own`: liked on this phone, the
+// computer only keeps it. Brought up to date only when something it is made from changed, and only
+// when somebody asks; a desktop never does.
+
+/// What the table is made of, read at one moment.
+struct ComputerLikes {
+    made_from: String,
+    hosts: Vec<LikesRead>,
+    told: HashSet<(String, String)>,
+    /// The table as it is: song -> (json, own).
+    old: HashMap<String, (String, bool)>,
+}
+
+/// The rows to write: most changes are about one song of a long list.
+struct Changes {
+    made_from: String,
+    put: Vec<(Track, String, bool)>,
+    gone: Vec<String>,
+}
+
+impl ComputerLikes {
+    /// `None`: the table is up to date.
+    fn read(conn: &rusqlite::Connection) -> anyhow::Result<Option<ComputerLikes>> {
+        let made_from = made_from_in(conn)?;
+        let before: Option<String> = conn
+            .query_row("SELECT made_from FROM computer_likes_state", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if before.as_ref() == Some(&made_from) {
+            return Ok(None);
+        }
+        let hosts: Vec<String> = conn
+            .prepare("SELECT host_id FROM lan_hosts ORDER BY host_id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(Some(ComputerLikes {
+            made_from,
+            hosts: hosts
+                .iter()
+                .map(|h| LikesRead::of(conn, h))
+                .collect::<Result<_, _>>()?,
+            told: told_likes_in(conn)?,
+            old: conn
+                .prepare("SELECT id, json, own FROM computer_likes")?
+                .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+                .collect::<Result<_, _>>()?,
+        }))
     }
-    let made_from: String = conn.query_row(
+
+    /// The long part, without a connection.
+    fn changes(mut self) -> anyhow::Result<Changes> {
+        let mut seen = HashSet::new();
+        let mut put = Vec::new();
+        for json in self
+            .hosts
+            .into_iter()
+            .flat_map(|h| h.fold(Store::MAX_MIRROR_LIKES))
+        {
+            let Some(track) = yt_track(&json) else {
+                continue;
+            };
+            if !seen.insert(track.id.clone()) {
+                continue;
+            }
+            let json = serde_json::to_string(&track)?;
+            let own = self
+                .told
+                .contains(&(track.provider.clone(), track.id.clone()));
+            if self.old.remove(&track.id).as_ref() != Some(&(json.clone(), own)) {
+                put.push((track, json, own));
+            }
+        }
+        Ok(Changes {
+            made_from: self.made_from,
+            put,
+            gone: self.old.into_keys().collect(),
+        })
+    }
+}
+
+impl Changes {
+    /// Writes at most `max` rows; true once the table is complete. Until then it has no state, so
+    /// nobody takes it for up to date.
+    fn write(&mut self, conn: &rusqlite::Connection, max: usize) -> anyhow::Result<bool> {
+        conn.execute("DELETE FROM computer_likes_state", [])?;
+        let mut gone = conn.prepare("DELETE FROM computer_likes WHERE id = ?1")?;
+        for id in self.gone.drain(..self.gone.len().min(max)) {
+            gone.execute([id])?;
+        }
+        let last: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(place), 0) FROM computer_likes",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut put = conn.prepare(
+            "INSERT INTO computer_likes (provider, id, json, own, place)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT DO UPDATE SET json = excluded.json, own = excluded.own",
+        )?;
+        for (place, (track, json, own)) in
+            (last + 1..).zip(self.put.drain(..self.put.len().min(max)))
+        {
+            put.execute(params![track.provider, track.id, json, own, place])?;
+        }
+        if !self.gone.is_empty() || !self.put.is_empty() {
+            return Ok(false);
+        }
+        conn.execute(
+            "INSERT INTO computer_likes_state (made_from) VALUES (?1)",
+            [&self.made_from],
+        )?;
+        Ok(true)
+    }
+}
+
+/// Changes whenever one of the things the table is made from does.
+fn made_from_in(conn: &rusqlite::Connection) -> anyhow::Result<String> {
+    Ok(conn.query_row(
         "SELECT COALESCE((SELECT group_concat(host_id || ' ' || COALESCE(active_snapshot, 0) || ' '
                               || account_home || ' ' || device_applied_seq) FROM lan_hosts), '')
              || '/' || COALESCE((SELECT group_concat(seq || state || op_id
                               || COALESCE(acked_host_seq, '')) FROM lan_outbox
                               WHERE kind IN ('like_set', 'like_unset')), '')
-             || '/' || COALESCE((SELECT group_concat(host_id || provider || song_id)
-                              FROM lan_like_notes WHERE hidden = 1), '')",
+             || '/' || COALESCE((SELECT group_concat(host_id || provider || song_id || hidden)
+                              FROM lan_like_notes), '')",
         [],
         |r| r.get(0),
-    )?;
-    let before: Option<String> = conn
-        .query_row("SELECT made_from FROM computer_likes_state", [], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    if before.as_ref() == Some(&made_from) {
-        return Ok(());
+    )?)
+}
+
+fn make_tables(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    Ok(conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS computer_likes (
+             provider TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, place INTEGER NOT NULL,
+             own INTEGER NOT NULL, PRIMARY KEY (provider, id)) WITHOUT ROWID;
+         CREATE TEMP TABLE IF NOT EXISTS computer_likes_state (made_from TEXT NOT NULL);",
+    )?)
+}
+
+/// Brings the table up to date on a connection the caller holds. Prefer
+/// [`Store::conn_with_computer_likes`]: this one keeps everybody waiting while it computes.
+pub(crate) fn computer_likes_ready(conn: &rusqlite::Connection, phone: bool) -> anyhow::Result<()> {
+    make_tables(conn)?;
+    if phone && let Some(read) = ComputerLikes::read(conn)? {
+        read.changes()?.write(conn, usize::MAX)?;
     }
-    let hosts: Vec<String> = conn
-        .prepare("SELECT host_id FROM lan_hosts ORDER BY host_id")?
-        .query_map([], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    conn.execute_batch("DELETE FROM computer_likes; DELETE FROM computer_likes_state;")?;
-    let mut place = 0i64;
-    for host in hosts {
-        for json in effective_likes_in(conn, &host, Store::MAX_MIRROR_LIKES)? {
-            let Some(track) = yt_track(&json) else {
-                continue;
-            };
-            place += 1;
-            conn.prepare_cached(
-                "INSERT OR IGNORE INTO computer_likes (provider, id, json, place)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )?
-            .execute(params![
-                track.provider,
-                track.id,
-                serde_json::to_string(&track)?,
-                place
-            ])?;
+    Ok(())
+}
+
+impl Store {
+    /// The connection, with `temp.computer_likes` up to date if `wanted` (else the table is only
+    /// there: the query must not count on it). What takes long happens while others may use the
+    /// connection.
+    pub(crate) fn conn_with_computer_likes(
+        &self,
+        wanted: bool,
+    ) -> anyhow::Result<std::sync::MutexGuard<'_, rusqlite::Connection>> {
+        let conn = self.conn();
+        make_tables(&conn)?;
+        if !self.phone || !wanted {
+            return Ok(conn);
+        }
+        let Some(read) = ComputerLikes::read(&conn)? else {
+            return Ok(conn);
+        };
+        drop(conn);
+        let mut changes = read.changes()?;
+        loop {
+            let conn = self.conn();
+            // (Written by somebody else meanwhile, from the same things: the same rows again.)
+            if made_from_in(&conn)? != changes.made_from {
+                computer_likes_ready(&conn, true)?;
+                return Ok(conn);
+            }
+            if changes.write(&conn, 1000)? {
+                return Ok(conn);
+            }
+            // Whoever waits for the connection gets it between two parts of a long list.
+            drop(conn);
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
-    conn.execute(
-        "INSERT INTO computer_likes_state (made_from) VALUES (?1)",
-        [&made_from],
-    )?;
-    Ok(())
 }
 
 fn liked_in(conn: &rusqlite::Connection, track: &Track) -> anyhow::Result<bool> {

@@ -411,11 +411,12 @@ const ENSURED_INDEXES: &[&str] = &[
 const ENSURED_TABLES: &[&str] = &[
     // What the phone knows about a song and a computer beyond the computer's list and the outbox:
     // a like of it was sent there, and `hidden`, it was unliked here without the computer taking
-    // that (rules: "notes" in `lan_outbox`).
+    // that (rules: "notes" in `lan_outbox`); `hidden_from`: until
+    // the computer takes an unlike with this `seq` or a later one.
     "CREATE TABLE IF NOT EXISTS lan_like_notes (
         host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
         provider TEXT NOT NULL, song_id TEXT NOT NULL,
-        hidden INTEGER NOT NULL DEFAULT 0, noted_at INTEGER NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0, noted_at INTEGER NOT NULL, hidden_from INTEGER,
         PRIMARY KEY (host_id, provider, song_id)
     ) WITHOUT ROWID;",
     "CREATE TABLE IF NOT EXISTS audio_cache_tracks (

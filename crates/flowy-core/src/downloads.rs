@@ -424,7 +424,8 @@ impl DownloadManager {
     }
 
     /// Removes a downloaded collection (and with it the list's automatic follow-up); its
-    /// tracks that belong to no other downloaded collection are removed too. The record goes
+    /// tracks that belong to no other downloaded collection are removed too, and with the liked
+    /// songs the automatic downloads a computer's likes brought. The record goes
     /// under the same lock the follow-up takes, so a scan running at this moment cannot
     /// record the collection again.
     pub fn remove_collection(&self, kind: CollectionKind, id: &str) {
@@ -440,7 +441,7 @@ impl DownloadManager {
             orphans
         };
         // Only the song keys are needed: no read of every row.
-        let tracks: Vec<Track> = orphans
+        let mut tracks: Vec<Track> = orphans
             .into_iter()
             .map(|(provider, id)| Track {
                 provider,
@@ -454,6 +455,14 @@ impl DownloadManager {
                 view_count: None,
             })
             .collect();
+        if kind == CollectionKind::Liked {
+            tracks.extend(
+                self.inner
+                    .store
+                    .auto_downloads_of_computer_likes()
+                    .unwrap_or_default(),
+            );
+        }
         self.remove_batch(&tracks, false);
         // Tracks shared with another collection stay, so no per-track event may follow.
         let _ = self
@@ -523,10 +532,16 @@ impl DownloadManager {
                 }
             }
             None => {
-                for t in st
-                    .download_move_all(DownloadState::Queued, DownloadState::Paused)
-                    .unwrap_or_default()
-                {
+                // Under the lock a scan queues songs with: none slips in behind this.
+                let paused = {
+                    let _guard = self
+                        .inner
+                        .auto_lock
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    st.download_pause_all().unwrap_or_default()
+                };
+                for t in paused {
                     self.emit_row(&t.provider, &t.id);
                 }
                 // Automatic downloads are not the user's queue: they are left running.
@@ -547,6 +562,9 @@ impl DownloadManager {
                 .map(|r| vec![r.track])
                 .unwrap_or_default(),
             None => {
+                // Followed lists go on, too.
+                let _ = st.download_resume_lists();
+                self.inner.scan_dirty.store(true, Ordering::SeqCst);
                 let mut v = st
                     .download_move_all(DownloadState::Paused, DownloadState::Queued)
                     .unwrap_or_default();
@@ -1936,6 +1954,7 @@ mod tests {
     /// A provider that answers each song with a stream (served by a local server) or an
     /// error, and counts the requests.
     struct Fake {
+        id: &'static str,
         kind: ErrorKind,
         streams: Mutex<HashMap<String, AudioStream>>,
         calls: AtomicUsize,
@@ -1944,11 +1963,12 @@ mod tests {
     #[async_trait::async_trait]
     impl AudioProvider for Fake {
         fn id(&self) -> &str {
-            "fake"
+            self.id
         }
         async fn resolve_streams(&self, t: &Track) -> ProviderResult<Vec<AudioStream>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            let found = self.streams.lock().unwrap().get(&t.id).cloned();
+            let streams = self.streams.lock().unwrap();
+            let found = streams.get(&t.id).or_else(|| streams.get("*")).cloned();
             match found {
                 Some(s) => Ok(vec![s]),
                 None => Err(ProviderError::new(self.kind, "stub")),
@@ -1984,10 +2004,14 @@ mod tests {
 
     /// An `Inner` without worker threads: the tests drive it step by step.
     fn rig() -> Rig {
+        rig_with(Store::open_in_memory().unwrap(), "fake")
+    }
+
+    fn rig_with(store: Store, provider: &'static str) -> Rig {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open_in_memory().unwrap();
         let media = MediaCache::open(dir.path().to_path_buf(), store.clone()).unwrap();
         let provider = Arc::new(Fake {
+            id: provider,
             kind: ErrorKind::Network,
             streams: Mutex::new(HashMap::new()),
             calls: AtomicUsize::new(0),
@@ -2663,6 +2687,163 @@ mod tests {
         r.inner.scan_dirty.store(true, Ordering::SeqCst);
         r.inner.reconcile_auto();
         assert!(r.store.download_get("fake", "d").is_none());
+    }
+
+    #[test]
+    fn pausing_everything_stops_the_followed_likes_until_they_are_resumed() {
+        let r = rig();
+        let dm = DownloadManager {
+            inner: r.inner.clone(),
+        };
+        for i in 0..180 {
+            r.store.like(&track(&format!("song{i:03}"))).unwrap();
+        }
+        r.store
+            .download_collection_add(CollectionKind::Liked, "liked", "Beğenilenler", &[])
+            .unwrap();
+        let scan = || {
+            r.inner.scan_dirty.store(true, Ordering::SeqCst);
+            r.inner.reconcile_auto();
+        };
+        let count = |state: DownloadState| {
+            let rows = r.store.downloads_list().unwrap();
+            rows.iter().filter(|d| d.state == state).count()
+        };
+        scan();
+        assert_eq!(count(DownloadState::Queued), 50);
+        dm.pause(None);
+        r.drain();
+        assert_eq!(
+            (
+                count(DownloadState::Queued),
+                count(DownloadState::Paused),
+                r.calls()
+            ),
+            (0, 50, 0),
+            "nothing new is queued behind a paused portion"
+        );
+        // The songs that were done before leave no room either.
+        dm.resume(None);
+        let done = |id: &str| {
+            r.store
+                .download_set_state("fake", id, DownloadState::Done, None)
+                .unwrap();
+        };
+        for i in 0..20 {
+            done(&format!("song{i:03}"));
+        }
+        dm.pause(None);
+        r.drain();
+        assert_eq!(count(DownloadState::Queued), 0);
+        assert_eq!(count(DownloadState::Paused), 30);
+        // One song resumed by itself: only that one.
+        dm.resume(Some(&track("song030")));
+        scan();
+        assert_eq!(count(DownloadState::Queued), 1);
+        // Everything resumed: the list goes on.
+        dm.resume(None);
+        scan();
+        assert_eq!(count(DownloadState::Queued), 50);
+        // One song paused by itself holds its own place only.
+        dm.pause(Some(&track("song040")));
+        done("song041");
+        scan();
+        assert_eq!(count(DownloadState::Queued), 49);
+        assert_eq!(count(DownloadState::Paused), 1);
+    }
+
+    #[test]
+    fn a_computers_library_comes_to_a_followed_phone_within_the_quota_only() {
+        // 40 likes downloaded and followed long before; then the phone shows the 4000 of a
+        // computer. They must not fill it.
+        let store = Store::open_in_memory().unwrap().with_phone(true);
+        let r = rig_with(store, YTMUSIC);
+        let song = |n: usize| Track {
+            provider: YTMUSIC.into(),
+            duration_ms: Some(1000),
+            ..track(&format!("song{n:07}"))
+        };
+        r.store.set(AUTO_QUOTA_KEY, &160_000u64).unwrap(); // ten songs
+        r.serve("*", 16_000, true);
+        let own: Vec<Track> = (0..40).map(song).collect();
+        for t in &own {
+            r.store.like(t).unwrap();
+        }
+        r.store
+            .download_collection_add(CollectionKind::Liked, "liked", "Beğenilenler", &own)
+            .unwrap();
+        let host = "11111111-1111-4111-8111-111111111111";
+        r.store
+            .lan_host_put(&flowy_store::LanHostRecord {
+                host_id: host.into(),
+                label: "PC".into(),
+                address: "127.0.0.1".into(),
+                port: 1,
+                fingerprint: "f".into(),
+                device_id: "d".into(),
+                paired_at: 1,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+        let snap = r.store.lan_mirror_begin(host).unwrap();
+        for n in 20..4020 {
+            let entry = flowy_store::LanEntry::Ref {
+                provider: YTMUSIC.into(),
+                id: song(n).id,
+                title: "t".into(),
+                artists: vec![],
+                album: None,
+                duration_ms: Some(1000),
+            };
+            r.store
+                .lan_mirror_put_like(
+                    host,
+                    snap,
+                    n as i64,
+                    &serde_json::to_string(&entry).unwrap(),
+                )
+                .unwrap();
+        }
+        r.store.lan_mirror_activate(host, snap, 1, "d").unwrap();
+        let work = || {
+            for _ in 0..4100 {
+                r.inner.scan_dirty.store(true, Ordering::SeqCst);
+                if !work_once(&r.inner, &r.rt) {
+                    return;
+                }
+            }
+            panic!("the computer's library is downloaded without an end");
+        };
+        let rows = |automatic: bool| {
+            let rows = r.store.downloads_list().unwrap();
+            assert!(
+                rows.iter().all(|d| d.state == DownloadState::Done),
+                "a full quota is no failure and leaves nothing waiting"
+            );
+            rows.iter().filter(|d| d.automatic == automatic).count()
+        };
+        work();
+        assert_eq!((rows(false), rows(true)), (40, 10));
+        assert_eq!(r.store.auto_download_usage(), 160_000);
+        assert_eq!(r.calls(), 50);
+        // The phone's own new like is not held back by the full quota.
+        r.store.like(&song(9000)).unwrap();
+        work();
+        assert_eq!((rows(false), rows(true)), (41, 10));
+        // More quota, more songs.
+        r.store.set(AUTO_QUOTA_KEY, &192_000u64).unwrap();
+        work();
+        assert_eq!((rows(false), rows(true)), (41, 12));
+        // Without the downloaded list its songs go, whoever liked them.
+        let dm = DownloadManager {
+            inner: r.inner.clone(),
+        };
+        dm.remove_collection(CollectionKind::Liked, "liked");
+        work();
+        assert_eq!((rows(false), rows(true)), (0, 0));
     }
 
     #[test]
