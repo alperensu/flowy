@@ -1086,6 +1086,7 @@ impl Store {
             fail_dependents_in(&tx, host_id, list)?;
         }
         drop_superseded_in(&tx, host_id)?;
+        repeat_overtaken_in(&tx, host_id, now)?;
         // `confirmed_seq` moves only from `ops` answers (never from a catalog page).
         tx.execute(
             "UPDATE lan_hosts SET confirmed_seq = MAX(confirmed_seq, ?1), library_gen = ?2
@@ -1657,6 +1658,8 @@ struct LikeRow {
     sent: bool,
     unknown: bool,
     code: String,
+    /// Where the computer's log has it (acknowledged ops).
+    host_seq: Option<i64>,
 }
 
 impl LikeRow {
@@ -1675,10 +1678,11 @@ impl LikeRow {
 
 /// Every like op of a host, oldest first: the last one of a song is the user's last word on it.
 fn like_rows_in(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result<Vec<LikeRow>> {
-    let rows: Vec<(i64, String, String, bool, bool, String)> = conn
+    type Raw = (i64, String, String, bool, bool, String, Option<i64>);
+    let rows: Vec<Raw> = conn
         .prepare(
             "SELECT seq, payload_json, state, sent_once != 0, answer_unknown != 0,
-                    COALESCE(last_error, '')
+                    COALESCE(last_error, ''), acked_host_seq
              FROM lan_outbox
              WHERE host_id = ?1 AND kind IN ('like_set', 'like_unset') ORDER BY seq",
         )?
@@ -1690,12 +1694,13 @@ fn like_rows_in(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result<Ve
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(seq, payload, state, sent, unknown, code)| {
+        .filter_map(|(seq, payload, state, sent, unknown, code, host_seq)| {
             let (key, set) = match op_of_payload(&payload)? {
                 LibraryOp::LikeSet { track } => (song_key(&track.key()), Some(track)),
                 LibraryOp::LikeUnset { track } => (song_key(&track), None),
@@ -1714,6 +1719,7 @@ fn like_rows_in(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result<Ve
                 sent,
                 unknown,
                 code,
+                host_seq,
             })
         })
         .collect())
@@ -1724,6 +1730,7 @@ struct ImportRow {
     seq: i64,
     at_rest: bool,
     sent: bool,
+    host_seq: Option<i64>,
     raw: RawOp,
     items: Vec<OpTrack>,
 }
@@ -1733,20 +1740,21 @@ fn imports_with_in(
     host_id: &str,
     key: &SongKey,
 ) -> anyhow::Result<Vec<ImportRow>> {
-    let rows: Vec<(i64, bool, bool, String)> = conn
+    let rows: Vec<(i64, bool, bool, String, Option<i64>)> = conn
         .prepare_cached(
-            "SELECT seq, state IN ('pending', 'paused', 'failed'), sent_once != 0, payload_json
+            "SELECT seq, state IN ('pending', 'paused', 'failed'), sent_once != 0, payload_json,
+                    acked_host_seq
              FROM lan_outbox
              WHERE host_id = ?1 AND kind = 'likes_import' AND instr(payload_json, ?2) > 0
              ORDER BY seq",
         )?
         .query_map([host_id, &key.1], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<Result<_, _>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(seq, at_rest, sent, payload)| {
+        .filter_map(|(seq, at_rest, sent, payload, host_seq)| {
             let raw: RawOp = serde_json::from_str(&payload).ok()?;
             let Ok(LibraryOp::LikesImport { items }) = serde_json::from_value(raw.op.clone())
             else {
@@ -1759,6 +1767,7 @@ fn imports_with_in(
                     seq,
                     at_rest,
                     sent,
+                    host_seq,
                     raw,
                     items,
                 })
@@ -2010,7 +2019,65 @@ fn drop_superseded_in(tx: &rusqlite::Transaction<'_>, host_id: &str) -> anyhow::
     Ok(())
 }
 
-/// Acknowledged ops the active mirror covers leave the overlay.
+/// The computer may take a song's ops in another order than they were made: it refuses a like (its
+/// list is full), takes the unlike behind it, the answer is lost, and when both are sent again the
+/// like goes in while the log answers for the unlike. The places in its log tell: the user's last
+/// word is then said once more, as a new op. (A computer whose numbers never come right is not
+/// asked for ever.)
+fn repeat_overtaken_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    now: i64,
+) -> anyhow::Result<()> {
+    let rows = like_rows_in(tx, host_id)?;
+    for last in rows
+        .iter()
+        .filter(|r| !rows.iter().any(|n| n.key == r.key && n.seq > r.seq))
+    {
+        let Some(place) = last.host_seq.filter(|_| last.at == At::Acked) else {
+            continue;
+        };
+        let after = |seq: i64, other: Option<i64>| seq < last.seq && other > Some(place);
+        let overtaken = rows.iter().any(|r| {
+            r.key == last.key
+                && r.at == At::Acked
+                && r.set.is_some() != last.set.is_some()
+                && after(r.seq, r.host_seq)
+        }) || last.set.is_none()
+            && imports_with_in(tx, host_id, &last.key)?
+                .iter()
+                .any(|i| after(i.seq, i.host_seq));
+        if !overtaken {
+            continue;
+        }
+        let (payload, tries): (String, i64) = tx.query_row(
+            "SELECT payload_json, attempts FROM lan_outbox WHERE seq = ?1",
+            [last.seq],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if tries >= MAX_ATTEMPTS {
+            continue;
+        }
+        let retry_at = if tries == 0 {
+            0
+        } else {
+            now + backoff_secs(tries)
+        };
+        let mut raw: RawOp = serde_json::from_str(&payload)?;
+        raw.op_id = uuid_in(tx)?;
+        tx.execute(
+            "UPDATE lan_outbox SET op_id = ?1, payload_json = ?2, state = 'pending',
+                    sent_once = 0, answer_unknown = 0, attempts = attempts + 1,
+                    next_retry_at = ?4, acked_host_seq = NULL, last_error = NULL
+             WHERE seq = ?3",
+            params![raw.op_id, serde_json::to_string(&raw)?, last.seq, retry_at],
+        )?;
+    }
+    Ok(())
+}
+
+/// Acknowledged ops the active mirror covers leave the overlay. One that a newer op of the same
+/// song still waits behind stays until that one is settled ([`repeat_overtaken_in`] needs both).
 fn drop_covered_in(
     tx: &rusqlite::Transaction<'_>,
     host_id: &str,
@@ -2019,7 +2086,7 @@ fn drop_covered_in(
 ) -> anyhow::Result<usize> {
     // Without a place in the host's log (rows of an older build) an op is covered too: nothing
     // later could ever tell.
-    let covered: HashSet<i64> = tx
+    let mut covered: HashSet<i64> = tx
         .prepare(
             "SELECT seq FROM lan_outbox WHERE host_id = ?1 AND state = 'acked'
                AND (acked_host_seq IS NULL OR acked_host_seq <= ?2)",
@@ -2030,6 +2097,24 @@ fn drop_covered_in(
         return Ok(0);
     }
     let rows = like_rows_in(tx, host_id)?;
+    for open in rows
+        .iter()
+        .filter(|r| matches!(r.at, At::Waiting | At::Sending))
+    {
+        for r in rows
+            .iter()
+            .filter(|r| r.key == open.key && r.seq < open.seq)
+        {
+            covered.remove(&r.seq);
+        }
+        if open.set.is_none() {
+            for i in imports_with_in(tx, host_id, &open.key)? {
+                if i.seq < open.seq {
+                    covered.remove(&i.seq);
+                }
+            }
+        }
+    }
     let kept = keep_last_likes_in(tx, host_id, &rows, &covered, now)?;
     for seq in &covered {
         delete_in(tx, *seq)?;
@@ -2420,12 +2505,7 @@ fn replace_failed_likes_in(
             "UPDATE lan_outbox SET kind = 'like_set', payload_json = ?1, op_id = ?2,
                     last_error = ?3, answer_unknown = 0
              WHERE seq = ?4",
-            params![
-                serde_json::to_string(&raw)?,
-                raw.op_id,
-                PHONE_ONLY,
-                row.seq
-            ],
+            params![serde_json::to_string(&raw)?, raw.op_id, PHONE_ONLY, row.seq],
         )?;
     }
     Ok(())
@@ -3662,6 +3742,35 @@ mod tests {
             .unwrap();
         s.lan_set_account_home(&uid(99)).unwrap();
         assert!(own(&s).is_empty());
+    }
+
+    /// The computer refused the like, took the unlike, the answer got lost; sent again, the like
+    /// goes in behind the unlike. The unlike is said again.
+    #[test]
+    fn an_unlike_the_computer_took_too_early_is_sent_again() {
+        let (s, now) = setup();
+        let a = put(&s, like(1));
+        send(&s);
+        s.lan_outbox_recover().unwrap();
+        let b = put(&s, unlike(1));
+        now.fetch_add(100, Ordering::SeqCst);
+        let ids = send(&s);
+        let mut set = result(&a, OpStatus::Applied, None);
+        set.host_seq = Some(8);
+        let mut unset = result(&b, OpStatus::AlreadyApplied, None);
+        unset.host_seq = Some(5);
+        s.lan_outbox_apply_response(HOST, &ids, &[set, unset], 8, "g", 3)
+            .unwrap();
+        let again = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].kind, "like_unset");
+        assert!(again[0].op_id != b && again[0].raw.op_id == again[0].op_id);
+        assert!(!s.lan_effective_has_like(HOST, &song(1).key()));
+        let mut r = result(&again[0].op_id, OpStatus::Applied, None);
+        r.host_seq = Some(9);
+        s.lan_outbox_apply_response(HOST, &[again[0].op_id.clone()], &[r], 9, "g", 4)
+            .unwrap();
+        assert!(send(&s).is_empty(), "once is enough");
     }
 
     /// D-3: a generation that is no short plain word is not stored.

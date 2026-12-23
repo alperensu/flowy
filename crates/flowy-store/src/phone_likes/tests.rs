@@ -638,13 +638,17 @@ fn an_unlike_wins_over_a_waiting_import() {
 
 /// Random sequences of everything that can happen to a like. After every single step the heart
 /// is the user's last word; at the end, with everything working again, it still is.
+///
+/// The seeds are fixed: 1 to 400, and the ones that found a fault the first 400 do not. A longer
+/// search by hand: `FLOWY_MODEL_SEEDS=1000-20000`.
 #[test]
 fn the_heart_is_always_the_users_last_word() {
-    let seeds: u64 = std::env::var("FLOWY_MODEL_SEEDS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(400);
-    for seed in 1..=seeds {
+    let asked = std::env::var("FLOWY_MODEL_SEEDS").ok().and_then(|v| {
+        let (a, b) = v.split_once('-')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    });
+    let (first, last): (u64, u64) = asked.unwrap_or((1, 400));
+    for seed in (first..=last).chain([1358, 5517, 5853]) {
         run(seed, 60);
     }
 }
