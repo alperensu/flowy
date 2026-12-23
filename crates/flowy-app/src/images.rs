@@ -285,7 +285,7 @@ fn decode_library_cover<R: std::io::BufRead + std::io::Seek>(
     Ok(Arc::new(img))
 }
 
-fn lan_now_cover(
+pub(crate) fn lan_now_cover(
     receiver: &flowy_lan::LanReceiver,
     url: &str,
     px: u32,
