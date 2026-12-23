@@ -1372,6 +1372,36 @@ impl Store {
                 }
             };
         }
+        // Who is asking comes before what they ask: permission and identity are checked before any
+        // op is looked at, also for a batch that is empty or holds nothing valid.
+        {
+            let mut conn = self.conn();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let refused = match device_state_in(&tx, req.device_id)? {
+                Some((true, true, label)) => {
+                    st.summary.device_label = safe_text(&label, 48);
+                    match bind_client_in(&tx, req.device_id, req.client_id, self.now()) {
+                        Ok(key) => {
+                            client_key = key;
+                            None
+                        }
+                        Err(e) => Some(e),
+                    }
+                }
+                Some((true, false, _)) => Some(OpsError::EditsOff),
+                _ => Some(OpsError::Unauthorized),
+            };
+            if refused.is_some() {
+                return Ok(OpsOutcome {
+                    results,
+                    device_applied_seq: 0,
+                    summary: st.summary,
+                    error: refused,
+                    db_failed: false,
+                });
+            }
+            tx.commit()?;
+        }
         for (i, raw) in req.ops.iter().enumerate() {
             if let Some(code) = stopped {
                 results.push(OpResult::not_processed(&raw.op_id, code));
@@ -1410,7 +1440,15 @@ impl Store {
                 drop(tx);
                 drop(conn);
                 stopped = Some(code);
-                if i == 0 && results.is_empty() {
+                // Nothing was done for the device in this batch: it is turned away as a whole. Once
+                // an op was applied the answer has to say so.
+                let done_any = results.iter().any(|r| {
+                    matches!(
+                        r.status,
+                        OpStatus::Applied | OpStatus::AlreadyApplied | OpStatus::Dropped
+                    )
+                });
+                if !done_any {
                     error = Some(if active {
                         OpsError::EditsOff
                     } else {
@@ -2105,6 +2143,54 @@ mod tests {
         let unknown = run(&s, None, 0, &[raw(8, json!({"kind":"teleport"}))]);
         assert_eq!(unknown.results[0].code.as_deref(), Some("unsupported_kind"));
         assert_eq!(mixed.results[2].status, OpStatus::Applied);
+    }
+
+    /// G4: who asks is checked before what is asked, also when nothing valid is.
+    #[test]
+    fn a_batch_without_a_valid_op_still_needs_permission_and_identity() {
+        let bad = || raw(1, json!({"kind":"no_such_kind"}));
+        let good = || raw(2, json!({"kind":"like_set","track":optrack(1)}));
+        let s = store_with_device(true);
+        assert_eq!(run(&s, Some(CLIENT), 0, &[]).error, None);
+        let wrong = Some("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+        for ops in [vec![], vec![bad()]] {
+            let r = run(&s, wrong, 0, &ops);
+            assert_eq!(r.error, Some(OpsError::ClientMismatch));
+            assert!(r.results.is_empty());
+        }
+        // Permission goes between a bad op and a good one: nothing was done, so no answer.
+        let mut hook = |i: usize| {
+            if i == 1 {
+                s.lan_set_device_edit(DEV, false).unwrap();
+            }
+        };
+        let r = s
+            .apply_library_ops_with(
+                &OpsRequest {
+                    device_id: DEV,
+                    client_id: Some(CLIENT),
+                    acked_through: 0,
+                    ops: &[bad(), good()],
+                },
+                &env(),
+                &mut hook,
+            )
+            .unwrap();
+        assert_eq!(r.error, Some(OpsError::EditsOff));
+        for ops in [vec![], vec![bad()], vec![good()]] {
+            assert_eq!(
+                run(&s, Some(CLIENT), 0, &ops).error,
+                Some(OpsError::EditsOff)
+            );
+        }
+        s.lan_revoke_device(DEV).unwrap();
+        for ops in [vec![], vec![bad()], vec![good()]] {
+            assert_eq!(
+                run(&s, Some(CLIENT), 0, &ops).error,
+                Some(OpsError::Unauthorized)
+            );
+        }
+        assert_eq!(s.liked_count().unwrap(), 0);
     }
 
     #[test]

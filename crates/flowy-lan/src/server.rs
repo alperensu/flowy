@@ -85,6 +85,10 @@ pub struct HandoffTicket {
     pub device_id: String,
     pub session: String,
     pub n: u64,
+    /// The one absolute moment the answer must have arrived by: the answer slot closes at it and
+    /// the sender stops waiting at it. An answer that comes later is never taken, even if the
+    /// sender's worker wakes up after it.
+    pub deadline: Instant,
 }
 
 /// Why the host could not queue a command for a device.
@@ -649,6 +653,20 @@ impl LanHost {
         payload: HandoffPayload,
         still_valid: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<HandoffTicket, SendError> {
+        self.send_handoff_until(device_id, payload, still_valid, HANDOFF_ANSWER_WINDOW)
+    }
+
+    /// [`LanHost::send_handoff_guarded`] where the sender waits `wait` for the answer (at most
+    /// the answer window). The returned ticket's `deadline` is shared by the answer slot and
+    /// the waiter: an answer recorded after it is refused, one recorded before it is handed out
+    /// whenever the waiter next looks.
+    pub fn send_handoff_until(
+        &self,
+        device_id: &str,
+        payload: HandoffPayload,
+        still_valid: Arc<dyn Fn() -> bool + Send + Sync>,
+        wait: Duration,
+    ) -> Result<HandoffTicket, SendError> {
         let Some(payload) = payload.validated() else {
             return Err(SendError::Invalid);
         };
@@ -667,6 +685,7 @@ impl LanHost {
         if !still_valid() {
             return Err(SendError::Withdrawn);
         }
+        let deadline = now + wait.min(HANDOFF_ANSWER_WINDOW);
         let n = self.shared.cmd_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.shared
             .hub
@@ -675,7 +694,7 @@ impl LanHost {
                 &self.shared.cmd_session,
                 n,
                 now + Duration::from_millis(DEFAULT_COMMAND_TTL_MS),
-                now + HANDOFF_ANSWER_WINDOW,
+                deadline,
                 payload,
                 still_valid,
             )
@@ -687,6 +706,7 @@ impl LanHost {
             device_id: device_id.to_string(),
             session: self.shared.cmd_session.clone(),
             n,
+            deadline,
         })
     }
 

@@ -1235,7 +1235,7 @@ msgstr "Descubrimientos de este mes"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "No se reconoce ese enlace. Pega un enlace de playlist o álbum de Spotify, o de una playlist de YouTube."
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "Este «Me gusta» viene del ordenador; quítalo allí"
 
@@ -1304,8 +1304,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
-msgstr "El ordenador no aplicó estos cambios; si se eliminan, no se pueden recuperar."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
+msgstr "Estos cambios no se aplicaron en el ordenador. Si los eliminas, tus me gusta se quedan en el teléfono, pero los cambios en tus listas no se pueden recuperar."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1715,7 +1715,7 @@ msgstr "Continuar"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "No hay nada reproduciéndose para transferir"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 
@@ -6716,8 +6716,8 @@ msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki y
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
-msgstr ""
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
+msgstr "{n} cambios aún no se han enviado al ordenador. Si te desconectas, tus me gusta se quedan en el teléfono, pero los cambios en tus listas se pierden."
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"

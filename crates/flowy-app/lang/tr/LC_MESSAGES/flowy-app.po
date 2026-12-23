@@ -1226,7 +1226,7 @@ msgstr "Bu ayın keşifleri"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 
@@ -1295,8 +1295,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr "Bu değişiklik çok büyük"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
-msgstr "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
+msgstr "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1706,7 +1706,7 @@ msgstr "Devam et"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Devredilecek bir şey çalmıyor"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr "Değişiklik kaydedilemedi"
 
@@ -6695,8 +6695,8 @@ msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki y
 msgstr "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki yedek için çok büyük, bilgisayardaki Flowy'den sil"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
-msgstr "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
+msgstr "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"

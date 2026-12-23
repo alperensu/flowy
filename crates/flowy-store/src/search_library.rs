@@ -932,12 +932,14 @@ impl Store {
         let mut left = MAX_MIRROR_ROWS;
         for host in self.lan_hosts()? {
             let host = host.host_id;
-            // Edits that wait for the computer change what the lists hold. Then they are read
-            // through the outbox, one whole list at a time.
-            let edited: bool = self.conn().query_row(
-                "SELECT EXISTS (SELECT 1 FROM lan_outbox WHERE host_id = ?1)",
+            // Edits that wait for the computer change what the lists hold, and a like taken back
+            // here can stay in the computer's list (`lan_like_notes`). Then a list is read whole,
+            // by the one rule for what counts on this phone (`LikesRead`, the outbox for lists).
+            let (edited, hidden): (bool, bool) = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM lan_outbox WHERE host_id = ?1),
+                        EXISTS (SELECT 1 FROM lan_like_notes WHERE host_id = ?1 AND hidden = 1)",
                 [&host],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             let lists = self.lan_effective_playlists_uncounted(&host)?.0;
             let sources =
@@ -948,7 +950,7 @@ impl Store {
                 } else {
                     MIRRORED
                 };
-                if edited {
+                if edited || (hidden && list.is_none()) {
                     self.still_wanted(epoch)?;
                     let rows = match &list {
                         None => self.lan_mirror_likes_head(&host, left)?,
@@ -1567,6 +1569,118 @@ mod tests {
         assert!(lib.song_signals(liked, View::Full).liked);
         assert_eq!(s.search_library_track(&lib, liked).unwrap().title, "Lodos");
         assert!(lib.weight(None, "Mira", View::Full) > 1.0);
+    }
+
+    /// Two computers show the song; what the phone's own hearts say decides, also when nothing
+    /// waits in the outbox any more.
+    #[test]
+    fn a_like_taken_back_on_the_phone_does_not_count_though_the_computer_shows_it() {
+        use crate::{LanHostRecord, LikeOutcome, OpTrack, PhoneHost};
+        const HOSTS: [&str; 2] = [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+        ];
+        let (song, other) = ("abcdefghijk", "lmnopqrstuv");
+        let s = Store::open_in_memory().unwrap().with_phone(true);
+        let hosts: Vec<PhoneHost> = HOSTS
+            .iter()
+            .map(|h| PhoneHost {
+                host_id: (*h).into(),
+                takes_ops: true,
+                song: Some(OpTrack::Ytmusic {
+                    id: song.into(),
+                    title: "Lodos".into(),
+                    artists: vec!["Mira".into()],
+                    album: None,
+                    duration_ms: None,
+                }),
+            })
+            .collect();
+        for h in HOSTS {
+            s.lan_host_put(&LanHostRecord {
+                host_id: h.into(),
+                label: "Bilgisayar".into(),
+                address: "192.0.2.1".into(),
+                port: 1,
+                fingerprint: "f".into(),
+                device_id: "d".into(),
+                paired_at: 1,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+            let snap = s.lan_mirror_begin(h).unwrap();
+            for (i, (id, title)) in [(song, "Lodos"), (other, "Lodos Vakti")].iter().enumerate() {
+                let entry = LanEntry::Ref {
+                    provider: "ytmusic".into(),
+                    id: (*id).into(),
+                    title: (*title).into(),
+                    artists: vec!["Mira".into()],
+                    album: None,
+                    duration_ms: None,
+                };
+                let json = serde_json::to_string(&entry).unwrap();
+                s.lan_mirror_put_like(h, snap, i as i64, &json).unwrap();
+            }
+            s.lan_mirror_activate(h, snap, 1, "d").unwrap();
+        }
+        s.lan_set_account_home(HOSTS[0]).unwrap();
+        // The search and the heart read the same rule.
+        let check = |want: &[&str], step: &str| {
+            assert_eq!(found(&s, "lodos", false), want, "{step}");
+            let lib = s.search_library(NOW_MS);
+            for h in HOSTS {
+                for json in s.lan_effective_likes(h, 9).unwrap() {
+                    let t = ref_track(serde_json::from_str(&json).unwrap()).unwrap();
+                    let i = lib.song_of(&t.provider, &t.id).expect(step);
+                    assert!(lib.song_signals(i, View::Full).liked, "{step}");
+                }
+            }
+        };
+        check(&[song, other], "eşitlendi");
+        let tap = track(song, "Lodos", "Mira");
+        let tap = Track {
+            provider: "ytmusic".into(),
+            ..tap
+        };
+        assert_eq!(
+            s.phone_set_like(&tap, false, &hosts).unwrap(),
+            LikeOutcome::Account
+        );
+        check(&[other], "geri alındı");
+        // The computer never took it and the edit is gone; the notes keep the song hidden.
+        s.conn()
+            .execute_batch(
+                "DELETE FROM lan_outbox;
+                 INSERT INTO lan_like_notes (host_id, provider, song_id, hidden, noted_at)
+                 SELECT host_id, 'ytmusic', 'abcdefghijk', 1, 1 FROM lan_hosts WHERE true
+                 ON CONFLICT DO UPDATE SET hidden = 1;",
+            )
+            .unwrap();
+        check(&[other], "yalnız not");
+        // A note alone changes the answer, in each of its three writes.
+        for (sql, want) in [
+            ("UPDATE lan_like_notes SET hidden = 0", &[song, other][..]),
+            ("UPDATE lan_like_notes SET hidden = 1", &[other][..]),
+            ("DELETE FROM lan_like_notes", &[song, other][..]),
+        ] {
+            s.conn().execute(sql, []).unwrap();
+            check(want, sql);
+        }
+        let first = s.search_library(NOW_MS);
+        s.conn()
+            .execute(
+                "INSERT INTO lan_like_notes (host_id, provider, song_id, hidden, noted_at)
+                 VALUES (?1, 'ytmusic', 'abcdefghijk', 0, 1)",
+                [HOSTS[0]],
+            )
+            .unwrap();
+        assert!(
+            Arc::ptr_eq(&first, &s.search_library(NOW_MS)),
+            "hiçbir şeyi gizlemeyen not dizini yeniletmez"
+        );
     }
 
     #[test]

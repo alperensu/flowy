@@ -38,7 +38,7 @@ Flowy für Android ist derselbe Player auf dem Smartphone. Der Computer ist das 
 - **Fernsteuerung und Übergabe:** Das Smartphone kann am Computer abspielen, pausieren, springen und die Lautstärke ändern. „Auf diesem Gerät fortsetzen“ übergibt Warteschlange und Position in beide Richtungen an ein gekoppeltes Gerät.
 - **Für das Smartphone gemacht:** Bottom-Sheet-Menüs, Wischen zum Songwechsel, Sperrbildschirm- und Benachrichtigungssteuerung, Homescreen-Widget, Einschlaf-Timer, Songtext-Karten und Android Auto (öffne Flowy davor einmal am Smartphone).
 
-**Bekannte Grenzen:** Das Teilen funktioniert nur im selben lokalen Netzwerk. Likes vom Smartphone erreichen den Computer noch nicht. Die Android-App wird von GitHub installiert, nicht über Google Play. Die Funktionen sind mit automatisierten Tests und im Android-Emulator geprüft, noch nicht auf vielen echten Smartphones; Android Auto wurde nicht in einem echten Auto getestet.
+**Bekannte Grenzen:** Das Teilen funktioniert nur im selben lokalen Netzwerk. Likes, die vor dem Koppeln oder vor Version 0.5.6 auf dem Smartphone entstanden sind, musst du einmal übertragen. Die Android-App wird von GitHub installiert, nicht über Google Play. Die Funktionen sind mit automatisierten Tests und im Android-Emulator geprüft, noch nicht auf vielen echten Smartphones; Android Auto wurde nicht in einem echten Auto getestet.
 
 ## Download
 

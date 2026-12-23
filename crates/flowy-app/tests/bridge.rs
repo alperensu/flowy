@@ -1,8 +1,6 @@
 use flowy_app::Page;
 use flowy_app::backend::select_backend;
-use flowy_app::bridge::{
-    NavStack, format_ms, like_flip_needed, now_playing_view, sleep_label, sleep_view,
-};
+use flowy_app::bridge::{NavStack, format_ms, now_playing_view, sleep_label, sleep_view};
 use flowy_app::images::{DEFAULT_ACCENT, accent_from_rgba, mean_luma, normalize_background};
 use flowy_audio::PlaybackState;
 use flowy_core::{NowPlaying, RepeatMode};
@@ -194,20 +192,6 @@ fn nav_stack_caps_both_stacks() {
     }
     assert_eq!(forwards, 49);
     assert_eq!(nav.current(), (Page::Artist, "a199".to_string()));
-}
-
-#[test]
-fn external_like_requests_are_validated_at_execution() {
-    // Hedef çalan parça ve durum farklı: ters çevrilir.
-    assert!(like_flip_needed(Some("a"), "a", false, true));
-    assert!(like_flip_needed(Some("a"), "a", true, false));
-    // İstenen durum zaten ulaşılmış (çift dokunuş, bilgisayar beğenisi dolu).
-    assert!(!like_flip_needed(Some("a"), "a", true, true));
-    assert!(!like_flip_needed(Some("a"), "a", false, false));
-    // Gecikmiş istek: ekranda A varken basıldı, çalan artık B.
-    assert!(!like_flip_needed(Some("b"), "a", false, true));
-    assert!(!like_flip_needed(None, "a", false, true));
-    assert!(!like_flip_needed(Some(""), "", false, true));
 }
 
 #[test]

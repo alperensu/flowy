@@ -20,6 +20,7 @@ mod listening;
 mod local_library;
 mod peaks;
 mod personal;
+mod phone_likes;
 mod playlist_edit;
 mod schema;
 mod scrobble_queue;
@@ -61,12 +62,13 @@ pub use lan::{
 pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
 pub use lan_migration::{
     MIG_NS, MigEnv, MigPlaylist, MigSelection, MigrationPreview, MigrationState, PACER_MAX_BYTES,
-    PACER_MAX_PENDING, PumpReport, SETTING_MIGRATED, op_track_for, unique_name, uuid_v5,
+    PACER_MAX_PENDING, PumpReport, SETTING_MIGRATED, SETTING_MIGRATED_CANDS, op_track_for,
+    unique_name, uuid_v5,
 };
 pub use lan_outbox::{
     AppliedBatch, BACKOFF_SECS, DELETE_UNDO_SECS, EffectiveEntry, EnqueueError, LanHostSync,
     MAX_ATTEMPTS, MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, QUOTA_RETRY_SECS,
-    backoff_secs, ops_reply_matches,
+    backoff_secs, library_gen_valid, ops_reply_matches, ops_reply_valid,
 };
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
@@ -99,6 +101,7 @@ pub use personal::{
     MAX_NOTE_CHARS, MAX_PERSONAL_TRACKS, MAX_RATING, MAX_TAG_CHARS, MAX_TAGS_PER_TRACK,
     PersonalEntry, TagCount, TrackPersonal, clean_note, clean_tag, clean_tags, tag_key,
 };
+pub use phone_likes::{LikeOutcome, PhoneHost};
 pub use playlist_edit::{AddMode, AddOutcome, AddedEntry, EntryRef, ListChanged, PlaylistChange};
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use search_library::{ChoiceKind, MAX_SEARCH_CHOICES, SearchChoice, SearchLibrary, View};
@@ -135,6 +138,8 @@ pub struct Store {
     search: Arc<search_library::SearchCache>,
     /// Backed by a database file (not the in-memory fallback used when the file failed).
     persistent: bool,
+    /// This is a phone: the likes of its computers count as the user's likes (`phone_likes`).
+    phone: bool,
 }
 
 fn system_clock() -> Clock {
@@ -187,6 +192,7 @@ impl Store {
             clock: system_clock(),
             search: search_library::shared_cache(path),
             persistent,
+            phone: cfg!(target_os = "android"),
         })
     }
 
@@ -202,12 +208,18 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL").ok()?;
         Self::init(conn, true)
             .ok()
-            .map(|s| s.with_clock(self.clock.clone()))
+            .map(|s| s.with_clock(self.clock.clone()).with_phone(self.phone))
     }
 
     /// Replaces the clock (used for TTLs and timestamps).
     pub fn with_clock(mut self, clock: Clock) -> Store {
         self.clock = clock;
+        self
+    }
+
+    /// Whether this store is a phone's (tests; otherwise the platform decides).
+    pub fn with_phone(mut self, phone: bool) -> Store {
+        self.phone = phone;
         self
     }
 

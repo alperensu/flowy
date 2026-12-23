@@ -865,15 +865,10 @@ pub fn hearts_local_changed(key: &str, liked: bool) {
     }
 }
 
-/// Kalp dolu gösterilmeli mi: çekirdeğin bildirdiği `core_liked` ya da bilgisayarın beğenisi.
+/// Kalp dolu gösterilmeli mi: çekirdeğin bildirdiği `core_liked` ya da bilgisayarın beğenisi;
+/// sonucu beklenen bir dokunuş varsa onun istediği durum.
 pub fn heart_filled(key: &str, core_liked: bool) -> bool {
-    core_liked || hearts().1.contains(key)
-}
-
-/// Kalp kümelerinde şarkının durumu: (telefonun kendi beğenisi, hesabın/bilgisayarın beğenisi).
-pub fn hearts_state(key: &str) -> (bool, bool) {
-    let h = hearts();
-    (h.0.contains(key), h.1.contains(key))
+    heart_wanted(key).unwrap_or_else(|| core_liked || hearts().1.contains(key))
 }
 
 /// Yalnız bilgisayarın beğendiği şarkı mı (telefonda beğeni kaydı yok)?
@@ -883,133 +878,83 @@ pub fn pc_only_liked(key: &str) -> bool {
 }
 
 /// Kalp dolu mu: telefonun kendi beğenisi ya da bağlı bilgisayarın beğenisi (çekirdeğin
-/// önceki arayüz değerine bakmadan, yalnız kümelerden).
+/// önceki arayüz değerine bakmadan, yalnız kümelerden); sonucu beklenen bir dokunuş varsa onun
+/// istediği durum.
 pub fn hearted(key: &str) -> bool {
-    let h = hearts();
-    h.0.contains(key) || h.1.contains(key)
+    heart_wanted(key).unwrap_or_else(|| {
+        let h = hearts();
+        h.0.contains(key) || h.1.contains(key)
+    })
 }
 
-/// Bir beğeni komutunun gönderilip gönderilemeyeceği.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LikeGate {
-    /// Bekleyen komut yok: kaydedildi, gönderilebilir.
-    Go,
-    /// Aynı şarkının önceki komutu henüz sonuçlanmadı ya da gerçek durum Store'dan
-    /// uzlaştırılıyor: yenisi gönderilmez.
-    Busy,
-    /// Önceki komutun sonucu çok uzun süredir gelmedi: yenisi **gönderilmez**; çağıran gerçek
-    /// durumu Store'dan uzlaştırır (`load_liked`). Anahtar uzlaştırma BİTENE kadar `Busy`
-    /// kalır (kalp kümeleri tazelenmeden ikinci dokunuş `Go` almaz).
-    Stale,
-}
-
-/// Bir şarkının bekleyen beğeni komutunun durumu.
-#[derive(Debug, Clone, Copy)]
-struct PendingLike {
-    /// Komutun gönderildiği ya da uzlaştırmanın istendiği an.
-    at: std::time::Instant,
-    /// Sonuç gelmedi; gerçek durum Store'dan okunuyor.
-    reconciling: bool,
-}
-
-/// Sonucu (`LikedChanged`) henüz gelmemiş beğeni komutları: aynı şarkıya ikinci hızlı dokunuş
-/// eski kümelere bakıp "yalnız bilgisayar" engelini aşmasın. Bekleyen kayıt yalnız sonuç
-/// gelince (`done`) ya da kümeler Store'dan tazelendikten sonra (`reconciled`) kalkar; süre
-/// dolunca yeni komut gönderilmez. Uzlaştırma hiç bitmezse (okuma hatası) kayıt bir süre
-/// sonra yeniden `Stale` olur ve uzlaştırma tekrar istenir.
+/// Yalnız Android: depo iş parçacığında henüz sonuçlanmamış kalp dokunuşları. Kalp dokunulduğu
+/// anda istenen durumu gösterir; yazım bitip kümeler Store'dan yeniden okununca gerçek durum
+/// geçerli olur. Hiç yazılamayan dokunuşu [`crate::likes`] geri alır.
 #[derive(Default)]
-pub struct PendingLikes(HashMap<String, PendingLike>);
+pub struct LikeTaps {
+    taps: HashMap<String, LikeTap>,
+    next: u64,
+}
 
-impl PendingLikes {
-    /// Bekleyen komut bu süreden uzun sürerse durum uzlaştırılır.
-    pub const RECONCILE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+struct LikeTap {
+    want: bool,
+    id: u64,
+    /// Yazım bitti; kümelerin yeniden okunması bekleniyor.
+    written: bool,
+}
 
-    pub fn begin(&mut self, key: &str, now: std::time::Instant) -> LikeGate {
-        match self.0.get_mut(key) {
-            None => {
-                self.0.insert(
-                    key.to_string(),
-                    PendingLike {
-                        at: now,
-                        reconciling: false,
-                    },
-                );
-                LikeGate::Go
-            }
-            Some(p) if now.saturating_duration_since(p.at) < Self::RECONCILE_AFTER => {
-                LikeGate::Busy
-            }
-            Some(p) => {
-                // Kayıt DÜŞMEZ: uzlaştırma bitene kadar kapı kapalı kalır.
-                p.at = now;
-                p.reconciling = true;
-                LikeGate::Stale
-            }
+impl LikeTaps {
+    /// Yeni dokunuş: aynı şarkının öncekinin yerine geçer. Dönen kimlik sonucunu eşler.
+    pub fn tap(&mut self, key: &str, want: bool) -> u64 {
+        self.next += 1;
+        self.taps.insert(
+            key.to_string(),
+            LikeTap {
+                want,
+                id: self.next,
+                written: false,
+            },
+        );
+        self.next
+    }
+
+    pub fn wanted(&self, key: &str) -> Option<bool> {
+        self.taps.get(key).map(|t| t.want)
+    }
+
+    /// `id` dokunuşunun yazımı bitti (sonradan gelen bir dokunuş varsa o bekler).
+    pub fn written(&mut self, key: &str, id: u64) {
+        if let Some(t) = self.taps.get_mut(key)
+            && t.id == id
+        {
+            t.written = true;
         }
     }
 
-    /// Sonuç geldi: anahtar yeniden kullanılabilir.
-    pub fn done(&mut self, key: &str) {
-        self.0.remove(key);
-    }
-
-    /// Şu an uzlaştırılan anahtarlar (okuma başlarken alınır).
-    pub fn reconciling(&self) -> Vec<String> {
-        self.0
-            .iter()
-            .filter(|(_, p)| p.reconciling)
-            .map(|(k, _)| k.clone())
+    /// Şimdi başlayan bir okumanın sonucunu göreceği dokunuşlar.
+    pub fn settled(&self) -> Vec<u64> {
+        self.taps
+            .values()
+            .filter(|t| t.written)
+            .map(|t| t.id)
             .collect()
     }
 
-    /// Kümeler Store'dan tazelendi: okuma BAŞLARKEN uzlaştırılan anahtarların kapısı açılır
-    /// (okuma sırasında yeni `Stale` olanlar kendi okumalarını bekler).
-    pub fn reconciled(&mut self, keys: &[String]) {
-        for k in keys {
-            if self.0.get(k).is_some_and(|p| p.reconciling) {
-                self.0.remove(k);
-            }
-        }
+    /// Okuma bitti: `ids` artık kümelerde.
+    pub fn forget(&mut self, ids: &[u64]) {
+        self.taps.retain(|_, t| !ids.contains(&t.id));
     }
 }
 
-static PENDING_LIKES: std::sync::LazyLock<std::sync::Mutex<PendingLikes>> =
+static LIKE_TAPS: std::sync::LazyLock<std::sync::Mutex<LikeTaps>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Yalnız Android: `key` için bir beğeni komutu göndermeden önce çağrılır. Masaüstünde her
-/// zaman `Go` (davranış değişmez).
-pub fn like_begin(key: &str) -> LikeGate {
-    if !cfg!(target_os = "android") {
-        return LikeGate::Go;
-    }
-    PENDING_LIKES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .begin(key, std::time::Instant::now())
+pub fn like_taps() -> std::sync::MutexGuard<'static, LikeTaps> {
+    LIKE_TAPS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Şu an uzlaştırılan beğeni anahtarları (bir `load_liked` başlarken alınır).
-pub fn like_reconciling() -> Vec<String> {
-    PENDING_LIKES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .reconciling()
-}
-
-/// Kalp kümeleri Store'dan tazelendi: `keys` için kapı açılır.
-pub fn like_reconciled(keys: &[String]) {
-    PENDING_LIKES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .reconciled(keys);
-}
-
-/// `LikedChanged` geldi (ya da komut hiç gönderilemedi): `key` için bekleyen kayıt kalkar.
-pub fn like_done(key: &str) {
-    PENDING_LIKES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .done(key);
+fn heart_wanted(key: &str) -> Option<bool> {
+    like_taps().wanted(key)
 }
 
 /// Beğeni kümelerinin okunması ile `LikedChanged` olaylarının sırası: eski bir Store okuması
@@ -1041,7 +986,6 @@ impl LikedSync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn offline_filter_keeps_playable_local_and_cached_tracks_once() {
@@ -1288,73 +1232,24 @@ mod tests {
     }
 
     #[test]
-    fn pending_like_blocks_second_toggle_until_done_and_never_resends_on_timeout() {
-        let mut p = PendingLikes::default();
-        let t0 = Instant::now();
-        assert_eq!(p.begin("ytmusic:a", t0), LikeGate::Go);
-        assert_eq!(
-            p.begin("ytmusic:a", t0 + Duration::from_millis(100)),
-            LikeGate::Busy
-        );
-        // Başka şarkı etkilenmez.
-        assert_eq!(p.begin("ytmusic:b", t0), LikeGate::Go);
-        // Sonuç geldi: aynı şarkı yeniden kullanılabilir.
-        p.done("ytmusic:a");
-        let t1 = t0 + Duration::from_millis(200);
-        assert_eq!(p.begin("ytmusic:a", t1), LikeGate::Go);
-        // Eski süre (3 sn) dolsa da hâlâ bekliyor: yeni komut gönderilmez.
-        assert_eq!(
-            p.begin("ytmusic:a", t1 + Duration::from_secs(4)),
-            LikeGate::Busy
-        );
-        // Çok uzun süre sonra da komut GÖNDERİLMEZ; uzlaştırma istenir.
-        let t2 = t1 + PendingLikes::RECONCILE_AFTER;
-        assert_eq!(p.begin("ytmusic:a", t2), LikeGate::Stale);
-        assert_eq!(p.reconciling(), vec!["ytmusic:a".to_string()]);
-        // Uzlaştırma BİTMEDEN ikinci dokunuş (aynı anda ve sonrasında) kapıyı açmaz.
-        assert_eq!(p.begin("ytmusic:a", t2), LikeGate::Busy);
-        assert_eq!(
-            p.begin("ytmusic:a", t2 + Duration::from_secs(1)),
-            LikeGate::Busy
-        );
-        // Okuma sırasında başka bir şarkı da bayatlarsa o kendi okumasını bekler.
-        let started = p.reconciling();
-        assert_eq!(
-            p.begin("ytmusic:b", t0 + Duration::from_secs(10)),
-            LikeGate::Stale
-        );
-        // Kalp kümeleri tazelendi: yalnız okuma başlarken uzlaştırılanın kapısı açılır.
-        p.reconciled(&started);
-        let t3 = t2 + Duration::from_secs(2);
-        assert_eq!(p.begin("ytmusic:a", t3), LikeGate::Go);
-        assert_eq!(p.begin("ytmusic:b", t3), LikeGate::Busy);
-        let rest = p.reconciling();
-        p.reconciled(&rest);
-        assert_eq!(p.begin("ytmusic:b", t3), LikeGate::Go);
-    }
-
-    #[test]
-    fn a_reconciliation_that_never_finishes_asks_again_instead_of_locking_forever() {
-        let mut p = PendingLikes::default();
-        let t0 = Instant::now();
-        assert_eq!(p.begin("ytmusic:a", t0), LikeGate::Go);
-        let t1 = t0 + PendingLikes::RECONCILE_AFTER;
-        assert_eq!(p.begin("ytmusic:a", t1), LikeGate::Stale);
-        assert_eq!(
-            p.begin("ytmusic:a", t1 + Duration::from_secs(1)),
-            LikeGate::Busy
-        );
-        // Okuma hiç bitmedi: bir süre sonra uzlaştırma yeniden istenir, komut yine gitmez.
-        assert_eq!(
-            p.begin("ytmusic:a", t1 + PendingLikes::RECONCILE_AFTER),
-            LikeGate::Stale
-        );
-        // Geç gelen sonuç (`LikedChanged`) her durumda kapıyı açar; hiç gönderilmeyen komutun
-        // kaydı da `done` ile bırakılır.
-        p.done("ytmusic:a");
-        assert_eq!(p.begin("ytmusic:a", t1), LikeGate::Go);
-        p.done("ytmusic:a");
-        assert!(p.reconciling().is_empty());
+    fn the_last_tap_shows_until_its_own_write_is_read_back() {
+        let mut p = LikeTaps::default();
+        let first = p.tap("a", true);
+        assert_eq!(p.wanted("a"), Some(true));
+        let second = p.tap("a", false);
+        // The first write ends after the second tap: the heart does not jump back.
+        p.written("a", first);
+        assert!(p.settled().is_empty());
+        p.forget(&[first]);
+        assert_eq!(p.wanted("a"), Some(false));
+        // A read that began before the write ended does not know its result.
+        let early = p.settled();
+        p.written("a", second);
+        p.forget(&early);
+        assert_eq!(p.wanted("a"), Some(false));
+        let read = p.settled();
+        p.forget(&read);
+        assert_eq!(p.wanted("a"), None);
     }
 
     #[test]

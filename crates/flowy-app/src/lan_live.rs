@@ -682,7 +682,7 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
                         if let Some(h) = handle() {
                             h.send(AppCommand::LocalPlaylistChanged);
                         }
-                        crate::pages::controller::post_pages(|p| p.lan_changed());
+                        crate::likes::lan_changed();
                     }
                 });
             });
@@ -708,7 +708,7 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
             )
         } else if !s.lists_deleted.is_empty() {
             // Silme bildirimi geri al çubuğunda.
-            crate::pages::controller::post_pages(|p| p.lan_changed());
+            crate::likes::lan_changed();
             return;
         } else if s.likes_changed || s.lists_changed || s.entries_added > 0 || s.entries_removed > 0
         {
@@ -717,7 +717,7 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
             return;
         };
         crate::bridge::post(move |sh| sh.show_toast(&msg));
-        crate::pages::controller::post_pages(|p| p.lan_changed());
+        crate::likes::lan_changed();
     }
 }
 
@@ -725,6 +725,9 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
 
 static KICK: std::sync::LazyLock<(std::sync::Mutex<bool>, std::sync::Condvar)> =
     std::sync::LazyLock::new(Default::default);
+
+/// Vazgeçilmiş işlemler bu aralıkla yeniden denenir.
+const REVIVE_EVERY: Duration = Duration::from_secs(6 * 3600);
 
 /// Giden kutusuna yeni değişiklik yazıldı ya da gönderim yeniden denenmeli: gönderici uyanır.
 pub fn kick() {
@@ -738,6 +741,9 @@ pub fn kick() {
 fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     let store = service.receiver().store().clone();
     let _ = store.lan_outbox_recover();
+    let mut swept: Option<(String, Option<i64>)> = None;
+    let mut sweep_in = 0u32;
+    let mut revived: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         {
             let (m, c) = &*KICK;
@@ -750,6 +756,13 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         let Some(host) = crate::account_edit::home_host(&store) else {
             continue;
         };
+        // Vazgeçilmiş işlemler (yanıtı okunamayan) günde birkaç kez yeniden denenir; bir hafta
+        // sonra kesin başarısız sayılır. Bilgisayar o zamana dek günlüğünü tutar.
+        if revived.is_none_or(|at| at.elapsed() > REVIVE_EVERY) {
+            revived = Some(Instant::now());
+            let _ = store.lan_outbox_expire_given_up(&host);
+            let _ = store.lan_outbox_retry_failed(&host);
+        }
         // Yedek kotası dolu diye bekleyen silmeler dakikada bir kendiliğinden yeniden denenir.
         let _ = store.lan_outbox_resume_quota(&host, false);
         // Süren taşıma: parçalar giden kutusuna sınırlı hızla beslenir.
@@ -759,9 +772,20 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         {
             crate::pages::devices::migration_changed();
         }
-        // Migrated local lists are hidden only once the computer's account shows them.
-        if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
-            crate::pages::controller::post_pages(|p| p.lan_changed());
+        // Migrated local lists are hidden only once the computer's account shows them: looked at
+        // when its mirror changed, and about once a minute for local edits.
+        let snapshot = store
+            .lan_host(&host)
+            .ok()
+            .flatten()
+            .and_then(|h| h.active_snapshot);
+        sweep_in = sweep_in.saturating_sub(1);
+        if sweep_in == 0 || swept != Some((host.clone(), snapshot)) {
+            swept = Some((host.clone(), snapshot));
+            sweep_in = 30;
+            if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
+                crate::likes::lan_changed();
+            }
         }
         if !store.lan_outbox_has_active(&host) {
             continue;
@@ -769,7 +793,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         match service.receiver().flush_outbox(&host) {
             Ok(rep) => {
                 if rep.acked > 0 || rep.dropped > 0 || rep.failed > 0 || rep.refreshed {
-                    crate::pages::controller::post_pages(|p| p.lan_changed());
+                    crate::likes::lan_changed();
                 }
                 if rep.dropped > 0 {
                     let msg = crate::i18n::t(
@@ -781,7 +805,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
             }
             Err(_) => {
                 // Bağlantı yok / reddedildi: durum giden kutusunda (bekliyor, duraklatıldı) durur.
-                crate::pages::controller::post_pages(|p| p.lan_changed());
+                crate::likes::lan_changed();
             }
         }
     }

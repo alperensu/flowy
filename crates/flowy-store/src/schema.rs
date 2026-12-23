@@ -267,6 +267,11 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Bumped by every claim: a worker's progress, finish and failure only touch the row of its
     // own run (a song removed and queued again meanwhile belongs to a newer run).
     ("downloads", "run", "INTEGER NOT NULL DEFAULT 0"),
+    // An automatic download only the followed liked songs of a computer asked for: it goes with
+    // that list (`auto_download.rs`).
+    ("downloads", "from_computer", "INTEGER NOT NULL DEFAULT 0"),
+    // (made without it by a build between two releases)
+    ("lan_like_notes", "hidden_from", "INTEGER"),
     ("playlists", "auto_download", "INTEGER NOT NULL DEFAULT 0"),
     // A downloaded collection keeps itself up to date: songs added to it later are downloaded
     // too (local playlists use `playlists.auto_download`, the same flag, as their source).
@@ -333,7 +338,28 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ("lan_outbox", "sent_once", "INTEGER NOT NULL DEFAULT 0"),
     // Phone outbox: the op is kept back (a list deletion's undo window) until this time.
     ("lan_outbox", "hold_until", "INTEGER NOT NULL DEFAULT 0"),
+    // Phone outbox: 1 while the op left the phone and no answer of the computer said whether it
+    // was applied (lost reply, network error, interrupted send). Such an op may already be on the
+    // computer, so it is never offered as "not applied" for the owner to drop.
+    ("lan_outbox", "answer_unknown", "INTEGER NOT NULL DEFAULT 0"),
+    // Phone migration job: the fixed order of the list being sent (row keys), so a reorder
+    // between chunks can neither skip nor repeat a song. Empty: not frozen yet.
+    (
+        "lan_migration_jobs",
+        "frozen_json",
+        "TEXT NOT NULL DEFAULT ''",
+    ),
 ];
+
+/// The song of a mirrored like, as `lan_mirror_likes_song` holds it: a query uses the index only
+/// when it names exactly this expression.
+macro_rules! mirror_like_song {
+    () => {
+        "CASE WHEN json_valid(entry_json) THEN COALESCE(json_extract(entry_json, '$.id'), \
+         json_extract(entry_json, '$.track_id')) END"
+    };
+}
+pub(crate) const MIRROR_LIKE_SONG: &str = mirror_like_song!();
 
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
 /// claim a `user_version`: a database opened by this build stays readable by older releases.
@@ -344,6 +370,13 @@ const ENSURED_INDEXES: &[&str] = &[
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
     "CREATE INDEX IF NOT EXISTS local_tracks_file_key ON local_tracks(root_id, native_file_key);",
+    // "Does the computer like this song" for one heart (`lan_effective_has_like`).
+    concat!(
+        "CREATE INDEX IF NOT EXISTS lan_mirror_likes_song
+             ON lan_mirror_likes(host_id, snapshot_id, (",
+        mirror_like_song!(),
+        "));"
+    ),
     // Which playlists hold a track (offline-ready metadata, auto-download sources).
     "CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(provider, id);",
     // "Is this track already a member of the collection" without scanning its positions.
@@ -381,6 +414,16 @@ const ENSURED_INDEXES: &[&str] = &[
 /// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
 /// alter it, never re-create it.
 const ENSURED_TABLES: &[&str] = &[
+    // What the phone knows about a song and a computer beyond the computer's list and the outbox:
+    // a like of it was sent there, and `hidden`, it was unliked here without the computer taking
+    // that (rules: "notes" in `lan_outbox`); `hidden_from`: until
+    // the computer takes an unlike with this `seq` or a later one.
+    "CREATE TABLE IF NOT EXISTS lan_like_notes (
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        provider TEXT NOT NULL, song_id TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0, noted_at INTEGER NOT NULL, hidden_from INTEGER,
+        PRIMARY KEY (host_id, provider, song_id)
+    ) WITHOUT ROWID;",
     "CREATE TABLE IF NOT EXISTS audio_cache_tracks (
         provider TEXT NOT NULL, track_id TEXT NOT NULL, json TEXT NOT NULL,
         PRIMARY KEY(provider, track_id)
@@ -724,7 +767,8 @@ const ENSURED_TABLES: &[&str] = &[
         next_retry_at INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
         sent_once INTEGER NOT NULL DEFAULT 0,
-        hold_until INTEGER NOT NULL DEFAULT 0
+        hold_until INTEGER NOT NULL DEFAULT 0,
+        answer_unknown INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS lan_outbox_host_state_seq ON lan_outbox(host_id, state, seq);",
     // Phone: the one-time chunked move of the local library to the account (slice 3).
@@ -741,7 +785,8 @@ const ENSURED_TABLES: &[&str] = &[
         entry_chunk_idx INTEGER NOT NULL DEFAULT 0,
         total_items INTEGER NOT NULL,
         enqueued_items INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        frozen_json TEXT NOT NULL DEFAULT ''
     );",
 ];
 
@@ -825,6 +870,16 @@ fn library_revision_sql() -> String {
             "UPDATE OF state, title, artists_json",
             "",
         ),
+        // A song hidden here although the computer still likes it (`lan_outbox`, "notes"). A note
+        // that hides nothing changes no list.
+        ("mirror", "lan_like_notes", "INSERT", "NEW.hidden = 1"),
+        ("mirror", "lan_like_notes", "DELETE", "OLD.hidden = 1"),
+        (
+            "mirror",
+            "lan_like_notes",
+            "UPDATE OF hidden",
+            "NEW.hidden <> OLD.hidden",
+        ),
         ("muted", "blocked_tracks", "INSERT", ""),
         ("muted", "blocked_tracks", "DELETE", ""),
         ("muted", "home_hidden_artists", "INSERT", ""),
@@ -859,6 +914,17 @@ fn library_revision_sql() -> String {
     sql
 }
 
+/// Whether both triggers are there in their current version (the version is in the name).
+fn triggers_current(tx: &rusqlite::Transaction) -> anyhow::Result<bool> {
+    let n: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'
+           AND name IN ('playlists_public_id_ai_v1', 'playlist_tracks_uid_ai_v1')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(n == 2)
+}
+
 /// Fills the ids the new columns lack (idempotent). `public_id` first adopts the id a
 /// published playlist already shows its receivers, so published lists keep their identity.
 fn backfill_sql() -> String {
@@ -868,8 +934,7 @@ fn backfill_sql() -> String {
          WHERE public_id IS NULL
            AND EXISTS (SELECT 1 FROM lan_published_playlists WHERE playlist_id = playlists.id);
          UPDATE playlists SET public_id = {SQL_UUID4} WHERE public_id IS NULL;
-         UPDATE playlist_tracks SET entry_uid = {SQL_UUID4} WHERE entry_uid IS NULL;
-         UPDATE lan_host_state SET library_gen = {SQL_UUID4} WHERE library_gen = '';"
+         UPDATE playlist_tracks SET entry_uid = {SQL_UUID4} WHERE entry_uid IS NULL;"
     )
 }
 
@@ -883,6 +948,32 @@ fn table_exists(tx: &rusqlite::Transaction, name: &str) -> anyhow::Result<bool> 
     )?;
     Ok(n > 0)
 }
+
+/// Once, when the notes table is made: every like an older build has in its outbox that may have
+/// left the phone, whatever became of it.
+const LIKE_NOTES_OF_OLDER_BUILDS: &str = "
+    INSERT OR IGNORE INTO lan_like_notes (host_id, provider, song_id, noted_at)
+    SELECT host_id,
+           CASE json_extract(track, '$.kind') WHEN 'ytmusic' THEN 'ytmusic' ELSE 'local' END,
+           COALESCE(json_extract(track, '$.id'), json_extract(track, '$.track_id')),
+           CAST(strftime('%s', 'now') AS INTEGER)
+    FROM (SELECT host_id, json_extract(payload_json, '$.op.track') AS track
+          FROM lan_outbox
+          WHERE kind = 'like_set'
+            AND CASE WHEN json_valid(payload_json)
+                     THEN json_type(payload_json, '$.op.track') = 'object' ELSE 0 END
+            AND (sent_once = 1 OR attempts > 0 OR state IN ('sending', 'acked'))
+          UNION ALL
+          SELECT o.host_id, i.value
+          FROM (SELECT host_id, payload_json FROM lan_outbox
+                WHERE kind = 'likes_import'
+                  AND CASE WHEN json_valid(payload_json)
+                           THEN json_type(payload_json, '$.op.items') = 'array' ELSE 0 END
+                  AND (sent_once = 1 OR attempts > 0 OR state IN ('sending', 'acked'))) o,
+               json_each(o.payload_json, '$.op.items') i
+          WHERE i.type = 'object')
+    WHERE json_type(track, '$.id') = 'text'
+       OR json_type(track, '$.id') IS NULL AND json_type(track, '$.track_id') = 'text';";
 
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     for (table, column, ty) in ENSURED_COLUMNS {
@@ -901,9 +992,21 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
             if *table == "lan_outbox" && *column == "sent_once" {
                 // Rows of an older build that may have left already count as sent (so they are
                 // never folded into another op or taken back).
+                // A paused one may have been in flight when it was paused.
                 tx.execute_batch(
                     "UPDATE lan_outbox SET sent_once = 1
-                     WHERE state IN ('sending', 'acked') OR attempts > 0;",
+                     WHERE state IN ('sending', 'acked', 'paused') OR attempts > 0;",
+                )?;
+            }
+            if *table == "lan_outbox" && *column == "answer_unknown" {
+                // Rows of an older build that already left and were not settled: their outcome
+                // is unknown (the old build did not tell a refusal from a lost reply). A failed
+                // row with the computer's own code was settled by that answer.
+                tx.execute_batch(
+                    "UPDATE lan_outbox SET answer_unknown = 1
+                     WHERE sent_once = 1
+                       AND (state IN ('pending', 'sending', 'paused')
+                            OR state = 'failed' AND COALESCE(last_error, 'protocol') = 'protocol');",
                 )?;
             }
         }
@@ -963,9 +1066,22 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     }
     ensure_columns(&tx)?;
     let had_fts = table_exists(&tx, "local_search")?;
+    let had_like_notes = table_exists(&tx, "lan_like_notes")?;
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
     }
+    if !had_like_notes {
+        tx.execute_batch(LIKE_NOTES_OF_OLDER_BUILDS)?;
+    }
+    // The triggers give every new row its ids, so rows without one exist only from before the
+    // triggers did: once they are there, no opening has to look through the whole library again.
+    if !triggers_current(&tx)? {
+        tx.execute_batch(&versioned_triggers_sql())?;
+        tx.execute_batch(&backfill_sql())?;
+    }
+    tx.execute_batch(&format!(
+        "UPDATE lan_host_state SET library_gen = {SQL_UUID4} WHERE library_gen = '';"
+    ))?;
     if table_exists(&tx, "import_draft_done")? {
         // Unreleased test builds only: drafts numbered by the clock, in another layout.
         tx.execute_batch("DROP TABLE import_draft_done; DROP TABLE IF EXISTS import_drafts;")?;
@@ -976,9 +1092,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     crate::alternatives::prune_import_drafts_in(&tx, wall)?;
-    tx.execute_batch(&versioned_triggers_sql())?;
     tx.execute_batch(&library_revision_sql())?;
-    tx.execute_batch(&backfill_sql())?;
     if !had_fts {
         // The index was just created: index rows that were already there.
         tx.execute_batch("INSERT INTO local_search(local_search) VALUES ('rebuild');")?;
@@ -997,6 +1111,198 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D10a: an up-to-date database is not looked through again when it is opened. (A row whose
+    /// id was taken away by hand would get one if it were.)
+    #[test]
+    fn opening_an_up_to_date_database_does_not_backfill_again() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1);
+             INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at)
+             VALUES (1, 0, 'p', 'a', '{}', 1), (1, 1, 'p', 'b', '{}', 1);",
+        )
+        .unwrap();
+        let without = |c: &Connection| -> i64 {
+            c.query_row(
+                "SELECT COUNT(*) FROM playlist_tracks WHERE entry_uid IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(without(&conn), 0, "the trigger gives every new row an id");
+        conn.execute("UPDATE playlist_tracks SET entry_uid = NULL", [])
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(without(&conn), 2);
+        // A database from before the triggers gets its ids.
+        conn.execute_batch("DROP TRIGGER playlist_tracks_uid_ai_v1;")
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(without(&conn), 0);
+        assert!(triggers_current(&conn.transaction().unwrap()).unwrap());
+    }
+
+    /// D10b: an op paused by a build that did not note what it had sent may have been in flight.
+    #[test]
+    fn a_paused_op_of_a_build_without_sent_marks_counts_as_sent() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE lan_outbox DROP COLUMN answer_unknown;
+             ALTER TABLE lan_outbox DROP COLUMN hold_until;
+             ALTER TABLE lan_outbox DROP COLUMN sent_once;
+             INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
+             VALUES ('h', 'PC', 'a', 1, 'f', 'd', 1);
+             INSERT INTO lan_outbox (host_id, op_id, kind, payload_json, created_at_ms, state)
+             VALUES ('h', 'paused', 'like_set', '{}', 0, 'paused'),
+                    ('h', 'pending', 'like_set', '{}', 0, 'pending');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let marks: Vec<(String, i64, i64)> = conn
+            .prepare("SELECT op_id, sent_once, answer_unknown FROM lan_outbox ORDER BY op_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(marks, [("paused".into(), 1, 1), ("pending".into(), 0, 0)]);
+    }
+
+    /// A build between two releases made the notes without `hidden_from`: it is added, and a song
+    /// hidden there stays hidden.
+    #[test]
+    fn notes_of_an_unreleased_build_gain_the_new_column() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE lan_like_notes;
+             CREATE TABLE lan_like_notes (
+                 host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+                 provider TEXT NOT NULL, song_id TEXT NOT NULL,
+                 hidden INTEGER NOT NULL DEFAULT 0, noted_at INTEGER NOT NULL,
+                 PRIMARY KEY (host_id, provider, song_id)
+             ) WITHOUT ROWID;
+             INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
+             VALUES ('h', 'PC', 'a', 1, 'f', 'd', 1);
+             INSERT INTO lan_like_notes VALUES ('h', 'ytmusic', 's', 1, 5);",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            migrate(&mut conn).unwrap();
+            let row: (bool, Option<i64>) = conn
+                .query_row("SELECT hidden, hidden_from FROM lan_like_notes", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(row, (true, None));
+        }
+    }
+
+    /// The outbox of 0.5.4 and older: every like that may have left the phone gets its note, once.
+    #[test]
+    fn likes_an_older_build_may_have_sent_are_noted() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE lan_like_notes;
+             INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
+             VALUES ('h', 'PC', 'a', 1, 'f', 'd', 1);",
+        )
+        .unwrap();
+        let track = |id: &str| format!(r#"{{"op":{{"track":{{"kind":"ytmusic","id":"{id}"}}}}}}"#);
+        let file = r#"{"op":{"track":{"kind":"host_local","track_id":"f1"}}}"#.to_string();
+        let import =
+            r#"{"op":{"items":[{"kind":"ytmusic","id":"i1"},{"kind":"ytmusic","id":"i2"}]}}"#;
+        for (kind, payload, state, sent, attempts) in [
+            ("like_set", track("sent"), "paused", 1, 0),
+            ("like_set", track("failed"), "failed", 1, 8),
+            ("like_set", track("tried"), "pending", 0, 1),
+            ("like_set", track("flying"), "sending", 0, 0),
+            ("like_set", track("fresh"), "pending", 0, 0),
+            ("like_set", "{".to_string(), "acked", 1, 0),
+            // Valid JSON of any other shape must not stop the database from opening.
+            (
+                "like_set",
+                r#"{"op":{"track":"x"}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            (
+                "like_set",
+                r#"{"op":{"track":{"id":["x"]}}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            (
+                "like_set",
+                r#"{"op":{"track":{"id":7}}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            ("like_set", r#"[1]"#.to_string(), "acked", 1, 0),
+            ("like_set", "null".to_string(), "acked", 1, 0),
+            (
+                "likes_import",
+                r#"{"op":{"items":["x",3,null,[1]]}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            (
+                "likes_import",
+                r#"{"op":{"items":{"a":1}}}"#.to_string(),
+                "acked",
+                1,
+                0,
+            ),
+            ("likes_import", r#"{"op":5}"#.to_string(), "acked", 1, 0),
+            ("like_set", file, "acked", 1, 0),
+            ("likes_import", import.to_string(), "sending", 1, 0),
+            ("like_unset", track("unset"), "acked", 1, 0),
+        ] {
+            conn.execute(
+                "INSERT INTO lan_outbox (host_id, op_id, kind, payload_json, created_at_ms, state,
+                                         sent_once, attempts)
+                 VALUES ('h', lower(hex(randomblob(8))), ?1, ?2, 0, ?3, ?4, ?5)",
+                rusqlite::params![kind, payload, state, sent, attempts],
+            )
+            .unwrap();
+        }
+        let notes = |conn: &Connection| -> Vec<String> {
+            conn.prepare(
+                "SELECT provider || ':' || song_id || ':' || hidden FROM lan_like_notes ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        migrate(&mut conn).unwrap();
+        assert_eq!(
+            notes(&conn),
+            [
+                "local:f1:0",
+                "ytmusic:failed:0",
+                "ytmusic:flying:0",
+                "ytmusic:i1:0",
+                "ytmusic:i2:0",
+                "ytmusic:sent:0",
+                "ytmusic:tried:0",
+            ]
+        );
+        // Only once: a note that was settled later is not made again.
+        conn.execute("DELETE FROM lan_like_notes", []).unwrap();
+        migrate(&mut conn).unwrap();
+        assert!(notes(&conn).is_empty());
+    }
 
     #[test]
     fn migration_2_backfills_counted_and_dedupes() {

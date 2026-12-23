@@ -217,19 +217,26 @@ fn quota_math_counts_running_bytes_and_survives_huge_values() {
 }
 
 #[test]
-fn pause_and_resume_all_leave_automatic_rows_alone() {
+fn pause_and_resume_all_take_automatic_rows_along() {
     let st = store();
     st.auto_download_enqueue(&track("auto")).unwrap();
     st.download_enqueue(&track("manual")).unwrap();
-    let moved = st
-        .download_move_all(DownloadState::Queued, DownloadState::Paused)
-        .unwrap();
-    assert_eq!(moved.len(), 1);
-    assert_eq!(moved[0].id, "manual");
-    assert_eq!(
-        st.download_get("ytmusic", "auto").unwrap().state,
-        DownloadState::Queued
+    assert_eq!(st.download_pause_all().unwrap().len(), 2);
+    // Nothing else is queued by itself meanwhile, also when another song was found before.
+    st.set(AUTO_LIKED_KEY, &true).unwrap();
+    st.like(&track("new")).unwrap();
+    assert!(
+        st.auto_download_candidates("ytmusic", 9)
+            .unwrap()
+            .is_empty()
     );
+    assert!(!st.auto_download_enqueue(&track("new")).unwrap());
+    st.download_resume_lists().unwrap();
+    let moved = st
+        .download_move_all(DownloadState::Paused, DownloadState::Queued)
+        .unwrap();
+    assert_eq!(moved.len(), 2);
+    assert_eq!(st.auto_download_candidates("ytmusic", 9).unwrap().len(), 1);
 }
 
 #[test]

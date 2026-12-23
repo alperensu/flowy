@@ -1235,7 +1235,7 @@ msgstr "This month's discoveries"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "That link isn’t supported. Paste a Spotify playlist or album link, or a YouTube playlist link."
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "This like comes from your computer; remove it on the computer"
 
@@ -1304,8 +1304,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr "This change is too large"
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
-msgstr "The computer has not applied these changes; once deleted they cannot be restored."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
+msgstr "These changes were not applied on the computer. If you delete them, your likes stay on the phone, but your playlist changes are gone for good."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1715,7 +1715,7 @@ msgstr "Continue"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Nothing is playing to hand off"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr "The change couldn't be saved"
 
@@ -6716,8 +6716,8 @@ msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki y
 msgstr "{n} changes could not be sent; the list you wanted to delete is too big for the computer's backup, delete it in Flowy on the computer"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
-msgstr "{n} changes have not been sent to the computer yet; they are lost if you remove the connection."
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
+msgstr "{n} changes have not been sent to the computer yet. If you disconnect, your likes stay on the phone, but your playlist changes are lost."
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"
