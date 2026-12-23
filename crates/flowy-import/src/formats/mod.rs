@@ -48,6 +48,12 @@ pub struct FormatLimits {
     pub max_playlist_refs: usize,
     /// Tracks kept per list ([`crate::MAX_MATCH_TRACKS`]).
     pub max_list_tracks: usize,
+    /// Text kept for the lists of a library, estimated in bytes (128 MiB). Charged while
+    /// the song records are copied into the lists, so a file that points at the same long
+    /// record many times cannot multiply it.
+    pub max_output_bytes: usize,
+    /// Columns read from a table row (64); the rest are dropped while scanning.
+    pub max_columns: usize,
 }
 
 impl Default for FormatLimits {
@@ -63,6 +69,8 @@ impl Default for FormatLimits {
             max_playlists: 500,
             max_playlist_refs: 1_000_000,
             max_list_tracks: crate::MAX_MATCH_TRACKS,
+            max_output_bytes: 128 * 1024 * 1024,
+            max_columns: 64,
         }
     }
 }
@@ -137,6 +145,8 @@ fn extension(path: &Path) -> String {
 fn dedupe(tracks: &mut Vec<SourceTrack>) -> usize {
     let before = tracks.len();
     let mut seen = HashSet::new();
+    // Two records of the same title and artist stay apart when something tells the
+    // versions apart: a different Spotify id or a different length.
     tracks.retain(|t| {
         seen.insert((
             t.title.to_lowercase(),
@@ -144,6 +154,8 @@ fn dedupe(tracks: &mut Vec<SourceTrack>) -> usize {
                 .first()
                 .map(|a| a.to_lowercase())
                 .unwrap_or_default(),
+            t.spotify_id.clone(),
+            t.duration_ms,
         ))
     });
     before - tracks.len()
@@ -214,7 +226,8 @@ pub fn read_playlist_file_with(
     let ext = extension(path);
     let name = stem_name(path);
     if looks_like_xml(&head) {
-        return read_library(&mut file, head.len(), meta.len(), &name, limits, cancel);
+        let utf16 = decode::utf16_kind(&head).is_some();
+        return read_library(&mut file, utf16, meta.len(), &name, limits, cancel);
     }
     if meta.len() > limits.max_text_bytes {
         return Err(FileError::TooLarge(limits.max_text_bytes));
@@ -227,11 +240,11 @@ pub fn read_playlist_file_with(
     read_playlist_bytes(&bytes, &name, &ext, cancel, limits)
 }
 
-/// First bytes look like an XML document (UTF-8 or UTF-16 with BOM).
+/// First bytes look like an XML document (UTF-8, or UTF-16 with or without a BOM).
 fn looks_like_xml(head: &[u8]) -> bool {
-    let text = match decode::utf16_bom(head) {
-        Some(be) => {
-            let units = head[2..].as_chunks::<2>().0.iter().map(|p| {
+    let text = match decode::utf16_kind(head) {
+        Some((be, skip)) => {
+            let units = head[skip..].as_chunks::<2>().0.iter().map(|p| {
                 if be {
                     u16::from_be_bytes([p[0], p[1]])
                 } else {
@@ -251,9 +264,15 @@ fn looks_like_xml(head: &[u8]) -> bool {
     t.starts_with("<?xml") || t.starts_with("<plist") || t.starts_with("<!doctype plist")
 }
 
+/// Splits on `\n`, `\r\n` and a lone `\r` (old Mac files). The empty pieces of a `\r\n`
+/// pair are skipped by the readers (blank lines are never songs).
+pub(super) fn split_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split(['\n', '\r'])
+}
+
 fn read_library(
     file: &mut File,
-    head_len: usize,
+    utf16: bool,
     len: u64,
     name: &str,
     limits: &FormatLimits,
@@ -264,14 +283,6 @@ fn read_library(
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|_| FileError::Unreadable)?;
-    let mut first = [0u8; 2];
-    let utf16 = {
-        let n = file.read(&mut first).map_err(|_| FileError::Unreadable)?;
-        n == 2 && decode::utf16_bom(&first).is_some()
-    };
-    file.seek(SeekFrom::Start(0))
-        .map_err(|_| FileError::Unreadable)?;
-    let _ = head_len;
     let lib = if utf16 {
         let mut all = Vec::new();
         file.take(limits.max_xml_bytes + 1)
@@ -299,7 +310,7 @@ fn read_library(
 fn library_to_file(lib: plist::Library, name: &str) -> Result<ReadFile, FileError> {
     let mut warnings = Vec::new();
     let mut lists = lib.lists;
-    let mut merged_total = 0;
+    let mut merged_total = lib.merged;
     for l in &mut lists {
         merged_total += dedupe(&mut l.tracks);
     }
@@ -373,14 +384,17 @@ pub fn read_playlist_bytes(
     }
     let is_m3u = matches!(ext, "m3u" | "m3u8")
         || probe.starts_with("#EXTM3U")
-        || probe.lines().take(5).any(|l| l.starts_with("#EXTINF:"));
+        || split_lines(probe)
+            .filter(|l| !l.is_empty())
+            .take(5)
+            .any(|l| l.starts_with("#EXTINF:"));
     if is_m3u {
         let m = m3u::read(&text, limits)?;
         let name = m.name.unwrap_or_else(|| name.to_owned());
         return single_list(SourceKind::M3u, name, m.tracks, m.skipped, limits);
     }
     let table_hint = matches!(ext, "csv" | "tsv");
-    if let Some((kind, tracks, skipped)) = csv::read_table(&text, limits)? {
+    if let Some((kind, tracks, skipped)) = csv::read_table(&text, limits, table_hint)? {
         return single_list(kind, name.to_owned(), tracks, skipped, limits);
     }
     if table_hint {

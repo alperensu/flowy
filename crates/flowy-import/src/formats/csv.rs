@@ -75,37 +75,51 @@ fn detect_delimiter(text: &str) -> char {
     }
 }
 
-/// Splits `text` into records. Errors on too many records or a runaway quoted field.
-fn records(text: &str, delim: char, max_records: usize) -> Result<Vec<Vec<String>>, FileError> {
-    let mut out: Vec<Vec<String>> = Vec::new();
+/// Scans `text` into records and hands each one to `on_record`; nothing else is kept, so
+/// memory stays small whatever the file looks like. A record keeps at most `max_cols`
+/// fields (the rest are dropped while scanning: a line of a million commas allocates
+/// nothing), a field at most [`KEEP_FIELD_CHARS`] characters. Errors: too many records
+/// (`max_records`), a runaway quoted field or a quote that is never closed.
+fn scan_records(
+    text: &str,
+    delim: char,
+    max_records: usize,
+    max_cols: usize,
+    mut on_record: impl FnMut(Vec<String>) -> Result<(), FileError>,
+) -> Result<(), FileError> {
+    let mut count = 0usize;
     let mut record: Vec<String> = Vec::new();
     let mut field = String::new();
     let mut field_chars = 0usize;
     let mut raw_chars = 0usize;
     let mut in_quotes = false;
     let mut at_field_start = true;
+    // Fields beyond `max_cols` are read (to find the end) but not stored.
+    let mut keep = true;
     let mut chars = text.chars().peekable();
-    let push_char = |field: &mut String, field_chars: &mut usize, c: char| {
-        if *field_chars < KEEP_FIELD_CHARS {
+    let push_char = |field: &mut String, field_chars: &mut usize, keep: bool, c: char| {
+        if keep && *field_chars < KEEP_FIELD_CHARS {
             field.push(c);
             *field_chars += 1;
         }
     };
-    let finish_record = |out: &mut Vec<Vec<String>>,
-                         record: &mut Vec<String>,
-                         field: &mut String|
+    let mut finish = |record: &mut Vec<String>,
+                      field: &mut String,
+                      keep: bool|
      -> Result<(), FileError> {
-        record.push(std::mem::take(field));
-        let blank = record.len() == 1 && record[0].trim().is_empty();
-        if !blank {
-            if out.len() >= max_records {
-                return Err(FileError::TooComplex);
-            }
-            out.push(std::mem::take(record));
-        } else {
-            record.clear();
+        if keep {
+            record.push(std::mem::take(field));
         }
-        Ok(())
+        let blank = record.len() == 1 && record[0].trim().is_empty();
+        if blank {
+            record.clear();
+            return Ok(());
+        }
+        count += 1;
+        if count > max_records {
+            return Err(FileError::TooComplex);
+        }
+        on_record(std::mem::take(record))
     };
     while let Some(c) = chars.next() {
         raw_chars += 1;
@@ -113,7 +127,7 @@ fn records(text: &str, delim: char, max_records: usize) -> Result<Vec<Vec<String
             if c == '"' {
                 if chars.peek() == Some(&'"') {
                     chars.next();
-                    push_char(&mut field, &mut field_chars, '"');
+                    push_char(&mut field, &mut field_chars, keep, '"');
                 } else {
                     in_quotes = false;
                     raw_chars = 0;
@@ -122,7 +136,7 @@ fn records(text: &str, delim: char, max_records: usize) -> Result<Vec<Vec<String
                 if raw_chars > MAX_FIELD_RAW_CHARS {
                     return Err(FileError::Malformed);
                 }
-                push_char(&mut field, &mut field_chars, c);
+                push_char(&mut field, &mut field_chars, keep, c);
             }
             continue;
         }
@@ -133,7 +147,11 @@ fn records(text: &str, delim: char, max_records: usize) -> Result<Vec<Vec<String
                 raw_chars = 0;
             }
             c if c == delim => {
-                record.push(std::mem::take(&mut field));
+                if keep {
+                    record.push(std::mem::take(&mut field));
+                }
+                field.clear();
+                keep = record.len() < max_cols;
                 field_chars = 0;
                 at_field_start = true;
                 raw_chars = 0;
@@ -142,7 +160,9 @@ fn records(text: &str, delim: char, max_records: usize) -> Result<Vec<Vec<String
                 if c == '\r' && chars.peek() == Some(&'\n') {
                     chars.next();
                 }
-                finish_record(&mut out, &mut record, &mut field)?;
+                finish(&mut record, &mut field, keep)?;
+                field.clear();
+                keep = true;
                 field_chars = 0;
                 at_field_start = true;
                 raw_chars = 0;
@@ -152,14 +172,28 @@ fn records(text: &str, delim: char, max_records: usize) -> Result<Vec<Vec<String
                 if raw_chars > MAX_FIELD_RAW_CHARS {
                     return Err(FileError::Malformed);
                 }
-                push_char(&mut field, &mut field_chars, c);
+                push_char(&mut field, &mut field_chars, keep, c);
             }
         }
     }
-    if in_quotes || !field.is_empty() || !record.is_empty() {
-        finish_record(&mut out, &mut record, &mut field)?;
+    if in_quotes {
+        // A quote that never closes swallows every later line into one field: not a table.
+        return Err(FileError::Malformed);
     }
-    Ok(out)
+    if !field.is_empty() || !record.is_empty() {
+        finish(&mut record, &mut field, keep)?;
+    }
+    Ok(())
+}
+
+impl Columns {
+    /// A header that names more than a title column is a table, not a text list.
+    fn has_evidence(&self) -> bool {
+        self.artist.is_some()
+            || self.album.is_some()
+            || self.duration.is_some()
+            || self.uri.is_some()
+    }
 }
 
 struct Columns {
@@ -215,34 +249,51 @@ fn spotify_track_id(s: &str) -> Option<String> {
     (id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.to_owned())
 }
 
-/// Reads a table. `Ok(None)`: no recognisable header row (not a table).
+/// Reads a table. `Ok(None)`: no recognisable header row (not a table). `hint`: the file
+/// is called `.csv` / `.tsv`, which alone is enough evidence for a one-column table; for
+/// anything else a header with only a title column is just a text list ("Name", "Iris").
 pub(super) fn read_table(
     text: &str,
     limits: &FormatLimits,
+    hint: bool,
 ) -> Result<Option<(SourceKind, Vec<SourceTrack>, usize)>, FileError> {
     let delim = detect_delimiter(text);
-    let rows = records(text, delim, limits.max_rows)?;
-    let Some(header) = rows.first() else {
-        return Ok(None);
-    };
-    let Some(cols) = columns(header) else {
-        return Ok(None);
-    };
-    let exportify = cols.uri.is_some_and(|u| {
-        header[u].to_lowercase().contains("uri")
-            && rows
-                .iter()
-                .skip(1)
-                .take(5)
-                .any(|r| r.get(u).is_some_and(|v| v.contains("spotify:")))
-    });
+    let mut cols: Option<Columns> = None;
+    let mut not_a_table = false;
+    let mut header_uri = false;
+    let mut spotify_uri_seen = false;
+    let mut data_rows = 0usize;
     let mut tracks = Vec::new();
     let mut skipped = 0usize;
-    for row in rows.iter().skip(1) {
+    let scanned = scan_records(text, delim, limits.max_rows, limits.max_columns, |row| {
+        let Some(cols) = cols.as_ref() else {
+            // First record: the header.
+            match columns(&row) {
+                Some(c) if c.has_evidence() || hint => {
+                    header_uri = c
+                        .uri
+                        .is_some_and(|u| row[u].to_lowercase().contains("uri"));
+                    cols = Some(c);
+                }
+                _ => {
+                    not_a_table = true;
+                    return Err(FileError::Unrecognized);
+                }
+            }
+            return Ok(());
+        };
+        data_rows += 1;
+        if data_rows <= 5
+            && cols
+                .uri
+                .is_some_and(|u| row.get(u).is_some_and(|v| v.contains("spotify:")))
+        {
+            spotify_uri_seen = true;
+        }
         let title = row.get(cols.title).map(|s| clean(s)).unwrap_or_default();
         if title.is_empty() {
             skipped += 1;
-            continue;
+            return Ok(());
         }
         let artists: Vec<String> = cols
             .artist
@@ -275,8 +326,17 @@ pub(super) fn read_table(
             isrc: None,
             spotify_id,
         });
+        Ok(())
+    });
+    match scanned {
+        Err(FileError::Unrecognized) if not_a_table => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(()) => {}
     }
-    let kind = if exportify {
+    if cols.is_none() {
+        return Ok(None);
+    }
+    let kind = if header_uri && spotify_uri_seen {
         SourceKind::ExportifyCsv
     } else {
         SourceKind::CsvFile
@@ -301,7 +361,7 @@ mod tests {
              spotify:track:{ID},\"Hello, World\",Alb,Artist A;Artist B,2020-01-01,215000,50\n\
              spotify:track:{ID},Second,,Solo,2021,60000,1\n"
         );
-        let (kind, t, skipped) = read_table(&csv, &lim()).unwrap().unwrap();
+        let (kind, t, skipped) = read_table(&csv, &lim(), false).unwrap().unwrap();
         assert_eq!(kind, SourceKind::ExportifyCsv);
         assert_eq!(skipped, 0);
         assert_eq!(t.len(), 2);
@@ -316,33 +376,33 @@ mod tests {
     #[test]
     fn semicolon_and_tab_and_quoted_multiline_fields() {
         let semi = "Title;Artist;Time\nA;B;3:30\n\"Multi\nline\";C;\n";
-        let (kind, t, _) = read_table(semi, &lim()).unwrap().unwrap();
+        let (kind, t, _) = read_table(semi, &lim(), false).unwrap().unwrap();
         assert_eq!(kind, SourceKind::CsvFile);
         assert_eq!(t[0].duration_ms, Some(210_000));
         assert_eq!(t[1].title, "Multi line");
         let tab = "Name\tArtist\tAlbum\tTime\r\nSong\tBand\tLP\t4:01\r\n";
-        let (_, t, _) = read_table(tab, &lim()).unwrap().unwrap();
+        let (_, t, _) = read_table(tab, &lim(), false).unwrap().unwrap();
         assert_eq!(
             (t[0].title.as_str(), t[0].duration_ms),
             ("Song", Some(241_000))
         );
         let esc = "title,artist\n\"He said \"\"hi\"\"\",X\n";
-        let (_, t, _) = read_table(esc, &lim()).unwrap().unwrap();
+        let (_, t, _) = read_table(esc, &lim(), false).unwrap().unwrap();
         assert_eq!(t[0].title, "He said \"hi\"");
     }
 
     #[test]
     fn lone_cr_line_ends_and_blank_rows_and_missing_title() {
         let csv = "title,artist\r\rA,B\r,C\r\rD,E";
-        let (_, t, skipped) = read_table(csv, &lim()).unwrap().unwrap();
+        let (_, t, skipped) = read_table(csv, &lim(), false).unwrap().unwrap();
         assert_eq!(t.len(), 2);
         assert_eq!(skipped, 1);
     }
 
     #[test]
     fn unrecognised_header_is_none_not_error() {
-        assert!(read_table("a,b,c\n1,2,3\n", &lim()).unwrap().is_none());
-        assert!(read_table("", &lim()).unwrap().is_none());
+        assert!(read_table("a,b,c\n1,2,3\n", &lim(), false).unwrap().is_none());
+        assert!(read_table("", &lim(), false).unwrap().is_none());
     }
 
     #[test]
@@ -355,11 +415,14 @@ mod tests {
             max_rows: 10,
             ..FormatLimits::default()
         };
-        assert_eq!(read_table(&csv, &small), Err(FileError::TooComplex));
+        assert_eq!(read_table(&csv, &small, false), Err(FileError::TooComplex));
         let runaway = format!("title,artist\n\"{}", "x".repeat(MAX_FIELD_RAW_CHARS + 10));
-        assert_eq!(read_table(&runaway, &lim()), Err(FileError::Malformed));
-        // Unterminated short quote: no panic, the rest is one field.
-        assert!(read_table("title,artist\n\"abc,def\nghi", &lim()).is_ok());
+        assert_eq!(read_table(&runaway, &lim(), false), Err(FileError::Malformed));
+        // A quote that never closes would swallow every later line into one song.
+        assert_eq!(
+            read_table("title,artist\n\"abc,def\nghi\nnext,song\n", &lim(), false),
+            Err(FileError::Malformed)
+        );
     }
 
     #[test]
@@ -368,9 +431,41 @@ mod tests {
             "title,artist,track uri\n{},a,spotify:track:short\n",
             "t".repeat(5000)
         );
-        let (_, t, _) = read_table(&csv, &lim()).unwrap().unwrap();
+        let (_, t, _) = read_table(&csv, &lim(), false).unwrap().unwrap();
         assert_eq!(t[0].title.chars().count(), 300);
         assert_eq!(t[0].spotify_id, None);
+    }
+
+    #[test]
+    fn one_title_header_is_evidence_only_with_a_table_extension() {
+        // Two songs called "Name" and "Iris" are a text list, not a table with a header.
+        assert!(read_table("Name\nIris\n", &lim(), false).unwrap().is_none());
+        let (_, t, _) = read_table("Name\nIris\n", &lim(), true).unwrap().unwrap();
+        assert_eq!(t.len(), 1);
+        // A real header names more than a title.
+        let (_, t, _) = read_table("Name,Artist\nIris,Goo Goo Dolls\n", &lim(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(t[0].title, "Iris");
+    }
+
+    #[test]
+    fn a_line_of_millions_of_commas_allocates_nothing_per_field() {
+        // 8 million delimiters on one line: the old reader made one String per field.
+        let mut csv = String::from("title,artist\nSong,Band\n");
+        csv.push_str(&",".repeat(8_000_000));
+        csv.push('\n');
+        let lim = FormatLimits::default();
+        let mut widest = 0usize;
+        let delim = detect_delimiter(&csv);
+        scan_records(&csv, delim, lim.max_rows, lim.max_columns, |r| {
+            widest = widest.max(r.len());
+            Ok(())
+        })
+        .unwrap();
+        assert!(widest <= lim.max_columns, "record of {widest} fields kept");
+        let (_, t, _) = read_table(&csv, &lim, false).unwrap().unwrap();
+        assert_eq!(t.len(), 1);
     }
 
     #[test]
@@ -383,7 +478,7 @@ mod tests {
             "\u{FEFF}",
             "name,\u{0}\n\u{0},x",
         ] {
-            let _ = read_table(s, &lim());
+            let _ = read_table(s, &lim(), false);
         }
     }
 }

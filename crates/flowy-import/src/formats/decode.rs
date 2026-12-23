@@ -39,7 +39,9 @@ fn utf16(bytes: &[u8], big_endian: bool) -> String {
         .collect()
 }
 
-/// UTF-16 without a BOM: ASCII-heavy text has a zero byte in every second position.
+/// UTF-16 without a BOM: ASCII-heavy text has a zero byte in every second position. A few
+/// characters of other blocks (`Ā` = 00 01) put a zero in the other position, so a small
+/// minority there is tolerated (the guess is checked again by [`utf16_strict`]).
 fn guess_utf16(bytes: &[u8]) -> Option<bool> {
     let head = &bytes[..bytes.len().min(512) & !1];
     if head.len() < 4 {
@@ -48,13 +50,25 @@ fn guess_utf16(bytes: &[u8]) -> Option<bool> {
     let pairs = head.len() / 2;
     let even_zero = head.iter().step_by(2).filter(|&&b| b == 0).count();
     let odd_zero = head.iter().skip(1).step_by(2).filter(|&&b| b == 0).count();
-    if odd_zero * 10 >= pairs * 3 && even_zero == 0 {
+    if odd_zero * 10 >= pairs * 3 && even_zero * 4 <= odd_zero {
         Some(false)
-    } else if even_zero * 10 >= pairs * 3 && odd_zero == 0 {
+    } else if even_zero * 10 >= pairs * 3 && odd_zero * 4 <= even_zero {
         Some(true)
     } else {
         None
     }
+}
+
+/// Valid UTF-16 only: an unpaired surrogate means the guess was wrong.
+fn utf16_strict(bytes: &[u8], big_endian: bool) -> Option<String> {
+    let units = bytes.as_chunks::<2>().0.iter().map(|p| {
+        if big_endian {
+            u16::from_be_bytes([p[0], p[1]])
+        } else {
+            u16::from_le_bytes([p[0], p[1]])
+        }
+    });
+    char::decode_utf16(units).collect::<Result<String, _>>().ok()
 }
 
 /// True for bytes of a UTF-16 text file (BOM).
@@ -66,10 +80,23 @@ pub(super) fn utf16_bom(head: &[u8]) -> Option<bool> {
     }
 }
 
-/// UTF-16 (BOM) bytes to UTF-8 bytes, BOM dropped.
+/// UTF-16 detection for the start of a file: `(big_endian, bytes to skip)`. A BOM decides;
+/// without one the zero-byte pattern does. Used before the format is chosen, so UTF-16
+/// text and UTF-16 XML (no BOM) reach the right reader.
+pub(super) fn utf16_kind(head: &[u8]) -> Option<(bool, usize)> {
+    if let Some(be) = utf16_bom(head) {
+        return Some((be, 2));
+    }
+    let be = guess_utf16(head)?;
+    // The sample must be valid UTF-16 (cut at an even length, a pair may be split).
+    let n = head.len().min(512) & !3;
+    utf16_strict(&head[..n], be).map(|_| (be, 0))
+}
+
+/// UTF-16 (BOM or guessed) bytes to UTF-8 bytes, BOM dropped.
 pub(super) fn utf16_to_utf8(bytes: &[u8]) -> Option<Vec<u8>> {
-    let be = utf16_bom(bytes)?;
-    Some(utf16(&bytes[2..], be).into_bytes())
+    let (be, skip) = utf16_kind(bytes)?;
+    Some(utf16(&bytes[skip..], be).into_bytes())
 }
 
 /// Decodes `bytes` to text. Errors: [`FileError::Binary`] for NUL bytes in non-UTF-16
@@ -79,8 +106,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<String, FileError> {
         utf16(&bytes[2..], be)
     } else if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         String::from_utf8_lossy(rest).into_owned()
-    } else if let Some(be) = guess_utf16(bytes) {
-        utf16(bytes, be)
+    } else if let Some(text) = guess_utf16(bytes).and_then(|be| utf16_strict(bytes, be)) {
+        text
     } else {
         match std::str::from_utf8(bytes) {
             Ok(s) => s.to_owned(),
@@ -191,6 +218,23 @@ mod tests {
         // Windows-1254: "Işık" = 49 FE FD 6B
         assert_eq!(decode(&[0x49, 0xFE, 0xFD, 0x6B]).unwrap(), "Işık");
         assert_eq!(decode(&[0xDD, 0xD0, 0xDE]).unwrap(), "İĞŞ");
+    }
+
+    #[test]
+    fn bomless_utf16_with_low_byte_zero_characters_is_still_utf16() {
+        // "Ā" (U+0100) has a zero low byte: the old "no zero byte at all in the other
+        // position" rule turned this into binary / Windows-1254 garbage.
+        for be in [false, true] {
+            let mut raw = vec![];
+            for u in "Ā - Song\nBā - Other\n".encode_utf16() {
+                raw.extend(if be { u.to_be_bytes() } else { u.to_le_bytes() });
+            }
+            assert_eq!(decode(&raw).unwrap(), "Ā - Song\nBā - Other\n", "be={be}");
+            assert!(utf16_kind(&raw).is_some());
+        }
+        // Not UTF-16: an unpaired surrogate refuses the guess.
+        let bad = [0x41, 0, 0x00, 0xD8, 0x42, 0, 0x43, 0];
+        assert!(utf16_strict(&bad, false).is_none());
     }
 
     #[test]

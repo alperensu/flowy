@@ -66,7 +66,7 @@ pub(super) fn read_lines(
     let mut tracks = Vec::new();
     let mut skipped = 0usize;
     let mut lines = 0usize;
-    for line in text.lines() {
+    for line in super::split_lines(text) {
         if line.trim().is_empty() {
             continue;
         }
@@ -109,6 +109,16 @@ mod tests {
         // Only an artist before the separator and nothing after.
         let t = line_to_track("Solo - ").unwrap();
         assert_eq!(t.title, "Solo");
+    }
+
+    #[test]
+    fn lone_cr_and_crlf_line_ends() {
+        for sep in ["\n", "\r\n", "\r"] {
+            let text = ["A - One", "B - Two", "C - Three"].join(sep);
+            let (t, skipped) = read_lines(&text, &FormatLimits::default()).unwrap();
+            assert_eq!((t.len(), skipped), (3, 0), "{sep:?}");
+            assert_eq!(t[2].title, "Three");
+        }
     }
 
     #[test]

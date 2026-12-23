@@ -8,8 +8,8 @@
 //! * nesting depth, text node size, track, playlist and item counts are limited;
 //! * `Location` and every other field that is not needed are skipped, never opened.
 
-use std::collections::HashMap;
-use std::io::BufRead;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, BufRead, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use quick_xml::Reader;
@@ -22,6 +22,57 @@ use crate::types::{MAX_ARTISTS, SourceTrack};
 
 /// Longest single text node kept (bytes); a longer one is a malformed/hostile file.
 const MAX_TEXT_BYTES: usize = 64 * 1024;
+
+/// Slack on top of [`MAX_TEXT_BYTES`] for tags and the like.
+const MAX_RUN_BYTES: usize = MAX_TEXT_BYTES + 8 * 1024;
+
+/// Wraps the XML source and refuses to deliver more than [`MAX_RUN_BYTES`] bytes without a
+/// `<` or `>`: one text node, comment or tag that long is hostile. quick-xml gathers a whole
+/// event in memory before the walker sees it, so this is the check that bounds the
+/// allocation (the file size limit alone allows one 64 MiB text node).
+struct Guard<R> {
+    inner: R,
+    run: usize,
+    tripped: bool,
+}
+
+impl<R: BufRead> Read for Guard<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let n = {
+            let b = self.fill_buf()?;
+            let n = b.len().min(out.len());
+            out[..n].copy_from_slice(&b[..n]);
+            n
+        };
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl<R: BufRead> BufRead for Guard<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.tripped {
+            return Err(io::Error::other("xml run too long"));
+        }
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amt: usize) {
+        if let Ok(buf) = self.inner.fill_buf() {
+            for &b in &buf[..amt.min(buf.len())] {
+                if b == b'<' || b == b'>' {
+                    self.run = 0;
+                } else {
+                    self.run += 1;
+                    if self.run > MAX_RUN_BYTES {
+                        self.tripped = true;
+                    }
+                }
+            }
+        }
+        self.inner.consume(amt);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scalar {
@@ -295,6 +346,8 @@ fn scalar_of(name: &[u8]) -> Option<Scalar> {
 /// Result of reading a library: playlists and counts for warnings.
 pub(super) struct Library {
     pub lists: Vec<PlaylistForMatching>,
+    /// References to a song already in the same list (merged while building the lists).
+    pub merged: usize,
     pub non_audio: usize,
     pub dropped_lists: usize,
     pub truncated_lists: Vec<(String, usize)>,
@@ -306,7 +359,11 @@ pub(super) fn read<R: BufRead>(
     limits: &FormatLimits,
     cancel: &AtomicBool,
 ) -> Result<Library, FileError> {
-    let mut reader = Reader::from_reader(src);
+    let mut reader = Reader::from_reader(Guard {
+        inner: src,
+        run: 0,
+        tripped: false,
+    });
     {
         let cfg = reader.config_mut();
         cfg.trim_text(false);
@@ -319,6 +376,8 @@ pub(super) fn read<R: BufRead>(
     let mut scalar: Option<Scalar> = None;
     let mut seen_plist = false;
     let mut container_depth = 0usize;
+    // Every open element counts (the root, nested `<plist>`, scalars), not only containers.
+    let mut xml_depth = 0usize;
     let mut events = 0u64;
     loop {
         events += 1;
@@ -326,9 +385,11 @@ pub(super) fn read<R: BufRead>(
             return Err(FileError::Cancelled);
         }
         buf.clear();
-        let ev = reader
-            .read_event_into(&mut buf)
-            .map_err(|_| FileError::Malformed)?;
+        let ev = match reader.read_event_into(&mut buf) {
+            Ok(ev) => ev,
+            Err(_) if reader.get_ref().tripped => return Err(FileError::TooComplex),
+            Err(_) => return Err(FileError::Malformed),
+        };
         match ev {
             Event::Eof => break,
             Event::DocType(d) => {
@@ -343,7 +404,12 @@ pub(super) fn read<R: BufRead>(
                 if scalar.is_some() {
                     return Err(FileError::Malformed);
                 }
+                xml_depth += 1;
+                if xml_depth > limits.max_depth + 4 {
+                    return Err(FileError::TooComplex);
+                }
                 match name {
+                    b"plist" if seen_plist => return Err(FileError::Malformed),
                     b"plist" => seen_plist = true,
                     b"dict" | b"array" if seen_plist => {
                         w.open(name == b"dict")?;
@@ -378,6 +444,7 @@ pub(super) fn read<R: BufRead>(
                 }
             }
             Event::End(e) => {
+                xml_depth = xml_depth.saturating_sub(1);
                 let name = e.local_name();
                 let name = name.as_ref();
                 match name {
@@ -446,18 +513,37 @@ pub(super) fn read<R: BufRead>(
     }
     let mut lists = Vec::new();
     let mut truncated_lists = Vec::new();
+    let mut merged = 0usize;
+    let mut budget = limits.max_output_bytes;
     for l in w.lists {
-        let mut tracks: Vec<SourceTrack> = l
-            .refs
-            .iter()
-            .filter_map(|id| w.tracks.get(id).cloned())
-            .collect();
+        // References first: each song id once per list, then at most `max_list_tracks`
+        // copies, every copy charged against the output budget BEFORE it is made. A file
+        // that points a million times at one long record costs one copy.
+        let mut seen: HashSet<i64> = HashSet::with_capacity(l.refs.len().min(4096));
+        let mut tracks: Vec<SourceTrack> = Vec::new();
+        let mut unique = 0usize;
+        for id in &l.refs {
+            if !seen.insert(*id) {
+                merged += 1;
+                continue;
+            }
+            let Some(t) = w.tracks.get(id) else { continue };
+            unique += 1;
+            if tracks.len() >= limits.max_list_tracks {
+                continue;
+            }
+            let cost = 64
+                + t.title.len()
+                + t.artists.iter().map(String::len).sum::<usize>()
+                + t.album.as_ref().map_or(0, String::len);
+            budget = budget.checked_sub(cost).ok_or(FileError::TooComplex)?;
+            tracks.push(t.clone());
+        }
         if tracks.is_empty() {
             continue;
         }
-        if tracks.len() > limits.max_list_tracks {
-            truncated_lists.push((clean(&l.name), tracks.len()));
-            tracks.truncate(limits.max_list_tracks);
+        if unique > tracks.len() {
+            truncated_lists.push((clean(&l.name), unique));
         }
         lists.push(PlaylistForMatching {
             name: clean(&l.name),
@@ -467,6 +553,7 @@ pub(super) fn read<R: BufRead>(
     }
     Ok(Library {
         lists,
+        merged,
         non_audio: w.non_audio,
         dropped_lists: w.dropped_lists,
         truncated_lists,
