@@ -648,7 +648,7 @@ fn the_heart_is_always_the_users_last_word() {
         Some((a.parse().ok()?, b.parse().ok()?))
     });
     let (first, last): (u64, u64) = asked.unwrap_or((1, 300));
-    for seed in (first..=last).chain([565, 1358, 5517, 5853, 77259]) {
+    for seed in (first..=last).chain([565, 1358, 5517, 5853, 8254, 77259]) {
         run(seed, 60);
     }
 }

@@ -420,7 +420,10 @@ impl Store {
         let rows = like_rows_in(&tx, host_id)?;
         let kept = keep_last_likes_in(&tx, host_id, &rows, &leaving, now)?.len();
         for seq in &leaving {
-            if let Some(r) = rows.iter().find(|r| r.seq == *seq && r.set.is_none()) {
+            if let Some(r) = rows
+                .iter()
+                .find(|r| r.seq == *seq && r.set.is_none() && is_last_word(&rows, r))
+            {
                 hide_in(&tx, host_id, &r.key, now)?;
             }
             delete_in(&tx, *seq)?;
