@@ -260,7 +260,8 @@ pub const LIKED_PORTION: i64 = 50;
 const ALL_PAUSED_KEY: &str = "downloads.all_paused";
 
 /// Whether "pause all" still holds: something it paused waits (or is just stopping). Until then
-/// no scan queues more songs. The mark goes when nothing is left to resume.
+/// nothing is queued by itself. The mark goes when nothing is left to resume (else there would be
+/// no button to end it with).
 pub(crate) fn all_paused_in(conn: &rusqlite::Connection) -> anyhow::Result<bool> {
     let marked: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
@@ -272,7 +273,7 @@ pub(crate) fn all_paused_in(conn: &rusqlite::Connection) -> anyhow::Result<bool>
     }
     let waits: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM downloads
-                       WHERE automatic = 0 AND state IN ('paused', 'downloading'))",
+                       WHERE state IN ('paused', 'downloading'))",
         [],
         |r| r.get(0),
     )?;
@@ -431,8 +432,8 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Moves the user's `from` rows to `to` (e.g. all paused -> queued); returns the affected
-    /// tracks. Automatic downloads are managed by the reconcile and never touched here.
+    /// Moves all `from` rows to `to` (e.g. all paused -> queued), automatic ones too; returns the
+    /// affected tracks.
     pub fn download_move_all(
         &self,
         from: DownloadState,
@@ -440,7 +441,7 @@ impl Store {
     ) -> anyhow::Result<Vec<Track>> {
         let conn = self.conn();
         let mut st = conn.prepare(
-            "UPDATE downloads SET state = ?2, error = NULL WHERE state = ?1 AND automatic = 0
+            "UPDATE downloads SET state = ?2, error = NULL WHERE state = ?1
              RETURNING json",
         )?;
         let rows = st
@@ -453,17 +454,17 @@ impl Store {
         Ok(rows)
     }
 
-    /// "Pause all": every waiting download of the user's (and of followed lists) is paused, and
-    /// lists that follow themselves queue nothing more until they are resumed
+    /// "Pause all": every waiting download is paused, automatic ones too, and neither lists that
+    /// follow themselves nor the automatic sources queue anything more until they are resumed
     /// ([`Self::download_resume_lists`]). Returns the paused tracks; the running ones are stopped
-    /// by the caller. Automatic downloads are not touched.
+    /// by the caller.
     pub fn download_pause_all(&self) -> anyhow::Result<Vec<Track>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let paused: Vec<String> = tx
             .prepare(
                 "UPDATE downloads SET state = 'paused', error = NULL
-                 WHERE state = 'queued' AND automatic = 0 RETURNING json",
+                 WHERE state = 'queued' RETURNING json",
             )?
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
@@ -479,7 +480,7 @@ impl Store {
             .collect())
     }
 
-    /// The end of "pause all" for lists that follow themselves.
+    /// The end of "pause all" for what is queued by itself.
     pub fn download_resume_lists(&self) -> anyhow::Result<()> {
         self.conn()
             .execute("DELETE FROM settings WHERE key = ?1", [ALL_PAUSED_KEY])?;
@@ -629,11 +630,14 @@ impl Store {
             .collect())
     }
 
-    /// Restart: downloads that were running are queued again.
+    /// Restart: downloads that were running are queued again, or paused if the app ended while
+    /// "pause all" was stopping them.
     pub fn downloads_requeue_running(&self) -> anyhow::Result<()> {
         self.conn().execute(
-            "UPDATE downloads SET state = 'queued' WHERE state = 'downloading'",
-            [],
+            "UPDATE downloads SET state = CASE
+                 WHEN EXISTS(SELECT 1 FROM settings WHERE key = ?1) THEN 'paused' ELSE 'queued' END
+             WHERE state = 'downloading'",
+            [ALL_PAUSED_KEY],
         )?;
         Ok(())
     }
@@ -916,8 +920,8 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn_with_computer_likes(kind == CollectionKind::Liked)?;
         let tx = conn.transaction()?;
-        // (`title`: found by a scan, which "pause all" may have overtaken)
-        if !follows(&tx, kind, id)? || title.is_some() && all_paused_in(&tx)? {
+        // (what a list gained meanwhile is found again by the next scan or read)
+        if !follows(&tx, kind, id)? || all_paused_in(&tx)? {
             return Ok(Vec::new());
         }
         if let Some(title) = title {

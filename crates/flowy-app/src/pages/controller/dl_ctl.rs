@@ -739,7 +739,11 @@ impl PagesCtl {
     pub(super) fn downloads_toggle_all(&mut self) {
         match self.dl.tracker.bulk() {
             Bulk::Pause => self.send(AppCommand::PauseDownloads(None)),
-            Bulk::Resume => self.send(AppCommand::ResumeDownloads(None)),
+            Bulk::Resume => {
+                self.send(AppCommand::ResumeDownloads(None));
+                // What followed lists elsewhere gained meanwhile was not taken.
+                self.sync_followed_lists(FollowSync::Periodic);
+            }
             Bulk::None => {}
         }
     }

@@ -200,12 +200,10 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> anyhow::Result<Vec<AutoCandidate>> {
-        let mut from = self.auto_sources();
+        let from = self.auto_sources();
         let now = self.now();
         let quota = self.auto_quota();
-        // "Pause all" holds the followed list, so what a computer adds to it as well.
-        from.computer = from.computer && !all_paused_in(&self.conn())?;
-        if !from.any() {
+        if !from.any() || all_paused_in(&self.conn())? {
             return Ok(Vec::new());
         }
         let conn = self.conn_with_computer_likes(from.needs_computers())?;
@@ -257,17 +255,26 @@ impl Store {
             .collect())
     }
 
-    /// A new automatic request never changes existing manual or automatic rows.
+    /// A new automatic request never changes existing manual or automatic rows. Refused while
+    /// "pause all" holds.
     pub fn auto_download_enqueue(&self, track: &Track) -> anyhow::Result<bool> {
         let quota = self.auto_quota();
         if quota == 0 {
             return Ok(false);
         }
         let now = self.now();
+        let from = self.auto_sources();
+        let from_computer = from.computer
+            && !from.liked
+            && !(from.frequent && self.auto_download_plays(track) >= FREQUENT_MIN_PLAYS);
         let conn = self.conn();
+        if all_paused_in(&conn)? {
+            return Ok(false);
+        }
         let n = conn.execute(
-            "INSERT INTO downloads (provider, track_id, json, state, added_at, seq, automatic)
-             SELECT ?1, ?2, ?3, 'queued', ?4, (SELECT COALESCE(MAX(seq),0)+1 FROM downloads), 1
+            "INSERT INTO downloads (provider, track_id, json, state, added_at, seq, automatic,
+                                    from_computer)
+             SELECT ?1, ?2, ?3, 'queued', ?4, (SELECT COALESCE(MAX(seq),0)+1 FROM downloads), 1, ?6
              WHERE NOT EXISTS (SELECT 1 FROM auto_download_skipped s WHERE s.provider = ?1 AND s.track_id = ?2
                 AND s.quota = ?5 AND s.play_seq = COALESCE((SELECT MAX(seq) FROM plays WHERE provider = ?1 AND id = ?2),0))
                AND NOT EXISTS (SELECT 1 FROM download_removed x WHERE x.provider = ?1 AND x.track_id = ?2)
@@ -277,7 +284,8 @@ impl Store {
                 track.id,
                 serde_json::to_string(track)?,
                 now,
-                quota as i64
+                quota as i64,
+                from_computer
             ],
         )?;
         Ok(n > 0)
@@ -515,13 +523,11 @@ impl Store {
         }
         let frequent = self.auto_frequent_enabled();
         let now = self.now();
-        let conn = self.conn_with_computer_likes(true)?;
+        let conn = self.conn();
         let rows: Vec<String> = conn
             .prepare(
                 "SELECT d.json FROM downloads d
-                 WHERE d.automatic = 1
-                   AND EXISTS (SELECT 1 FROM temp.computer_likes c
-                               WHERE c.provider = d.provider AND c.id = d.track_id)
+                 WHERE d.automatic = 1 AND d.from_computer = 1
                    AND NOT (?1 AND (SELECT COUNT(*) FROM plays p
                                     WHERE p.provider = d.provider AND p.id = d.track_id
                                       AND p.at BETWEEN ?2 AND ?3) >= ?4)",
@@ -615,9 +621,10 @@ impl Store {
         Ok(())
     }
 
-    /// At most one automatically queued/running job to limit quota overshoot.
+    /// At most one automatically queued/running job to limit quota overshoot. One the user paused
+    /// keeps the place: the next song does not start in its stead.
     pub fn auto_download_pending(&self) -> bool {
-        self.conn().query_row("SELECT 1 FROM downloads WHERE automatic = 1 AND state IN ('queued','downloading') LIMIT 1",
+        self.conn().query_row("SELECT 1 FROM downloads WHERE automatic = 1 AND state IN ('queued','downloading','paused') LIMIT 1",
             [], |_| Ok(())).optional().ok().flatten().is_some()
     }
 

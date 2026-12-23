@@ -267,6 +267,11 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Bumped by every claim: a worker's progress, finish and failure only touch the row of its
     // own run (a song removed and queued again meanwhile belongs to a newer run).
     ("downloads", "run", "INTEGER NOT NULL DEFAULT 0"),
+    // An automatic download only the followed liked songs of a computer asked for: it goes with
+    // that list (`auto_download.rs`).
+    ("downloads", "from_computer", "INTEGER NOT NULL DEFAULT 0"),
+    // (made without it by a build between two releases)
+    ("lan_like_notes", "hidden_from", "INTEGER"),
     ("playlists", "auto_download", "INTEGER NOT NULL DEFAULT 0"),
     // A downloaded collection keeps itself up to date: songs added to it later are downloaded
     // too (local playlists use `playlists.auto_download`, the same flag, as their source).

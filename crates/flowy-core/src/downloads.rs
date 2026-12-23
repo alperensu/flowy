@@ -99,19 +99,15 @@ struct Job {
     /// The row's run when the job claimed it: every write is conditional on it, so a job that
     /// outlived its row (removed and queued again) changes nothing.
     run: i64,
-    /// A frequent/liked download when claimed (managed by the reconcile, not by the user's
-    /// pause/resume). Outcomes read the row again: it may have become the user's meanwhile.
-    automatic: bool,
 }
 
 impl Job {
-    fn new(key: String, run: i64, automatic: bool) -> Arc<Job> {
+    fn new(key: String, run: i64) -> Arc<Job> {
         Arc::new(Job {
             stop: AtomicBool::new(false),
             reason: AtomicU8::new(STOP_NONE),
             key,
             run,
-            automatic,
         })
     }
 
@@ -544,8 +540,7 @@ impl DownloadManager {
                 for t in paused {
                     self.emit_row(&t.provider, &t.id);
                 }
-                // Automatic downloads are not the user's queue: they are left running.
-                for job in self.jobs().into_iter().filter(|j| !j.automatic) {
+                for job in self.jobs() {
                     job.stop(STOP_PAUSE);
                 }
             }
@@ -562,7 +557,7 @@ impl DownloadManager {
                 .map(|r| vec![r.track])
                 .unwrap_or_default(),
             None => {
-                // Followed lists go on, too.
+                // Followed lists and automatic sources go on, too.
                 let _ = st.download_resume_lists();
                 self.inner.scan_dirty.store(true, Ordering::SeqCst);
                 let mut v = st
@@ -1394,7 +1389,7 @@ fn work_once(inner: &Inner, rt: &tokio::runtime::Runtime) -> bool {
         return false;
     }
     if let Some(t) = inner.take_repair() {
-        let job = Job::new(track_key(&t), 0, false);
+        let job = Job::new(track_key(&t), 0);
         inner
             .repair_jobs
             .lock()
@@ -1436,7 +1431,7 @@ fn work_once(inner: &Inner, rt: &tokio::runtime::Runtime) -> bool {
     };
     let track = claim.track;
     let key = track_key(&track);
-    let job = Job::new(key.clone(), claim.run, claim.automatic);
+    let job = Job::new(key.clone(), claim.run);
     // A job of an earlier run of this song may still be winding down: it is replaced here
     // and, being stale, removes only its own entry later.
     inner
@@ -2427,7 +2422,7 @@ mod tests {
         assert!(row.followed && !row.automatic);
         // The first one hits a full disk: it goes back to the queue and the list rests.
         let c = r.store.download_claim(false, true).unwrap();
-        let job = Job::new(track_key(&c.track), c.run, false);
+        let job = Job::new(track_key(&c.track), c.run);
         settle(&r.inner, &c.track, &job, Attempt::Fail(MSG_DISK_FULL));
         assert!(r.inner.disk_paused());
         assert_eq!(
@@ -2463,7 +2458,7 @@ mod tests {
         r.store.like(&track("x")).unwrap();
         assert!(r.store.auto_download_enqueue(&track("x")).unwrap());
         let old = r.store.download_claim(true, true).unwrap();
-        let old_job = Job::new(track_key(&old.track), old.run, true);
+        let old_job = Job::new(track_key(&old.track), old.run);
         // The user downloads it himself meanwhile, then removes it and queues it again.
         r.store.download_enqueue(&track("x")).unwrap();
         r.store.download_remove("fake", "x").unwrap();
@@ -2485,7 +2480,7 @@ mod tests {
                 break c;
             }
         };
-        let job = Job::new(track_key(&c.track), c.run, true);
+        let job = Job::new(track_key(&c.track), c.run);
         r.store.download_enqueue(&track("y")).unwrap();
         settle(&r.inner, &c.track, &job, Attempt::Fail(MSG_NETWORK));
         let row = r.store.download_get("fake", "y").unwrap();
@@ -2574,7 +2569,7 @@ mod tests {
         let t = r.inner.take_repair().expect("room: the repair starts");
         // The disk fills while the stream is resolved: the second check stops it.
         r.inner.min_free.store(u64::MAX, Ordering::SeqCst);
-        let job = Job::new(track_key(&t), 0, false);
+        let job = Job::new(track_key(&t), 0);
         let finished_ok = run_repair(&r.inner, &r.rt, &t, &job);
         assert!(!finished_ok);
         assert!(requeue_repair(
@@ -2833,7 +2828,7 @@ mod tests {
             match case {
                 "running" => {
                     let claim = r.store.download_claim(true, true).unwrap();
-                    let job = Job::new(track_key(&claim.track), claim.run, true);
+                    let job = Job::new(track_key(&claim.track), claim.run);
                     let running = r.inner.running.lock();
                     running.unwrap().insert(job.key.clone(), job.clone());
                     dm.pause(None);
