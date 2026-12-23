@@ -124,7 +124,7 @@ impl PagesCtl {
             let q2 = q.clone();
             let res = guarded(async move { yt.search(&q2).await }).await;
             personalized(&tx, q, Join::Library, res, move |res, early| {
-                post_pages(move |p| p.search_done(seq, res, early), false);
+                post_pages(move |p| p.search_done(seq, res, early));
             });
         });
     }
