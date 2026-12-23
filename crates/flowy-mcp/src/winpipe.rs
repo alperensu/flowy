@@ -250,6 +250,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.json");
         std::fs::write(&p, b"{}").unwrap();
+        // Yönetici olarak çalışan süreçte (CI) yeni dosyanın sahibi Administrators olur; uygulama
+        // sahibi açıkça yazar (`winsec`), test de öyle yapar.
+        let user = std::env::var("USERNAME").unwrap();
+        let ok = std::process::Command::new("icacls")
+            .arg(&p)
+            .args(["/setowner", &user])
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{ok:?}");
         assert!(file_owned_by_current_user(&p));
         assert!(!file_owned_by_current_user(&dir.path().join("yok.json")));
     }

@@ -718,6 +718,9 @@ export struct SaveRow {
     detail: string,
     kind: int,
     contains: bool,
+    // Liste kapağı (kitaplıktakiyle aynı kural); adres boşsa ya da henüz yüklenmediyse simge.
+    art-url: string,
+    art: image,
 }
 
 export struct PickerRow {
@@ -752,6 +755,8 @@ export global SaveSheet {
     callback open-row(string, int);
     callback toggle(int);
     callback new-list();
+    // Sayfa kapandı: satırlardaki kapaklar bellekten bırakılır.
+    callback closed();
 }
 
 // Telefon seçenek seçici (alt sayfa): açılır liste yerine. `owner` çağıranı tanıtır; seçilince

@@ -214,7 +214,7 @@ fn push(s: &MediaSnapshot) {
         env.call_static_method(
             &cls,
             "update",
-            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZZ)V",
+            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZZJ)V",
             &[
                 JValue::Bool(s.has_track as u8),
                 JValue::Object(&key),
@@ -228,6 +228,7 @@ fn push(s: &MediaSnapshot) {
                 JValue::Bool(s.has_next as u8),
                 JValue::Bool(s.has_prev as u8),
                 JValue::Bool(s.liked as u8),
+                JValue::Long(s.seq as i64),
             ],
         )?;
         Ok(())

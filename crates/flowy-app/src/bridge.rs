@@ -480,6 +480,8 @@ impl Shell {
 
     /// Görsel önbelleğinin disk sınırını canlı değiştirir.
     pub fn set_image_disk_limit(&self, bytes: u64) {
+        // Kilit ekranı kapakları da aynı bütçeyi izler (Android; başka yerde etkisiz).
+        crate::session_cover::set_disk_limit(bytes);
         if let Some(images) = &self.images {
             images.set_disk_limit(bytes);
         }

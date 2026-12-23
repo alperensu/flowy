@@ -2,9 +2,9 @@
 
 [English](../../README.md) · [Türkçe](../../README.tr.md) · **Español** · [Deutsch](README.de.md) · [Português (BR)](README.pt-BR.md) · [Français](README.fr.md) · [Русский](README.ru.md) · [日本語](README.ja.md)
 
-Flowy es un reproductor de música de escritorio para Windows, sin anuncios, ligero y de código abierto, escrito en Rust y Slint. Usa YouTube Music como fuente de música y no necesitas crear una cuenta.
+Flowy es un reproductor de música sin anuncios, ligero y de código abierto para Windows y Android, escrito en Rust y Slint. Usa YouTube Music como fuente de música y no necesitas crear una cuenta. Si emparejas el teléfono con el ordenador, comparten una única biblioteca por tu red doméstica, sin servidor en la nube.
 
-> Por ahora la interfaz de la aplicación solo está en turco. Las traducciones de la interfaz son bienvenidas; consulta [Contribuir](#contribuir).
+> La interfaz está disponible en turco, inglés, español, alemán, portugués (Brasil), francés, ruso y japonés; se elige según el idioma del sistema y, si no hay coincidencia, se usa inglés. En seis de esos idiomas aproximadamente el 4 % de los textos aún no está traducido y aparece en inglés. Las traducciones son bienvenidas; consulta [Contribuir](#contribuir).
 
 ## Características
 
@@ -16,6 +16,10 @@ Flowy es un reproductor de música de escritorio para Windows, sin anuncios, lig
 - **Descargas y modo sin conexión:** descarga canciones a propósito, elige la calidad y escúchalas sin conexión.
 - **Panel de acordes e instrumentos:** los acordes y la tonalidad se reconocen en local a partir del audio (sin red), con diagramas de guitarra, ukelele y piano, transposición y cejilla.
 - **Biblioteca:** canciones favoritas, listas locales, filtros y orden, y una paleta de búsqueda rápida (Ctrl+K).
+- **Tu propia música:** añade carpetas en los ajustes (Biblioteca, Archivos locales) y Flowy reproduce MP3, FLAC, M4A, OGG Vorbis, Opus y WAV con sus etiquetas y carátulas, mezclados con canciones de YouTube Music. Los archivos solo se leen, nunca se copian ni se suben.
+- **Idiomas de la interfaz:** turco, inglés, español, alemán, portugués (Brasil), francés, ruso y japonés, elegidos según el sistema o en los ajustes.
+- **Resumen del año y archivos:** la página de estadísticas reproduce un resumen del año («Yılın özeti») en el ordenador y en el teléfono; en el ordenador puedes guardarlo como tarjeta PNG. Los ajustes se exportan e importan como archivo JSON, y las listas se exportan como M3U8 o JSON.
+- **Teléfono y ordenador:** emparejamiento por código QR, una biblioteca compartida, control remoto, traspaso de la reproducción y descargas automáticas por tu red doméstica (ver más abajo).
 - **Importación:** trae listas de Spotify y de YouTube pegando un enlace (Biblioteca, luego Importar lista). La vía de Spotify sin cuenta solo lee las primeras 100 canciones de una lista; copiar la lista completa desde Spotify lo soluciona. También puedes transferir tu perfil de YouTube Music (favoritas y listas) iniciando sesión.
 - **Conexiones:** Discord Rich Presence y scrobbling a ListenBrainz y Last.fm (para Last.fm usas tu propia clave de API).
 - **Estadísticas de artistas:** datos públicos en las páginas de artista (oyentes mensuales de Spotify mediante una coincidencia con MusicBrainz) y el recuento mensual de reproducciones de Flowy, que es opcional. Tus propias estadísticas de escucha se calculan en tu ordenador.
@@ -24,6 +28,17 @@ Flowy es un reproductor de música de escritorio para Windows, sin anuncios, lig
 - **Aspecto:** barra de título propia, color de acento a partir de la carátula, transparencia Mica o Acrylic y renderizado por software en equipos donde OpenGL no arranca.
 - **Atajos de teclado:** pulsa F1 o Ctrl+/ en la aplicación para ver la lista completa.
 - **Sesión privada** y **actualizaciones automáticas** con comprobación de firma (solo en la versión instalada con el instalador).
+
+## Teléfono y ordenador
+
+Flowy para Android es el mismo reproductor en el teléfono. El ordenador es el hogar de tu biblioteca; un teléfono emparejado guarda una copia completa y la edita directamente. Nada pasa por un servidor de Flowy.
+
+- **Emparejamiento con código QR:** en el ordenador abre Ajustes > Dispositivos, activa el uso compartido y elige «Añadir dispositivo». El código QR y el texto de emparejamiento caducan a los 2 minutos. Escanea el código con el teléfono (el permiso de la cámara solo se pide al abrir el escáner) y aprueba la solicitud en el ordenador. Sin tu aprobación no se comparte nada.
+- **Una biblioteca compartida:** los cambios en el ordenador (favoritos, listas, carpetas compartidas) llegan al teléfono en pocos segundos. En el teléfono puedes crear, renombrar, borrar y ordenar listas, y añadir o quitar canciones; los cambios hechos cuando el ordenador no está al alcance esperan en una cola y se envían en orden. Cada dispositivo puede o no tener permiso para editar y para controlar la reproducción.
+- **Control remoto y traspaso:** el teléfono puede reproducir, pausar, saltar y cambiar el volumen en el ordenador. «Continuar en este dispositivo» pasa la cola y la posición a un dispositivo emparejado en ambos sentidos.
+- **Hecho para el teléfono:** menús en hojas inferiores, deslizar para cambiar de canción, controles en la pantalla de bloqueo y en las notificaciones, widget de inicio, temporizador de sueño, tarjetas de letras y Android Auto (abre antes Flowy una vez en el teléfono).
+
+**Límites conocidos:** compartir solo funciona en la misma red local. Los favoritos hechos en el teléfono todavía no llegan al ordenador. La app de Android se instala desde GitHub, no desde Google Play. Las funciones se han probado con pruebas automáticas y en el emulador de Android, aún no en muchos teléfonos reales, y Android Auto no se ha probado en un coche real.
 
 ## Descarga
 
@@ -44,10 +59,16 @@ Para comprobar que tu archivo es el de la página de la versión, compara su has
 Get-FileHash .\Flowy_<versión>_x64-setup.exe -Algorithm SHA256
 ```
 
+### Android
+
+La app de Android no está en Google Play; se instala desde GitHub: abre la [página de versiones](https://github.com/alperensu/flowy/releases), elige la versión más reciente cuyo nombre empiece por «Flowy for Android» (su etiqueta es como `v0.5.3-android.1`) y descarga el APK firmado. Para casi todos los teléfonos sirve `arm64-v8a`; `x86_64` es para emuladores y dispositivos x86. Hace falta Android 8.0 o superior, y Android te pedirá permitir instalar apps desde el navegador o el gestor de archivos que uses. Los hashes SHA-256 de los APK están en las notas de la versión.
+
 ## Privacidad
 
 - Flowy no tiene un servidor propio para tus datos: sin cuenta, sin analítica y sin telemetría.
 - Tu historial de escucha, la biblioteca y los ajustes se quedan en tu ordenador: la base de datos en `%APPDATA%\Flowy` y las cachés en `%LOCALAPPDATA%\Flowy`.
+- Compartir con el teléfono está desactivado hasta que lo actives y apruebes un dispositivo. Funciona solo en la red local; ningún dato de la biblioteca va a un servidor de Flowy. Las conexiones se cifran con un certificado fijado y solo aceptan direcciones de red privada.
+- Opcional: si activas SponsorBlock, se envía a SponsorBlock un resumen corto del identificador de la canción en curso. Si conectas Discord y permites escuchar juntos, la canción y la posición se transmiten por el mismo Worker que el contador de reproducciones.
 - Para buscar y reproducir, la aplicación se conecta a YouTube Music, y a LRCLIB para las letras. Esos servicios tienen sus propias condiciones de privacidad. Las páginas de artista también pueden contactar con MusicBrainz y con las páginas públicas de Spotify para mostrar estadísticas.
 - Flowy fija el país y el idioma de las peticiones a YouTube Music según la región de Windows. Si no se puede leer la región, usa Turquía por defecto.
 - Se conecta a GitHub (api.github.com y los archivos de las versiones) para buscar versiones nuevas. Las actualizaciones automáticas se pueden desactivar en Ajustes > Actualizaciones. El enlace de Spotify o YouTube que das a la importación de listas se envía a ese servicio.

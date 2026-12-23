@@ -693,7 +693,7 @@ msgstr "Some changes no longer applied (the song or list was removed)"
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Some global shortcuts are in use by another application and couldn’t be registered: {keys}"
 
-#: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/src/pages/controller/save_ctl.rs
+#: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Bazı şarkılar bu çalma listesinde zaten var."
 msgstr "Some songs are already in this playlist."
 

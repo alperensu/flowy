@@ -265,29 +265,9 @@ fn persist<T: serde::Serialize + Send + 'static>(
 }
 
 /// İndirilen şarkının kapakları: arayüzün görsel önbelleğinden istediği adres ve boyutların
-/// aynısı (çevrimdışıyken aynı anahtarla bulunsun diye).
+/// aynısı (çevrimdışıyken aynı anahtarla bulunsun diye) ve kilit ekranı kapağının boyutu.
 fn cover_urls(t: &flowy_plugin_api::Track) -> Vec<(String, Option<u32>)> {
-    use crate::pages::{LARGE_ART_PX, NOW_ART_PX, ROW_ART_PX};
-    let mut v = vec![
-        (crate::pages::row_art_url(t).to_string(), Some(ROW_ART_PX)),
-        (
-            crate::pages::large_art_url(&t.thumbnails),
-            Some(LARGE_ART_PX),
-        ),
-    ];
-    if let Some(th) = t.best_thumbnail(crate::images::COVER_PX) {
-        v.push((th.url.clone(), Some(crate::images::COVER_PX)));
-    }
-    if let Some(th) = t.best_thumbnail(400) {
-        v.push((th.url.clone(), None));
-    }
-    let (now, fallback) = crate::pages::now_art_urls(&t.thumbnails);
-    v.push((now, Some(NOW_ART_PX)));
-    if let Some(f) = fallback {
-        v.push((f, Some(NOW_ART_PX)));
-    }
-    v.retain(|(u, _)| !u.is_empty());
-    v
+    crate::session_cover::ui_cover_urls(t)
 }
 
 /// Ses önbelleği (`<veri>/audio-cache`); açılamazsa önbelleksiz çalınır.
@@ -736,6 +716,17 @@ pub fn run(paths: AndroidPaths) {
         |res| post_pages(move |p| p.on_thumb(res)),
     );
     with_shell(|sh| sh.set_images(loader));
+    // Kilit ekranı/bildirim kapağı ve çevrimdışı kapak tamamlama: aynı görsel önbelleği.
+    crate::session_cover::configure(dirs.images.clone(), prefs.perf.image_cache.disk_bytes());
+    crate::session_cover::start_backfill(store.clone());
+    static NET_WATCH: std::sync::Once = std::sync::Once::new();
+    NET_WATCH.call_once(|| {
+        flowy_core::network::on_change(Box::new(|| {
+            crate::session_cover::poke();
+            crate::session_cover::poke_backfill();
+            true
+        }));
+    });
     let store_tx = spawn_store_worker(store.clone());
     crate::likes::set_worker(store_tx.clone());
     wire_callbacks(&ui, &store_tx);

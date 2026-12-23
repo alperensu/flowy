@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 
@@ -44,12 +43,10 @@ class FlowyWidgetProvider : AppWidgetProvider() {
             view.setImageViewResource(R.id.widget_save, if (s.liked) R.drawable.ic_saved else R.drawable.ic_save)
             view.setContentDescription(R.id.widget_toggle, ctx.getString(if (s.playing) R.string.pause else R.string.play))
             view.setContentDescription(R.id.widget_save, ctx.getString(if (s.liked) R.string.unsave else R.string.save))
-            val art = MediaArtwork.bitmapFor(s.artUri)
-            if (art != null) {
-                // RemoteViews Binder sınırı: küçük kare kapak.
-                val scaled = Bitmap.createScaledBitmap(art, 160, 160, true)
-                view.setImageViewBitmap(R.id.widget_cover, scaled)
-            } else view.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher)
+            // RemoteViews Binder sınırı: kare, küçük kapak (önceden iş parçacığında hazırlanır).
+            val art = MediaArtwork.widgetBitmapFor(s.artUri)
+            if (art != null) view.setImageViewBitmap(R.id.widget_cover, art)
+            else view.setImageViewResource(R.id.widget_cover, R.drawable.cover_placeholder)
             view.setOnClickPendingIntent(R.id.widget_title, launch(ctx))
             view.setOnClickPendingIntent(R.id.widget_cover, launch(ctx))
             view.setOnClickPendingIntent(R.id.widget_toggle, button(ctx, TOGGLE, 21))

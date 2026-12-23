@@ -327,9 +327,19 @@ pub fn liked_merged(st: &flowy_store::Store) -> anyhow::Result<Vec<Track>> {
 /// Aynadaki girdilerin (`entry_json`) ilk şarkılarından kapak: masaüstündeki yerel listelerle
 /// aynı kural (`mosaic_art_url`: ilk dört farklı kapaktan mozaik, azsa ilk kapak, yoksa boş).
 pub fn lan_cover_url(st: &flowy_store::Store, host_id: &str, jsons: &[String]) -> String {
+    lan_cover_url_px(st, host_id, jsons, super::card_art_px())
+}
+
+/// [`lan_cover_url`] belirli parça boyutuyla (küçük satırlar için `ROW_ART_PX`).
+pub fn lan_cover_url_px(
+    st: &flowy_store::Store,
+    host_id: &str,
+    jsons: &[String],
+    tile_px: u32,
+) -> String {
     let head = flowy_lan::mirror_entries_to_tracks(st, host_id, jsons, super::MOSAIC_SCAN)
         .unwrap_or_default();
-    super::mosaic_art_url(&head, super::card_art_px())
+    super::mosaic_art_url(&head, tile_px)
 }
 
 /// Bir bilgisayarın liste ve beğeni kapakları.

@@ -40,13 +40,13 @@ Keep changes focused: one topic per pull request, with tests where the code can 
 
 The English `README.md` is the primary one. The other languages live in `README.tr.md` and `docs/i18n/README.<code>.md`. To add or fix one, keep the same section structure, keep code blocks, links, badges and file paths unchanged, and write natural text rather than a word-for-word translation. Add the language to the switcher line at the top of every README.
 
-### Adding a UI translation
+### Adding or fixing a UI translation
 
-The app interface is currently written in Turkish only. The texts are written directly in the Slint files (`crates/flowy-app/ui/`) and in some Rust files (`crates/flowy-app/src/`), for example the settings list in `crates/flowy-app/src/prefs.rs`. There is no translation system yet, so a new UI language needs a small groundwork step first:
+The app interface is available in Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese. Turkish is the source language: the texts are written in the Slint files (`crates/flowy-app/ui/`) with `@tr("...")` and in Rust through `t()`, `tf()` and `tn()`. The gettext catalogues live in `crates/flowy-app/lang/<code>/LC_MESSAGES/flowy-app.po`, built from the template `crates/flowy-app/lang/flowy.pot`.
 
-1. Open an issue named after the language you want to add, so the work is not duplicated.
-2. Slint can mark strings for translation with `@tr("...")` and load gettext catalogs. The first step is to move the Turkish texts of one page or component to `@tr()` calls and to make the Rust-side texts go through the same catalog. Send that as its own small pull request.
-3. Extract the strings into a `.pot` template, add a `.po` file for your language and check that the build still works.
+1. Run `python scripts/i18n-extract.py --stats` to see how many texts each language has translated. Some languages still have untranslated texts; they are shown in English.
+2. To fix or finish a language, edit its `.po` file. To add a new language, open an issue named after it first so the work is not duplicated, then add a `.po` file and list the language wherever the existing ones are listed (for example `crates/flowy-app/src/i18n.rs` and `scripts/i18n-extract.py`).
+3. After you add or change source texts, run `python scripts/i18n-extract.py` to refresh the template and catalogues, and `python scripts/i18n-extract.py --check` to confirm they match the source.
 4. Run the app with your language and check every page you translated at a narrow and a wide window width, because translated text can be longer than the Turkish original.
 
 If you are unsure how to start, say so in the issue; a partial first pass is fine.

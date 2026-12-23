@@ -1,6 +1,5 @@
 package app.flowy
 
-import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -46,10 +45,10 @@ class BridgePlayer(looper: Looper, private val onWantPlay: () -> Boolean) : Simp
             .setArtist(s.artist)
             .setAlbumTitle(s.album.ifEmpty { null })
             .setIsPlayable(true)
-        // Oturum meta verisine yalnız uzak (https) kapak adresi girer; yerel dosya yolu dışarı verilmez.
-        if (s.artUri.startsWith("https://")) meta.setArtworkUri(Uri.parse(s.artUri))
-        else if (s.artUri.startsWith("file://")) {
-            MediaArtwork.dataFor(s.artUri)?.let { meta.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+        // Kapak oturuma gömülü JPEG verisi olarak gider (çevrimdışıyken de görünür); uzak adres ya da
+        // yerel dosya yolu dışarı verilmez. Kapak yoksa ya da yükleniyorsa tarafsız yer tutucu.
+        (MediaArtwork.dataFor(s.artUri) ?: MediaArtwork.placeholderData())?.let {
+            meta.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }
         val item = MediaItemData.Builder(s.key)
             .setMediaItem(MediaItem.Builder().setMediaId(s.key).setMediaMetadata(meta.build()).build())
