@@ -2356,7 +2356,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "game-mode";
                         eyebrow: root.eyebrow(11);
                         label: @tr("Oyun modu");
-                        hint: (SettingsState.game-mode == 2 ? @tr("Kapalı. ") : SettingsState.game-mode == 1 ? @tr("Flowy arka plandayken her zaman uygulanır. ") : @tr("Tam ekran oyun, bilinen bir oyun ya da listedeki bir oyun açılınca kendiliğinden açılır; bilinen ve listedeki oyunlarda Alt+Tab'a basınca da oyun kapanana kadar sürer. ")) + @tr("Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n") + SettingsState.game-status;
+                        hint: (SettingsState.game-mode == 2 ? @tr("Kapalı. ") : SettingsState.game-mode == 1 ? @tr("Flowy arka plandayken her zaman uygulanır. ") : @tr("Tam ekran oyun, bilinen bir oyun ya da listedeki bir oyun açılınca kendiliğinden açılır; bilinen ve listedeki oyunlarda Alt+Tab'a basınca da oyun kapanana kadar sürer. ")) + @tr("Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder. ") + SettingsState.game-status;
                         Chip {
                             text: @tr("Otomatik");
                             selected: SettingsState.game-mode == 0;

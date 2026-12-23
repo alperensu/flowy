@@ -4414,8 +4414,8 @@ msgid "Oyun modunda akor analizi yapılmaz"
 msgstr "Анализ аккордов отключён в игровом режиме"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n"
-msgstr "Во время игры загрузки и фоновые задачи ждут, память освобождается, а Flowy работает с низким приоритетом; анимации также останавливаются, когда Flowy в фоне. Музыка, медиаклавиши и область уведомлений продолжают работать.\n"
+msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder. "
+msgstr "Во время игры загрузки и фоновые задачи ждут, память освобождается, а Flowy работает с низким приоритетом; анимации также останавливаются, когда Flowy в фоне. Музыка, медиаклавиши и область уведомлений продолжают работать. "
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oyun sırasında indirmeleri duraklat"

@@ -4390,8 +4390,8 @@ msgid "Oyun modunda akor analizi yapılmaz"
 msgstr "ゲームモード中はコード解析を一時停止します"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n"
-msgstr "ゲーム中はダウンロードとバックグラウンド処理が待機し、メモリが解放され、Flowy は低い優先度で動作します。Flowy がバックグラウンドにある間はアニメーションも停止します。音楽、メディアキー、トレイは動作を続けます。\n"
+msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder. "
+msgstr "ゲーム中はダウンロードとバックグラウンド処理が待機し、メモリが解放され、Flowy は低い優先度で動作します。Flowy がバックグラウンドにある間はアニメーションも停止します。音楽、メディアキー、トレイは動作を続けます。 "
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oyun sırasında indirmeleri duraklat"

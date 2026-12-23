@@ -4402,8 +4402,8 @@ msgid "Oyun modunda akor analizi yapılmaz"
 msgstr "El análisis de acordes está en pausa en el modo de juego"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n"
-msgstr "Durante un juego, las descargas y las tareas en segundo plano esperan, la memoria se libera y Flowy se ejecuta con prioridad baja; las animaciones también se detienen cuando Flowy está en segundo plano. La música, las teclas multimedia y la bandeja siguen funcionando.\n"
+msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder. "
+msgstr "Durante un juego, las descargas y las tareas en segundo plano esperan, la memoria se libera y Flowy se ejecuta con prioridad baja; las animaciones también se detienen cuando Flowy está en segundo plano. La música, las teclas multimedia y la bandeja siguen funcionando. "
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oyun sırasında indirmeleri duraklat"
