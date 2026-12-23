@@ -275,7 +275,7 @@ msgstr ""
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr ""
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Albüm"
 msgstr ""
 
@@ -555,7 +555,7 @@ msgstr ""
 msgid "Azalan"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Aç"
 msgstr ""
 
@@ -1667,6 +1667,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Dinledikçe burası dolacak."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Dinlediğin, beğendiğin ve listelerindeki şarkılar aramada öne çıkar; sonuçlardan seçtiklerin hatırlanır. Hepsi yalnız bu cihazda kalır."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
@@ -4537,7 +4541,7 @@ msgstr ""
 msgid "Sana özel karışımlar"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Sanatçı"
 msgstr ""
 
@@ -5219,10 +5223,6 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Sıfırla"
-msgstr ""
-
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

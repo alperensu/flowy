@@ -46,8 +46,8 @@ pub use local::{
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
 pub use peaks::{BUCKETS as PEAK_BUCKETS, PEAKS_VERSION, PeakBuilder};
 pub use personalize::{
-    DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,
-    personalize_search, personalize_search_for_query, personalize_with_store,
+    Join, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, first_kind, library_results,
+    personalize_with_store, prepare_search, remember_opened, remember_song,
 };
 pub use queue::{Queue, QueueSource, RemovedUpcoming, RepeatMode, SharedContext, track_key};
 pub use shuffle::{

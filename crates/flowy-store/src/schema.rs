@@ -465,6 +465,18 @@ const ENSURED_TABLES: &[&str] = &[
         imported_at INTEGER NOT NULL,
         PRIMARY KEY (provider, track_id)
     );",
+    // Results picked for a search (see search_library.rs): the folded query, what was opened and
+    // a weight that fades. Bounded; goes with the listening history and the search history.
+    "CREATE TABLE IF NOT EXISTS search_choices (
+        q TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        song TEXT NOT NULL DEFAULT '',
+        weight REAL NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (q, kind, provider, id)
+    ) WITHOUT ROWID;",
     // Waveform peaks per track (see peaks.rs): a fixed-size byte vector, safe to drop.
     "CREATE TABLE IF NOT EXISTS track_peaks (
         provider TEXT NOT NULL,

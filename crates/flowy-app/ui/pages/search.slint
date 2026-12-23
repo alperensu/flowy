@@ -1,6 +1,6 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
-import { SearchState, Pages } from "../state.slint";
+import { SearchState, Pages, CardItem } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TableHeader, TextField, SectionTitle, ShelfView } from "../components/page_parts.slint";
@@ -150,6 +150,60 @@ component BrowseSection inherits VerticalLayout {
     }
 }
 
+// Kapak: yuvarlak (sanatçı) ya da köşeli; küçük resmini kendisi ister.
+component TopCover inherits Rectangle {
+    in property <CardItem> item;
+    border-radius: root.item.round ? self.width / 2 : Theme.r-cover-s;
+    clip: true;
+    background: Theme.text.with-alpha(0.051);
+    function ask() {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, Phone.enabled ? 512 : 160);
+        }
+    }
+    init => { root.ask(); }
+    changed item => { root.ask(); }
+    if root.item.art.width == 0: Image {
+        source: root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
+        width: parent.width * 0.4;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: Theme.text-3;
+    }
+    Image { source: root.item.art; width: 100%; height: 100%; image-fit: cover; }
+}
+
+// Telefon: en iyi sonuç bir sanatçı ya da albümse şarkıların üstünde tek satır.
+component TopRow inherits Rectangle {
+    in property <CardItem> item;
+    height: 72px;
+    border-radius: Theme.r-card;
+    background: ta.pressed ? Theme.pressed : Theme.hover;
+    accessible-role: button;
+    accessible-label: @tr("En iyi sonuç") + ": " + root.item.title;
+    accessible-action-default => { Pages.open-card(root.item); }
+    ta := TouchArea { clicked => { Pages.open-card(root.item); } }
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: Theme.sp-12;
+        spacing: Theme.sp-12;
+        TopCover { width: 52px; height: 52px; item: root.item; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: root.item.title; font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+            Text {
+                text: root.item.kind == "artist" ? @tr("Sanatçı") : root.item.kind == "album" ? @tr("Albüm") + (root.item.subtitle != "" ? " · " + root.item.subtitle : "") : root.item.subtitle;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 // Ara: yazarken öneriler (250 ms gecikmeli), Enter ile sonuçlar, son aramalar.
 export component SearchPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
@@ -160,6 +214,13 @@ export component SearchPage inherits Rectangle {
     property <int> sugg-focus: -1;
     property <bool> typing: (field.has-focus || root.sugg-focus >= 0) && SearchState.suggestions.length > 0;
 
+
+    // En iyi sonuç şarkı değilse gösterilen kart (modelden okunur: kapağı gelince yenilenir).
+    property <bool> top-card: SearchState.top-kind == 1 ? SearchState.artists.length > 0 : SearchState.top-kind == 2 ? SearchState.albums.length > 0 : SearchState.top-kind == 3 && SearchState.playlists.length > 0;
+    property <CardItem> top-item: SearchState.top-kind == 1 ? SearchState.artists[0] : SearchState.top-kind == 2 ? SearchState.albums[0] : SearchState.playlists[0];
+    // Satırlar arasında klavyeyle gezinmek de dokunmak sayılır.
+    property <int> row-focus: Pages.focus-tick;
+    changed row-focus => { if Pages.focus-list == "search" { SearchState.touched = true; } }
 
     init => { field.focus-input(); }
     // Rust odak ister (sayfa açılınca).
@@ -307,27 +368,27 @@ export component SearchPage inherits Rectangle {
                 if !Phone.active: Chip {
                     text: @tr("Tümü");
                     selected: SearchState.tab == 5;
-                    clicked => { SearchState.tab = 5; }
+                    clicked => { SearchState.touched = true; SearchState.tab = 5; }
                 }
                 t0 := Chip {
                     text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
-                    clicked => { SearchState.tab = 0; }
+                    clicked => { SearchState.touched = true; SearchState.tab = 0; }
                 }
                 t1 := Chip {
                     text: @tr("Sanatçılar") + " " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
-                    clicked => { SearchState.tab = 1; }
+                    clicked => { SearchState.touched = true; SearchState.tab = 1; }
                 }
                 t2 := Chip {
                     text: @tr("Albümler") + " " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
-                    clicked => { SearchState.tab = 2; }
+                    clicked => { SearchState.touched = true; SearchState.tab = 2; }
                 }
                 t3 := Chip {
                     text: @tr("Listeler") + " " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
-                    clicked => { SearchState.tab = 3; }
+                    clicked => { SearchState.touched = true; SearchState.tab = 3; }
                 }
                 // Yerel kitaplıkta eşleşen şarkı varken görünür.
                 t4 := Chip {
@@ -336,7 +397,7 @@ export component SearchPage inherits Rectangle {
                     max-width: SearchState.local-count > 0 ? 400px : 0px;
                     text: @tr("Yerel") + " " + SearchState.local-count;
                     selected: SearchState.tab == 4;
-                    clicked => { SearchState.tab = 4; }
+                    clicked => { SearchState.touched = true; SearchState.tab = 4; }
                 }
               }
             }
@@ -349,6 +410,7 @@ export component SearchPage inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 content-height: overview.preferred-height;
+                changed content-y => { if abs(self.content-y) > 1px { SearchState.touched = true; } }
                 overview := VerticalLayout {
                     width: parent.width;
                     spacing: 16px;
@@ -367,7 +429,19 @@ export component SearchPage inherits Rectangle {
                                 height: 196px;
                                 border-radius: Theme.r-card;
                                 background: Theme.hover;
-                                VerticalLayout {
+                                if root.top-card: VerticalLayout {
+                                    padding: 12px;
+                                    alignment: start;
+                                    spacing: 2px;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        TopCover { width: 90px; height: 90px; item: root.top-item; }
+                                    }
+                                    Text { text: root.top-item.title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; }
+                                    Text { text: root.top-item.kind == "artist" ? @tr("Sanatçı") : root.top-item.subtitle; color: Theme.text-2; overflow: elide; }
+                                    PillButton { text: @tr("Aç"); clicked => { Pages.open-card(root.top-item); } }
+                                }
+                                if !root.top-card: VerticalLayout {
                                     padding: 12px;
                                     alignment: start;
                                     Image { source: SearchState.tracks[0].art; width: 90px; height: 90px; image-fit: cover; }
@@ -402,6 +476,7 @@ export component SearchPage inherits Rectangle {
                 vertical-stretch: 1;
                 property <bool> more-near: !Phone.active && SearchState.more-status == 1 && self.content-y < -1px && self.content-height + self.content-y < self.visible-height + 120px;
                 changed more-near => { if self.more-near { SearchState.more(); } }
+                changed content-y => { if abs(self.content-y) > 1px { SearchState.touched = true; } }
                 property <int> focus-tick: Pages.focus-tick;
                 changed focus-tick => {
                     if Pages.focus-pending && Pages.focus-list == "search" {
@@ -409,6 +484,8 @@ export component SearchPage inherits Rectangle {
                     }
                 }
                 for t[i] in SearchState.tracks: VerticalLayout {
+                    if i == 0 && Phone.active && root.top-card: TopRow { item: root.top-item; }
+                    if i == 0 && Phone.active && root.top-card: Rectangle { height: Theme.sp-8; }
                     if i == 0: TableHeader {
                         show-album: !root.narrow && SearchState.has-album;
                     }

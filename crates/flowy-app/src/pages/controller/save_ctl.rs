@@ -49,6 +49,7 @@ impl PagesCtl {
 
     /// Liste satırındaki şarkı için sayfayı açar.
     pub(super) fn save_open_row(&mut self, list: &str, index: usize) {
+        self.note_search_touch(list);
         if let Some(track) = self.lists.get(list).and_then(|v| v.get(index)).cloned() {
             self.save_open(track);
         }

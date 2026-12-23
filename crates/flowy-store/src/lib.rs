@@ -23,6 +23,8 @@ mod personal;
 mod playlist_edit;
 mod schema;
 mod scrobble_queue;
+mod search_library;
+mod search_rank;
 mod settings;
 mod smart;
 mod smart_playlists;
@@ -96,6 +98,11 @@ pub use personal::{
 };
 pub use playlist_edit::{AddMode, AddOutcome, AddedEntry, EntryRef, ListChanged, PlaylistChange};
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
+pub use search_library::{ChoiceKind, MAX_SEARCH_CHOICES, SearchChoice, SearchLibrary};
+pub use search_rank::{
+    Candidate, NamedItem, Place, Query, Signals, SongText, TextClass, Tier, TopKind, new_songs,
+    pick_top, rank_named, rank_songs, text_class,
+};
 pub use settings::keys;
 pub use stats::{
     ARTIST_TOP_WINDOW_DAYS, AlbumStat, ArtistListeningStats, ArtistStat, Comparison, DayStat,
@@ -121,9 +128,8 @@ pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
     clock: Clock,
-    taste: Arc<Mutex<taste::TasteCache>>,
-    /// Single-flight guard for cold taste computations.
-    taste_flight: Arc<Mutex<()>>,
+    /// Search library and taste profile (see `search_library.rs`).
+    search: Arc<search_library::SearchCache>,
     /// Backed by a database file (not the in-memory fallback used when the file failed).
     persistent: bool,
 }
@@ -164,8 +170,7 @@ impl Store {
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
             clock: system_clock(),
-            taste: Arc::default(),
-            taste_flight: Arc::default(),
+            search: Arc::default(),
             persistent,
         })
     }

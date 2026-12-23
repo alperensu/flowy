@@ -444,6 +444,11 @@ export global SearchState {
     in-out property <int> local-count;
     // Şarkılar sekmesinin sonundaki "Daha fazla göster": 0 yok, 1 hazır, 2 yükleniyor, 3 hata.
     in-out property <int> more-status: 0;
+    // "En iyi sonuç": 0 ilk şarkı, 1 ilk sanatçı, 2 ilk albüm, 3 ilk liste.
+    in-out property <int> top-kind: 0;
+    // Sonuçlar gösterildikten sonra kaydırıldı ya da dokunuldu: ağ sonucu gelince satırlar yer
+    // değiştirmez, yeniler sona eklenir. Yeni aramada Rust sıfırlar.
+    in-out property <bool> touched;
     callback more();
     // Rust arama kutusuna odak ister (sayfa açılınca).
     in-out property <int> focus-seq;
@@ -460,6 +465,8 @@ export global PaletteState {
     in-out property <int> selected: -1;
     // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
     in-out property <int> status: 0;
+    // Liste kaydırıldı: ağ sonucu gelince satırlar yer değiştirmez.
+    in-out property <bool> touched;
     callback show();
     callback edited(string);
     callback activate(int);

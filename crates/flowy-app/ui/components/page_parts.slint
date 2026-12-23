@@ -948,6 +948,9 @@ component TrackRowBody inherits Rectangle {
             }
         }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down && root.list == "search" {
+                SearchState.touched = true;
+            }
             if (root.selectable || !Phone.active) && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 self.control-click = e.modifiers.control || e.modifiers.meta;
                 self.shift-click = e.modifiers.shift;

@@ -163,6 +163,7 @@ export component QuickSearch inherits Rectangle {
                     zone-modal: true;
                     vertical-stretch: PaletteState.status == 2 ? 1 : 0;
                     visible: PaletteState.status == 2;
+                    changed content-y => { if abs(self.content-y) > 1px { PaletteState.touched = true; } }
                     for it[i] in PaletteState.items: VerticalLayout {
                         // Tür değişince küçük grup başlığı ("Şarkılar", "Sanatçılar"…).
                         if i == 0 || PaletteState.items[i - 1].kind != it.kind: HorizontalLayout {

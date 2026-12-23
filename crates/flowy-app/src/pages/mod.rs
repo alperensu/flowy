@@ -1271,6 +1271,15 @@ pub const PALETTE_TRACKS: usize = 8;
 
 /// Arama sonuçlarından palet listesi: en çok 8 şarkı, 3 sanatçı, 3 albüm, 3 liste.
 pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, PaletteTarget)> {
+    palette_items_for(r, flowy_store::TopKind::Song)
+}
+
+/// [`palette_items`]; en iyi sonucun bölümü (sanatçı, albüm ya da liste) en üste gelir.
+pub fn palette_items_for(
+    r: &flowy_plugin_api::SearchResults,
+    top: flowy_store::TopKind,
+) -> Vec<(PaletteItem, PaletteTarget)> {
+    use flowy_store::TopKind;
     let mut out = Vec::new();
     for t in r.tracks.iter().take(PALETTE_TRACKS) {
         out.push((
@@ -1320,6 +1329,14 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
             PaletteTarget::Open(Page::Playlist, p.id.clone()),
         ));
     }
+    let first = match top {
+        TopKind::Artist => Page::Artist,
+        TopKind::Album => Page::Album,
+        TopKind::Playlist => Page::Playlist,
+        TopKind::Song | TopKind::None => return out,
+    };
+    // Kararlı sıralama: öteki bölümlerin ve satırların sırası değişmez.
+    out.sort_by_key(|(_, t)| !matches!(t, PaletteTarget::Open(page, _) if *page == first));
     out
 }
 

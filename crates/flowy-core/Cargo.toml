@@ -25,6 +25,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+flowy-ytmusic = { path = "../flowy-ytmusic" }
 rusqlite.workspace = true
 tempfile.workspace = true
 tiny_http.workspace = true

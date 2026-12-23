@@ -186,6 +186,78 @@ fn link(name: &str) -> ArtistLink {
     }
 }
 
+/// Kişisel arama: en iyi sonuç sanatçı/albüm, ağ beklenirken kendi şarkıların, çevrimdışı.
+fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
+    let search = ui.global::<SearchState>();
+    let song = |n: usize, title: &str, artist: &str, liked: bool, dl: i32| TrackRow {
+        artist: artist.into(),
+        artists: model(vec![link(artist)]),
+        liked,
+        explicit: false,
+        ..row(n, title, "Kıyı", "", dl, n as u8)
+    };
+    let songs = vec![
+        song(1, "Lodos", "Mira Solen", true, 2),
+        song(2, "Lodos", "Umay", false, 0),
+        song(3, "Lodos", "Kerem Aytun", false, 0),
+        song(4, "Lodos Vakti", "Mira Solen", false, 0),
+        song(5, "Lodos (Canlı)", "Mira Solen", false, 0),
+    ];
+    let card = |kind: &str, title: &str, sub: &str, round: bool, hue: u8| CardItem {
+        kind: kind.into(),
+        id: title.into(),
+        title: title.into(),
+        subtitle: sub.into(),
+        round,
+        art: cover(hue),
+        ..Default::default()
+    };
+    search.set_tracks(model(songs.clone()));
+    search.set_artists(model(vec![
+        card("artist", "Mira Solen", "", true, 4),
+        card("artist", "Mira", "", true, 2),
+    ]));
+    search.set_albums(model(vec![card("album", "Kıyı", "Mira Solen", false, 3)]));
+    search.set_tab_counts(model(vec![5, 2, 1, 0]));
+    let phone = ui.global::<Phone>();
+    for (kind, name) in [(0, "sarki"), (1, "sanatci"), (2, "album")] {
+        search.set_top_kind(kind);
+        search.set_more_status(1);
+        search.set_tab(5);
+        window.set_size(PhysicalSize::new(1100, 800));
+        render(window, 1100, 800, &format!("arama-masaustu-{name}"));
+        phone.set_active(true);
+        search.set_tab(0);
+        window.set_size(PhysicalSize::new(412, 860));
+        render(window, 412, 860, &format!("arama-telefon-{name}"));
+        // Telefonda en iyi sonuç şarkı değilse listenin üstünde tek satır.
+        assert_eq!(
+            !by_label(ui, "En iyi sonuç: Mira Solen").is_empty(),
+            kind == 1
+        );
+        phone.set_active(false);
+    }
+    // Ağ beklenirken (2) ve çevrimdışıyken (3) yalnız kendi şarkıların.
+    search.set_top_kind(0);
+    search.set_tracks(model(vec![songs[0].clone(), songs[3].clone()]));
+    search.set_tab_counts(model(vec![2, 0, 0, 0]));
+    for (status, name) in [(2, "bekliyor"), (3, "cevrimdisi")] {
+        search.set_more_status(status);
+        search.set_tab(5);
+        window.set_size(PhysicalSize::new(1100, 800));
+        render(window, 1100, 800, &format!("arama-masaustu-{name}"));
+        phone.set_active(true);
+        search.set_tab(0);
+        window.set_size(PhysicalSize::new(412, 860));
+        render(window, 412, 860, &format!("arama-telefon-{name}"));
+        phone.set_active(false);
+    }
+    search.set_artists(model(Vec::new()));
+    search.set_albums(model(Vec::new()));
+    search.set_more_status(0);
+    window.set_size(PhysicalSize::new(1100, 800));
+}
+
 /// Örnek satır (test verisi). `dl`: 0 yok, 1 iniyor, 2 indirildi, 4 hata.
 fn row(n: usize, title: &str, album: &str, plays: &str, dl: i32, hue: u8) -> TrackRow {
     TrackRow {
@@ -980,6 +1052,7 @@ fn visual_pack_screens() {
     search.set_tab_counts(model(vec![8, 0, 0, 0]));
     ui.set_scene(11);
     render(&window, 1100, 800, "p34-arama-tumu");
+    personal_search_screens(&window, &ui);
     search.set_status(0);
     search.set_recent(model(vec!["Örnek arama".into(), "Akşam müziği".into()]));
     render(&window, 1100, 800, "p34-son-aramalar");
@@ -995,6 +1068,21 @@ fn visual_pack_screens() {
     }]));
     ui.set_scene(15);
     render(&window, 1100, 800, "p34-spotlight");
+    let item = |kind: &str, title: &str, sub: &str, hue: u8| PaletteItem {
+        kind: kind.into(),
+        title: title.into(),
+        subtitle: sub.into(),
+        art: cover(hue),
+        ..Default::default()
+    };
+    palette.set_items(model(vec![
+        item("Sanatçı", "Mira Solen", "", 4),
+        item("Şarkı", "Lodos", "Mira Solen", 0),
+        item("Şarkı", "Fener", "Mira Solen", 1),
+        item("Şarkı", "Poyraz", "Umay", 2),
+        item("Albüm", "Kıyı", "Mira Solen", 3),
+    ]));
+    render(&window, 1100, 800, "arama-hizli-sanatci");
     ui.set_scene(16);
     window.set_size(PhysicalSize::new(360, 800));
     render(&window, 360, 800, "p34-sira");
