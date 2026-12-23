@@ -1350,6 +1350,10 @@ msgstr "このリストはもう好みに影響しません"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "このプレイリストは共有ファイルから開かれました。保存または再生するまで、Flowy は外部サービスに接続しません。曲はご自身の YouTube Music 接続を使って再生されます。"
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
+msgstr "このリストは完了しています。もう一度インポートするには、ファイルを選び直してください。"
+
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "このリストはスマートフォンから編集できません"
@@ -2061,6 +2065,10 @@ msgstr "追加する曲がありません"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Eklenecek şarkı yok."
 msgstr "追加する曲がありません。"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Eklenecek şarkı yok; bu liste yarım kalan aktarma olarak saklanmaz."
+msgstr "追加する曲がないため、このリストは未完了のインポートとして保存されません。"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Ekleniyor…"
@@ -6798,6 +6806,11 @@ msgstr[0] "重複{n}件をスキップしました"
 msgid "{n} tekrar eden şarkı birleştirildi."
 msgid_plural "{n} tekrar eden şarkı birleştirildi."
 msgstr[0] "重複していた曲 {n} 件をまとめました。"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{n} yarım kalan aktarma daha var."
+msgid_plural "{n} yarım kalan aktarma daha var."
+msgstr[0] "未完了のインポートがほかに{n}件あります。"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{n} yeni"

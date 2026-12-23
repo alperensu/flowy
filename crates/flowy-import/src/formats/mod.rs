@@ -197,6 +197,22 @@ fn single_list(
     })
 }
 
+/// Opens a regular file and returns it with its length. A pipe or device is refused before
+/// opening it (opening a pipe can block for ever); the type and length used afterwards are
+/// those of the opened file, not of whatever the path names later.
+pub fn open_regular(path: &Path) -> std::io::Result<(File, u64)> {
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(refused());
+    }
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(refused());
+    }
+    Ok((file, meta.len()))
+}
+
 /// Reads a playlist file from disk. The extension is a hint only.
 pub fn read_playlist_file(path: &Path, cancel: &AtomicBool) -> Result<ReadFile, FileError> {
     read_playlist_file_with(path, cancel, &FormatLimits::default())
@@ -210,14 +226,10 @@ pub fn read_playlist_file_with(
     if cancel.load(Ordering::Relaxed) {
         return Err(FileError::Cancelled);
     }
-    let meta = std::fs::metadata(path).map_err(|_| FileError::Unreadable)?;
-    if !meta.is_file() {
-        return Err(FileError::Unreadable);
-    }
-    if meta.len() == 0 {
+    let (mut file, len) = open_regular(path).map_err(|_| FileError::Unreadable)?;
+    if len == 0 {
         return Err(FileError::Empty);
     }
-    let mut file = File::open(path).map_err(|_| FileError::Unreadable)?;
     let mut head = Vec::new();
     (&mut file)
         .take(4096)
@@ -227,9 +239,9 @@ pub fn read_playlist_file_with(
     let name = stem_name(path);
     if looks_like_xml(&head) {
         let utf16 = decode::utf16_kind(&head);
-        return read_library(&mut file, utf16, meta.len(), &name, limits, cancel);
+        return read_library(&mut file, utf16, len, &name, limits, cancel);
     }
-    if meta.len() > limits.max_text_bytes {
+    if len > limits.max_text_bytes {
         return Err(FileError::TooLarge(limits.max_text_bytes));
     }
     let mut bytes = head;

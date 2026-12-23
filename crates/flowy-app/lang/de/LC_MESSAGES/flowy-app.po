@@ -1359,6 +1359,10 @@ msgstr "Diese Liste beeinflusst deinen Geschmack nicht mehr"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Diese Playlist wurde aus einer Freigabedatei geöffnet. Flowy stellt erst eine Verbindung her, wenn du die Playlist speicherst oder abspielst. Die Titel werden über deine eigene YouTube Music-Verbindung abgespielt."
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
+msgstr "Diese Liste ist fertig; wähle die Datei erneut, um sie noch einmal zu importieren."
+
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "Diese Liste lässt sich nicht vom Telefon aus bearbeiten"
@@ -2070,6 +2074,10 @@ msgstr "Keine Titel zum Hinzufügen"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Eklenecek şarkı yok."
 msgstr "Keine Titel zum Hinzufügen."
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Eklenecek şarkı yok; bu liste yarım kalan aktarma olarak saklanmaz."
+msgstr "Es gibt keine Songs zum Hinzufügen; diese Liste wird nicht als unfertiger Import aufbewahrt."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Ekleniyor…"
@@ -6836,6 +6844,12 @@ msgid "{n} tekrar eden şarkı birleştirildi."
 msgid_plural "{n} tekrar eden şarkı birleştirildi."
 msgstr[0] "{n} doppelter Song wurde zusammengeführt."
 msgstr[1] "{n} doppelte Songs wurden zusammengeführt."
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{n} yarım kalan aktarma daha var."
+msgid_plural "{n} yarım kalan aktarma daha var."
+msgstr[0] "{n} weiterer unfertiger Import."
+msgstr[1] "{n} weitere unfertige Importe."
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{n} yeni"

@@ -199,11 +199,12 @@ fn load_path(path: &std::path::Path, cancel: &AtomicBool) -> Loaded {
     }
     let zip_magic = {
         use std::io::Read;
+        // Boru ya da aygıt dosyası açılmaz: okuma sonsuza dek bekleyebilirdi.
+        let Ok((mut f, _)) = flowy_import::formats::open_regular(path) else {
+            return Loaded::Failed(file_error_text(&FileError::Unreadable));
+        };
         let mut head = [0u8; 4];
-        std::fs::File::open(path)
-            .and_then(|mut f| f.read_exact(&mut head))
-            .is_ok()
-            && &head == b"PK\x03\x04"
+        f.read_exact(&mut head).is_ok() && &head == b"PK\x03\x04"
     };
     if ext == "zip" || zip_magic {
         return read_spotify_file(path, cancel);
@@ -218,18 +219,68 @@ fn load_path(path: &std::path::Path, cancel: &AtomicBool) -> Loaded {
 /// Bir dosyadan en çok kaç liste tek seferde aktarılır (her biri kendi taslağını taşır).
 pub(super) const MAX_BATCH_LISTS: usize = 25;
 
-/// İşi depo iş parçacığında, gönderildiği sırayla çalıştırır. Taslakla ilgili her ağır iş
-/// (özet, JSON, SQLite) oradadır; arayüz iş parçacığı yalnız işi gönderir.
-#[cfg(not(test))]
-fn on_store(job: impl FnOnce(&Store) + Send + 'static) {
-    super::post_pages(move |p| p.store_job(job));
+/// Taslak işlerinin depoya erişimi. Depo iş parçacığı bütün uygulamanındır: oraya yalnız
+/// kısa SQLite işleri gider; kopyalama, özet ve JSON taslak iş parçacığında kalır.
+pub(super) struct Drafts {
+    /// Depoya ulaşılamıyor: aktarma kayıtsız yürür.
+    pub off: bool,
 }
 
-/// Testte iş, testin geçici deposunda hemen çalışır (depo yoksa düşer).
+impl Drafts {
+    /// `f` depo iş parçacığında çalışır, sonucu beklenir; her çağrı kuyruğa ayrı girer, araya
+    /// başka depo işleri girebilir. `None`: depo yok. Arayüz iş parçacığından çağrılmaz.
+    fn run<R: Send + 'static>(&self, f: impl FnOnce(&Store) -> R + Send + 'static) -> Option<R> {
+        if self.off {
+            return None;
+        }
+        #[cfg(test)]
+        return tests::run_in_store(f);
+        #[cfg(not(test))]
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            super::post_pages(move |p| {
+                p.store_job(move |st| {
+                    let _ = tx.send(f(st));
+                })
+            });
+            rx.recv().ok()
+        }
+    }
+}
+
+/// İşi taslak iş parçacığında, gönderildiği sırayla çalıştırır.
+#[cfg(not(test))]
+fn on_drafts(job: impl FnOnce(&Drafts) + Send + 'static) {
+    type Job = Box<dyn FnOnce(&Drafts) + Send>;
+    static QUEUE: OnceLock<std::sync::mpsc::Sender<Job>> = OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let started = std::thread::Builder::new()
+            .name("flowy-import-draft".into())
+            .spawn(move || {
+                for job in rx {
+                    let run = std::panic::AssertUnwindSafe(|| job(&Drafts { off: false }));
+                    if std::panic::catch_unwind(run).is_err() {
+                        crate::warn("taslak işi durdu");
+                    }
+                }
+            });
+        if let Err(e) = started {
+            crate::warn(format!("taslak iş parçacığı açılamadı: {e}"));
+        }
+        tx
+    });
+    let _ = queue.send(Box::new(job));
+}
+
+/// Testte iş hemen çalışır; `tests::HELD` doluyken bekletilir.
 #[cfg(test)]
-fn on_store(job: impl FnOnce(&Store) + Send + 'static) {
-    if let Some(st) = tests::STORE.with(|s| s.borrow().clone()) {
-        job(&st);
+fn on_drafts(job: impl FnOnce(&Drafts) + Send + 'static) {
+    let held = tests::HELD.with(|h| h.borrow().is_some());
+    if held {
+        tests::HELD.with(|h| h.borrow_mut().as_mut().unwrap().push(Box::new(job)));
+    } else {
+        job(&Drafts { off: false });
     }
 }
 
@@ -249,8 +300,20 @@ pub(super) struct ListEntry {
 pub(super) enum ListSrc {
     /// Az önce okunan dosyadan; şarkılar bellekte.
     File(Arc<PlaylistForMatching>),
-    /// Yarım kalan aktarma: şarkılar depodaki taslakta (anahtarı).
+    /// Şarkılar depodaki taslakta (anahtarı): sürdürülen ya da güvenle yazılmış liste.
     Stored(String),
+    /// Aktarıldı ya da eklenecek şarkısı yoktu: verisi bırakıldı, yeniden seçilemez.
+    Done,
+}
+
+impl ListSrc {
+    fn same(&self, other: &ListSrc) -> bool {
+        match (self, other) {
+            (ListSrc::File(a), ListSrc::File(b)) => Arc::ptr_eq(a, b),
+            (ListSrc::Stored(a), ListSrc::Stored(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 impl ListEntry {
@@ -268,12 +331,19 @@ fn fresh_draft(kind: SourceKind, l: &PlaylistForMatching) -> Draft {
     Draft::new(kind, l.name.clone(), l.tracks[..n].to_vec())
 }
 
+/// Taslağın JSON'u (uzun listede ağır iş): depo ve arayüz iş parçacığında çağrılmaz.
+fn encode(d: &Draft) -> Option<String> {
+    #[cfg(test)]
+    tests::count_encode();
+    d.encode()
+}
+
 /// Birlikte başlatılan listeler. Numarayı depo verir (ilk gerektiğinde, bir kez).
 #[derive(Default)]
 pub(super) struct Batch {
     id: AtomicI64,
-    /// Taslağı yazılamayan listeler; arayüz `collect_lost` ile alır.
-    lost: Mutex<Vec<usize>>,
+    /// Yazılan (anahtarıyla) ve yazılamayan listeler; arayüz `collect_queued` ile alır.
+    queued: Mutex<Vec<(ListSrc, Option<String>)>>,
 }
 
 impl Batch {
@@ -288,41 +358,52 @@ impl Batch {
         }
     }
 
-    /// Sırasını bekleyen listeyi taslak olarak yazar; `false`: yazılamadı.
-    fn queue(&self, st: &Store, kind: SourceKind, pos: usize, e: &ListEntry) -> bool {
-        let write = || -> anyhow::Result<bool> {
-            let batch = self.id(st)?;
-            let list = match &e.src {
-                ListSrc::Stored(key) => return st.attach_import_draft(batch, pos as i64, key),
-                ListSrc::File(l) => l,
-            };
-            let d = fresh_draft(kind, list);
-            let Some(json) = d.encode() else {
-                return Ok(false);
-            };
-            let saved = st.queue_import_draft(
-                batch,
-                pos as i64,
-                ImportDraftState {
-                    key: &d.key(),
-                    kind: &format!("{kind:?}"),
-                    title: &d.title,
-                    total: d.total() as u32,
-                    done: 0,
-                    state_json: &json,
-                },
-            )?;
-            Ok(saved == DraftSave::Saved)
+    /// Sırasını bekleyen listeyi taslak olarak yazar.
+    fn queue(self: &Arc<Self>, db: &Drafts, kind: SourceKind, pos: usize, src: ListSrc) {
+        let me = self.clone();
+        let written = match &src {
+            ListSrc::Done => return,
+            ListSrc::Stored(key) => {
+                let key = key.clone();
+                db.run(move |st| {
+                    let ok = st.attach_import_draft(me.id(st)?, pos as i64, &key)?;
+                    anyhow::Ok(ok.then_some(key))
+                })
+            }
+            ListSrc::File(l) => {
+                let d = fresh_draft(kind, l);
+                let (key, json) = (d.key(), encode(&d));
+                let (title, total) = (d.title, d.sources.len() as u32);
+                json.and_then(|json| {
+                    db.run(move |st| {
+                        let state = ImportDraftState {
+                            key: &key,
+                            kind: &format!("{kind:?}"),
+                            title: &title,
+                            total,
+                            done: 0,
+                            state_json: &json,
+                        };
+                        let saved = st.queue_import_draft(me.id(st)?, pos as i64, state)?;
+                        Ok((saved == DraftSave::Saved).then_some(key))
+                    })
+                })
+            }
         };
-        write().unwrap_or_else(|e| {
-            crate::warn(format!("sıradaki liste kaydedilemedi: {e:#}"));
-            false
-        })
+        let key = match written {
+            Some(Ok(key)) => key,
+            Some(Err(e)) => {
+                crate::warn(format!("sıradaki liste kaydedilemedi: {e:#}"));
+                None
+            }
+            None => None,
+        };
+        self.report(src, key);
     }
 
-    fn lost(&self, pos: usize) {
-        lock(&self.lost).push(pos);
-        post_ctl(|c| c.collect_lost());
+    fn report(&self, src: ListSrc, key: Option<String>) {
+        lock(&self.queued).push((src, key));
+        post_ctl(|c| c.collect_queued());
     }
 
     /// Vazgeçildi: hiç şarkısı eşleşmemiş listelerin taslakları silinir.
@@ -356,6 +437,18 @@ struct SaveResult {
     last_done: Option<usize>,
     /// O kaydın içerdiği karar sürümü.
     version: u64,
+    /// Taslağın bu hâli için yapılacak iş kalmadı (yazıldı ya da hiç sığmaz): taslak
+    /// değişmedikçe yeniden JSON yapılmaz.
+    settled: Option<u64>,
+}
+
+/// Taslağa işlenmeyi bekleyen kararlar. "Kayıt sırada" bayrağı aynı kilittedir: kararı koyan
+/// ile alan birbirini kaçıramaz.
+#[derive(Default)]
+struct Pending {
+    queued: bool,
+    /// Kararların sürümü ve kendisi.
+    latest: Option<(u64, Decisions)>,
 }
 
 /// `Session::save_code` değerleri; `ImportState.save-state` ile aynı.
@@ -363,6 +456,8 @@ pub(super) const SAVE_NONE: i32 = 0;
 pub(super) const SAVE_PENDING: i32 = 1;
 pub(super) const SAVE_OK: i32 = 2;
 pub(super) const SAVE_FAILED: i32 = 3;
+/// Eklenecek şarkı yok: taslak saklanmaz.
+pub(super) const SAVE_EMPTY: i32 = 4;
 
 /// Eşleştirmeye hazır liste: taslaktaki kaynak sırası (yalnız eşleşmemişler) ve şarkıları.
 #[derive(Debug)]
@@ -383,7 +478,10 @@ pub(super) struct Damaged;
 /// yeni bir çalışmanın üstlendiği taslak böylece geri gelemez.
 pub(super) struct Session {
     kind: SourceKind,
-    entry: ListEntry,
+    name: String,
+    count: usize,
+    /// Taslak ilk kez yazılınca bırakılır (şarkılar artık depoda ve `draft` içinde).
+    src: Mutex<Option<ListSrc>>,
     batch: Arc<Batch>,
     /// Dosyadaki sırası.
     pub pos: usize,
@@ -396,13 +494,16 @@ pub(super) struct Session {
     run: AtomicI64,
     /// Satırı üstlendi: bundan sonra yalnız günceller.
     claimed: AtomicBool,
+    /// Depo yazımı reddetti (satır başkasının ya da silinmiş): bir daha denenmez.
+    refused: AtomicBool,
     /// Bitti (liste oluştu, vazgeçildi, pencere kapandı): artık yazmaz.
     closed: AtomicBool,
-    save_queued: AtomicBool,
+    /// Taslağın içeriği her değiştiğinde artar.
+    changes: AtomicU64,
     /// Kullanıcının son değişikliğinin sürümü.
     wanted: AtomicU64,
-    /// Henüz taslağa işlenmemiş kararlar (sürümüyle) ve taslaktaki sürüm.
-    decisions: Mutex<Option<(u64, Decisions)>>,
+    decisions: Mutex<Pending>,
+    /// Taslağa işlenmiş son karar sürümü.
     merged: AtomicU64,
     saved: Mutex<SaveResult>,
     /// Taslaktan gelen kararlar: sonuçlar ekrana gelince bir kez uygulanır.
@@ -420,7 +521,9 @@ impl Session {
     ) -> Arc<Session> {
         Arc::new(Session {
             kind,
-            entry,
+            name: entry.name,
+            count: entry.count,
+            src: Mutex::new(Some(entry.src)),
             batch,
             pos,
             typed_name,
@@ -429,10 +532,11 @@ impl Session {
             key: OnceLock::new(),
             run: AtomicI64::new(0),
             claimed: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            save_queued: AtomicBool::new(false),
+            changes: AtomicU64::new(0),
             wanted: AtomicU64::new(0),
-            decisions: Mutex::new(None),
+            decisions: Mutex::default(),
             merged: AtomicU64::new(0),
             saved: Mutex::new(SaveResult::default()),
             restore: Mutex::new(None),
@@ -440,27 +544,28 @@ impl Session {
     }
 
     /// Taslağı kurar: bu penceredeki önceki deneme, depodaki yarım kalan ya da dosya;
-    /// hangisinde daha çok emek varsa. Depo yoksa (`None`) aktarma kayıtsız yürür.
-    pub fn open(&self, st: Option<&Store>) -> Result<Opened, Damaged> {
+    /// hangisinde daha çok emek varsa. Depo yoksa aktarma kayıtsız yürür.
+    pub fn open(self: &Arc<Self>, db: &Drafts) -> Result<Opened, Damaged> {
         let seed = lock(&self.seed).take();
-        let mine = match (
-            seed.and_then(|s| lock(&s.draft).as_ref().cloned()),
-            &self.entry.src,
-        ) {
-            (Some(d), _) => Some(d),
-            (None, ListSrc::File(l)) => Some(fresh_draft(self.kind, l)),
-            (None, ListSrc::Stored(_)) => None,
+        let seed = seed.and_then(|s| lock(&s.draft).as_ref().cloned());
+        let src = lock(&self.src).clone();
+        let (key, mine) = match (seed, src) {
+            (Some(d), _) => (d.key(), Some(d)),
+            (None, Some(ListSrc::File(l))) => {
+                let d = fresh_draft(self.kind, &l);
+                (d.key(), Some(d))
+            }
+            (None, Some(ListSrc::Stored(k))) => (k, None),
+            (None, Some(ListSrc::Done) | None) => return Err(Damaged),
         };
-        let key = match (&mine, &self.entry.src) {
-            (Some(d), _) => d.key(),
-            (None, ListSrc::Stored(k)) => k.clone(),
-            (None, ListSrc::File(_)) => return Err(Damaged),
-        };
-        let stored = st.and_then(|st| {
-            let d = Draft::decode(&st.import_draft_state(&key)?);
+        let k = key.clone();
+        let json = db.run(move |st| st.import_draft_state(&k)).flatten();
+        let stored = json.and_then(|json| {
+            let d = Draft::decode(&json);
             if d.is_none() {
                 // Bozuk ya da başka sürümden kalmış.
-                let _ = st.delete_import_draft(&key);
+                let k = key.clone();
+                db.run(move |st| st.delete_import_draft(&k).is_ok());
             }
             d
         });
@@ -482,23 +587,17 @@ impl Session {
         };
         *lock(&self.draft) = Some(draft);
         // Hemen yazılır: uygulama ilk şarkılardan önce kapansa da sürdürülür.
-        match st {
-            Some(st) => self.write(st),
-            None => {
-                lock(&self.saved).failed = true;
-                post_ctl(|c| c.render_save());
-            }
-        }
+        self.write(db);
         Ok(opened)
     }
 
-    /// `open`, depo iş parçacığında. Arayüz iş parçacığından çağrılır; böylece sonradan
+    /// `open`, taslak iş parçacığında. Arayüz iş parçacığından çağrılır; böylece sonradan
     /// gönderilen "sil" ya da "vazgeç" işi her zaman bundan sonra çalışır.
     pub fn open_later(self: &Arc<Self>) -> OpenReply {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let me = self.clone();
-        on_store(move |st| {
-            let _ = tx.send(me.open(Some(st)));
+        on_drafts(move |db| {
+            let _ = tx.send(me.open(db));
         });
         rx
     }
@@ -529,6 +628,7 @@ impl Session {
     pub fn record(&self, index: usize, outcome: MatchOutcome) {
         if let Some(d) = lock(&self.draft).as_mut() {
             d.record(index, outcome);
+            self.changes.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -539,74 +639,105 @@ impl Session {
         batch: flowy_import::MatchBatch,
     ) -> flowy_import::ImportResult {
         let mut guard = lock(&self.draft);
-        let d = guard.get_or_insert_with(|| Draft::new(self.kind, self.entry.name.clone(), vec![]));
+        let d = guard.get_or_insert_with(|| Draft::new(self.kind, self.name.clone(), vec![]));
         d.apply_batch(pending, batch.items);
+        self.changes.fetch_add(1, Ordering::Relaxed);
         let mut r = d.to_result(batch.stopped);
-        r.truncated = self.entry.count > r.items.len();
+        r.truncated = self.count > r.items.len();
         r
     }
 
-    /// Taslağın şu anki hâlini depoya yazar (depo iş parçacığında).
-    fn write(&self, st: &Store) {
-        self.save_queued.store(false, Ordering::Relaxed);
-        if self.closed.load(Ordering::Relaxed) {
-            return;
-        }
-        let Some(key) = self.key.get() else { return };
+    /// Taslağın şu anki hâlini kaydeder (taslak iş parçacığında; depoya yalnız hazır JSON
+    /// gider). Satır en çok bir kez üstlenilir: reddedilen çalışma bir daha yazmaz, yer
+    /// olmadığı için yazılamayan ise çalışma kapanana kadar yeniden dener.
+    fn write(self: &Arc<Self>, db: &Drafts) {
+        let latest = {
+            let mut p = lock(&self.decisions);
+            p.queued = false;
+            if self.closed.load(Ordering::Relaxed) || self.key.get().is_none() {
+                return;
+            }
+            p.latest.take()
+        };
         let mut guard = lock(&self.draft);
-        let Some(d) = guard.as_mut() else { return };
-        if let Some((version, (picks, name))) = lock(&self.decisions).take()
+        let (Some(key), Some(d)) = (self.key.get().cloned(), guard.as_mut()) else {
+            return;
+        };
+        if let Some((version, (picks, name))) = latest
             && picks.len() == d.sources.len()
         {
-            d.picks = picks;
-            d.name = name;
+            if d.picks != picks || d.name != name {
+                d.picks = picks;
+                d.name = name;
+                self.changes.fetch_add(1, Ordering::Relaxed);
+            }
             self.merged.store(version, Ordering::Relaxed);
         }
         let version = self.merged.load(Ordering::Relaxed);
-        let (json, title, total, done) = (d.encode(), d.title.clone(), d.total(), d.done());
+        let stamp = self.changes.load(Ordering::Relaxed);
+        if self.refused.load(Ordering::Relaxed) || lock(&self.saved).settled == Some(stamp) {
+            // Yeni bir şey yok (ya da yazma hakkı yok): yalnız karar sürümü ilerler.
+            lock(&self.saved).version = version;
+            post_ctl(|c| c.render_save());
+            return;
+        }
+        let (json, title, total, done) = (encode(d), d.title.clone(), d.total(), d.done());
         drop(guard);
-        let saved = json.is_some_and(|json| {
-            let state = ImportDraftState {
-                key,
-                kind: &format!("{:?}", self.kind),
-                title: &title,
-                total: total as u32,
-                done: done as u32,
-                state_json: &json,
-            };
-            let write = || -> anyhow::Result<DraftSave> {
-                let run = self.run_id(st)?;
-                if self.claimed.load(Ordering::Relaxed) {
+        let fits = json.is_some();
+        let me = self.clone();
+        let result = json.and_then(|json| {
+            db.run(move |st| {
+                // Liste bu arada oluşturulduysa çalışma aynı depo işinde kapandı.
+                if me.closed.load(Ordering::Relaxed) {
+                    return Ok(DraftSave::Refused);
+                }
+                let run = me.run_id(st)?;
+                let state = ImportDraftState {
+                    key: &key,
+                    kind: &format!("{:?}", me.kind),
+                    title: &title,
+                    total: total as u32,
+                    done: done as u32,
+                    state_json: &json,
+                };
+                if me.claimed.load(Ordering::Relaxed) {
                     st.save_import_draft(run, state)
                 } else {
-                    st.claim_import_draft(run, self.batch.id(st)?, self.pos as i64, state)
+                    st.claim_import_draft(run, me.batch.id(st)?, me.pos as i64, state)
                 }
-            };
-            match write() {
-                Ok(s) => s == DraftSave::Saved,
-                Err(e) => {
-                    crate::warn(format!("yarım kalan aktarma kaydedilemedi: {e:#}"));
-                    false
-                }
-            }
+            })
         });
+        let saved = matches!(result, Some(Ok(DraftSave::Saved)));
+        match result {
+            Some(Ok(DraftSave::Refused)) => self.refused.store(true, Ordering::Relaxed),
+            Some(Err(e)) => crate::warn(format!("yarım kalan aktarma kaydedilemedi: {e:#}")),
+            _ => {}
+        }
         {
             let mut r = lock(&self.saved);
             r.failed = !saved;
+            if saved || !fits {
+                r.settled = Some(stamp);
+            }
             if saved {
-                self.claimed.store(true, Ordering::Relaxed);
                 r.last_done = Some(done);
                 r.version = version;
+            }
+        }
+        if saved && !self.claimed.swap(true, Ordering::Relaxed) {
+            let src = lock(&self.src).take();
+            if let (Some(src), Some(key)) = (src, self.key.get()) {
+                self.batch.report(src, Some(key.clone()));
             }
         }
         post_ctl(|c| c.render_save());
     }
 
-    /// Kaydı depo iş parçacığına gönderir; bekleyen bir kayıt varsa yenisi eklenmez.
+    /// Kaydı taslak iş parçacığına gönderir; bekleyen bir kayıt varsa yenisi eklenmez.
     pub fn save_later(self: &Arc<Self>) {
-        if !self.save_queued.swap(true, Ordering::Relaxed) {
+        if !std::mem::replace(&mut lock(&self.decisions).queued, true) {
             let me = self.clone();
-            on_store(move |st| me.write(st));
+            on_drafts(move |db| me.write(db));
         }
     }
 
@@ -616,7 +747,7 @@ impl Session {
     }
 
     fn set_decisions(&self, d: Decisions) {
-        *lock(&self.decisions) = Some((self.wanted.load(Ordering::Relaxed), d));
+        lock(&self.decisions).latest = Some((self.wanted.load(Ordering::Relaxed), d));
     }
 
     /// Bu çalışma artık yazmaz (liste oluşturuldu ya da yerini yenisi aldı).
@@ -624,19 +755,27 @@ impl Session {
         self.closed.store(true, Ordering::Relaxed);
     }
 
-    /// Son hâli yazar ve çalışmayı kapatır; ardından gelen geç kayıtlar yok sayılır.
-    fn end(self: &Arc<Self>) {
+    /// Çalışmayı kapatır; ardından gelen geç kayıtlar yok sayılır. Önce son hâl yazılır ya da
+    /// (`discard`) saklanacak bir şey olmadığı için taslak silinir.
+    fn end(self: &Arc<Self>, discard: bool) {
         let me = self.clone();
-        on_store(move |st| {
-            me.write(st);
-            me.close();
+        on_drafts(move |db| {
+            if discard {
+                me.close();
+                if let Some(key) = me.key.get().cloned() {
+                    db.run(move |st| st.delete_import_draft(&key).is_ok());
+                }
+            } else {
+                me.write(db);
+                me.close();
+            }
         });
     }
 
     fn note(&self) -> String {
         let r = *lock(&self.saved);
         if r.failed {
-            let total = self.entry.count.min(flowy_import::MAX_MATCH_TRACKS);
+            let total = self.count.min(flowy_import::MAX_MATCH_TRACKS);
             save_note_text(r.last_done, total)
         } else {
             String::new()
@@ -670,7 +809,10 @@ pub(super) struct FileRun {
     pub session: Option<Arc<Session>>,
     /// Sırada bekleyip taslağı yazılamayan listeler.
     pub unsaved: Vec<usize>,
-    /// Kullanıcı vazgeçti: dosyadan çıkınca el sürülmemiş taslaklar silinir.
+    /// Yarım kalan bir aktarma sürdürülüyor: bekleyen listeleri yalnız "Sil" siler.
+    pub resumed: bool,
+    /// Yeni aktarmadan vazgeçildi: dosyadan çıkınca el sürülmemiş taslaklar silinir (o ana
+    /// kadar şarkılar yalnız orada olabilir, seçim ekranda durur).
     pub abandoned: bool,
     /// Seçim adımındaki bilgi (sınır, okunamayan liste); akışın hata durumu değildir.
     pub notice: String,
@@ -849,6 +991,7 @@ impl ImportCtl {
             s.close();
         }
         self.run.current = Some(pos);
+        self.run.abandoned = false;
         self.run.unsaved.retain(|&i| i != pos);
         let s = Session::new(
             self.export_kind,
@@ -862,18 +1005,28 @@ impl ImportCtl {
         Some(s)
     }
 
-    /// Listenin kayıtlı taslağı okunamadı: seçimden çıkar, kalan listeler seçili durur.
+    /// Listenin kayıtlı taslağı okunamadı (ve silindi): liste ekrandan kalkar, kalanlar seçili
+    /// durur. Başka liste yoksa temiz ilk adıma dönülür.
     pub(super) fn open_failed(&mut self, seq: u64) {
         if self.flow.seq != seq || !self.flow.cancel() {
             return;
         }
-        self.mark_current_done();
+        if let Some(i) = self.run.current.take().filter(|&i| i < self.run.sel.len()) {
+            self.export_lists.remove(i);
+            self.run.sel.remove(i);
+        }
         self.run.session = None;
         self.run.queue.clear();
+        self.run.unsaved.clear();
         self.run.total = 0;
-        self.after_selection();
-        self.run.notice =
-            t("Yarım kalan aktarma okunamadı; silindi. Dosyayı yeniden seçebilirsin.").into();
+        let text = t("Yarım kalan aktarma okunamadı; silindi. Dosyayı yeniden seçebilirsin.");
+        if self.export_lists.is_empty() {
+            self.leave_file_state();
+            self.flow.phase = Phase::Failed(text.into());
+        } else {
+            self.after_selection();
+            self.run.notice = text.into();
+        }
         self.render();
     }
 
@@ -886,6 +1039,12 @@ impl ImportCtl {
         }
         self.run.sel.resize(self.export_lists.len(), false);
         let on = self.run.sel[index];
+        if self.is_done(index) {
+            self.run.notice =
+                t("Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç.").into();
+            self.render();
+            return;
+        }
         if !on && self.run.selected().len() >= MAX_BATCH_LISTS {
             self.run.notice = tn("Tek seferde en çok {n} liste aktarılır.", MAX_BATCH_LISTS);
             self.render();
@@ -895,9 +1054,17 @@ impl ImportCtl {
         self.after_selection();
     }
 
+    fn is_done(&self, index: usize) -> bool {
+        matches!(
+            self.export_lists.get(index).map(|e| &e.src),
+            Some(ListSrc::Done)
+        )
+    }
+
     /// Seçilebilecek her şey seçili mi (sınırdan uzun dosyada: sınır kadar).
     pub(super) fn all_selected(&self) -> bool {
-        let most = self.export_lists.len().min(MAX_BATCH_LISTS);
+        let open = (0..self.export_lists.len()).filter(|&i| !self.is_done(i));
+        let most = open.take(MAX_BATCH_LISTS).count();
         most > 0 && self.run.selected().len() >= most
     }
 
@@ -907,8 +1074,13 @@ impl ImportCtl {
             return;
         }
         let all = self.all_selected();
+        let mut left = if all { 0 } else { MAX_BATCH_LISTS };
         self.run.sel = (0..self.export_lists.len())
-            .map(|i| !all && i < MAX_BATCH_LISTS)
+            .map(|i| {
+                let on = left > 0 && !self.is_done(i);
+                left -= usize::from(on);
+                on
+            })
             .collect();
         self.after_selection();
     }
@@ -926,13 +1098,6 @@ impl ImportCtl {
         }
     }
 
-    /// Bütün listelerin şarkıları bellekte mi (sürdürülen aktarmada yalnız depodadır).
-    fn lists_in_memory(&self) -> bool {
-        self.export_lists
-            .iter()
-            .all(|e| matches!(e.src, ListSrc::File(_)))
-    }
-
     /// "Eşleştirmeye başla" dosya listeleri için: ilk seçili liste hemen başlar, kalanlar
     /// taslak olarak sıraya yazılır (uygulama kapansa da "Sürdür" hepsini tamamlar).
     pub(super) fn begin_files(&mut self) {
@@ -942,17 +1107,9 @@ impl ImportCtl {
             return;
         }
         let first = sel.remove(0);
-        // Sürdürülen aktarma kendi sırasında kalır: seçilmeyen listelerinin şarkıları yalnız
-        // depodaki taslaklarındadır, silinmemeli.
-        let prev = if self.lists_in_memory() {
-            self.run.batch.take()
-        } else {
-            None
-        };
         self.run.total = sel.len() + 1;
         self.run.queue = sel;
         self.run.unsaved.clear();
-        self.run.abandoned = false;
         self.run.notice.clear();
         if self.run.total > 1
             && let Some(ui) = self.ui()
@@ -961,47 +1118,54 @@ impl ImportCtl {
             ui.global::<ImportState>().set_name(SharedString::new());
         }
         self.select_export(first);
-        self.start_match();
+        if !self.start_match() {
+            // Başlayamadı: hiçbir liste yazılmaz, seçim ekranda durur.
+            self.run.queue.clear();
+            self.run.total = 0;
+            return;
+        }
         // Çalışan liste satırını kendisi üstlendi; kalanlar sıraya yazılır.
         let batch = self.run.batch.get_or_insert_default().clone();
         let kind = self.export_kind;
         for &i in &self.run.queue {
-            let Some(e) = self.export_lists.get(i).cloned() else {
-                continue;
-            };
-            let batch = batch.clone();
-            // Liste başına bir iş: uzun listeler depodaki başka işleri bekletmesin.
-            on_store(move |st| {
-                if !batch.queue(st, kind, i, &e) {
-                    batch.lost(i);
-                }
-            });
+            if let Some(src) = self.export_lists.get(i).map(|e| e.src.clone()) {
+                let batch = batch.clone();
+                on_drafts(move |db| batch.queue(db, kind, i, src));
+            }
         }
-        if let Some(prev) = prev {
-            // Önceki denemeden yeniden seçilenler yeni sıraya geçti; kalanlar gereksiz.
-            on_store(move |st| prev.drop_untouched(st));
-        }
-        self.collect_lost();
+        self.collect_queued();
     }
 
-    /// Sırada bekleyip yazılamayan listeleri uyarıya ekler.
-    pub(super) fn collect_lost(&mut self) {
+    /// Taslağı yazılan listelerin şarkıları bellekten bırakılır; yazılamayanlar uyarıya girer.
+    pub(super) fn collect_queued(&mut self) {
         let Some(b) = &self.run.batch else { return };
-        let lost = std::mem::take(&mut *lock(&b.lost));
-        for i in lost {
-            if self.run.queue.contains(&i) && !self.run.unsaved.contains(&i) {
-                self.run.unsaved.push(i);
+        let queued = std::mem::take(&mut *lock(&b.queued));
+        for (src, key) in queued {
+            let Some(i) = self.export_lists.iter().position(|e| e.src.same(&src)) else {
+                continue;
+            };
+            match key {
+                Some(key) => self.export_lists[i].src = ListSrc::Stored(key),
+                None if self.run.queue.contains(&i) && !self.run.unsaved.contains(&i) => {
+                    self.run.unsaved.push(i)
+                }
+                None => {}
             }
         }
         self.render_save();
     }
 
-    /// Liste oluşturuldu ya da atlandı: seçimden çıkar, ikinci kez aktarılmaz.
-    pub(super) fn mark_current_done(&mut self) {
-        if let Some(i) = self.run.current.take()
-            && let Some(on) = self.run.sel.get_mut(i)
-        {
+    /// Liste oluşturuldu ya da atlandı: seçimden çıkar, ikinci kez aktarılmaz. `release`:
+    /// geriye saklanacak bir şey kalmadı, verisi de bırakılır.
+    pub(super) fn mark_current_done(&mut self, release: bool) {
+        let Some(i) = self.run.current.take() else {
+            return;
+        };
+        if let Some(on) = self.run.sel.get_mut(i) {
             *on = false;
+        }
+        if release && let Some(e) = self.export_lists.get_mut(i) {
+            e.src = ListSrc::Done;
         }
     }
 
@@ -1032,23 +1196,10 @@ impl ImportCtl {
         if self.flow.phase != Phase::Review || self.run.total <= 1 {
             return;
         }
-        let empty = self
-            .flow
-            .review
-            .as_ref()
-            .is_none_or(|r| r.final_count() == 0 && r.undecided() == 0);
         self.save_review_state();
-        if let Some(s) = self.run.session.clone() {
-            s.end();
-            if empty {
-                on_store(move |st| {
-                    if let Some(key) = s.key.get() {
-                        let _ = st.delete_import_draft(key);
-                    }
-                });
-            }
-        }
-        self.mark_current_done();
+        let empty = self.nothing_to_add();
+        self.end_session();
+        self.mark_current_done(empty);
         if self.run.queue.is_empty() {
             self.close();
         } else {
@@ -1056,37 +1207,67 @@ impl ImportCtl {
         }
     }
 
-    /// "İptal" / "Başa dön": ilerleme kaydedilir, hiç başlanmamış listelerin taslakları
-    /// kalmaz; seçim ekranda durur. Sürdürülen bir aktarmada başlanmamış listelerin
-    /// şarkıları yalnız depodadır: onlar dosyadan çıkınca silinir.
+    /// Gözden geçirilen listede eklenecek ya da karar bekleyen şarkı yok.
+    fn nothing_to_add(&self) -> bool {
+        self.flow.phase == Phase::Review
+            && self
+                .flow
+                .review
+                .as_ref()
+                .is_some_and(|r| r.nothing_to_add())
+    }
+
+    /// Çalışan listeyi bırakır: son hâli kaydedilir; eklenecek şarkısı yoksa taslağı silinir.
+    fn end_session(&self) {
+        if let Some(s) = &self.run.session {
+            s.end(self.nothing_to_add());
+        }
+    }
+
+    /// "İptal" / "Başa dön": ilerleme kaydedilir, seçim ekranda durur. Yeni aktarmanın hiç
+    /// başlanmamış listeleri dosyadan çıkınca silinir; sürdürülen aktarmanınkiler kalır.
     pub(super) fn abandon_run(&mut self) {
-        let Some(s) = &self.run.session else { return };
-        s.end();
+        if self.run.session.is_none() {
+            return;
+        }
+        self.end_session();
         self.run.queue.clear();
         self.run.total = 0;
         self.run.unsaved.clear();
-        self.run.abandoned = true;
-        if self.lists_in_memory() {
-            self.drop_untouched();
-        }
+        self.run.abandoned = !self.run.resumed;
     }
 
-    fn drop_untouched(&self) {
-        if let Some(b) = self.run.batch.clone() {
-            on_store(move |st| b.drop_untouched(st));
-        }
-    }
-
-    /// Dosyadan çıkılıyor (kapatma, yeni kaynak): çalışan liste son hâliyle kaydedilir.
+    /// Dosyadan çıkılıyor (kapatma, yeni kaynak): çalışan liste son hâliyle kaydedilir; yeni
+    /// aktarmada kullanıcının bıraktığı el sürülmemiş listelerin taslakları silinir.
     pub(super) fn leave_files(&mut self) {
-        if let Some(s) = &self.run.session {
-            s.end();
+        self.end_session();
+        let run = std::mem::take(&mut self.run);
+        let lists = std::mem::take(&mut self.export_lists);
+        if run.abandoned {
+            if let Some(b) = run.batch {
+                on_drafts(move |db| {
+                    db.run(move |st| b.drop_untouched(st));
+                });
+            }
+        } else if !run.resumed {
+            let dropped: Vec<String> = lists
+                .into_iter()
+                .zip(run.sel)
+                .filter_map(|(e, on)| match e.src {
+                    ListSrc::Stored(key) if !on => Some(key),
+                    _ => None,
+                })
+                .collect();
+            if !dropped.is_empty() {
+                on_drafts(move |db| {
+                    db.run(move |st| {
+                        for key in &dropped {
+                            let _ = st.delete_untouched_import_draft(key);
+                        }
+                    });
+                });
+            }
         }
-        if self.run.abandoned {
-            self.drop_untouched();
-        }
-        self.run = FileRun::default();
-        self.export_lists.clear();
     }
 
     /// "Bağlantıyla aktar": dosya bırakılır, bağlantı alanına dönülür.
@@ -1094,6 +1275,11 @@ impl ImportCtl {
         if self.flow.phase.step() != 0 || self.export_lists.is_empty() {
             return;
         }
+        self.leave_file_state();
+        self.render();
+    }
+
+    fn leave_file_state(&mut self) {
         self.clear_export();
         self.flow.reset();
         if let Some(ui) = self.ui() {
@@ -1101,7 +1287,6 @@ impl ImportCtl {
         }
         self.auto_name = SharedString::new();
         self.refresh_drafts();
-        self.render();
     }
 
     /// "Liste 2/5" (tek listede boş).
@@ -1142,6 +1327,7 @@ impl ImportCtl {
         match &self.run.session {
             None => SAVE_NONE,
             Some(_) if !self.run.unsaved.is_empty() => SAVE_FAILED,
+            Some(_) if self.nothing_to_add() => SAVE_EMPTY,
             Some(s) => s.save_code(),
         }
     }
@@ -1250,9 +1436,12 @@ impl ImportCtl {
 
     /// Kayıtlı taslakları okur (eskileri temizler) ve kartı günceller.
     pub(super) fn refresh_drafts(&self) {
-        on_store(|st| {
-            let _ = st.prune_import_drafts();
-            let cards = draft_cards(st);
+        on_drafts(|db| {
+            let cards = db.run(|st| {
+                let _ = st.prune_import_drafts();
+                draft_cards(st)
+            });
+            let Some(cards) = cards else { return };
             post_ctl(move |c| {
                 c.drafts = cards;
                 c.render_drafts();
@@ -1269,11 +1458,27 @@ impl ImportCtl {
         &self.drafts[..same.count()]
     }
 
+    fn other_imports(&self) -> usize {
+        self.drafts
+            .iter()
+            .map(|d| d.batch)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            .saturating_sub(1)
+    }
+
     pub(super) fn render_drafts(&self) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<ImportState>();
         let group = self.shown_drafts();
         s.set_draft_count(group.len() as i32);
+        // Kartta görünmeyen başka yarım kalan aktarmalar: sayısı ve "Hepsini sil".
+        let others = self.other_imports();
+        s.set_draft_others(ui_text(&if others > 0 {
+            tn("{n} yarım kalan aktarma daha var.", others)
+        } else {
+            String::new()
+        }));
         let Some(d) = group.first() else {
             s.set_draft_title(SharedString::new());
             s.set_draft_meta(SharedString::new());
@@ -1320,30 +1525,38 @@ impl ImportCtl {
             })
             .collect();
         self.run.sel = vec![true; self.export_lists.len()];
+        self.run.resumed = true;
         // Sürdür açık bir kullanıcı eylemidir: eşleştirme hemen devam eder.
         self.begin_files();
     }
 
-    /// "Sil" / "Hepsini sil": kartta gösterilen aktarmanın taslaklarını kaldırır.
-    pub(super) fn discard_draft(&mut self) {
-        let gone = self.shown_drafts().to_vec();
-        self.drafts.drain(..gone.len());
+    /// "Sil": kartta gösterilen aktarmanın taslaklarını kaldırır; `all` ("Hepsini sil"): bütün
+    /// yarım kalan aktarmalarınkini.
+    pub(super) fn discard_draft(&mut self, all: bool) {
+        let n = if all {
+            self.drafts.len()
+        } else {
+            self.shown_drafts().len()
+        };
+        let gone: Vec<DraftCard> = self.drafts.drain(..n).collect();
         self.render_drafts();
-        on_store(move |st| {
-            for d in &gone {
-                let _ = st.delete_import_draft(&d.key);
-            }
+        on_drafts(move |db| {
+            db.run(move |st| {
+                for d in &gone {
+                    let _ = st.delete_import_draft(&d.key);
+                }
+            });
         });
         self.refresh_drafts();
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use flowy_import::{ImportItem, MatchBatch, MatchOutcome};
     use flowy_plugin_api::Track;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io::Write;
     use std::rc::Rc;
 
@@ -1467,8 +1680,33 @@ mod tests {
     }
 
     thread_local! {
-        /// Testin geçici deposu: `on_store` işleri burada hemen çalışır.
-        pub(in super::super) static STORE: RefCell<Option<Rc<Store>>> = const { RefCell::new(None) };
+        /// Testin geçici deposu (yoksa depoya ulaşılamıyor demektir).
+        static STORE: RefCell<Option<Rc<Store>>> = const { RefCell::new(None) };
+        /// Depo işi çalışıyor: bu sırada JSON yapılmamalı.
+        static IN_STORE: Cell<bool> = const { Cell::new(false) };
+        static STORE_JOBS: Cell<usize> = const { Cell::new(0) };
+        static ENCODED: Cell<usize> = const { Cell::new(0) };
+        /// Ağ istemcisi varmış gibi davran.
+        pub(in super::super) static ONLINE: Cell<bool> = const { Cell::new(true) };
+        /// Doluysa taslak işleri çalışmaz, burada bekler.
+        pub(super) static HELD: RefCell<Option<Vec<Box<dyn FnOnce(&Drafts)>>>> =
+            const { RefCell::new(None) };
+    }
+
+    const DB: Drafts = Drafts { off: false };
+
+    pub(super) fn run_in_store<R>(f: impl FnOnce(&Store) -> R) -> Option<R> {
+        let st = STORE.with(|s| s.borrow().clone())?;
+        STORE_JOBS.set(STORE_JOBS.get() + 1);
+        IN_STORE.set(true);
+        let r = f(&st);
+        IN_STORE.set(false);
+        Some(r)
+    }
+
+    pub(super) fn count_encode() {
+        assert!(!IN_STORE.get(), "JSON on the shared store thread");
+        ENCODED.set(ENCODED.get() + 1);
     }
 
     fn use_store() -> Rc<Store> {
@@ -1596,7 +1834,7 @@ mod tests {
             assert!(st.import_drafts().is_empty());
             // A late save of the finished run does not bring its draft back.
             s.closed.store(false, Ordering::Relaxed);
-            s.write(&st);
+            s.write(&DB);
             assert!(st.import_drafts().is_empty());
         }
         assert_ne!(ids[0], ids[1]);
@@ -1615,7 +1853,7 @@ mod tests {
         // The progress was kept, then the user deletes it ("Sil").
         c.drafts = drafts_of(&st);
         assert_eq!(c.drafts[0].done, 1);
-        c.discard_draft();
+        c.discard_draft(false);
         assert!(st.import_drafts().is_empty());
         // Whatever the old run still does, nothing comes back.
         s.record(1, matched(1));
@@ -1636,10 +1874,10 @@ mod tests {
         // "Tekrar dene" on the same list: finished songs stay, only the rest is searched.
         c.flow.phase = Phase::Inspected(c.flow.source.clone().unwrap());
         let again = c.new_session(None).unwrap();
-        assert_eq!(again.open(Some(&st)).unwrap().pending, [2]);
+        assert_eq!(again.open(&DB).unwrap().pending, [2]);
         // The replaced run may not write any more, and its number is older anyway.
         first.closed.store(false, Ordering::Relaxed);
-        first.write(&st);
+        first.write(&DB);
         assert_eq!(first.save_code(), SAVE_FAILED);
         // After a restart only the stored state is left; reading the same file again
         // continues from it instead of overwriting it.
@@ -1840,62 +2078,283 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_leaves_no_untouched_drafts() {
+    fn cancelling_a_new_batch_leaves_no_untouched_drafts() {
         let st = use_store();
         let mut c = with_lists(10);
         c.run.sel = vec![true; 10];
         c.begin_files();
         assert_eq!(st.import_drafts().len(), 10);
-        c.flow.phase = Phase::Matching { done: 0, total: 3 };
         c.cancel();
-        assert!(st.import_drafts().is_empty());
         assert_eq!(c.run.selected().len(), 10, "the selection stays on screen");
-        // Started again and cancelled after one song: only that list is kept.
+        // Started again with fewer lists and interrupted: the list left out is dropped, the
+        // ticked ones wait for "Sürdür".
+        c.toggle_export(9);
         c.begin_files();
         session(&c).record(0, matched(0));
-        c.flow.phase = Phase::Matching { done: 1, total: 3 };
-        c.cancel();
         c.close();
-        assert_eq!(titles(&st), ["Liste 0"]);
-        // A continued batch: its waiting lists live only in the store, so they can still be
-        // started after "İptal" and go when the window closes.
-        let mut c = with_lists(3);
-        c.run.sel = vec![false, true, true];
-        c.begin_files();
-        c.close();
-        let mut c = ctl();
+        assert_eq!(st.import_drafts().len(), 9);
+        assert!(!titles(&st).contains(&"Liste 9".to_owned()));
         c.drafts = drafts_of(&st);
-        assert_eq!(c.shown_drafts().len(), 2);
-        c.resume_draft();
-        c.flow.phase = Phase::Matching { done: 0, total: 3 };
-        c.cancel();
-        c.toggle_export(0);
+        c.discard_draft(false);
+        // Cancelled after one song and left: only that list is kept.
+        let mut c = with_lists(10);
+        c.run.sel = vec![true; 10];
         c.begin_files();
-        assert_eq!(session(&c).save_code(), SAVE_OK);
-        assert_eq!(c.flow.source.as_ref().unwrap().title, "Liste 2");
-        c.flow.phase = Phase::Matching { done: 0, total: 3 };
+        session(&c).record(0, matched(0));
         c.cancel();
         c.close();
         assert_eq!(titles(&st), ["Liste 0"]);
     }
 
     #[test]
-    fn a_deleted_or_damaged_draft_is_reported_and_the_others_stay_selected() {
+    fn cancelling_a_continued_batch_never_deletes_its_waiting_lists() {
         let st = use_store();
-        let mut c = with_lists(2);
-        c.run.sel = vec![true, true];
+        let mut c = with_lists(3);
+        c.run.sel = vec![true; 3];
         c.begin_files();
         c.close();
         let mut c = ctl();
         c.drafts = drafts_of(&st);
+        c.resume_draft();
+        c.cancel();
+        c.toggle_export(0);
+        c.close();
+        assert_eq!(titles(&st).len(), 3);
+        // Only an explicit "Hepsini sil" removes them.
+        let mut c = ctl();
+        c.drafts = drafts_of(&st);
+        c.discard_draft(false);
+        assert!(st.import_drafts().is_empty());
+    }
+
+    #[test]
+    fn older_unfinished_imports_are_counted_and_deleted_together() {
+        let st = use_store();
+        for i in 0..5 {
+            let mut c = with_lists(i + 1);
+            c.run.sel = vec![false; i + 1];
+            c.run.sel[i] = true;
+            c.begin_files();
+            c.close();
+        }
+        let mut c = ctl();
+        c.drafts = drafts_of(&st);
+        assert_eq!(c.shown_drafts().len(), 1);
+        assert_eq!(c.other_imports(), 4);
+        // "Sil" removes the one shown, "Hepsini sil" every one.
+        c.discard_draft(false);
+        assert_eq!((st.import_drafts().len(), c.other_imports()), (4, 3));
+        c.discard_draft(true);
+        assert!(st.import_drafts().is_empty());
+        assert_eq!(c.other_imports(), 0);
+    }
+
+    #[test]
+    fn a_damaged_draft_disappears_and_leaves_a_clean_step() {
+        let st = use_store();
+        let damaged = |c: &mut ImportCtl| {
+            assert!(session(c).open(&DB).is_err());
+            c.open_failed(c.flow.seq);
+        };
+        let mut c = with_lists(2);
+        c.run.sel = vec![true, true];
+        c.begin_files();
+        c.close();
+        // In a batch the damaged list goes, the other one stays ready.
+        let mut c = ctl();
+        c.drafts = drafts_of(&st);
         st.delete_import_draft(&c.drafts[0].key).unwrap();
         c.resume_draft();
-        assert!(session(&c).open(Some(&st)).is_err());
-        c.flow.phase = Phase::Matching { done: 0, total: 3 };
-        c.open_failed(c.flow.seq);
+        damaged(&mut c);
+        assert_eq!(c.export_lists.len(), 1);
+        assert_eq!(c.run.selected(), [0]);
+        assert_eq!(c.flow.source.as_ref().unwrap().title, "Liste 1");
         assert!(!c.run.notice.is_empty());
-        assert_eq!(c.run.selected(), [1]);
-        assert_eq!(titles(&st), ["Liste 1"]);
+        c.begin_files();
+        assert_eq!(c.save_state(), SAVE_OK);
+        c.close();
+        // Alone: no empty file panel, the first step with the message.
+        let mut c = ctl();
+        c.drafts = drafts_of(&st);
+        st.delete_import_draft(&c.drafts[0].key).unwrap();
+        c.resume_draft();
+        damaged(&mut c);
+        assert!(c.export_lists.is_empty() && c.flow.source.is_none());
+        assert!(matches!(c.flow.phase, Phase::Failed(_)));
+    }
+
+    #[test]
+    fn a_refused_draft_is_never_inserted_again_and_a_full_store_is_retried() {
+        let st = use_store();
+        let mut c = with_lists(1);
+        c.begin_files();
+        // Another process holds the row with more progress when this run claims it.
+        let key = st.import_drafts()[0].key.clone();
+        let other = st.begin_import_run().unwrap() + 100;
+        let state = |done| ImportDraftState {
+            key: &key,
+            kind: "M3u",
+            title: "Liste 0",
+            total: 3,
+            done,
+            state_json: "{}",
+        };
+        let s = session(&c);
+        s.claimed.store(false, Ordering::Relaxed);
+        st.claim_import_draft(other, other, 0, state(2)).unwrap();
+        s.record(0, matched(0));
+        s.write(&DB);
+        assert_eq!(s.save_code(), SAVE_FAILED);
+        // That process finishes: this run must not bring the draft back.
+        st.delete_import_draft(&key).unwrap();
+        s.record(1, matched(1));
+        s.save_later();
+        assert!(st.import_drafts().is_empty());
+        // No room at first, room later: the same run may still save its list ...
+        let big = "x".repeat(24 * 1024 * 1024);
+        for i in 0..4 {
+            let k = format!("b{i}");
+            let d = ImportDraftState {
+                key: &k,
+                state_json: &big,
+                ..state(1)
+            };
+            st.claim_import_draft(other + 1, other + 1, i, d).unwrap();
+        }
+        let mut c = with_lists(1);
+        c.begin_files();
+        assert_eq!(c.save_state(), SAVE_FAILED);
+        st.delete_import_draft("b0").unwrap();
+        session(&c).save_later();
+        assert_eq!(c.save_state(), SAVE_OK);
+        // ... but not once it is closed.
+        st.delete_import_draft(&key).unwrap();
+        session(&c).claimed.store(false, Ordering::Relaxed);
+        session(&c).close();
+        session(&c).save_later();
+        assert_eq!(st.import_drafts().len(), 3);
+    }
+
+    #[test]
+    fn without_a_network_client_nothing_is_written() {
+        let st = use_store();
+        ONLINE.set(false);
+        let mut c = with_lists(10);
+        c.run.sel = vec![true; 10];
+        c.begin_files();
+        assert!(matches!(c.flow.phase, Phase::Failed(_)));
+        assert!(st.import_drafts().is_empty() && c.run.session.is_none());
+        // "Tekrar dene" starts all of them once the client is there.
+        ONLINE.set(true);
+        c.submit();
+        assert_eq!((c.run.total, st.import_drafts().len()), (10, 10));
+    }
+
+    #[test]
+    fn the_store_thread_gets_short_jobs_and_unchanged_drafts_are_not_encoded_again() {
+        // `count_encode` fails the test if JSON is made inside a store job.
+        let _st = use_store();
+        let mut c = with_lists(5);
+        c.run.sel = vec![true; 5];
+        let jobs = STORE_JOBS.get();
+        c.begin_files();
+        // One store job per waiting list, not one for all: other jobs get in between.
+        assert!(STORE_JOBS.get() - jobs >= 6);
+        matched_all(&mut c, (0..3).map(matched).collect());
+        c.save_review_state();
+        let (encoded, s) = (ENCODED.get(), session(&c));
+        for _ in 0..3 {
+            s.touch();
+            assert_eq!(c.save_state(), SAVE_PENDING);
+            c.save_review_state();
+            assert_eq!(c.save_state(), SAVE_OK);
+        }
+        assert_eq!(ENCODED.get(), encoded);
+        s.touch();
+        c.flow.review.as_mut().unwrap().picks[0] = Pick::Nothing;
+        c.save_review_state();
+        assert_eq!(ENCODED.get(), encoded + 1);
+    }
+
+    #[test]
+    fn a_decision_made_while_a_save_starts_is_never_left_behind() {
+        let _st = use_store();
+        let mut c = with_lists(1);
+        c.begin_files();
+        let s = session(&c);
+        HELD.with(|h| *h.borrow_mut() = Some(vec![]));
+        let decide = |name: &str| {
+            s.touch();
+            s.set_decisions((vec![SavedPick::Undecided; 3], Some(name.into())));
+            s.save_later();
+        };
+        decide("a");
+        decide("b");
+        let jobs = HELD.with(|h| h.borrow_mut().replace(vec![])).unwrap();
+        assert_eq!(jobs.len(), 1, "one job carries both");
+        for j in jobs {
+            j(&DB);
+        }
+        assert_eq!(s.save_code(), SAVE_OK);
+        // The flag was given back with the decision: the next one gets its own job.
+        decide("c");
+        let jobs = HELD.with(|h| h.borrow_mut().take()).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert!(lock(&s.decisions).queued && lock(&s.decisions).latest.is_some());
+        for j in jobs {
+            j(&DB);
+        }
+        assert!(!lock(&s.decisions).queued && lock(&s.decisions).latest.is_none());
+        assert_eq!(s.save_code(), SAVE_OK);
+    }
+
+    #[test]
+    fn a_list_with_nothing_to_add_leaves_no_draft_and_the_dialog_knows() {
+        let st = use_store();
+        for leave in [ImportCtl::close as fn(&mut ImportCtl), ImportCtl::restart] {
+            let mut c = with_lists(1);
+            c.begin_files();
+            matched_all(&mut c, vec![MatchOutcome::NotFound; 3]);
+            assert_eq!(c.save_state(), SAVE_EMPTY);
+            leave(&mut c);
+            assert!(st.import_drafts().is_empty());
+        }
+        // Songs that only failed (network) can still be found later: that draft stays.
+        let mut c = with_lists(1);
+        c.begin_files();
+        matched_all(&mut c, vec![MatchOutcome::NotFound; 2]);
+        assert_eq!(c.save_state(), SAVE_OK);
+        c.close();
+        assert_eq!(titles(&st), ["Liste 0"]);
+    }
+
+    #[test]
+    fn finished_and_stored_lists_release_their_songs() {
+        let st = use_store();
+        let mut c = with_lists(4);
+        let weak: Vec<_> = c
+            .export_lists
+            .iter()
+            .map(|e| match &e.src {
+                ListSrc::File(l) => Arc::downgrade(l),
+                _ => unreachable!(),
+            })
+            .collect();
+        c.run.sel = vec![true, true, true, false];
+        c.begin_files();
+        let held: Vec<bool> = weak.iter().map(|w| w.upgrade().is_some()).collect();
+        assert_eq!(held, [false, false, false, true]);
+        // A finished list cannot be ticked again (its songs are gone); the others can.
+        matched_all(&mut c, (0..3).map(matched).collect());
+        create(&st, &mut c);
+        c.cancel();
+        c.toggle_export(0);
+        assert!(!c.run.sel[0] && !c.run.notice.is_empty());
+        c.select_all_export();
+        assert_eq!(c.run.selected(), [1, 2, 3]);
+        assert!(c.all_selected());
+        c.begin_files();
+        assert_eq!(c.save_state(), SAVE_OK);
     }
 
     #[test]
@@ -1910,7 +2369,7 @@ mod tests {
         // The name typed before matching is in the draft from the start.
         c.flow.phase = Phase::Inspected(c.flow.source.clone().unwrap());
         let s = c.new_session(Some("Benim adım".into())).unwrap();
-        s.open(Some(&st)).unwrap();
+        s.open(&DB).unwrap();
         let stored = |st: &Store| {
             Draft::decode(&st.import_draft_state(&st.import_drafts()[0].key).unwrap()).unwrap()
         };
@@ -1953,7 +2412,7 @@ mod tests {
         session(&c).touch();
         assert_eq!(c.save_state(), SAVE_PENDING);
         // An older save that runs meanwhile does not contain it either.
-        session(&c).write(&st);
+        session(&c).write(&DB);
         assert_eq!(c.save_state(), SAVE_PENDING);
         c.save_review_state();
         assert_eq!(c.save_state(), SAVE_OK);
@@ -1962,6 +2421,7 @@ mod tests {
         if let Some(d) = lock(&session(&c).draft).as_mut() {
             d.title = "x".repeat(flowy_import::draft::MAX_DRAFT_BYTES + 1);
         }
+        session(&c).changes.fetch_add(1, Ordering::Relaxed);
         c.save_review_state();
         assert_eq!(c.save_state(), SAVE_FAILED);
         assert!(c.save_note().contains("3/3"), "{}", c.save_note());
@@ -1969,7 +2429,7 @@ mod tests {
         // Without a store nothing is claimed.
         let mut c = with_lists(1);
         let s = c.new_session(None).unwrap();
-        assert_eq!(s.open(None).unwrap().pending, [0, 1, 2]);
+        assert_eq!(s.open(&Drafts { off: true }).unwrap().pending, [0, 1, 2]);
         assert_eq!(c.save_state(), SAVE_FAILED);
         assert!(!c.save_note().is_empty());
     }
@@ -2004,9 +2464,10 @@ mod tests {
 
     #[test]
     fn large_lists_do_no_serializing_or_hashing_on_the_calling_thread() {
-        // Without a store nothing runs behind `on_store`: whatever happens here happens on
-        // the UI thread. The draft (hash, JSON) must not exist after these calls.
-        STORE.with(|s| *s.borrow_mut() = None);
+        // The draft jobs are held back: whatever happens here happens on the UI thread.
+        let _st = use_store();
+        HELD.with(|h| *h.borrow_mut() = Some(vec![]));
+        let encoded = ENCODED.get();
         let mut c = ctl();
         c.export_lists = vec![ListEntry::from_file(named("L", 50_000))];
         c.run.sel = vec![true];
@@ -2014,11 +2475,13 @@ mod tests {
         c.begin_files();
         let s = session(&c);
         assert!(lock(&s.draft).is_none() && s.key.get().is_none());
-        s.open(None).unwrap();
+        s.open(&DB).unwrap();
+        assert_eq!(ENCODED.replace(encoded), encoded + 1);
         matched_all(&mut c, (0..50_000).map(matched).collect());
         c.save_review_state();
-        // The decisions wait for the store thread; the draft was not touched.
-        assert!(lock(&s.decisions).is_some());
+        // The decisions wait for the draft thread; the draft was not touched.
+        assert!(lock(&s.decisions).latest.is_some());
+        assert_eq!(ENCODED.get(), encoded);
         assert!(lock(&s.draft).as_ref().unwrap().picks.is_empty());
     }
 

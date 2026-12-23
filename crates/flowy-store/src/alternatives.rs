@@ -488,6 +488,15 @@ impl Store {
         )?)
     }
 
+    /// Deletes a draft unless songs were matched for it.
+    pub fn delete_untouched_import_draft(&self, key: &str) -> anyhow::Result<bool> {
+        let n = self.conn().execute(
+            "DELETE FROM import_drafts WHERE draft_key = ?1 AND done = 0",
+            params![key],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Drops drafts older than [`IMPORT_DRAFT_MAX_AGE_SECS`]; returns how many.
     pub fn prune_import_drafts(&self) -> anyhow::Result<usize> {
         Ok(prune_import_drafts_in(&self.conn(), self.now())?)

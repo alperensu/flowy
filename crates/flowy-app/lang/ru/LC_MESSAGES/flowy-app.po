@@ -1368,6 +1368,10 @@ msgstr "Этот список больше не влияет на ваши вк�
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Этот плейлист открыт из файла для обмена. Flowy подключится к сервису только при сохранении или воспроизведении плейлиста. Треки воспроизводятся через ваше подключение к YouTube Music."
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
+msgstr "Этот список уже готов; чтобы импортировать его ещё раз, снова выберите файл."
+
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "Этот список нельзя изменить с телефона"
@@ -2079,6 +2083,10 @@ msgstr "Нет треков для добавления"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Eklenecek şarkı yok."
 msgstr "Нет треков для добавления."
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Eklenecek şarkı yok; bu liste yarım kalan aktarma olarak saklanmaz."
+msgstr "Нет песен для добавления; этот список не сохраняется как незавершённый импорт."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Ekleniyor…"
@@ -6874,6 +6882,13 @@ msgid_plural "{n} tekrar eden şarkı birleştirildi."
 msgstr[0] "Объединён {n} повторяющийся трек."
 msgstr[1] "Объединено {n} повторяющихся трека."
 msgstr[2] "Объединено {n} повторяющихся треков."
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{n} yarım kalan aktarma daha var."
+msgid_plural "{n} yarım kalan aktarma daha var."
+msgstr[0] "Ещё {n} незавершённый импорт."
+msgstr[1] "Ещё {n} незавершённых импорта."
+msgstr[2] "Ещё {n} незавершённых импортов."
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{n} yeni"

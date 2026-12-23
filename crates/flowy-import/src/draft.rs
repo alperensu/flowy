@@ -105,7 +105,10 @@ impl Draft {
 
     /// Songs with a final outcome.
     pub fn done(&self) -> usize {
-        self.outcomes.len() - self.pending().len()
+        self.outcomes
+            .iter()
+            .filter(|o| o.as_ref().is_some_and(Self::is_final))
+            .count()
     }
 
     pub fn total(&self) -> usize {

@@ -597,6 +597,12 @@ impl Review {
         n
     }
 
+    /// Eklenecek, karar bekleyen ya da yeniden aranabilecek hiçbir şarkı yok.
+    pub fn nothing_to_add(&self) -> bool {
+        let retry = |i: &ImportItem| matches!(&i.outcome, MatchOutcome::Failed { kind, .. } if kind.retryable());
+        self.final_count() == 0 && self.undecided() == 0 && !self.items.iter().any(retry)
+    }
+
     fn each_final<'a>(&'a self, mut f: impl FnMut(&'a flowy_import::SourceTrack, &'a Track)) {
         for (it, p) in self.items.iter().zip(&self.picks) {
             match (&it.outcome, p) {
@@ -1746,7 +1752,7 @@ pub fn install(ui: &AppWindow) {
     s.on_pick_file(|| with_ctl(|c| c.pick_file()));
     s.on_read_list_text(|t| with_ctl(|c| c.read_list_text(&t)));
     s.on_resume_draft(|| with_ctl(|c| c.resume_draft()));
-    s.on_discard_draft(|| with_ctl(|c| c.discard_draft()));
+    s.on_discard_draft(|all| with_ctl(|c| c.discard_draft(all)));
     s.on_play_share(|| with_ctl(|c| c.play_share()));
     s.on_submit(|| with_ctl(|c| c.submit()));
     s.on_cancel(|| with_ctl(|c| c.cancel()));
@@ -1899,7 +1905,7 @@ impl ImportCtl {
 
     /// Liste oluşturuldu. Spotify sınırına takıldıysa sonuç ekranı kalanları sunar.
     fn created(&mut self, created: CreatedList) {
-        self.mark_current_done();
+        self.mark_current_done(true);
         if !self.run.queue.is_empty() {
             self.advance_batch();
             return;
@@ -2203,14 +2209,21 @@ impl ImportCtl {
         }
         // Eşleştirme hatasından sonra kaynak hâlâ geçerliyse doğrudan yeniden dener.
         if self.flow.retry_source() {
-            self.start_match();
+            // Çoklu aktarma hiç başlayamadıysa seçili listelerin hepsiyle başlanır.
+            if self.run.queue.is_empty() && self.run.selected().len() > 1 {
+                self.begin_files();
+            } else {
+                self.start_match();
+            }
             return;
         }
         match &self.flow.phase {
             Phase::Inspected(src) if src.kind.is_file_list() => self.begin_files(),
             // Dosya açık ama hiçbir liste seçili değil.
             Phase::Empty if !self.export_lists.is_empty() => {}
-            Phase::Inspected(_) => self.start_match(),
+            Phase::Inspected(_) => {
+                self.start_match();
+            }
             Phase::Empty | Phase::Failed(_) => self.inspect(),
             _ => {}
         }
@@ -2253,10 +2266,30 @@ impl ImportCtl {
         });
     }
 
-    fn start_match(&mut self) {
+    /// Ağ istemcisi ve aktarıcı; biri yoksa eşleştirme başlayamaz.
+    fn client(&mut self) -> Option<(Meta, Importer)> {
+        let m = meta()?;
+        let i = self.importer(&m)?;
+        Some((m, i))
+    }
+
+    /// Dönen `false`: başlamadı ve depoya hiçbir şey yazılmadı.
+    fn start_match(&mut self) -> bool {
         let Some(seq) = self.flow.begin_match() else {
-            return;
+            return false;
         };
+        let client = self.client();
+        // Testte ağ yoktur: `tests::ONLINE` istemci varmış gibi iş gönderilen yere kadar yürütür.
+        #[cfg(test)]
+        let ready = client.is_some() || files::tests::ONLINE.get();
+        #[cfg(not(test))]
+        let ready = client.is_some();
+        if !ready {
+            self.flow
+                .match_done(seq, Err(ImportError::Network(String::new())));
+            self.render();
+            return false;
+        }
         let url = self.flow.url.clone();
         let mut typed_name = None;
         if let Some(ui) = self.ui() {
@@ -2296,14 +2329,11 @@ impl ImportCtl {
             self.run.session = None;
         }
         let export = export.map(|s| (s.open_later(), s));
-        let Some((meta, importer)) = meta().and_then(|m| self.importer(&m).map(|i| (m, i))) else {
-            self.flow
-                .match_done(seq, Err(ImportError::Network(String::new())));
-            self.render();
-            return;
-        };
         self.render();
-        Self::run_job_inner(meta, importer, seq, url, export);
+        if let Some((meta, importer)) = client {
+            Self::run_job_inner(meta, importer, seq, url, export);
+        }
+        true
     }
 
     /// Eşleştirme işini başlatır (ilk eşleştirme ve başarısızları yeniden deneme).
@@ -2324,12 +2354,12 @@ impl ImportCtl {
                 _,
                 std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>,
             ) = if let Some((opened, session)) = export {
-                // Taslağı depo iş parçacığı kurar (özet, JSON). Depo yoksa kayıtsız yürür.
+                // Taslağı taslak iş parçacığı kurar (özet, JSON). O yoksa kayıtsız yürür.
                 let opened = match opened.await {
                     Ok(r) => r,
                     Err(_) => {
                         let s = session.clone();
-                        tokio::task::spawn_blocking(move || s.open(None))
+                        tokio::task::spawn_blocking(move || s.open(&files::Drafts { off: true }))
                             .await
                             .unwrap_or(Err(files::Damaged))
                     }

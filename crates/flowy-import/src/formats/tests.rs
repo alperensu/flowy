@@ -401,3 +401,19 @@ fn utf16_library_file_with_an_emoji_at_the_sample_edge_is_read() {
         assert_eq!(r.kind, SourceKind::AppleLibrary, "bom={bom}");
     }
 }
+
+#[test]
+fn only_regular_files_are_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(open_regular(dir.path()).is_err());
+    assert!(open_regular(&dir.path().join("none")).is_err());
+    let p = write_tmp(&dir, "a.txt", b"A - B\n");
+    assert_eq!(open_regular(&p).unwrap().1, 6);
+    // A device: refused by its type before it is opened.
+    let device = if cfg!(windows) { "NUL" } else { "/dev/zero" };
+    assert!(open_regular(Path::new(device)).is_err());
+    assert_eq!(
+        read_playlist_file(Path::new(device), &no_cancel()),
+        Err(FileError::Unreadable)
+    );
+}

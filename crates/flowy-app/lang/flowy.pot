@@ -1357,6 +1357,10 @@ msgstr ""
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr ""
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
+msgstr ""
+
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr ""
@@ -2067,6 +2071,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Eklenecek şarkı yok."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Eklenecek şarkı yok; bu liste yarım kalan aktarma olarak saklanmaz."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
@@ -6832,6 +6840,12 @@ msgstr[1] ""
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "{n} tekrar eden şarkı birleştirildi."
 msgid_plural "{n} tekrar eden şarkı birleştirildi."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{n} yarım kalan aktarma daha var."
+msgid_plural "{n} yarım kalan aktarma daha var."
 msgstr[0] ""
 msgstr[1] ""
 

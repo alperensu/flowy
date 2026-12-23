@@ -534,7 +534,9 @@ pub(super) fn read<R: BufRead>(
             if tracks.len() >= limits.max_list_tracks {
                 continue;
             }
-            let cost = 64
+            // The record itself and its strings, not only their text.
+            let cost = size_of::<SourceTrack>()
+                + t.artists.len() * size_of::<String>()
                 + t.title.len()
                 + t.artists.iter().map(String::len).sum::<usize>()
                 + t.album.as_ref().map_or(0, String::len);
@@ -924,5 +926,24 @@ mod tests {
         let xml = library(&tracks, &pl("L", &[1, 2], ""));
         assert!(xml.len() > 4 * MAX_EVENT_BYTES);
         assert_eq!(run(&xml).unwrap().lists[0].tracks.len(), 2);
+    }
+
+    #[test]
+    fn the_output_budget_counts_the_record_itself() {
+        // Many short songs referenced from many lists: the text is tiny, the records are not.
+        let tracks: String = (0..100).map(|i| track(i, "S", "A", "")).collect();
+        let ids: Vec<i64> = (0..100).collect();
+        let lists: String = (0..50).map(|i| pl(&format!("L{i}"), &ids, "")).collect();
+        let xml = library(&tracks, &lists);
+        let budget = |max_output_bytes| {
+            let lim = FormatLimits {
+                max_output_bytes,
+                ..FormatLimits::default()
+            };
+            read(xml.as_bytes(), &lim, &AtomicBool::new(false)).map(|l| l.lists.len())
+        };
+        let real = 50 * 100 * (size_of::<SourceTrack>() + size_of::<String>());
+        assert_eq!(budget(real), Err(FileError::TooComplex));
+        assert_eq!(budget(real * 2), Ok(50));
     }
 }

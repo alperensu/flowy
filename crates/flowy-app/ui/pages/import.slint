@@ -129,7 +129,8 @@ export global ImportState {
     callback skip-list();
     // Sonuç adımında kapatma isteği: bekleyen seçimler kaydedilir, onay açılır.
     callback ask-close();
-    // Dosya aktarmasının kaydı: 0 yok, 1 yazılıyor, 2 kaydedildi, 3 kaydedilemedi.
+    // Dosya aktarmasının kaydı: 0 yok, 1 yazılıyor, 2 kaydedildi, 3 kaydedilemedi, 4 eklenecek
+    // şarkı yok (saklanmaz).
     in property <int> save-state;
     // Taslak kaydedilemiyorsa görünür uyarı (boşsa yok).
     in property <string> save-note;
@@ -141,10 +142,13 @@ export global ImportState {
     in-out property <string> list-text;
     // Yarım kalan aktarma kartı: birlikte başlatılmış kaç liste kaldı (0: kart yok).
     in property <int> draft-count;
+    // Kartta görünmeyen başka yarım kalan aktarmalar ("3 yarım kalan aktarma daha var."; boşsa yok).
+    in property <string> draft-others;
     in property <string> draft-title;
     in property <string> draft-meta;
     callback resume-draft();
-    callback discard-draft();
+    // true: bütün yarım kalan aktarmalar.
+    callback discard-draft(bool);
     in-out property <bool> share-file;
     callback pick-share();
     callback play-share();
@@ -266,8 +270,24 @@ component DraftNotice inherits Rectangle {
             }
             ActionButton {
                 icon: @image-url("../icons/x.svg");
-                text: ImportState.draft-count > 1 ? @tr("Hepsini sil") : @tr("Sil");
-                clicked => { ImportState.discard-draft(); }
+                text: ImportState.draft-count > 1 && ImportState.draft-others == "" ? @tr("Hepsini sil") : @tr("Sil");
+                clicked => { ImportState.discard-draft(false); }
+            }
+        }
+        if ImportState.draft-others != "": HorizontalLayout {
+            spacing: Theme.sp-8;
+            Text {
+                horizontal-stretch: 1;
+                text: ImportState.draft-others;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            ActionButton {
+                icon: @image-url("../icons/trash-2.svg");
+                text: @tr("Hepsini sil");
+                clicked => { ImportState.discard-draft(true); }
             }
         }
     }
@@ -1552,7 +1572,7 @@ component ImportBody inherits VerticalLayout {
 // Kapatma onayı: panelin (telefonda bütün ekranın) üstünde, sonuçları korumak için varsayılan
 // "Vazgeç". "Kaydedildi" yalnız kayıt gerçekten yazıldıysa söylenir.
 component CloseConfirm inherits Rectangle {
-    property <bool> kept: ImportState.save-state == 1 || ImportState.save-state == 2;
+    property <bool> kept: ImportState.save-state == 1 || ImportState.save-state == 2 || ImportState.save-state == 4;
     property <string> title: root.kept ? @tr("Aktarma kapatılsın mı?") : @tr("Eşleştirme sonuçları silinsin mi?");
     in property <length> radius;
     callback refocus();
@@ -1585,7 +1605,7 @@ component CloseConfirm inherits Rectangle {
                             wrap: word-wrap;
                         }
                         Text {
-                            text: ImportState.save-state == 1 ? @tr("Seçimlerin kaydediliyor…") : ImportState.save-state == 2 ? @tr("Seçimlerin ve liste adın kaydedildi; sonra “Sürdür” ile devam edebilirsin.") : ImportState.save-note != "" ? ImportState.save-note : @tr("Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.");
+                            text: ImportState.save-state == 1 ? @tr("Seçimlerin kaydediliyor…") : ImportState.save-state == 2 ? @tr("Seçimlerin ve liste adın kaydedildi; sonra “Sürdür” ile devam edebilirsin.") : ImportState.save-state == 4 ? @tr("Eklenecek şarkı yok; bu liste yarım kalan aktarma olarak saklanmaz.") : ImportState.save-note != "" ? ImportState.save-note : @tr("Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             wrap: word-wrap;

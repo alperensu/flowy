@@ -122,6 +122,16 @@ fn import_file_entry_renders_on_desktop_and_phone() {
         ui_phone.set_active(label == "telefon");
         render(&window, w, h, &format!("02-yarim-kalan-{label}"));
     }
+    // Başka yarım kalan aktarmalar da var: sayısı ve "Hepsini sil".
+    im.set_draft_others("4 yarım kalan aktarma daha var.".into());
+    for (label, w, h) in sizes {
+        ui_phone.set_active(label == "telefon");
+        render(&window, w, h, &format!("02b-yarim-kalan-cok-{label}"));
+        let all_gone = button(&ui, "Hepsini sil");
+        button(&ui, "Sil");
+        assert!(all_gone.2 <= w as f32, "{label}: {all_gone:?}");
+    }
+    im.set_draft_others("".into());
     im.set_draft_count(0);
 
     // 3. Metin listesi kutusu açık.
@@ -240,9 +250,10 @@ fn import_file_entry_renders_on_desktop_and_phone() {
     for (state, title, name) in [
         (3, "Eşleştirme sonuçları silinsin mi?", "09-kapatma-uyari"),
         (2, "Aktarma kapatılsın mı?", "08-kapatma-onayi"),
+        (4, "Aktarma kapatılsın mı?", "10-kapatma-eklenecek-yok"),
     ] {
         im.set_save_state(state);
-        if state == 2 {
+        if state != 3 {
             im.set_save_note("".into());
         }
         for (label, w, h) in sizes {
