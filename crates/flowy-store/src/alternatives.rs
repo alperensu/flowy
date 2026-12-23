@@ -227,6 +227,7 @@ impl Store {
     ///   progress nor bring a consumed draft back.
     ///
     /// Returns whether the state was stored. `state_json` is opaque to the store.
+    #[allow(clippy::too_many_arguments)]
     pub fn save_import_draft(
         &self,
         key: &str,
