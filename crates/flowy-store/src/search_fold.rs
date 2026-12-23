@@ -67,4 +67,35 @@ mod tests {
         }
         assert_ne!(fold_search("か"), fold_search("が"));
     }
+
+    #[test]
+    fn letters_written_apart_are_one_word() {
+        let nfd = DecomposingNormalizerBorrowed::new_nfd();
+        for (s, want) in [
+            // The wider gap is the space between words.
+            ("S E V M E M İ Ş  G İ B İ", "sevmemis gibi"),
+            ("S E V M E M İ Ş\u{2003}G İ B İ", "sevmemis gibi"),
+            ("S.E.V.M.E.M.İ.Ş G.İ.B.İ", "sevmemis gibi"),
+            ("S E V M E M İ Ş G İ B İ", "sevmemisgibi"),
+            ("S E V M E K Zor", "sevmek zor"),
+            ("A B C", "abc"),
+            ("Y.M.C.A.", "ymca"),
+            ("R.E.M.", "rem"),
+            ("R E M", "rem"),
+            ("M I A", "mia"),
+            ("Л О Д", "лод"),
+            // Not spelled out: two letters, words, digits, other scripts, lists of letters.
+            ("E T", "e t"),
+            ("Mira S", "mira s"),
+            ("Sen O Ben", "sen o ben"),
+            ("1 2 3", "1 2 3"),
+            ("A, B, C", "a b c"),
+            ("か き く", "か き く"),
+            ("나 너 우", "나 너 우"),
+            ("夢 の 花", "夢 の 花"),
+        ] {
+            assert_eq!(fold_search(s), want, "{s}");
+            assert_eq!(fold_search(&nfd.normalize(s)), want, "{s} (NFD)");
+        }
+    }
 }

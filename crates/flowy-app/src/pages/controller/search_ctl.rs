@@ -160,6 +160,9 @@ impl PagesCtl {
         }
     }
 
+    /// Bağlantı geri geldi.
+    pub(super) fn search_network_back(&mut self) {}
+
     /// Eylemin uygulanacağı satır: `index`, orada hâlâ `key` anahtarlı şarkı varsa; yoksa o
     /// şarkının şimdiki yeri. Arama listesinde şarkı artık yoksa -1: başka satıra dokunulmaz.
     pub(super) fn keyed_row(&self, list: &str, index: i32, key: &str) -> i32 {
@@ -603,6 +606,84 @@ mod tests {
             .collect()
     }
 
+    /// Bağlantı dönünce yanıtsız kalan arama kendiliğinden bir kez yinelenir. Servis yok; her
+    /// ağ isteği servisi yeniden kurma denemesi (`tried`) olarak sayılır.
+    fn network_return_repeats_a_failed_search_once(
+        p: &mut PagesCtl,
+        ui: &AppWindow,
+        tried: &std::cell::Cell<i32>,
+        start: &dyn Fn(&mut PagesCtl) -> u64,
+    ) {
+        let s = ui.global::<SearchState>();
+        let failed = || Err(ProviderError::new(ErrorKind::Network, "yok"));
+        // Bağlantı bir kez döner; kaç istek gönderildiğini verir.
+        let back = |p: &mut PagesCtl| {
+            p.meta_failed = true;
+            let before = tried.get();
+            p.search_network_back();
+            tried.get() - before
+        };
+        // Kullanıcı satıra basmış: aynı arama sürer, satırlar yerinde kalır.
+        let seq = start(p);
+        p.note_search_touch("search");
+        p.search_done(seq, failed(), false);
+        assert_eq!((s.get_status(), s.get_more_status()), (2, 3));
+        assert_eq!(back(p), 1);
+        assert_eq!(p.search_gen, seq, "yeni arama başlamaz");
+        assert!(s.get_touched());
+        assert_eq!(ids(p), ["own1", "own2"]);
+        let net = results(&[("n1", "Lodos", "Yabancı"), ("own1", "Lodos", "Mira")]);
+        p.search_done(seq, Ok((net, TopKind::Song)), false);
+        assert_eq!(ids(p), ["own1", "own2", "n1"]);
+        assert_eq!((s.get_status(), s.get_more_status()), (2, 1));
+        // Yanıt gelmişse bağlantı değişse de aranmaz.
+        assert_eq!(back(p), 0);
+
+        // İstek yoldayken bağlantı döndü: beklenir; o istek düşerse bir kez yinelenir.
+        let seq = start(p);
+        assert_eq!(back(p), 0);
+        let before = tried.get();
+        p.search_done(seq, failed(), false);
+        assert_eq!(tried.get() - before, 1);
+        p.meta_failed = true;
+        p.search_done(seq, failed(), false);
+        assert_eq!(tried.get() - before, 1, "döngüye girmez");
+
+        // Sorgu değişti: eskisi için dönen bağlantı da, düşen istek de yenisini tetiklemez.
+        let old = start(p);
+        assert_eq!(back(p), 0);
+        let seq = start(p);
+        p.meta_failed = true;
+        let before = tried.get();
+        p.search_done(old, failed(), false);
+        p.search_done(seq, failed(), false);
+        assert_eq!(tried.get() - before, 0);
+        // Kutudaki metin değişmişse eski sorgu çalışmaz.
+        s.set_text("poyraz".into());
+        assert_eq!(back(p), 0);
+        s.set_text("lodos".into());
+        assert_eq!(back(p), 1);
+
+        // Hiç sonuç yokken (yalnız hata ekranı) de sürer.
+        p.search_submit("lodos".into());
+        s.set_status(1);
+        p.search_done(p.search_gen, failed(), false);
+        assert_eq!(s.get_status(), 4);
+        assert_eq!(back(p), 1);
+        // Düşen "daha fazla" isteği de.
+        let seq = start(p);
+        p.search_shown = seq;
+        p.search_more_done(seq, 1, failed());
+        assert_eq!((s.get_status(), s.get_more_status()), (2, 3));
+        assert!(!p.search_failed);
+        assert_eq!(back(p), 1);
+        // Arama kapatıldı.
+        s.set_status(0);
+        assert_eq!(back(p), 0);
+        // Sonraki sınamalar için temiz arama.
+        start(p);
+    }
+
     /// Tek test: başsız pencere sınaması süreç başına bir kez kurulabilir.
     #[test]
     fn own_songs_show_first_and_rows_stay_put_after_a_touch() {
@@ -738,6 +819,8 @@ mod tests {
         s.set_touched(true);
         p.repeat_waiting_search();
         assert!(p.search_waits_for_meta, "servis hâlâ yok: arama beklemede");
+
+        network_return_repeats_a_failed_search_once(&mut p, &ui, &tried, &start);
 
         // Gizli oturumda sorgu son aramalara yazılmaz.
         while rx.try_recv().is_ok() {}

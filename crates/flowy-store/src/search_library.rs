@@ -1405,6 +1405,33 @@ mod tests {
     }
 
     #[test]
+    fn songs_with_their_letters_apart_are_found() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&track("wide", "S E V M E M İ Ş  G İ B İ", "Mira"))
+            .unwrap();
+        s.like(&track("other", "Gibi Gibi", "Umay")).unwrap();
+        assert_eq!(found(&s, "sevmemis gibi", false), ["wide"]);
+        // Added later: the index grows in place.
+        s.record_play(&track("tight", "S E V M E M İ Ş G İ B İ", "Mira"), NOW)
+            .unwrap();
+        for q in [
+            "sevmemis gibi",
+            "sevmemisgibi",
+            "s e v m e m i s g i b i",
+            "mira sevmemis gibi",
+            "sevmemis gi",
+        ] {
+            assert_eq!(found(&s, q, false), ["tight", "wide"], "{q}");
+        }
+        assert!(found(&s, "sevmemis gbi", false).is_empty());
+        assert_eq!(found(&s, "sevmemis gbi", true), ["tight", "wide"]);
+        s.like(&track("abc", "A B C", "R.E.M.")).unwrap();
+        for q in ["a b c", "abc", "a.b.c.", "rem", "r e m", "abc rem"] {
+            assert_eq!(found(&s, q, false), ["abc"], "{q}");
+        }
+    }
+
+    #[test]
     fn a_very_short_query_keeps_the_best_readings_and_most_used_songs() {
         let s = Store::open_in_memory().unwrap();
         let list = s.create_playlist("Yol", None).unwrap();

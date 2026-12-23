@@ -1420,6 +1420,74 @@ mod tests {
     }
 
     #[test]
+    fn a_title_with_its_letters_apart_is_found_as_typed() {
+        use TextClass::*;
+        // With and without a wider gap between the words in the source.
+        for title in ["S E V M E M İ Ş  G İ B İ", "S E V M E M İ Ş G İ B İ"] {
+            for (q, want) in [
+                ("sevmemiş gibi", Full),
+                ("sevmemisgibi", Full),
+                ("s e v m e m i ş  g i b i", Full),
+                ("s e v m e m i ş g i b i", Full),
+                ("sevmemiş gibi mira", Full),
+                ("mira sevmemiş gibi", Full),
+                ("sevmemis", Close),
+                ("sevmemis gi", Close),
+                ("sevmemis gbi", Near),
+                ("sevmemis gbi mira", Near),
+                ("sevmemis dün", Weak),
+                ("gelmemis gece", Weak),
+            ] {
+                assert_eq!(class(q, title, "Mira"), want, "{q} / {title}");
+            }
+        }
+        // Names that are only letters, written either way on either side.
+        for (apart, joined) in [
+            ("A B C", "abc"),
+            ("Y.M.C.A.", "ymca"),
+            ("R E M", "rem"),
+            ("M I A", "mia"),
+        ] {
+            for title in [apart, joined] {
+                for q in [apart, joined, &apart.to_lowercase()] {
+                    assert_eq!(class(q, title, "Umay"), Full, "{q} / {title}");
+                    assert_eq!(class(q, "Lodos", title), Full, "{q} by {title}");
+                }
+            }
+        }
+        // The user's song comes before strangers' when a letter is missing, too.
+        let liked = Signals {
+            liked: true,
+            ..NONE
+        };
+        let got = order(
+            "sevmemis gbi",
+            &[
+                ("Sevmemiş Gibi", "A", NONE),
+                ("Sevmemiş Gibi (Remix)", "B", NONE),
+                ("S E V M E M İ Ş  G İ B İ", "C", liked),
+                ("S E V M E M İ Ş G İ B İ", "D", liked),
+            ],
+        );
+        assert_eq!(got[..2], [2, 3]);
+    }
+
+    #[test]
+    fn a_missing_letter_in_a_short_word_next_to_the_right_word() {
+        use TextClass::*;
+        for (q, title, want) in [
+            ("sevmemis gbi", "Sevmemiş Gibi", Near),
+            // Alone, or with another first letter or a changed one, it is another word.
+            ("gbi", "Gibi", Weak),
+            ("sevmemis ibi", "Sevmemiş Gibi", Weak),
+            ("sevmemis gun", "Sevmemiş Gül", Weak),
+            ("dun gbi", "Sevmemiş Gibi", Weak),
+        ] {
+            assert_eq!(class(q, title, "Mira"), want, "{q} / {title}");
+        }
+    }
+
+    #[test]
     fn listening_never_lifts_a_result_that_misses_a_word() {
         let got = order(
             "lodos mira",
