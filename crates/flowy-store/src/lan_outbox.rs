@@ -14,7 +14,10 @@
 //! paused op stays visible in the overlay and resumes by itself when the reason is gone),
 //! `-> failed` (permanently rejected, or too many tries).
 
+use std::collections::HashSet;
+
 use anyhow::bail;
+use flowy_plugin_api::{AlbumRef, ArtistRef, Thumbnail, Track};
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
@@ -266,8 +269,20 @@ impl Store {
     /// mirror an account mirror. Nothing of the existing mirror is deleted: the next refresh
     /// replaces it.
     pub fn lan_set_account_home(&self, host_id: &str) -> anyhow::Result<()> {
+        let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let old: Option<String> = tx
+            .query_row(
+                "SELECT host_id FROM lan_hosts WHERE account_home = 1 AND host_id != ?1",
+                [host_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let kept = match &old {
+            Some(old) => keep_likes_of_lost_home_in(&tx, old, now)?,
+            None => 0,
+        };
         tx.execute(
             "UPDATE lan_hosts SET account_home = 0 WHERE account_home = 1 AND host_id != ?1",
             [host_id],
@@ -280,6 +295,10 @@ impl Store {
             bail!("eşleşmiş cihaz bulunamadı");
         }
         tx.commit()?;
+        drop(conn);
+        if kept > 0 {
+            self.invalidate_taste();
+        }
         Ok(())
     }
 
@@ -287,6 +306,7 @@ impl Store {
     /// never became an account mirror) and has no active ops: check and write happen in one
     /// transaction, so an op queued meanwhile can never be stranded. False when nothing moved.
     pub fn lan_set_account_home_if_unproven(&self, new: &str, old: &str) -> anyhow::Result<bool> {
+        let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let free: bool = tx
@@ -314,7 +334,13 @@ impl Store {
         if n == 0 {
             return Ok(false);
         }
+        // Likes the old home never settled (given up after too many tries) stay with the user.
+        let kept = keep_likes_of_lost_home_in(&tx, old, now)?;
         tx.commit()?;
+        drop(conn);
+        if kept > 0 {
+            self.invalidate_taste();
+        }
         Ok(true)
     }
 
@@ -350,17 +376,31 @@ impl Store {
     }
 
     /// Drops [`Store::lan_outbox_discardable`] ops (explicit owner action); returns how many.
+    /// A like among them becomes an ordinary like of this phone in the same transaction: the
+    /// user liked the song, only the computer will not hear of it.
     pub fn lan_outbox_discard_unsent(&self, host_id: &str) -> anyhow::Result<usize> {
-        Ok(self.conn().execute(
-            &format!(
-                "DELETE FROM lan_outbox AS o WHERE o.host_id = ?1
-                   AND EXISTS (SELECT 1 FROM lan_hosts h WHERE h.host_id = ?1
-                               AND h.account_home = 1 AND h.mirror_scope != 'account')
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let leaving: HashSet<i64> = tx
+            .prepare(&format!(
+                "SELECT o.seq FROM lan_outbox o JOIN lan_hosts h ON h.host_id = o.host_id
+                 WHERE o.host_id = ?1 AND h.account_home = 1 AND h.mirror_scope != 'account'
                    AND {}",
                 Self::DISCARDABLE
-            ),
-            [host_id],
-        )?)
+            ))?
+            .query_map([host_id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let kept = keep_pending_likes_in(&tx, host_id, Some(&leaving), now)?.len();
+        for seq in &leaving {
+            tx.execute("DELETE FROM lan_outbox WHERE seq = ?1", [seq])?;
+        }
+        tx.commit()?;
+        drop(conn);
+        if kept > 0 {
+            self.invalidate_taste();
+        }
+        Ok(leaving.len())
     }
 
     /// Makes `host_id` the account home only while none exists: one conditional statement, so
@@ -454,76 +494,7 @@ impl Store {
             params![host_id, device_applied_seq],
         )?;
         tx.commit()?;
-        drop(conn);
-        // The new mirror may now hold the likes the phone kept a temporary local copy of.
-        let _ = self.lan_temp_likes_settle(host_id);
         Ok(reset)
-    }
-
-    /// Settings key: likes the phone kept a temporary local copy of (see
-    /// [`Store::lan_temp_like_note`]), as `[provider, id]` pairs.
-    const TEMP_LIKES_KEY: &'static str = "lan.temp_likes";
-    const MAX_TEMP_LIKES: usize = 500;
-
-    /// A like was queued for a computer that has not confirmed it may edit yet and the phone
-    /// also keeps its own copy so nothing is lost if the outbox is dropped. Only copies made this
-    /// way are tracked (a like the user already had stays theirs).
-    pub fn lan_temp_like_note(&self, provider: &str, id: &str) {
-        let mut list: Vec<(String, String)> = self.get(Self::TEMP_LIKES_KEY).unwrap_or_default();
-        let key = (provider.to_string(), id.to_string());
-        if !list.contains(&key) {
-            list.push(key);
-            if list.len() > Self::MAX_TEMP_LIKES {
-                list.remove(0);
-            }
-            let _ = self.set(Self::TEMP_LIKES_KEY, &list);
-        }
-    }
-
-    /// The user unliked the track themselves: the copy is no longer temporary.
-    pub fn lan_temp_like_forget(&self, provider: &str, id: &str) {
-        let mut list: Vec<(String, String)> = self.get(Self::TEMP_LIKES_KEY).unwrap_or_default();
-        let before = list.len();
-        list.retain(|(p, i)| !(p == provider && i == id));
-        if list.len() != before {
-            let _ = self.set(Self::TEMP_LIKES_KEY, &list);
-        }
-    }
-
-    /// Once the account home (proven: `account` scope) shows a tracked like in its mirror, the
-    /// temporary local copy goes: from then on the computer's list is the like's only home, and
-    /// removing it there removes it for good. Returns how many local copies were dropped.
-    pub fn lan_temp_likes_settle(&self, host_id: &str) -> anyhow::Result<usize> {
-        let list: Vec<(String, String)> = self.get(Self::TEMP_LIKES_KEY).unwrap_or_default();
-        if list.is_empty() {
-            return Ok(0);
-        }
-        let proven = self
-            .lan_host_sync(host_id)?
-            .is_some_and(|s| s.account_home && s.mirror_scope == "account");
-        if !proven {
-            return Ok(0);
-        }
-        let mirror: Vec<(String, String)> = self
-            .lan_mirror_likes_raw(host_id, usize::MAX)?
-            .iter()
-            .filter_map(|j| key_of_entry(j))
-            .collect();
-        let mut keep = Vec::new();
-        let mut dropped = 0;
-        for (p, i) in list {
-            if !self.is_liked(&p, &i).unwrap_or(false) {
-                continue; // the phone's copy is already gone
-            }
-            if mirror.iter().any(|(mp, mi)| *mp == p && *mi == i) {
-                self.unlike(&p, &i)?;
-                dropped += 1;
-            } else {
-                keep.push((p, i));
-            }
-        }
-        self.set(Self::TEMP_LIKES_KEY, &keep)?;
-        Ok(dropped)
     }
 
     /// The host's `unchanged` answer still carries the applied sequence: record it and let what
@@ -841,9 +812,11 @@ impl Store {
         Ok(out)
     }
 
-    /// True while an op that already left once (outside `except`, the batch in flight) has no
-    /// answer yet. The host may have applied it; its log entry must then not be pruned, so
-    /// `acked_through` is not raised while this holds.
+    /// True while the outcome of an op that already left is unknown: the host may have applied
+    /// it, so its log entry must not be pruned and `acked_through` is not raised. That is every
+    /// op with a lost answer whatever its state now (also paused, given up, or in the batch
+    /// being sent again: if this answer is lost too the log must still know it), and every other
+    /// op that left and waits, except the first send in flight (`except`).
     pub fn lan_outbox_has_unconfirmed_sent(
         &self,
         host_id: &str,
@@ -851,13 +824,28 @@ impl Store {
     ) -> anyhow::Result<bool> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT op_id FROM lan_outbox
-             WHERE host_id = ?1 AND sent_once = 1 AND state IN ('pending', 'sending')",
+            "SELECT op_id, answer_unknown FROM lan_outbox
+             WHERE host_id = ?1 AND sent_once = 1
+               AND (state IN ('pending', 'sending')
+                    OR state IN ('paused', 'failed') AND answer_unknown = 1)",
         )?;
-        let ids = stmt
-            .query_map([host_id], |r| r.get::<_, String>(0))?
+        let rows = stmt
+            .query_map([host_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(ids.iter().any(|id| !except.contains(id)))
+        Ok(rows
+            .iter()
+            .any(|(id, unknown)| *unknown || !except.contains(id)))
+    }
+
+    /// Test hook: the op is in flight again (skips the backoff).
+    #[doc(hidden)]
+    pub fn lan_outbox_mark_sending_for_test(&self, op_id: &str) {
+        let _ = self.conn().execute(
+            "UPDATE lan_outbox SET state = 'sending' WHERE op_id = ?1 AND state = 'pending'",
+            [op_id],
+        );
     }
 
     /// Ops that were being sent when the app stopped are sent again (the host's log answers
@@ -964,6 +952,7 @@ impl Store {
         if !ops_reply_matches(sent, results) {
             bail!("işlem yanıtı gönderilen işlemlerle eşleşmiyor");
         }
+        let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let row: Option<(String, i64, i64)> = tx
@@ -1003,6 +992,7 @@ impl Store {
         }
         let mut top = 0i64;
         let mut refused_lists: Vec<String> = Vec::new();
+        let mut kept = 0usize;
         for r in results {
             match r.status {
                 OpStatus::Applied | OpStatus::AlreadyApplied | OpStatus::Dropped => {
@@ -1017,7 +1007,7 @@ impl Store {
                     } else {
                         tx.execute(
                             "UPDATE lan_outbox SET state = 'acked', acked_host_seq = ?1,
-                                    last_error = ?2
+                                    last_error = ?2, answer_unknown = 0
                              WHERE op_id = ?3 AND host_id = ?4",
                             params![hs, r.reason, r.op_id, host_id],
                         )?;
@@ -1040,8 +1030,23 @@ impl Store {
                             |row| Ok((row.get(0)?, row.get(1)?)),
                         )
                         .optional()?;
+                    // The computer will never take this like: it stays an ordinary like of the
+                    // phone (while the row is still a waiting one, so a later unlike wins).
+                    let refused_seq: Option<i64> = tx
+                        .query_row(
+                            "SELECT seq FROM lan_outbox WHERE op_id = ?1 AND host_id = ?2",
+                            params![r.op_id, host_id],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    if let Some(seq) = refused_seq {
+                        kept +=
+                            keep_pending_likes_in(&tx, host_id, Some(&HashSet::from([seq])), now)?
+                                .len();
+                    }
                     tx.execute(
-                        "UPDATE lan_outbox SET state = 'failed', last_error = ?1
+                        "UPDATE lan_outbox SET state = 'failed', last_error = ?1,
+                                answer_unknown = 0
                          WHERE op_id = ?2 AND host_id = ?3",
                         params![code, r.op_id, host_id],
                     )?;
@@ -1116,6 +1121,10 @@ impl Store {
             report.cleaned = true;
         }
         tx.commit()?;
+        drop(conn);
+        if kept > 0 {
+            self.invalidate_taste();
+        }
         Ok(report)
     }
 
@@ -1221,14 +1230,6 @@ impl Store {
                AND answer_unknown = 0 AND COALESCE(last_error, '') != 'protocol'
                AND created_at_ms < ?2",
             params![host_id, now_ms - older_than_ms],
-        )?)
-    }
-
-    /// Gives up on failed ops (they leave the overlay).
-    pub fn lan_outbox_discard_failed(&self, host_id: &str) -> anyhow::Result<usize> {
-        Ok(self.conn().execute(
-            "DELETE FROM lan_outbox WHERE host_id = ?1 AND state = 'failed'",
-            [host_id],
         )?)
     }
 
@@ -1584,6 +1585,179 @@ fn reset_outbox_in(tx: &rusqlite::Transaction<'_>, host_id: &str) -> anyhow::Res
     Ok(())
 }
 
+/// A like or unlike waiting in the outbox.
+struct LikeRow {
+    seq: i64,
+    key: (String, String),
+    /// The song of a like; `None` for an unlike.
+    set: Option<OpTrack>,
+}
+
+/// The like ops of a host whose last word is not settled, oldest first. A like the computer
+/// refused for good is not one (it became the phone's own when the refusal came).
+fn like_rows_in(tx: &rusqlite::Transaction<'_>, host_id: &str) -> anyhow::Result<Vec<LikeRow>> {
+    let rows: Vec<(i64, String)> = tx
+        .prepare(
+            "SELECT seq, payload_json FROM lan_outbox
+             WHERE host_id = ?1 AND kind IN ('like_set', 'like_unset')
+               AND (state != 'failed' OR answer_unknown = 1)
+             ORDER BY seq",
+        )?
+        .query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(seq, payload)| {
+            let raw = serde_json::from_str::<RawOp>(&payload).ok()?;
+            match serde_json::from_value::<LibraryOp>(raw.op).ok()? {
+                LibraryOp::LikeSet { track } => Some(LikeRow {
+                    seq,
+                    key: key_of_op_key(&track.key()),
+                    set: Some(track),
+                }),
+                LibraryOp::LikeUnset { track } => Some(LikeRow {
+                    seq,
+                    key: key_of_op_key(&track),
+                    set: None,
+                }),
+                _ => None,
+            }
+        })
+        .collect())
+}
+
+/// The ops in `leaving` (`None`: all of the host's) are about to go without the computer having
+/// confirmed them. Every song whose last word is a like among them becomes an ordinary like of
+/// this phone; one that is already liked here is left as it is. An acknowledged like is the
+/// computer's and is not copied. Returns the keys of the songs kept.
+fn keep_pending_likes_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    leaving: Option<&HashSet<i64>>,
+    now: i64,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let mut last: std::collections::BTreeMap<(String, String), LikeRow> = Default::default();
+    for row in like_rows_in(tx, host_id)? {
+        last.insert(row.key.clone(), row);
+    }
+    let mut rows: Vec<LikeRow> = last.into_values().collect();
+    rows.sort_by_key(|r| r.seq);
+    let mut kept = Vec::new();
+    for row in rows {
+        let Some(song) = row.set else { continue };
+        if leaving.is_some_and(|l| !l.contains(&row.seq)) {
+            continue;
+        }
+        let acked: bool = tx.query_row(
+            "SELECT state = 'acked' FROM lan_outbox WHERE seq = ?1",
+            [row.seq],
+            |r| r.get(0),
+        )?;
+        if acked {
+            continue;
+        }
+        let Some(track) = track_of_op_in(tx, host_id, song)? else {
+            continue;
+        };
+        if crate::library::like_in(tx, &track, now)? {
+            tx.execute(
+                "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                params![track.provider, track.id],
+            )?;
+        }
+        kept.push(row.key);
+    }
+    Ok(kept)
+}
+
+/// `host_id` stops being the account home: its unconfirmed likes become the phone's own and
+/// their ops go (they must not reach that computer later, after the user changed their mind).
+fn keep_likes_of_lost_home_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    now: i64,
+) -> anyhow::Result<usize> {
+    let kept = keep_pending_likes_in(tx, host_id, None, now)?;
+    for row in like_rows_in(tx, host_id)? {
+        if kept.contains(&row.key) {
+            tx.execute(
+                "DELETE FROM lan_outbox WHERE seq = ?1 AND state != 'acked'",
+                [row.seq],
+            )?;
+        }
+    }
+    Ok(kept.len())
+}
+
+/// The computer is being forgotten: [`keep_pending_likes_in`] for everything it had waiting.
+pub(crate) fn keep_likes_of_forgotten_host_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    now: i64,
+) -> anyhow::Result<usize> {
+    Ok(keep_pending_likes_in(tx, host_id, None, now)?.len())
+}
+
+/// The song an op names as the phone's own likes hold it. A file of the computer takes its tags
+/// from the mirror; `None` when the mirror does not know it.
+fn track_of_op_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    song: OpTrack,
+) -> anyhow::Result<Option<Track>> {
+    Ok(match song {
+        OpTrack::Ytmusic {
+            id,
+            title,
+            artists,
+            album,
+            duration_ms,
+        } => Some(Track {
+            provider: "ytmusic".into(),
+            // The cover the phone also shows for the computer's songs.
+            thumbnails: vec![Thumbnail {
+                url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+                width: 480,
+                height: 360,
+            }],
+            id,
+            title,
+            artists: artists
+                .into_iter()
+                .map(|name| ArtistRef { id: None, name })
+                .collect(),
+            album: album.map(|name| AlbumRef {
+                id: String::new(),
+                name,
+            }),
+            duration_ms,
+            explicit: false,
+            view_count: None,
+        }),
+        OpTrack::HostLocal { track_id } => {
+            crate::lan::mirror_track_in(tx, host_id, &track_id)?.map(|t| t.to_track(host_id))
+        }
+    })
+}
+
+/// A new like or unlike of a song replaces one that was given up earlier: sent again later
+/// ("Tekrar dene") the old one would undo the newer choice.
+fn drop_failed_likes_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    key: &(String, String),
+) -> anyhow::Result<()> {
+    for row in like_rows_in(tx, host_id)? {
+        if row.key == *key {
+            tx.execute(
+                "DELETE FROM lan_outbox WHERE seq = ?1 AND state = 'failed'",
+                [row.seq],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Folds an op into what is already waiting. True when the op is absorbed (nothing to queue).
 fn compact_in(
     tx: &rusqlite::Transaction<'_>,
@@ -1610,6 +1784,7 @@ fn compact_in(
     match op {
         LibraryOp::LikeSet { track } => {
             let key = key_of_op_key(&track.key());
+            drop_failed_likes_in(tx, host_id, &key)?;
             for (seq, raw) in pending(tx, "like_unset")? {
                 if let Ok(LibraryOp::LikeUnset { track: t }) = serde_json::from_value(raw.op)
                     && key_of_op_key(&t) == key
@@ -1622,6 +1797,7 @@ fn compact_in(
         }
         LibraryOp::LikeUnset { track } => {
             let key = key_of_op_key(track);
+            drop_failed_likes_in(tx, host_id, &key)?;
             for (seq, raw) in pending(tx, "like_set")? {
                 if let Ok(LibraryOp::LikeSet { track: t }) = serde_json::from_value(raw.op)
                     && key_of_op_key(&t.key()) == key
@@ -2026,8 +2202,16 @@ mod tests {
         assert_eq!(taken[0].op_id, rename, "the older op goes first");
         assert_eq!(taken.len(), 2);
         let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
-        // The batch in flight is not "unconfirmed" for its own request.
-        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, &ids).unwrap());
+        // The rename is being sent AGAIN: if this answer is lost too, the host's log must still
+        // know it, so its own request holds the log back as well. A first send does not.
+        assert!(s.lan_outbox_has_unconfirmed_sent(HOST, &ids).unwrap());
+        let results: Vec<OpResult> = ids
+            .iter()
+            .map(|id| result(id, OpStatus::Applied, None))
+            .collect();
+        s.lan_outbox_apply_response(HOST, &ids, &results, 1, "g", 1)
+            .unwrap();
+        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap());
     }
 
     #[test]
@@ -2390,6 +2574,224 @@ mod tests {
         s.lan_outbox_pause_refused(HOST, "edits_off", std::slice::from_ref(&id))
             .unwrap();
         assert_eq!(s.lan_outbox_discardable(HOST), 0);
+    }
+
+    fn like(n: u32) -> LibraryOp {
+        LibraryOp::LikeSet { track: song(n) }
+    }
+
+    fn unlike(n: u32) -> LibraryOp {
+        LibraryOp::LikeUnset {
+            track: song(n).key(),
+        }
+    }
+
+    fn own(s: &Store) -> Vec<String> {
+        s.liked().unwrap().into_iter().map(|t| t.title).collect()
+    }
+
+    /// Discarded likes become the phone's own in the same step; an unliked one does not, and a
+    /// like the user already had keeps its place.
+    #[test]
+    fn discarding_waiting_likes_keeps_them_on_the_phone() {
+        let (s, _now) = setup();
+        let mine = track_of_op_in(&s.conn().unchecked_transaction().unwrap(), HOST, song(1))
+            .unwrap()
+            .unwrap();
+        s.like(&mine).unwrap();
+        put(&s, like(1));
+        put(&s, like(2));
+        // Liked, sent with a lost answer, then unliked: the last word is the unlike.
+        let lost = put(&s, like(3));
+        let sent = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(sent.len(), 3);
+        let ids: Vec<String> = sent.iter().map(|o| o.op_id.clone()).collect();
+        s.lan_outbox_pause_refused(HOST, "edits_off", &ids).unwrap();
+        s.conn()
+            .execute(
+                "UPDATE lan_outbox SET answer_unknown = 1 WHERE op_id = ?1",
+                [&lost],
+            )
+            .unwrap();
+        put(&s, unlike(3));
+        put(&s, add(&uid(5), 9));
+        assert_eq!(s.lan_outbox_discard_unsent(HOST).unwrap(), 4);
+        assert_eq!(own(&s), ["Şarkı 2", "Şarkı 1"]);
+        assert_eq!(kinds(&s), ["like_set"], "the unknown one stays queued");
+        assert_eq!(s.lan_outbox_discard_unsent(HOST).unwrap(), 0);
+        assert_eq!(own(&s).len(), 2);
+    }
+
+    /// Forgetting the computer keeps every like it never confirmed: waiting, lost, given up, and
+    /// a file of the computer itself; a confirmed like is the computer's.
+    #[test]
+    fn forgetting_the_computer_keeps_unconfirmed_likes() {
+        let (s, _now) = setup();
+        let snap = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_tracks(
+            HOST,
+            snap,
+            &[crate::MirrorTrack {
+                track_id: uid(70),
+                title: "Dosya".into(),
+                artists: vec!["A".into()],
+                album: None,
+                duration_ms: Some(1000),
+                container: "mp3".into(),
+                size_bytes: 1,
+                media_rev: "1".into(),
+                has_cover: false,
+            }],
+        )
+        .unwrap();
+        s.lan_mirror_activate(HOST, snap, 1, &uid(7)).unwrap();
+        let acked = put(&s, like(1));
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s.lan_outbox_apply_response(
+            HOST,
+            std::slice::from_ref(&acked),
+            &[result(&acked, OpStatus::Applied, None)],
+            1,
+            "g",
+            9,
+        )
+        .unwrap();
+        let lost = put(&s, like(2));
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s.lan_outbox_retry_later(HOST, &[lost], false, true)
+            .unwrap();
+        let given_up = put(&s, like(3));
+        s.conn()
+            .execute(
+                "UPDATE lan_outbox SET state = 'failed', last_error = 'protocol', sent_once = 1,
+                        answer_unknown = 1 WHERE op_id = ?1",
+                [&given_up],
+            )
+            .unwrap();
+        put(
+            &s,
+            LibraryOp::LikeSet {
+                track: OpTrack::HostLocal { track_id: uid(70) },
+            },
+        );
+        put(&s, like(4));
+        put(&s, unlike(2));
+        s.lan_host_remove(HOST).unwrap();
+        assert_eq!(own(&s), ["Şarkı 4", "Dosya", "Şarkı 3"]);
+        let t = s.liked().unwrap().remove(1);
+        assert_eq!(
+            (t.provider.as_str(), t.id),
+            ("lan", format!("{HOST}_{}", uid(70)))
+        );
+    }
+
+    /// Losing the home role: the unconfirmed likes become the phone's own and never reach the
+    /// old computer later.
+    #[test]
+    fn a_lost_home_role_keeps_unconfirmed_likes_and_drops_their_ops() {
+        let other = uid(99);
+        let two = || {
+            let (s, _now) = setup();
+            let mut h = s.lan_host(HOST).unwrap().unwrap();
+            h.host_id = other.clone();
+            s.lan_host_put(&h).unwrap();
+            s
+        };
+        let s = two();
+        put(&s, like(1));
+        put(&s, unlike(2));
+        s.lan_set_account_home(&other).unwrap();
+        assert_eq!(own(&s), ["Şarkı 1"]);
+        assert_eq!(kinds(&s), ["like_unset"]);
+        // The unproven hand-over only happens with nothing active, but a given-up like counts.
+        let s = two();
+        put(&s, like(3));
+        assert!(!s.lan_set_account_home_if_unproven(&other, HOST).unwrap());
+        assert!(own(&s).is_empty());
+        s.conn()
+            .execute(
+                "UPDATE lan_outbox SET state = 'failed', last_error = 'protocol', sent_once = 1,
+                        answer_unknown = 1",
+                [],
+            )
+            .unwrap();
+        assert!(s.lan_set_account_home_if_unproven(&other, HOST).unwrap());
+        assert_eq!(own(&s), ["Şarkı 3"]);
+        assert!(kinds(&s).is_empty());
+    }
+
+    /// A like the computer refuses for good stays with the user; once removed it stays removed.
+    #[test]
+    fn a_refused_like_becomes_the_phones_own_once() {
+        let (s, _now) = setup();
+        let a = put(&s, like(1));
+        let b = put(&s, like(2));
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        put(&s, unlike(2));
+        s.lan_outbox_apply_response(
+            HOST,
+            &[a.clone(), b.clone()],
+            &[
+                result(&a, OpStatus::Rejected, Some("quota")),
+                result(&b, OpStatus::Rejected, Some("quota")),
+            ],
+            1,
+            "g",
+            1,
+        )
+        .unwrap();
+        assert_eq!(own(&s), ["Şarkı 1"]);
+        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap());
+        s.unlike("ytmusic", "vid00000001").unwrap();
+        s.lan_host_remove(HOST).unwrap();
+        assert!(own(&s).is_empty());
+    }
+
+    /// A given-up like sent again later must not undo what the user chose since.
+    #[test]
+    fn a_new_choice_replaces_a_given_up_like() {
+        let (s, _now) = setup();
+        put(&s, like(1));
+        s.conn()
+            .execute(
+                "UPDATE lan_outbox SET state = 'failed', last_error = 'protocol', sent_once = 1,
+                        answer_unknown = 1",
+                [],
+            )
+            .unwrap();
+        put(&s, unlike(1));
+        assert_eq!(kinds(&s), ["like_unset"]);
+        assert_eq!(s.lan_outbox_retry_failed(HOST).unwrap(), 0);
+    }
+
+    /// H-04: which ops hold back `acked_through`.
+    #[test]
+    fn every_unknown_outcome_holds_back_the_log() {
+        let (s, _now) = setup();
+        let id = put(&s, like(1));
+        let ids = std::slice::from_ref(&id);
+        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap());
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, ids).unwrap());
+        // Turned away at the door on its first send: certainly not applied.
+        s.lan_outbox_pause_refused(HOST, "edits_off", ids).unwrap();
+        assert!(!s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap());
+        s.lan_outbox_resume(HOST).unwrap();
+        s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        s.lan_outbox_retry_later(HOST, ids, false, true).unwrap();
+        for state in ["pending", "sending", "paused", "failed"] {
+            s.conn()
+                .execute("UPDATE lan_outbox SET state = ?1", [state])
+                .unwrap();
+            assert!(
+                s.lan_outbox_has_unconfirmed_sent(HOST, &[]).unwrap(),
+                "{state}"
+            );
+            assert!(
+                s.lan_outbox_has_unconfirmed_sent(HOST, ids).unwrap(),
+                "{state}"
+            );
+        }
     }
 
     #[test]

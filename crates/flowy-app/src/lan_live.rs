@@ -738,6 +738,8 @@ pub fn kick() {
 fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     let store = service.receiver().store().clone();
     let _ = store.lan_outbox_recover();
+    let mut swept: Option<(String, Option<i64>)> = None;
+    let mut sweep_in = 0u32;
     while !stop.load(Ordering::SeqCst) {
         {
             let (m, c) = &*KICK;
@@ -759,9 +761,20 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         {
             crate::pages::devices::migration_changed();
         }
-        // Migrated local lists are hidden only once the computer's account shows them.
-        if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
-            crate::pages::controller::post_pages(|p| p.lan_changed());
+        // Migrated local lists are hidden only once the computer's account shows them: looked at
+        // when its mirror changed, and about once a minute for local edits.
+        let snapshot = store
+            .lan_host(&host)
+            .ok()
+            .flatten()
+            .and_then(|h| h.active_snapshot);
+        sweep_in = sweep_in.saturating_sub(1);
+        if sweep_in == 0 || swept != Some((host.clone(), snapshot)) {
+            swept = Some((host.clone(), snapshot));
+            sweep_in = 30;
+            if store.lan_migration_sweep(&host).unwrap_or(0) > 0 {
+                crate::pages::controller::post_pages(|p| p.lan_changed());
+            }
         }
         if !store.lan_outbox_has_active(&host) {
             continue;

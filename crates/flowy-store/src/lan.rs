@@ -261,6 +261,25 @@ fn host_from_row(r: &rusqlite::Row) -> rusqlite::Result<LanHostRecord> {
 const HOST_COLUMNS: &str = "host_id, label, address, port, fingerprint, device_id, paired_at, \
      active_snapshot, catalog_revision, refreshed_at, stale";
 
+/// One mirrored track of the host's active snapshot.
+pub(crate) fn mirror_track_in(
+    conn: &rusqlite::Connection,
+    host_id: &str,
+    track_id: &str,
+) -> anyhow::Result<Option<MirrorTrack>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {MIRROR_TRACK_COLUMNS} FROM lan_mirror_tracks
+                 WHERE host_id = ?1 AND track_id = ?2
+                   AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)"
+            ),
+            params![host_id, track_id],
+            mirror_track_from_row,
+        )
+        .optional()?)
+}
+
 fn mirror_track_from_row(r: &rusqlite::Row) -> rusqlite::Result<MirrorTrack> {
     Ok(MirrorTrack {
         track_id: r.get(0)?,
@@ -1089,11 +1108,18 @@ impl Store {
     /// delete the files.
     pub fn lan_host_remove(&self, host_id: &str) -> anyhow::Result<Vec<LanOfflineRow>> {
         let offline = self.lan_offline_list(Some(host_id))?;
+        let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        // Its outbox goes with it: likes it never confirmed stay as the phone's own.
+        let kept = crate::lan_outbox::keep_likes_of_forgotten_host_in(&tx, host_id, now)?;
         tx.execute("DELETE FROM lan_offline WHERE host_id = ?1", [host_id])?;
         tx.execute("DELETE FROM lan_hosts WHERE host_id = ?1", [host_id])?;
         tx.commit()?;
+        drop(conn);
+        if kept > 0 {
+            self.invalidate_taste();
+        }
         Ok(offline)
     }
 
@@ -1397,18 +1423,7 @@ impl Store {
         host_id: &str,
         track_id: &str,
     ) -> anyhow::Result<Option<MirrorTrack>> {
-        Ok(self
-            .conn()
-            .query_row(
-                &format!(
-                    "SELECT {MIRROR_TRACK_COLUMNS} FROM lan_mirror_tracks
-                     WHERE host_id = ?1 AND track_id = ?2
-                       AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)"
-                ),
-                params![host_id, track_id],
-                mirror_track_from_row,
-            )
-            .optional()?)
+        mirror_track_in(&self.conn(), host_id, track_id)
     }
 
     /// The mirrored playlists as the user sees them: for the account home the pending edits of

@@ -6145,13 +6145,14 @@ impl PagesCtl {
                 tr,
                 self.liked.contains(&key),
                 self.liked_mirror.contains(&key),
+                None,
             );
             if let Some(msg) = msg {
                 toast_owned(msg);
             }
             match route {
                 LikeRoute::Local => {}
-                LikeRoute::Account | LikeRoute::Refused => {
+                LikeRoute::Account | LikeRoute::Refused | LikeRoute::Unchanged => {
                     // Yerel komut gönderilmeyecek: kapı hemen açılır.
                     super::library::like_done(&key);
                     self.load_liked();

@@ -135,8 +135,17 @@ impl PagesCtl {
             return;
         };
         if i == 0 {
-            let cmd = AppCommand::ToggleLike(track);
+            let cmd = AppCommand::ToggleLike(track.clone());
             if self.pc_only_like_blocked(&cmd) {
+                // Beğeni bilgisayarın kuyruğuna yazıldıysa satır onu hemen gösterir.
+                if cfg!(target_os = "android")
+                    && let Some(service) = crate::pages::devices::service()
+                {
+                    let (local, mirror) =
+                        crate::account_edit::stored_hearts(service.receiver().store(), &track);
+                    data.contains = local || mirror;
+                    self.save.rows.set_row_data(0, data);
+                }
                 return;
             }
             if !self.try_send(cmd) {

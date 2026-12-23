@@ -56,7 +56,8 @@ pub use lan::{
 pub use lan_account::{AccountEntry, AccountLike, AccountPlaylist};
 pub use lan_migration::{
     MIG_NS, MigEnv, MigPlaylist, MigSelection, MigrationPreview, MigrationState, PACER_MAX_BYTES,
-    PACER_MAX_PENDING, PumpReport, SETTING_MIGRATED, op_track_for, unique_name, uuid_v5,
+    PACER_MAX_PENDING, PumpReport, SETTING_MIGRATED, SETTING_MIGRATED_CANDS, op_track_for,
+    unique_name, uuid_v5,
 };
 pub use lan_outbox::{
     AppliedBatch, BACKOFF_SECS, DELETE_UNDO_SECS, EffectiveEntry, EnqueueError, LanHostSync,

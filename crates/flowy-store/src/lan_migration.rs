@@ -737,12 +737,20 @@ impl Store {
         }
         let mut entry_pos = job.entry_pos;
         let frozen: Vec<String> = if job.frozen.is_empty() {
-            // A job from an older build is mid-list by POSITION: what is still ahead of it.
-            // (A merge list was re-derived from the computer's content: everything it lacks goes.)
-            let ahead = |pos: i64| !list.create || pos >= entry_pos;
+            // A job from an older build is mid-list by POSITION, which says nothing once the
+            // list was reordered: what already left is told by its entry id instead (still in
+            // the outbox, or on the computer).
+            let left = if entry_pos > 0 || job.entry_chunk > 0 {
+                sent_entry_uids_in(&tx, &host, &list.target)?
+            } else {
+                HashSet::new()
+            };
             let keys: Vec<String> = order
                 .iter()
-                .filter(|(pos, key)| ahead(*pos) && !skip_keys.contains(key.as_str()))
+                .filter(|(_, key)| {
+                    !skip_keys.contains(key.as_str())
+                        && !left.contains(&id(&format!("entry:{}:{key}", list.id)))
+                })
                 .filter(|(_, key)| {
                     rows.get(key)
                         .and_then(|(_, json)| crate::library::track_from_json(json.clone()).ok())
@@ -905,6 +913,41 @@ fn enqueue_in(
     Ok(true)
 }
 
+/// The ids of the entries of `list` that already left the phone: named by an add still in the
+/// outbox (whatever its state), or held by the computer's list.
+fn sent_entry_uids_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    list: &str,
+) -> anyhow::Result<HashSet<String>> {
+    let mut out: HashSet<String> = tx
+        .prepare(
+            "SELECT entry_uid FROM lan_mirror_entries
+             WHERE host_id = ?1 AND playlist_id = ?2
+               AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)
+               AND entry_uid IS NOT NULL",
+        )?
+        .query_map(params![host_id, list], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let payloads: Vec<String> = tx
+        .prepare("SELECT payload_json FROM lan_outbox WHERE host_id = ?1 AND kind = 'entries_add'")?
+        .query_map([host_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for p in payloads {
+        let op = serde_json::from_str::<RawOp>(&p)
+            .ok()
+            .and_then(|raw| serde_json::from_value::<LibraryOp>(raw.op).ok());
+        if let Some(LibraryOp::EntriesAdd {
+            playlist_id, items, ..
+        }) = op
+            && playlist_id == list
+        {
+            out.extend(items.into_iter().map(|i| i.entry_uid));
+        }
+    }
+    Ok(out)
+}
+
 /// A list that was sent whole and waits for the computer to show it before it is hidden.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Cand {
@@ -998,7 +1041,10 @@ fn finish_in(
 
 impl Store {
     /// Hides the migrated local lists the computer has acknowledged: a candidate goes when its
-    /// list is in the computer's active mirror with every entry that was sent. Returns how many
+    /// list is in the computer's active mirror with every entry that was sent AND every song the
+    /// local list holds now. The second half covers songs that were not sent because the computer
+    /// seemed to have them (it may only have been a waiting add that was refused or dropped
+    /// since), and candidates written by an older build. Pending ops never count. Returns how many
     /// were hidden now. Cheap when there is nothing to do (the sender calls it every cycle).
     pub fn lan_migration_sweep(&self, host_id: &str) -> anyhow::Result<usize> {
         let cands: Vec<Cand> = self.get(SETTING_MIGRATED_CANDS).unwrap_or_default();
@@ -1023,16 +1069,38 @@ impl Store {
                     continue;
                 }
                 let mut stmt = conn.prepare(
-                    "SELECT entry_uid FROM lan_mirror_entries
+                    "SELECT entry_uid, entry_json FROM lan_mirror_entries
                      WHERE host_id = ?1 AND playlist_id = ?2
                        AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts
-                                           WHERE host_id = ?1)
-                       AND entry_uid IS NOT NULL",
+                                           WHERE host_id = ?1)",
                 )?;
-                let have: HashSet<String> = stmt
-                    .query_map(params![host_id, c.target], |r| r.get::<_, String>(0))?
+                let mut have: HashSet<String> = HashSet::new();
+                let mut songs: HashSet<String> = HashSet::new();
+                let rows = stmt.query_map(params![host_id, c.target], |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+                })?;
+                for row in rows {
+                    let (uid, json) = row?;
+                    have.extend(uid);
+                    songs.extend(entry_identity(&json));
+                }
+                if !c.uids.iter().all(|u| have.contains(u)) {
+                    continue;
+                }
+                let local: Vec<String> = conn
+                    .prepare("SELECT json FROM playlist_tracks WHERE playlist_id = ?1")?
+                    .query_map([c.id], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
-                if c.uids.iter().all(|u| have.contains(u)) {
+                let any_id = MigEnv {
+                    valid_video_id: |_| true,
+                };
+                let all_there = local.into_iter().all(|json| {
+                    crate::library::track_from_json(json)
+                        .ok()
+                        .and_then(|t| op_track_for(host_id, &t, &any_id))
+                        .is_some_and(|t| songs.contains(&track_identity(&t)))
+                });
+                if all_there {
                     done.push(c.id);
                 }
             }

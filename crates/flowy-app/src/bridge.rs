@@ -118,19 +118,6 @@ pub fn sleep_view(rem: Option<u64>, end_of_track: bool, running: bool) -> SleepV
     }
 }
 
-/// Dışarıdan (widget, bildirim, medya oturumu) gelen "şu parçayı şu duruma getir" beğeni
-/// isteği ters çevirme gerektirir mi? Hedef parça hâlâ çalan parça olmalı ve ekrandaki kalp
-/// istenen durumdan farklı olmalı; aksi halde komut yutulur (çift dokunuş ya da gecikmiş istek
-/// başka bir parçanın ya da zaten ulaşılmış durumun beğenisini ters çevirmez).
-pub fn like_flip_needed(
-    current_key: Option<&str>,
-    target: &str,
-    shown_liked: bool,
-    desired: bool,
-) -> bool {
-    !target.is_empty() && current_key == Some(target) && shown_liked != desired
-}
-
 /// Geri yığınının (başlangıç sayfası dahil) ve ileri yığınının üst sınırı.
 const NAV_LIMIT: usize = 50;
 
@@ -1010,26 +997,22 @@ impl Shell {
     // --- Çalma denetimleri ---
 
     /// Widget, bildirim ve medya oturumunun kaydet isteği: hedef parça ve istenen durum
-    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan
-    /// (`toggle_like`: bilgisayar beğenisi koruması, yinelenen komut kapısı) gider.
+    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan (bilgisayar
+    /// beğenisi koruması, yinelenen komut kapısı) gider. İstenen durum yönlendirmeye kadar
+    /// taşınır: zaten o durumdaysa hiçbir şey yazılmaz, ekrandaki kalp eski olsa bile.
     pub fn set_like(&self, key: &str, liked: bool) {
         let current = self.track.as_ref().map(track_key);
-        let shown = self
-            .state(|s| {
-                let now = s.get_now();
-                if now.track_key.as_str() == key {
-                    now.liked
-                } else {
-                    crate::pages::library::hearted(key)
-                }
-            })
-            .unwrap_or(false);
-        if like_flip_needed(current.as_deref(), key, shown, liked) {
-            self.toggle_like();
+        if crate::android_media::like_target_is_current(current.as_deref(), key) {
+            self.change_like(Some(liked));
         }
     }
 
     pub fn toggle_like(&self) {
+        self.change_like(None);
+    }
+
+    /// `want`: istenen durum; `None` aç/kapat.
+    fn change_like(&self, want: Option<bool>) {
         if let Some(tr) = &self.track {
             // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi hiçbir şey yazmaz; sonuç
             // çok geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır. Kapı hesap ve yerel
@@ -1043,7 +1026,7 @@ impl Shell {
                     return;
                 }
             }
-            if let Some(done) = self.account_like(tr) {
+            if let Some(done) = self.account_like(tr, want) {
                 if done {
                     // Yerel komut gönderilmeyecek: kapı hemen açılır.
                     crate::pages::library::like_done(&key);
@@ -1067,18 +1050,21 @@ impl Shell {
     /// Ortak hesap varsa kalp dokunuşunu giden kutusuna yazar. `Some(true)`: işlendi, başka bir
     /// şey yapılmaz; `Some(false)`: hesaba yazıldı ama telefonun kendi beğenisi de değişmeli;
     /// `None`: ortak hesap yolu yok (eski davranış).
-    fn account_like(&self, tr: &Track) -> Option<bool> {
+    fn account_like(&self, tr: &Track, want: Option<bool>) -> Option<bool> {
         use crate::account_edit::{LikeRoute, route_like};
-        let service = crate::pages::devices::service()?;
         let key = track_key(tr);
         let (local, mirror) = crate::pages::library::hearts_state(&key);
-        let (route, msg) = route_like(service.receiver().store(), tr, local, mirror);
+        let Some(service) = crate::pages::devices::service() else {
+            // Veritabanı yok: istenen durum yalnız ekranın kümelerinden bilinir.
+            return (want == Some(local || mirror)).then_some(true);
+        };
+        let (route, msg) = route_like(service.receiver().store(), tr, local, mirror, want);
         if let Some(msg) = msg {
             post(move |sh| sh.show_toast(&msg));
         }
         match route {
             LikeRoute::Local => None,
-            LikeRoute::Account | LikeRoute::Refused => {
+            LikeRoute::Account | LikeRoute::Refused | LikeRoute::Unchanged => {
                 crate::pages::controller::post_pages(|p| p.reconcile_liked());
                 Some(true)
             }

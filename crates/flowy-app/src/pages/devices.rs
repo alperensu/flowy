@@ -2355,7 +2355,10 @@ impl DevCtl {
             return;
         };
         self.discard_confirm = None;
-        match service.store().lan_outbox_discard_unsent(&id) {
+        let discarded = service.store().lan_outbox_discard_unsent(&id);
+        // Silinen beğeniler telefonun kendi beğenisi oldu, silinen eklemeler görünümden kalktı.
+        crate::pages::controller::post_pages(|p| p.lan_changed());
+        match discarded {
             Ok(0) => crate::bridge::post(|sh| {
                 sh.show_toast(t(
                     "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı",

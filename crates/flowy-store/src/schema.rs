@@ -823,10 +823,13 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
             }
             if *table == "lan_outbox" && *column == "answer_unknown" {
                 // Rows of an older build that already left and were not settled: their outcome
-                // is unknown (the old build did not tell a refusal from a lost reply).
+                // is unknown (the old build did not tell a refusal from a lost reply). A failed
+                // row with the computer's own code was settled by that answer.
                 tx.execute_batch(
                     "UPDATE lan_outbox SET answer_unknown = 1
-                     WHERE sent_once = 1 AND state IN ('pending', 'sending', 'paused', 'failed');",
+                     WHERE sent_once = 1
+                       AND (state IN ('pending', 'sending', 'paused')
+                            OR state = 'failed' AND COALESCE(last_error, 'protocol') = 'protocol');",
                 )?;
             }
         }
