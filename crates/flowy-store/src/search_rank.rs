@@ -769,7 +769,7 @@ impl Signals {
         }
     }
 
-    fn score(&self) -> f32 {
+    pub(crate) fn score(&self) -> f32 {
         let flag = |on: bool, w: f32| if on { w } else { 0.0 };
         flag(self.liked, W_LIKED)
             + flag(self.listed, W_LISTED)

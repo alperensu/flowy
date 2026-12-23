@@ -27,6 +27,9 @@ const MAX_JSON_BYTES: usize = 16 * 1024;
 const MAX_ROWS: usize = 200_000;
 /// Rows read per lock of the connection, so playback never waits for a whole library.
 const PAGE_ROWS: usize = 4_000;
+/// Most songs one lookup returns; a two-letter query matches thousands, of which a list shows a
+/// few dozen. The best readings and, among them, the most used songs stay.
+const MAX_FOUND: usize = 400;
 /// Decay drifts slowly: an unchanged library is weighed again after this long.
 const REWEIGH_MS: i64 = 6 * 60 * 60 * 1000;
 /// Remembered choices kept; the oldest go first.
@@ -345,12 +348,30 @@ impl SearchLibrary {
             while bits != 0 {
                 let s = (b * 64) as u32 + bits.trailing_zeros();
                 bits &= bits - 1;
-                if search_rank::text_class(q, self.text(s)) != TextClass::Weak {
-                    out.push(s);
+                let class = search_rank::text_class(q, self.text(s));
+                if class != TextClass::Weak {
+                    out.push((class, s));
                 }
             }
         }
-        out
+        if out.len() > MAX_FOUND {
+            let use_of = |s: u32| {
+                let l = &self.songs[s as usize];
+                Signals {
+                    plays: l.plays,
+                    liked: l.liked,
+                    listed: l.listed,
+                    downloaded: l.downloaded,
+                    ..Default::default()
+                }
+                .score()
+            };
+            out.sort_by_cached_key(|(class, s)| {
+                (*class, std::cmp::Reverse((use_of(*s) * 1000.0) as i64), *s)
+            });
+            out.truncate(MAX_FOUND);
+        }
+        out.into_iter().map(|(_, s)| s).collect()
     }
 
     /// Weight of the best of these artists; `None` when one of them is hidden.
@@ -991,6 +1012,23 @@ mod tests {
         assert_eq!(found(&s, "simarki", true), ["a"]);
         assert!(found(&s, "simarik ozan", true).is_empty());
         assert!(found(&s, "", true).is_empty());
+    }
+
+    #[test]
+    fn a_very_short_query_keeps_the_best_readings_and_most_used_songs() {
+        let s = Store::open_in_memory().unwrap();
+        let list = s.create_playlist("Yol", None).unwrap();
+        let many: Vec<Track> = (0..MAX_FOUND + 100)
+            .map(|i| track(&format!("t{i}"), &format!("Kar {i}"), "Umay"))
+            .collect();
+        s.add_to_playlist(list, &many).unwrap();
+        s.like(&many[MAX_FOUND + 50]).unwrap();
+        s.add_to_playlist(list, &[track("full", "Ka", "Mira")])
+            .unwrap();
+        let ids = found(&s, "ka", false);
+        assert_eq!(ids.len(), MAX_FOUND);
+        assert!(ids.contains(&"full".to_string()));
+        assert!(ids.contains(&format!("t{}", MAX_FOUND + 50)));
     }
 
     #[test]
