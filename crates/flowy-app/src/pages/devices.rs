@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,7 @@ use slint::{
 };
 
 use crate::i18n::{t, tf, tn};
-use crate::lan_service::{LanService, PairingView, Restore, ServiceConfig};
+use crate::lan_service::{BootAttach, LanService, PairingView, Restore, ServiceConfig};
 use crate::{
     AdapterRow, AppWindow, DeviceRow, DevicesState, EditHistoryRow, HostRow, PublishRow, StoreJob,
 };
@@ -50,6 +50,10 @@ const AUTO_REFRESH_EVERY: Duration = Duration::from_secs(60);
 struct DevCtl {
     ui: Weak<AppWindow>,
     service: Option<Arc<LanService>>,
+    /// Bu denetleyicinin kurulum nesli (`INSTALL_GEN`).
+    install_gen: u64,
+    /// İlk açılış sürerken beklenilen açılış nesli (`Some` iken paylaşım kontrolleri meşgul).
+    boot_gen: Option<u64>,
     /// Veritabanı açılamadı: hizmet bu oturumda kurulmaz.
     no_database: bool,
     adapters: Vec<LanInterface>,
@@ -124,6 +128,95 @@ enum HostFail {
     Identity,
 }
 
+/// Her `install` çağrısında artan süreç genelindeki kurulum nesli: eski bir etkinlikten
+/// geç gelen `database_missing` bildirimi yeni etkinliği etkilemez.
+static INSTALL_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Kullanıcının uzaktan yönetim rızasını açılış yüklemesiyle sıraya sokan kapı.
+struct AcceptGate {
+    /// Kullanıcı rıza anahtarına dokunduysa son seçimi: açılış yüklemesi bunun üstüne yazamaz.
+    user: Option<bool>,
+    /// Kullanıcı hizmet bağlanmadan önce rızayı değiştirdi: açılışta depoya yazılır.
+    pending_save: bool,
+}
+
+impl AcceptGate {
+    const fn new() -> Self {
+        Self {
+            user: None,
+            pending_save: false,
+        }
+    }
+
+    /// Kullanıcı rıza anahtarını değiştirdi: bellek değeri hemen güncellenir ve bundan sonra
+    /// gelecek açılış yüklemesinin üstüne yazması engellenir.
+    fn set_user(&mut self, on: bool, has_service: bool, apply: impl FnOnce(bool)) {
+        self.user = Some(on);
+        self.pending_save = !has_service;
+        apply(on);
+    }
+
+    /// Açılışta depodan okunan değeri yalnız kullanıcı henüz dokunmadıysa uygular; kullanıcı
+    /// hizmet bağlanmadan önce değiştirdiyse depoya yazılması gereken seçimi döner.
+    fn apply_loaded(&mut self, stored: bool, apply: impl FnOnce(bool)) -> Option<bool> {
+        if self.user.is_none() {
+            apply(stored);
+            None
+        } else if self.pending_save {
+            self.pending_save = false;
+            self.user
+        } else {
+            None
+        }
+    }
+}
+
+/// Kilit sırası: `persist_user_accept` içindeki yazma kilidi → `USER_ACCEPT`.
+static USER_ACCEPT: Mutex<AcceptGate> = Mutex::new(AcceptGate::new());
+
+fn persist_user_accept(store: &Store, fallback: bool) {
+    // Sıra dışına çıkan yazmalar eski seçimi yenisinin üstüne yazmasın: son seçim yazılır.
+    static WRITE: Mutex<()> = Mutex::new(());
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let on = USER_ACCEPT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .user
+        .unwrap_or(fallback);
+    if let Err(e) = store.set(crate::lan_live::ACCEPT_KEY, &on) {
+        crate::warn(format!("yönetim izni kaydedilemedi: {e:#}"));
+    }
+}
+
+fn load_accept_with(
+    gate: &Mutex<AcceptGate>,
+    store: &Store,
+    apply: impl FnOnce(bool),
+    persist: impl FnOnce(&Store, bool),
+) {
+    let stored = store
+        .get::<bool>(crate::lan_live::ACCEPT_KEY)
+        .unwrap_or(true);
+    let pending = gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .apply_loaded(stored, apply);
+    if let Some(on) = pending {
+        persist(store, on);
+    }
+}
+
+/// Depodaki kayıtlı rızayı yükler; kullanıcı açılış sırasında (ya da öncesinde) rızayı
+/// değiştirdiyse kayıtlı değer kullanıcının seçiminin üstüne asla yazılmaz.
+fn load_accept_if_unset(store: &Store) {
+    load_accept_with(
+        &USER_ACCEPT,
+        store,
+        crate::lan_live::set_accepting_control,
+        persist_user_accept,
+    );
+}
+
 thread_local! {
     static CTL: RefCell<Option<DevCtl>> = const { RefCell::new(None) };
 }
@@ -149,6 +242,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     // yeniden kullanılır; eski arayüz denetleyicisi yalnız bırakılır. Hizmet kapatılıp
     // yeniden kurulmadığı için eski işçi, geç gelen `clear_lan_audio` ya da bayat bir hizmeti
     // yayımlayan geç kurulum sonucu olamaz.
+    let install_gen = INSTALL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let mut old_ctl = CTL.with(|c| c.borrow_mut().take());
     // Süren bağlanma isteği hizmetle birlikte yaşar: sırası ve iptal bayrağı yeni arayüze geçer.
     let (connect_gen, connect_cancel) = old_ctl
@@ -159,6 +253,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
         *c.borrow_mut() = Some(DevCtl {
             ui: ui.as_weak(),
             service: None,
+            install_gen,
+            boot_gen: None,
             no_database: false,
             adapters: Vec::new(),
             selected: None,
@@ -264,7 +360,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
         });
         match made {
             Ok(Some(service)) => post_ctl(move |c| c.service_attach(service)),
-            Ok(None) => post_ctl(|c| c.database_missing()),
+            Ok(None) => post_ctl(move |c| c.database_missing(install_gen)),
             Err(e) => crate::warn(format!("cihaz paylaşımı kurulamadı: {e:#}")),
         }
     }));
@@ -296,14 +392,18 @@ fn service_for_install(
 
 /// Uygulama çıkışı: dinleyici ve çalma geçidi kapanır; "paylaşım açık" ayarı korunur.
 pub fn shutdown() {
-    let service = CTL.with(|c| {
-        c.try_borrow()
-            .ok()
-            .and_then(|c| c.as_ref().and_then(|c| c.service.clone()))
-    });
-    if let Some(s) = service {
+    if let Some(s) = service() {
         s.shutdown();
     }
+}
+
+/// Etkinlik arayüzü bittiğinde: eşleşme penceresi kapanır, bekleyen onaylar reddedilir,
+/// arayüz bağı bırakılır; LAN hizmeti çalışmaya devam eder.
+pub fn detach_ui() {
+    if let Some(s) = service() {
+        s.host().close_pairing();
+    }
+    with_ctl(|c| c.detach_ui_inner());
 }
 
 /// Yerel bir klasör ya da liste kitaplıktan kalktı: yayınlanıyorsa kapsam güncellenir ve
@@ -685,63 +785,113 @@ impl DevCtl {
     }
 
     /// Arayüz süreçteki tek hizmete bağlanır. İlk bağlanan (ya da `shutdown` sonrası ilk
-    /// bağlanan) hizmeti ayağa kaldırır; sonrakilerde dinleyici, çalma geçidi ve canlı
-    /// döngüler olduğu gibi sürer.
+    /// bağlanan) hizmeti ayağa kaldırır; ilk açılış sürerken bağlanan yeni etkinlik açılış
+    /// bitene dek meşgul kalır ve bitince gerçek durumu alır; sonrakilerde dinleyici, çalma
+    /// geçidi ve canlı döngüler olduğu gibi sürer.
     fn service_attach(&mut self, service: Arc<LanService>) {
-        if service.begin_boot() {
-            return self.service_ready(service);
+        match service.attach_boot() {
+            BootAttach::Start(boot_gen) => self.service_ready(service, boot_gen),
+            BootAttach::InProgress(boot_gen) => {
+                // Eski arayüzün eşleşme paneli gitti: kodu ekranda olmayan pencere hemen kapanır.
+                service.host().close_pairing();
+                self.attach_while_booting(service, boot_gen);
+                self.reload_all();
+                Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
+            }
+            BootAttach::Ready(boot_gen) => {
+                // Eski arayüzün eşleşme paneli gitti: kodu ekranda olmayan pencere hemen kapanır.
+                service.host().close_pairing();
+                self.service = Some(service.clone());
+                self.boot_gen = None;
+                self.busy = false;
+                self.running = service.running_addr();
+                if let Some(SocketAddr::V4(v4)) = self.running {
+                    self.selected = Some(*v4.ip());
+                }
+                self.publish_accept();
+                self.publish_share_state();
+                std::thread::spawn(move || {
+                    // Geçit açılışta kurulamadıysa yeniden denenir (kuruluysa ya da kapanmışsa dokunmaz).
+                    if let Err(e) = service.install_audio_for(boot_gen) {
+                        crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
+                    }
+                    let adapters = private_interfaces();
+                    post_ctl(move |c| c.set_adapters(adapters));
+                });
+                self.reload_all();
+                Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
+            }
         }
-        self.service = Some(service.clone());
-        self.busy = false;
-        self.running = service.running_addr();
-        if let Some(SocketAddr::V4(v4)) = self.running {
-            self.selected = Some(*v4.ip());
-        }
+    }
+
+    /// İlk açılış sürerken bağlanan yeni etkinlik: paylaşım kontrolleri açılış bitene dek
+    /// meşgul kalır.
+    fn attach_while_booting(&mut self, service: Arc<LanService>, boot_gen: u64) {
+        self.service = Some(service);
+        self.boot_gen = Some(boot_gen);
+        self.busy = true;
         self.publish_accept();
         self.publish_share_state();
-        std::thread::spawn(move || {
-            // Eski arayüzün eşleşme paneli gitti: kodu ekranda olmayan pencere açık kalmaz.
-            service.host().close_pairing();
-            // Geçit açılışta kurulamadıysa yeniden denenir (kuruluysa dokunmaz).
-            if let Err(e) = service.install_audio() {
-                crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
-            }
-            let adapters = private_interfaces();
-            post_ctl(move |c| c.set_adapters(adapters));
-        });
-        self.reload_all();
-        Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
     }
 
     /// Veritabanı açılamadı: cihaz paylaşımı bu oturumda yok; nedeni sayfada yazar.
-    fn database_missing(&mut self) {
+    /// Eski bir etkinlikten geç gelen bildirim ya da süreçte hizmet zaten kuruluysa yok sayılır.
+    fn database_missing(&mut self, install_gen: u64) {
+        if self.install_gen != install_gen || self.service.is_some() || service().is_some() {
+            return;
+        }
         self.no_database = true;
         self.notice(t(NO_DATABASE).to_string(), true);
     }
 
-    fn service_ready(&mut self, service: Arc<LanService>) {
+    fn service_ready(&mut self, service: Arc<LanService>, boot_gen: u64) {
         self.service = Some(service.clone());
+        self.boot_gen = Some(boot_gen);
         // Startup restore runs in the same "busy" state as a manual start/stop: the switch
         // and the network picker are locked until it reports back.
         self.busy = true;
         self.publish_share_state();
         // Ağ ve dosya işleri arayüz iş parçacığında yapılmaz.
         std::thread::spawn(move || {
-            // Kayıtlı rıza arayüze yayımlanmadan önce yüklenir (varsayılan "açık" görünmesin).
-            crate::lan_live::load_accept(service.store());
+            if !service.is_boot_current(boot_gen) {
+                post_ctl(move |c| c.boot_aborted(boot_gen));
+                return;
+            }
+            // Kayıtlı rıza arayüze yayımlanmadan önce yüklenir; kullanıcı bu sırada rızayı
+            // değiştirdiyse kayıtlı değer onun üstüne yazılmaz.
+            load_accept_if_unset(service.store());
             post_ctl(|c| c.publish_accept());
-            if let Err(e) = service.install_audio() {
+            if let Err(e) = service.install_audio_for(boot_gen) {
                 crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
             }
+            if !service.is_boot_current(boot_gen) {
+                service.finish_boot(boot_gen);
+                post_ctl(move |c| c.boot_aborted(boot_gen));
+                return;
+            }
             let adapters = private_interfaces();
-            let outcome = service.restore_on(&adapters);
-            post_ctl(move |c| c.restored(outcome, adapters));
+            let outcome = service.restore_on_for(boot_gen, &adapters);
+            if !service.finish_boot(boot_gen) {
+                post_ctl(move |c| c.boot_aborted(boot_gen));
+                return;
+            }
+            post_ctl(move |c| c.restored(boot_gen, outcome, adapters));
             crate::lan_live::start(service.clone());
             watch_network(service);
         });
         self.reload_all();
         // Bağlı bilgisayarlar açılıştan kısa süre sonra arka planda yenilenir.
         Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
+    }
+
+    fn boot_aborted(&mut self, boot_gen: u64) {
+        if self.boot_gen != Some(boot_gen) {
+            return;
+        }
+        self.boot_gen = None;
+        self.busy = false;
+        self.running = self.service.as_ref().and_then(|s| s.running_addr());
+        self.publish_share_state();
     }
 
     /// Rıza anahtarını bellekteki (yüklenmiş) değere eşitler.
@@ -752,11 +902,17 @@ impl DevCtl {
         }
     }
 
-    fn restored(&mut self, outcome: Restore, adapters: Vec<LanInterface>) {
+    fn restored(&mut self, boot_gen: u64, outcome: Restore, adapters: Vec<LanInterface>) {
+        if self.boot_gen != Some(boot_gen) {
+            return;
+        }
+        self.boot_gen = None;
         self.busy = false;
         self.set_adapters(adapters);
         match outcome {
-            Restore::Off => {}
+            Restore::Off => {
+                self.running = None;
+            }
             Restore::Moved { from, to } => {
                 self.running = Some(to);
                 if let SocketAddr::V4(v4) = to {
@@ -775,9 +931,9 @@ impl DevCtl {
                 if let SocketAddr::V4(v4) = addr {
                     self.selected = Some(*v4.ip());
                 }
-                self.publish_share_state();
             }
             Restore::AddressGone(addr) => {
+                self.running = None;
                 self.notice(
                     tf(
                         "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç.",
@@ -787,6 +943,7 @@ impl DevCtl {
                 );
             }
             Restore::Failed(addr) => {
+                self.running = None;
                 self.notice(
                     tf(
                         "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene.",
@@ -796,7 +953,21 @@ impl DevCtl {
                 );
             }
         }
+        self.publish_accept();
         self.publish_share_state();
+    }
+
+    fn detach_ui_inner(&mut self) {
+        if let Some(s) = self.service.as_ref() {
+            s.host().close_pairing();
+        }
+        // Önce bekleyen onaylar temizlenir; ardından `close_pairing_ui` zamanlayıcıyı durdurur.
+        self.approvals_clear();
+        self.close_pairing_ui();
+        self.ui = Weak::default();
+        self.visible = false;
+        self.tick.stop();
+        self.notice_timer.stop();
     }
 
     fn set_visible(&mut self, v: bool) {
@@ -1210,9 +1381,13 @@ impl DevCtl {
     // --- Onay isteği ---
 
     fn approval_in(&mut self, req: ApprovalRequest) {
+        let Some(ui) = self.ui() else {
+            req.respond(false);
+            return;
+        };
         let first = self.approvals.is_empty();
         self.approvals.push_back((req, Instant::now()));
-        if first && let Some(ui) = self.ui() {
+        if first {
             // Her yeni soru varsayılanla (kumanda açık) başlar.
             ui.global::<DevicesState>().set_approval_allow_control(true);
             ui.global::<DevicesState>().set_approval_allow_edit(false);
@@ -2224,14 +2399,18 @@ impl DevCtl {
     // --- Canlı: izin, rıza ve uzaktan kumanda ---
 
     fn set_accept_control(&mut self, on: bool) {
-        crate::lan_live::set_accepting_control(on);
-        if let Some(s) = self.service.clone() {
+        let service = self.service.clone();
+        USER_ACCEPT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_user(
+                on,
+                service.is_some(),
+                crate::lan_live::set_accepting_control,
+            );
+        if let Some(s) = service {
             let store = s.store().clone();
-            std::thread::spawn(move || {
-                if let Err(e) = store.set(crate::lan_live::ACCEPT_KEY, &on) {
-                    crate::warn(format!("yönetim izni kaydedilemedi: {e:#}"));
-                }
-            });
+            std::thread::spawn(move || persist_user_accept(&store, on));
         }
         if let Some(ui) = self.ui() {
             ui.global::<DevicesState>().set_accept_control(on);
@@ -2599,6 +2778,261 @@ mod tests {
             Arc::new(approver),
             ServiceConfig::default(),
         )
+    }
+
+    fn service_with_loopback(st: &Store, dir: &Path) -> Arc<LanService> {
+        let (approver, _requests) = ChannelApprover::new(APPROVE_FOR);
+        LanService::new(
+            st.clone(),
+            LocalLibrary::new(st.clone(), dir.join("covers")),
+            dir,
+            Arc::new(approver),
+            ServiceConfig {
+                host: flowy_lan::HostConfig {
+                    allow_loopback: true,
+                    ..flowy_lan::HostConfig::default()
+                },
+                receiver: flowy_lan::ReceiverConfig::default(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn test_ctl(install_gen: u64) -> DevCtl {
+        DevCtl {
+            ui: Weak::default(),
+            service: None,
+            install_gen,
+            boot_gen: None,
+            no_database: false,
+            adapters: Vec::new(),
+            selected: None,
+            running: None,
+            busy: false,
+            root_ids: Vec::new(),
+            playlist_ids: Vec::new(),
+            device_ids: Vec::new(),
+            revoke_confirm: None,
+            clear_ids: Vec::new(),
+            hosts: Vec::new(),
+            host_busy: HashSet::new(),
+            host_failed: HashMap::new(),
+            forget_confirm: None,
+            discard_confirm: None,
+            pairing: None,
+            approvals: VecDeque::new(),
+            connect_gen: 0,
+            connect_cancel: None,
+            visible: false,
+            tick: Timer::default(),
+            ticks: 0,
+            notice_timer: Timer::default(),
+            copied_until: None,
+            last_auto: HashMap::new(),
+            host_dirty: HashSet::new(),
+            mig: None,
+            mig_prompted: false,
+        }
+    }
+
+    /// Eski bir etkinlikten geç gelen `database_missing` ya da hizmet yayımlanmışken gelen
+    /// bildirim yok sayılır; yalnız güncel nesil ve hizmet yokken işlenir.
+    #[test]
+    fn stale_database_missing_is_ignored() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        set_service(None);
+        let mut ctl = test_ctl(2);
+        ctl.database_missing(1);
+        assert!(
+            !ctl.no_database,
+            "eski kurulum neslinin bildirimi yok sayılmalı"
+        );
+
+        let svc = test_service();
+        set_service(Some(svc));
+        ctl.database_missing(2);
+        assert!(!ctl.no_database, "hizmet yayımlanmışken yok sayılmalı");
+
+        set_service(None);
+        ctl.database_missing(2);
+        assert!(ctl.no_database, "güncel nesil ve hizmet yokken işlenmeli");
+    }
+
+    /// İlk açılış sürerken bağlanan yeni etkinlik açılış bitene dek meşgul kalır ve bitince
+    /// gerçek paylaşım durumunu alır.
+    #[test]
+    fn attaching_while_boot_runs_keeps_controls_busy_until_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let svc = service_on(&st, dir.path()).unwrap();
+
+        let BootAttach::Start(boot_gen) = svc.attach_boot() else {
+            panic!("ilk açılış başlamalı");
+        };
+        assert_eq!(svc.attach_boot(), BootAttach::InProgress(boot_gen));
+
+        let mut ctl2 = test_ctl(2);
+        ctl2.attach_while_booting(svc.clone(), boot_gen);
+        assert!(ctl2.busy, "açılış sürerken kontroller meşgul kalmalı");
+        assert_eq!(ctl2.boot_gen, Some(boot_gen));
+
+        // Eski neslin sonucu yok sayılır.
+        ctl2.restored(boot_gen.wrapping_add(1), Restore::Off, Vec::new());
+        assert!(ctl2.busy);
+
+        // Açılış bitince yeni etkinlik gerçek durumu alır.
+        assert!(svc.finish_boot(boot_gen));
+        assert_eq!(svc.attach_boot(), BootAttach::Ready(boot_gen));
+        let addr: SocketAddr = "192.168.1.20:53211".parse().unwrap();
+        ctl2.restored(boot_gen, Restore::Running(addr), Vec::new());
+        assert!(!ctl2.busy);
+        assert_eq!(ctl2.running, Some(addr));
+        assert_eq!(ctl2.selected, Some(Ipv4Addr::new(192, 168, 1, 20)));
+        svc.shutdown();
+    }
+
+    /// Güvenlik: kullanıcı açılış sırasında (ya da hizmet bağlanmadan önce) uzaktan yönetim
+    /// rızasını kapattıysa depodan okunan eski "açık" değer rızayı asla geri açamaz.
+    #[test]
+    fn consent_switched_off_during_boot_stays_off() {
+        use std::cell::Cell;
+
+        let store = Store::open_in_memory().unwrap();
+        store.set(crate::lan_live::ACCEPT_KEY, &true).unwrap();
+
+        // Senaryo 1: açılış başladı, kullanıcı rızayı kapattı, sonra `load_accept` koştu.
+        let gate = Mutex::new(AcceptGate::new());
+        let effective = Cell::new(true);
+        gate.lock()
+            .unwrap()
+            .set_user(false, true, |on| effective.set(on));
+        assert!(!effective.get());
+        load_accept_with(
+            &gate,
+            &store,
+            |on| effective.set(on),
+            |st, on| {
+                let _ = st.set(crate::lan_live::ACCEPT_KEY, &on);
+            },
+        );
+        assert!(
+            !effective.get(),
+            "kapatılan rıza açılış yüklemesiyle geri açılmamalı"
+        );
+
+        // Senaryo 2: kullanıcı hizmet bağlanmadan önce rızayı kapattı; açılış yüklemesi hem
+        // belleği açık yapmaz hem de kullanıcının kapalı seçimini depoya yazar.
+        let gate2 = Mutex::new(AcceptGate::new());
+        let effective2 = Cell::new(true);
+        gate2
+            .lock()
+            .unwrap()
+            .set_user(false, false, |on| effective2.set(on));
+        assert!(!effective2.get());
+        load_accept_with(
+            &gate2,
+            &store,
+            |on| effective2.set(on),
+            |st, on| {
+                let _ = st.set(crate::lan_live::ACCEPT_KEY, &on);
+            },
+        );
+        assert!(!effective2.get());
+        assert_eq!(store.get::<bool>(crate::lan_live::ACCEPT_KEY), Some(false));
+
+        // Senaryo 3: kullanıcı hiç dokunmadıysa depodaki kapalı değer yüklenir.
+        let gate3 = Mutex::new(AcceptGate::new());
+        let effective3 = Cell::new(true);
+        load_accept_with(
+            &gate3,
+            &store,
+            |on| effective3.set(on),
+            |_, _| panic!("bekleyen yazma olmamalı"),
+        );
+        assert!(!effective3.get());
+    }
+
+    /// `devices::shutdown()` `CTL.service` boş olsa bile süreç genelindeki hizmeti kapatır.
+    #[test]
+    fn shutdown_stops_process_service_without_ctl() {
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let svc = service_with_loopback(&st, dir.path());
+        svc.enable(Ipv4Addr::LOCALHOST).unwrap();
+        assert!(svc.running_addr().is_some());
+        set_service(Some(svc.clone()));
+        CTL.with(|c| *c.borrow_mut() = None);
+
+        shutdown();
+        assert!(svc.running_addr().is_none());
+        set_service(None);
+    }
+
+    /// Arayüz yokken gelen onay isteği hemen reddedilir; `detach_ui()` eşleşme penceresini
+    /// kapatır, bekleyen onayları reddeder ve hizmeti çalışır durumda bırakır.
+    #[test]
+    fn approval_is_rejected_without_ui_and_detach_leaves_service_running() {
+        use flowy_lan::PairApprover as _;
+
+        let _g = SERVICE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let info = flowy_lan::PairApproval {
+            label: "Telefon".into(),
+            peer: std::net::IpAddr::from([192, 168, 1, 9]),
+            replaces: None,
+        };
+
+        // 1) Arayüz yokken `approval_in` zaman aşımını beklemeden reddeder.
+        let (approver, rx) = ChannelApprover::new(Duration::from_secs(30));
+        let info1 = info.clone();
+        let h1 = std::thread::spawn(move || approver.decide(&info1));
+        let req = rx.recv().unwrap();
+        let mut ctl = test_ctl(1);
+        let started = Instant::now();
+        ctl.approval_in(req);
+        let decision = h1.join().unwrap();
+        assert!(!decision.approved, "arayüz yokken onay reddedilmeli");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "zaman aşımını beklememeli"
+        );
+        assert!(ctl.approvals.is_empty());
+
+        // 2) `detach_ui` eşleşme penceresini kapatır, bekleyen onayları reddeder, hizmeti
+        // kapatmaz.
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let svc = service_with_loopback(&st, dir.path());
+        svc.enable(Ipv4Addr::LOCALHOST).unwrap();
+        svc.open_pairing().unwrap();
+        assert!(svc.host().pairing_open());
+        set_service(Some(svc.clone()));
+
+        let (approver2, rx2) = ChannelApprover::new(Duration::from_secs(30));
+        let h2 = std::thread::spawn(move || approver2.decide(&info));
+        let req2 = rx2.recv().unwrap();
+        let mut ctl2 = test_ctl(2);
+        ctl2.service = Some(svc.clone());
+        ctl2.approvals.push_back((req2, Instant::now()));
+        CTL.with(|c| *c.borrow_mut() = Some(ctl2));
+
+        let started2 = Instant::now();
+        detach_ui();
+        let decision2 = h2.join().unwrap();
+        assert!(!decision2.approved, "bekleyen onay reddedilmeli");
+        assert!(started2.elapsed() < Duration::from_secs(2));
+        assert!(!svc.host().pairing_open(), "eşleşme penceresi kapanmalı");
+        assert!(
+            svc.running_addr().is_some(),
+            "hizmet çalışmaya devam etmeli"
+        );
+        assert!(Arc::ptr_eq(&service().unwrap(), &svc));
+        CTL.with(|c| {
+            assert!(c.borrow().as_ref().unwrap().approvals.is_empty());
+            *c.borrow_mut() = None;
+        });
+        svc.shutdown();
+        set_service(None);
     }
 
     /// Etkinlik yeniden oluşunca hizmet kapatılıp yeniden kurulmaz; ikinci kurulum aynı hizmeti

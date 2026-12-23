@@ -820,6 +820,9 @@ pub fn run(paths: AndroidPaths) {
     if let Err(e) = ui.run() {
         log::error!("olay döngüsü hatası: {e}");
     }
+    // Etkinlik arayüzü bitti: eşleşme penceresi kapanır, bekleyen onaylar reddedilir; LAN
+    // hizmeti çalışmaya devam eder.
+    crate::pages::devices::detach_ui();
     // Etkinlik yok edildi: kuyruğu kaydet (süreç öldürülürse geri yükleme yedeği). Ön plan hizmeti
     // sürüyorsa çekirdek (ve çalma) açık kalır; yoksa kanca çekirdeği kapatır.
     let saved = match &*core_lock() {

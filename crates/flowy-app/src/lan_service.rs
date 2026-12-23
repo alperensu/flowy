@@ -7,7 +7,6 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,18 +68,49 @@ pub struct ServiceConfig {
     pub receiver: ReceiverConfig,
 }
 
+type AudioPair = (Arc<LanGateway>, Arc<dyn flowy_plugin_api::AudioProvider>);
+
+/// Açılış ve kapanışın paylaştığı bellek içi durum (ağ/dosya işi sürerken hiç tutulmaz).
+struct BootState {
+    /// Hizmet ayağa kaldırıldı (ya da kaldırılıyor); `shutdown` en sonda sıfırlar.
+    booted: bool,
+    /// İlk açılış (`load_accept`, `install_audio`, `restore_on`) hâlâ sürüyor.
+    booting: bool,
+    /// `shutdown` çalışıyor ya da bitti; yeni bir `begin_boot`/`attach_boot` başlayana dek
+    /// açılış işleri geçit ya da HTTPS sunucusu başlatmaz.
+    closed: bool,
+    /// `shutdown` gövdesi hâlâ `lifecycle` altında çalışıyor.
+    shutting_down: bool,
+    /// Her `shutdown`ta artar: yeni bir açılış `closed`'ı temizlese bile daha eski bir açılış
+    /// iş parçacığı geçit ya da HTTPS sunucusunu başlatamaz.
+    generation: u64,
+}
+
+/// [`LanService::attach_boot`] sonucu: çağıran hizmeti ayağa kaldıracak mı, ilk açılış
+/// sürüyor mu, yoksa hizmet zaten hazır mı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootAttach {
+    /// Hizmeti ayağa kaldırmak çağırana düşer (ilk kez ya da `shutdown` sonrası); verilen
+    /// nesil açılış iş parçacığına taşınır.
+    Start(u64),
+    /// İlk açılış başka bir iş parçacığında hâlâ sürüyor (aynı nesil).
+    InProgress(u64),
+    /// Hizmet zaten ayağa kalkmış (geçerli nesil).
+    Ready(u64),
+}
+
 pub struct LanService {
     host: Arc<LanHost>,
     receiver: Arc<LanReceiver>,
-    gateway: Mutex<Option<Arc<LanGateway>>>,
-    /// The provider this service installed in the core (cleared only if still the current one).
-    audio: Mutex<Option<Arc<dyn flowy_plugin_api::AudioProvider>>>,
+    /// Çalma geçidi ve çekirdeğe kurulan ses sağlayıcısı tek kilitte tutulur: `shutdown`
+    /// ikisini birlikte çıkarır, sonradan kurulan yeni sağlayıcıyı eski kapanış silemez.
+    gateway: Mutex<Option<AudioPair>>,
     store: Store,
-    /// Audio gateway and saved sharing were brought up; `shutdown` clears it, so a service that
-    /// is installed again in the same process starts again.
-    booted: AtomicBool,
-    /// Serializes restore, enable, disable, shutdown and `remember_address`: the persisted
-    /// setting and the running host never disagree because two of them interleaved.
+    /// Açılış durumu ve kapanış nesli (kilit sırası: `lifecycle` → `boot`; `gateway` ile
+    /// birlikte tutulmaz).
+    boot: Mutex<BootState>,
+    /// `install_audio`, `restore`, `enable`, `disable`, `shutdown`, `check_network` ve
+    /// `remember_address` çağrılarını sıraya sokar.
     lifecycle: Mutex<()>,
 }
 
@@ -119,9 +149,14 @@ impl LanService {
             host: Arc::new(host),
             receiver: Arc::new(receiver),
             gateway: Mutex::new(None),
-            audio: Mutex::new(None),
             store,
-            booted: AtomicBool::new(false),
+            boot: Mutex::new(BootState {
+                booted: false,
+                booting: false,
+                closed: false,
+                shutting_down: false,
+                generation: 0,
+            }),
             lifecycle: Mutex::new(()),
         }))
     }
@@ -134,14 +169,73 @@ impl LanService {
         &self.receiver
     }
 
+    /// Arayüzün hizmete bağlanışı: ilk bağlanan (ya da `shutdown` sonrası ilk bağlanan)
+    /// [`BootAttach::Start`] alır; ilk açılış sürerken bağlanan [`BootAttach::InProgress`];
+    /// açılış bittikten sonra bağlanan [`BootAttach::Ready`].
+    pub fn attach_boot(&self) -> BootAttach {
+        let mut b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        if !b.booted && !b.shutting_down {
+            b.booted = true;
+            b.booting = true;
+            b.closed = false;
+            BootAttach::Start(b.generation)
+        } else if b.booting {
+            BootAttach::InProgress(b.generation)
+        } else {
+            BootAttach::Ready(b.generation)
+        }
+    }
+
     /// `true`: hizmeti ayağa kaldırmak çağırana düşer (ilk kez ya da `shutdown` sonrası).
     pub fn begin_boot(&self) -> bool {
-        !self.booted.swap(true, Ordering::SeqCst)
+        matches!(self.attach_boot(), BootAttach::Start(_))
+    }
+
+    /// İlk açılış (`load_accept`, `install_audio`, `restore_on`) tamamlandı: sonraki
+    /// bağlantılar artık meşgul beklemez. Açılış nesli hâlâ geçerliyse `true` döner.
+    pub fn finish_boot(&self, boot_gen: u64) -> bool {
+        let mut b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        if b.generation == boot_gen {
+            b.booting = false;
+            !b.closed
+        } else {
+            false
+        }
+    }
+
+    /// Verilen açılış nesli hâlâ geçerli mi (`shutdown` tarafından geçersiz kılınmadıysa `true`).
+    pub fn is_boot_current(&self, boot_gen: u64) -> bool {
+        let b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        !b.closed && b.generation == boot_gen
+    }
+
+    /// İlk açılış iş parçacığı hâlâ sürüyor mu.
+    pub fn is_booting(&self) -> bool {
+        self.boot.lock().unwrap_or_else(|e| e.into_inner()).booting
     }
 
     /// Alıcı tarafını hazırlar: çevrimdışı kopyaları denetler, çalma geçidini başlatır ve
     /// çekirdeğe `lan` sağlayıcısını kurar. Bir kez çağrılır (tekrarı zararsız).
+    /// Kapanmış bir hizmette yeni `begin_boot` gelmeden hiçbir şey başlatmaz.
     pub fn install_audio(&self) -> anyhow::Result<()> {
+        self.install_audio_inner(None)
+    }
+
+    /// Yalnız `boot_gen` hâlâ geçerliyse [`LanService::install_audio`] çalıştırır: `shutdown`
+    /// sonrası gecikmiş bir açılış iş parçacığı geçidi yeniden başlatmaz.
+    pub fn install_audio_for(&self, boot_gen: u64) -> anyhow::Result<()> {
+        self.install_audio_inner(Some(boot_gen))
+    }
+
+    fn install_audio_inner(&self, expected_gen: Option<u64>) -> anyhow::Result<()> {
+        // Kilit sırası: önce `lifecycle`, sonra (ayrı ayrı) `boot` ve `gateway`.
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+            if b.closed || expected_gen.is_some_and(|g| b.generation != g) {
+                return Ok(());
+            }
+        }
         let mut g = self.gateway.lock().unwrap_or_else(|e| e.into_inner());
         if g.is_some() {
             return Ok(());
@@ -153,22 +247,28 @@ impl LanService {
         let audio: Arc<dyn flowy_plugin_api::AudioProvider> =
             Arc::new(LanAudio::new(self.receiver.clone(), gateway.clone()));
         flowy_core::install_lan_audio(audio.clone());
-        *self.audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
-        *g = Some(gateway);
+        *g = Some((gateway, audio));
         Ok(())
     }
 
     /// Paylaşım açıksa kayıtlı adreste yeniden başlatır. `available`: bu bilgisayarın şu anki
     /// özel IPv4 adresleri; kayıtlı adres bunların içinde değilse paylaşım kapalı kalır.
     pub fn restore(&self, available: &[Ipv4Addr]) -> Restore {
-        self.restore_inner(available, &[])
+        self.restore_inner(available, &[], None)
     }
 
     /// Gibi [`LanService::restore`]; ayrıca kayıtlı adres gitmişse ve eşleşmiş aktif bir cihaz
     /// varsa aynı ağdaki yeni adrese geçer ([`Restore::Moved`]).
     pub fn restore_on(&self, interfaces: &[LanInterface]) -> Restore {
         let addrs: Vec<Ipv4Addr> = interfaces.iter().map(|i| i.address).collect();
-        self.restore_inner(&addrs, interfaces)
+        self.restore_inner(&addrs, interfaces, None)
+    }
+
+    /// Yalnız `boot_gen` hâlâ geçerliyse [`LanService::restore_on`] çalıştırır: `shutdown`
+    /// sonrası gecikmiş bir açılış iş parçacığı HTTPS sunucusunu yeniden başlatmaz.
+    pub fn restore_on_for(&self, boot_gen: u64, interfaces: &[LanInterface]) -> Restore {
+        let addrs: Vec<Ipv4Addr> = interfaces.iter().map(|i| i.address).collect();
+        self.restore_inner(&addrs, interfaces, Some(boot_gen))
     }
 
     fn has_paired_device(&self) -> bool {
@@ -194,8 +294,19 @@ impl LanService {
         self.host.start(to, None).ok()
     }
 
-    fn restore_inner(&self, available: &[Ipv4Addr], interfaces: &[LanInterface]) -> Restore {
+    fn restore_inner(
+        &self,
+        available: &[Ipv4Addr],
+        interfaces: &[LanInterface],
+        expected_gen: Option<u64>,
+    ) -> Restore {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(boot_gen) = expected_gen {
+            let b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+            if b.closed || b.generation != boot_gen {
+                return Restore::Off;
+            }
+        }
         // The user got there first: the host already runs. That is success; nothing is
         // written (a failed second start must never turn the saved setting off).
         if let Some(addr) = self.running_addr() {
@@ -282,20 +393,30 @@ impl LanService {
 
     /// Uygulama çıkışı: dinleyici ve geçit kapanır, ayar (açık/kapalı) korunur.
     pub fn shutdown(&self) {
+        // Kilit sırası: önce `lifecycle`, sonra (ayrı ayrı) `boot` ve `gateway`.
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        self.booted.store(false, Ordering::SeqCst);
+        {
+            let mut b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+            b.generation = b.generation.wrapping_add(1);
+            b.booting = false;
+            b.closed = true;
+            b.shutting_down = true;
+        }
         self.host.shutdown();
-        if let Some(g) = self
+        let pair = self
             .gateway
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
+            .take();
+        if let Some((g, a)) = pair {
             g.stop();
-            if let Some(a) = self.audio.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                flowy_core::clear_lan_audio_if(&a);
-            }
+            flowy_core::clear_lan_audio_if(&a);
         }
+        // `booted` en sonda, hâlâ `lifecycle` altındayken sıfırlanır: kapanış bitmeden
+        // yeni bir `begin_boot` / `attach_boot` başlayamaz.
+        let mut b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        b.booted = false;
+        b.shutting_down = false;
     }
 }
 
@@ -309,6 +430,50 @@ impl Drop for LanService {
 mod tests {
     use super::*;
 
+    /// Çekirdekteki tek `LAN_AUDIO` yuvasına dokunan testler birbirini ezmesin.
+    static AUDIO_TEST: Mutex<()> = Mutex::new(());
+
+    struct DummyOnline;
+
+    #[async_trait::async_trait]
+    impl flowy_plugin_api::AudioProvider for DummyOnline {
+        fn id(&self) -> &str {
+            "dummy"
+        }
+
+        async fn resolve_streams(
+            &self,
+            _track: &flowy_plugin_api::Track,
+        ) -> flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::AudioStream>> {
+            unreachable!()
+        }
+    }
+
+    /// Çekirdekte `lan` ses sağlayıcısı şu an kurulu mu.
+    fn lan_audio_installed(store: &Store) -> bool {
+        use flowy_plugin_api::AudioProvider as _;
+        let core = flowy_core::LocalFirstAudio::new(
+            Arc::new(DummyOnline),
+            Arc::new(flowy_core::LibraryFiles::new(store.clone())),
+        );
+        let track = flowy_plugin_api::Track {
+            provider: flowy_store::LAN_PROVIDER.into(),
+            id: "gecersiz".into(),
+            title: String::new(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let err = rt.block_on(core.resolve_streams(&track)).unwrap_err();
+        !err.message.contains("kapalı")
+    }
+
     fn iface(addr: [u8; 4]) -> LanInterface {
         let address = Ipv4Addr::from(addr);
         let netmask = Ipv4Addr::new(255, 255, 255, 0);
@@ -320,22 +485,27 @@ mod tests {
         }
     }
 
-    fn service_over(store: Store, data: &Path) -> Arc<LanService> {
+    fn service_over_with(store: Store, data: &Path, cfg: ServiceConfig) -> Arc<LanService> {
         let (approver, _requests) = flowy_lan::ChannelApprover::new(Duration::from_secs(1));
         LanService::new(
             store.clone(),
             LocalLibrary::new(store, data.join("covers")),
             data,
             Arc::new(approver),
-            ServiceConfig::default(),
+            cfg,
         )
         .unwrap()
+    }
+
+    fn service_over(store: Store, data: &Path) -> Arc<LanService> {
+        service_over_with(store, data, ServiceConfig::default())
     }
 
     /// H-03: veritabanı açılamayınca boş yedek depo "kaydı yok" der; gerçek klasördeki
     /// indirilmiş ve yarım dosyalar buna bakılarak silinmez.
     #[test]
     fn an_in_memory_store_never_cleans_the_real_offline_folder() {
+        let _serial = AUDIO_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let offline = offline_dir(dir.path());
         std::fs::create_dir_all(&offline).unwrap();
@@ -362,6 +532,7 @@ mod tests {
     /// L-02: kapatılan hizmet aynı süreçte yeniden kurulursa geçit yeniden başlar.
     #[test]
     fn a_shut_down_service_boots_again() {
+        let _serial = AUDIO_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let s = service_over(
             Store::open(&dir.path().join("flowy.db")).unwrap(),
@@ -379,6 +550,140 @@ mod tests {
         s.install_audio().unwrap();
         assert!(s.gateway.lock().unwrap().is_some());
         s.shutdown();
+    }
+
+    /// Kapanış ile yeni ses sağlayıcısı kurulumu yarıştığında eski kapanış yeni sağlayıcıyı
+    /// asla kaldırmaz; geçit ve sağlayıcı aynı kilitten birlikte alınır.
+    #[test]
+    fn shutdown_racing_install_keeps_the_new_provider() {
+        let _serial = AUDIO_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let s = service_over(store.clone(), dir.path());
+        flowy_core::clear_lan_audio();
+        assert!(!lan_audio_installed(&store));
+
+        for _ in 0..5 {
+            assert!(s.begin_boot());
+            s.install_audio().unwrap();
+            assert!(lan_audio_installed(&store));
+            let old_port = s.gateway.lock().unwrap().as_ref().unwrap().0.port();
+
+            let s_down = s.clone();
+            let s_up = s.clone();
+            let down = std::thread::spawn(move || s_down.shutdown());
+            let up = std::thread::spawn(move || {
+                while !s_up.begin_boot() {
+                    std::thread::yield_now();
+                }
+                s_up.install_audio().unwrap();
+            });
+            down.join().unwrap();
+            up.join().unwrap();
+
+            let new_port = s
+                .gateway
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("yeni geçit kurulu olmalı")
+                .0
+                .port();
+            assert_ne!(new_port, old_port);
+            assert!(
+                lan_audio_installed(&store),
+                "eski kapanış yeni sağlayıcıyı silmemeli"
+            );
+            s.shutdown();
+            assert!(!lan_audio_installed(&store));
+        }
+
+        // Farklı bir hizmetin sonradan kurduğu sağlayıcıyı eski hizmetin kapanışı silmez.
+        let s2 = service_over(store.clone(), dir.path());
+        assert!(s.begin_boot());
+        s.install_audio().unwrap();
+        assert!(s2.begin_boot());
+        s2.install_audio().unwrap();
+        s.shutdown();
+        assert!(lan_audio_installed(&store));
+        s2.shutdown();
+        assert!(!lan_audio_installed(&store));
+    }
+
+    /// `shutdown` sonrası koşan gecikmiş açılış iş parçacığı geçidi de HTTPS sunucusunu da
+    /// yeniden başlatmaz; yeni bir açılış başladığında bile eski nesil dokunamaz.
+    #[test]
+    fn boot_after_shutdown_starts_nothing() {
+        let _serial = AUDIO_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let s = service_over_with(
+            store.clone(),
+            dir.path(),
+            ServiceConfig {
+                host: HostConfig {
+                    allow_loopback: true,
+                    ..HostConfig::default()
+                },
+                receiver: ReceiverConfig::default(),
+            },
+        );
+        flowy_core::clear_lan_audio();
+
+        // Depoda "paylaşım açık + 127.0.0.1" kaydı hazırla, sonra kapat.
+        s.enable(Ipv4Addr::LOCALHOST).unwrap();
+        s.shutdown();
+        assert!(s.running_addr().is_none());
+
+        let BootAttach::Start(old_gen) = s.attach_boot() else {
+            panic!("ilk açılış başlamalı");
+        };
+        assert!(s.is_booting());
+        s.shutdown();
+        assert!(!s.is_booting());
+        assert!(!s.is_boot_current(old_gen));
+
+        // Gecikmiş açılış iş parçacığı kapanıştan sonra çalışır: hiçbir şey başlamaz.
+        let lo = iface([127, 0, 0, 1]);
+        s.install_audio_for(old_gen).unwrap();
+        assert!(s.gateway.lock().unwrap().is_none());
+        assert!(!lan_audio_installed(&store));
+        assert_eq!(
+            s.restore_on_for(old_gen, std::slice::from_ref(&lo)),
+            Restore::Off
+        );
+        assert!(s.running_addr().is_none());
+        // Yeni `begin_boot` gelmeden doğrudan `install_audio` da geçit başlatmaz.
+        s.install_audio().unwrap();
+        assert!(s.gateway.lock().unwrap().is_none());
+        // Kalıcı "açık" ayarı eski açılış yüzünden kapatılmadı.
+        assert!(store.lan_host_state(s.host().host_id()).unwrap().enabled);
+
+        // Yeni açılış başlayınca bile eski neslin çağrıları hiçbir şey başlatmaz.
+        let BootAttach::Start(new_gen) = s.attach_boot() else {
+            panic!("yeni açılış başlamalı");
+        };
+        assert_ne!(new_gen, old_gen);
+        s.install_audio_for(old_gen).unwrap();
+        assert!(s.gateway.lock().unwrap().is_none());
+        assert_eq!(
+            s.restore_on_for(old_gen, std::slice::from_ref(&lo)),
+            Restore::Off
+        );
+        assert!(s.running_addr().is_none());
+
+        // Yeni nesil normal biçimde geçidi ve HTTPS sunucusunu başlatır.
+        s.install_audio_for(new_gen).unwrap();
+        assert!(s.gateway.lock().unwrap().is_some());
+        assert!(matches!(
+            s.restore_on_for(new_gen, std::slice::from_ref(&lo)),
+            Restore::Running(_)
+        ));
+        assert!(s.running_addr().is_some());
+        assert!(s.finish_boot(new_gen));
+        assert!(!s.is_booting());
+        s.shutdown();
+        assert!(!lan_audio_installed(&store));
     }
 
     #[test]
