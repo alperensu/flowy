@@ -16,6 +16,16 @@ pub const DRAFT_VERSION: u32 = 1;
 /// A draft whose JSON is larger than this is not saved (the import still works).
 pub const MAX_DRAFT_BYTES: usize = 24 * 1024 * 1024;
 
+/// A review decision of the user, kept with the draft so a restart does not lose it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SavedPick {
+    Undecided,
+    /// "Hiçbiri": not added.
+    Nothing,
+    /// Chosen candidates (0 = best guess), ascending.
+    Chosen(Vec<usize>),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
     pub version: u32,
@@ -24,6 +34,12 @@ pub struct Draft {
     pub sources: Vec<SourceTrack>,
     /// Same length as `sources`; `None` = not matched yet.
     pub outcomes: Vec<Option<MatchOutcome>>,
+    /// Review decisions, same length as `sources` (empty = none made yet).
+    #[serde(default)]
+    pub picks: Vec<SavedPick>,
+    /// The list name the user typed for the new playlist.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl Draft {
@@ -35,6 +51,8 @@ impl Draft {
             title,
             sources,
             outcomes,
+            picks: Vec::new(),
+            name: None,
         }
     }
 
@@ -154,6 +172,10 @@ impl Draft {
         (d.version == DRAFT_VERSION
             && d.sources.len() == d.outcomes.len()
             && d.sources.len() <= crate::MAX_MATCH_TRACKS
+            && (d.picks.is_empty() || d.picks.len() == d.sources.len())
+            && d.picks
+                .iter()
+                .all(|p| !matches!(p, SavedPick::Chosen(v) if v.is_empty() || v.len() > 64))
             && !d.sources.is_empty())
         .then_some(d)
     }
@@ -262,5 +284,27 @@ mod tests {
         let r = d.to_result(None);
         assert_eq!(r.items.len(), 3);
         assert!(matches!(r.items[1].outcome, MatchOutcome::Failed { .. }));
+    }
+
+    #[test]
+    fn review_decisions_and_name_round_trip_and_bad_ones_are_dropped() {
+        let mut d = Draft::new(SourceKind::M3u, "L".into(), vec![src(0), src(1)]);
+        d.record(0, matched(0));
+        d.picks = vec![SavedPick::Chosen(vec![0, 2]), SavedPick::Nothing];
+        d.name = Some("Benim adım".into());
+        let back = Draft::decode(&d.encode().unwrap()).unwrap();
+        assert_eq!(back.picks, d.picks);
+        assert_eq!(back.name.as_deref(), Some("Benim adım"));
+        // An old draft without the fields still loads.
+        let mut v: serde_json::Value = serde_json::from_str(&d.encode().unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("picks");
+        v.as_object_mut().unwrap().remove("name");
+        let old = Draft::decode(&v.to_string()).unwrap();
+        assert!(old.picks.is_empty() && old.name.is_none());
+        // Wrong length / empty choice: refused.
+        d.picks = vec![SavedPick::Nothing];
+        assert!(Draft::decode(&serde_json::to_string(&d).unwrap()).is_none());
+        d.picks = vec![SavedPick::Chosen(vec![]), SavedPick::Nothing];
+        assert!(Draft::decode(&serde_json::to_string(&d).unwrap()).is_none());
     }
 }

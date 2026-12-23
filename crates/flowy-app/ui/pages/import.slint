@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { BottomSheet } from "../components/sheet.slint";
 import { Pages } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -108,6 +109,19 @@ export global ImportState {
     callback edited(string);
     in property <[string]> export-lists;
     in-out property <int> export-pick;
+    // Dosyadaki listelerden hangileri seçili (çoklu seçim) ve seçili sayısı.
+    in property <[bool]> export-sel;
+    in property <int> export-selected;
+    callback toggle-export(int);
+    callback select-all-export();
+    // Birden çok liste aktarılırken "2/5" gibi sıra bilgisi (boşsa yok).
+    in property <string> batch-label;
+    // Yeni listenin adı düzenlendi (taslakta saklanır).
+    callback name-edited(string);
+    // Çalışan dosya aktarması taslağa kaydediliyor: kapatınca seçimler kaybolmaz.
+    in property <bool> draft-saved;
+    // Taslak kaydedilemiyorsa görünür uyarı (boşsa yok).
+    in property <string> save-note;
     callback pick-export();
     // Dosyadan aktar (CSV, XML, M3U, metin, ZIP/JSON) ve yapıştırılan metin liste.
     callback pick-file();
@@ -248,44 +262,6 @@ component DraftNotice inherits Rectangle {
     }
 }
 
-// Dosyadaki bir listenin seçim satırı (std ComboBox yerine: özel temaya uyar, dar pencerede sıkışmaz).
-component ExportListRow inherits Rectangle {
-    in property <string> name;
-    in property <bool> selected;
-    callback clicked;
-    height: 40px;
-    border-radius: Theme.r-card;
-    background: root.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
-    animate background { duration: Motion.fast; easing: Motion.ease; }
-    accessible-role: radio-button;
-    accessible-label: root.name;
-    accessible-checkable: true;
-    accessible-checked: root.selected;
-    accessible-action-default => { root.clicked(); }
-    HorizontalLayout {
-        padding-left: Theme.sp-12;
-        padding-right: Theme.sp-12;
-        spacing: Theme.sp-12;
-        alignment: start;
-        VerticalLayout {
-            alignment: center;
-            Radio { on: root.selected; }
-        }
-        Text {
-            text: root.name;
-            font-size: Theme.fs-13;
-            color: Theme.text;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
 // Onay kutusu görünümü (adaylar çoklu seçilir).
 component Check inherits Rectangle {
     in property <bool> on;
@@ -304,6 +280,45 @@ component Check inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         opacity: root.on ? 1 : 0;
+    }
+}
+
+// Dosyadaki bir listenin seçim satırı (std ComboBox yerine: özel temaya uyar, dar pencerede sıkışmaz).
+component ExportListRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> selected;
+    in property <bool> tall;
+    callback clicked;
+    height: root.tall ? 48px : 40px;
+    border-radius: Theme.r-card;
+    background: root.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: checkbox;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Check { on: root.selected; }
+        }
+        Text {
+            text: root.name;
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -683,64 +698,18 @@ component StepDot inherits HorizontalLayout {
 
 // Aktarma penceresi: ortada cam modal. Esc eşleştirmede iptal eder, bağlantı adımında kapatır;
 // sonuç adımında emeği silmemek için hiçbir şey yapmaz (kapatma yalnız X ve onayla).
-export component ImportDialog inherits Rectangle {
-    property <bool> shown: Animations.menus-ms == 0;
-    init => { root.shown = true; }
-    background: root.shown ? #00000080 : #00000000;
-    animate background { duration: Motion.menus; easing: Motion.ease; }
-    property <bool> small: root.width < 1000px;
-    // Eşleşenler tablosunun ilk sütunu: panel içi genişlikten sabit alanlar düşülür.
-    property <length> col1: max(120px, (min(780px, root.width - 48px) - 2 * Theme.sp-24 - 172px - 16px) * 0.56);
-
-    TouchArea {
-        // Sonuç adımında yanlışlıkla dışarı tıklamak emeği silmesin; yalnız ilk adımda kapanır.
-        clicked => {
-            if ImportState.step == 0 {
-                ImportState.close();
-            }
-        }
-    }
-
-    keys := FocusScope {
-        capture-key-pressed(e) => {
-            if (e.text == Key.Escape || e.text == Key.Back) {
-                if ImportState.confirm-close {
-                    ImportState.confirm-close = false;
-                    keys.focus();
-                } else if ImportState.step == 1 {
-                    ImportState.cancel();
-                } else if ImportState.step == 0 {
-                    ImportState.close();
-                }
-                return accept;
-            }
-            reject
-        }
-
-        panel := GlassPanel {
-            elevated: true;
-            width: min(780px, root.width - 48px);
-            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(ImportState.export-lists.length > 0 ? 720px : 580px, root.height - 48px);
-            animate height { duration: Motion.base; easing: Motion.ease; }
-            x: (root.width - self.width) / 2;
-            y: (root.height - self.height) / 2;
-            background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : Theme.surface;
-            property <bool> entered: Animations.menus-ms == 0;
-            init => { self.entered = true; }
-            opacity: self.entered ? 1 : 0;
-            transform-scale: self.entered || !Animations.jelly ? 1 : 0.86;
-            animate opacity { duration: Motion.menus; easing: Motion.enter; }
-            animate transform-scale { duration: Motion.menus; easing: Motion.spring; }
-            accessible-role: AccessibleRole.groupbox;
-            accessible-label: @tr("Çalma listesi aktar");
-
-            // Panelin içindeki tıklamalar karartmaya geçmesin.
-            TouchArea { }
-
-            VerticalLayout {
-                padding: Theme.sp-24;
-                padding-bottom: Theme.sp-16;
-                spacing: Theme.sp-16;
+// Pencerenin içeriği: masaüstünde ortadaki panelde, telefonda alt sayfada.
+component ImportBody inherits VerticalLayout {
+    in property <bool> small;
+    in property <bool> phone;
+    in property <length> col1;
+    callback refocus();
+    padding: Theme.sp-24;
+    padding-left: root.phone ? 20px : Theme.sp-24;
+    padding-right: root.phone ? 20px : Theme.sp-24;
+    padding-top: root.phone ? 0px : Theme.sp-24;
+    padding-bottom: Theme.sp-16;
+    spacing: Theme.sp-16;
 
                 // Başlık ve adımlar
                 VerticalLayout {
@@ -784,7 +753,9 @@ export component ImportDialog inherits Rectangle {
                       text: ImportState.step == 3 ? ImportState.created-title : ImportState.step == 2 ? ImportState.list-title : @tr("Listeni hesap gerekmeden Flowy’ye taşı: bağlantıyla ya da dışa aktarma dosyasıyla.");
                       font-size: Theme.fs-13;
                       color: Theme.text-2;
-                      overflow: elide;
+                      // Adım 0'daki açıklama kesilmesin (telefonda iki satıra sarılır); sonraki adımlarda liste adı tek satır.
+                      wrap: ImportState.step < 2 ? word-wrap : no-wrap;
+                      overflow: ImportState.step < 2 ? clip : elide;
                   }
                 }
 
@@ -809,7 +780,9 @@ export component ImportDialog inherits Rectangle {
                             spacing: Theme.sp-16;
                             alignment: start;
 
-                    HorizontalLayout {
+                    // Masaüstü: alan ve "Pano'dan yapıştır" yan yana. Telefon: alan tam genişlikte kendi
+                    // satırında, düğme altında.
+                    if !root.phone: HorizontalLayout {
                         spacing: Theme.sp-8;
                         field := TextField {
                             horizontal-stretch: 1;
@@ -836,8 +809,28 @@ export component ImportDialog inherits Rectangle {
                             }
                         }
                     }
+                    if root.phone: VerticalLayout {
+                        spacing: Theme.sp-8;
+                        field-p := TextField {
+                            icon: @image-url("../icons/list-music.svg");
+                            placeholder: @tr("Liste bağlantısı ya da Spotify şarkı bağlantıları");
+                            text <=> ImportState.text;
+                            edited(t) => { ImportState.edited(t); }
+                            accepted(t) => { ImportState.submit(); }
+                        }
+                        ActionButton {
+                            icon: @image-url("../icons/list-plus.svg");
+                            text: @tr("Pano’dan yapıştır");
+                            clicked => {
+                                field-p.paste-replace();
+                                ImportState.edited(field-p.text);
+                            }
+                        }
+                    }
                     Text {
-                        text: ImportState.spotify-armed
+                        text: root.phone
+                            ? @tr("Spotify uygulamasında listeyi aç, ••• → Paylaş → Bağlantıyı kopyala; sonra “Pano’dan yapıştır”a dokun.")
+                            : ImportState.spotify-armed
                             ? @tr("Pano dinleniyor. Spotify’da listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas.")
                             : @tr("Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.");
                         font-size: Theme.fs-12;
@@ -965,7 +958,7 @@ export component ImportDialog inherits Rectangle {
                         enabled: !ImportState.inspecting;
                         clicked => { ImportState.pick-file(); }
                     }
-                    ActionButton {
+                    if ImportState.export-lists.length == 0: ActionButton {
                         icon: @image-url("../icons/list-plus.svg");
                         text: ImportState.list-open ? @tr("Metin listesini kapat") : @tr("Metin listesi yapıştır");
                         enabled: !ImportState.inspecting;
@@ -997,31 +990,50 @@ export component ImportDialog inherits Rectangle {
                         VerticalLayout {
                             padding: Theme.sp-12;
                             spacing: Theme.sp-8;
-                            if ImportState.export-lists.length > 1: Text {
-                                text: @tr("Dosyadaki listeler");
-                                font-size: Theme.fs-13;
-                                color: Theme.text-2;
+                            if ImportState.export-lists.length > 1: HorizontalLayout {
+                                spacing: Theme.sp-8;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: @tr("Aktarılacak listeler");
+                                    font-size: Theme.fs-13;
+                                    color: Theme.text-2;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                ActionButton {
+                                    icon: @image-url("../icons/check.svg");
+                                    text: ImportState.export-selected == ImportState.export-lists.length ? @tr("Seçimi temizle") : @tr("Tümünü seç");
+                                    clicked => { ImportState.select-all-export(); }
+                                }
                             }
                             if ImportState.export-lists.length > 1: Flickable {
-                                height: min(ImportState.export-lists.length * 40px, 160px);
-                                content-height: ImportState.export-lists.length * 40px;
+                                height: min(ImportState.export-lists.length * (root.phone ? 48px : 40px), 200px);
+                                content-height: ImportState.export-lists.length * (root.phone ? 48px : 40px);
                                 VerticalLayout {
                                     alignment: start;
                                     for name[i] in ImportState.export-lists: ExportListRow {
                                         name: name;
-                                        selected: ImportState.export-pick == i;
-                                        clicked => { ImportState.select-export(i); }
+                                        tall: root.phone;
+                                        selected: ImportState.export-sel[i];
+                                        clicked => { ImportState.toggle-export(i); }
                                     }
                                 }
                             }
-                            Text {
+                            if ImportState.export-selected > 1: Text {
+                                text: @tr("Her liste kendi adıyla oluşturulur; sırayla eşleştirilir ve gözden geçirilir.");
+                                font-size: Theme.fs-12;
+                                color: Theme.text-3;
+                                wrap: word-wrap;
+                            }
+                            if ImportState.export-selected <= 1: Text {
                                 text: @tr("Yeni listenin adı");
                                 font-size: Theme.fs-13;
                                 color: Theme.text-2;
                             }
-                            TextField {
+                            if ImportState.export-selected <= 1: TextField {
                                 placeholder: @tr("Yeni listenin adı");
                                 text <=> ImportState.name;
+                                edited(t) => { ImportState.name-edited(t); }
                             }
                         }
                     }
@@ -1101,9 +1113,9 @@ export component ImportDialog inherits Rectangle {
                         ActionButton {
                             // Devre dışıyken açık dolgu yerine soluk ikincil görünüm (koyu yazı kaybolmasın).
                             primary: self.enabled;
-                            enabled: ImportState.has-source || ImportState.retry || (ImportState.text != "" && !ImportState.inspecting);
+                            enabled: (ImportState.has-source && (ImportState.export-lists.length == 0 || ImportState.export-selected > 0)) || ImportState.retry || (ImportState.text != "" && !ImportState.inspecting);
                             icon: @image-url("../icons/import.svg");
-                            text: ImportState.retry ? @tr("Tekrar dene") : !ImportState.has-source ? @tr("Listeyi bul") : ImportState.src-spotify ? @tr("Eşleştirmeye başla") : @tr("Şarkıları al");
+                            text: ImportState.retry ? @tr("Tekrar dene") : !ImportState.has-source ? @tr("Listeyi bul") : ImportState.export-selected > 1 ? @tr("{0} listeyi eşleştirmeye başla", ImportState.export-selected) : ImportState.src-spotify ? @tr("Eşleştirmeye başla") : @tr("Şarkıları al");
                             clicked => { ImportState.submit(); }
                         }
                     }
@@ -1112,13 +1124,20 @@ export component ImportDialog inherits Rectangle {
                 // --- 2. Eşleştirme ---
                 if ImportState.step == 1: VerticalLayout {
                     // Bağlantı kutusu yok oldu: Esc için odak kapsamda kalsın.
-                    init => { keys.focus(); }
+                    init => { root.refocus(); }
                     vertical-stretch: 1;
                     alignment: center;
                     spacing: Theme.sp-12;
                     padding-left: Theme.sp-32;
                     padding-right: Theme.sp-32;
 
+                    if ImportState.batch-label != "": Text {
+                        text: ImportState.batch-label;
+                        font-size: Theme.fs-12;
+                        font-weight: 600;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                    }
                     Text {
                         text: ImportState.src-title;
                         font-family: Theme.font-display;
@@ -1127,6 +1146,13 @@ export component ImportDialog inherits Rectangle {
                         color: Theme.text;
                         horizontal-alignment: center;
                         overflow: elide;
+                    }
+                    if ImportState.save-note != "": Text {
+                        text: ImportState.save-note;
+                        font-size: Theme.fs-12;
+                        color: Theme.danger;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
                     }
                     Text {
                         text: ImportState.total == 0 ? @tr("Liste okunuyor…") : ImportState.reading ? @tr("Şarkı bilgileri Spotify’dan okunuyor; ardından YouTube Music’te aranacak.") : ImportState.src-spotify ? @tr("Şarkılar YouTube Music’te aranıyor. Bu, 100 şarkı için bir iki dakika sürebilir.") : @tr("Şarkılar alınıyor…");
@@ -1149,7 +1175,7 @@ export component ImportDialog inherits Rectangle {
                     HorizontalLayout {
                         alignment: center;
                         bar := Rectangle {
-                            width: min(420px, panel.width - 2 * Theme.sp-32 - 2 * Theme.sp-24);
+                            width: min(420px, root.width - 2 * Theme.sp-32 - 2 * Theme.sp-24);
                             height: 6px;
                             border-radius: 3px;
                             background: Theme.track;
@@ -1186,7 +1212,7 @@ export component ImportDialog inherits Rectangle {
 
                 // --- 4. Oluşturuldu / kalanlar ---
                 if ImportState.step == 3: VerticalLayout {
-                    init => { keys.focus(); }
+                    init => { root.refocus(); }
                     vertical-stretch: 1;
                     spacing: Theme.sp-16;
                     padding-top: Theme.sp-16;
@@ -1220,7 +1246,7 @@ export component ImportDialog inherits Rectangle {
 
                 // --- 3. Gözden geçirme ---
                 if ImportState.step == 2: VerticalLayout {
-                    init => { keys.focus(); }
+                    init => { root.refocus(); }
                     vertical-stretch: 1;
                     spacing: Theme.sp-12;
 
@@ -1358,6 +1384,7 @@ export component ImportDialog inherits Rectangle {
                             icon: @image-url("../icons/pencil.svg");
                             placeholder: @tr("Liste adı");
                             text <=> ImportState.name;
+                            edited(t) => { ImportState.name-edited(t); }
                             accepted(t) => { ImportState.create(t); }
                         }
                         VerticalLayout {
@@ -1398,15 +1425,18 @@ export component ImportDialog inherits Rectangle {
                         overflow: elide;
                     }
                 }
-            }
+}
 
-            // Kapatma onayı: panelin üstünde, sonuçları korumak için varsayılan "Vazgeç".
-            if ImportState.confirm-close && ImportState.step == 2: Rectangle {
+// Kapatma onayı: panelin üstünde, sonuçları korumak için varsayılan "Vazgeç".
+component CloseConfirm inherits Rectangle {
+    in property <length> radius;
+    callback refocus();
+
                 property <bool> shown: Animations.menus-ms == 0;
                 init => { self.shown = true; }
                 background: self.shown ? #000000a0 : #00000000;
                 animate background { duration: Motion.menus; easing: Motion.ease; }
-                border-radius: panel.border-radius;
+                border-radius: root.radius;
                 TouchArea { }
                 JellyPopup {
                     width: min(380px, parent.width - 32px);
@@ -1430,7 +1460,7 @@ export component ImportDialog inherits Rectangle {
                             wrap: word-wrap;
                         }
                         Text {
-                            text: @tr("Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.");
+                            text: ImportState.draft-saved ? @tr("Seçimlerin ve liste adın yarım kalan aktarmaya kaydedilir; sonra “Sürdür” ile devam edebilirsin.") : @tr("Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             wrap: word-wrap;
@@ -1443,7 +1473,7 @@ export component ImportDialog inherits Rectangle {
                                 text: @tr("Vazgeç");
                                 clicked => {
                                     ImportState.confirm-close = false;
-                                    keys.focus();
+                                    root.refocus();
                                 }
                             }
                             ActionButton {
@@ -1455,6 +1485,100 @@ export component ImportDialog inherits Rectangle {
                         }
                     }
                 }
+}
+
+export component ImportDialog inherits Rectangle {
+    property <bool> shown: Animations.menus-ms == 0;
+    init => { root.shown = true; }
+    // Telefonda karartmayı alt sayfa çizer.
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
+    background: root.shown && !Phone.active ? #00000080 : #00000000;
+    animate background { duration: Motion.menus; easing: Motion.ease; }
+    property <bool> small: root.width < 1000px;
+    // Eşleşenler tablosunun ilk sütunu: panel içi genişlikten sabit alanlar düşülür.
+    property <length> col1: max(120px, (min(780px, root.width - 48px) - 2 * Theme.sp-24 - 172px - 16px) * 0.56);
+
+    TouchArea {
+        // Sonuç adımında yanlışlıkla dışarı tıklamak emeği silmesin; yalnız ilk adımda kapanır.
+        clicked => {
+            if ImportState.step == 0 {
+                ImportState.close();
+            }
+        }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape || e.text == Key.Back) {
+                if ImportState.confirm-close {
+                    ImportState.confirm-close = false;
+                    keys.focus();
+                } else if ImportState.step == 1 {
+                    ImportState.cancel();
+                } else if ImportState.step == 0 {
+                    ImportState.close();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        if !Phone.active: panel := GlassPanel {
+            elevated: true;
+            width: min(780px, root.width - 48px);
+            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(ImportState.export-lists.length > 0 ? 720px : 580px, root.height - 48px);
+            animate height { duration: Motion.base; easing: Motion.ease; }
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : Theme.surface;
+            property <bool> entered: Animations.menus-ms == 0;
+            init => { self.entered = true; }
+            opacity: self.entered ? 1 : 0;
+            transform-scale: self.entered || !Animations.jelly ? 1 : 0.86;
+            animate opacity { duration: Motion.menus; easing: Motion.enter; }
+            animate transform-scale { duration: Motion.menus; easing: Motion.spring; }
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: @tr("Çalma listesi aktar");
+
+            // Panelin içindeki tıklamalar karartmaya geçmesin.
+            TouchArea { }
+
+            ImportBody {
+                small: root.small;
+                phone: false;
+                col1: root.col1;
+                refocus => { keys.focus(); }
+            }
+
+            if ImportState.confirm-close && ImportState.step == 2: CloseConfirm {
+                radius: panel.border-radius;
+                refocus => { keys.focus(); }
+            }
+        }
+
+        // Telefon: alt sayfa (diğer telefon menüleri gibi), ortada iletişim kutusu değil.
+        if Phone.active: BottomSheet {
+            width: root.width;
+            height: root.height;
+            x: 0px;
+            y: 0px;
+            top-inset: root.top-inset;
+            bottom-inset: root.bottom-inset;
+            content-h: root.height;
+            label: @tr("Çalma listesi aktar");
+            // Sonuç adımında dışarı dokunmak emeği silmesin: yalnız ilk adımda kapanır.
+            dismissible: ImportState.step == 0;
+            close => { ImportState.close(); }
+            ImportBody {
+                small: true;
+                phone: true;
+                col1: 120px;
+                refocus => { keys.focus(); }
+            }
+            if ImportState.confirm-close && ImportState.step == 2: CloseConfirm {
+                radius: 0px;
+                refocus => { keys.focus(); }
             }
         }
     }

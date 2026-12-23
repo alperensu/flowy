@@ -27,7 +27,7 @@ use super::{row_art_url, ui_text};
 use crate::bridge::format_ms;
 use crate::meta::Meta;
 use crate::{AppState, AppWindow, ImportCandidate, ImportRow, ImportState};
-use files::{DraftCard, DraftSaver, ExportJob};
+use files::{DraftCard, ExportJob, FileRun};
 
 /// Hesapsız Spotify yolunun en çok verdiği şarkı sayısı (gömülü sayfa sınırı).
 pub const SPOTIFY_NO_ACCOUNT_LIMIT: u32 = 100;
@@ -1575,6 +1575,10 @@ struct ImportCtl {
     active_draft: Option<Arc<std::sync::Mutex<flowy_import::draft::Draft>>>,
     /// Kayıtlı yarım kalan aktarmalar (en yenisi önce).
     drafts: Vec<DraftCard>,
+    /// Dosyadan aktarmanın oturum durumu: liste seçimi, sıra, iş kuşağı, geri yüklenecek kararlar.
+    run: FileRun,
+    /// Gözden geçirme kararlarını kısa bir bekleyişten sonra taslağa yazar.
+    review_timer: slint::Timer,
     export_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Bir önizleme çalındı: sonuçlardan ayrılınca kullanıcının kuyruğu geri yüklenir.
     previewing: bool,
@@ -1716,6 +1720,8 @@ pub fn install(ui: &AppWindow) {
             draft_key: None,
             active_draft: None,
             drafts: Vec::new(),
+            run: FileRun::default(),
+            review_timer: slint::Timer::default(),
             export_cancel: None,
             previewing: false,
             auto_name: SharedString::new(),
@@ -1728,6 +1734,9 @@ pub fn install(ui: &AppWindow) {
     s.on_edited(|t| with_ctl(|c| c.edited(&t)));
     s.on_pick_export(|| with_ctl(|c| c.pick_export()));
     s.on_select_export(|i| with_ctl(|c| c.select_export(i as usize)));
+    s.on_toggle_export(|i| with_ctl(|c| c.toggle_export(i as usize)));
+    s.on_select_all_export(|| with_ctl(|c| c.select_all_export()));
+    s.on_name_edited(|_| with_ctl(|c| c.schedule_review_save()));
     s.on_pick_share(|| with_ctl(|c| c.pick_share()));
     s.on_pick_file(|| with_ctl(|c| c.pick_file()));
     s.on_read_list_text(|t| with_ctl(|c| c.read_list_text(&t)));
@@ -1885,6 +1894,14 @@ impl ImportCtl {
 
     /// Liste oluşturuldu. Spotify sınırına takıldıysa sonuç ekranı kalanları sunar.
     fn created(&mut self, created: CreatedList) {
+        self.mark_current_made();
+        if self.run.total > 1 {
+            self.run.made += 1;
+            if !self.run.queue.is_empty() {
+                self.advance_batch();
+                return;
+            }
+        }
         if created.offer {
             self.end_preview();
             self.flow.finish_create(created);
@@ -1951,6 +1968,8 @@ impl ImportCtl {
         }
         self.export_lists.clear();
         self.active_draft = None;
+        self.draft_key = None;
+        self.run = FileRun::default();
         self.export_kind = SourceKind::SpotifyExport;
         self.file_notes.clear();
         self.resume = None;
@@ -2080,9 +2099,14 @@ impl ImportCtl {
         if self.flow.phase == Phase::Creating {
             return;
         }
+        if self.flow.phase == Phase::Review {
+            // Kararlar ve ad, dosya aktarmasının taslağında kalır.
+            self.save_review_state();
+        }
         self.abort_running();
         self.clear_export();
         self.inspect_timer.stop();
+        self.review_timer.stop();
         self.flow.reset();
         self.end_preview();
         self.auto_name = SharedString::new();
@@ -2189,6 +2213,9 @@ impl ImportCtl {
             return;
         }
         match &self.flow.phase {
+            Phase::Inspected(src) if src.kind.is_file_list() && self.resume.is_none() => {
+                self.begin_files()
+            }
             Phase::Inspected(_) => self.start_match(),
             Phase::Empty | Phase::Failed(_) => self.inspect(),
             _ => {}
@@ -2279,6 +2306,12 @@ impl ImportCtl {
             })
             .cloned()
             .map(|list| self.export_job(list));
+        if export.is_none() {
+            // Bağlantıyla aktarma: önceki dosya aktarmasının taslağı bu işe bağlanmaz.
+            self.draft_key = None;
+            self.active_draft = None;
+            self.run.saver = None;
+        }
         Self::run_job_inner(meta, importer, seq, url, export);
     }
 
@@ -2306,9 +2339,7 @@ impl ImportCtl {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .pending_sources();
-                let saver = DraftSaver {
-                    draft: job.draft.clone(),
-                };
+                let saver = job.saver.clone();
                 // Taslak hemen yazılır (uygulama ilk 50 şarkıdan önce kapansa da sürdürülür),
                 // sonra her ~%4'te bir ve iş bitince / iptalde / hatada.
                 saver.save();
@@ -2438,6 +2469,7 @@ impl ImportCtl {
         if !self.flow.match_done(seq, r) {
             return;
         }
+        self.apply_restore();
         if let (Some(ui), Some(rev)) = (self.ui(), &self.flow.review) {
             let s = ui.global::<ImportState>();
             // Belirsiz varsa önce onlar gösterilir; yeniden denemeden sonra sekme kalır.
@@ -2501,6 +2533,7 @@ impl ImportCtl {
             let s = ui.global::<ImportState>();
             update_pick(&s.get_uncertain(), item, &pick);
             self.render_counts();
+            self.schedule_review_save();
         }
     }
 
@@ -2529,6 +2562,7 @@ impl ImportCtl {
                 }
             }
             self.render_counts();
+            self.schedule_review_save();
         }
     }
 
@@ -2579,12 +2613,23 @@ impl ImportCtl {
         }
         self.render();
         let n = tracks.len();
-        let draft_key = self.draft_key.clone();
+        let kind = self.flow.review.as_ref().map(|r| r.kind);
+        let draft = kind.and_then(|k| {
+            files::draft_for_create(k, self.draft_key.as_deref(), self.run.generation)
+        });
+        // Sırada başka liste varsa her liste kendi sayfasını açmaz.
+        let navigate = self.run.queue.is_empty();
         // İş çalışmadan düşerse (gönderilemedi, panik) koruma hatayı gösterir.
         let guard = CreateGuard { armed: true };
         with_pages(move |p| {
             p.store_job(move |st| {
-                let res = persist_import(st, &name, &tracks, &matches, draft_key.as_deref());
+                let res = persist_import(
+                    st,
+                    &name,
+                    &tracks,
+                    &matches,
+                    draft.as_ref().map(|(k, g)| (k.as_str(), *g)),
+                );
                 match res {
                     Ok(id) => {
                         guard.disarm();
@@ -2593,7 +2638,9 @@ impl ImportCtl {
                             c.draft_consumed();
                             c.created(made)
                         });
-                        post_pages(move |p| p.open_created_playlist(id, &name, n));
+                        if navigate {
+                            post_pages(move |p| p.open_created_playlist(id, &name, n));
+                        }
                     }
                     Err(e) => {
                         // Ayrıntı yerel depo hatasıdır (bağlantı içermez).
@@ -2730,10 +2777,16 @@ impl ImportCtl {
             }
         }
         self.render_drafts();
+        self.render_files();
         self.render_progress();
         if let Some(r) = &f.review {
             s.set_notes(ui_text(&r.notes().join("\n")));
-            s.set_list_title(ui_text(&r.title));
+            let label = self.batch_label();
+            s.set_list_title(ui_text(&if label.is_empty() {
+                r.title.clone()
+            } else {
+                format!("{label} · {}", r.title)
+            }));
             self.render_counts();
         }
     }
@@ -2822,11 +2875,11 @@ fn persist_import(
     name: &str,
     tracks: &[Track],
     matches: &[(String, String, flowy_store::ImportMatch)],
-    draft_key: Option<&str>,
+    draft: Option<(&str, i64)>,
 ) -> anyhow::Result<i64> {
     // Liste ve (varsa) yarım kalan aktarma taslağının silinmesi tek işlemde: bir çökme
     // listeyi iki kez oluşturtmaz.
-    let id = st.create_import_playlist(name, tracks, draft_key)?;
+    let id = st.create_import_playlist(name, tracks, draft)?;
     if !matches.is_empty() {
         let _ = st.record_import_matches(matches);
     }
@@ -3730,6 +3783,8 @@ mod tests {
             draft_key: None,
             active_draft: None,
             drafts: Vec::new(),
+            run: FileRun::default(),
+            review_timer: slint::Timer::default(),
             export_cancel: None,
             previewing: true,
             auto_name: SharedString::new(),

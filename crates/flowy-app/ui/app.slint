@@ -1007,6 +1007,8 @@ export component AppWindow inherits Window {
             y: 0;
             width: root.width;
             height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
         }
 
         if AccountLibraryState.open: AccountLibraryDialog {

@@ -54,7 +54,9 @@ fn import_file_entry_renders_on_desktop_and_phone() {
     let sizes = [("masaustu", 1280u32, 760u32), ("telefon", 390, 844)];
 
     // 1. Boş giriş: bağlantı yardımı, dosya yardımı ve düğmeler.
+    let ui_phone = ui.global::<Phone>();
     for (label, w, h) in sizes {
+        ui_phone.set_active(label == "telefon");
         render(&window, w, h, &format!("01-giris-{label}"));
     }
 
@@ -63,6 +65,7 @@ fn import_file_entry_renders_on_desktop_and_phone() {
     im.set_draft_title("Yol şarkıları (örnek)".into());
     im.set_draft_meta("120 şarkı · 87 tanesi tamamlandı".into());
     for (label, w, h) in sizes {
+        ui_phone.set_active(label == "telefon");
         render(&window, w, h, &format!("02-yarim-kalan-{label}"));
     }
     im.set_has_draft(false);
@@ -71,6 +74,7 @@ fn import_file_entry_renders_on_desktop_and_phone() {
     im.set_list_open(true);
     im.set_list_text("Tarkan - Şımarık\nSezen Aksu - Gollum\n3. Daft Punk - One More Time".into());
     for (label, w, h) in sizes {
+        ui_phone.set_active(label == "telefon");
         render(&window, w, h, &format!("03-metin-listesi-{label}"));
     }
     im.set_list_open(false);
@@ -90,9 +94,11 @@ fn import_file_entry_renders_on_desktop_and_phone() {
         "Sabah listesi (örnek)".into(),
         "Antrenman (örnek)".into(),
     ])));
-    im.set_export_pick(0);
+    im.set_export_sel(ModelRc::new(VecModel::from(vec![true, false, true])));
+    im.set_export_selected(2);
     im.set_name("Yol şarkıları (örnek)".into());
     for (label, w, h) in sizes {
+        ui_phone.set_active(label == "telefon");
         render(&window, w, h, &format!("04-liste-secimi-{label}"));
     }
 }

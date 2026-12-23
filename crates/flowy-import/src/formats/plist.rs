@@ -718,6 +718,21 @@ mod tests {
     }
 
     #[test]
+    fn a_million_references_to_one_long_song_fit_the_limits_and_cost_one_copy() {
+        // The hostile file of the review: about a million items (the cap) in one list, all
+        // pointing at one record with maximal text. Default limits, default budget.
+        let long = "x".repeat(300);
+        let items = "<dict><key>Track ID</key><integer>1</integer></dict>".repeat(1_000_000);
+        let xml = format!(
+            "{HEAD}<key>Tracks</key><dict>{}</dict><key>Playlists</key><array><dict><key>Name</key><string>L</string><key>Playlist Items</key><array>{items}</array></dict></array></dict></plist>",
+            track(1, &long, &long, "")
+        );
+        let lib = run(&xml).unwrap();
+        assert_eq!(lib.lists[0].tracks.len(), 1);
+        assert_eq!(lib.merged, 999_999);
+    }
+
+    #[test]
     fn output_budget_stops_many_lists_pointing_at_the_same_songs() {
         let long = "x".repeat(300);
         let songs: String = (1..=50).map(|i| track(i, &long, &long, "")).collect();
