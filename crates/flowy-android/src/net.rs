@@ -119,3 +119,12 @@ pub extern "system" fn Java_app_flowy_NetBridge_nativeNetworkChanged(
 ) {
     flowy_app::pages::settings::network_changed();
 }
+
+/// Kotlin `NetBridge.nativeNetworkBack()`: the default network reaches the internet (again).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_NetBridge_nativeNetworkBack(
+    _env: jni::JNIEnv,
+    _class: JClass,
+) {
+    flowy_app::pages::settings::network_back();
+}

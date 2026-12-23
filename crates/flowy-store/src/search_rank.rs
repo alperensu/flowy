@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use flowy_plugin_api::Track;
 
-use crate::search_fold::fold_search;
+use crate::search_fold::{fold_search, loses_spaces};
 
 // ---- weights --------------------------------------------------------------------------------
 
@@ -237,6 +237,9 @@ pub struct SongText {
     /// "Live in Izmir"), folded words.
     detail: Box<str>,
     video: bool,
+    /// The title was written with its letters apart and its words cannot be told apart any more
+    /// ("S E V M E M İ Ş G İ B İ").
+    run_together: bool,
     duration_ms: Option<u64>,
 }
 
@@ -264,6 +267,7 @@ impl SongText {
             ..Default::default()
         };
         t.read_title(title);
+        t.run_together = loses_spaces(title);
         if let Some(album) = album {
             // A song of a concert album is a live take even when its title does not say so.
             let (main, zones) = split_zones(album);
@@ -391,6 +395,10 @@ impl SongText {
     /// The title written as one word ("birtanem" finds "Bir Tanem").
     pub(crate) fn title_joined(&self) -> String {
         self.title_words().collect()
+    }
+
+    pub(crate) fn is_run_together(&self) -> bool {
+        self.run_together
     }
 
     fn artist_names(&self) -> impl Iterator<Item = &str> {
@@ -754,6 +762,41 @@ struct TextMatch {
     by_version: bool,
 }
 
+/// "gbi" for "gibi": words this short are otherwise never corrected, so only a letter left out
+/// after the first one counts, and only next to a word that is right (see [`match_song`]).
+pub(crate) fn is_short_slip(typed: &str, word: &str) -> bool {
+    if typed.len() < 3 || word.len() <= typed.len() || word.len() > 16 {
+        return false;
+    }
+    let (mut a, mut b) = (typed.chars(), word.chars());
+    if typed.chars().count() != 3 || word.chars().count() != 4 || a.next() != b.next() {
+        return false;
+    }
+    a.all(|c| b.any(|w| w == c))
+}
+
+/// The typed words that together spell `title`, a title whose spaces are lost: "sevmemiş gibi"
+/// for "sevmemisgibi". The best match, of the most words.
+fn spelled_by(words: &[String], title: &str) -> Option<(WordMatch, std::ops::Range<usize>)> {
+    let mut best: Option<(WordMatch, std::ops::Range<usize>)> = None;
+    for from in 0..words.len() {
+        let mut whole = words[from].clone();
+        for to in from + 2..=words.len() {
+            whole.push_str(&words[to - 1]);
+            let Some(m) = match_word(&whole, title) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_none_or(|(b, r)| (m, to - from) > (*b, r.len()))
+            {
+                best = Some((m, from..to));
+            }
+        }
+    }
+    best
+}
+
 fn match_song(q: &Query, s: &SongText) -> TextMatch {
     let title: Vec<&str> = s.title_words().take(MAX_TOKENS).collect();
     let artists: Vec<&str> = s.artist_words().take(MAX_TOKENS).collect();
@@ -774,6 +817,23 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
             found[i] = Some(WordMatch::Exact);
         }
     }
+    if s.run_together {
+        for (j, t) in title.iter().enumerate() {
+            if used[j].is_none()
+                && let Some((m, range)) = spelled_by(&q.words, t)
+                && found[range.clone()].iter().all(Option::is_none)
+            {
+                used[j] = Some(m);
+                found[range].fill(Some(m));
+            }
+        }
+    }
+    // A slip in a short word counts only next to a longer word of the title that is right.
+    let sure = q
+        .words
+        .iter()
+        .zip(&found)
+        .any(|(w, f)| *f == Some(WordMatch::Exact) && w.chars().count() > 3);
     let mut wanted = 0u16;
     let mut names_artist = false;
     let mut by_version = false;
@@ -801,7 +861,11 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
         let in_title = title
             .iter()
             .enumerate()
-            .filter_map(|(j, t)| match_word(w, t).map(|m| (m, used[j].is_none(), j)))
+            .filter_map(|(j, t)| {
+                match_word(w, t)
+                    .or_else(|| (sure && is_short_slip(w, t)).then_some(WordMatch::Typo))
+                    .map(|m| (m, used[j].is_none(), j))
+            })
             .max();
         let in_artist = artists.iter().filter_map(|a| match_word(w, a)).max();
         match (in_title, in_artist) {

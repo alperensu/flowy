@@ -160,8 +160,47 @@ impl PagesCtl {
         }
     }
 
-    /// Bağlantı geri geldi.
-    pub(super) fn search_network_back(&mut self) {}
+    /// Bağlantı geri geldi: yanıtsız kalan arama ("Yeniden dene" görünürken) bir kez yinelenir.
+    /// İstek hâlâ yoldaysa sonucu beklenir, düşerse yinelenir. Arama aynı arama olarak sürer:
+    /// dokunulmuş listede satırlar yerinde kalır, yeniler sona eklenir.
+    pub(super) fn search_network_back(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        let (status, more) = (s.get_status(), s.get_more_status());
+        if status == 1 || (status == 2 && more == 2) {
+            self.search_net_back = self.search_gen;
+            return;
+        }
+        let q = s.get_result_query().to_string();
+        // Kutudaki metin değiştiyse eski sorgu artık istenmiyor.
+        if !(status == 4 || (status == 2 && more == 3))
+            || crate::pages::search::debounce_key(&s.get_text()).as_deref() != Some(q.as_str())
+        {
+            return;
+        }
+        if status == 2 && !self.search_failed {
+            // Yalnız ek sayfa alınamamıştı.
+            self.search_more_page();
+            return;
+        }
+        if self.meta.is_some() {
+            self.search_failed = false;
+            if status == 2 {
+                s.set_more_status(2);
+            } else {
+                s.set_status(1);
+            }
+        }
+        self.search_fetch(self.search_gen, q);
+    }
+
+    /// `seq` aramasının isteği düştü; bağlantı istek yoldayken döndüyse bir kez yinelenir.
+    pub(super) fn search_request_failed(&mut self, seq: u64) {
+        if self.search_net_back == seq {
+            self.search_net_back = 0;
+            self.search_network_back();
+        }
+    }
 
     /// Eylemin uygulanacağı satır: `index`, orada hâlâ `key` anahtarlı şarkı varsa; yoksa o
     /// şarkının şimdiki yeri. Arama listesinde şarkı artık yoksa -1: başka satıra dokunulmaz.
@@ -247,6 +286,7 @@ impl PagesCtl {
         match res {
             Ok((mut r, top)) => {
                 self.search_shown = seq;
+                self.search_net_back = 0;
                 let pinned = self
                     .pinned_search_track
                     .take_if(|(pin_seq, _)| *pin_seq == seq)
@@ -282,6 +322,7 @@ impl PagesCtl {
                     s.set_status(4);
                 }
                 self.adopt_local_results();
+                self.search_request_failed(seq);
             }
         }
     }

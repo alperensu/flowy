@@ -449,6 +449,8 @@ pub struct PagesCtl {
     search_failed: bool,
     /// Son arama gönderildiğinde müzik servisi hazır değildi: hazır olunca yinelenir.
     search_waits_for_meta: bool,
+    /// İsteği yoldayken bağlantının geri geldiği arama (`search_gen`; 0: yok).
+    search_net_back: u64,
     /// Aynısı açık hızlı arama için.
     palette_waits_for_meta: bool,
     /// Dizin hazır olmadığından ağ sonucu önce sağlayıcının sırasıyla gösterilen arama.
@@ -1035,6 +1037,7 @@ impl PagesCtl {
             search_own_shown: 0,
             search_failed: false,
             search_waits_for_meta: false,
+            search_net_back: 0,
             palette_waits_for_meta: false,
             search_early_shown: 0,
             search_tab: 0,
@@ -2715,6 +2718,13 @@ impl PagesCtl {
             self.search_submit(q);
             return;
         }
+        self.search_more_page();
+    }
+
+    /// Sıradaki ek sonuç sayfasını ister.
+    fn search_more_page(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
         let pages = self.search_more_pages + 1;
         if pages > SEARCH_MORE_PAGES {
             s.set_more_status(0);
@@ -2764,10 +2774,12 @@ impl PagesCtl {
             Err(e) => {
                 warn(format!("ek arama sonuçları alınamadı: {e}"));
                 s.set_more_status(3);
+                self.search_request_failed(seq);
                 return;
             }
         };
         self.search_more_pages = pages;
+        self.search_net_back = 0;
         let grew = self.append_search_tracks(r.tracks);
         s.set_more_status(if grew && pages < SEARCH_MORE_PAGES {
             1

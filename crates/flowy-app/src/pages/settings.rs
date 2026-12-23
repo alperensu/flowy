@@ -392,6 +392,11 @@ pub fn network_changed() {
     flowy_core::network::notify_changed();
 }
 
+/// Android reports that a working connection is back: a search it cut off goes on by itself.
+pub fn network_back() {
+    super::controller::post_pages(|p| p.search_network_back());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

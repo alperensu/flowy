@@ -188,6 +188,9 @@ pub struct SearchLibrary {
     /// Folded words of title, artist and album in order, each with the songs that have it (in
     /// rising order).
     words: Vec<(Box<str>, Vec<u32>)>,
+    /// Songs whose title lost its spaces (letters written apart): too few to index, a search
+    /// looks at each of them.
+    run_together: Vec<u32>,
     taste: Arc<TasteProfile>,
     /// The taste as far as likes and playlists of this device tell it ([`View::Shareable`]).
     shared_taste: Arc<TasteProfile>,
@@ -296,7 +299,7 @@ impl SearchLibrary {
             }
             if typos {
                 for (x, songs) in &self.words {
-                    if search_rank::is_typo(w, x) {
+                    if search_rank::is_typo(w, x) || search_rank::is_short_slip(w, x) {
                         mark(songs);
                     }
                 }
@@ -313,6 +316,12 @@ impl SearchLibrary {
             .binary_search_by(|(x, _)| x.as_ref().cmp(q.joined()))
         {
             for s in &self.words[i].1 {
+                all[*s as usize / 64] |= 1 << (s % 64);
+            }
+        }
+        for s in &self.run_together {
+            let class = search_rank::text_class(q, self.text(*s));
+            if class < TextClass::Near || (typos && class == TextClass::Near) {
                 all[*s as usize / 64] |= 1 << (s % 64);
             }
         }
@@ -512,6 +521,9 @@ impl SearchLibrary {
         let title = self.hasher.hash_one(song.text.title());
         self.chain
             .push(self.titles.insert(title, i).unwrap_or(NO_SONG));
+        if song.text.is_run_together() {
+            self.run_together.push(i);
+        }
         self.songs.push(song);
         i
     }
