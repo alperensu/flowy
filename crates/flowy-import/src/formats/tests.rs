@@ -329,3 +329,47 @@ fn list_over_the_track_limit_keeps_the_first_songs() {
         FileWarning::ListTruncated { total: 20, .. }
     ));
 }
+
+#[test]
+fn bomless_utf16_text_and_xml_reach_the_right_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    // Text with characters whose low byte is zero ("Ā").
+    let p = write_tmp(&dir, "l.txt", &utf16le("Ā - Song\nBand - Other\n", false));
+    let r = read_playlist_file(&p, &no_cancel()).unwrap();
+    assert_eq!(r.kind, SourceKind::PlainText);
+    assert_eq!(r.lists[0].tracks.len(), 2);
+    assert_eq!(r.lists[0].tracks[0].artists, ["Ā"]);
+    // A library XML in UTF-16 without BOM used to fall through to the text readers.
+    let p = write_tmp(&dir, "lib.xml", &utf16le(&library_xml(), false));
+    let r = read_playlist_file(&p, &no_cancel()).unwrap();
+    assert_eq!(r.kind, SourceKind::AppleLibrary);
+    assert_eq!(r.lists.len(), 2);
+}
+
+#[test]
+fn two_songs_named_like_headers_are_a_text_list() {
+    let r = read_playlist_text("Name\nIris\n", &no_cancel()).unwrap();
+    assert_eq!(r.kind, SourceKind::PlainText);
+    let titles: Vec<_> = r.lists[0].tracks.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["Name", "Iris"]);
+}
+
+#[test]
+fn same_title_with_other_id_or_length_is_not_merged() {
+    let csv = format!(
+        "Track URI,Track Name,Artist Name(s),Duration (ms)\n\
+         spotify:track:{ID},Intro,Band,60000\n\
+         spotify:track:{ID},Intro,Band,60000\n\
+         spotify:track:{ID},Intro,Band,95000\n\
+         spotify:track:0000000000000000000001,Intro,Band,60000\n"
+    );
+    let r = read_playlist_text(&csv, &no_cancel()).unwrap();
+    assert_eq!(r.lists[0].tracks.len(), 3);
+    assert!(r.warnings.contains(&FileWarning::DuplicatesMerged(1)));
+}
+
+#[test]
+fn unclosed_quote_after_a_header_is_a_broken_csv() {
+    let r = read_playlist_text("title,artist\n\"Oops,Band\nA,B\nC,D\n", &no_cancel());
+    assert_eq!(r.err(), Some(FileError::Malformed));
+}

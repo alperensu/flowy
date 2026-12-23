@@ -103,24 +103,22 @@ fn scan_records(
             *field_chars += 1;
         }
     };
-    let mut finish = |record: &mut Vec<String>,
-                      field: &mut String,
-                      keep: bool|
-     -> Result<(), FileError> {
-        if keep {
-            record.push(std::mem::take(field));
-        }
-        let blank = record.len() == 1 && record[0].trim().is_empty();
-        if blank {
-            record.clear();
-            return Ok(());
-        }
-        count += 1;
-        if count > max_records {
-            return Err(FileError::TooComplex);
-        }
-        on_record(std::mem::take(record))
-    };
+    let mut finish =
+        |record: &mut Vec<String>, field: &mut String, keep: bool| -> Result<(), FileError> {
+            if keep {
+                record.push(std::mem::take(field));
+            }
+            let blank = record.len() == 1 && record[0].trim().is_empty();
+            if blank {
+                record.clear();
+                return Ok(());
+            }
+            count += 1;
+            if count > max_records {
+                return Err(FileError::TooComplex);
+            }
+            on_record(std::mem::take(record))
+        };
     while let Some(c) = chars.next() {
         raw_chars += 1;
         if in_quotes {
@@ -270,9 +268,7 @@ pub(super) fn read_table(
             // First record: the header.
             match columns(&row) {
                 Some(c) if c.has_evidence() || hint => {
-                    header_uri = c
-                        .uri
-                        .is_some_and(|u| row[u].to_lowercase().contains("uri"));
+                    header_uri = c.uri.is_some_and(|u| row[u].to_lowercase().contains("uri"));
                     cols = Some(c);
                 }
                 _ => {
@@ -401,7 +397,11 @@ mod tests {
 
     #[test]
     fn unrecognised_header_is_none_not_error() {
-        assert!(read_table("a,b,c\n1,2,3\n", &lim(), false).unwrap().is_none());
+        assert!(
+            read_table("a,b,c\n1,2,3\n", &lim(), false)
+                .unwrap()
+                .is_none()
+        );
         assert!(read_table("", &lim(), false).unwrap().is_none());
     }
 
@@ -417,7 +417,10 @@ mod tests {
         };
         assert_eq!(read_table(&csv, &small, false), Err(FileError::TooComplex));
         let runaway = format!("title,artist\n\"{}", "x".repeat(MAX_FIELD_RAW_CHARS + 10));
-        assert_eq!(read_table(&runaway, &lim(), false), Err(FileError::Malformed));
+        assert_eq!(
+            read_table(&runaway, &lim(), false),
+            Err(FileError::Malformed)
+        );
         // A quote that never closes would swallow every later line into one song.
         assert_eq!(
             read_table("title,artist\n\"abc,def\nghi\nnext,song\n", &lim(), false),

@@ -692,10 +692,98 @@ mod tests {
             max_list_tracks: 2,
             ..FormatLimits::default()
         };
-        let many = library(&track(1, "A", "x", ""), &pl("1", &[1, 1, 1, 1], ""));
+        let four: String = (1..=4)
+            .map(|i| track(i, &format!("T{i}"), "x", ""))
+            .collect();
+        let many = library(&four, &pl("1", &[1, 2, 3, 4], ""));
         let lib = read(many.as_bytes(), &cut, &AtomicBool::new(false)).unwrap();
         assert_eq!(lib.lists[0].tracks.len(), 2);
-        assert_eq!(lib.truncated_lists.len(), 1);
+        assert_eq!(lib.truncated_lists, [("1".to_owned(), 4)]);
+    }
+
+    #[test]
+    fn repeated_references_to_one_long_song_cost_one_copy() {
+        // ~100k references to one record of maximal text: the copies are charged against
+        // the output budget, so duplicates must be dropped BEFORE copying.
+        let long = "x".repeat(300);
+        let ids = vec![1i64; 100_000];
+        let xml = library(&track(1, &long, &long, ""), &pl("L", &ids, ""));
+        let tiny = FormatLimits {
+            max_output_bytes: 2_000,
+            ..FormatLimits::default()
+        };
+        let lib = read(xml.as_bytes(), &tiny, &AtomicBool::new(false)).unwrap();
+        assert_eq!(lib.lists[0].tracks.len(), 1);
+        assert_eq!(lib.merged, 99_999);
+    }
+
+    #[test]
+    fn output_budget_stops_many_lists_pointing_at_the_same_songs() {
+        let long = "x".repeat(300);
+        let songs: String = (1..=50).map(|i| track(i, &long, &long, "")).collect();
+        let ids: Vec<i64> = (1..=50).collect();
+        let lists: String = (0..40).map(|i| pl(&format!("L{i}"), &ids, "")).collect();
+        let xml = library(&songs, &lists);
+        let tiny = FormatLimits {
+            max_output_bytes: 100_000,
+            ..FormatLimits::default()
+        };
+        assert_eq!(
+            read(xml.as_bytes(), &tiny, &AtomicBool::new(false)).err(),
+            Some(FileError::TooComplex)
+        );
+    }
+
+    #[test]
+    fn nested_plist_elements_count_toward_the_depth_limit() {
+        let nested = format!(
+            "{HEAD}{}{}",
+            "<plist>".repeat(100_000),
+            "</plist>".repeat(100_000)
+        );
+        let err = run(&nested).err();
+        assert!(
+            matches!(err, Some(FileError::Malformed | FileError::TooComplex)),
+            "{err:?}"
+        );
+        let deep = format!(
+            "{HEAD}<key>X</key>{}1{}</dict></plist>",
+            "<array>".repeat(60),
+            "</array>".repeat(60)
+        );
+        assert_eq!(run(&deep).err(), Some(FileError::TooComplex));
+    }
+
+    #[test]
+    fn a_huge_text_event_is_cut_while_reading_not_after() {
+        // An endless text node: the old reader kept collecting it (until memory ran out).
+        // The guard stops the stream shortly after the run limit.
+        struct Endless {
+            head: std::io::Cursor<Vec<u8>>,
+            served: usize,
+        }
+        impl Read for Endless {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                let n = self.head.read(out)?;
+                if n > 0 {
+                    return Ok(n);
+                }
+                self.served += out.len();
+                assert!(self.served < 4 * 1024 * 1024, "read {} bytes", self.served);
+                out.fill(b'a');
+                Ok(out.len())
+            }
+        }
+        let head = format!("{HEAD}<key>Tracks</key><string>").into_bytes();
+        let src = std::io::BufReader::with_capacity(
+            64 * 1024,
+            Endless {
+                head: std::io::Cursor::new(head),
+                served: 0,
+            },
+        );
+        let err = read(src, &FormatLimits::default(), &AtomicBool::new(false)).err();
+        assert_eq!(err, Some(FileError::TooComplex));
     }
 
     #[test]

@@ -68,7 +68,9 @@ fn utf16_strict(bytes: &[u8], big_endian: bool) -> Option<String> {
             u16::from_le_bytes([p[0], p[1]])
         }
     });
-    char::decode_utf16(units).collect::<Result<String, _>>().ok()
+    char::decode_utf16(units)
+        .collect::<Result<String, _>>()
+        .ok()
 }
 
 /// True for bytes of a UTF-16 text file (BOM).

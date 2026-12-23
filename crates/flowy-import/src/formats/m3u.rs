@@ -173,7 +173,13 @@ mod tests {
 
     #[test]
     fn lf_crlf_and_lone_cr_line_ends_read_the_same() {
-        let body = ["#EXTM3U", "#EXTINF:100,A - One", "a.mp3", "#EXTINF:200,B - Two", "b.mp3"];
+        let body = [
+            "#EXTM3U",
+            "#EXTINF:100,A - One",
+            "a.mp3",
+            "#EXTINF:200,B - Two",
+            "b.mp3",
+        ];
         for sep in ["\n", "\r\n", "\r"] {
             let m = read(&body.join(sep), &FormatLimits::default()).unwrap();
             assert_eq!(m.tracks.len(), 2, "{sep:?}");
