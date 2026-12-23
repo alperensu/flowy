@@ -1157,6 +1157,9 @@ impl Shell {
     pub fn apply(&mut self, ev: CoreEvent) {
         // Canlı LAN eşitleme: çalan bilgisi ve kitaplık değişikliği (yalnız bellek işi).
         crate::lan_live::on_core_event(&ev);
+        // Mini oynatıcı oyun modunda da güncel kalır: kendi durumunu doğrudan olaylardan alır.
+        #[cfg(not(target_os = "android"))]
+        crate::mini_player::core_event(&ev);
         // Sayfalar (sözler, beğeni, çalan satır) ayrı durumda; Shell'e geri çağırmaz.
         crate::pages::controller::with_pages(|p| p.on_core_event(&ev));
         match ev {
@@ -1376,6 +1379,19 @@ impl Shell {
             // Kapaksız şarkı: önceki şarkının vurgusu ve zemini kalmasın.
             _ => self.clear_images(),
         }
+        #[cfg(not(target_os = "android"))]
+        self.request_mini_cover();
+    }
+
+    /// Mini oynatıcı açıksa ve küçük kapak ona yetmiyorsa çalan şarkının büyük kapağını ister.
+    #[cfg(not(target_os = "android"))]
+    pub fn request_mini_cover(&self) {
+        if let (Some(loader), Some(t)) = (&self.images, &self.track)
+            && crate::mini_player::cover_px().is_some_and(|px| px > crate::images::COVER_PX)
+            && let Some(cover) = t.best_thumbnail(crate::images::MINI_COVER_PX)
+        {
+            loader.request(&self.key, &cover.url, ImageKind::Mini);
+        }
     }
 
     fn clear_images(&mut self) {
@@ -1398,6 +1414,13 @@ impl Shell {
         if res.key != self.key {
             return;
         }
+        #[cfg(not(target_os = "android"))]
+        if matches!(res.kind, ImageKind::Cover | ImageKind::Mini) {
+            crate::mini_player::on_cover(&res.key, res.buffer.as_ref());
+        }
+        if res.kind == ImageKind::Mini {
+            return;
+        }
         if let ImageKind::Background(px) = res.kind
             && self.prefs.background_px != Some(px)
             && px != FULLSCREEN_BG_PX
@@ -1416,13 +1439,15 @@ impl Shell {
                     self.release_accent();
                 }
                 // Yalnız tam ekran sözler için istenen zemin: kapak zemini etkilenmez.
-                ImageKind::Background(_) => {}
+                ImageKind::Background(_) | ImageKind::Mini => {}
             }
             return;
         };
         let img = Image::from_rgba8(buf);
         match res.kind {
             ImageKind::Cover => self.show_cover(res.key, img, res.accent),
+            // Yukarıda mini oynatıcıya verildi.
+            ImageKind::Mini => {}
             ImageKind::Background(px) => {
                 // Tam ekran sözlerin zemini kapak zemini kapalıyken de istenir.
                 ui.global::<NowState>()

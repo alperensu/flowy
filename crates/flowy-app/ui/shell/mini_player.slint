@@ -1,157 +1,870 @@
-import { Theme, Motion, Animations } from "../theme.slint";
-import { IconButton, PlayButton } from "../components/buttons.slint";
-import { Slider } from "../components/slider.slint";
-import { Marquee } from "../components/marquee.slint";
+import { Theme, Motion, Animations, Settings } from "../theme.slint";
 
 export { Animations }
 
+// Mini oynatıcının kapaktan türeyen renkleri (Rust: src/cards/color.rs).
+export struct MiniColors {
+    ground: color,
+    ink: color,
+    secondary: color,
+    // Dalganın çalınmamış kısmı ve ses yolu.
+    remaining: color,
+    // Dalganın çalınmış kısmı ve dolu kalp.
+    played: color,
+    // Üzerine gelinen düğme.
+    hover: color,
+    // Kapaksız şarkının kapak alanı.
+    plate: color,
+    brand: color,
+    border: color,
+}
+
+// 28×28 simge düğmesi. Fareyle tıklamak odağı çalmaz; halka yalnız klavye odağında görünür.
+component MiniButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> icon-size: 16px;
+    in property <MiniColors> colors;
+    in property <color> icon-color: root.colors.ink;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    // Denetimler görünmüyorken fare ve dokunma işlemez; klavye her zaman ulaşır.
+    in property <bool> reachable: true;
+    in property <bool> toggled;
+    in property <bool> is-toggle;
+    out property <bool> focused: focus.has-focus;
+    out property <bool> hovered: touch.has-hover && root.reachable;
+    callback clicked();
+    callback menu();
+
+    width: 28px;
+    height: 28px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.is-toggle;
+    accessible-checked: root.toggled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    Rectangle {
+        border-radius: root.filled ? self.width / 2 : 6px;
+        background: root.filled ? root.colors.ink : root.colors.hover;
+        opacity: root.filled ? (root.enabled ? 1 : 0.4) : root.hovered && root.enabled ? 1 : 0;
+        animate opacity {
+            duration: root.hovered ? Motion.hover-in : Motion.hover-out;
+            easing: Motion.ease;
+        }
+    }
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: root.filled ? root.colors.ground : root.icon-color;
+        // Dolu düğmede yalnız daire solar; simge koyu kalır ki okunsun.
+        opacity: root.enabled || root.filled ? 1 : 0.4;
+    }
+    touch := TouchArea {
+        enabled: root.reachable;
+        clicked => { if root.enabled { root.clicked(); } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.menu(); }
+        }
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == Key.Return && !e.modifiers.alt && !e.modifiers.control {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        // Dolu düğmede halka 2 piksel dışarıda, diğerlerinde içeride.
+        if focus.has-focus: Rectangle {
+            x: root.filled ? -4px : 0px;
+            y: self.x;
+            width: root.width - 2 * self.x;
+            height: root.height - 2 * self.y;
+            border-width: 2px;
+            border-color: root.colors.ink;
+            border-radius: root.filled ? self.width / 2 : 6px;
+        }
+    }
+}
+
+// Tek satır yazı: tasarımdaki satır kutusunun ortasına oturur.
+component Line inherits Text {
+    font-family: Theme.font-text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Masaüstü mini oynatıcı. Üç boy aynı öğeleri kullanır, yalnız yerleri değişir; bu yüzden boy
+// değişince hiçbir öğe yeniden kurulmaz. Bütün ölçüler tasarım sözleşmesindendir ve tam sayıdır.
 export component MiniPlayer inherits Window {
     title: @tr("Flowy · Mini oynatıcı");
-    width: 320px;
-    height: 126px;
     // İlk gösterimden itibaren üstte (winit çağrısı pencere kurulmadan önce işe yaramıyordu).
     always-on-top: true;
-    background: Theme.bg;
+    no-frame: true;
+    background: root.colors.ground;
     default-font-family: Theme.font-text;
-    in property <string> track-title: @tr("Şu an bir şey çalmıyor");
+    preferred-width: root.w;
+    preferred-height: root.h;
+
+    // 0 şerit, 1 normal, 2 büyük.
+    in property <int> size: 1;
+    in property <MiniColors> colors: {
+        ground: #3c2a13, ink: #fbf2e7, secondary: #aea090, remaining: #756653, played: #e7bc80,
+        hover: #5b4a35, plate: #4b3a24, brand: #e6b980, border: #624f3d,
+    };
+    // Sistem köşesi yoksa (Windows 10) kare pencere ve içeride 1 piksel kenar.
+    in property <bool> square;
+
+    in property <string> track-title;
     in property <string> artist;
-    in property <image> cover;
     in property <bool> has-track;
     in property <bool> is-playing;
+    in property <bool> liked;
     in property <bool> seekable;
+    in property <float> volume;
+
+    // Kapak: iki katman çapraz geçer. Görüntü kapak alanının tam piksel boyunda gelir.
+    in property <image> cover-a;
+    in property <image> cover-b;
+    in property <bool> cover-show-b;
+    in property <bool> has-cover;
+    // Kapaksız şarkıda kapak alanındaki çubuklar; boşsa Flowy işareti.
+    in property <string> cover-bars;
+
+    // Yuva: söz, durum ya da zaman. Simge 0 yok, 1 duraklatıldı, 2 çevrimdışı.
+    in property <string> slot-text;
+    in property <int> slot-icon;
+    in property <bool> slot-lyric;
+    // Şeritte sağdaki kısa metin (zaman ya da "Yükleniyor").
+    in property <string> strip-text;
+
+    // Dalga. `wave-rev` değişince yollar yeniden istenir; ikinci değer 0..1 yükselmedir.
+    in property <bool> has-wave;
+    in property <int> wave-rev;
+    in property <bool> wave-up: true;
+    pure callback wave-path(int, float) -> string;
+    pure callback edge-path(int, float) -> string;
+    // Çalınan kısmın sağ sınırı (tam çubuk) ve düz çizginin oranı.
+    in property <length> played-right;
     in property <float> progress;
+    in property <bool> loading;
+    in property <string> position-text;
+    // İmleç dalganın üstündeyken o çubuğun yeri ve o anın zamanı (Rust yazar).
+    in property <length> pointer-bar-x;
+    in property <length> pointer-bar-w;
+    in property <string> pointer-text;
+
+    // Geçişler: yazının görünmesi ve boy değişirken içeriği örten zemin.
+    in property <bool> text-shown: true;
+    in property <bool> covered;
+
     callback previous();
     callback toggle-play();
     callback next();
-    callback seek(float);
+    callback toggle-like();
     callback open-main();
+    callback next-size();
+    callback close-mini();
+    callback menu();
+    // Ses 0..1; ikinci değer kalıcı yazmayı ister.
+    callback set-volume(float, bool);
+    callback nudge-volume(int);
+    callback wave-pointer(length);
+    callback wave-seek(length);
+    callback seek-step(int);
+    callback drag-begin(length, length);
+    callback drag-move();
+    callback drag-end();
 
-    VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
-        HorizontalLayout {
-            spacing: 12px;
-            cov-box := Rectangle {
-                width: 48px;
-                height: 48px;
-                border-radius: Theme.r-cover-s;
-                clip: true;
-                background: Theme.hover;
-                property <image> cov-a;
-                property <image> cov-b;
-                property <bool> show-b;
-                property <image> cur-cover: root.cover;
-                init => { self.cov-a = root.cover; }
-                changed cur-cover => {
-                    if self.cur-cover.width == 0 { return; }
-                    if self.show-b { self.cov-a = self.cur-cover; } else { self.cov-b = self.cur-cover; }
-                    self.show-b = !self.show-b;
+    out property <bool> lively: Animations.level >= 2 && !Theme.lite;
+    property <float> ts: min(1.1, Settings.text-scale);
+    property <bool> strip: root.size == 0;
+    property <bool> large: root.size == 2;
+    property <length> w: root.strip ? 320px : root.large ? 280px : 344px;
+    property <length> h: root.strip ? 56px : root.large ? 336px : 104px;
+    // Kapak.
+    property <length> cw: root.strip ? 56px : root.large ? 280px : 104px;
+    property <length> ch: root.strip ? 56px : root.large ? 232px : 104px;
+    // Metin sütunu.
+    property <length> tx: root.strip ? 66px : root.large ? 16px : 116px;
+    property <length> tw: root.strip ? 246px : root.large ? 248px : 216px;
+    // Denetim sırası.
+    property <length> by: root.strip ? 1px : root.large ? 295px : 47px;
+    property <length> vol-x: root.strip ? 62px : root.large ? 14px : 112px;
+    property <length> vol-w: root.strip || root.large ? 250px : 220px;
+    // Büyük boyda dalga kapağın alt kenarından sarkar.
+    property <bool> hanging: root.large && root.has-wave && root.has-cover;
+
+    // Denetimler görünür mü: üzerine gelme, klavye odağı ya da açık ses ayarı.
+    property <bool> keyboard: b-like.focused || b-prev.focused || b-play.focused || b-next.focused
+        || b-vol.focused || wave-focus.has-focus || b-home.focused || b-size.focused || b-close.focused;
+    property <bool> wanted: base.has-hover || root.keyboard || root.volume-open;
+    property <bool> active;
+    // Dalganın üstünde ya da sürüklerken yuva o anın zamanını gösterir.
+    property <bool> scrubbing: (wave.has-hover || wave.pressed) && root.seekable && !root.volume-open;
+    property <bool> controls-on: root.active && !root.volume-open && !(root.scrubbing && !root.keyboard);
+    property <bool> volume-open;
+    // Düğmenin adı: 300 ms bekler, düğmeden düğmeye geçerken beklemez.
+    property <bool> hinting;
+    property <string> pointed-hint: b-like.hovered ? b-like.label : b-prev.hovered ? b-prev.label
+        : b-play.hovered ? b-play.label : b-next.hovered ? b-next.label : b-vol.hovered ? b-vol.label
+        : b-home.hovered ? b-home.label : b-size.hovered ? b-size.label : b-close.hovered ? b-close.label : "";
+    property <length> hint-x: b-like.hovered ? b-like.x : b-prev.hovered ? b-prev.x
+        : b-play.hovered ? b-play.x : b-next.hovered ? b-next.x : b-vol.hovered ? b-vol.x
+        : b-home.hovered ? b-home.x : b-size.hovered ? b-size.x : b-close.x;
+    property <string> hint: root.hinting ? root.pointed-hint : "";
+    // Şeritte dalganın üstündeyken sağdaki zaman o anın zamanıdır.
+    property <string> strip-shown: root.scrubbing ? root.pointer-text : root.strip-text;
+
+    changed wanted => {
+        if root.wanted { root.active = true; }
+    }
+    changed pointed-hint => {
+        if root.pointed-hint == "" { root.hinting = false; }
+    }
+    Timer {
+        interval: 400ms;
+        running: root.active && !root.wanted;
+        triggered => { root.active = false; }
+    }
+    Timer {
+        interval: 300ms;
+        running: root.pointed-hint != "" && !root.hinting;
+        triggered => { root.hinting = true; }
+    }
+    volume-timer := Timer {
+        interval: 2s;
+        running: root.volume-open && !volume-touch.pressed;
+        triggered => { root.volume-open = false; }
+    }
+
+    // Klavye odağını düğmelerden kaldırır (kısayollar çalışmaya devam eder).
+    public function release-keys() { keys.focus(); }
+
+    animate background { duration: root.lively ? 180ms : 0ms; easing: Motion.ease; }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: root.w;
+        height: root.h;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.modifiers.alt || e.modifiers.control || e.modifiers.meta { return reject; }
+            if e.text == " " {
+                if !e.repeat && root.has-track { root.toggle-play(); }
+                return accept;
+            }
+            if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                root.volume-open = true;
+                volume-timer.restart();
+                root.nudge-volume(e.text == Key.UpArrow ? 1 : -1);
+                return accept;
+            }
+            if e.text == Key.Escape && root.volume-open {
+                root.volume-open = false;
+                return accept;
+            }
+            if e.text == Key.Menu || (e.modifiers.shift && e.text == Key.F10) {
+                root.menu();
+                return accept;
+            }
+            reject
+        }
+
+        // Düğme ve dalga dışındaki her yer sürükler; çift tıklama Flowy'yi açar.
+        base := TouchArea {
+            property <bool> dragging;
+            width: root.w;
+            height: root.h;
+            moved => {
+                if !self.pressed { return; }
+                if !self.dragging && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
+                    self.dragging = true;
+                    root.drag-begin(self.pressed-x, self.pressed-y);
                 }
-                Image {
-                    source: @image-url("../icons/music.svg");
-                    width: 20px;
-                    height: 20px;
-                    colorize: Theme.text-2;
-                    opacity: root.cover.width == 0 ? 1 : 0;
-                    animate opacity { duration: Motion.song; easing: Motion.ease; }
+                if self.dragging { root.drag-move(); }
+            }
+            double-clicked => { if !self.dragging { root.open-main(); } }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.menu(); }
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.dragging {
+                    self.dragging = false;
+                    root.drag-end();
+                }
+            }
+            scroll-event(e) => {
+                if e.delta-y == 0 { return reject; }
+                root.volume-open = true;
+                volume-timer.restart();
+                root.nudge-volume(e.delta-y > 0 ? 1 : -1);
+                accept
+            }
+
+            // --- Kapak ---
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: root.cw;
+                height: root.ch;
+                background: root.colors.plate;
+                clip: true;
+                if !root.has-cover && root.cover-bars != "": Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.cw / 1px;
+                    viewbox-height: root.ch / 1px;
+                    commands: root.cover-bars;
+                    fill: root.colors.played;
+                }
+                if !root.has-cover && root.cover-bars == "": Image {
+                    width: round(min(root.cw, root.ch) / 1px * 0.495) * 1px;
+                    height: self.width;
+                    source: @image-url("../brand/flowy-mark-mono.svg");
+                    colorize: root.has-track ? root.colors.secondary : root.colors.brand;
                 }
                 for i in 2: Image {
-                    property <bool> current: (i == 1) == cov-box.show-b && root.cover.width > 0;
-                    property <bool> elastic: !Theme.lite && Animations.jelly && Animations.song-ms > 0;
-                    source: i == 0 ? cov-box.cov-a : cov-box.cov-b;
-                    width: cov-box.width * (self.current || !self.elastic ? 1 : 0.78);
-                    height: cov-box.height * (self.current || !self.elastic ? 1 : 0.50);
-                    property <length> drift: self.current || !self.elastic ? 0px : (i == 0 ? -6px : 6px);
-                    x: (cov-box.width - self.width) / 2 + self.drift;
-                    y: (cov-box.height - self.height) / 2;
-                    opacity: self.current && self.source.width > 0 ? 1 : 0;
-                    image-fit: ImageFit.cover;
-                    animate width, height, drift { duration: Motion.song; easing: self.current ? Motion.spring : Motion.squash; }
-                    animate opacity { duration: Motion.song; easing: Motion.ease; }
+                    width: 100%;
+                    height: 100%;
+                    source: i == 0 ? root.cover-a : root.cover-b;
+                    image-fit: fill;
+                    opacity: root.has-cover && (i == 1) == root.cover-show-b ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: root.lively ? 180ms : 0ms; easing: Motion.ease; }
                 }
             }
-            meta := Rectangle {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                height: 48px;
-                clip: true;
-                property <string> key: root.track-title + "\n" + root.artist;
-                property <string> title-a;
-                property <string> title-b;
-                property <string> artist-a;
-                property <string> artist-b;
-                property <bool> show-b;
-                init => {
-                    self.title-a = root.track-title;
-                    self.artist-a = root.artist;
+
+            // --- Dalga (çizim) ---
+            waves := Rectangle {
+                property <float> rise: root.wave-up ? 1 : 0;
+                property <string> bars: root.has-wave ? root.wave-path(root.wave-rev, self.rise) : "";
+                width: root.w;
+                height: root.h;
+                animate rise {
+                    duration: !root.lively ? 0ms : root.wave-up ? 200ms : 120ms;
+                    easing: Motion.ease;
                 }
-                changed key => {
-                    if self.show-b {
-                        self.title-a = root.track-title;
-                        self.artist-a = root.artist;
-                    } else {
-                        self.title-b = root.track-title;
-                        self.artist-b = root.artist;
-                    }
-                    self.show-b = !self.show-b;
+                if root.hanging: Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.w / 1px;
+                    viewbox-height: root.h / 1px;
+                    commands: root.edge-path(root.wave-rev, waves.rise);
+                    fill: root.background;
                 }
-                for i in 2: layer := Rectangle {
-                    property <bool> current: (i == 1) == meta.show-b;
-                    width: meta.width;
-                    height: meta.height;
-                    y: self.current || Animations.song-ms == 0 ? 0px : (i == 0 ? -15px : 15px);
-                    opacity: self.current ? 1 : 0;
-                    animate y { duration: Motion.song; easing: Motion.spring; }
-                    animate opacity { duration: self.current ? Motion.song : Motion.quick(Motion.song); easing: Motion.ease; }
-                    VerticalLayout {
-                        alignment: center;
-                        Marquee {
-                            text: layer.current ? root.track-title : (i == 0 ? meta.title-a : meta.title-b);
-                            font-size: Theme.fs-15;
-                            text-color: Theme.text;
-                            playing: layer.current && root.is-playing;
-                        }
-                        Text {
-                            text: layer.current ? root.artist : (i == 0 ? meta.artist-a : meta.artist-b);
-                            font-size: Theme.fs-12;
-                            color: Theme.text-2;
-                            overflow: elide;
-                        }
+                if root.large && !root.hanging: Rectangle {
+                    x: 0px;
+                    y: 204px;
+                    width: root.w;
+                    height: 29px;
+                    background: root.background;
+                }
+                if root.has-wave: Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.w / 1px;
+                    viewbox-height: root.h / 1px;
+                    commands: waves.bars;
+                    fill: root.colors.remaining;
+                }
+                // Çalınan kısım aynı yoldur, yalnız tam çubuk sınırında kırpılır.
+                if root.has-wave: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: root.played-right;
+                    height: 100%;
+                    clip: true;
+                    Path {
+                        x: 0px;
+                        y: 0px;
+                        width: root.w;
+                        height: root.h;
+                        viewbox-width: root.w / 1px;
+                        viewbox-height: root.h / 1px;
+                        commands: waves.bars;
+                        fill: root.is-playing ? root.colors.played : root.colors.secondary;
                     }
                 }
+                if root.has-wave && root.scrubbing: pointed-bar := Rectangle {
+                    x: root.pointer-bar-x;
+                    y: 0px;
+                    width: root.pointer-bar-w;
+                    height: 100%;
+                    clip: true;
+                    Path {
+                        x: -pointed-bar.x;
+                        y: 0px;
+                        width: root.w;
+                        height: root.h;
+                        viewbox-width: root.w / 1px;
+                        viewbox-height: root.h / 1px;
+                        commands: waves.bars;
+                        fill: root.colors.ink;
+                    }
+                }
+                // Dalga yoksa düz çizgi; sahte dalga çizilmez.
+                if !root.has-wave: flat := Rectangle {
+                    x: root.tx;
+                    y: root.strip ? 42px : root.large ? 220px : 88px;
+                    width: root.tw;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: root.colors.remaining;
+                    clip: root.loading;
+                    if !root.loading && root.progress > 0: Rectangle {
+                        x: 0px;
+                        width: flat.width * root.progress;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: root.is-playing ? root.colors.played : root.colors.secondary;
+                    }
+                    // Yükleniyor: 60 piksellik parça soldan sağa. Hareket kapalıyken çizilmez.
+                    if root.loading && root.lively: Rectangle {
+                        property <float> phase: mod(animation-tick(), 1200ms) / 1200ms;
+                        x: -60px + (flat.width + 60px) * self.phase;
+                        width: 60px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: root.colors.secondary;
+                    }
+                    if root.scrubbing: Rectangle {
+                        x: max(0px, min(flat.width - 3px, wave.mouse-x - 1.5px));
+                        width: 3px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: root.colors.ink;
+                    }
+                }
             }
-        }
-        HorizontalLayout {
-            alignment: center;
-            spacing: 10px;
-            IconButton {
-                icon: @image-url("../icons/skip-back-fill.svg");
-                label: @tr("Önceki");
+
+            // --- Metin ---
+            Rectangle {
+                width: root.w;
+                height: root.h;
+                opacity: root.text-shown ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: root.lively ? 120ms : 0ms; easing: Motion.ease; }
+
+                // Şeritte ad satırı ile denetimler aynı yeri paylaşır.
+                titles := Rectangle {
+                    property <bool> shown: !root.strip || (!root.controls-on && !root.volume-open);
+                    width: root.w;
+                    height: root.h;
+                    opacity: self.shown ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity {
+                        delay: root.lively && titles.shown ? 90ms : 0ms;
+                        duration: !root.lively ? 0ms : titles.shown ? 90ms : 60ms;
+                    }
+
+                    strip-time := Line {
+                        property <length> fit: !root.strip || self.text == "" ? 0px : ceil(self.preferred-width / 1px) * 1px;
+                        x: 312px - self.width;
+                        y: 5px;
+                        width: self.fit;
+                        height: 21px;
+                        visible: root.strip;
+                        text: root.strip-shown;
+                        font-size: 12px * root.ts;
+                        color: root.colors.secondary;
+                        horizontal-alignment: right;
+                        overflow: clip;
+                    }
+                    if root.strip && root.slot-icon > 0: Image {
+                        x: strip-time.x - (strip-time.width > 0px ? 22px : 14px);
+                        y: 9px;
+                        width: 14px;
+                        height: 14px;
+                        source: root.slot-icon == 1 ? @image-url("../icons/mini-pause.svg") : @image-url("../icons/wifi-off.svg");
+                        colorize: root.colors.secondary;
+                    }
+                    title-box := Rectangle {
+                        property <length> room: !root.strip ? root.tw
+                            : 246px - strip-time.width - (root.slot-icon > 0 ? 18px : 0px) - (strip-time.width > 0px ? 14px : 0px);
+                        property <length> full: ceil(title-measure.preferred-width / 1px) * 1px + 2px;
+                        property <length> hidden-part: max(0px, self.full - self.width);
+                        property <bool> pointed: base.has-hover && !root.strip && self.hidden-part > 0px
+                            && base.mouse-y >= self.y && base.mouse-y < self.y + self.height
+                            && base.mouse-x >= self.x && base.mouse-x < self.x + self.width;
+                        property <bool> sliding;
+                        x: root.tx;
+                        y: root.strip ? 5px : root.large ? 242px : 9px;
+                        width: min(self.room, self.full);
+                        height: root.large ? 24px : 20px;
+                        clip: true;
+                        // Uzun ad: üzerine gelince bir kez kayar (40 piksel/saniye), sonra başa döner.
+                        changed pointed => {
+                            if self.pointed && root.lively { self.sliding = true; }
+                        }
+                        Timer {
+                            interval: title-box.hidden-part / 40px * 1s + 900ms;
+                            running: title-box.sliding;
+                            triggered => { title-box.sliding = false; }
+                        }
+                        title-measure := Line {
+                            visible: false;
+                            accessible-role: none;
+                            text: root.track-title;
+                            font-size: title-line.font-size;
+                            font-weight: 650;
+                        }
+                        title-line := Line {
+                            x: title-box.sliding ? -title-box.hidden-part : 0px;
+                            width: title-box.sliding ? title-box.full : title-box.width;
+                            height: 100%;
+                            text: root.track-title;
+                            font-size: (root.strip ? 14px : root.large ? 17px : 15px) * root.ts;
+                            font-weight: 650;
+                            color: root.colors.ink;
+                            animate x {
+                                duration: title-box.sliding ? title-box.hidden-part / 40px * 1s : 0ms;
+                                easing: linear;
+                            }
+                        }
+                    }
+                    Line {
+                        property <length> strip-room: title-box.room - title-box.width - 6px;
+                        property <bool> hinted: !root.strip && root.hint != "";
+                        x: root.strip ? root.tx + title-box.width + 6px : root.tx;
+                        y: root.strip ? 5px : root.large ? 266px : 29px;
+                        width: root.strip ? max(0px, self.strip-room) : root.tw;
+                        height: root.strip ? 21px : root.large ? 18px : 16px;
+                        visible: !root.strip || (root.has-track && self.strip-room > 36px);
+                        // Düğmenin adı ayrı pencere açmadan bu satırda görünür.
+                        text: self.hinted ? root.hint : root.artist;
+                        font-size: (root.large ? 13px : 12px) * root.ts;
+                        font-weight: self.hinted ? 600 : 400;
+                        color: self.hinted ? root.colors.ink : root.colors.secondary;
+                    }
+                }
+
+                // Ortak yuva: söz, durum ya da zaman.
+                slot := Rectangle {
+                    property <bool> shown: !root.strip && !root.controls-on && !root.volume-open;
+                    property <bool> lyric: root.slot-lyric && !root.scrubbing;
+                    property <int> icon: root.scrubbing ? 0 : root.slot-icon;
+                    x: root.tx;
+                    y: root.large ? 289px : 47px;
+                    width: root.tw;
+                    height: root.large ? 40px : 28px;
+                    opacity: self.shown ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity {
+                        delay: root.lively && slot.shown ? 90ms : 0ms;
+                        duration: !root.lively ? 0ms : slot.shown ? 90ms : 60ms;
+                    }
+                    if slot.icon > 0: Image {
+                        x: 0px;
+                        width: 14px;
+                        height: 14px;
+                        source: slot.icon == 1 ? @image-url("../icons/mini-pause.svg") : @image-url("../icons/wifi-off.svg");
+                        colorize: root.colors.secondary;
+                    }
+                    Line {
+                        x: slot.icon > 0 ? 18px : 0px;
+                        // İki satırlık söz 289–325 arasındadır; tek satır yuvanın ortasında kalır.
+                        y: root.large && slot.lyric && self.preferred-width > self.width ? -2px : 0px;
+                        width: slot.width - self.x;
+                        height: slot.height;
+                        text: root.scrubbing ? root.pointer-text : root.slot-text;
+                        font-size: (root.large ? 14px : 13px) * root.ts;
+                        color: slot.lyric ? root.colors.ink : root.colors.secondary;
+                        wrap: root.large && slot.lyric ? word-wrap : no-wrap;
+                    }
+                }
+            }
+
+            // --- Denetimler (sekme sırası: beğen, önceki, çal, sonraki, ses, dalga, pencere) ---
+            Rectangle {
+                width: root.w;
+                height: root.h;
+                opacity: root.controls-on ? 1 : 0;
+                animate opacity {
+                    delay: root.lively && root.controls-on ? 40ms : 0ms;
+                    duration: !root.lively ? 0ms : root.controls-on ? 80ms : 90ms;
+                }
+                b-like := MiniButton {
+                    x: root.strip ? 92px : root.large ? 14px : 112px;
+                    y: root.by;
+                    colors: root.colors;
+                    reachable: root.controls-on;
+                    enabled: root.has-track;
+                    icon: root.liked ? @image-url("../icons/mini-heart.svg") : @image-url("../icons/heart.svg");
+                    icon-color: root.liked ? root.colors.played : root.colors.ink;
+                    label: root.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
+                    is-toggle: true;
+                    toggled: root.liked;
+                    clicked => { root.toggle-like(); }
+                    menu => { root.menu(); }
+                }
+                b-prev := MiniButton {
+                    x: root.strip ? 122px : root.large ? 86px : 178px;
+                    y: root.by;
+                    colors: root.colors;
+                    reachable: root.controls-on;
+                    enabled: root.has-track;
+                    icon: @image-url("../icons/mini-skip-back.svg");
+                    label: @tr("Önceki");
+                    clicked => { root.previous(); }
+                    menu => { root.menu(); }
+                }
+                b-play := MiniButton {
+                    x: root.strip ? 152px : root.large ? 122px : 210px;
+                    y: root.large ? 291px : root.by;
+                    width: root.large ? 36px : 28px;
+                    height: self.width;
+                    icon-size: root.large ? 16px : 14px;
+                    filled: true;
+                    colors: root.colors;
+                    reachable: root.controls-on;
+                    enabled: root.has-track;
+                    icon: root.is-playing ? @image-url("../icons/mini-pause.svg") : @image-url("../icons/mini-play.svg");
+                    label: root.is-playing ? @tr("Duraklat") : @tr("Çal");
+                    clicked => { root.toggle-play(); }
+                    menu => { root.menu(); }
+                }
+                b-next := MiniButton {
+                    x: root.strip ? 182px : root.large ? 166px : 242px;
+                    y: root.by;
+                    colors: root.colors;
+                    reachable: root.controls-on;
+                    enabled: root.has-track;
+                    icon: @image-url("../icons/mini-skip-forward.svg");
+                    label: @tr("Sonraki");
+                    clicked => { root.next(); }
+                    menu => { root.menu(); }
+                }
+                b-vol := MiniButton {
+                    x: root.strip ? 212px : root.large ? 238px : 308px;
+                    y: root.by;
+                    colors: root.colors;
+                    reachable: root.controls-on;
+                    enabled: root.has-track;
+                    icon: root.volume < 0.005 ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
+                    label: @tr("Ses, %{}", round(root.volume * 100));
+                    clicked => {
+                        root.volume-open = true;
+                        volume-timer.restart();
+                    }
+                    menu => { root.menu(); }
+                }
+            }
+
+            // --- Ses ayarı ---
+            if root.volume-open: Rectangle {
+                x: root.vol-x;
+                y: root.by;
+                width: root.vol-w;
+                height: 28px;
+                accessible-role: slider;
+                accessible-label: @tr("Ses düzeyi");
+                accessible-value: round(root.volume * 100);
+                accessible-value-minimum: 0;
+                accessible-value-maximum: 100;
+                accessible-value-step: 5;
+                accessible-action-increment => { volume-timer.restart(); root.nudge-volume(1); }
+                accessible-action-decrement => { volume-timer.restart(); root.nudge-volume(-1); }
+                volume-line := Rectangle {
+                    x: 34px;
+                    y: 12px;
+                    width: root.vol-w - 74px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.colors.remaining;
+                    Rectangle {
+                        x: 0px;
+                        width: volume-line.width * root.volume;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: root.colors.ink;
+                    }
+                    Rectangle {
+                        x: volume-line.width * root.volume - 6px;
+                        y: -4px;
+                        width: 12px;
+                        height: 12px;
+                        border-radius: 6px;
+                        background: root.colors.ink;
+                    }
+                }
+                Line {
+                    x: root.vol-w - 38px;
+                    y: 6px;
+                    width: 38px;
+                    height: 16px;
+                    text: @tr("%{}", round(root.volume * 100));
+                    font-size: 12px * root.ts;
+                    font-weight: 600;
+                    color: root.colors.ink;
+                    horizontal-alignment: right;
+                    overflow: clip;
+                }
+            }
+            volume-touch := TouchArea {
+                property <length> span: root.vol-w - 74px;
+                function at() -> float { return max(0, min(1, (self.mouse-x - 6px) / self.span)); }
+                x: root.vol-x + 28px;
+                y: root.by;
+                width: self.span + 12px;
+                height: 28px;
+                enabled: root.volume-open;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        root.set-volume(self.at(), false);
+                    }
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                        root.set-volume(self.at(), true);
+                        volume-timer.restart();
+                    }
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up { root.menu(); }
+                }
+                moved => { if self.pressed { root.set-volume(self.at(), false); } }
+            }
+            if root.volume-open: MiniButton {
+                x: root.vol-x;
+                y: root.by;
+                colors: root.colors;
+                icon: root.volume < 0.005 ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
+                label: @tr("Ses ayarını kapat");
+                clicked => { root.volume-open = false; }
+                menu => { root.menu(); }
+            }
+
+            // --- Dalga (tıklama, sürükleme, klavye) ---
+            wave := TouchArea {
+                x: root.hanging ? 0px : root.tx;
+                y: root.strip ? 28px : root.large ? 204px : 76px;
+                width: root.hanging ? root.w : root.tw;
+                height: 28px;
                 enabled: root.has-track;
-                clicked => { root.previous(); }
+                accessible-role: slider;
+                accessible-label: @tr("Şarkı konumu");
+                accessible-enabled: root.seekable;
+                accessible-value: root.position-text;
+                accessible-action-increment => { root.seek-step(5); }
+                accessible-action-decrement => { root.seek-step(-5); }
+                changed has-hover => { if self.has-hover { root.wave-pointer(self.x + self.mouse-x); } }
+                changed mouse-x => { root.wave-pointer(self.x + self.mouse-x); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.seekable {
+                        root.wave-seek(self.x + self.mouse-x);
+                    }
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up { root.menu(); }
+                }
+                wave-focus := FocusScope {
+                    enabled: root.has-track;
+                    focus-on-click: false;
+                    key-pressed(e) => {
+                        if e.modifiers.alt || e.modifiers.control { return reject; }
+                        if e.text == Key.LeftArrow { root.seek-step(-5); return accept; }
+                        if e.text == Key.RightArrow { root.seek-step(5); return accept; }
+                        reject
+                    }
+                    if wave-focus.has-focus: Rectangle {
+                        border-width: 2px;
+                        border-color: root.colors.ink;
+                        border-radius: 6px;
+                    }
+                }
             }
-            PlayButton {
-                playing: root.is-playing;
-                enabled: root.has-track;
-                clicked => { root.toggle-play(); }
+
+            // --- Pencere düğmeleri: kapağın üstünde opak plaka ---
+            tools := Rectangle {
+                property <length> px: root.strip ? 12px : root.large ? 184px : 8px;
+                property <length> py: root.strip ? 12px : 8px;
+                // Şeritte boyut ve kapat denetim sırasındadır.
+                property <bool> row-on: root.strip ? root.controls-on : root.active;
+                width: root.w;
+                height: root.h;
+                opacity: root.active ? 1 : 0;
+                animate opacity {
+                    delay: root.lively && root.active ? 40ms : 0ms;
+                    duration: !root.lively ? 0ms : root.active ? 80ms : 90ms;
+                }
+                Rectangle {
+                    x: tools.px;
+                    y: tools.py;
+                    width: root.strip ? 32px : 88px;
+                    height: 32px;
+                    border-radius: 6px;
+                    background: root.background;
+                }
+                b-home := MiniButton {
+                    x: tools.px + 2px;
+                    y: tools.py + 2px;
+                    colors: root.colors;
+                    reachable: root.active;
+                    icon: @image-url("../icons/house.svg");
+                    label: @tr("Flowy'yi aç");
+                    clicked => { root.open-main(); }
+                    menu => { root.menu(); }
+                }
+                Rectangle {
+                    width: root.w;
+                    height: root.h;
+                    opacity: tools.row-on ? 1 : 0;
+                    animate opacity { duration: root.lively ? 80ms : 0ms; }
+                    b-size := MiniButton {
+                        x: root.strip ? 258px : tools.px + 30px;
+                        y: root.strip ? 1px : tools.py + 2px;
+                        colors: root.colors;
+                        reachable: tools.row-on;
+                        icon: @image-url("../icons/mini-size.svg");
+                        label: root.strip ? @tr("Normal boya geç") : root.large ? @tr("Şeride geç") : @tr("Büyük boya geç");
+                        clicked => { root.next-size(); }
+                        menu => { root.menu(); }
+                    }
+                    b-close := MiniButton {
+                        x: root.strip ? 288px : tools.px + 58px;
+                        y: root.strip ? 1px : tools.py + 2px;
+                        colors: root.colors;
+                        reachable: tools.row-on;
+                        icon: @image-url("../icons/x.svg");
+                        label: @tr("Kapat");
+                        clicked => { root.close-mini(); }
+                        menu => { root.menu(); }
+                    }
+                }
             }
-            IconButton {
-                icon: @image-url("../icons/skip-forward-fill.svg");
-                label: @tr("Sonraki");
-                enabled: root.has-track;
-                clicked => { root.next(); }
+
+            // Şeritte düğmenin adı: denetim sırasının altında zemin renginde etiket.
+            if root.strip && root.hint != "": Rectangle {
+                width: ceil(strip-hint.preferred-width / 1px) * 1px + 6px;
+                height: 15px;
+                x: max(62px, min(314px - self.width, root.hint-x + 14px - self.width / 2));
+                y: 29px;
+                background: root.background;
+                strip-hint := Line {
+                    text: root.hint;
+                    font-size: 11px * root.ts;
+                    font-weight: 600;
+                    color: root.colors.ink;
+                }
             }
-            IconButton {
-                icon: @image-url("../icons/house.svg");
-                label: @tr("Flowy'yi aç");
-                clicked => { root.open-main(); }
+
+            // Boy değişirken içerik zemine solar, pencere tek adımda büyür, içerik belirir.
+            Rectangle {
+                width: root.w;
+                height: root.h;
+                background: root.background;
+                opacity: root.covered ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: !root.lively ? 0ms : root.covered ? 80ms : 140ms; easing: Motion.ease; }
             }
-        }
-        Slider {
-            label: @tr("Şarkı konumu");
-            value: root.progress;
-            enabled: root.seekable;
-            released(v) => { root.seek(v); }
+            if root.square: Rectangle {
+                width: root.w;
+                height: root.h;
+                border-width: 1px;
+                border-color: root.colors.border;
+            }
         }
     }
 }

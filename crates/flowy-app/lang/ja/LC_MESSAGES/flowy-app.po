@@ -41,6 +41,10 @@ msgstr "75% ～ 150% の範囲で調整します。"
 msgid "%{n} eşleşme"
 msgstr "一致度 {n}%"
 
+#: crates/flowy-app/ui/shell/mini_player.slint
+msgid "%{}"
+msgstr "{}%"
+
 #: crates/flowy-app/ui/components/overlays.slint
 msgid ", alt menü"
 msgstr ", サブメニュー"
@@ -767,6 +771,10 @@ msgstr "リンクをコピーしました"
 msgid "Bağlantı kurulamadı. Tekrar dene."
 msgstr "接続できませんでした。もう一度お試しください。"
 
+#: crates/flowy-app/src/mini_player/view.rs
+msgid "Bağlantı yok, bu şarkı indirilmemiş"
+msgstr "接続なし・未ダウンロードの曲です"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Bağlantılar"
 msgstr "外部サービス"
@@ -907,7 +915,7 @@ msgstr "関連曲"
 msgid "Benzer sanatçılar"
 msgstr "似ているアーティスト"
 
-#: crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğen"
 msgstr "いいね"
 
@@ -1018,7 +1026,7 @@ msgid "Beğenilerim ({n} şarkı)"
 msgid_plural "Beğenilerim ({n} şarkı)"
 msgstr[0] ""
 
-#: crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
 msgstr "いいねを取り消す"
 
@@ -1562,9 +1570,13 @@ msgstr "すべての曲の評価・メモ・タグが削除されます。プレ
 msgid "Bütün şarkılardaki puanları, notları ve etiketleri siler. Çalma listelerine ve beğenilere dokunmaz."
 msgstr "すべての曲の評価・メモ・タグを削除します。プレイリストとお気に入りには影響しません。"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/mini_player.rs
 msgid "Büyük"
 msgstr "大"
+
+#: crates/flowy-app/ui/shell/mini_player.slint
+msgid "Büyük boya geç"
+msgstr "大サイズに切り替え"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Büyük · 1 GB"
@@ -1998,13 +2010,17 @@ msgstr "認証ページをブラウザーで開く"
 msgid "Doğrulanıyor…"
 msgstr "確認中…"
 
-#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Duraklat"
 msgstr "一時停止"
 
 #: crates/flowy-app/src/pages/downloads.rs
 msgid "Duraklatıldı"
 msgstr "一時停止中"
+
+#: crates/flowy-app/src/mini_player/view.rs
+msgid "Duraklatıldı, {time}"
+msgstr "一時停止中 {time}"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Duraklatınca da göster"
@@ -2410,13 +2426,17 @@ msgstr "Flowy がクラッシュまたはフリーズした場合、アプリと
 msgid "Flowy'nin kendi pencere düğmeleri, yalnız üzerine gelince beliren düğmeler, macOS tarzı renkli noktalar ya da Windows başlık çubuğu. Seçince hemen uygulanır."
 msgstr "Flowy 独自のウィンドウボタン、ホバー時だけ現れるボタン、macOS 風のカラードット、または Windows のタイトルバー。選ぶとすぐに反映されます。"
 
-#: crates/flowy-app/ui/shell/mini_player.slint
+#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/mini_player.rs
 msgid "Flowy'yi aç"
 msgstr "Flowyを開く"
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy'yi göster"
 msgstr "Flowy を表示"
+
+#: crates/flowy-app/src/mini_player.rs
+msgid "Flowy’de bir şarkı başlat"
+msgstr "Flowyで曲を再生してください"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Flowy’de çalacak"
@@ -3178,7 +3198,7 @@ msgstr "オフにすると新しい再生は統計に記録されません。プ
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "オフのとき、一時停止すると Discord のアクティビティが非表示になります。"
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/lyric_card.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/lyric_card.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "閉じる"
 
@@ -4145,6 +4165,14 @@ msgstr "どんな音楽が好きですか？"
 msgid "Neler paylaşılsın?"
 msgstr "共有する項目"
 
+#: crates/flowy-app/src/mini_player.rs
+msgid "Normal"
+msgstr "標準"
+
+#: crates/flowy-app/ui/shell/mini_player.slint
+msgid "Normal boya geç"
+msgstr "標準サイズに切り替え"
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Not"
 msgstr "メモ"
@@ -4366,8 +4394,8 @@ msgid "Oyun modunda akor analizi yapılmaz"
 msgstr "ゲームモード中はコード解析を一時停止します"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n"
-msgstr "ゲーム中はダウンロードとバックグラウンド処理が待機し、メモリが解放され、Flowy は低い優先度で動作します。Flowy がバックグラウンドにある間はアニメーションも停止します。音楽、メディアキー、トレイは動作を続けます。\n"
+msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder. "
+msgstr "ゲーム中はダウンロードとバックグラウンド処理が待機し、メモリが解放され、Flowy は低い優先度で動作します。Flowy がバックグラウンドにある間はアニメーションも停止します。音楽、メディアキー、トレイは動作を続けます。 "
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oyun sırasında indirmeleri duraklat"
@@ -4802,11 +4830,15 @@ msgstr "音量の調整幅"
 msgid "Ses ayarı kaydedilemedi"
 msgstr "音声設定を保存できませんでした"
 
+#: crates/flowy-app/ui/shell/mini_player.slint
+msgid "Ses ayarını kapat"
+msgstr "音量調整を閉じる"
+
 #: crates/flowy-app/src/android_entry.rs crates/flowy-app/src/main.rs
 msgid "Ses aygıtı açılamadı"
 msgstr "オーディオデバイスを開けませんでした"
 
-#: crates/flowy-app/src/pages/track_details.rs
+#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/pages/track_details.rs
 msgid "Ses düzeyi"
 msgstr "音量レベル"
 
@@ -4845,6 +4877,10 @@ msgstr "オーディオキャッシュから（ネットワーク未使用）"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ses önbelleğini temizle"
 msgstr "オーディオキャッシュを消去"
+
+#: crates/flowy-app/ui/shell/mini_player.slint
+msgid "Ses, %{}"
+msgstr "音量 {}%"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Sesi artır / azalt"
@@ -5325,6 +5361,10 @@ msgstr "歌詞を開く"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sözlerin yazı boyutu"
 msgstr "歌詞の文字サイズ"
+
+#: crates/flowy-app/src/mini_player.rs
+msgid "Sözü göster"
+msgstr "歌詞を表示"
 
 #: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Sürdür"
@@ -6304,7 +6344,7 @@ msgstr "タップしてインストール"
 msgid "Yüklenemedi"
 msgstr "読み込めませんでした"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/library.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/mini_player/view.rs
 msgid "Yükleniyor"
 msgstr "読み込み中"
 
@@ -7007,7 +7047,7 @@ msgstr "{v} は Flowy の終了時にインストールされます。"
 msgid "{year} senin ritminle"
 msgstr "{year}年、あなたのリズムで"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint
 msgid "Çal"
 msgstr "再生"
 
@@ -7155,6 +7195,10 @@ msgstr "オフラインモード"
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid "Çevrimdışı — indirilmedi"
 msgstr "オフライン · 未ダウンロード"
+
+#: crates/flowy-app/src/mini_player/view.rs
+msgid "Çevrimdışı, indirilenden çalıyor"
+msgstr "オフライン・保存済みを再生中"
 
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Çevrimdışısın. Bağlantı gelince geri bildirim gönderebilirsin."
@@ -7732,6 +7776,14 @@ msgstr "曲を取得"
 msgid "Şarkıların başındaki ve sonundaki sessiz bölümler çalınmaz."
 msgstr "曲の冒頭と末尾の無音部分をスキップします。"
 
+#: crates/flowy-app/ui/shell/mini_player.slint
+msgid "Şeride geç"
+msgstr "ストリップに切り替え"
+
+#: crates/flowy-app/src/mini_player.rs
+msgid "Şerit"
+msgstr "ストリップ"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Şimdi "
 msgstr "現在 "
@@ -7776,7 +7828,7 @@ msgstr "再生中パネルを閉じる"
 msgid "Şimdi çalıyor"
 msgstr "再生中"
 
-#: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/shell/mini_player.slint
+#: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/src/mini_player.rs
 msgid "Şu an bir şey çalmıyor"
 msgstr "現在は何も再生していません"
 

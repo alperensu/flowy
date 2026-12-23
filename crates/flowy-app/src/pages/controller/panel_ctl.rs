@@ -468,6 +468,33 @@ impl PagesCtl {
             }
             _ => self.send_quiet(AppCommand::ComputePeaks(None)),
         }
+        #[cfg(not(target_os = "android"))]
+        self.request_mini_peaks();
+    }
+
+    /// Oyun modunda dalga hesaplanmaz; mini oynatıcı açıksa yalnız daha önce kaydedilmiş dalga
+    /// okunur (tek satırlık sorgu, ses çözülmez).
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn request_mini_peaks(&self) {
+        let Some(t) = &self.now_track else { return };
+        let shown = self
+            .ui()
+            .is_some_and(|ui| ui.global::<SettingsState>().get_waveform());
+        if !shown
+            || !crate::game::ui_quiet()
+            || !crate::mini_player::is_open()
+            || flowy_core::is_local(t)
+        {
+            return;
+        }
+        let (provider, id, key) = (t.provider.clone(), t.id.clone(), track_key(t));
+        let _ = self.store_tx.send(Box::new(move |st: &flowy_store::Store| {
+            if let Some(peaks) = st.peaks_get(&provider, &id, flowy_core::PEAKS_VERSION) {
+                let _ = slint::invoke_from_event_loop(move || {
+                    crate::mini_player::on_peaks(key, std::sync::Arc::new(peaks));
+                });
+            }
+        }));
     }
 
     /// "Dalga biçimi" ayarı değişti.

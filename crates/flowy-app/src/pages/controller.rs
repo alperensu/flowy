@@ -6241,6 +6241,8 @@ impl PagesCtl {
                 self.lyric_lines.clear();
             }
         }
+        #[cfg(not(target_os = "android"))]
+        crate::mini_player::reset_lyric();
         self.publish_lyric_offset();
     }
 
@@ -6257,6 +6259,35 @@ impl PagesCtl {
             ));
         }
         self.sync_lyric_position();
+    }
+
+    /// Mini oynatıcının söz satırı: oyun modunda da ilerler (ana penceredeki sözler bekler).
+    #[cfg(not(target_os = "android"))]
+    fn mini_lyric(&self) {
+        if !crate::mini_player::is_open() {
+            return;
+        }
+        let index = adjusted_active_line(&self.lyric_lines, self.lyric_position, self.lyric_offset);
+        crate::mini_player::on_lyric(index, || {
+            let line = self.lyric_lines.get(usize::try_from(index).ok()?)?;
+            Some(lyric_text(line).to_string())
+        });
+    }
+
+    /// Mini oynatıcı açıldı: çalan şarkının dalgası ve o anki söz satırı.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn mini_opened(&self) {
+        self.request_mini_peaks();
+        self.mini_lyric();
+    }
+
+    /// Çalan şarkı bağlantısız da çalınabilir mi (indirilmiş ya da tamamı önbellekte).
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn now_on_disk(&self) -> bool {
+        match (&self.now_track, &self.offline_cache) {
+            (Some(t), Some(cache)) => cache.lookup(t).is_some(),
+            _ => false,
+        }
     }
 
     fn sync_lyric_position(&mut self) {
@@ -6519,6 +6550,8 @@ impl PagesCtl {
             }
             CoreEvent::Position { ms, .. } => {
                 self.lyric_position = *ms;
+                #[cfg(not(target_os = "android"))]
+                self.mini_lyric();
                 if !self.game_quiet {
                     self.sync_lyric_position();
                     self.sync_chords_position();

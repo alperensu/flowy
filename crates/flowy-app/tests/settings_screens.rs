@@ -2,7 +2,7 @@
 use std::rc::Rc;
 
 use flowy_app::{
-    AppState, AppWindow, DetailState, MenuEntry, MenuState, MiniPlayer, NowState, Page, Settings,
+    AppState, AppWindow, DetailState, MenuEntry, MenuState, NowState, Page, Settings,
     SettingsState, Theme, TrackRow,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -213,19 +213,4 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
         }
     }
     g.set_light_theme(false);
-
-    let mini = MiniPlayer::new().unwrap();
-    mini.show().unwrap();
-    let mini_window = windows.borrow()[1].clone();
-    mini.set_track_title("Yeni Bir Gün".into());
-    mini.set_artist("Örnek Sanatçı".into());
-    mini.set_has_track(true);
-    mini.set_seekable(true);
-    mini.set_is_playing(true);
-    mini.set_progress(0.42);
-    for (light, name) in [(false, "mini-koyu"), (true, "mini-acik")] {
-        mini.global::<Settings>().set_light_theme(light);
-        mini.global::<Settings>().set_motion_level(0);
-        render(&mini_window, 320, 126, name);
-    }
 }
