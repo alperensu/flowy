@@ -11,6 +11,9 @@ flowy-ytmusic = { path = "../flowy-ytmusic" }
 httpdate = "1"
 reqwest.workspace = true
 regex = "1"
+# Streaming XML for Apple Music / iTunes library files (MIT; already in the lock file).
+# No entity expansion: custom entities are rejected by our own reader code.
+quick-xml = { version = "0.41", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

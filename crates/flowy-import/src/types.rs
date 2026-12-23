@@ -12,6 +12,39 @@ pub enum SourceKind {
     SpotifyExport,
     /// A `.flowy-share` file a friend sent (see [`crate::share_file`]).
     ShareFile,
+    /// Exportify CSV (Spotify list exported in the user's own browser).
+    ExportifyCsv,
+    /// Any other CSV / tab-separated table with a recognisable header row (Apple Music
+    /// text export, spreadsheets). See [`crate::formats`].
+    CsvFile,
+    /// Apple Music / iTunes library XML (property list).
+    AppleLibrary,
+    /// M3U / M3U8 playlist file (only the `#EXTINF` text is read, never a path).
+    M3u,
+    /// One song per line ("artist - title", either order) from a file or pasted text.
+    PlainText,
+}
+
+impl SourceKind {
+    /// Sources read from a local file or pasted text list: matched list by list through
+    /// [`crate::Importer::match_tracks`], no network before matching starts.
+    pub fn is_file_list(self) -> bool {
+        matches!(
+            self,
+            SourceKind::SpotifyExport
+                | SourceKind::ExportifyCsv
+                | SourceKind::CsvFile
+                | SourceKind::AppleLibrary
+                | SourceKind::M3u
+                | SourceKind::PlainText
+        )
+    }
+
+    /// The order of artist and title is not reliable (free text lines, M3U names):
+    /// the matcher also tries the swapped reading when the first one finds nothing sure.
+    pub fn either_order(self) -> bool {
+        matches!(self, SourceKind::M3u | SourceKind::PlainText)
+    }
 }
 
 /// Result of [`crate::Importer::inspect`].

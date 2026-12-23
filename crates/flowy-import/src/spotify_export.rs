@@ -749,6 +749,15 @@ enum Kind {
 /// Decides by basename only (the archive path is never used).
 fn classify(basename: &str) -> Option<Kind> {
     let n = basename.to_ascii_lowercase();
+    // The Android document bridge copies a picked file to the cache as "<8 hex>-<name>"
+    // (`DocBridge.copyToCache`); the real Spotify name follows the prefix.
+    let n = match n.split_once('-') {
+        Some((p, rest)) if p.len() == 8 && p.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            rest.to_owned()
+        }
+        _ => n,
+    };
+    let n = n.as_str();
     if !n.ends_with(".json") {
         return None;
     }
@@ -2151,6 +2160,11 @@ mod tests {
         }
         assert!(classify("YourLibrary.json") == Some(Kind::Library));
         assert!(classify("Playlist1.json") == Some(Kind::Playlists));
+        // Android cache copy: random 8-hex prefix + "-" + the original name.
+        assert!(classify("1a2b3c4d-Playlist1.json") == Some(Kind::Playlists));
+        assert!(classify("0f9e8d7c-YourLibrary.json") == Some(Kind::Library));
+        assert!(classify("ABCDEF12-Streaming_History_Audio_2019.json") == Some(Kind::Listens));
+        assert!(classify("1a2b3c4d-Userdata.json").is_none());
         for n in [
             "StreamingHistory_podcast_0.json",
             "Streaming_History_Video_2021.json",

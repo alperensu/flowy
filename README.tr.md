@@ -136,10 +136,10 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 - **Arkadaşa liste gönderme:** isteğe bağlı bir ayar "Arkadaşa gönder"i ekler; şarkı adları ve YouTube Music bağlantılarından oluşan küçük bir `.flowy-share` dosyası kaydeder, ses ya da hesap verisi içermez.
 - **Müzik dışı bölümleri atlama:** isteğe bağlı SponsorBlock ayarı müzik videolarındaki konuşma ve giriş bölümlerini atlar.
 - **Yılın özeti:** İstatistikler sayfası dinleme yılınızın "Yılın özeti" hikâyesini bilgisayarda ve telefonda oynatır; bilgisayarda PNG kart olarak kaydedebilirsiniz.
-- **Ayar ve liste dosyaları:** Ayarlar > Gelişmiş, tercihlerinizi (puan, not ve etiketlerinizle) JSON dosyası olarak dışa ve içe aktarır; bir çalma listesinin menüsü onu M3U8 ya da JSON olarak dışa aktarır. Dosyadan çalma listesi içe aktarma henüz yok.
+- **Ayar ve liste dosyaları:** Ayarlar > Gelişmiş, tercihlerinizi (puan, not ve etiketlerinizle) JSON dosyası olarak dışa ve içe aktarır; bir çalma listesinin menüsü onu M3U8 ya da JSON olarak dışa aktarır.
 - **Telefon ve bilgisayar:** ev ağınız üzerinden QR eşleşme, tek ortak kütüphane, uzaktan yönetim, devir ve otomatik indirme ([Telefon ve bilgisayar](#telefon-ve-bilgisayar)).
 - **Arayüz dilleri:** Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca; sistem dilinden otomatik seçilir ya da Ayarlar'dan (Dil) değiştirilir.
-- **Aktarma:** Spotify ve YouTube çalma listelerini bağlantı yapıştırarak aktarın (Kütüphane → Liste aktar). Spotify'ın hesapsız yolu bir listenin en fazla ilk 100 şarkısını verir; listenin tamamını Spotify'dan kopyalayarak aktarabilirsiniz. Giriş yaparak YouTube Music profilinizi de (beğenilenler ve çalma listeleri) aktarabilirsiniz.
+- **Aktarma:** Spotify ve YouTube çalma listelerini bağlantı yapıştırarak aktarın (Kütüphane → Liste aktar). Spotify'ın hesapsız yolu bir listenin en fazla ilk 100 şarkısını verir; listenin tamamını Spotify'dan kopyalayarak aktarabilirsiniz. "Dosyadan aktar" Exportify CSV, Apple Music / iTunes kitaplık XML'i, M3U/M3U8, metin listelerini (her satır "Sanatçı - Şarkı", sıra fark etmez, yapıştırılabilir) ve Spotify veri arşivini okur; dosyalar yalnız cihazınızda okunur, yarım kalan aktarma sürdürülebilir. Giriş yaparak YouTube Music profilinizi de (beğenilenler ve çalma listeleri) aktarabilirsiniz.
 - **Bağlantılar:** Discord Rich Presence, ListenBrainz ve Last.fm scrobble (Last.fm için kendi API anahtarınızı girersiniz). Discord bağlandıktan sonra ayrı bir ayar, arkadaşların oturumunuza Discord'dan katılmasına izin verir.
 - **Sanatçı istatistikleri:** sanatçı sayfalarında herkese açık veriler (MusicBrainz eşleşmesiyle Spotify aylık dinleyici) ve isteğe bağlı Flowy aylık dinlenme sayısı. Kendi dinleme istatistikleriniz bilgisayarınızda hesaplanır.
 - **Oyun modu:** bir oyun çalışırken Flowy en az kaynakla çalışır, müzik sürer.
@@ -352,7 +352,6 @@ Bunlar planlanan işlerdir. Hiçbiri henüz yayımlanmadı; tarih yok, sıra da 
 
 - [ ] **Aynı ağda birlikte dinleme:** evdeki birkaç cihazda aynı şarkıyı eşzamanlı çalın.
 - [ ] **Masaüstünden Chromecast:** çalmayı bir Chromecast'e gönderin.
-- [ ] **Dosyadan içe aktarma:** bir çalma listesini dosyadan getirin.
 - [ ] **Tek adımda yedekleme ve geri yükleme:** tüm kütüphanenizi ve ayarlarınızı kaydedip geri getirin. Bugün ayarları dışa ve içe aktarabilir, bir çalma listesini dosya olarak dışa aktarabilirsiniz (tam özellik listesine bakın).
 - [ ] **Günlük miksler:** dinlediklerinizden oluşan kişisel miksler.
 - [ ] **Uyandırma alarmı:** seçtiğiniz saatte bir çalma listesi başlatın.
