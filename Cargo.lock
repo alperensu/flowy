@@ -1809,6 +1809,7 @@ dependencies = [
  "flowy-plugin-api",
  "flowy-sponsorblock",
  "flowy-store",
+ "flowy-ytmusic",
  "libc",
  "rand 0.9.5",
  "rusqlite",

@@ -157,6 +157,8 @@ fn store_of(case: &Case) -> Store {
             Own::Down => {
                 s.download_enqueue(t).unwrap();
                 s.download_claim_next().unwrap();
+                s.audio_cache_register("stem", &t.provider, &t.id, "m4a", 1, None)
+                    .unwrap();
                 s.download_finish(&t.provider, &t.id, "stem", 1).unwrap();
             }
             Own::Play { times, days } => {

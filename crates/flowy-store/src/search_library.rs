@@ -960,6 +960,8 @@ mod tests {
         s.download_enqueue(&down).unwrap();
         assert_eq!(found(&s, "lodos", false), ["liked", "listed", "played"]);
         s.download_claim_next().unwrap();
+        s.audio_cache_register("stem", "p", "down", "m4a", 1, None)
+            .unwrap();
         s.download_finish("p", "down", "stem", 1).unwrap();
         assert_eq!(
             found(&s, "lodos", false),
@@ -1085,7 +1087,7 @@ mod tests {
         )
         .unwrap();
         assert!(found(&s, "lodos", false).is_empty(), "etkin değil");
-        s.lan_mirror_activate(HOST, snap, 1, "dev").unwrap();
+        s.lan_mirror_activate(HOST, snap, 1, "d").unwrap();
         let file = lan_track_id(HOST, FILE);
         let mut want = vec!["abcdefghijk".to_string(), "lmnopqrstuv".into(), file];
         want.sort();

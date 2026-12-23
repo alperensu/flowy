@@ -590,6 +590,8 @@ struct TextMatch {
     names_artist: bool,
     /// The song has a version mark the query does not mention.
     unwanted_version: bool,
+    /// A typed word ("live") is answered by the version mark, not by the title or the artist.
+    by_version: bool,
 }
 
 fn match_song(q: &Query, s: &SongText) -> TextMatch {
@@ -606,6 +608,7 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
     }
     let mut wanted = 0u16;
     let mut names_artist = false;
+    let mut by_version = false;
     for (w, f) in q.words.iter().zip(&mut found) {
         let flag = version_flag(w, true);
         wanted |= flag;
@@ -618,6 +621,7 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
             continue;
         }
         if flag & s.versions != 0 {
+            by_version = true;
             *f = Some(WordMatch::Exact);
             continue;
         }
@@ -690,6 +694,7 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
         },
         names_artist: names_artist && title_whole,
         unwanted_version: s.versions & !wanted != 0,
+        by_version,
     }
 }
 
@@ -807,6 +812,11 @@ pub fn rank_songs(q: &Query, songs: &[Candidate<'_>]) -> Vec<(usize, Place)> {
             c.text.artist_names().map(move |a| (a, c.base, known))
         })
         .collect();
+    // "Live Forever" is a title when a song is called that; a live take of "Forever" is then not
+    // what was typed. ("Lodos live" has no such song, so the live take is meant.)
+    let spelled_out = matches
+        .iter()
+        .any(|m| m.class == TextClass::Full && !m.by_version);
     let is_upload = |c: &Candidate<'_>| {
         let title: Vec<&str> = c.text.title_words().collect();
         named.iter().any(|(name, base, known)| {
@@ -821,7 +831,9 @@ pub fn rank_songs(q: &Query, songs: &[Candidate<'_>]) -> Vec<(usize, Place)> {
         .enumerate()
         .map(|(i, (c, m))| {
             let mut class = m.class;
-            if class == TextClass::Full && !m.names_artist && is_upload(c) {
+            if class == TextClass::Full
+                && (m.by_version && spelled_out || !m.names_artist && is_upload(c))
+            {
                 class = TextClass::Close;
             }
             let mut tier = c.signals.tier();
@@ -1202,6 +1214,17 @@ mod tests {
             ],
         );
         assert_eq!(got, [0, 1]);
+    }
+
+    #[test]
+    fn a_version_word_that_is_a_title_word_means_the_title() {
+        let songs = [
+            ("Forever (Live)", "A", plays(9.0)),
+            ("Live Forever", "B", NONE),
+        ];
+        assert_eq!(order("live forever", &songs), [1, 0]);
+        let songs = [("Lodos", "A", plays(9.0)), ("Lodos (Live)", "A", NONE)];
+        assert_eq!(order("lodos live", &songs), [1, 0]);
     }
 
     #[test]
