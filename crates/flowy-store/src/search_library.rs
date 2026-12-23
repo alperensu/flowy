@@ -1366,6 +1366,56 @@ mod tests {
     }
 
     #[test]
+    fn a_play_outside_the_taste_does_not_refresh_every_search() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_play(&track("a", "Lodos", "Mira"), NOW).unwrap();
+        s.record_play_with(&track("b", "Lodos", "Umay"), NOW, true)
+            .unwrap();
+        let first = s.search_library(NOW_MS);
+        for _ in 0..3 {
+            assert!(Arc::ptr_eq(&first, &s.search_library(NOW_MS)));
+        }
+    }
+
+    #[test]
+    fn a_play_during_a_search_never_copies_the_index() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&track("a", "Lodos", "Mira")).unwrap();
+        let held = s.search_library(NOW_MS);
+        s.record_play(&track("b", "Lodos", "Umay"), NOW).unwrap();
+        // While a search holds the index the play waits; the next one sees it.
+        assert!(Arc::ptr_eq(&held, &s.search_library(NOW_MS)));
+        drop(held);
+        assert_eq!(found(&s, "lodos", false), ["a", "b"]);
+    }
+
+    #[test]
+    fn switching_off_and_reading_the_taste_do_not_wait_for_a_build() {
+        let s = Store::open_in_memory().unwrap();
+        s.like(&track("a", "Lodos", "Mira")).unwrap();
+        // The build stands still in the middle: the connection is taken.
+        let conn = s.conn();
+        let builder = {
+            let s = s.clone();
+            std::thread::spawn(move || s.search_library(NOW_MS).len())
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let other = s.clone();
+        std::thread::spawn(move || {
+            other.release_search_library();
+            other.taste_profile(NOW_MS);
+            tx.send(()).unwrap();
+        });
+        let waited = rx.recv_timeout(std::time::Duration::from_secs(3)).is_err();
+        drop(conn);
+        builder.join().unwrap();
+        assert!(!waited, "bekledi");
+        // The build that was overtaken did not bring the memory back.
+        assert_eq!(found(&s, "lodos", false), ["a"]);
+    }
+
+    #[test]
     fn only_likes_and_lists_of_this_device_are_shareable() {
         let s = Store::open_in_memory().unwrap();
         s.like(&track("liked", "Lodos", "Mira")).unwrap();

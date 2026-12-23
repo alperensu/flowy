@@ -573,6 +573,60 @@ mod tests {
         p.repeat_waiting_search();
         assert!(p.search_gen > seq);
 
+        // Y3-ESKI: 1. satıra basıldıktan sonra 2. satırın sanatçı adına sağ tıklandı.
+        s.set_pressed_key("ytmusic:own1".into());
+        let stale_row = p.pressed_row("search", 1);
+        s.set_pressed_key("".into());
+        assert_eq!(stale_row, 1, "eylem başka satıra gitti");
+        // Y3-ESKI-SON
+
+        // Ayar kapalıyken ek sayfalar yalnız kimliğe göre süzülür (0.5.4).
+        let shown = p.lists["search"].len();
+        let again = || vec![track("baska-kimlik", "Lodos", "Mira")];
+        p.append_search_tracks(again());
+        assert_eq!(p.lists["search"].len(), shown);
+        ui.global::<SettingsState>().set_search_personalize(false);
+        p.append_search_tracks(again());
+        assert_eq!(p.lists["search"].len(), shown + 1);
+        ui.global::<SettingsState>().set_search_personalize(true);
+
+        // Servis sonradan düştüyse "Daha fazla" da onu yeniden kurdurur; dokunulmuş arama da
+        // servis hazır olunca sürer.
+        let tried = Rc::new(std::cell::Cell::new(0));
+        let count = Rc::clone(&tried);
+        p.set_core_retry(Rc::new(move || count.set(count.get() + 1)));
+        p.meta_failed = true;
+        s.set_status(2);
+        s.set_more_status(1);
+        p.search_failed = false;
+        p.search_waits_for_meta = false;
+        p.search_more();
+        assert_eq!(tried.get(), 1);
+        assert!(p.search_waits_for_meta);
+        s.set_touched(true);
+        p.repeat_waiting_search();
+        assert!(p.search_waits_for_meta, "servis hâlâ yok: arama beklemede");
+
+        // Gizli oturumda sorgu son aramalara yazılmaz.
+        while rx.try_recv().is_ok() {}
+        let store = Store::open_in_memory().unwrap();
+        let run = |rx: &crossbeam_channel::Receiver<StoreJob>| {
+            while let Ok(job) = rx.try_recv() {
+                job(&store);
+            }
+        };
+        ui.global::<SettingsState>().set_private_session(true);
+        p.search_submit("gizli sorgu".into());
+        run(&rx);
+        assert!(store.recent_searches().unwrap().is_empty());
+        ui.global::<SettingsState>().set_private_session(false);
+        p.search_submit("lodos".into());
+        run(&rx);
+        assert_eq!(store.recent_searches().unwrap(), ["lodos"]);
+        s.set_status(1);
+        let seq = p.search_gen;
+        p.search_own_done(seq, own());
+
         // Hızlı arama: aynı kural.
         let ps = ui.global::<PaletteState>();
         let songs = |p: &PagesCtl| -> Vec<String> {

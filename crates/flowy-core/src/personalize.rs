@@ -667,6 +667,77 @@ mod tests {
     }
 
     #[test]
+    fn songs_of_a_hidden_artist_do_not_join() {
+        let s = store();
+        s.like(&track("mine", "Lodos", "Mira")).unwrap();
+        s.hide_artist(None, "Mira").unwrap();
+        assert!(library_results(&s, "lodos", NOW_MS).tracks.is_empty());
+        let mut r = strangers();
+        run(&s, &mut r, "lodos");
+        assert_eq!(ids(&r), ["1", "2", "3"]);
+        // Nor instead of a blocked row of the provider.
+        let bad = track("1", "Lodos", "Yabancı Bir");
+        s.block_track(&bad).unwrap();
+        s.like(&track("copy", "Lodos", "Yabancı Bir")).unwrap();
+        s.hide_artist(None, "Yabancı Bir").unwrap();
+        let mut r = strangers();
+        run(&s, &mut r, "lodos");
+        assert!(!ids(&r).contains(&"copy"));
+    }
+
+    #[test]
+    fn other_programs_learn_nothing_from_the_order() {
+        let sent = || {
+            results(&[
+                ("1", "Lodos", "Bir"),
+                ("2", "Lodos", "İki"),
+                ("3", "Lodos", "Üç"),
+                ("4", "Lodos", "Dört"),
+            ])
+        };
+        let order = |s: &Store| {
+            let mut r = sent();
+            personalize_with_store(s, &mut r, "lodos", NOW_MS, Join::Shareable);
+            r.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>()
+        };
+        // History, a remembered choice and a download: all private.
+        let s = store();
+        for i in 0..5 {
+            s.record_play(&sent().tracks[1], NOW_MS / 1000 - i).unwrap();
+        }
+        remember_song(&s, "lodos", &sent().tracks[2]).unwrap();
+        let down = &sent().tracks[3];
+        s.download_enqueue(down).unwrap();
+        s.download_claim_next().unwrap();
+        s.audio_cache_register("stem", "p", "4", "m4a", 1, None)
+            .unwrap();
+        s.download_finish("p", "4", "stem", 1).unwrap();
+        assert_eq!(order(&s), ["1", "2", "3", "4"]);
+        // A like can be read with the other tools.
+        s.like(&sent().tracks[2]).unwrap();
+        assert_eq!(order(&s), ["3", "1", "2", "4"]);
+    }
+
+    #[test]
+    fn a_copy_on_the_computer_lends_its_like_but_not_its_place() {
+        let s = store();
+        let mut there = track(
+            "11111111-1111-4111-8111-111111111111_33333333-3333-4333-8333-333333333333",
+            "Lodos",
+            "Mira",
+        );
+        there.provider = flowy_store::LAN_PROVIDER.into();
+        s.like(&there).unwrap();
+        let mut r = results(&[("1", "Lodos", "Yabancı"), ("yt", "Lodos", "Mira")]);
+        run(&s, &mut r, "lodos");
+        assert_eq!(ids(&r), ["yt", "1"]);
+        // Two own copies: the one that plays everywhere is shown.
+        s.record_play(&track("mine", "Lodos", "Mira"), NOW_MS / 1000)
+            .unwrap();
+        assert_eq!(ids(&library_results(&s, "lodos", NOW_MS)), ["mine"]);
+    }
+
+    #[test]
     fn a_picked_result_is_first_next_time() {
         let s = store();
         let mut r = strangers();

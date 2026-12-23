@@ -267,6 +267,21 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
         position: at,
         button: PointerEventButton::Left,
     });
+    // Sekme değiştirmek sırayı dondurmaz.
+    search.set_touched(false);
+    let click = |label: &str| {
+        let r = rect(&by_label(ui, label)[0]);
+        let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    search.set_tab_counts(model(vec![5, 2, 1, 0]));
+    render(window, 412, 860, "");
+    click("Sanatçılar 2");
+    assert_eq!(search.get_tab(), 1);
+    assert!(!search.get_touched(), "sekme sırayı dondurmaz");
+    search.set_tab(0);
     phone.set_active(false);
     // Ağ beklenirken (2) ve çevrimdışıyken (3) yalnız kendi şarkıların.
     search.set_top_kind(0);
@@ -1123,6 +1138,23 @@ fn visual_pack_screens() {
         item("Albüm", "Kıyı", "Mira Solen", 3),
     ]));
     render(&window, 1100, 800, "arama-hizli-sanatci");
+    // Üzerinde gezinmek seçer ama sırayı dondurmaz; basmak dondurur.
+    palette.set_touched(false);
+    let r = rect(&by_label(&ui, "Şarkı: Poyraz")[0]);
+    let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    assert_eq!(palette.get_selected(), 3);
+    assert!(!palette.get_touched(), "gezinmek sırayı dondurmaz");
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    assert!(palette.get_touched());
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    window.dispatch_event(WindowEvent::PointerExited);
     ui.set_scene(16);
     window.set_size(PhysicalSize::new(360, 800));
     render(&window, 360, 800, "p34-sira");

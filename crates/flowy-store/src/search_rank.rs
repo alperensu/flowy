@@ -1168,6 +1168,15 @@ mod tests {
         assert_eq!(t("Kırık Pusula Sped Up"), "kirik pusula");
         assert_eq!(t("Kırık Pusula (Slowed + Reverb)"), "kirik pusula");
         assert_eq!(t("Speed Up"), "speed up");
+        assert_eq!(t("My Official Music"), "my official music");
+        assert_eq!(t("Kırık Pusula Official Music Video"), "kirik pusula");
+        assert_eq!(t("Kırık Pusula Resmi Video"), "kirik pusula");
+        assert_eq!(t("Kırık Pusula Acoustic Version"), "kirik pusula");
+        assert_eq!(t("Kırık Pusula Slowed and Reverb"), "kirik pusula");
+        let of = |album: &str| SongText::new("Lodos", ["Mira"], Some(album), None).versions;
+        assert_eq!(of("Live at Izmir"), V_LIVE);
+        assert_eq!(of("Konser Kayıtları"), V_LIVE);
+        assert_eq!(of("Live Your Life"), 0);
         assert_eq!(t("!!!"), "");
     }
 
@@ -1208,6 +1217,7 @@ mod tests {
             ),
             ("bir tanem şarkısı", "Birtanem", "X", TextClass::Full),
             ("birtanem'in", "Bir Tanem", "X", TextClass::Full),
+            ("birtanem ozan", "Bir Tanem", "Ozan", TextClass::Full),
             ("м", "Мост", "X", TextClass::Weak),
             ("мо", "Мост", "X", TextClass::Close),
             ("夜", "夜の港", "X", TextClass::Weak),
@@ -1233,6 +1243,8 @@ mod tests {
             ("ruzgarlar", "ruzgralra", true),
             ("deniz", "derin", false),
             ("1984", "1985", false),
+            // Two letters more, eight bytes more.
+            ("𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇", "𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇𠀈𠀉", true),
         ] {
             assert_eq!(is_typo(a, b), ok, "{a} / {b}");
         }
@@ -1276,8 +1288,11 @@ mod tests {
         let duet = SongText::new("Lodos", ["Mira", "Arda"], None, Some(200_000));
         assert!(duet.same_song(&s("Lodos (feat. Arda)", "Mira", 200_000)));
         // One name missing from a list: only when the lengths are practically equal.
-        assert!(duet.same_song(&s("Lodos", "Mira", 201_000)));
+        assert!(!duet.same_song(&s("Lodos", "Mira", 201_000)), "solo");
         assert!(!duet.same_song(&s("Lodos", "Mira", 209_000)));
+        // A clip of the channel of one of them lacks the other name.
+        assert!(duet.same_song(&s("Lodos (Official Video)", "Mira", 215_000)));
+        assert!(!duet.same_song(&s("Lodos (Official Video)", "Umay", 200_000)));
         assert!(!duet.same_song(&song("Lodos", "Mira")));
     }
 
@@ -1404,6 +1419,20 @@ mod tests {
             ("Kara", "Sevda", NONE),
         ];
         assert_eq!(order("kara sevda", &songs), [0, 1, 2]);
+        // The same when the user listens to Sevda: two singers recorded it, it is a title.
+        let known = Signals {
+            artist: 9.0,
+            ..NONE
+        };
+        let songs = [
+            ("Kara Sevda", "Naz", plays(2.0)),
+            ("Kara Sevda", "Bora", NONE),
+            ("Kara", "Sevda", known),
+        ];
+        assert_eq!(order("kara sevda", &songs)[0], 0);
+        // Only the first name of the singer was typed.
+        let songs = [("Lodos Mira", "Depo", NONE), ("Lodos", "Mira Solen", NONE)];
+        assert_eq!(order("lodos mira", &songs), [1, 0]);
     }
 
     #[test]
