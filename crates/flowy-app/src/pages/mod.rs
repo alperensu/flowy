@@ -1249,6 +1249,7 @@ pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
     };
     Some((
         PaletteItem {
+            key: "import".into(),
             kind: t("Aktar").into(),
             title: t("Bu listeyi aktar").into(),
             subtitle: match import::pasted_tracks(url) {
