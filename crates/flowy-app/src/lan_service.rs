@@ -7,6 +7,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -75,6 +76,9 @@ pub struct LanService {
     /// The provider this service installed in the core (cleared only if still the current one).
     audio: Mutex<Option<Arc<dyn flowy_plugin_api::AudioProvider>>>,
     store: Store,
+    /// Audio gateway and saved sharing were brought up; `shutdown` clears it, so a service that
+    /// is installed again in the same process starts again.
+    booted: AtomicBool,
     /// Serializes restore, enable, disable, shutdown and `remember_address`: the persisted
     /// setting and the running host never disagree because two of them interleaved.
     lifecycle: Mutex<()>,
@@ -117,6 +121,7 @@ impl LanService {
             gateway: Mutex::new(None),
             audio: Mutex::new(None),
             store,
+            booted: AtomicBool::new(false),
             lifecycle: Mutex::new(()),
         }))
     }
@@ -127,6 +132,11 @@ impl LanService {
 
     pub fn receiver(&self) -> &Arc<LanReceiver> {
         &self.receiver
+    }
+
+    /// `true`: hizmeti ayağa kaldırmak çağırana düşer (ilk kez ya da `shutdown` sonrası).
+    pub fn begin_boot(&self) -> bool {
+        !self.booted.swap(true, Ordering::SeqCst)
     }
 
     /// Alıcı tarafını hazırlar: çevrimdışı kopyaları denetler, çalma geçidini başlatır ve
@@ -273,6 +283,7 @@ impl LanService {
     /// Uygulama çıkışı: dinleyici ve geçit kapanır, ayar (açık/kapalı) korunur.
     pub fn shutdown(&self) {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        self.booted.store(false, Ordering::SeqCst);
         self.host.shutdown();
         if let Some(g) = self
             .gateway
@@ -307,6 +318,67 @@ mod tests {
             netmask,
             broadcast: flowy_lan::broadcast_of(address, netmask),
         }
+    }
+
+    fn service_over(store: Store, data: &Path) -> Arc<LanService> {
+        let (approver, _requests) = flowy_lan::ChannelApprover::new(Duration::from_secs(1));
+        LanService::new(
+            store.clone(),
+            LocalLibrary::new(store, data.join("covers")),
+            data,
+            Arc::new(approver),
+            ServiceConfig::default(),
+        )
+        .unwrap()
+    }
+
+    /// H-03: veritabanı açılamayınca boş yedek depo "kaydı yok" der; gerçek klasördeki
+    /// indirilmiş ve yarım dosyalar buna bakılarak silinmez.
+    #[test]
+    fn an_in_memory_store_never_cleans_the_real_offline_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let offline = offline_dir(dir.path());
+        std::fs::create_dir_all(&offline).unwrap();
+        let done = offline.join("11111111-1111-4111-8111-111111111111.audio");
+        let part = offline.join("22222222-2222-4222-8222-222222222222.audio.part");
+        for f in [&done, &part] {
+            std::fs::write(f, b"ses").unwrap();
+        }
+        let s = service_over(Store::open_in_memory().unwrap(), dir.path());
+        s.install_audio().unwrap();
+        s.shutdown();
+        assert!(done.is_file() && part.is_file());
+
+        // Kalıcı depoda temizlik eskisi gibi çalışır.
+        let s = service_over(
+            Store::open(&dir.path().join("flowy.db")).unwrap(),
+            dir.path(),
+        );
+        s.install_audio().unwrap();
+        s.shutdown();
+        assert!(!done.exists() && !part.exists());
+    }
+
+    /// L-02: kapatılan hizmet aynı süreçte yeniden kurulursa geçit yeniden başlar.
+    #[test]
+    fn a_shut_down_service_boots_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = service_over(
+            Store::open(&dir.path().join("flowy.db")).unwrap(),
+            dir.path(),
+        );
+        assert!(s.begin_boot());
+        assert!(
+            !s.begin_boot(),
+            "çalışan hizmet ikinci kez ayağa kaldırılmaz"
+        );
+        s.install_audio().unwrap();
+        s.shutdown();
+        assert!(s.gateway.lock().unwrap().is_none());
+        assert!(s.begin_boot());
+        s.install_audio().unwrap();
+        assert!(s.gateway.lock().unwrap().is_some());
+        s.shutdown();
     }
 
     #[test]

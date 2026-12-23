@@ -154,7 +154,8 @@ impl Fixture {
             )
             .unwrap(),
         );
-        let recv_store = Store::open_in_memory().unwrap();
+        // A database file, as in the product: offline copies are off on the in-memory fallback.
+        let recv_store = Store::open(&dir.path().join("recv.db")).unwrap();
         let tokens = Arc::new(MemoryTokenStore::default());
         let offline_dir = dir.path().join("offline");
         let receiver = Arc::new(LanReceiver::new(
@@ -1001,6 +1002,44 @@ fn reconcile_cleans_orphans_and_fixes_rows() {
     fx.receiver.reconcile_offline().unwrap();
     assert!(!path.exists());
     assert!(fx.recv_store.lan_offline_get(&hid, &tid).unwrap().is_none());
+}
+
+/// H-03: with the in-memory fallback store nothing in the real offline folder is deleted, and no
+/// new copy is made that would be an orphan at the next start.
+#[test]
+fn the_in_memory_fallback_neither_cleans_nor_downloads() {
+    let fx = Fixture::new();
+    fx.start();
+    std::fs::create_dir_all(&fx.offline_dir).unwrap();
+    let done = fx.offline_dir.join(format!("{}.audio", uuid()));
+    let part = fx.offline_dir.join(format!("{}.audio.part", uuid()));
+    for p in [&done, &part] {
+        std::fs::write(p, b"x").unwrap();
+    }
+    let fallback = LanReceiver::new(
+        Store::open_in_memory().unwrap(),
+        fx.tokens.clone(),
+        &fx.offline_dir,
+        ReceiverConfig {
+            allow_loopback: true,
+            ..ReceiverConfig::default()
+        },
+    );
+    fallback.reconcile_offline().unwrap();
+    assert!(done.exists() && part.exists());
+
+    let (_offer, text) = fx.host.open_pairing().unwrap();
+    fallback.pair(&text, "Telefon").unwrap();
+    let hid = fx.host_id();
+    fallback.refresh(&hid).unwrap();
+    let r = fallback.download(
+        &hid,
+        &fx.published[0].0,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    );
+    assert!(r.is_err());
+    assert_eq!(std::fs::read_dir(&fx.offline_dir).unwrap().count(), 2);
 }
 
 #[test]
