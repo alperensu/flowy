@@ -493,7 +493,7 @@ export component PhoneNowPlaying inherits Rectangle {
         Text {
             x: 56px;
             width: parent.width - 112px;
-            text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + " " + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+            text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
             font-size: Theme.fs-15;
             font-weight: 600;
             color: Theme.text;
@@ -700,7 +700,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 }
                 Text {
                     horizontal-stretch: 1;
-                    text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + " " + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+                    text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
                     font-size: Theme.fs-13;
                     font-weight: 600;
                     color: Theme.text;
