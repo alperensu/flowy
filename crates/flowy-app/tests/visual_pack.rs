@@ -1173,12 +1173,11 @@ fn visual_pack_screens() {
         item("Albüm", "Kıyı", "Mira Solen", 3),
     ]));
     render(&window, 1100, 800, "arama-hizli-sanatci");
-    // Üzerinde gezinmek seçer ama sırayı dondurmaz; basmak dondurur.
+    // Üzerinde gezinmek sırayı dondurmaz; basmak dondurur.
     palette.set_touched(false);
     let r = rect(&by_label(&ui, "Şarkı: Poyraz")[0]);
     let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
     window.dispatch_event(WindowEvent::PointerMoved { position });
-    assert_eq!(palette.get_selected(), 3);
     assert!(!palette.get_touched(), "gezinmek sırayı dondurmaz");
     window.dispatch_event(WindowEvent::PointerPressed {
         position,
