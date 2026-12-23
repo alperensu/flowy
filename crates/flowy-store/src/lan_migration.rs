@@ -1500,9 +1500,7 @@ mod tests {
                 .is_empty()
         );
         let s = with_hosts();
-        let only = s
-            .create_playlist_with_tracks("Tek", None, &[big])
-            .unwrap();
+        let only = s.create_playlist_with_tracks("Tek", None, &[big]).unwrap();
         start(&s, only, false);
         assert!(s.lan_migration_pump(&env()).unwrap().finished);
         assert!(s.lan_outbox_list(HOST).unwrap().is_empty());

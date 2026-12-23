@@ -583,11 +583,10 @@ impl Store {
     pub fn lan_outbox_summary(&self, host_id: &str) -> anyhow::Result<OutboxSummary> {
         let conn = self.conn();
         let mut s = OutboxSummary::default();
-        let mut stmt = conn
-            .prepare(
-                "SELECT state, COUNT(*) FROM lan_outbox
+        let mut stmt = conn.prepare(
+            "SELECT state, COUNT(*) FROM lan_outbox
                  WHERE host_id = ?1 AND COALESCE(last_error, '') != 'phone_only' GROUP BY state",
-            )?;
+        )?;
         let rows = stmt.query_map([host_id], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
         })?;
@@ -966,9 +965,7 @@ impl Store {
         // Only what is still being sent is settled by the answer: an op that was paused, retired
         // or taken over meanwhile has a state of its own (sent again, the log knows it).
         let in_flight: std::collections::HashMap<String, i64> = tx
-            .prepare(
-                "SELECT op_id, seq FROM lan_outbox WHERE host_id = ?1 AND state = 'sending'",
-            )?
+            .prepare("SELECT op_id, seq FROM lan_outbox WHERE host_id = ?1 AND state = 'sending'")?
             .query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
         // Which likes stay with the phone is decided once, from every row as it was before this
@@ -1848,9 +1845,8 @@ pub(crate) fn hide_like_in(
     let hidden = like_rows_in(tx, host_id)?
         .iter()
         .any(|r| r.key == song && r.set.is_none() && r.at == At::Failed);
-    let there = hidden
-        || may_have_like_in(tx, host_id, &song)?
-        || mirror_has_like_in(tx, host_id, &song)?;
+    let there =
+        hidden || may_have_like_in(tx, host_id, &song)? || mirror_has_like_in(tx, host_id, &song)?;
     drop_failed_likes_in(tx, host_id, &song)?;
     if !there {
         return Ok(());
@@ -3492,8 +3488,15 @@ mod tests {
         let (s, _now) = setup();
         let a = put(&s, like(1));
         let ids = send(&s);
-        s.lan_outbox_apply_response(HOST, &ids, &[result(&a, OpStatus::Applied, None)], 1, "g", 9)
-            .unwrap();
+        s.lan_outbox_apply_response(
+            HOST,
+            &ids,
+            &[result(&a, OpStatus::Applied, None)],
+            1,
+            "g",
+            9,
+        )
+        .unwrap();
         put(&s, unlike(1));
         assert_eq!(s.lan_outbox_discard_unsent(HOST).unwrap(), 0);
         assert!(!s.lan_effective_has_like(HOST, &song(1).key()));
