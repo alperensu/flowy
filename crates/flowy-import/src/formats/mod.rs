@@ -19,7 +19,7 @@ mod plist;
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -226,7 +226,7 @@ pub fn read_playlist_file_with(
     let ext = extension(path);
     let name = stem_name(path);
     if looks_like_xml(&head) {
-        let utf16 = decode::utf16_kind(&head).is_some();
+        let utf16 = decode::utf16_kind(&head);
         return read_library(&mut file, utf16, meta.len(), &name, limits, cancel);
     }
     if meta.len() > limits.max_text_bytes {
@@ -272,7 +272,7 @@ pub(super) fn split_lines(text: &str) -> impl Iterator<Item = &str> {
 
 fn read_library(
     file: &mut File,
-    utf16: bool,
+    utf16: Option<(bool, usize)>,
     len: u64,
     name: &str,
     limits: &FormatLimits,
@@ -283,28 +283,36 @@ fn read_library(
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|_| FileError::Unreadable)?;
-    let lib = if utf16 {
-        let mut all = Vec::new();
-        file.take(limits.max_xml_bytes + 1)
-            .read_to_end(&mut all)
-            .map_err(|_| FileError::Unreadable)?;
-        let utf8 = decode::utf16_to_utf8(&all).ok_or(FileError::Malformed)?;
-        plist::read(&utf8[..], limits, cancel)?
-    } else {
-        // Skip a UTF-8 BOM; the stream is capped at the limit whatever the metadata said.
-        let mut bom = [0u8; 3];
-        let n = file.read(&mut bom).map_err(|_| FileError::Unreadable)?;
-        if !(n == 3 && bom == [0xEF, 0xBB, 0xBF]) {
-            file.seek(SeekFrom::Start(0))
-                .map_err(|_| FileError::Unreadable)?;
+    // The stream is capped at the limit whatever the metadata said.
+    let src = BufReader::with_capacity(64 * 1024, file.take(limits.max_xml_bytes + 1));
+    library_to_file(read_xml(src, utf16, limits, cancel)?, name)
+}
+
+/// The library XML of a source in any supported encoding (`utf16`: see
+/// [`decode::utf16_kind`]), always as a stream. A BOM is skipped.
+fn read_xml(
+    mut src: impl BufRead,
+    utf16: Option<(bool, usize)>,
+    limits: &FormatLimits,
+    cancel: &AtomicBool,
+) -> Result<plist::Library, FileError> {
+    let bom = match utf16 {
+        Some((_, skip)) => skip,
+        None => {
+            let head = src.fill_buf().map_err(|_| FileError::Unreadable)?;
+            if head.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                3
+            } else {
+                0
+            }
         }
-        plist::read(
-            BufReader::with_capacity(64 * 1024, file.take(limits.max_xml_bytes + 1)),
-            limits,
-            cancel,
-        )?
     };
-    library_to_file(lib, name)
+    std::io::copy(&mut (&mut src).take(bom as u64), &mut std::io::sink())
+        .map_err(|_| FileError::Unreadable)?;
+    match utf16 {
+        Some((be, _)) => plist::read(decode::Utf16Reader::new(src, be), limits, cancel),
+        None => plist::read(src, limits, cancel),
+    }
 }
 
 fn library_to_file(lib: plist::Library, name: &str) -> Result<ReadFile, FileError> {
@@ -372,10 +380,8 @@ pub fn read_playlist_bytes(
     }
     if looks_like_xml(&bytes[..bytes.len().min(4096)]) {
         // Pasted or small XML: same reader as a file.
-        let utf8 = decode::utf16_to_utf8(bytes);
-        let src: &[u8] = utf8.as_deref().unwrap_or(bytes);
-        let src = src.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(src);
-        return library_to_file(plist::read(src, limits, cancel)?, name);
+        let utf16 = decode::utf16_kind(bytes);
+        return library_to_file(read_xml(bytes, utf16, limits, cancel)?, name);
     }
     let text = decode::decode(bytes)?;
     let probe = text.trim_start_matches('\u{FEFF}').trim_start();

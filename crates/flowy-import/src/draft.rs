@@ -152,14 +152,38 @@ impl Draft {
         }
     }
 
-    /// JSON for the store; `None` when it would exceed [`MAX_DRAFT_BYTES`].
+    /// JSON for the store; `None` when it would exceed [`MAX_DRAFT_BYTES`] (writing stops
+    /// there, the rest is not serialized just to be thrown away).
     pub fn encode(&self) -> Option<String> {
-        // Cheap size guard first: serializing a huge list just to throw it away is waste.
+        struct Capped(Vec<u8>);
+        impl std::io::Write for Capped {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.0.len() + b.len() > MAX_DRAFT_BYTES {
+                    return Err(std::io::Error::other("draft too large"));
+                }
+                self.0.extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         if self.sources.len() > crate::MAX_MATCH_TRACKS {
             return None;
         }
-        let json = serde_json::to_string(self).ok()?;
-        (json.len() <= MAX_DRAFT_BYTES).then_some(json)
+        let mut out = Capped(Vec::new());
+        serde_json::to_writer(&mut out, self).ok()?;
+        String::from_utf8(out.0).ok()
+    }
+
+    /// Whether this copy of the same import holds more of the user's work than `other`:
+    /// more finished songs, or as many and review decisions the other one lacks.
+    pub fn is_ahead_of(&self, other: &Draft) -> bool {
+        match self.done().cmp(&other.done()) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => other.picks.is_empty() && !self.picks.is_empty(),
+        }
     }
 
     /// Reads a stored draft. Anything damaged, of another version or inconsistent is
@@ -306,5 +330,17 @@ mod tests {
         assert!(Draft::decode(&serde_json::to_string(&d).unwrap()).is_none());
         d.picks = vec![SavedPick::Chosen(vec![]), SavedPick::Nothing];
         assert!(Draft::decode(&serde_json::to_string(&d).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_copy_with_more_work_is_ahead() {
+        let fresh = Draft::new(SourceKind::M3u, "L".into(), (0..3).map(src).collect());
+        let mut some = fresh.clone();
+        some.record(0, matched(0));
+        assert!(some.is_ahead_of(&fresh) && !fresh.is_ahead_of(&some));
+        assert!(!fresh.is_ahead_of(&fresh));
+        let mut decided = some.clone();
+        decided.picks = vec![SavedPick::Nothing; 3];
+        assert!(decided.is_ahead_of(&some) && !some.is_ahead_of(&decided));
     }
 }

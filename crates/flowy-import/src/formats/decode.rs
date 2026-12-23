@@ -2,6 +2,8 @@
 //! (BOM, or detected from the NUL pattern) and Windows-1254 as the fallback for text that
 //! is not valid UTF-8 (Turkish Windows programs). Binary data is refused.
 
+use std::io::{self, BufRead, Read};
+
 use super::FileError;
 use crate::{cap_text, is_unsafe_text_char};
 
@@ -90,15 +92,120 @@ pub(super) fn utf16_kind(head: &[u8]) -> Option<(bool, usize)> {
         return Some((be, 2));
     }
     let be = guess_utf16(head)?;
-    // The sample must be valid UTF-16 (cut at an even length, a pair may be split).
-    let n = head.len().min(512) & !3;
+    // The sample must be valid UTF-16. Where it was cut, a surrogate pair may have lost its
+    // second half: the lone first half is left out of the check.
+    let mut n = head.len().min(512) & !1;
+    if n >= 2 {
+        let high_byte = if be { head[n - 2] } else { head[n - 1] };
+        if (0xD8..=0xDB).contains(&high_byte) {
+            n -= 2;
+        }
+    }
     utf16_strict(&head[..n], be).map(|_| (be, 0))
 }
 
-/// UTF-16 (BOM or guessed) bytes to UTF-8 bytes, BOM dropped.
-pub(super) fn utf16_to_utf8(bytes: &[u8]) -> Option<Vec<u8>> {
-    let (be, skip) = utf16_kind(bytes)?;
-    Some(utf16(&bytes[skip..], be).into_bytes())
+/// UTF-16 source (BOM already skipped) read as UTF-8, a few KiB at a time, so a large
+/// document never exists in memory as a whole. An unpaired surrogate becomes U+FFFD; an odd
+/// last byte is dropped.
+pub(super) struct Utf16Reader<R> {
+    inner: R,
+    big_endian: bool,
+    out: Vec<u8>,
+    pos: usize,
+    /// First byte of a code unit whose second byte is not read yet.
+    byte: Option<u8>,
+    /// First half of a surrogate pair.
+    high: Option<u16>,
+}
+
+impl<R: BufRead> Utf16Reader<R> {
+    /// UTF-16 bytes decoded per refill.
+    const CHUNK: usize = 8 * 1024;
+
+    pub(super) fn new(inner: R, big_endian: bool) -> Self {
+        Utf16Reader {
+            inner,
+            big_endian,
+            out: Vec::with_capacity(Self::CHUNK * 2),
+            pos: 0,
+            byte: None,
+            high: None,
+        }
+    }
+
+    fn push(&mut self, c: char) {
+        self.out
+            .extend_from_slice(c.encode_utf8(&mut [0u8; 4]).as_bytes());
+    }
+
+    fn unit(&mut self, u: u16) {
+        if let Some(h) = self.high.take() {
+            match char::decode_utf16([h, u]).next() {
+                Some(Ok(c)) => return self.push(c),
+                _ => self.push('\u{FFFD}'),
+            }
+        }
+        match u {
+            0xD800..=0xDBFF => self.high = Some(u),
+            _ => self.push(char::from_u32(u32::from(u)).unwrap_or('\u{FFFD}')),
+        }
+    }
+
+    fn refill(&mut self) -> io::Result<()> {
+        self.out.clear();
+        self.pos = 0;
+        while self.out.is_empty() {
+            let mut chunk = [0u8; 1024];
+            let mut taken = 0;
+            while taken < Self::CHUNK {
+                let src = self.inner.fill_buf()?;
+                let n = src.len().min(chunk.len());
+                if n == 0 {
+                    break;
+                }
+                chunk[..n].copy_from_slice(&src[..n]);
+                self.inner.consume(n);
+                taken += n;
+                for &b in &chunk[..n] {
+                    match self.byte.take() {
+                        None => self.byte = Some(b),
+                        Some(a) if self.big_endian => self.unit(u16::from_be_bytes([a, b])),
+                        Some(a) => self.unit(u16::from_le_bytes([a, b])),
+                    }
+                }
+            }
+            if taken == 0 {
+                if self.high.take().is_some() {
+                    self.push('\u{FFFD}');
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<R: BufRead> Read for Utf16Reader<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let b = self.fill_buf()?;
+        let n = b.len().min(out.len());
+        out[..n].copy_from_slice(&b[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl<R: BufRead> BufRead for Utf16Reader<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.out.len() {
+            self.refill()?;
+        }
+        Ok(&self.out[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos = (self.pos + amt).min(self.out.len());
+    }
 }
 
 /// Decodes `bytes` to text. Errors: [`FileError::Binary`] for NUL bytes in non-UTF-16
@@ -270,5 +377,47 @@ mod tests {
     fn clean_drops_invisible_and_caps() {
         assert_eq!(clean("  a\u{202E}b \u{200B} c\n"), "ab c");
         assert_eq!(clean(&"x".repeat(1000)).chars().count(), 300);
+    }
+
+    #[test]
+    fn a_surrogate_pair_split_by_the_sample_end_is_still_utf16() {
+        for be in [false, true] {
+            // The emoji starts at byte 510: the 512-byte sample ends inside the pair.
+            let text = format!("<?xml version=\"1.0\"?>{}😀 x", "a".repeat(255 - 21));
+            let raw: Vec<u8> = text
+                .encode_utf16()
+                .flat_map(|u| if be { u.to_be_bytes() } else { u.to_le_bytes() })
+                .collect();
+            assert_eq!(utf16_kind(&raw), Some((be, 0)), "be={be}");
+            assert_eq!(utf16_kind(&raw[..4096.min(raw.len())]), Some((be, 0)));
+        }
+    }
+
+    #[test]
+    fn the_utf16_stream_gives_the_same_text_whatever_the_buffer_size() {
+        let text = "Şarkı 😀 – 曲\n".repeat(3000);
+        for be in [false, true] {
+            let mut raw: Vec<u8> = text
+                .encode_utf16()
+                .flat_map(|u| if be { u.to_be_bytes() } else { u.to_le_bytes() })
+                .collect();
+            for cap in [1usize, 3, 4096] {
+                let src = io::BufReader::with_capacity(cap, &raw[..]);
+                let mut out = String::new();
+                Utf16Reader::new(src, be).read_to_string(&mut out).unwrap();
+                assert!(out == text, "be={be} cap={cap}");
+            }
+            // One refill holds little, however large the source slice is.
+            let mut r = Utf16Reader::new(&raw[..], be);
+            assert!(r.fill_buf().unwrap().len() < 64 * 1024);
+            // A lone first half and an odd byte at the end do not panic.
+            raw.extend(if be { [0xD8, 0x3D] } else { [0x3D, 0xD8] });
+            raw.push(1);
+            let mut out = String::new();
+            Utf16Reader::new(&raw[..], be)
+                .read_to_string(&mut out)
+                .unwrap();
+            assert!(out.ends_with('\u{FFFD}'));
+        }
     }
 }

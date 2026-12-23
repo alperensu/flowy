@@ -868,6 +868,10 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
     }
+    if table_exists(&tx, "import_draft_done")? {
+        // Unreleased test builds only: drafts numbered by the clock, in another layout.
+        tx.execute_batch("DROP TABLE import_draft_done; DROP TABLE IF EXISTS import_drafts;")?;
+    }
     tx.execute_batch(crate::alternatives::IMPORT_DRAFTS_TABLE)?;
     // Private list names and results must not outlive their limit if the import page is never opened again.
     let wall = std::time::SystemTime::now()

@@ -227,6 +227,10 @@ msgstr ""
 msgid "Aktar"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Aktarma kapatılsın mı?"
+msgstr ""
+
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Aktarılacak bir şey seçilmedi."
 msgstr ""
@@ -775,6 +779,10 @@ msgstr ""
 msgid "Bağlantını kontrol edip yeniden dene."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Bağlantıyla aktar"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bağlantıyı kaldır"
 msgstr ""
@@ -841,6 +849,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Başka bir çalma listesine ekle"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Başka dosya seç"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
@@ -1371,6 +1383,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu listeyi aktar"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Bu listeyi atla"
 msgstr ""
 
 #: crates/flowy-app/src/pages/profile_sync.rs
@@ -2933,7 +2949,7 @@ msgstr ""
 msgid "Hepsini en iyi tahminle kabul et"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
+#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Hepsini sil"
 msgstr ""
 
@@ -4922,7 +4938,11 @@ msgid "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol 
 msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
-msgid "Seçimlerin ve liste adın yarım kalan aktarmaya kaydedilir; sonra “Sürdür” ile devam edebilirsin."
+msgid "Seçimlerin kaydediliyor…"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Seçimlerin ve liste adın kaydedildi; sonra “Sürdür” ile devam edebilirsin."
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
@@ -6181,6 +6201,10 @@ msgstr ""
 msgid "Yine de ekle"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Yine de kapat"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yinelenen şarkı bulunamadı"
 msgstr ""
@@ -6497,6 +6521,12 @@ msgstr ""
 msgid "süre bilinmiyor"
 msgstr ""
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "sırada {n} liste daha"
+msgid_plural "sırada {n} liste daha"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "uyku müziği"
 msgstr ""
@@ -6746,8 +6776,8 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/flowy-app/src/pages/import_files.rs
-msgid "{n} liste seçildi"
-msgid_plural "{n} liste seçildi"
+msgid "{n} liste kaydedilemedi; uygulama kapanırsa bu listeleri dosyadan yeniden seçmen gerekir."
+msgid_plural "{n} liste kaydedilemedi; uygulama kapanırsa bu listeleri dosyadan yeniden seçmen gerekir."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -6985,6 +7015,10 @@ msgstr[1] ""
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "{service} çalma listesini Flowy’ye taşı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{total} listeden {n} tanesi seçili"
 msgstr ""
 
 #: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs

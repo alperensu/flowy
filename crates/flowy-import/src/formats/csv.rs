@@ -326,6 +326,9 @@ pub(super) fn read_table(
     });
     match scanned {
         Err(FileError::Unrecognized) if not_a_table => return Ok(None),
+        // A quote left open before any header was recognised: a text list whose first line
+        // starts with a quote mark, not a broken table.
+        Err(FileError::Malformed) if cols.is_none() && !hint => return Ok(None),
         Err(e) => return Err(e),
         Ok(()) => {}
     }
@@ -483,5 +486,13 @@ mod tests {
         ] {
             let _ = read_table(s, &lim(), false);
         }
+    }
+
+    #[test]
+    fn an_open_quote_before_any_header_is_a_text_list_not_a_broken_table() {
+        let text = "\"Don't Stop - Queen\nBohemian Rhapsody - Queen\n";
+        assert_eq!(read_table(text, &lim(), false), Ok(None));
+        // A file called .csv is still a broken table.
+        assert_eq!(read_table(text, &lim(), true), Err(FileError::Malformed));
     }
 }

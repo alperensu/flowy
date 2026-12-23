@@ -27,7 +27,7 @@ use super::{row_art_url, ui_text};
 use crate::bridge::format_ms;
 use crate::meta::Meta;
 use crate::{AppState, AppWindow, ImportCandidate, ImportRow, ImportState};
-use files::{DraftCard, ExportJob, FileRun};
+use files::{DraftCard, FileRun, ListEntry, Session};
 
 /// Hesapsız Spotify yolunun en çok verdiği şarkı sayısı (gömülü sayfa sınırı).
 pub const SPOTIFY_NO_ACCOUNT_LIMIT: u32 = 100;
@@ -490,7 +490,8 @@ pub fn candidates(o: &MatchOutcome) -> Vec<&Track> {
 pub struct Review {
     pub title: String,
     pub kind: SourceKind,
-    pub items: Vec<ImportItem>,
+    /// Paylaşımlı: oluşturma işi 50.000 şarkıyı kopyalamadan arka planda okur.
+    pub items: Arc<Vec<ImportItem>>,
     pub picks: Vec<Pick>,
     pub truncated: bool,
     pub source_total: Option<u32>,
@@ -507,7 +508,7 @@ impl Review {
             ids: vec![],
             title: r.title,
             kind: r.kind,
-            items: r.items,
+            items: Arc::new(r.items),
             picks,
             truncated: r.truncated,
             source_total: r.source_total,
@@ -585,11 +586,21 @@ impl Review {
     /// `final_tracks` ile aynı, her şarkı kaynak satırıyla birlikte.
     pub fn final_pairs(&self) -> Vec<(flowy_import::SourceTrack, Track)> {
         let mut out = vec![];
+        self.each_final(|src, t| out.push((src.clone(), t.clone())));
+        out
+    }
+
+    /// `final_pairs` sayısı; hiçbir şarkı kopyalanmaz (her tıklamada hesaplanır).
+    pub fn final_count(&self) -> usize {
+        let mut n = 0;
+        self.each_final(|_, _| n += 1);
+        n
+    }
+
+    fn each_final<'a>(&'a self, mut f: impl FnMut(&'a flowy_import::SourceTrack, &'a Track)) {
         for (it, p) in self.items.iter().zip(&self.picks) {
             match (&it.outcome, p) {
-                (MatchOutcome::Matched { track, .. }, _) => {
-                    out.push((it.source.clone(), track.clone()));
-                }
+                (MatchOutcome::Matched { track, .. }, _) => f(&it.source, track),
                 (o @ MatchOutcome::Uncertain { .. }, Pick::Chosen(v)) => {
                     let cands = candidates(o);
                     let mut seen: Vec<(&str, &str)> = vec![];
@@ -598,14 +609,13 @@ impl Review {
                         let key = (t.provider.as_str(), t.id.as_str());
                         if !seen.contains(&key) {
                             seen.push(key);
-                            out.push((it.source.clone(), (*t).clone()));
+                            f(&it.source, t);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        out
     }
 
     pub fn track(&self, item: usize, cand: usize) -> Option<Track> {
@@ -629,7 +639,7 @@ impl Review {
     /// Eşleşmeyenler sekmesinin özeti: "Bulunamadı 3 · Spotify sınırı 40 · Ağ hatası 2".
     pub fn missing_summary(&self) -> String {
         let mut counts = [0usize; 3];
-        for it in &self.items {
+        for it in self.items.iter() {
             match &it.outcome {
                 MatchOutcome::NotFound => counts[0] += 1,
                 MatchOutcome::Failed { kind, .. } => {
@@ -661,8 +671,9 @@ impl Review {
         if r.items.len() != idx.len() || idx.iter().any(|&i| i >= self.items.len()) {
             return false;
         }
+        let items = Arc::make_mut(&mut self.items);
         for (&i, it) in idx.iter().zip(r.items) {
-            self.items[i] = it;
+            items[i] = it;
             self.picks[i] = Pick::Undecided;
         }
         self.stopped = r.stopped;
@@ -724,7 +735,7 @@ pub fn missing_note(o: &MatchOutcome) -> String {
 
 /// Oluşturma düğmesinin altındaki ipucu.
 pub fn create_hint(r: &Review) -> String {
-    let n = r.final_tracks().len();
+    let n = r.final_count();
     if r.kind == SourceKind::ShareFile {
         return tn("{n} şarkı kaydedilecek.", n);
     }
@@ -1561,21 +1572,15 @@ struct ImportCtl {
     /// Koşan eşleştirmenin iptal tutamacı (kuşağıyla).
     abort: Option<(u64, tokio::task::AbortHandle)>,
     inspect_timer: slint::Timer,
-    export_lists: Vec<flowy_import::spotify_export::PlaylistForMatching>,
+    export_lists: Vec<ListEntry>,
     export_pick: usize,
     /// Dosyadan okunan listelerin türü (Spotify verisi, CSV, XML, M3U, metin).
     export_kind: SourceKind,
     /// Okunan dosyadaki uyarılar (çevrilmiş, satır satır).
     file_notes: String,
-    /// Sürdürülen taslak: eşleştirme yalnız eşleşmemiş şarkılarla başlar.
-    resume: Option<flowy_import::draft::Draft>,
-    /// Çalışan dosya aktarmasının taslak anahtarı (liste oluşunca silinir).
-    draft_key: Option<String>,
-    /// Son eşleştirmenin taslağı: "Tekrar dene" bitenleri yeniden aramaz.
-    active_draft: Option<Arc<std::sync::Mutex<flowy_import::draft::Draft>>>,
-    /// Kayıtlı yarım kalan aktarmalar (en yenisi önce).
+    /// Kayıtlı yarım kalan listeler (en son çalışılan sıra önce).
     drafts: Vec<DraftCard>,
-    /// Dosyadan aktarmanın oturum durumu: liste seçimi, sıra, iş kuşağı, geri yüklenecek kararlar.
+    /// Dosyadan aktarmanın oturum durumu: liste seçimi, sıra ve çalışan liste.
     run: FileRun,
     /// Gözden geçirme kararlarını kısa bir bekleyişten sonra taslağa yazar.
     review_timer: slint::Timer,
@@ -1716,9 +1721,6 @@ pub fn install(ui: &AppWindow) {
             export_pick: 0,
             export_kind: SourceKind::SpotifyExport,
             file_notes: String::new(),
-            resume: None,
-            draft_key: None,
-            active_draft: None,
             drafts: Vec::new(),
             run: FileRun::default(),
             review_timer: slint::Timer::default(),
@@ -1736,6 +1738,9 @@ pub fn install(ui: &AppWindow) {
     s.on_select_export(|i| with_ctl(|c| c.select_export(i as usize)));
     s.on_toggle_export(|i| with_ctl(|c| c.toggle_export(i as usize)));
     s.on_select_all_export(|| with_ctl(|c| c.select_all_export()));
+    s.on_leave_file(|| with_ctl(|c| c.leave_file()));
+    s.on_skip_list(|| with_ctl(|c| c.skip_list()));
+    s.on_ask_close(|| with_ctl(|c| c.ask_close()));
     s.on_name_edited(|_| with_ctl(|c| c.schedule_review_save()));
     s.on_pick_share(|| with_ctl(|c| c.pick_share()));
     s.on_pick_file(|| with_ctl(|c| c.pick_file()));
@@ -1894,13 +1899,10 @@ impl ImportCtl {
 
     /// Liste oluşturuldu. Spotify sınırına takıldıysa sonuç ekranı kalanları sunar.
     fn created(&mut self, created: CreatedList) {
-        self.mark_current_made();
-        if self.run.total > 1 {
-            self.run.made += 1;
-            if !self.run.queue.is_empty() {
-                self.advance_batch();
-                return;
-            }
+        self.mark_current_done();
+        if !self.run.queue.is_empty() {
+            self.advance_batch();
+            return;
         }
         if created.offer {
             self.end_preview();
@@ -1917,15 +1919,10 @@ impl ImportCtl {
         let (Some(rev), Some(c)) = (self.flow.review.as_ref(), self.flow.created.as_ref()) else {
             return;
         };
-        let pairs = rev.final_pairs();
-        if pairs.is_empty() {
+        if rev.final_count() == 0 {
             return;
         }
-        let (id, known) = (c.id, c.known.clone());
-        // Paylaşım dosyasındaki ad/sanatçı bir arkadaştan gelir, eşleşme sonucu değildir:
-        // global eşleşme kayıtlarına (Şarkı ayrıntıları) yazılmaz.
-        let kind = self.flow.review.as_ref().map(|r| r.kind);
-        let matches = recorded_matches(kind, &pairs);
+        let (id, known, rev) = (c.id, c.known.clone(), rev.clone());
         if !self.flow.begin_create() {
             return;
         }
@@ -1933,6 +1930,10 @@ impl ImportCtl {
         let guard = CreateGuard { armed: true };
         with_pages(move |p| {
             p.store_job(move |st| {
+                let pairs = rev.final_pairs();
+                // Paylaşım dosyasındaki ad/sanatçı bir arkadaştan gelir, eşleşme sonucu
+                // değildir: global eşleşme kayıtlarına (Şarkı ayrıntıları) yazılmaz.
+                let matches = recorded_matches(Some(rev.kind), &pairs);
                 let existing = st.playlist_tracks(id).unwrap_or_default();
                 let plan = plan_append(&known, &existing, &pairs);
                 let done = if plan.to_add.is_empty() {
@@ -1966,13 +1967,9 @@ impl ImportCtl {
         if let Some(cancel) = self.export_cancel.take() {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        self.export_lists.clear();
-        self.active_draft = None;
-        self.draft_key = None;
-        self.run = FileRun::default();
+        self.leave_files();
         self.export_kind = SourceKind::SpotifyExport;
         self.file_notes.clear();
-        self.resume = None;
     }
 
     /// "Dosyadan aktar": ZIP/JSON (Spotify verisi), CSV, XML, M3U, metin ve paylaşım dosyası.
@@ -1992,9 +1989,6 @@ impl ImportCtl {
         self.inspect_timer.stop();
         self.flow.reset();
         self.flow.seq += 1;
-        self.resume = None;
-        self.draft_key = None;
-        self.file_notes.clear();
         let seq = self.flow.seq;
         self.flow.phase = Phase::Inspecting;
         ui.global::<ImportState>().set_text(SharedString::new());
@@ -2080,7 +2074,7 @@ impl ImportCtl {
             kind: self.export_kind,
             title: list.name.clone(),
             owner: None,
-            track_count: u32::try_from(list.tracks.len()).ok(),
+            track_count: u32::try_from(list.count).ok(),
         };
         self.flow.phase = Phase::Inspected(source.clone());
         self.flow.source = Some(source);
@@ -2213,9 +2207,9 @@ impl ImportCtl {
             return;
         }
         match &self.flow.phase {
-            Phase::Inspected(src) if src.kind.is_file_list() && self.resume.is_none() => {
-                self.begin_files()
-            }
+            Phase::Inspected(src) if src.kind.is_file_list() => self.begin_files(),
+            // Dosya açık ama hiçbir liste seçili değil.
+            Phase::Empty if !self.export_lists.is_empty() => {}
             Phase::Inspected(_) => self.start_match(),
             Phase::Empty | Phase::Failed(_) => self.inspect(),
             _ => {}
@@ -2264,13 +2258,7 @@ impl ImportCtl {
             return;
         };
         let url = self.flow.url.clone();
-        let importer = meta().and_then(|m| self.importer(&m).map(|i| (m, i)));
-        let Some((meta, importer)) = importer else {
-            self.flow
-                .match_done(seq, Err(ImportError::Network(String::new())));
-            self.render();
-            return;
-        };
+        let mut typed_name = None;
         if let Some(ui) = self.ui() {
             let s = ui.global::<ImportState>();
             s.invoke_spotify_stop();
@@ -2290,28 +2278,31 @@ impl ImportCtl {
             let cur = s.get_name();
             if cur.trim().is_empty() || cur == self.auto_name {
                 s.set_name(title.clone());
+            } else {
+                typed_name = Some(cur.to_string());
             }
             self.auto_name = title;
             s.set_tab(0);
         }
-        self.render();
         let export = self
-            .export_lists
-            .get(self.export_pick)
-            .filter(|_| {
-                self.flow
-                    .source
-                    .as_ref()
-                    .is_some_and(|s| s.kind.is_file_list())
-            })
-            .cloned()
-            .map(|list| self.export_job(list));
+            .flow
+            .source
+            .as_ref()
+            .is_some_and(|s| s.kind.is_file_list())
+            .then(|| self.new_session(typed_name))
+            .flatten();
         if export.is_none() {
             // Bağlantıyla aktarma: önceki dosya aktarmasının taslağı bu işe bağlanmaz.
-            self.draft_key = None;
-            self.active_draft = None;
-            self.run.saver = None;
+            self.run.session = None;
         }
+        let export = export.map(|s| (s.open_later(), s));
+        let Some((meta, importer)) = meta().and_then(|m| self.importer(&m).map(|i| (m, i))) else {
+            self.flow
+                .match_done(seq, Err(ImportError::Network(String::new())));
+            self.render();
+            return;
+        };
+        self.render();
         Self::run_job_inner(meta, importer, seq, url, export);
     }
 
@@ -2325,41 +2316,42 @@ impl ImportCtl {
         importer: Importer,
         seq: u64,
         url: String,
-        export: Option<ExportJob>,
+        export: Option<(files::OpenReply, Arc<Session>)>,
     ) {
         meta.spawn(async move {
             let (mut rx, abort, result): (
                 _,
                 _,
                 std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>,
-            ) = if let Some(job) = export {
-                let pending = job.pending.clone();
-                let sources = job
-                    .draft
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .pending_sources();
-                let saver = job.saver.clone();
-                // Taslak hemen yazılır (uygulama ilk 50 şarkıdan önce kapansa da sürdürülür),
-                // sonra her ~%4'te bir ve iş bitince / iptalde / hatada.
-                saver.save();
+            ) = if let Some((opened, session)) = export {
+                // Taslağı depo iş parçacığı kurar (özet, JSON). Depo yoksa kayıtsız yürür.
+                let opened = match opened.await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        let s = session.clone();
+                        tokio::task::spawn_blocking(move || s.open(None))
+                            .await
+                            .unwrap_or(Err(files::Damaged))
+                    }
+                };
+                let Ok(files::Opened { pending, sources }) = opened else {
+                    post_ctl(move |c| c.open_failed(seq));
+                    return;
+                };
+                // Her ~%4'te bir ve iş bitince / hatada kaydedilir.
                 let every = (pending.len() / 25).max(50);
                 let finished = std::sync::atomic::AtomicUsize::new(0);
                 let sink: flowy_import::OutcomeSink = {
-                    let saver = saver.clone();
+                    let session = session.clone();
                     let pending = pending.clone();
                     Arc::new(move |local, outcome| {
                         let Some(&global) = pending.get(local) else {
                             return;
                         };
-                        saver
-                            .draft
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .record(global, outcome.clone());
+                        session.record(global, outcome.clone());
                         let n = finished.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                         if n.is_multiple_of(every) {
-                            saver.save();
+                            session.save_later();
                         }
                     })
                 };
@@ -2367,7 +2359,7 @@ impl ImportCtl {
                     sources,
                     Duration::from_secs(600),
                     flowy_import::MatchOptions {
-                        either_order: job.kind.either_order(),
+                        either_order: session.either_order(),
                         sink: Some(sink),
                     },
                 );
@@ -2375,12 +2367,12 @@ impl ImportCtl {
                 let result = Box::pin(async move {
                     let joined = handle.await;
                     let out = match joined {
-                        Ok(Ok(batch)) => Ok(Ok(files::finish_result(&job, &pending, batch))),
+                        Ok(Ok(batch)) => Ok(Ok(session.finish(&pending, batch))),
                         Ok(Err(e)) => Ok(Err(e)),
                         Err(e) => Err(e),
                     };
-                    // Bitti, hata verdi ya da iptal edildi: eldekiler kaydedilir.
-                    saver.save();
+                    // Bitti ya da hata verdi: eldekiler kaydedilir (iptalde `end` kaydetti).
+                    session.save_later();
                     out
                 });
                 (rx, abort, result)
@@ -2488,6 +2480,7 @@ impl ImportCtl {
     fn cancel(&mut self) {
         if self.flow.cancel() {
             self.abort_running();
+            self.abandon_run();
             self.render();
         }
     }
@@ -2497,6 +2490,8 @@ impl ImportCtl {
             return;
         }
         self.end_preview();
+        self.save_review_state();
+        self.abandon_run();
         self.flow.restart();
         if let Some(ui) = self.ui() {
             clear_rows(&ui.global::<ImportState>());
@@ -2551,15 +2546,7 @@ impl ImportCtl {
             let s = ui.global::<ImportState>();
             let m = s.get_uncertain();
             if let Some(rev) = &self.flow.review {
-                for i in 0..m.row_count() {
-                    if let Some(r) = m.row_data(i)
-                        && r.picked == -1
-                        && let Some(p) =
-                            usize::try_from(r.index).ok().and_then(|x| rev.picks.get(x))
-                    {
-                        update_pick(&m, r.index as usize, p);
-                    }
-                }
+                accept_rows(&m, rev);
             }
             self.render_counts();
             self.schedule_review_save();
@@ -2599,48 +2586,42 @@ impl ImportCtl {
             }
             return;
         };
-        let Some(plan) = self.flow.review.as_ref().and_then(create_plan) else {
+        let Some(rev) = self.flow.review.clone().filter(|r| r.final_count() > 0) else {
             return;
         };
-        let CreatePlan {
-            known,
-            offer,
-            matches,
-            tracks,
-        } = plan;
+        // Bekleyen kararlar da yazılsın: liste oluşturulamazsa taslakta kalırlar (oluşursa
+        // çalışma kapanır, bu kayıt yok sayılır).
+        self.save_review_state();
         if !self.flow.begin_create() {
             return;
         }
         self.render();
-        let n = tracks.len();
-        let kind = self.flow.review.as_ref().map(|r| r.kind);
-        let draft = kind.and_then(|k| {
-            files::draft_for_create(k, self.draft_key.as_deref(), self.run.generation)
-        });
+        let session = self.run.session.clone().filter(|_| rev.kind.is_file_list());
         // Sırada başka liste varsa her liste kendi sayfasını açmaz.
         let navigate = self.run.queue.is_empty();
         // İş çalışmadan düşerse (gönderilemedi, panik) koruma hatayı gösterir.
         let guard = CreateGuard { armed: true };
         with_pages(move |p| {
             p.store_job(move |st| {
-                let res = persist_import(
-                    st,
-                    &name,
-                    &tracks,
-                    &matches,
-                    draft.as_ref().map(|(k, g)| (k.as_str(), *g)),
-                );
+                // Eşleşme puanları ve kayıt burada, arayüz iş parçacığının dışında hesaplanır.
+                let Some(plan) = create_plan(&rev) else {
+                    return;
+                };
+                let n = plan.tracks.len();
+                let res = persist_session_import(st, &name, &plan, session.as_deref());
                 match res {
                     Ok(id) => {
                         guard.disarm();
-                        let made = CreatedList::new(id, name.clone(), n, known, offer);
-                        post_ctl(move |c| {
-                            c.draft_consumed();
-                            c.created(made)
+                        let made = CreatedList::new(id, name.clone(), n, plan.known, plan.offer);
+                        post_ctl(move |c| c.created(made));
+                        post_pages(move |p| {
+                            if navigate {
+                                p.open_created_playlist(id, &name, n);
+                            } else {
+                                // Ara liste: sayfa açılmaz ama kenar çubuğunda görünür.
+                                p.reload_library_and_sidebar();
+                            }
                         });
-                        if navigate {
-                            post_pages(move |p| p.open_created_playlist(id, &name, n));
-                        }
                     }
                     Err(e) => {
                         // Ayrıntı yerel depo hatasıdır (bağlantı içermez).
@@ -2686,7 +2667,7 @@ impl ImportCtl {
         s.set_n_retry(r.retry_indices().len() as i32);
         s.set_missing_summary(ui_text(&r.missing_summary()));
         s.set_n_undecided(r.undecided() as i32);
-        s.set_n_final(r.final_tracks().len() as i32);
+        s.set_n_final(r.final_count() as i32);
         s.set_create_hint(create_hint(r).into());
     }
 
@@ -2814,23 +2795,41 @@ fn clear_rows(s: &ImportState) {
 }
 
 /// Satırın karar kodunu ve adaylarının seçili işaretini yerinde günceller (küçük
-/// resimler korunur).
+/// resimler korunur). Satırlar kaynak sırasındadır: ikili arama yeter.
 fn update_pick(m: &ModelRc<ImportRow>, item: usize, pick: &Pick) {
-    for i in 0..m.row_count() {
-        if let Some(mut r) = m.row_data(i)
-            && r.index == item as i32
-        {
-            r.picked = pick.code();
-            for c in 0..r.cands.row_count() {
-                if let Some(mut cand) = r.cands.row_data(c) {
-                    cand.selected = pick.has(c);
-                    r.cands.set_row_data(c, cand);
-                }
-            }
-            m.set_row_data(i, r);
-            return;
+    let (mut lo, mut hi) = (0, m.row_count());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let Some(r) = m.row_data(mid) else { return };
+        match r.index.cmp(&(item as i32)) {
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+            std::cmp::Ordering::Equal => return set_row_pick(m, mid, r, pick),
         }
     }
+}
+
+/// Karar bekleyen satırlara `rev` içindeki kararı yazar; her satır bir kez okunur.
+fn accept_rows(m: &ModelRc<ImportRow>, rev: &Review) {
+    for i in 0..m.row_count() {
+        if let Some(r) = m.row_data(i)
+            && r.picked == -1
+            && let Some(p) = usize::try_from(r.index).ok().and_then(|x| rev.picks.get(x))
+        {
+            set_row_pick(m, i, r, p);
+        }
+    }
+}
+
+fn set_row_pick(m: &ModelRc<ImportRow>, i: usize, mut r: ImportRow, pick: &Pick) {
+    r.picked = pick.code();
+    for c in 0..r.cands.row_count() {
+        if let Some(mut cand) = r.cands.row_data(c) {
+            cand.selected = pick.has(c);
+            r.cands.set_row_data(c, cand);
+        }
+    }
+    m.set_row_data(i, r);
 }
 
 /// İçe aktarılan şarkıların eşleşme bilgisi ("Şarkı ayrıntıları"nda gösterilir): kaynak satır,
@@ -2882,6 +2881,26 @@ fn persist_import(
     let id = st.create_import_playlist(name, tracks, draft)?;
     if !matches.is_empty() {
         let _ = st.record_import_matches(matches);
+    }
+    Ok(id)
+}
+
+/// `create` işinin depo kısmı. Dosya aktarmasında liste bu çalışmanın numarasıyla oluşur
+/// (ikinci çağrı aynı listeyi döndürür) ve çalışma bir daha taslak yazmaz.
+fn persist_session_import(
+    st: &flowy_store::Store,
+    name: &str,
+    plan: &CreatePlan,
+    session: Option<&Session>,
+) -> anyhow::Result<i64> {
+    let draft = match session {
+        Some(s) => s.for_create(st)?,
+        None => None,
+    };
+    let draft = draft.as_ref().map(|(k, run)| (k.as_str(), *run));
+    let id = persist_import(st, name, &plan.tracks, &plan.matches, draft)?;
+    if let Some(s) = session {
+        s.close();
     }
     Ok(id)
 }
@@ -3779,9 +3798,6 @@ mod tests {
             export_pick: 0,
             export_kind: SourceKind::SpotifyExport,
             file_notes: String::new(),
-            resume: None,
-            draft_key: None,
-            active_draft: None,
             drafts: Vec::new(),
             run: FileRun::default(),
             review_timer: slint::Timer::default(),
@@ -4241,5 +4257,66 @@ mod tests {
         let id = persist_import(&store, "Y", &plan.tracks, &plan.matches, None).unwrap();
         assert_eq!(store.playlist_tracks(id).unwrap().len(), 1);
         assert_eq!(store.import_match("ytmusic", "aaaaaaaaaaa"), Some(real));
+    }
+
+    /// Okunan satırları sayan model.
+    struct Counting {
+        rows: VecModel<ImportRow>,
+        reads: std::cell::Cell<usize>,
+    }
+    impl Model for Counting {
+        type Data = ImportRow;
+        fn row_count(&self) -> usize {
+            self.rows.row_count()
+        }
+        fn row_data(&self, i: usize) -> Option<ImportRow> {
+            self.reads.set(self.reads.get() + 1);
+            self.rows.row_data(i)
+        }
+        fn set_row_data(&self, i: usize, d: ImportRow) {
+            self.rows.set_row_data(i, d);
+        }
+        fn model_tracker(&self) -> &dyn slint::ModelTracker {
+            self.rows.model_tracker()
+        }
+    }
+
+    #[test]
+    fn accepting_all_and_single_picks_do_not_scan_the_list_per_row() {
+        const N: usize = 20_000;
+        let mut rev = Review::new(result(
+            (0..N)
+                .map(|i| item(&format!("s{i}"), uncertain(&format!("b{i}"), &["alt"])))
+                .collect(),
+            SourceKind::M3u,
+            false,
+        ));
+        let rows = std::rc::Rc::new(Counting {
+            rows: VecModel::from((0..N).map(|i| row_vm(&rev, i)).collect::<Vec<_>>()),
+            reads: Default::default(),
+        });
+        let m = ModelRc::from(rows.clone());
+        // One pick: found by its source index in a few steps.
+        assert!(rev.toggle(777, 1));
+        update_pick(&m, 777, &rev.picks[777]);
+        assert!(rows.reads.get() <= 20, "{} reads", rows.reads.get());
+        assert!(m.row_data(777).unwrap().cands.row_data(1).unwrap().selected);
+        rows.reads.set(0);
+        assert_eq!(rev.accept_all_best(), N - 1);
+        accept_rows(&m, &rev);
+        assert!(rows.reads.get() <= N, "{} reads", rows.reads.get());
+        assert_eq!(m.row_data(N - 1).unwrap().picked, 0);
+        // The user's own choice stays.
+        assert!(!m.row_data(777).unwrap().cands.row_data(0).unwrap().selected);
+        assert_eq!(rev.final_count(), N);
+    }
+
+    #[test]
+    fn final_count_equals_the_final_list() {
+        let mut r = sample();
+        assert_eq!(r.final_count(), r.final_tracks().len());
+        r.accept_all_best();
+        assert_eq!(r.final_count(), r.final_tracks().len());
+        assert!(r.final_count() > 0);
     }
 }

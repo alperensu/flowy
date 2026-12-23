@@ -23,27 +23,40 @@ use crate::types::{MAX_ARTISTS, SourceTrack};
 /// Longest single text node kept (bytes); a longer one is a malformed/hostile file.
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 
-/// Slack on top of [`MAX_TEXT_BYTES`] for tags and the like.
-const MAX_RUN_BYTES: usize = MAX_TEXT_BYTES + 8 * 1024;
+/// Most bytes one XML event (text, tag, CDATA, comment, processing instruction, DOCTYPE)
+/// may take from the source: [`MAX_TEXT_BYTES`] and slack for the markup around it.
+const MAX_EVENT_BYTES: usize = MAX_TEXT_BYTES + 8 * 1024;
 
-/// Wraps the XML source and refuses to deliver more than [`MAX_RUN_BYTES`] bytes without a
-/// `<` or `>`: one text node, comment or tag that long is hostile. quick-xml gathers a whole
-/// event in memory before the walker sees it, so this is the check that bounds the
-/// allocation (the file size limit alone allows one 64 MiB text node).
+/// Bounds the memory of one XML event. quick-xml gathers a whole event before the walker
+/// sees it, and which byte ends an event depends on its kind (`<` and `>` are plain data in
+/// a comment or CDATA), so the bytes are not looked at: the walker gives each event a budget
+/// ([`Guard::next_event`]) and the source refuses to hand out more than what is left of it.
+/// This also holds for a source that offers the whole document as one slice.
 struct Guard<R> {
     inner: R,
-    run: usize,
+    left: usize,
     tripped: bool,
+}
+
+impl<R> Guard<R> {
+    fn new(inner: R) -> Self {
+        Guard {
+            inner,
+            left: MAX_EVENT_BYTES,
+            tripped: false,
+        }
+    }
+
+    fn next_event(&mut self) {
+        self.left = MAX_EVENT_BYTES;
+    }
 }
 
 impl<R: BufRead> Read for Guard<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let n = {
-            let b = self.fill_buf()?;
-            let n = b.len().min(out.len());
-            out[..n].copy_from_slice(&b[..n]);
-            n
-        };
+        let b = self.fill_buf()?;
+        let n = b.len().min(out.len());
+        out[..n].copy_from_slice(&b[..n]);
         self.consume(n);
         Ok(n)
     }
@@ -51,25 +64,17 @@ impl<R: BufRead> Read for Guard<R> {
 
 impl<R: BufRead> BufRead for Guard<R> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        if self.tripped {
-            return Err(io::Error::other("xml run too long"));
+        let left = self.left;
+        let buf = self.inner.fill_buf()?;
+        if left == 0 && !buf.is_empty() {
+            self.tripped = true;
+            return Err(io::Error::other("xml event too long"));
         }
-        self.inner.fill_buf()
+        Ok(&buf[..buf.len().min(left)])
     }
 
     fn consume(&mut self, amt: usize) {
-        if let Ok(buf) = self.inner.fill_buf() {
-            for &b in &buf[..amt.min(buf.len())] {
-                if b == b'<' || b == b'>' {
-                    self.run = 0;
-                } else {
-                    self.run += 1;
-                    if self.run > MAX_RUN_BYTES {
-                        self.tripped = true;
-                    }
-                }
-            }
-        }
+        self.left = self.left.saturating_sub(amt);
         self.inner.consume(amt);
     }
 }
@@ -359,11 +364,7 @@ pub(super) fn read<R: BufRead>(
     limits: &FormatLimits,
     cancel: &AtomicBool,
 ) -> Result<Library, FileError> {
-    let mut reader = Reader::from_reader(Guard {
-        inner: src,
-        run: 0,
-        tripped: false,
-    });
+    let mut reader = Reader::from_reader(Guard::new(src));
     {
         let cfg = reader.config_mut();
         cfg.trim_text(false);
@@ -385,6 +386,7 @@ pub(super) fn read<R: BufRead>(
             return Err(FileError::Cancelled);
         }
         buf.clear();
+        reader.get_mut().next_event();
         let ev = match reader.read_event_into(&mut buf) {
             Ok(ev) => ev,
             Err(_) if reader.get_ref().tripped => return Err(FileError::TooComplex),
@@ -842,5 +844,85 @@ mod tests {
             .err(),
             Some(FileError::Cancelled)
         );
+    }
+
+    /// A document offered as ONE slice (like `&[u8]`), counting what the parser took.
+    struct Whole<'a> {
+        data: &'a [u8],
+        taken: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+    impl Read for Whole<'_> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let n = self.data.read(out)?;
+            self.taken.set(self.taken.get() + n);
+            Ok(n)
+        }
+    }
+    impl BufRead for Whole<'_> {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            Ok(self.data)
+        }
+        fn consume(&mut self, n: usize) {
+            self.data = &self.data[n..];
+            self.taken.set(self.taken.get() + n);
+        }
+    }
+
+    #[test]
+    fn every_event_kind_is_cut_at_the_budget_even_when_full_of_angle_brackets() {
+        const BIG: usize = 4 * 1024 * 1024;
+        let start = "<?xml version=\"1.0\"?><plist><dict><key>Tracks</key>";
+        for (what, open, fill) in [
+            ("cdata", format!("{start}<string><![CDATA["), "<"),
+            ("cdata >", format!("{start}<string><![CDATA["), ">"),
+            ("comment", format!("{start}<!--"), "<>"),
+            ("pi", format!("{start}<?x "), "<"),
+            (
+                "doctype",
+                "<?xml version=\"1.0\"?><!DOCTYPE plist \"".to_owned(),
+                "<",
+            ),
+            ("tag", format!("{start}<string a=\""), "<"),
+            ("text", format!("{start}<string>"), "a"),
+        ] {
+            let xml = format!("{open}{}", fill.repeat(BIG / fill.len()));
+            // UTF-8 as one slice, and the same document as UTF-16.
+            let wide: Vec<u8> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            for utf16 in [false, true] {
+                let taken = std::rc::Rc::new(std::cell::Cell::new(0));
+                let src = Whole {
+                    data: if utf16 { &wide } else { xml.as_bytes() },
+                    taken: taken.clone(),
+                };
+                let lim = FormatLimits::default();
+                let no = AtomicBool::new(false);
+                let r = if utf16 {
+                    read(
+                        super::super::decode::Utf16Reader::new(src, false),
+                        &lim,
+                        &no,
+                    )
+                } else {
+                    read(src, &lim, &no)
+                };
+                assert_eq!(r.err(), Some(FileError::TooComplex), "{what} utf16={utf16}");
+                assert!(
+                    taken.get() < 256 * 1024,
+                    "{what} utf16={utf16}: {} bytes read for one event",
+                    taken.get()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_budget_is_per_event_not_per_document() {
+        // Many events of ordinary size, together far more than one event may have.
+        let tracks: String = (0..3000)
+            .map(|i| track(i, &format!("Song {i} <!-- a > b < c -->"), "A", ""))
+            .collect();
+        let xml = library(&tracks, &pl("L", &[1, 2], ""));
+        assert!(xml.len() > 4 * MAX_EVENT_BYTES);
+        assert_eq!(run(&xml).unwrap().lists[0].tracks.len(), 2);
     }
 }

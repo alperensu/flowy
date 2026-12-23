@@ -233,6 +233,10 @@ msgstr "Flowy определяет аккорды из аудио трека б�
 msgid "Aktar"
 msgstr "Импорт"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Aktarma kapatılsın mı?"
+msgstr "Закрыть импорт?"
+
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Aktarılacak bir şey seçilmedi."
 msgstr "Ничего не выбрано для импорта."
@@ -783,6 +787,10 @@ msgstr "Подключения"
 msgid "Bağlantını kontrol edip yeniden dene."
 msgstr "Проверьте подключение и попробуйте снова."
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Bağlantıyla aktar"
+msgstr "По ссылке"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bağlantıyı kaldır"
 msgstr "Удалить подключение"
@@ -850,6 +858,10 @@ msgstr "Используйте Ctrl+Alt+Пробел и стрелки, когд
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Başka bir çalma listesine ekle"
 msgstr "Добавить в другой плейлист"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Başka dosya seç"
+msgstr "Другой файл"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Başka kayıt bulunamadı"
@@ -1383,6 +1395,10 @@ msgstr "У этого плейлиста нет сохранённой исто�
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu listeyi aktar"
 msgstr "Импортировать этот плейлист"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Bu listeyi atla"
+msgstr "Пропустить этот список"
 
 #: crates/flowy-app/src/pages/profile_sync.rs
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
@@ -2944,7 +2960,7 @@ msgstr "Песни, которые ты всегда дослушиваешь"
 msgid "Hepsini en iyi tahminle kabul et"
 msgstr "Принять все лучшие совпадения"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
+#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Hepsini sil"
 msgstr "Удалить всё"
 
@@ -4937,8 +4953,12 @@ msgid "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol 
 msgstr "Исполнители по вашему выбору не найдены. Проверьте подключение к интернету и попробуйте снова."
 
 #: crates/flowy-app/ui/pages/import.slint
-msgid "Seçimlerin ve liste adın yarım kalan aktarmaya kaydedilir; sonra “Sürdür” ile devam edebilirsin."
-msgstr "Ваш выбор и название списка сохраняются вместе с незавершённым импортом; позже можно продолжить кнопкой «Продолжить»."
+msgid "Seçimlerin kaydediliyor…"
+msgstr "Ваш выбор сохраняется…"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Seçimlerin ve liste adın kaydedildi; sonra “Sürdür” ile devam edebilirsin."
+msgstr "Ваш выбор и название списка сохранены; позже можно продолжить кнопкой «Продолжить»."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır."
@@ -6198,6 +6218,10 @@ msgstr "Расположение"
 msgid "Yine de ekle"
 msgstr "Всё равно добавить"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Yine de kapat"
+msgstr "Всё равно закрыть"
+
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yinelenen şarkı bulunamadı"
 msgstr "Повторяющихся треков не найдено"
@@ -6514,6 +6538,13 @@ msgstr "музыка для тренировок"
 msgid "süre bilinmiyor"
 msgstr "длительность неизвестна"
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "sırada {n} liste daha"
+msgid_plural "sırada {n} liste daha"
+msgstr[0] "в очереди ещё {n} список"
+msgstr[1] "в очереди ещё {n} списка"
+msgstr[2] "в очереди ещё {n} списков"
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "uyku müziği"
 msgstr "музыка для сна"
@@ -6777,11 +6808,11 @@ msgstr[1] "{n} человека слушают с вами"
 msgstr[2] "{n} человек слушают с вами"
 
 #: crates/flowy-app/src/pages/import_files.rs
-msgid "{n} liste seçildi"
-msgid_plural "{n} liste seçildi"
-msgstr[0] "Выбран {n} список"
-msgstr[1] "Выбрано {n} списка"
-msgstr[2] "Выбрано {n} списков"
+msgid "{n} liste kaydedilemedi; uygulama kapanırsa bu listeleri dosyadan yeniden seçmen gerekir."
+msgid_plural "{n} liste kaydedilemedi; uygulama kapanırsa bu listeleri dosyadan yeniden seçmen gerekir."
+msgstr[0] "Не удалось сохранить {n} список; если приложение закроется, его придётся снова выбрать из файла."
+msgstr[1] "Не удалось сохранить {n} списка; если приложение закроется, их придётся снова выбрать из файла."
+msgstr[2] "Не удалось сохранить {n} списков; если приложение закроется, их придётся снова выбрать из файла."
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
@@ -7052,6 +7083,10 @@ msgstr[2] "{n}/5 строк выбрано"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "{service} çalma listesini Flowy’ye taşı"
 msgstr "Импортировать плейлист {service} в Flowy"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{total} listeden {n} tanesi seçili"
+msgstr "Выбрано списков: {n} из {total}"
 
 #: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "{version} indiriliyor %{percent}"

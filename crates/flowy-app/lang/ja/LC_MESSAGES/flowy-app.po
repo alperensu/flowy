@@ -225,6 +225,10 @@ msgstr "コードは曲の音声から解析されるため、再ダウンロー
 msgid "Aktar"
 msgstr "インポート"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Aktarma kapatılsın mı?"
+msgstr "インポートを閉じますか？"
+
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Aktarılacak bir şey seçilmedi."
 msgstr "インポートする項目が選択されていません。"
@@ -771,6 +775,10 @@ msgstr "外部サービス"
 msgid "Bağlantını kontrol edip yeniden dene."
 msgstr "接続を確認して再試行してください。"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Bağlantıyla aktar"
+msgstr "リンクを使う"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bağlantıyı kaldır"
 msgstr "接続を解除"
@@ -838,6 +846,10 @@ msgstr "他のアプリ使用中は Ctrl+Alt+Space と矢印キーを使用し�
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Başka bir çalma listesine ekle"
 msgstr "別のプレイリストに追加"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Başka dosya seç"
+msgstr "別のファイル"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Başka kayıt bulunamadı"
@@ -1365,6 +1377,10 @@ msgstr "このリストには保存された履歴がありません"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu listeyi aktar"
 msgstr "このプレイリストをインポート"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Bu listeyi atla"
+msgstr "このリストをスキップ"
 
 #: crates/flowy-app/src/pages/profile_sync.rs
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
@@ -2926,7 +2942,7 @@ msgstr "いつも最後まで聴く曲"
 msgid "Hepsini en iyi tahminle kabul et"
 msgstr "すべての最有力候補を採用"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
+#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Hepsini sil"
 msgstr "すべて削除"
 
@@ -4911,8 +4927,12 @@ msgid "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol 
 msgstr "選択内容に合うアーティストが見つかりませんでした。インターネット接続を確認して再試行してください。"
 
 #: crates/flowy-app/ui/pages/import.slint
-msgid "Seçimlerin ve liste adın yarım kalan aktarmaya kaydedilir; sonra “Sürdür” ile devam edebilirsin."
-msgstr "選択内容とリスト名は未完了のインポートに保存され、あとで「再開」から続けられます。"
+msgid "Seçimlerin kaydediliyor…"
+msgstr "選択内容を保存中…"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Seçimlerin ve liste adın kaydedildi; sonra “Sürdür” ile devam edebilirsin."
+msgstr "選択内容とリスト名を保存しました。後で「再開」から続けられます。"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır."
@@ -6168,6 +6188,10 @@ msgstr "レイアウト"
 msgid "Yine de ekle"
 msgstr "そのまま追加"
 
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Yine de kapat"
+msgstr "それでも閉じる"
+
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yinelenen şarkı bulunamadı"
 msgstr "重複する曲は見つかりませんでした"
@@ -6484,6 +6508,11 @@ msgstr "ワークアウト音楽"
 msgid "süre bilinmiyor"
 msgstr "長さ不明"
 
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "sırada {n} liste daha"
+msgid_plural "sırada {n} liste daha"
+msgstr[0] "ほか{n}件のリストが待機中"
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "uyku müziği"
 msgstr "睡眠用の音楽"
@@ -6719,9 +6748,9 @@ msgid_plural "{n} kişi seninle dinliyor"
 msgstr[0] "{n} 人が一緒に聴いています"
 
 #: crates/flowy-app/src/pages/import_files.rs
-msgid "{n} liste seçildi"
-msgid_plural "{n} liste seçildi"
-msgstr[0] "{n}件のリストを選択中"
+msgid "{n} liste kaydedilemedi; uygulama kapanırsa bu listeleri dosyadan yeniden seçmen gerekir."
+msgid_plural "{n} liste kaydedilemedi; uygulama kapanırsa bu listeleri dosyadan yeniden seçmen gerekir."
+msgstr[0] "{n}件のリストを保存できませんでした。アプリが終了した場合は、ファイルから選び直してください。"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
@@ -6924,6 +6953,10 @@ msgstr[0] "{n}/5 行を選択中"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "{service} çalma listesini Flowy’ye taşı"
 msgstr "{service} のプレイリストを Flowy に移動"
+
+#: crates/flowy-app/src/pages/import_files.rs
+msgid "{total} listeden {n} tanesi seçili"
+msgstr "{total}件中{n}件のリストを選択"
 
 #: crates/flowy-app/src/android_update.rs crates/flowy-app/src/update.rs
 msgid "{version} indiriliyor %{percent}"

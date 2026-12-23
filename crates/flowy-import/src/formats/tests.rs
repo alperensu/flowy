@@ -373,3 +373,31 @@ fn unclosed_quote_after_a_header_is_a_broken_csv() {
     let r = read_playlist_text("title,artist\n\"Oops,Band\nA,B\nC,D\n", &no_cancel());
     assert_eq!(r.err(), Some(FileError::Malformed));
 }
+
+#[test]
+fn a_text_list_starting_with_an_open_quote_is_read() {
+    let r = read_playlist_text(
+        "\"Don't Stop - Queen\nBohemian Rhapsody - Queen\n",
+        &no_cancel(),
+    )
+    .unwrap();
+    assert_eq!(r.kind, SourceKind::PlainText);
+    assert_eq!(r.lists[0].tracks.len(), 2);
+}
+
+#[test]
+fn utf16_library_file_with_an_emoji_at_the_sample_edge_is_read() {
+    let pad = 255 - "<?xml version=\"1.0\"?><!--".len();
+    let xml = library_xml().replacen(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        &format!("<?xml version=\"1.0\"?><!--{}😀-->", "a".repeat(pad)),
+        1,
+    );
+    assert!(xml.contains('😀'));
+    let dir = tempfile::tempdir().unwrap();
+    for bom in [false, true] {
+        let p = write_tmp(&dir, "k.xml", &utf16le(&xml, bom));
+        let r = read_playlist_file(&p, &no_cancel()).unwrap();
+        assert_eq!(r.kind, SourceKind::AppleLibrary, "bom={bom}");
+    }
+}
