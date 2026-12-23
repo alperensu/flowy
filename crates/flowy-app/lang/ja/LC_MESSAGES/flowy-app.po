@@ -1646,7 +1646,7 @@ msgstr "再開"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "引き継ぐ再生がありません"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 

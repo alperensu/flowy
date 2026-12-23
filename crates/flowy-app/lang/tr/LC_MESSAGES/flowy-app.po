@@ -1646,7 +1646,7 @@ msgstr "Devam et"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Devredilecek bir şey çalmıyor"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr "Değişiklik kaydedilemedi"
 

@@ -1655,7 +1655,7 @@ msgstr "Fortsetzen"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Es wird nichts abgespielt, das übergeben werden kann"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 

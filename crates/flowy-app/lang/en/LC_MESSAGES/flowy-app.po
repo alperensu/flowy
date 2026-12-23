@@ -1655,7 +1655,7 @@ msgstr "Continue"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Nothing is playing to hand off"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr "The change couldn't be saved"
 

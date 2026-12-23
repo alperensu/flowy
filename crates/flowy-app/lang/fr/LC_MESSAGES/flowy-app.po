@@ -1655,7 +1655,7 @@ msgstr "Continuer"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Rien n’est en lecture à transférer"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 

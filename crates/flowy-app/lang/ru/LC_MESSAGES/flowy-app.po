@@ -1664,7 +1664,7 @@ msgstr "Продолжить"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Нечего передавать: ничего не играет"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 
