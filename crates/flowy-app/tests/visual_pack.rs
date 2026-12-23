@@ -1247,6 +1247,8 @@ fn save_sheet_greyed_computer_lists(window: &MinimalSoftwareWindow, ui: &VisualH
         detail: detail.into(),
         kind,
         contains,
+        art_url: Default::default(),
+        art: Default::default(),
     };
     let sheet = ui.global::<SaveSheet>();
     sheet.set_rows(model(vec![
@@ -1284,6 +1286,55 @@ fn save_sheet_greyed_computer_lists(window: &MinimalSoftwareWindow, ui: &VisualH
         390,
         844,
         "surum-051-kaydet-bilgisayar-listesi-bilinmiyor",
+    );
+    // Kapaklar: yerel ve bilgisayar listeleri aynı kuralla; kapağı olmayan liste simgede kalır,
+    // tek bilgisayar olduğundan satır adlarında bilgisayar adı yok.
+    let cover = |from: [u8; 3], to: [u8; 3]| {
+        let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(72, 72);
+        let px = buf.make_mut_slice();
+        for (i, p) in px.iter_mut().enumerate() {
+            let (x, y) = ((i % 72) as u32, (i / 72) as u32);
+            let t = (x + y) * 255 / 142;
+            let mix = |a: u8, b: u8| ((a as u32 * (255 - t) + b as u32 * t) / 255) as u8;
+            *p = slint::Rgba8Pixel::new(
+                mix(from[0], to[0]),
+                mix(from[1], to[1]),
+                mix(from[2], to[2]),
+                255,
+            );
+        }
+        slint::Image::from_rgba8(buf)
+    };
+    let with_art = |mut r: SaveRow, img: Option<slint::Image>| {
+        if let Some(img) = img {
+            r.art_url = "mozaik".into();
+            r.art = img;
+        }
+        r
+    };
+    sheet.set_rows(model(vec![
+        row("Beğenilen şarkılar", "412 şarkı", 0, true),
+        with_art(
+            row("Yol listesi", "8 şarkı", 1, false),
+            Some(cover([200, 80, 60], [250, 200, 90])),
+        ),
+        row("Kapaksız liste", "3 şarkı", 1, false),
+        with_art(
+            row("16.", "27 şarkı", 2, true),
+            Some(cover([40, 90, 170], [120, 220, 200])),
+        ),
+        with_art(
+            row("Antrenman", "34 şarkı", 2, false),
+            Some(cover([90, 40, 140], [230, 120, 180])),
+        ),
+        row("Bilgisayarda kapaksız", "2 şarkı", 2, false),
+    ]));
+    sheet.set_hint("".into());
+    render(
+        window,
+        390,
+        844,
+        "surum-054-kaydet-kapaklar-karisik-listeler",
     );
 }
 

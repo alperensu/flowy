@@ -37,6 +37,8 @@ pub(super) struct SaveState {
     toggle_existing: bool,
     history: EditHistory,
     history_busy: bool,
+    /// Beğenilenler satırında gösterilen sayı (dokununca bir artar/azalır).
+    liked_shown: usize,
 }
 
 impl PagesCtl {
@@ -62,7 +64,7 @@ impl PagesCtl {
         // "+" önce beğeniyi gönderir; sonucu beklemeden sayfa beğenilmiş gösterir.
         self.save.track = Some(track);
         self.store(move |st| {
-            let liked_count = st.liked_count().unwrap_or(0);
+            let liked_count = crate::pages::library::liked_count_ui(st).unwrap_or(0);
             let lists = st
                 .playlists_sorted(LibrarySort::Recent)
                 .unwrap_or_default()
@@ -72,19 +74,47 @@ impl PagesCtl {
                         .playlist_tracks(p.id)
                         .map(|v| v.iter().any(|t| track_key(t) == key))
                         .unwrap_or(false);
-                    (p.id, p.name, p.track_count as usize, has)
+                    // Kapak: kitaplıktakiyle aynı kural (ilk şarkıların mozaiği), satır boyutunda.
+                    let art = crate::pages::mosaic_art_url(
+                        &st.playlist_head(p.id, crate::pages::MOSAIC_SCAN)
+                            .unwrap_or_default(),
+                        crate::pages::ROW_ART_PX,
+                    );
+                    (p.id, p.name, p.track_count as usize, has, art)
                 })
                 .collect::<Vec<_>>();
             // Eşleşmiş bilgisayarın listeleri: düzenleme açıksa seçilebilir, değilse gri + ipucu.
-            let account = crate::pages::devices::service()
+            let (account, account_art) = crate::pages::devices::service()
                 .map(|s| {
-                    crate::account_edit::account_pick(
-                        s.receiver().store(),
-                        std::slice::from_ref(&pick_track),
-                    )
+                    let store = s.receiver().store();
+                    let pick =
+                        crate::account_edit::account_pick(store, std::slice::from_ref(&pick_track));
+                    let art: Vec<String> = pick
+                        .rows
+                        .iter()
+                        .map(|r| {
+                            if r.id.is_empty() {
+                                return String::new();
+                            }
+                            let jsons = store
+                                .lan_mirror_playlist_entries_head(
+                                    &r.host_id,
+                                    &r.id,
+                                    crate::pages::MOSAIC_SCAN,
+                                )
+                                .unwrap_or_default();
+                            crate::pages::library::lan_cover_url_px(
+                                store,
+                                &r.host_id,
+                                &jsons,
+                                crate::pages::ROW_ART_PX,
+                            )
+                        })
+                        .collect();
+                    (pick, art)
                 })
                 .unwrap_or_default();
-            post_pages(move |p| p.save_show(epoch, liked_count, lists, account));
+            post_pages(move |p| p.save_show(epoch, liked_count, lists, account, account_art));
         });
     }
 
@@ -92,36 +122,59 @@ impl PagesCtl {
         &mut self,
         epoch: u64,
         liked_count: usize,
-        lists: Vec<(i64, String, usize, bool)>,
+        lists: Vec<(i64, String, usize, bool, String)>,
         account: crate::account_edit::AccountPick,
+        account_art: Vec<String>,
     ) {
         if epoch != self.save.epoch {
             return;
         }
         let Some(ui) = self.ui() else { return };
+        self.save.liked_shown = liked_count;
         let mut rows = vec![SaveRow {
             name: t("Beğenilen şarkılar").into(),
             detail: tn("{n} şarkı", liked_count).into(),
             kind: 0,
             contains: true,
+            art_url: Default::default(),
+            art: Default::default(),
         }];
         self.save.lists.clear();
-        for (id, name, count, has) in lists {
+        for (id, name, count, has, art) in lists {
             self.save.lists.push(id);
             rows.push(SaveRow {
                 name: name.into(),
                 detail: tn("{n} şarkı", count).into(),
                 kind: 1,
                 contains: has,
+                art_url: art.into(),
+                art: Default::default(),
             });
         }
-        rows.extend(account.rows.iter().map(account_save_row));
+        rows.extend(account.rows.iter().enumerate().map(|(i, a)| {
+            let mut row = account_save_row(a, &account.rows);
+            row.art_url = account_art.get(i).cloned().unwrap_or_default().into();
+            row
+        }));
         self.save.account = account.rows;
         self.save.rows.set_vec(rows);
         let s = ui.global::<SaveSheet>();
         s.set_hint(crate::pages::ui_text(&account.hint));
         s.set_rows(ModelRc::from(self.save.rows.clone()));
         s.set_open(true);
+    }
+
+    /// Sayfa kapandı: satırlardaki kapaklar bırakılır (geç gelen görsel kapalı sayfaya yazılmaz).
+    pub(super) fn save_release_art(&mut self) {
+        for i in 0..self.save.rows.row_count() {
+            if let Some(mut r) = self.save.rows.row_data(i)
+                && (!r.art_url.is_empty() || r.art.size().width > 0)
+            {
+                r.art_url = Default::default();
+                r.art = Default::default();
+                self.save.rows.set_row_data(i, r);
+            }
+        }
     }
 
     /// Satıra dokunuldu: Beğenilenler satırı beğeniyi, liste satırı listeye ekleme/çıkarmayı
@@ -143,6 +196,13 @@ impl PagesCtl {
                 return;
             }
             data.contains = !data.contains;
+            // Sayı beğeniyle birlikte oynar (komut sonucu beklenmeden).
+            self.save.liked_shown = if data.contains {
+                self.save.liked_shown + 1
+            } else {
+                self.save.liked_shown.saturating_sub(1)
+            };
+            data.detail = tn("{n} şarkı", self.save.liked_shown).into();
             self.save.rows.set_row_data(0, data);
             return;
         }
@@ -174,7 +234,7 @@ impl PagesCtl {
     }
 
     /// Bilgisayardaki bir liste satırına dokunuldu. Gri satır yalnız nedenini söyler; seçilebilir
-    /// satır şarkıyı hesabın listesine ekler (kalıcı giden kutusu, `account_edit`).
+    /// satır şarkıyı hesabın listesine ekler, işaretli satır çıkarır (kalıcı giden kutusu, `account_edit`).
     fn save_toggle_account(&mut self, row: usize, idx: usize, track: Track, mut data: SaveRow) {
         let Some(item) = self.save.account.get(idx).cloned() else {
             return;
@@ -188,31 +248,54 @@ impl PagesCtl {
             toast_owned(hint);
             return;
         }
-        if item.contains {
-            toast(t("Bazı şarkılar bu çalma listesinde zaten var."));
-            return;
-        }
         let Some(service) = crate::pages::devices::service() else {
             return;
         };
-        match crate::account_edit::add_to_playlist(
-            service.receiver().store(),
-            &item.host_id,
-            &item.id,
-            std::slice::from_ref(&track),
-        ) {
-            Ok(_) => {
-                data.contains = true;
-                data.detail = tn("{n} şarkı", item.count as usize + 1).into();
+        match crate::account_edit::toggle_song(service.receiver().store(), &item, &track) {
+            Ok(done) => {
+                let (contains, count, msg) = match done {
+                    crate::account_edit::AccountToggle::Added => (
+                        true,
+                        item.count as usize + 1,
+                        tf("“{name}” listesine eklendi", &[("name", &item.name)]),
+                    ),
+                    crate::account_edit::AccountToggle::Removed(n) => (
+                        false,
+                        (item.count as usize).saturating_sub(n),
+                        tf("“{name}” listesinden çıkarıldı", &[("name", &item.name)]),
+                    ),
+                };
+                data.contains = contains;
+                data.detail = tn("{n} şarkı", count).into();
                 self.save.rows.set_row_data(row, data);
                 if let Some(a) = self.save.account.get_mut(idx) {
-                    a.contains = true;
-                    a.count += 1;
+                    a.contains = contains;
+                    a.count = count as u32;
                 }
-                toast_owned(tf("“{name}” listesine eklendi", &[("name", &item.name)]));
+                toast_owned(msg);
                 self.lan_changed();
             }
-            Err(msg) => toast_owned(msg),
+            Err(msg) => {
+                // Hata söylenir; satır gerçek durumuna döner (liste bu arada değişmiş olabilir).
+                toast_owned(msg);
+                let truth = crate::account_edit::account_pick(
+                    service.receiver().store(),
+                    std::slice::from_ref(&track),
+                );
+                if let Some(now) = truth
+                    .rows
+                    .iter()
+                    .find(|r| r.host_id == item.host_id && r.id == item.id)
+                {
+                    data.contains = now.contains;
+                    data.detail = tn("{n} şarkı", now.count as usize).into();
+                    self.save.rows.set_row_data(row, data);
+                    if let Some(a) = self.save.account.get_mut(idx) {
+                        *a = now.clone();
+                    }
+                }
+                self.lan_changed();
+            }
         }
     }
 
@@ -266,13 +349,16 @@ impl PagesCtl {
 }
 
 /// Bilgisayar listesinin sayfa satırı: `kind` 2 seçilebilir, 3 gri.
-fn account_save_row(a: &crate::account_edit::AccountPickRow) -> SaveRow {
+fn account_save_row(
+    a: &crate::account_edit::AccountPickRow,
+    all: &[crate::account_edit::AccountPickRow],
+) -> SaveRow {
     let placeholder = a.id.is_empty();
     SaveRow {
         name: if placeholder {
             a.name.as_str().into()
         } else {
-            crate::account_edit::row_label(a).into()
+            crate::account_edit::row_label_in(a, all).into()
         },
         detail: if placeholder {
             "".into()
@@ -281,6 +367,8 @@ fn account_save_row(a: &crate::account_edit::AccountPickRow) -> SaveRow {
         },
         kind: if a.enabled { 2 } else { 3 },
         contains: a.contains,
+        art_url: Default::default(),
+        art: Default::default(),
     }
 }
 
@@ -613,5 +701,15 @@ mod tests {
             new_tracks(std::slice::from_ref(&a), &[a.clone(), b.clone(), c.clone()]),
             [b, c]
         );
+    }
+
+    /// Kaydet sayfasının Beğenilenler sayısı kitaplıktakiyle aynı kaynaktan gelir (telefonun
+    /// kendi beğenileri değil, bilgisayarlarla birleşik sayı).
+    #[test]
+    fn the_liked_row_uses_the_merged_count_like_the_library() {
+        let src = include_str!("save_ctl.rs");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(prod.contains("liked_count_ui(st)"));
+        assert!(!prod.contains("st.liked_count()"));
     }
 }
