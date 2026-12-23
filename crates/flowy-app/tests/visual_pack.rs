@@ -279,10 +279,17 @@ fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
         id: "UC3".into(),
     }]);
     search.set_tracks(model(noted));
+    // İç içe listeler yeni modeli bir sonraki çizimde kurar.
+    render(window, 412, 860, "");
     render(window, 412, 860, "");
     for label in ["Sanatçıya git: Kerem Aytun", "Notu var"] {
         search.set_touched(false);
-        let r = rect(&by_label(ui, label)[0]);
+        let found = by_label(ui, label);
+        let r = rect(
+            found
+                .first()
+                .unwrap_or_else(|| panic!("{label}: bulunamadı")),
+        );
         let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
         let button = PointerEventButton::Right;
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
