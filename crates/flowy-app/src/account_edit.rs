@@ -374,12 +374,20 @@ fn shared_only_hint() -> String {
         .to_string()
 }
 
-/// Satır etiketi: liste adı ve bilgisayarın adı.
-pub fn row_label(r: &AccountPickRow) -> String {
-    tf(
-        "{name} ({host})",
-        &[("name", &r.name), ("host", &r.host_label)],
-    )
+/// Satır etiketi: tek ortak kitaplık gibi yalnız liste adı. Bilgisayarın adı yalnız aynı adlı bir
+/// liste BAŞKA bir bilgisayarda da varsa eklenir (`all`: seçicinin bütün satırları).
+pub fn row_label_in(r: &AccountPickRow, all: &[AccountPickRow]) -> String {
+    let clash = all.iter().any(|o| {
+        o.host_id != r.host_id && !o.id.is_empty() && o.name.to_lowercase() == r.name.to_lowercase()
+    });
+    if clash {
+        tf(
+            "{name} ({host})",
+            &[("name", &r.name), ("host", &r.host_label)],
+        )
+    } else {
+        r.name.clone()
+    }
 }
 
 /// `tracks` şarkılarını hesabın `playlist_id` listesinin sonuna ekler. Hesaba yazılamayan
@@ -494,6 +502,78 @@ pub fn remove_entry(
             crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
             Err(t("Değişiklik kaydedilemedi").to_string())
         }
+    }
+}
+
+/// Şarkıyı hesap listesinden çıkarır (kaydet sayfasında işaretli satıra dokunmak): listede şarkının
+/// kaç kopyası varsa hepsi, yerel listelerdeki gibi. Her kopya kendi giriş kimliğiyle çıkarılır,
+/// yeniden sıralanmış bir listede başka şarkıya dokunulmaz. Henüz gönderilmemiş bir ekleme giden
+/// kutusunda silinir (bilgisayara hiçbir şey gitmez); gönderilmiş ya da yanıtsız eklemenin ardına
+/// çıkarma sıraya girer. Çıkarılan kopya sayısı döner.
+pub fn remove_song(
+    store: &Store,
+    host: &str,
+    playlist_id: &str,
+    track: &Track,
+) -> Result<usize, String> {
+    require_writable(playlist_id)?;
+    // Ekleme ile aynı kural: ortak hesap henüz bağlanmamışsa (ama bilgisayar tanınıyorsa) bu
+    // bilgisayar geçici ev olur; yoksa ekleme çalışıp çıkarma reddedilirdi.
+    provisional_home(store, host)?;
+    let key = op_key(host, track).ok_or_else(row_changed)?;
+    let entries = store
+        .lan_mirror_playlist_entries_effective(host, playlist_id)
+        .map_err(|e| format!("{e:#}"))?;
+    let copies: Vec<&flowy_store::EffectiveEntry> = entries
+        .iter()
+        .filter(|e| entry_key(&e.json).as_ref() == Some(&key))
+        .collect();
+    let uids: Vec<String> = copies.iter().filter_map(|e| e.uid.clone()).collect();
+    // Kimliği olmayan bir kopya kimliksiz çıkarılamaz: yarım çıkarma yerine hiçbiri.
+    if uids.is_empty() || uids.len() != copies.len() {
+        return Err(row_changed());
+    }
+    let ops: Vec<LibraryOp> = uids
+        .iter()
+        .map(|uid| LibraryOp::EntryRemove {
+            playlist_id: playlist_id.to_string(),
+            entry_uid: uid.clone(),
+            track_hint: Some(key.clone()),
+        })
+        .collect();
+    match store.lan_outbox_enqueue(host, ops) {
+        Ok(Ok(_)) => {
+            crate::lan_live::kick();
+            Ok(uids.len())
+        }
+        Ok(Err(e)) => Err(enqueue_message(&e)),
+        Err(e) => {
+            crate::warn(format!("değişiklik kuyruğa yazılamadı: {e:#}"));
+            Err(t("Değişiklik kaydedilemedi").to_string())
+        }
+    }
+}
+
+/// Kaydet sayfasında bilgisayar listesi satırına dokunmanın sonucu.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AccountToggle {
+    Added,
+    Removed(usize),
+}
+
+/// Kaydet sayfasının satır işlemi: işaretsiz satır şarkıyı ekler, işaretli satır çıkarır
+/// (yerel listelerle aynı). İkisi de kalıcı giden kutusuna yazılır; bilgisayar ulaşılamazken ya
+/// da düzenleme kapalıyken değişiklik bekler.
+pub fn toggle_song(
+    store: &Store,
+    item: &AccountPickRow,
+    track: &Track,
+) -> Result<AccountToggle, String> {
+    if item.contains {
+        remove_song(store, &item.host_id, &item.id, track).map(AccountToggle::Removed)
+    } else {
+        add_to_playlist(store, &item.host_id, &item.id, std::slice::from_ref(track))
+            .map(|_| AccountToggle::Added)
     }
 }
 
@@ -796,6 +876,11 @@ mod tests {
     }
 
     fn account() -> Store {
+        account_with(true)
+    }
+
+    /// `home`: ortak hesap bilgisayarı bağlı mı (değilse bilgisayar yine de tanınıyor).
+    fn account_with(home: bool) -> Store {
         let store = Store::open_in_memory().unwrap();
         store
             .lan_host_put(&flowy_store::LanHostRecord {
@@ -808,11 +893,13 @@ mod tests {
                 paired_at: 0,
                 active_snapshot: None,
                 catalog_revision: 0,
-                refreshed_at: None,
+                refreshed_at: if home { None } else { Some(1) },
                 stale: false,
             })
             .unwrap();
-        store.lan_set_account_home(HOST).unwrap();
+        if home {
+            store.lan_set_account_home(HOST).unwrap();
+        }
         store.lan_host_caps_put(HOST, &[flowy_lan::wire::CAP_LIBRARY_PLAYLISTS.to_string()]);
         store
     }
@@ -972,7 +1059,7 @@ mod tests {
         let before = account_pick(&store, std::slice::from_ref(&track));
         assert_eq!(before.hint, edit_permission_hint("PC"));
         assert_eq!(before.rows[0].host_id, HOST);
-        assert_eq!(row_label(&before.rows[0]), "Liste (PC)");
+        assert_eq!(row_label_in(&before.rows[0], &before.rows), "Liste");
         assert_eq!(before.rows.len(), 1, "liste gizlenmez");
         assert_eq!(before.rows[0].id, LIST);
         assert!(before.rows[0].enabled && !before.rows[0].contains);
@@ -1116,5 +1203,243 @@ mod tests {
         assert_eq!(p.rows.len(), 1);
         assert!(!p.rows[0].enabled);
         assert!(!p.hint.is_empty());
+    }
+
+    // ----- kaydet sayfasından çıkarma (işaretli satıra dokunma) -----
+
+    fn effective_uids(store: &Store) -> Vec<(String, Option<String>)> {
+        store
+            .lan_mirror_playlist_entries_effective(HOST, LIST)
+            .unwrap()
+            .into_iter()
+            .map(|e| (entry_key_id(&e.json), e.uid))
+            .collect()
+    }
+
+    fn entry_key_id(json: &str) -> String {
+        match entry_key(json) {
+            Some(OpTrackKey::Ytmusic { id }) => id,
+            _ => String::new(),
+        }
+    }
+
+    fn row_for(store: &Store, track: &Track) -> AccountPickRow {
+        account_pick(store, std::slice::from_ref(track))
+            .rows
+            .into_iter()
+            .find(|r| r.id == LIST)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_ticked_song_that_the_computer_already_has_is_removed_by_its_uid() {
+        let store = account();
+        let (a, b) = (uid(), uid());
+        mirror(&store, LIST, &[("ytvideo0001", &a), ("ytvideo0002", &b)]);
+        let track = yt("ytvideo0001");
+        let row = row_for(&store, &track);
+        assert!(row.contains);
+        assert_eq!(
+            toggle_song(&store, &row, &track),
+            Ok(AccountToggle::Removed(1))
+        );
+        assert_eq!(removed_uids(&store), vec![a]);
+        let left = effective_uids(&store);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0, "ytvideo0002");
+        assert!(!row_for(&store, &track).contains);
+    }
+
+    #[test]
+    fn an_add_still_waiting_on_the_phone_is_cancelled_and_nothing_is_sent() {
+        let store = account();
+        mirror(&store, LIST, &[("ytvideo0001", &uid())]);
+        let track = yt("ytvideo0002");
+        assert_eq!(
+            add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&track)),
+            Ok(1)
+        );
+        let row = row_for(&store, &track);
+        assert!(row.contains);
+        assert_eq!(
+            toggle_song(&store, &row, &track),
+            Ok(AccountToggle::Removed(1))
+        );
+        assert!(
+            store.lan_outbox_list(HOST).unwrap().is_empty(),
+            "gönderilmemiş ekleme silinir, bilgisayara hiçbir şey gitmez"
+        );
+        assert_eq!(effective_uids(&store).len(), 1);
+    }
+
+    #[test]
+    fn an_add_sent_but_unanswered_is_followed_by_a_removal() {
+        let store = account();
+        mirror(&store, LIST, &[("ytvideo0001", &uid())]);
+        let track = yt("ytvideo0002");
+        add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&track)).unwrap();
+        let sent = store.lan_outbox_take_batch(HOST, 10, 1 << 20).unwrap();
+        assert_eq!(sent.len(), 1, "ekleme gönderildi, yanıt yok");
+        let row = row_for(&store, &track);
+        assert_eq!(
+            toggle_song(&store, &row, &track),
+            Ok(AccountToggle::Removed(1))
+        );
+        let kinds: Vec<String> = store
+            .lan_outbox_list(HOST)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.kind)
+            .collect();
+        assert_eq!(kinds, ["entries_add", "entry_remove"]);
+        assert_eq!(effective_uids(&store).len(), 1);
+    }
+
+    #[test]
+    fn removal_waits_like_an_add_when_edits_are_off_or_the_computer_is_away() {
+        let store = account();
+        mirror(&store, LIST, &[("ytvideo0001", &uid())]);
+        let track = yt("ytvideo0002");
+        add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&track)).unwrap();
+        store.lan_outbox_pause(HOST, "edits_off").unwrap();
+        let row = row_for(&store, &track);
+        assert_eq!(
+            toggle_song(&store, &row, &track),
+            Ok(AccountToggle::Removed(1))
+        );
+        let ops = store.lan_outbox_list(HOST).unwrap();
+        assert!(ops.iter().all(|o| o.state != "failed"));
+        assert_eq!(effective_uids(&store).len(), 1, "ekranda şarkı yok");
+    }
+
+    #[test]
+    fn rapid_add_remove_add_ends_with_exactly_one_copy_on_both_sides() {
+        let store = account();
+        mirror(&store, LIST, &[("ytvideo0001", &uid())]);
+        let track = yt("ytvideo0002");
+        for _ in 0..3 {
+            add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&track)).unwrap();
+            let row = row_for(&store, &track);
+            assert_eq!(
+                toggle_song(&store, &row, &track),
+                Ok(AccountToggle::Removed(1))
+            );
+        }
+        add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&track)).unwrap();
+        let ops = store.lan_outbox_list(HOST).unwrap();
+        assert_eq!(ops.len(), 1, "yalnız son ekleme kuyrukta");
+        assert_eq!(ops[0].kind, "entries_add");
+        let ids: Vec<String> = effective_uids(&store).into_iter().map(|e| e.0).collect();
+        assert_eq!(ids, ["ytvideo0001", "ytvideo0002"]);
+    }
+
+    #[test]
+    fn every_copy_of_the_song_goes_and_no_other_song_is_touched() {
+        let store = account();
+        let (a1, b, a2) = (uid(), uid(), uid());
+        mirror(
+            &store,
+            LIST,
+            &[
+                ("ytvideo0001", &a1),
+                ("ytvideo0002", &b),
+                ("ytvideo0001", &a2),
+            ],
+        );
+        let track = yt("ytvideo0001");
+        let row = row_for(&store, &track);
+        assert_eq!(
+            toggle_song(&store, &row, &track),
+            Ok(AccountToggle::Removed(2))
+        );
+        let mut got = removed_uids(&store);
+        got.sort();
+        let mut want = vec![a1, a2];
+        want.sort();
+        assert_eq!(got, want);
+        assert!(!removed_uids(&store).contains(&b));
+    }
+
+    #[test]
+    fn a_song_that_is_not_there_or_has_no_uid_is_refused_and_nothing_is_written() {
+        let store = account();
+        mirror(&store, LIST, &[("ytvideo0001", &uid())]);
+        assert_eq!(
+            remove_song(&store, HOST, LIST, &yt("ytvideo0009")),
+            Err(row_changed())
+        );
+        let snap = store.lan_mirror_begin(HOST).unwrap();
+        store
+            .lan_mirror_put_playlist(
+                HOST,
+                snap,
+                &flowy_store::MirrorPlaylist {
+                    playlist_id: LIST.into(),
+                    name: "Liste".into(),
+                    track_count: 1,
+                },
+            )
+            .unwrap();
+        store
+            .lan_mirror_put_entry_uid(HOST, snap, LIST, 0, &entry("ytvideo0003"), None)
+            .unwrap();
+        store.lan_mirror_activate(HOST, snap, 2, "dev").unwrap();
+        assert_eq!(
+            remove_song(&store, HOST, LIST, &yt("ytvideo0003")),
+            Err(row_changed())
+        );
+        assert!(store.lan_outbox_list(HOST).unwrap().is_empty());
+        let other = "33333333-3333-4333-8333-333333333333";
+        assert!(remove_song(&store, other, LIST, &yt("ytvideo0003")).is_err());
+        assert!(remove_song(&store, HOST, "list-1", &yt("ytvideo0003")).is_err());
+    }
+
+    #[test]
+    fn removing_works_like_adding_when_no_home_computer_is_set_yet() {
+        let store = account_with(false);
+        assert_eq!(home_host(&store), None);
+        let u = uid();
+        mirror(&store, LIST, &[("ytvideo0001", &u)]);
+        assert_eq!(
+            remove_song(&store, HOST, LIST, &yt("ytvideo0001")),
+            Ok(1),
+            "eklemeyle aynı kural: geçici ev kurulur, çıkarma reddedilmez"
+        );
+        assert_eq!(removed_uids(&store), vec![u]);
+        // Tanınmayan bilgisayar yine reddedilir.
+        let store = Store::open_in_memory().unwrap();
+        assert!(remove_song(&store, HOST, LIST, &yt("ytvideo0001")).is_err());
+    }
+
+    fn pick_row(host: &str, label: &str, name: &str) -> AccountPickRow {
+        AccountPickRow {
+            host_id: host.into(),
+            host_label: label.into(),
+            id: LIST.into(),
+            name: name.into(),
+            count: 1,
+            contains: false,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn one_computer_is_one_library_so_labels_drop_its_name() {
+        let rows = vec![pick_row(HOST, "PC", "16."), pick_row(HOST, "PC", "Yol")];
+        assert_eq!(row_label_in(&rows[0], &rows), "16.");
+        assert_eq!(row_label_in(&rows[1], &rows), "Yol");
+    }
+
+    #[test]
+    fn the_computer_name_returns_only_when_two_computers_offer_the_same_list_name() {
+        let other = "33333333-3333-4333-8333-333333333333";
+        let rows = vec![
+            pick_row(HOST, "PC", "Yol"),
+            pick_row(other, "Laptop", "yol"),
+            pick_row(HOST, "PC", "Sabah"),
+        ];
+        assert_eq!(row_label_in(&rows[0], &rows), "Yol (PC)");
+        assert_eq!(row_label_in(&rows[1], &rows), "yol (Laptop)");
+        assert_eq!(row_label_in(&rows[2], &rows), "Sabah");
     }
 }

@@ -3,7 +3,7 @@
 //! `get_or_fetch` does network and disk I/O; call it from a background
 //! thread, never the UI thread.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -125,6 +125,10 @@ pub struct ImageCache {
 
 impl ImageCache {
     pub fn new(dir: PathBuf, mem_limit_bytes: usize) -> ImageCache {
+        ImageCache::new_unpruned(dir, mem_limit_bytes).started()
+    }
+
+    fn new_unpruned(dir: PathBuf, mem_limit_bytes: usize) -> ImageCache {
         ImageCache {
             dir,
             allowed_hosts: DEFAULT_ALLOWED_HOSTS
@@ -147,7 +151,51 @@ impl ImageCache {
             }),
             client: OnceLock::new(),
         }
-        .started()
+    }
+
+    /// Like [`ImageCache::new`], but the disk budget is applied before the first prune, so a
+    /// second cache over the same folder never evicts down to the 300 MiB default.
+    pub fn with_limit(dir: PathBuf, mem_limit_bytes: usize, disk_limit: u64) -> ImageCache {
+        let mut c = ImageCache::new_unpruned(dir, mem_limit_bytes);
+        c.disk_limit = AtomicU64::new(disk_limit);
+        c.started()
+    }
+
+    /// Whether `url` passes the scheme and host rules (no network access).
+    pub fn allows(&self, url: &str) -> bool {
+        self.check(url).is_ok()
+    }
+
+    /// Forgets recent failures: the network is back, so URLs that failed offline may be tried now.
+    pub fn clear_failures(&self) {
+        self.failed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// Stores an already decoded image under `(url, size_px)` without any network access.
+    /// `pinned` copies are never evicted (offline songs). Best effort like every disk write.
+    pub fn put(
+        &self,
+        url: &str,
+        size_px: u32,
+        img: &RgbaImage,
+        pinned: bool,
+    ) -> anyhow::Result<()> {
+        let stem = Self::file_stem(url, &size_px.to_string());
+        let path = if pinned {
+            std::fs::create_dir_all(self.dir.join("pinned")).context("klasör oluşturulamadı")?;
+            self.pinned_path(&stem)
+        } else {
+            self.dir.join(format!("{stem}.webp"))
+        };
+        self.store_disk(&path, img);
+        if path.is_file() {
+            Ok(())
+        } else {
+            bail!("görsel yazılamadı")
+        }
     }
 
     /// Startup housekeeping (best effort).
@@ -538,6 +586,67 @@ impl ImageCache {
     }
 }
 
+/// A cached image file of one of the asked URLs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedFile {
+    pub path: PathBuf,
+    /// The size the image was requested at (`sha256(url)_<size>.webp`).
+    pub size_px: u32,
+    /// Lives in `pinned/` (never evicted).
+    pub pinned: bool,
+    /// `sha256(url)` in hex: which of the asked URLs the file belongs to (see [`url_hash`]).
+    pub hash: String,
+}
+
+/// The hex digest the cache uses in file names for `url`.
+pub fn url_hash(url: &str) -> String {
+    let mut stem = ImageCache::file_stem(url, "");
+    stem.pop(); // the trailing `_`
+    stem
+}
+
+/// Every cached `(url, size)` image file of `urls` in `dir` and `dir/pinned`, found by reading
+/// each folder once (no decoding, no network). Blurred backgrounds (`_bg`), temp files, links
+/// and anything not named exactly `<sha256(url)>_<digits>.webp` are ignored.
+pub fn cached_files(dir: &Path, urls: &[String]) -> Vec<CachedFile> {
+    let wanted: HashSet<String> = urls.iter().map(|u| url_hash(u)).collect();
+    let mut found = Vec::new();
+    if wanted.is_empty() {
+        return found;
+    }
+    for (folder, pinned) in [(dir.to_path_buf(), false), (dir.join("pinned"), true)] {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some(stem) = name.strip_suffix(".webp") else {
+                continue;
+            };
+            let Some((hex, px)) = stem.split_once('_') else {
+                continue;
+            };
+            if !wanted.contains(hex) || px.is_empty() || !px.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(size_px) = px.parse::<u32>() else {
+                continue;
+            };
+            found.push(CachedFile {
+                path: entry.path(),
+                size_px,
+                pinned,
+                hash: hex.to_string(),
+            });
+        }
+    }
+    found
+}
+
 fn host_allowed(host: &str, allowed: &[String]) -> bool {
     let host = host.to_ascii_lowercase();
     allowed
@@ -769,5 +878,69 @@ mod letterbox_tests {
         cache2.store_disk(&pinned, &old);
         let got = cache2.get_or_fetch(HQ, 300).unwrap();
         assert_eq!(got.dimensions(), (300, 169));
+    }
+}
+
+#[cfg(test)]
+mod cached_files_tests {
+    use super::*;
+
+    const A: &str = "https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg";
+    const B: &str = "https://i.ytimg.com/vi/bbbbbbbbbbb/hqdefault.jpg";
+
+    fn px() -> RgbaImage {
+        RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
+    }
+
+    #[test]
+    fn finds_regular_and_pinned_sizes_of_the_asked_urls_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), 1 << 20);
+        cache.put(A, 128, &px(), false).unwrap();
+        cache.put(A, 800, &px(), true).unwrap();
+        cache.put(B, 512, &px(), false).unwrap();
+        let mut got = cached_files(dir.path(), &[A.to_string()]);
+        got.sort_by_key(|f| f.size_px);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].size_px, got[0].pinned), (128, false));
+        assert_eq!((got[1].size_px, got[1].pinned), (800, true));
+        assert!(got.iter().all(|f| f.path.is_file()));
+        assert!(cached_files(dir.path(), &["https://x.example/none".into()]).is_empty());
+    }
+
+    #[test]
+    fn ignores_backgrounds_temp_files_and_foreign_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let hex = ImageCache::file_stem(A, "");
+        for name in [
+            format!("{hex}bg.webp"),
+            format!("{hex}bg_320.webp"),
+            format!("{hex}128.webp.tmp1-2"),
+            format!("{hex}12x.webp"),
+            format!("{hex}.webp"),
+            format!("{hex}99999999999999999999.webp"),
+            "notes.txt".to_string(),
+        ] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert!(cached_files(dir.path(), &[A.to_string()]).is_empty());
+        std::fs::write(dir.path().join(format!("{hex}256.webp")), b"x").unwrap();
+        assert_eq!(cached_files(dir.path(), &[A.to_string()]).len(), 1);
+    }
+
+    #[test]
+    fn a_missing_folder_is_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(cached_files(&dir.path().join("yok"), &[A.to_string()]).is_empty());
+    }
+
+    #[test]
+    fn with_limit_keeps_a_larger_budget_than_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::with_limit(dir.path().to_path_buf(), 1 << 20, 1 << 40);
+        assert_eq!(cache.disk_limit(), 1 << 40);
+        assert!(cache.allows(A));
+        assert!(!cache.allows("http://i.ytimg.com/a.jpg"));
+        assert!(!cache.allows("https://evil.example/a.jpg"));
     }
 }

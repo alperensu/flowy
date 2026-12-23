@@ -47,7 +47,7 @@ pub use downloads::{
 pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
 };
-pub use images::ImageCache;
+pub use images::{CachedFile, ImageCache, cached_files, url_hash};
 pub use lan::{
     DEVICE_ACTIVE, DEVICE_REVOKED, LAN_COVER_URL_PREFIX, LAN_PROVIDER, LAN_STREAM_HEADER,
     LanDevice, LanDevicePerms, LanEntry, LanHostPlaylist, LanHostRecord, LanHostState,

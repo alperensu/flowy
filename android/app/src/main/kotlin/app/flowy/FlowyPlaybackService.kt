@@ -280,7 +280,7 @@ class FlowyPlaybackService : MediaLibraryService() {
             .setContentTitle(s.title.ifEmpty { "Flowy" })
             .setContentText(s.artist)
             .setSubText(s.album.ifEmpty { null })
-            .setLargeIcon(MediaArtwork.bitmapFor(s.artUri))
+            .setLargeIcon(MediaArtwork.bitmapFor(s.artUri) ?: MediaArtwork.placeholder(this))
             .setContentIntent(content)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

@@ -2388,6 +2388,15 @@ impl DevCtl {
         // Önce canlı bağlantı kesilir: yolda olan komutlar artık yürütülmez.
         crate::lan_live::on_host_forgotten(&id);
         std::thread::spawn(move || {
+            // Silinecek çevrimdışı kopyaların sabitlenmiş kapakları da bırakılır (forget satırları siler).
+            if let Ok(rows) = service.receiver().offline_rows(Some(&id)) {
+                for r in rows {
+                    crate::session_cover::forget_lan_cover(&flowy_store::lan_track_id(
+                        &r.host_id,
+                        &r.track_id,
+                    ));
+                }
+            }
             if let Err(e) = service.receiver().forget(&id) {
                 crate::warn(format!("bağlantı kaldırılamadı: {e:#}"));
             }
@@ -2667,7 +2676,11 @@ pub fn download_offline(track: &Track) -> bool {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
         let (code, frac) = match res {
-            Ok(_) => (DL_DONE, 1.0),
+            Ok(_) => {
+                // Çevrimdışı çalınabilen şarkının kapağı kopyayla birlikte kaydedilir.
+                crate::session_cover::save_lan_cover(service.receiver(), &id);
+                (DL_DONE, 1.0)
+            }
             Err(LanError::Cancelled) => (DL_NONE, 0.0),
             Err(e) => {
                 // Uzak metin günlüğe yazılmaz: yalnız yerel hata türü.
@@ -2697,9 +2710,12 @@ pub fn remove_offline(track: &Track) -> bool {
         flag.store(true, Ordering::SeqCst);
     }
     let key = flowy_core::track_key(track);
+    let lan_id = track.id.clone();
     std::thread::spawn(move || {
         if let Err(e) = service.receiver().remove_offline(&host, &tid) {
             crate::warn(format!("çevrimdışı kopya silinemedi: {e:#}"));
+        } else {
+            crate::session_cover::forget_lan_cover(&lan_id);
         }
         crate::pages::controller::post_pages(move |p| p.lan_dl_set(&key, DL_NONE, 0.0));
     });

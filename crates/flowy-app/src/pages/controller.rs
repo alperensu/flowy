@@ -1647,6 +1647,13 @@ impl PagesCtl {
         tr(ui.global::<AppState>().get_queue_recent());
         tr(ui.global::<DetailState>().get_tracks());
         tr(ui.global::<LibraryState>().get_offline_tracks());
+        fill(
+            &ui.global::<crate::SaveSheet>().get_rows(),
+            url,
+            img,
+            |r: &crate::SaveRow| &r.art_url,
+            |r, i| r.art = i,
+        );
         dl_ctl::fill_download_art(&ui, url, img);
         fill(
             &ui.global::<PaletteState>().get_items(),
@@ -4911,6 +4918,11 @@ impl PagesCtl {
                             // Satır oluşturulurken taşınan kimlik hedeflenir; görünüm ya da
                             // ayna değiştiyse hiçbir satır çıkarılmaz ve liste yenilenir.
                             self.account_remove_row(&acct, &track);
+                        } else if list == "detail" && self.account_playlist_route().is_some() {
+                            // Satırın kimliği yok ya da görünüm değişti: sessizce hiçbir şey
+                            // yapma, kullanıcıya söyle ve listeyi yenile.
+                            toast_owned(crate::account_edit::row_changed());
+                            self.lan_changed();
                         } else if list == "detail"
                             && let Some((pid, row)) = row
                         {
@@ -5022,7 +5034,7 @@ impl PagesCtl {
                 .rows
                 .iter()
                 .filter(|r| r.enabled)
-                .map(crate::account_edit::row_label)
+                .map(|r| crate::account_edit::row_label_in(r, &pick.rows))
                 .collect();
             // Bilgisayarın listeleri kapalıysa gri gösterilir; nedeni bildirimle söylenir.
             let greyed: Vec<(String, bool)> = pick
@@ -5035,7 +5047,7 @@ impl PagesCtl {
                         if placeholder {
                             r.name.clone()
                         } else {
-                            crate::account_edit::row_label(r)
+                            crate::account_edit::row_label_in(r, &pick.rows)
                         },
                         placeholder,
                     )
@@ -5941,6 +5953,7 @@ impl PagesCtl {
                 p.refresh_row_hearts();
                 p.publish_queue_likes();
                 p.refresh_now_heart();
+                p.save_heart_changed();
                 // Kalp kümeleri gerçek durumla tazelendi: uzlaştırılan şarkıların kapısı ancak
                 // şimdi açılır (öncesinde ikinci dokunuş eski kümelere bakıp komut gönderirdi).
                 super::library::like_reconciled(&reconciling);
@@ -6500,6 +6513,7 @@ impl PagesCtl {
                 // satır Beğenilenler'de durur.
                 let hearted = *liked || self.liked_mirror.contains(key);
                 self.set_liked_rows(key, hearted);
+                self.save_heart_changed();
                 self.publish_queue_likes();
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
                     if *liked || hearted {
@@ -7142,6 +7156,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     save.on_toggle(|row| with_pages(|p| p.save_toggle(row)));
+    save.on_closed(|| with_pages(|p| p.save_release_art()));
     save.on_new_list(|| with_pages(|p| p.save_new_list()));
     let picker = ui.global::<crate::PlaylistPicker>();
     picker.on_open_now(|x, y| {
