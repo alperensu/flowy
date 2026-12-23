@@ -1,0 +1,495 @@
+# Search ranking evaluation. Every name is invented; no real listening data.
+#
+# case <category>: <query>
+#   own: <like|list|down|play N Dd> | title | artist [| other]   what the user has ("other": under
+#                                                               an id the provider does not send)
+#   song: title | artist [| album]     provider "Songs", in the provider's order
+#   video: title | artist              provider "Videos"
+#   artist: name        album: title | artist        list: title
+#   want: <song|artist|album> name [| artist]
+#
+# Cases alternate between the tuning half (1st, 3rd, ...) and the held-out half (2nd, 4th, ...).
+
+# --- songs with the same name -------------------------------------------------------------------
+case same-name: lodos
+  own: play 6 3d | Lodos | Mira Solen
+  song: Lodos | Kerem Aytun
+  song: Lodos | Grup Yelken
+  song: Lodos | Mira Solen
+  song: Lodos Vakti | Asya Tun
+
+case same-name: poyraz
+  own: like | Poyraz | Deniz Korel
+  song: Poyraz | Tolga Ersin
+  song: Poyraz | Naz Birol
+  song: Poyraz | Umay
+  song: Poyraz | Selim Artuk
+  song: Poyraz | Ece Varlı
+  song: Poyraz | Grup Yelken
+  song: Poyraz | Deniz Korel
+
+case same-name: sabah
+  own: play 20 5d | Gece Yarısı | Arda Velin
+  own: play 12 9d | Kırık Pusula | Arda Velin
+  song: Sabah | Tolga Ersin
+  song: Sabah | Naz Birol
+  song: Sabah | Umay
+  song: Sabah | Selim Artuk
+  song: Sabah | Ece Varlı
+  song: Sabah | Grup Yelken
+  song: Sabah | Arda Velin
+  want: song Sabah | Arda Velin
+
+case same-name: ayna
+  own: list | Ayna | İnci Gürsel
+  song: Ayna | Bora Tekin
+  song: Ayna | Sahil Sokağı
+  song: Aynalar | Naz Birol
+  song: Ayna | İnci Gürsel
+
+case same-name: kelebek
+  own: down | Kelebek | Asya Tun
+  song: Kelebek | Bora Tekin
+  song: Kelebek | Asya Tun
+  song: Kelebekler | Umay
+
+case same-name: yankı
+  own: like | Yankı | Sahil Sokağı | other
+  song: Yankı | Bora Tekin
+  song: Yankı | Naz Birol
+  song: Yankılar | Umay
+  want: song Yankı | Sahil Sokağı
+
+case same-name: mavi
+  own: play 1 200d | Mavi | Bora Tekin
+  own: play 25 4d | Yelkovan | Umay
+  own: play 10 4d | Eski Ev | Umay
+  song: Mavi | Bora Tekin
+  song: Mavi | Naz Birol
+  song: Mavi | Umay
+  want: song Mavi | Umay
+
+case same-name: gölge
+  own: play 2 10d | Gölge | Naz Birol
+  own: play 15 2d | Gölge | Kerem Aytun
+  song: Gölge | Grup Yelken
+  song: Gölge | Naz Birol
+  song: Gölge | Kerem Aytun
+  want: song Gölge | Kerem Aytun
+
+case same-name: rüya
+  own: list | Uzak | Selin Oral
+  own: list | Durak | Selin Oral
+  own: list | Perde | Selin Oral
+  song: Rüya | Tolga Ersin
+  song: Rüya | Kerem Aytun
+  video: Rüya | Selin Oral
+  want: song Rüya | Selin Oral
+
+case same-name: home
+  own: play 8 1d | Home | The Paper Harbors
+  song: Home | Lana Whitmore
+  song: Home | North & Pine
+  song: Homecoming | Lana Whitmore
+  song: Home | The Paper Harbors
+
+case same-name: runaway
+  own: like | Runaway | Violet Parade | other
+  song: Runaway | Lana Whitmore
+  song: Runaway | Jon Ashdown
+  video: Violet Parade - Runaway (Official Video) | Violet Parade
+  want: song Runaway | Violet Parade
+
+case same-name: masal
+  own: like | Masal | Umay
+  own: play 3 60d | Masal | Bora Tekin
+  song: Masal | Bora Tekin
+  song: Masal | Umay
+  song: Masal Gibi | Ece Varlı
+  want: song Masal | Umay
+
+case same-name: deniz
+  own: play 5 6d | Deniz | Grup Yelken
+  song: Deniz | Asya Tun
+  song: Denizde | Naz Birol
+  song: Deniz | Grup Yelken
+  artist: Deniz
+  artist: Deniz Korel
+
+case same-name: veda
+  own: play 9 3d | Veda | Tolga Ersin | other
+  song: Veda | Naz Birol
+  song: Veda | Umay
+  song: Veda Busesi | Ece Varlı
+  song: Vedalar | Bora Tekin
+  want: song Veda | Tolga Ersin
+
+# --- the artist is in the query ------------------------------------------------------------------
+case artist-in-query: lodos kerem aytun
+  own: play 30 2d | Lodos | Mira Solen
+  song: Lodos | Mira Solen
+  song: Lodos | Kerem Aytun
+  song: Rıhtım | Kerem Aytun
+  want: song Lodos | Kerem Aytun
+
+case artist-in-query: umay mavi
+  own: play 12 2d | Mavi | Bora Tekin
+  song: Mavi | Bora Tekin
+  song: Mavi | Umay
+  song: Mavi Umay | Karışık Kanal
+  want: song Mavi | Umay
+
+case artist-in-query: sahil sokağı yankı
+  own: like | Yankı | Bora Tekin
+  song: Yankılar | Sahil Sokağı
+  song: Yankı | Sahil Sokağı
+  song: Yankı | Bora Tekin
+  want: song Yankı | Sahil Sokağı
+
+case artist-in-query: home lana whitmore
+  own: play 8 1d | Home | The Paper Harbors
+  song: Home | Lana Whitmore
+  song: Home | The Paper Harbors
+  want: song Home | Lana Whitmore
+
+case artist-in-query: poyraz umay
+  own: play 8 1d | Yelkovan | Umay
+  video: Poyraz Umay | Şarkı Deposu
+  song: Poyraz | Selim Artuk
+  song: Poyraz | Umay
+  want: song Poyraz | Umay
+
+case artist-in-query: naz birol'un veda şarkısı
+  own: play 9 3d | Veda | Tolga Ersin
+  song: Veda | Tolga Ersin
+  song: Veda | Naz Birol
+  want: song Veda | Naz Birol
+
+case artist-in-query: inci gürsel perde
+  own: play 9 3d | Perde | Selin Oral
+  own: play 9 3d | Ayna | İnci Gürsel
+  song: Perde | Selin Oral
+  song: Ayna | İnci Gürsel
+  song: Perde | İnci Gürsel
+  want: song Perde | İnci Gürsel
+
+case artist-in-query: arda velin kırık pusula
+  song: Kırık Pusula | Arda Velin
+  song: Kırık | Arda Velin
+  song: Pusula | Tolga Ersin
+  want: song Kırık Pusula | Arda Velin
+
+# --- only an artist ------------------------------------------------------------------------------
+case artist-only: arda velin
+  own: play 20 5d | Gece Yarısı | Arda Velin
+  song: Kırık Pusula | Arda Velin
+  song: Gece Yarısı | Arda Velin
+  song: Sabah | Arda Velin
+  artist: Arda Velin
+  want: artist Arda Velin
+
+case artist-only: umay
+  own: play 4 3d | Umay | Bora Tekin
+  own: play 20 3d | Yelkovan | Umay
+  song: Yelkovan | Umay
+  song: Mavi | Umay
+  song: Umay | Bora Tekin
+  song: Poyraz | Umay
+  artist: Umay
+  artist: Umay Ana
+  want: artist Umay
+
+case artist-only: grup yelken
+  song: Deniz | Grup Yelken
+  song: Lodos | Grup Yelken
+  song: Yelken | Naz Birol
+  artist: Grup Yelken
+  want: artist Grup Yelken
+
+case artist-only: violet parade
+  own: like | Runaway | Violet Parade
+  song: Parade | Lana Whitmore
+  song: Runaway | Violet Parade
+  song: Glass City | Violet Parade
+  artist: Violet Parades
+  artist: Violet Parade
+  want: artist Violet Parade
+
+case artist-only: çınar
+  own: play 7 3d | Köprü | Çınar
+  song: Çınar | Tolga Ersin
+  song: Çınar | Ece Varlı
+  song: Köprü | Çınar
+  artist: Çınar Ailesi
+  artist: Çınar
+  want: artist Çınar
+
+case artist-only: yakamoz
+  song: Yakamoz | Selin Oral
+  song: Yakamoz | Kerem Aytun
+  song: Yakamoz | Naz Birol
+  artist: Yakamoz
+  want: song Yakamoz | Selin Oral
+
+case artist-only: selin
+  own: play 9 3d | Uzak | Selin Oral
+  song: Selin | Bora Tekin
+  song: Uzak | Selin Oral
+  artist: Selin Maden
+  artist: Selin Oral
+  want: song Selin | Bora Tekin
+
+# --- albums ------------------------------------------------------------------------------------
+case album: uzak şehirler
+  song: Uzak Şehirlerde Bir Gün | Naz Birol
+  song: Şehirler | Umay
+  album: Uzak Şehirler | Kerem Aytun
+  want: album Uzak Şehirler | Kerem Aytun
+
+case album: glass city albümü
+  own: play 7 3d | Glass City | Violet Parade
+  song: Glass City | Violet Parade
+  album: Glass City | Violet Parade
+  want: album Glass City | Violet Parade
+
+case album: kış masalları umay
+  own: play 7 3d | Yelkovan | Umay
+  song: Masal | Umay
+  song: Kış | Umay
+  album: Kış Masalları | Bora Tekin
+  album: Kış Masalları | Umay
+  want: album Kış Masalları | Umay
+
+case album: rıhtım
+  own: play 5 3d | Rıhtım | Kerem Aytun
+  song: Rıhtım | Selim Artuk
+  song: Rıhtım | Kerem Aytun
+  album: Rıhtım | Kerem Aytun
+  want: song Rıhtım | Kerem Aytun
+
+case album: harita
+  own: play 11 3d | Durak | Selin Oral
+  song: Haritalar | Naz Birol
+  album: Harita | Tolga Ersin
+  album: Harita | Selin Oral
+  want: album Harita | Selin Oral
+
+# --- Turkish letters -----------------------------------------------------------------------------
+case turkish: isik
+  own: play 5 3d | Işık | Naz Birol
+  song: Isik | Dj Marlo
+  song: Işık | Bora Tekin
+  song: Işık | Naz Birol
+  want: song Işık | Naz Birol
+
+case turkish: GÖKYÜZÜ
+  own: like | Gökyüzü | Selim Artuk
+  song: Gokyuzu | Dj Marlo
+  song: Gökyüzü | Selim Artuk
+
+case turkish: sicak cöl
+  own: list | Sıcak Çöl | Ece Varlı | other
+  song: Çöl | Naz Birol
+  song: Sıcak | Umay
+  want: song Sıcak Çöl | Ece Varlı
+
+case turkish: ıhlamur
+  own: play 3 3d | Ihlamur | Çınar
+  song: Ihlamur | Umay
+  song: Ihlamur | Çınar
+
+case turkish: İstasyon
+  own: play 14 3d | Köprü | Çınar
+  song: Istasyon | Dj Marlo
+  song: İstasyon | Tolga Ersin
+  song: İstasyon | Çınar
+  want: song İstasyon | Çınar
+
+# --- typos and unfinished words --------------------------------------------------------------------
+case typo: yelkvan
+  own: play 25 4d | Yelkovan | Umay | other
+  song: Yelken | Naz Birol
+  song: Yelkenler | Bora Tekin
+  want: song Yelkovan | Umay
+
+case typo: gece yarsı
+  own: play 20 5d | Gece Yarısı | Arda Velin
+  song: Gece Yarısı | Tolga Ersin
+  song: Gece Yarısı | Arda Velin
+  want: song Gece Yarısı | Arda Velin
+
+case typo: kırık pus
+  own: like | Kırık Pusula | Arda Velin | other
+  song: Kırık | Umay
+  song: Kırık Pus | Dj Marlo
+  want: song Kırık Pusula | Arda Velin
+
+case typo: yelk
+  own: play 25 4d | Yelkovan | Umay
+  song: Yelken | Naz Birol
+  song: Yelkovan | Tolga Ersin
+  song: Yelkovan | Umay
+  want: song Yelkovan | Umay
+
+case typo: runawya violet
+  own: like | Runaway | Violet Parade | other
+  song: Violet | Jon Ashdown
+  want: song Runaway | Violet Parade
+
+case typo: kuzeyyildizi
+  own: like | Kuzey Yıldızı | Mira Solen | other
+  song: Yıldız | Umay
+  want: song Kuzey Yıldızı | Mira Solen
+
+case typo: rüzgra
+  own: play 3 9d | Rüzgar | Grup Yelken
+  song: Rüzgar | Bora Tekin
+  song: Rüzgar | Grup Yelken
+
+case typo: yara
+  own: play 30 1d | Yama | Mira Solen
+  song: Yara | Naz Birol
+  song: Yara | Umay
+  song: Yaralı | Bora Tekin
+  want: song Yara | Naz Birol
+
+# --- versions ------------------------------------------------------------------------------------
+case version: lodos remix
+  own: play 6 3d | Lodos | Mira Solen
+  song: Lodos | Mira Solen
+  song: Lodos (Remix) | Mira Solen
+  want: song Lodos (Remix) | Mira Solen
+
+case version: lodos
+  own: play 16 3d | Fener | Mira Solen
+  song: Lodos (Canlı) | Mira Solen
+  song: Lodos (Remix) | Mira Solen
+  song: Lodos | Mira Solen
+  want: song Lodos | Mira Solen
+
+case version: köprü canlı
+  own: play 7 3d | Köprü | Çınar
+  song: Köprü | Çınar
+  video: Köprü (Live) | Çınar
+  want: song Köprü (Live) | Çınar
+
+case version: runaway
+  own: play 9 3d | Runaway (Acoustic) | Violet Parade
+  song: Runaway | Violet Parade
+  song: Runaway (Acoustic) | Violet Parade
+  song: Runaway | Lana Whitmore
+  want: song Runaway (Acoustic) | Violet Parade
+
+case version: mavi
+  song: Mavi (Cover) | Dj Marlo
+  song: Mavi | Naz Birol
+  song: Mavi | Umay
+  want: song Mavi | Naz Birol
+
+case version: durak
+  own: like | Durak | Selin Oral | other
+  video: Durak (Karaoke) | Şarkı Deposu
+  video: Selin Oral - Durak (Sped Up) | Şarkı Deposu
+  song: Durak (Remix) | Selin Oral
+  want: song Durak | Selin Oral
+
+case version: glass city acoustic
+  own: play 7 3d | Glass City | Violet Parade
+  song: Glass City | Violet Parade
+  song: Glass City (Acoustic) | Jon Ashdown
+  song: Glass City - Acoustic | Violet Parade
+  want: song Glass City - Acoustic | Violet Parade
+
+case version: live forever
+  own: play 7 3d | Forever (Live) | Jon Ashdown
+  song: Forever (Live) | Jon Ashdown
+  song: Live Forever | North & Pine
+  want: song Live Forever | North & Pine
+
+# --- nothing known about the user --------------------------------------------------------------------
+case new-user: sabah
+  song: Sabah | Tolga Ersin
+  song: Sabah | Arda Velin
+  want: song Sabah | Tolga Ersin
+
+case new-user: eski ev
+  song: Eski Ev | Umay
+  song: Eski Evler | Naz Birol
+  video: Eski Ev (Official Video) | Umay
+  want: song Eski Ev | Umay
+
+case new-user: perde perde
+  song: Perde Perde | Çınar
+  song: Perde | Selin Oral
+  want: song Perde Perde | Çınar
+
+case new-user: yollar bizi bekler
+  song: Uzun Yollar | Kerem Aytun
+  song: Bekler | Umay
+  want: song Uzun Yollar | Kerem Aytun
+
+# --- taste against what was typed ------------------------------------------------------------------
+case conflict: fener
+  own: play 40 1d | Fenerler Yanınca | Mira Solen
+  song: Fener | Tolga Ersin
+  song: Fenerler Yanınca | Mira Solen
+  want: song Fener | Tolga Ersin
+
+case conflict: gece treni
+  own: play 40 1d | Gece Yarısı | Arda Velin
+  song: Gece Treni | Naz Birol
+  song: Gece Yarısı | Arda Velin
+  want: song Gece Treni | Naz Birol
+
+case conflict: jon ashdown
+  own: play 40 1d | Ashdown | Violet Parade
+  song: Paper Moon | Jon Ashdown
+  song: Ashdown | Violet Parade
+  artist: Jon Ashdown
+  want: artist Jon Ashdown
+
+case conflict: uzak
+  own: play 40 1d | Uzak Şehirlerde Bir Gün | Naz Birol
+  song: Uzak | Selin Oral
+  song: Uzak | Kerem Aytun
+  song: Uzak Şehirlerde Bir Gün | Naz Birol
+  want: song Uzak Şehirlerde Bir Gün | Naz Birol
+
+case conflict: köprü bora tekin
+  own: play 40 1d | Köprü | Çınar
+  song: Köprü Altı | Bora Tekin
+  song: Köprü | Çınar
+  song: Köprü | Bora Tekin
+  want: song Köprü | Bora Tekin
+
+case conflict: paper moon
+  own: play 5 1d | Paper Moon (Cover) | Violet Parade
+  own: play 30 1d | Runaway | Violet Parade
+  song: Paper Moon | Jon Ashdown
+  song: Paper Moon (Cover) | Violet Parade
+  want: song Paper Moon (Cover) | Violet Parade
+
+case conflict: aynı rüya
+  own: play 40 1d | Rüya | Selin Oral
+  song: Aynı Rüya | Ece Varlı
+  song: Rüya | Selin Oral
+  want: song Aynı Rüya | Ece Varlı
+
+case conflict: the paper harbors home
+  own: play 40 1d | Home | Lana Whitmore
+  song: Home | Lana Whitmore
+  video: The Paper Harbors - Home (Official Audio) | The Paper Harbors
+  want: song Home | The Paper Harbors
+
+case conflict: köprüler
+  own: play 40 1d | Köprü | Çınar
+  song: Köprüler | Umay
+  song: Köprüler Yıkıldı | Naz Birol
+  want: song Köprüler | Umay
+
+case conflict: perde
+  own: play 1 2d | Perde | Bora Tekin
+  own: play 60 2d | Uzak | Selin Oral
+  song: Perde | Bora Tekin
+  song: Perde | Selin Oral
+  want: song Perde | Selin Oral
