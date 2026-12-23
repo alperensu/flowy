@@ -1041,6 +1041,69 @@ mod tests {
         assert_eq!(marks, [("paused".into(), 1, 1), ("pending".into(), 0, 0)]);
     }
 
+    /// The outbox of 0.5.4 and older: every like that may have left the phone gets its note, once.
+    #[test]
+    fn likes_an_older_build_may_have_sent_are_noted() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE lan_like_notes;
+             INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
+             VALUES ('h', 'PC', 'a', 1, 'f', 'd', 1);",
+        )
+        .unwrap();
+        let track = |id: &str| format!(r#"{{"op":{{"track":{{"kind":"ytmusic","id":"{id}"}}}}}}"#);
+        let file = r#"{"op":{"track":{"kind":"host_local","track_id":"f1"}}}"#.to_string();
+        let import =
+            r#"{"op":{"items":[{"kind":"ytmusic","id":"i1"},{"kind":"ytmusic","id":"i2"}]}}"#;
+        for (kind, payload, state, sent, attempts) in [
+            ("like_set", track("sent"), "paused", 1, 0),
+            ("like_set", track("failed"), "failed", 1, 8),
+            ("like_set", track("tried"), "pending", 0, 1),
+            ("like_set", track("flying"), "sending", 0, 0),
+            ("like_set", track("fresh"), "pending", 0, 0),
+            ("like_set", "{".to_string(), "acked", 1, 0),
+            ("like_set", file, "acked", 1, 0),
+            ("likes_import", import.to_string(), "sending", 1, 0),
+            ("like_unset", track("unset"), "acked", 1, 0),
+        ] {
+            conn.execute(
+                "INSERT INTO lan_outbox (host_id, op_id, kind, payload_json, created_at_ms, state,
+                                         sent_once, attempts)
+                 VALUES ('h', lower(hex(randomblob(8))), ?1, ?2, 0, ?3, ?4, ?5)",
+                rusqlite::params![kind, payload, state, sent, attempts],
+            )
+            .unwrap();
+        }
+        let notes = |conn: &Connection| -> Vec<String> {
+            conn.prepare(
+                "SELECT provider || ':' || song_id || ':' || hidden FROM lan_like_notes ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        migrate(&mut conn).unwrap();
+        assert_eq!(
+            notes(&conn),
+            [
+                "local:f1:0",
+                "ytmusic:failed:0",
+                "ytmusic:flying:0",
+                "ytmusic:i1:0",
+                "ytmusic:i2:0",
+                "ytmusic:sent:0",
+                "ytmusic:tried:0",
+            ]
+        );
+        // Only once: a note that was settled later is not made again.
+        conn.execute("DELETE FROM lan_like_notes", []).unwrap();
+        migrate(&mut conn).unwrap();
+        assert!(notes(&conn).is_empty());
+    }
+
     #[test]
     fn migration_2_backfills_counted_and_dedupes() {
         let mut conn = Connection::open_in_memory().unwrap();
