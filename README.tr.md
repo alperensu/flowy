@@ -35,7 +35,7 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
 ## Neden Flowy
 
 - **Reklam yok, hesap yok.** Flowy müzik kataloğunu YouTube Music'ten alır ve yerel bir pencerede çalar. Kaydolacak ya da ödeyecek bir şey yok. Giriş yapmak isteğe bağlıdır; örneğin YouTube Music'teki beğendiklerinizi ve çalma listelerinizi taşımak için.
-- **Telefonda ve bilgisayarda tek kütüphane.** Bir kez QR kodu okutun; ikisi tek hesap gibi davranır: listeler iki yönde birlikte güncellenir, bilgisayardaki beğeniler telefonda görünür, telefon bilgisayarın şarkılarını çalabilir ve çalmasını yönetebilir, kuyruğu bir cihazdan ötekine devredebilirsiniz. Hepsi ev ağınızda, araya bulut sunucusu girmeden çalışır (cihazların aynı ağda olması gerekir; bkz. [Telefon ve bilgisayar](#telefon-ve-bilgisayar)).
+- **Telefonda ve bilgisayarda tek kütüphane.** Bir kez QR kodu okutun; ikisi tek hesap gibi davranır: listeler iki yönde birlikte güncellenir, beğeniler ortaktır, telefon bilgisayarın şarkılarını çalabilir ve çalmasını yönetebilir, kuyruğu bir cihazdan ötekine devredebilirsiniz. Hepsi ev ağınızda, araya bulut sunucusu girmeden çalışır (cihazların aynı ağda olması gerekir; bkz. [Telefon ve bilgisayar](#telefon-ve-bilgisayar)).
 - **Verileriniz sizde kalır.** Geçmişiniz, kütüphaneniz ve ayarlarınız yerel bir veritabanındadır. Analiz ya da izleme yok. Müzik istekleri dışında cihazlarınızdan çıkan her şey isteğe bağlıdır: anonim bir dinlenme sayacı ve çökme raporları; ikisi de siz evet demeden kapalıdır ([Gizlilik](#gizlilik)).
 - **Gerçek bir yerel uygulama.** Rust ve [Slint](https://slint.dev); içinde tarayıcı motoru yok. Windows'ta oyun çalışırken müziği sürdüren bir oyun modu, performans ön ayarları ve OpenGL'in açılmadığı bilgisayarlar için yazılımla çizim yedeği var.
 - **Dinlemek için yapıldı.** 10 bantlı ekolayzır, şarkılar arası geçiş, eşzamanlı sözler, yerelde akor tanıma, akıllı karıştırma, çevrimdışı indirme, kendi müzik dosyalarınız ve hızlı arama paleti hazır gelir. Arayüz Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca olarak sunulur.
@@ -112,13 +112,13 @@ Ayrıca: şarkı, video, sanatçı, albüm ve çalma listesi arama ve gezinme; b
 Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bilgisayardır; eşleşmiş telefon tam bir kopya tutar ve kütüphaneyi doğrudan düzenler. Hiçbir şey bir Flowy sunucusundan geçmez.
 
 - **QR kodla eşleşme.** Bilgisayarda Ayarlar > Cihazlar bölümünü açın, paylaşımı açın ve "Cihaz ekle"yi seçin. 2 dakika sonra geçersiz olan bir QR kod ve eşleşme metni görünür. Kodu telefondan okutun (kamera izni yalnız tarayıcı açılırken istenir) ve isteği bilgisayarda onaylayın. Siz onaylamadan hiçbir şey paylaşılmaz; "Erişimi kaldır" bir cihazı anında keser.
-- **Tek ortak hesap.** Bilgisayardaki kütüphane değişiklikleri (beğeniler, listeler, paylaşılan klasörler) birkaç saniye içinde telefona ulaşır. Telefonda çalma listesi oluşturabilir, yeniden adlandırabilir, silebilir, sıralayabilir; şarkı ekleyip çıkarabilirsiniz. Bilgisayara ulaşılamazken yaptığınız değişiklikler bir kuyrukta bekler ve sırayla gönderilir. Her cihaza düzenleme ve çalma yönetimi izni ayrı ayrı verilir ya da verilmez.
+- **Tek ortak hesap.** Bilgisayardaki kütüphane değişiklikleri (beğeniler, listeler, paylaşılan klasörler) birkaç saniye içinde telefona ulaşır. Telefonda şarkı beğenip beğeniyi kaldırabilir, çalma listesi oluşturabilir, yeniden adlandırabilir, silebilir, sıralayabilir; şarkı ekleyip çıkarabilirsiniz. Bilgisayara ulaşılamazken yaptığınız değişiklikler bir kuyrukta bekler ve sırayla gönderilir. Her cihaza düzenleme ve çalma yönetimi izni ayrı ayrı verilir ya da verilmez.
 - **Bilgisayardaki müziği telefonda çalın.** Bilgisayardan akıtın ya da çevrimdışı dinlemek için indirin. Sık çaldığınız şarkılar, belirlediğiniz boyut sınırı içinde otomatik de indirilebilir.
 - **Uzaktan yönetim ve devir.** Telefon bilgisayarda çalmayı başlatıp duraklatabilir, şarkı atlatabilir, konum ve ses düzeyini ayarlayabilir. "Bu cihazda devam et", geçerli kuyruğu ve konumu eşleşmiş bir cihaza her iki yönde devreder.
 - **Telefona göre yapıldı.** Alt sayfa menüleri, şarkı değiştirmek için kaydırma, hız, perde ve döngü denetimleri, kilit ekranı ve bildirim denetimleri, ana ekran widget'ı, uyku zamanlayıcısı, görsel olarak kaydedip paylaşabileceğiniz söz kartları ve Android Auto'da gezinme (önce Flowy'yi telefonda bir kez açın).
 - **Gizli.** Bağlantılar sabitlenmiş TLS, cihaz başına belirteç ve yalnız özel ağ adresleri kullanır. Gizli oturum diğer cihazla hiçbir şey paylaşmaz.
 
-<sub>Arayüz telefonunuzun diline uyar. Telefondaki beğeniler henüz bilgisayara ulaşmaz ([bilinen sınırlar](#bilinen-sınırlar)).</sub>
+<sub>Arayüz telefonunuzun diline uyar. Bilinen sınırlar için [sık sorulan sorulara](#sık-sorulan-sorular) bakın.</sub>
 
 <details>
 <summary><b>Özelliklerin tam listesi</b></summary>
@@ -303,7 +303,7 @@ Hesap da Flowy sunucusu da yok. Doğrudan yerel ağınız üzerinden eşitlenirl
 <br>
 
 - Cihazlar arası paylaşım yalnız aynı yerel ağda çalışır.
-- Telefonda yaptığınız beğeniler şimdilik telefonda kalır; bilgisayara ulaşmaz.
+- Telefonu eşleştirmeden ya da 0.5.6'dan önce telefonda yaptığınız beğeniler, bir kez taşıyınca bilgisayara ulaşır (Ayarlar > Cihazlar > "Kitaplığı hesaba taşı"). Taşınan bir şarkının beğenisini sonradan bilgisayarda kaldırırsanız telefonda beğenili kalır.
 - Android uygulaması Google Play'den değil, GitHub'dan kurulur.
 - Telefon ve bilgisayar özellikleri otomatik testlerle ve Android emülatöründe denendi; gerçek telefonlarda henüz çok sınanmadı, Android Auto da gerçek bir araçta denenmedi.
 - Sekiz dilden altısında bazı arayüz metinleri çevrilmedi (yukarıya bakın).

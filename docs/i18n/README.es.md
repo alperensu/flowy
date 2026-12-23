@@ -38,7 +38,7 @@ Flowy para Android es el mismo reproductor en el teléfono. El ordenador es el h
 - **Control remoto y traspaso:** el teléfono puede reproducir, pausar, saltar y cambiar el volumen en el ordenador. «Continuar en este dispositivo» pasa la cola y la posición a un dispositivo emparejado en ambos sentidos.
 - **Hecho para el teléfono:** menús en hojas inferiores, deslizar para cambiar de canción, controles en la pantalla de bloqueo y en las notificaciones, widget de inicio, temporizador de sueño, tarjetas de letras y Android Auto (abre antes Flowy una vez en el teléfono).
 
-**Límites conocidos:** compartir solo funciona en la misma red local. Los favoritos hechos en el teléfono todavía no llegan al ordenador. La app de Android se instala desde GitHub, no desde Google Play. Las funciones se han probado con pruebas automáticas y en el emulador de Android, aún no en muchos teléfonos reales, y Android Auto no se ha probado en un coche real.
+**Límites conocidos:** compartir solo funciona en la misma red local. Los favoritos hechos en el teléfono antes de vincularlo o antes de la versión 0.5.6 hay que transferirlos una vez. La app de Android se instala desde GitHub, no desde Google Play. Las funciones se han probado con pruebas automáticas y en el emulador de Android, aún no en muchos teléfonos reales, y Android Auto no se ha probado en un coche real.
 
 ## Descarga
 

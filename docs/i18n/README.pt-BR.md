@@ -38,7 +38,7 @@ O Flowy para Android é o mesmo player no celular. O computador é o lar da sua 
 - **Controle remoto e transferência:** o celular pode tocar, pausar, pular e ajustar o volume no computador. "Continuar neste dispositivo" passa a fila e a posição para um dispositivo pareado, nos dois sentidos.
 - **Feito para o celular:** menus em painéis inferiores, deslizar para trocar de música, controles na tela de bloqueio e nas notificações, widget na tela inicial, timer de sono, cartões de letra e Android Auto (abra o Flowy uma vez no celular antes).
 
-**Limites conhecidos:** o compartilhamento só funciona na mesma rede local. As curtidas feitas no celular ainda não chegam ao computador. O app Android é instalado pelo GitHub, não pelo Google Play. Os recursos foram testados com testes automáticos e no emulador Android, ainda não em muitos celulares reais, e o Android Auto não foi testado em um carro de verdade.
+**Limites conhecidos:** o compartilhamento só funciona na mesma rede local. As curtidas feitas no celular antes do pareamento ou antes da versão 0.5.6 precisam ser transferidas uma vez. O app Android é instalado pelo GitHub, não pelo Google Play. Os recursos foram testados com testes automáticos e no emulador Android, ainda não em muitos celulares reais, e o Android Auto não foi testado em um carro de verdade.
 
 ## Download
 

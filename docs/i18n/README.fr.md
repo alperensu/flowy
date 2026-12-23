@@ -38,7 +38,7 @@ Flowy pour Android est le même lecteur sur le téléphone. L'ordinateur est le 
 - **Télécommande et transfert :** le téléphone peut lancer, mettre en pause, passer au titre suivant et régler le volume sur l'ordinateur. « Continuer sur cet appareil » transfère la file et la position vers un appareil associé, dans les deux sens.
 - **Pensé pour le téléphone :** menus en feuilles du bas, balayage pour changer de titre, commandes sur l'écran de verrouillage et dans les notifications, widget d'accueil, minuteur de sommeil, cartes de paroles et Android Auto (ouvrez d'abord Flowy une fois sur le téléphone).
 
-**Limites connues :** le partage ne fonctionne que sur le même réseau local. Les titres aimés sur le téléphone n'arrivent pas encore sur l'ordinateur. L'application Android s'installe depuis GitHub, pas depuis Google Play. Les fonctions ont été testées avec des tests automatiques et sur l'émulateur Android, pas encore sur beaucoup de vrais téléphones, et Android Auto n'a pas été essayé dans une vraie voiture.
+**Limites connues :** le partage ne fonctionne que sur le même réseau local. Les titres aimés sur le téléphone avant l'association ou avant la version 0.5.6 doivent être transférés une fois. L'application Android s'installe depuis GitHub, pas depuis Google Play. Les fonctions ont été testées avec des tests automatiques et sur l'émulateur Android, pas encore sur beaucoup de vrais téléphones, et Android Auto n'a pas été essayé dans une vraie voiture.
 
 ## Téléchargement
 
