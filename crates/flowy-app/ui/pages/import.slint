@@ -720,7 +720,7 @@ export component ImportDialog inherits Rectangle {
         panel := GlassPanel {
             elevated: true;
             width: min(780px, root.width - 48px);
-            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(ImportState.export-lists.length > 0 ? 720px : 500px, root.height - 48px);
+            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(ImportState.export-lists.length > 0 ? 720px : 580px, root.height - 48px);
             animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
@@ -798,10 +798,14 @@ export component ImportDialog inherits Rectangle {
                     vertical-stretch: 1;
                     spacing: Theme.sp-16;
                     // Gövde kaydırılır (dar pencerede ya da uzun dosya listesinde); düğmeler altta sabit kalır.
-                    Flickable {
+                    flick := Flickable {
                         vertical-stretch: 1;
+                        // Sığmayan uzun satırlar görünümü genişletmesin (telefonda sağa taşıyordu): gövde
+                        // görünüm genişliğinde kalır, metinler sarılır.
+                        content-width: self.width;
                         content-height: body.preferred-height;
                         body := VerticalLayout {
+                            width: flick.width;
                             spacing: Theme.sp-16;
                             alignment: start;
 
@@ -955,6 +959,73 @@ export component ImportDialog inherits Rectangle {
                         tone: 1;
                     }
 
+                    ActionButton {
+                        icon: @image-url("../icons/import.svg");
+                        text: @tr("Dosyadan aktar");
+                        enabled: !ImportState.inspecting;
+                        clicked => { ImportState.pick-file(); }
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/list-plus.svg");
+                        text: ImportState.list-open ? @tr("Metin listesini kapat") : @tr("Metin listesi yapıştır");
+                        enabled: !ImportState.inspecting;
+                        clicked => { ImportState.list-open = !ImportState.list-open; }
+                    }
+                    if ImportState.list-open && ImportState.export-lists.length == 0: VerticalLayout {
+                        spacing: Theme.sp-8;
+                        ListTextBox {
+                            text <=> ImportState.list-text;
+                            placeholder: @tr("Her satıra bir şarkı yaz ya da yapıştır: Sanatçı - Şarkı (sıra fark etmez)");
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ActionButton {
+                                primary: self.enabled;
+                                icon: @image-url("../icons/import.svg");
+                                text: @tr("Listeyi oku");
+                                enabled: !ImportState.inspecting && ImportState.list-text != "";
+                                clicked => { ImportState.read-list-text(ImportState.list-text); }
+                            }
+                        }
+                    }
+                    // Dosyadan okunan listeler: seçim ve yeni listenin adı, ayrı bir panelde.
+                    if ImportState.export-lists.length > 0: Rectangle {
+                        border-radius: Theme.r-card;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        background: Theme.hover;
+                        VerticalLayout {
+                            padding: Theme.sp-12;
+                            spacing: Theme.sp-8;
+                            if ImportState.export-lists.length > 1: Text {
+                                text: @tr("Dosyadaki listeler");
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                            }
+                            if ImportState.export-lists.length > 1: Flickable {
+                                height: min(ImportState.export-lists.length * 40px, 160px);
+                                content-height: ImportState.export-lists.length * 40px;
+                                VerticalLayout {
+                                    alignment: start;
+                                    for name[i] in ImportState.export-lists: ExportListRow {
+                                        name: name;
+                                        selected: ImportState.export-pick == i;
+                                        clicked => { ImportState.select-export(i); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: @tr("Yeni listenin adı");
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                            }
+                            TextField {
+                                placeholder: @tr("Yeni listenin adı");
+                                text <=> ImportState.name;
+                            }
+                        }
+                    }
+
                     // Boşken: nereden bağlantı alınır.
                     if !ImportState.spotify-copied && !ImportState.has-source && !ImportState.inspecting && ImportState.message == "": VerticalLayout {
                         spacing: Theme.sp-12;
@@ -992,7 +1063,7 @@ export component ImportDialog inherits Rectangle {
                             wrap: word-wrap;
                         }
                         Text {
-                            text: @tr("Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON).");
+                            text: @tr("Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON) ve arkadaşından gelen paylaşım dosyası (.flowy-share).");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             wrap: word-wrap;
@@ -1002,79 +1073,6 @@ export component ImportDialog inherits Rectangle {
                             font-size: Theme.fs-12;
                             color: Theme.text-3;
                             wrap: word-wrap;
-                        }
-                    }
-
-                    ActionButton {
-                        icon: @image-url("../icons/import.svg");
-                        text: @tr("Dosyadan aktar");
-                        enabled: !ImportState.inspecting;
-                        clicked => { ImportState.pick-file(); }
-                    }
-                    ActionButton {
-                        icon: @image-url("../icons/list-plus.svg");
-                        text: ImportState.list-open ? @tr("Metin listesini kapat") : @tr("Metin listesi yapıştır");
-                        enabled: !ImportState.inspecting;
-                        clicked => { ImportState.list-open = !ImportState.list-open; }
-                    }
-                    if ImportState.list-open && ImportState.export-lists.length == 0: VerticalLayout {
-                        spacing: Theme.sp-8;
-                        ListTextBox {
-                            text <=> ImportState.list-text;
-                            placeholder: @tr("Her satıra bir şarkı yaz ya da yapıştır: Sanatçı - Şarkı (sıra fark etmez)");
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ActionButton {
-                                primary: self.enabled;
-                                icon: @image-url("../icons/import.svg");
-                                text: @tr("Listeyi oku");
-                                enabled: !ImportState.inspecting && ImportState.list-text != "";
-                                clicked => { ImportState.read-list-text(ImportState.list-text); }
-                            }
-                        }
-                    }
-                    ActionButton {
-                        icon: @image-url("../icons/import.svg");
-                        text: @tr("Arkadaşından gelen dosyayı aç (.flowy-share)");
-                        enabled: !ImportState.inspecting;
-                        clicked => { ImportState.pick-share(); }
-                    }
-                    // Dosyadan okunan listeler: seçim ve yeni listenin adı, ayrı bir panelde.
-                    if ImportState.export-lists.length > 0: Rectangle {
-                        border-radius: Theme.r-card;
-                        border-width: 1px;
-                        border-color: Theme.glass-border;
-                        background: Theme.hover;
-                        VerticalLayout {
-                            padding: Theme.sp-12;
-                            spacing: Theme.sp-8;
-                            if ImportState.export-lists.length > 1: Text {
-                                text: @tr("Dosyadaki listeler");
-                                font-size: Theme.fs-13;
-                                color: Theme.text-2;
-                            }
-                            if ImportState.export-lists.length > 1: Flickable {
-                                height: min(ImportState.export-lists.length * 40px, 160px);
-                                content-height: ImportState.export-lists.length * 40px;
-                                VerticalLayout {
-                                    alignment: start;
-                                    for name[i] in ImportState.export-lists: ExportListRow {
-                                        name: name;
-                                        selected: ImportState.export-pick == i;
-                                        clicked => { ImportState.select-export(i); }
-                                    }
-                                }
-                            }
-                            Text {
-                                text: @tr("Yeni listenin adı");
-                                font-size: Theme.fs-13;
-                                color: Theme.text-2;
-                            }
-                            TextField {
-                                placeholder: @tr("Yeni listenin adı");
-                                text <=> ImportState.name;
-                            }
                         }
                     }
 

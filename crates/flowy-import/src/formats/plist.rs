@@ -322,7 +322,7 @@ pub(super) fn read<R: BufRead>(
     let mut events = 0u64;
     loop {
         events += 1;
-        if events % 4096 == 0 && cancel.load(Ordering::Relaxed) {
+        if events.is_multiple_of(4096) && cancel.load(Ordering::Relaxed) {
             return Err(FileError::Cancelled);
         }
         buf.clear();

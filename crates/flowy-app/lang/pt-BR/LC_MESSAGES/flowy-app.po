@@ -453,10 +453,6 @@ msgstr "Arquivo para compartilhar com um amigo"
 msgid "Arkadaşımdan gelen liste"
 msgstr "Playlist de um amigo"
 
-#: crates/flowy-app/ui/pages/import.slint
-msgid "Arkadaşından gelen dosyayı aç (.flowy-share)"
-msgstr "Abrir um arquivo de um amigo (.flowy-share)"
-
 #: crates/flowy-app/src/listen_together.rs
 msgid "Arkadaşınla birlikte dinliyorsun"
 msgstr "Você está ouvindo junto com um amigo"
@@ -7100,8 +7096,8 @@ msgid "Çalınacak şarkı yok: sanatçılar engelli"
 msgstr "Nenhuma música para tocar: os artistas estão bloqueados"
 
 #: crates/flowy-app/ui/pages/import.slint
-msgid "Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON)."
-msgstr "Arquivos compatíveis: CSV do Exportify (Spotify), XML da biblioteca do Apple Music / iTunes, M3U e M3U8, um arquivo de texto com “Artista - Música” em cada linha e o arquivo “baixar seus dados” do Spotify (ZIP/JSON)."
+msgid "Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON) ve arkadaşından gelen paylaşım dosyası (.flowy-share)."
+msgstr "Arquivos compatíveis: CSV do Exportify (Spotify), XML da biblioteca do Apple Music / iTunes, M3U e M3U8, um arquivo de texto com “Artista - Música” em cada linha e o arquivo “baixar seus dados” do Spotify (ZIP/JSON) e um arquivo compartilhado por um amigo (.flowy-share)."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."

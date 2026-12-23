@@ -368,15 +368,28 @@ impl ImportCtl {
         let mut tracks = list.tracks;
         let truncated = tracks.len() > flowy_import::MAX_MATCH_TRACKS;
         tracks.truncate(flowy_import::MAX_MATCH_TRACKS);
-        let draft = match self.resume.take() {
-            Some(d) if d.kind == kind && d.sources.len() == tracks.len() => d,
-            _ => Draft::new(kind, list.name, tracks),
+        let fresh = Draft::new(kind, list.name, tracks);
+        let key = fresh.key();
+        // Sürdürülen taslak ya da aynı listenin önceki denemesi: biten şarkılar korunur,
+        // yalnız eşleşmemişler yeniden aranır ("Tekrar dene" yarım sonucu silmez).
+        let draft = match self.resume.take().filter(|d| d.key() == key) {
+            Some(d) => d,
+            None => match self
+                .active_draft
+                .as_ref()
+                .map(|a| a.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            {
+                Some(d) if d.key() == key => d,
+                _ => fresh,
+            },
         };
         self.draft_key = Some(draft.key());
         let pending = draft.pending();
+        let draft = Arc::new(Mutex::new(draft));
+        self.active_draft = Some(draft.clone());
         ExportJob {
             kind,
-            draft: Arc::new(Mutex::new(draft)),
+            draft,
             pending,
             truncated,
         }
@@ -675,5 +688,68 @@ mod tests {
             .collect();
         assert_eq!(ids, ["yt0", "yt1", "yt2", "yt3", "yt4", "yt5"]);
         assert_eq!(r.kind, SourceKind::M3u);
+    }
+
+    fn ctl() -> ImportCtl {
+        ImportCtl {
+            ui: slint::Weak::default(),
+            flow: super::super::Flow::default(),
+            importer: None,
+            abort: None,
+            inspect_timer: slint::Timer::default(),
+            export_lists: Vec::new(),
+            export_pick: 0,
+            export_kind: SourceKind::M3u,
+            file_notes: String::new(),
+            resume: None,
+            draft_key: None,
+            active_draft: None,
+            drafts: Vec::new(),
+            export_cancel: None,
+            previewing: false,
+            auto_name: SharedString::new(),
+            preview: super::super::PreviewTracker::default(),
+        }
+    }
+
+    fn list(n: usize) -> PlaylistForMatching {
+        PlaylistForMatching {
+            name: "L".into(),
+            description: None,
+            tracks: (0..n).map(src).collect(),
+        }
+    }
+
+    #[test]
+    fn retry_and_resume_keep_finished_songs_and_never_duplicate() {
+        let mut c = ctl();
+        let first = c.export_job(list(5));
+        assert_eq!(first.pending, [0, 1, 2, 3, 4]);
+        {
+            let mut d = first.draft.lock().unwrap();
+            d.record(0, matched(0));
+            d.record(1, matched(1));
+        }
+        // "Tekrar dene" on the same list: finished songs stay, only the rest is searched.
+        let again = c.export_job(list(5));
+        assert_eq!(again.pending, [2, 3, 4]);
+        assert_eq!(
+            c.draft_key.as_deref(),
+            Some(again.draft.lock().unwrap().key().as_str())
+        );
+        // A different list starts from scratch.
+        let other = c.export_job(list(6));
+        assert_eq!(other.pending.len(), 6);
+
+        // After a restart only the stored JSON is left: resume uses it, same key.
+        let mut stored = Draft::new(SourceKind::M3u, "L".into(), (0..5).map(src).collect());
+        stored.record(0, matched(0));
+        stored.record(3, matched(3));
+        let json = stored.encode().unwrap();
+        let mut c2 = ctl();
+        c2.resume = Draft::decode(&json);
+        let job = c2.export_job(list(5));
+        assert_eq!(job.pending, [1, 2, 4]);
+        assert!(c2.resume.is_none(), "the resumed draft is used once");
     }
 }

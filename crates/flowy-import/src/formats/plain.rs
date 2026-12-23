@@ -12,10 +12,10 @@ const SEPARATORS: [&str; 6] = [" - ", " – ", " — ", " ― ", "\t", " | "];
 fn strip_marker(line: &str) -> &str {
     let t = line.trim_start();
     for b in ["•", "*", "-", "–", "·"] {
-        if let Some(rest) = t.strip_prefix(b) {
-            if rest.starts_with(char::is_whitespace) {
-                return rest.trim_start();
-            }
+        if let Some(rest) = t.strip_prefix(b)
+            && rest.starts_with(char::is_whitespace)
+        {
+            return rest.trim_start();
         }
     }
     let digits = t.bytes().take_while(u8::is_ascii_digit).count();

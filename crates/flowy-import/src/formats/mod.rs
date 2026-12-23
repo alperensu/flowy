@@ -231,7 +231,7 @@ pub fn read_playlist_file_with(
 fn looks_like_xml(head: &[u8]) -> bool {
     let text = match decode::utf16_bom(head) {
         Some(be) => {
-            let units = head[2..].chunks_exact(2).map(|p| {
+            let units = head[2..].as_chunks::<2>().0.iter().map(|p| {
                 if be {
                     u16::from_be_bytes([p[0], p[1]])
                 } else {

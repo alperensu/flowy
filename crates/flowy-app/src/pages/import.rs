@@ -1571,6 +1571,8 @@ struct ImportCtl {
     resume: Option<flowy_import::draft::Draft>,
     /// Çalışan dosya aktarmasının taslak anahtarı (liste oluşunca silinir).
     draft_key: Option<String>,
+    /// Son eşleştirmenin taslağı: "Tekrar dene" bitenleri yeniden aramaz.
+    active_draft: Option<Arc<std::sync::Mutex<flowy_import::draft::Draft>>>,
     /// Kayıtlı yarım kalan aktarmalar (en yenisi önce).
     drafts: Vec<DraftCard>,
     export_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -1712,6 +1714,7 @@ pub fn install(ui: &AppWindow) {
             file_notes: String::new(),
             resume: None,
             draft_key: None,
+            active_draft: None,
             drafts: Vec::new(),
             export_cancel: None,
             previewing: false,
@@ -1947,6 +1950,7 @@ impl ImportCtl {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.export_lists.clear();
+        self.active_draft = None;
         self.export_kind = SourceKind::SpotifyExport;
         self.file_notes.clear();
         self.resume = None;
@@ -2323,7 +2327,7 @@ impl ImportCtl {
                             .unwrap_or_else(|e| e.into_inner())
                             .record(global, outcome.clone());
                         let n = finished.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                        if n % every == 0 {
+                        if n.is_multiple_of(every) {
                             saver.save();
                         }
                     })
@@ -3724,6 +3728,7 @@ mod tests {
             file_notes: String::new(),
             resume: None,
             draft_key: None,
+            active_draft: None,
             drafts: Vec::new(),
             export_cancel: None,
             previewing: true,

@@ -27,7 +27,7 @@ fn cp1254(b: u8) -> char {
 }
 
 fn utf16(bytes: &[u8], big_endian: bool) -> String {
-    let units = bytes.chunks_exact(2).map(|p| {
+    let units = bytes.as_chunks::<2>().0.iter().map(|p| {
         if big_endian {
             u16::from_be_bytes([p[0], p[1]])
         } else {
