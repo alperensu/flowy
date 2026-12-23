@@ -1058,6 +1058,36 @@ mod tests {
         assert_eq!(marks, [("paused".into(), 1, 1), ("pending".into(), 0, 0)]);
     }
 
+    /// A build between two releases made the notes without `hidden_from`: it is added, and a song
+    /// hidden there stays hidden.
+    #[test]
+    fn notes_of_an_unreleased_build_gain_the_new_column() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE lan_like_notes;
+             CREATE TABLE lan_like_notes (
+                 host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+                 provider TEXT NOT NULL, song_id TEXT NOT NULL,
+                 hidden INTEGER NOT NULL DEFAULT 0, noted_at INTEGER NOT NULL,
+                 PRIMARY KEY (host_id, provider, song_id)
+             ) WITHOUT ROWID;
+             INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
+             VALUES ('h', 'PC', 'a', 1, 'f', 'd', 1);
+             INSERT INTO lan_like_notes VALUES ('h', 'ytmusic', 's', 1, 5);",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            migrate(&mut conn).unwrap();
+            let row: (bool, Option<i64>) = conn
+                .query_row("SELECT hidden, hidden_from FROM lan_like_notes", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(row, (true, None));
+        }
+    }
+
     /// The outbox of 0.5.4 and older: every like that may have left the phone gets its note, once.
     #[test]
     fn likes_an_older_build_may_have_sent_are_noted() {

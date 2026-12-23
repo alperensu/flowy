@@ -2752,26 +2752,16 @@ mod tests {
         assert_eq!(count(DownloadState::Paused), 1);
     }
 
-    #[test]
-    fn a_computers_library_comes_to_a_followed_phone_within_the_quota_only() {
-        // 40 likes downloaded and followed long before; then the phone shows the 4000 of a
-        // computer. They must not fill it.
-        let store = Store::open_in_memory().unwrap().with_phone(true);
-        let r = rig_with(store, YTMUSIC);
-        let song = |n: usize| Track {
+    fn song(n: usize) -> Track {
+        Track {
             provider: YTMUSIC.into(),
             duration_ms: Some(1000),
             ..track(&format!("song{n:07}"))
-        };
-        r.store.set(AUTO_QUOTA_KEY, &160_000u64).unwrap(); // ten songs
-        r.serve("*", 16_000, true);
-        let own: Vec<Track> = (0..40).map(song).collect();
-        for t in &own {
-            r.store.like(t).unwrap();
         }
-        r.store
-            .download_collection_add(CollectionKind::Liked, "liked", "Beğenilenler", &own)
-            .unwrap();
+    }
+
+    /// The phone reads a paired computer's likes.
+    fn computer_likes(r: &Rig, songs: std::ops::Range<usize>) {
         let host = "11111111-1111-4111-8111-111111111111";
         r.store
             .lan_host_put(&flowy_store::LanHostRecord {
@@ -2789,7 +2779,7 @@ mod tests {
             })
             .unwrap();
         let snap = r.store.lan_mirror_begin(host).unwrap();
-        for n in 20..4020 {
+        for n in songs {
             let entry = flowy_store::LanEntry::Ref {
                 provider: YTMUSIC.into(),
                 id: song(n).id,
@@ -2808,6 +2798,125 @@ mod tests {
                 .unwrap();
         }
         r.store.lan_mirror_activate(host, snap, 1, "d").unwrap();
+    }
+
+    /// A phone whose own likes are all downloaded and followed; the computer's are to come.
+    fn phone_of_a_computer() -> (Rig, DownloadManager) {
+        let store = Store::open_in_memory().unwrap().with_phone(true);
+        let r = rig_with(store, YTMUSIC);
+        r.store.set(AUTO_QUOTA_KEY, &160_000u64).unwrap(); // ten songs
+        r.serve("*", 16_000, true);
+        r.store
+            .download_collection_add(CollectionKind::Liked, "liked", "Beğenilenler", &[])
+            .unwrap();
+        computer_likes(&r, 0..30);
+        let dm = DownloadManager {
+            inner: r.inner.clone(),
+        };
+        (r, dm)
+    }
+
+    fn states(r: &Rig) -> Vec<DownloadState> {
+        let rows = r.store.downloads_list().unwrap();
+        rows.iter().map(|d| d.state).collect()
+    }
+
+    #[test]
+    fn pausing_everything_stops_a_computers_likes_until_they_are_resumed() {
+        // Waiting, running, and paused by its own list: each time nothing else starts, a restart
+        // changes nothing, and "resume all" goes on with it.
+        for case in ["waiting", "running", "by itself"] {
+            let (r, dm) = phone_of_a_computer();
+            r.inner.scan_dirty.store(true, Ordering::SeqCst);
+            assert!(r.inner.reconcile_auto());
+            let first = r.store.downloads_list().unwrap()[0].track.clone();
+            match case {
+                "running" => {
+                    let claim = r.store.download_claim(true, true).unwrap();
+                    let job = Job::new(track_key(&claim.track), claim.run, true);
+                    let running = r.inner.running.lock();
+                    running.unwrap().insert(job.key.clone(), job.clone());
+                    dm.pause(None);
+                    assert_eq!(job.reason.load(Ordering::SeqCst), STOP_PAUSE);
+                    // The app ends before the job could write that down.
+                }
+                "waiting" => dm.pause(None),
+                _ => dm.pause(Some(&first)),
+            }
+            let again = rig_with(r.store.clone(), YTMUSIC);
+            again.serve("*", 16_000, true);
+            again.drain();
+            assert_eq!(states(&again), [DownloadState::Paused], "{case}");
+            assert_eq!(again.calls(), 0, "{case}");
+            DownloadManager {
+                inner: again.inner.clone(),
+            }
+            .resume(None);
+            again.drain();
+            assert_eq!(states(&again), [DownloadState::Done; 10], "{case}");
+        }
+    }
+
+    #[test]
+    fn a_paused_song_that_is_removed_does_not_stop_the_others_for_good() {
+        let (r, dm) = phone_of_a_computer();
+        r.inner.scan_dirty.store(true, Ordering::SeqCst);
+        assert!(r.inner.reconcile_auto());
+        dm.pause(None);
+        dm.remove(&r.store.downloads_list().unwrap()[0].track);
+        r.drain();
+        assert_eq!(states(&r), [DownloadState::Done; 10]);
+    }
+
+    #[test]
+    fn a_followed_remote_list_waits_while_everything_is_paused() {
+        let r = rig();
+        let dm = DownloadManager {
+            inner: r.inner.clone(),
+        };
+        let list = |n: usize| -> Vec<Track> { (0..n).map(|i| track(&format!("r{i}"))).collect() };
+        dm.download_collection(CollectionKind::Playlist, "PLremote", "Uzak", &list(2));
+        dm.pause(None);
+        dm.sync_collection(CollectionKind::Playlist, "PLremote", &list(3), true);
+        assert_eq!(states(&r), [DownloadState::Paused; 2]);
+        dm.resume(None);
+        dm.sync_collection(CollectionKind::Playlist, "PLremote", &list(3), true);
+        assert_eq!(states(&r), [DownloadState::Queued; 3]);
+    }
+
+    #[test]
+    fn removing_the_liked_list_keeps_what_another_source_brought() {
+        let (r, dm) = phone_of_a_computer();
+        r.store.set(AUTO_FREQUENT_KEY, &true).unwrap();
+        for i in 0..3 {
+            r.store.record_play(&song(7), now() - i).unwrap();
+        }
+        r.drain();
+        assert_eq!(states(&r), [DownloadState::Done; 10]);
+        // Not played often any more (or the source is off): the file is still not the list's.
+        r.store.set(AUTO_FREQUENT_KEY, &false).unwrap();
+        dm.remove_collection(CollectionKind::Liked, "liked");
+        let left = r.store.downloads_list().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].track.id, song(7).id);
+    }
+
+    #[test]
+    fn a_computers_library_comes_to_a_followed_phone_within_the_quota_only() {
+        // 40 likes downloaded and followed long before; then the phone shows the 4000 of a
+        // computer. They must not fill it.
+        let store = Store::open_in_memory().unwrap().with_phone(true);
+        let r = rig_with(store, YTMUSIC);
+        r.store.set(AUTO_QUOTA_KEY, &160_000u64).unwrap(); // ten songs
+        r.serve("*", 16_000, true);
+        let own: Vec<Track> = (0..40).map(song).collect();
+        for t in &own {
+            r.store.like(t).unwrap();
+        }
+        r.store
+            .download_collection_add(CollectionKind::Liked, "liked", "Beğenilenler", &own)
+            .unwrap();
+        computer_likes(&r, 20..4020);
         let work = || {
             for _ in 0..4100 {
                 r.inner.scan_dirty.store(true, Ordering::SeqCst);
