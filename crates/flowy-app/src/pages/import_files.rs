@@ -1689,10 +1689,11 @@ pub(super) mod tests {
         /// Ağ istemcisi varmış gibi davran.
         pub(in super::super) static ONLINE: Cell<bool> = const { Cell::new(true) };
         /// Doluysa taslak işleri çalışmaz, burada bekler.
-        pub(super) static HELD: RefCell<Option<Vec<Box<dyn FnOnce(&Drafts)>>>> =
+        pub(super) static HELD: RefCell<Option<Vec<Job>>> =
             const { RefCell::new(None) };
     }
 
+    type Job = Box<dyn FnOnce(&Drafts)>;
     const DB: Drafts = Drafts { off: false };
 
     pub(super) fn run_in_store<R>(f: impl FnOnce(&Store) -> R) -> Option<R> {
@@ -2402,7 +2403,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_save_state_says_saved_only_when_everything_was_written() {
-        let st = use_store();
+        let _st = use_store();
         let mut c = with_lists(1);
         c.begin_files();
         assert_eq!(c.save_state(), SAVE_OK);
