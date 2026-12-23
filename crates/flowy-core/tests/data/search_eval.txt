@@ -1,12 +1,17 @@
 # Search ranking evaluation. Every name is invented; no real listening data.
 #
 # case <category>: <query>
-#   own: <like|list|down|play N Dd> | title | artist [| other]   what the user has ("other": under
-#                                                               an id the provider does not send)
-#   song: title | artist [| album]     provider "Songs", in the provider's order
-#   video: title | artist              provider "Videos"
+#   own: <how> | title | artist [| field ...]     what the user has; how = like, list, down,
+#        play N Dd, quiet (a list kept out of the taste), mirror / mirrorlist (paired computer)
+#   song / video: title | artist [| field ...]    provider "Songs" / "Videos", in its order
+#        fields: other (own copy under an id the provider does not send), @x (recording x: lines
+#        with one mark are the same recording), t=N (seconds), anything else is the album;
+#        several artists are separated by ;
 #   artist: name        album: title | artist        list: title
-#   want: <song|artist|album> name [| artist]
+#   pick N Dd: <song|artist|album> name [| artist]   chosen N times for this query, D days ago
+#   block: title | artist        hide: artist        off: yes (personal search switched off)
+#   keep: title | artist         this other recording must still be listed
+#   want: <song|artist|album> name [| artist], song @x, or order054 (exactly the 0.5.4 order)
 #
 # Cases alternate between the tuning half (1st, 3rd, ...) and the held-out half (2nd, 4th, ...).
 
@@ -94,11 +99,11 @@ case same-name: home
   song: Home | The Paper Harbors
 
 case same-name: runaway
-  own: like | Runaway | Violet Parade | other
+  own: like | Runaway | Violet Parade | other | @r
   song: Runaway | Lana Whitmore
   song: Runaway | Jon Ashdown
-  video: Violet Parade - Runaway (Official Video) | Violet Parade
-  want: song Runaway | Violet Parade
+  video: Violet Parade - Runaway (Official Video) | Violet Parade | @r
+  want: song @r
 
 case same-name: masal
   own: like | Masal | Umay
@@ -413,10 +418,10 @@ case new-user: sabah
   want: song Sabah | Tolga Ersin
 
 case new-user: eski ev
-  song: Eski Ev | Umay
+  song: Eski Ev | Umay | @e
   song: Eski Evler | Naz Birol
-  video: Eski Ev (Official Video) | Umay
-  want: song Eski Ev | Umay
+  video: Eski Ev (Official Video) | Umay | @e
+  want: song @e
 
 case new-user: perde perde
   song: Perde Perde | Çınar
@@ -478,8 +483,8 @@ case conflict: aynı rüya
 case conflict: the paper harbors home
   own: play 40 1d | Home | Lana Whitmore
   song: Home | Lana Whitmore
-  video: The Paper Harbors - Home (Official Audio) | The Paper Harbors
-  want: song Home | The Paper Harbors
+  video: The Paper Harbors - Home (Official Audio) | The Paper Harbors | @h
+  want: song @h
 
 case conflict: köprüler
   own: play 40 1d | Köprü | Çınar

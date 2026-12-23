@@ -1,33 +1,58 @@
-//! Evaluation of personal search on invented cases (`data/search_eval.txt`): how often the meant
-//! result is first / among the first three, before (the 0.5.3 rule, kept below for comparison
-//! only) and now. Half of the cases were used while choosing the weights, the other half only
-//! to check them. `cargo test -p flowy-core --test search_eval -- --nocapture` prints the table.
+//! Evaluation of personal search on invented cases (`data/search_eval*.txt`): how often the
+//! meant result is first / among the first three with the real 0.5.4 code (`v054/`, copied
+//! unchanged, on the same provider merge) and now.
+//!
+//! Three sets: the tuning half and the held-out half of the first file, and a second held-out
+//! file written before the fixes that followed the independent review. The judge does not use
+//! the ranking code: a result is the meant one when it is the same recording by the marks of
+//! the case file (or literally the same title and artist). A list that shows one recording
+//! twice, or that lost a recording it must keep, counts as a miss.
+//!
+//! `cargo test -p flowy-core --test search_eval -- --nocapture` prints the table.
 
+mod v054;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
-use flowy_core::{Join, personalize_with_store};
-use flowy_plugin_api::{
-    AlbumSummary, ArtistRef, ArtistSummary, PlaylistSummary, SearchResults, Track,
+use flowy_core::{
+    Join, SEARCH_PERSONALIZE_KEY, personalize_with_store, remember_opened, remember_song,
 };
-use flowy_store::{SongText, Store, TopKind, normalize_name};
+use flowy_plugin_api::{
+    AlbumRef, AlbumSummary, ArtistRef, ArtistSummary, PlaylistSummary, SearchResults, Track,
+};
+use flowy_store::{ChoiceKind, LanEntry, LanHostRecord, MirrorPlaylist, Store, TopKind};
 use flowy_ytmusic::mapping::merge_ranked;
 
 const NOW: i64 = 1_800_000_000;
 const DAY: i64 = 86_400;
+const HOST: &str = "11111111-1111-4111-8111-111111111111";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Own {
     Like,
     List,
     Down,
+    Quiet,
+    Mirror,
+    MirrorList,
     Play { times: i64, days: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Want {
-    Song(String, String),
+enum Name {
+    /// Title and artist, or a recording mark.
+    Song(String),
     Artist(String),
     Album(String, String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Want {
+    One(Name),
+    /// Exactly what 0.5.4 shows with the setting off.
+    Order054,
 }
 
 #[derive(Debug, Default)]
@@ -40,27 +65,108 @@ struct Case {
     artists: Vec<ArtistSummary>,
     albums: Vec<AlbumSummary>,
     lists: Vec<PlaylistSummary>,
+    picks: Vec<(i64, i64, Name)>,
+    blocked: Vec<String>,
+    hidden: Vec<String>,
+    off: bool,
+    keep: Vec<String>,
     want: Option<Want>,
+    /// Track id to recording, and recording names ("title | artist") to recordings.
+    recording: HashMap<String, String>,
+    named: HashMap<String, String>,
+    next: usize,
+}
+
+fn artist_id(name: &str) -> String {
+    format!("UC-{name}")
 }
 
 fn artist_ref(name: &str) -> ArtistRef {
     ArtistRef {
-        id: Some(format!("UC-{}", normalize_name(name))),
+        id: Some(artist_id(name)),
         name: name.into(),
     }
 }
 
-fn track(kind: &str, title: &str, artist: &str) -> Track {
-    Track {
-        provider: "ytmusic".into(),
-        id: format!("{kind}/{title}/{artist}"),
-        title: title.into(),
-        artists: vec![artist_ref(artist)],
-        album: None,
-        duration_ms: None,
-        thumbnails: vec![],
-        explicit: false,
-        view_count: None,
+impl Case {
+    /// A track line: `title | artists [| field ...]`.
+    fn track(&mut self, parts: &[&str]) -> Track {
+        let name = format!("{} | {}", parts[0], parts[1]);
+        let mut album = None;
+        let mut duration_ms = None;
+        let mut mark = None;
+        let mut other = false;
+        for f in &parts[2..] {
+            if *f == "other" {
+                other = true;
+            } else if f.starts_with('@') {
+                mark = Some(f.to_string());
+            } else if let Some(t) = f.strip_prefix("t=") {
+                duration_ms = Some(t.parse::<u64>().unwrap() * 1000);
+            } else {
+                album = Some(f.to_string());
+            }
+        }
+        self.next += 1;
+        // Shaped like a video id (the mirror accepts nothing else).
+        let id = format!("{}{:010}", if other { "x" } else { "v" }, self.next);
+        let mark = mark
+            .or_else(|| self.named.get(&name).cloned())
+            .unwrap_or_else(|| name.clone());
+        self.recording.insert(id.clone(), mark.clone());
+        self.named.insert(name, mark);
+        Track {
+            provider: "ytmusic".into(),
+            id,
+            title: parts[0].into(),
+            artists: parts[1].split(';').map(|a| artist_ref(a.trim())).collect(),
+            album: album.map(|a| AlbumRef {
+                id: format!("AL-{a}"),
+                name: a,
+            }),
+            duration_ms,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn recording_of(&self, name: &str) -> String {
+        self.named
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_string())
+    }
+
+    /// Own songs the provider also sends get the provider's id.
+    fn share_ids(&mut self) {
+        let sent: HashMap<(String, String), String> = self
+            .songs
+            .iter()
+            .chain(&self.videos)
+            .map(|t| ((t.title.clone(), t.artist_line()), t.id.clone()))
+            .collect();
+        for (_, t) in &mut self.own {
+            if t.id.starts_with('v')
+                && let Some(id) = sent.get(&(t.title.clone(), t.artist_line()))
+            {
+                t.id = id.clone();
+            }
+        }
+    }
+}
+
+fn name_of(text: &str) -> Name {
+    let (kind, rest) = text.split_once(' ').expect(text);
+    let rest = rest.trim();
+    match kind {
+        "song" => Name::Song(rest.into()),
+        "artist" => Name::Artist(rest.into()),
+        "album" => {
+            let (title, artist) = rest.split_once(" | ").expect(text);
+            Name::Album(title.into(), artist.into())
+        }
+        k => panic!("{k}"),
     }
 }
 
@@ -82,40 +188,46 @@ fn parse(text: &str) -> Vec<Case> {
         }
         let case = out.last_mut().expect("case first");
         let parts: Vec<&str> = rest.split('|').map(str::trim).collect();
-        match key {
+        let words: Vec<&str> = key.split(' ').collect();
+        match words[0] {
             "own" => {
-                let words: Vec<&str> = parts[0].split(' ').collect();
-                let own = match words[0] {
+                let how: Vec<&str> = parts[0].split(' ').collect();
+                let own = match how[0] {
                     "like" => Own::Like,
                     "list" => Own::List,
                     "down" => Own::Down,
+                    "quiet" => Own::Quiet,
+                    "mirror" => Own::Mirror,
+                    "mirrorlist" => Own::MirrorList,
                     "play" => Own::Play {
-                        times: words[1].parse().unwrap(),
-                        days: words[2].trim_end_matches('d').parse().unwrap(),
+                        times: how[1].parse().unwrap(),
+                        days: how[2].trim_end_matches('d').parse().unwrap(),
                     },
                     w => panic!("{w}"),
                 };
-                let kind = if parts.get(3) == Some(&"other") {
-                    "own"
-                } else {
-                    "song"
-                };
-                case.own.push((own, track(kind, parts[1], parts[2])));
+                let t = case.track(&parts[1..]);
+                case.own.push((own, t));
                 // Unless stated otherwise the first song the user has is the one they mean.
-                case.want
-                    .get_or_insert_with(|| Want::Song(parts[1].into(), parts[2].into()));
+                let first = format!("{} | {}", parts[1], parts[2]);
+                case.want.get_or_insert(Want::One(Name::Song(first)));
             }
-            "song" => case.songs.push(track("song", parts[0], parts[1])),
-            "video" => case.videos.push(track("video", parts[0], parts[1])),
+            "song" => {
+                let t = case.track(&parts);
+                case.songs.push(t);
+            }
+            "video" => {
+                let t = case.track(&parts);
+                case.videos.push(t);
+            }
             "artist" => case.artists.push(ArtistSummary {
                 provider: "ytmusic".into(),
-                id: artist_ref(parts[0]).id.unwrap(),
-                name: parts[0].into(),
+                id: artist_id(rest),
+                name: rest.into(),
                 thumbnails: vec![],
             }),
             "album" => case.albums.push(AlbumSummary {
                 provider: "ytmusic".into(),
-                id: format!("AL-{}-{}", parts[0], parts[1]),
+                id: format!("AL-{rest}"),
                 title: parts[0].into(),
                 artists: vec![artist_ref(parts[1])],
                 year: None,
@@ -124,36 +236,109 @@ fn parse(text: &str) -> Vec<Case> {
             }),
             "list" => case.lists.push(PlaylistSummary {
                 provider: "ytmusic".into(),
-                id: format!("PL-{}", parts[0]),
-                title: parts[0].into(),
+                id: format!("PL-{rest}"),
+                title: rest.into(),
                 owner: None,
                 thumbnails: vec![],
                 track_count: None,
             }),
+            "pick" => case.picks.push((
+                words[1].parse().unwrap(),
+                words[2].trim_end_matches('d').parse().unwrap(),
+                name_of(rest),
+            )),
+            "block" => case.blocked.push(rest.into()),
+            "hide" => case.hidden.push(rest.into()),
+            "off" => case.off = true,
+            "keep" => case.keep.push(rest.into()),
             "want" => {
-                let (kind, name) = parts[0].split_once(' ').unwrap();
-                case.want = Some(match kind {
-                    "song" => Want::Song(name.into(), parts[1].into()),
-                    "artist" => Want::Artist(name.into()),
-                    "album" => Want::Album(name.into(), parts[1].into()),
-                    k => panic!("{k}"),
+                case.want = Some(if rest == "order054" {
+                    Want::Order054
+                } else {
+                    Want::One(name_of(rest))
                 });
             }
             k => panic!("{k}"),
         }
     }
+    for case in &mut out {
+        // `pick`, `artist` ... write a day count as "N Dd" before the colon.
+        case.share_ids();
+        assert!(case.want.is_some(), "{} / {}", case.category, case.query);
+    }
     out
 }
 
-fn store_of(case: &Case) -> Store {
-    let s = Store::open_in_memory()
+fn mirror(s: &Store, case: &Case) {
+    let own: Vec<&(Own, Track)> = case
+        .own
+        .iter()
+        .filter(|(o, _)| matches!(o, Own::Mirror | Own::MirrorList))
+        .collect();
+    if own.is_empty() {
+        return;
+    }
+    s.lan_host_put(&LanHostRecord {
+        host_id: HOST.into(),
+        label: "Bilgisayar".into(),
+        address: "192.0.2.1".into(),
+        port: 1,
+        fingerprint: "f".into(),
+        device_id: "d".into(),
+        paired_at: 1,
+        active_snapshot: None,
+        catalog_revision: 0,
+        refreshed_at: None,
+        stale: false,
+    })
+    .unwrap();
+    let snap = s.lan_mirror_begin(HOST).unwrap();
+    s.lan_mirror_put_playlist(
+        HOST,
+        snap,
+        &MirrorPlaylist {
+            playlist_id: "P".into(),
+            name: "Yol".into(),
+            track_count: own.len() as u32,
+        },
+    )
+    .unwrap();
+    for (i, (how, t)) in own.into_iter().enumerate() {
+        let json = serde_json::to_string(&LanEntry::Ref {
+            provider: t.provider.clone(),
+            id: t.id.clone(),
+            title: t.title.clone(),
+            artists: t.artists.iter().map(|a| a.name.clone()).collect(),
+            album: None,
+            duration_ms: t.duration_ms,
+        })
+        .unwrap();
+        match how {
+            Own::Mirror => s.lan_mirror_put_like(HOST, snap, i as i64, &json).unwrap(),
+            _ => s
+                .lan_mirror_put_entry(HOST, snap, "P", i as i64, &json)
+                .unwrap(),
+        }
+    }
+    s.lan_mirror_activate(HOST, snap, 1, "d").unwrap();
+}
+
+/// A database file with everything the case says the user did.
+fn store_of(case: &Case, dir: &std::path::Path) -> Store {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let read = Arc::clone(&clock);
+    let s = Store::open(&dir.join("flowy.db"))
         .unwrap()
-        .with_clock(Arc::new(|| NOW));
+        .with_clock(Arc::new(move || read.load(Ordering::Relaxed)));
     let list = s.create_playlist("Liste", None).unwrap();
+    let quiet = s.create_playlist("Uyku", None).unwrap();
+    s.set_playlist_taste_off(quiet, true).unwrap();
     for (own, t) in &case.own {
+        let one = std::slice::from_ref(t);
         match own {
             Own::Like => s.like(t).unwrap(),
-            Own::List => s.add_to_playlist(list, std::slice::from_ref(t)).unwrap(),
+            Own::List => s.add_to_playlist(list, one).unwrap(),
+            Own::Quiet => s.add_to_playlist(quiet, one).unwrap(),
             Own::Down => {
                 s.download_enqueue(t).unwrap();
                 s.download_claim_next().unwrap();
@@ -166,7 +351,44 @@ fn store_of(case: &Case) -> Store {
                     s.record_play(t, NOW - days * DAY - i * 60).unwrap();
                 }
             }
+            Own::Mirror | Own::MirrorList => {}
         }
+    }
+    mirror(&s, case);
+    let line = |name: &str| -> Track {
+        case.own
+            .iter()
+            .map(|(_, t)| t)
+            .chain(&case.songs)
+            .chain(&case.videos)
+            .find(|t| format!("{} | {}", t.title, t.artist_line().replace(", ", "; ")) == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .clone()
+    };
+    for (times, days, name) in &case.picks {
+        for i in 0..*times {
+            clock.store(NOW - days * DAY - (times - i) * 60, Ordering::Relaxed);
+            match name {
+                Name::Song(n) => remember_song(&s, &case.query, &line(n)),
+                Name::Artist(n) => {
+                    remember_opened(&s, &case.query, ChoiceKind::Artist, &artist_id(n))
+                }
+                Name::Album(t, a) => {
+                    remember_opened(&s, &case.query, ChoiceKind::Album, &format!("AL-{t} | {a}"))
+                }
+            }
+            .unwrap();
+        }
+    }
+    clock.store(NOW, Ordering::Relaxed);
+    for b in &case.blocked {
+        s.block_track(&line(b)).unwrap();
+    }
+    for h in &case.hidden {
+        s.hide_artist(Some(&artist_id(h)), h).unwrap();
+    }
+    if case.off {
+        s.set(SEARCH_PERSONALIZE_KEY, &false).unwrap();
     }
     s
 }
@@ -180,28 +402,42 @@ fn provider_results(case: &Case) -> SearchResults {
     }
 }
 
-/// Position (0-based) of the meant result; `None`: absent from the first three.
+/// Place (0-based) of the meant result; `None`: absent from the first three, a recording shown
+/// twice, or a recording lost.
 fn place(case: &Case, r: &SearchResults, top: TopKind) -> Option<usize> {
+    let ids: Vec<&str> = r.tracks.iter().map(|t| t.id.as_str()).collect();
+    let shown: Vec<&String> = ids.iter().map(|id| &case.recording[*id]).collect();
+    let mut seen = HashSet::new();
+    let twice = shown.iter().any(|rec| !seen.insert(*rec));
+    let lost = case
+        .keep
+        .iter()
+        .any(|k| !shown.contains(&&case.recording_of(k)));
     let section = |found: Option<usize>, kind: TopKind| match found {
         Some(0) if top == kind => Some(0),
         Some(i) if i < 3 => Some(i.max(1)),
         _ => None,
     };
-    match case.want.as_ref().expect("want") {
-        Want::Song(title, artist) => {
-            let want = SongText::of(&track("", title, artist));
-            section(
-                r.tracks
-                    .iter()
-                    .position(|t| SongText::of(t).same_song(&want)),
-                TopKind::Song,
-            )
+    match case.want.as_ref().unwrap() {
+        // The provider's own repeats belong to that order.
+        Want::Order054 => {
+            let want = provider_results(case);
+            let same = want.tracks.iter().map(|t| t.id.as_str()).eq(ids)
+                && want.artists == r.artists
+                && want.albums == r.albums
+                && want.playlists == r.playlists;
+            same.then_some(0)
         }
-        Want::Artist(name) => section(
+        Want::One(_) if twice || lost => None,
+        Want::One(Name::Song(name)) => {
+            let want = case.recording_of(name);
+            section(shown.iter().position(|rec| **rec == want), TopKind::Song)
+        }
+        Want::One(Name::Artist(name)) => section(
             r.artists.iter().position(|a| a.name == *name),
             TopKind::Artist,
         ),
-        Want::Album(title, artist) => section(
+        Want::One(Name::Album(title, artist)) => section(
             r.albums
                 .iter()
                 .position(|a| a.title == *title && a.artists[0].name == *artist),
@@ -210,70 +446,26 @@ fn place(case: &Case, r: &SearchResults, top: TopKind) -> Option<usize> {
     }
 }
 
-/// The rule of 0.5.3, for the comparison only: plays and likes of this device, at most four
-/// places up, a first result whose title equals the query never moves, the top result is
-/// always the first song.
-mod before {
-    use super::*;
-    use std::collections::HashMap;
-
-    pub fn rank(case: &Case, r: &mut SearchResults) -> TopKind {
-        let mut weights: HashMap<String, f64> = HashMap::new();
-        for (own, t) in &case.own {
-            let w = match own {
-                Own::Like => 3.0,
-                Own::Play { times, days } => *times as f64 * 0.5f64.powf(*days as f64 / 30.0),
-                Own::List | Own::Down => continue,
-            };
-            *weights
-                .entry(normalize_name(&t.artists[0].name))
-                .or_default() += w;
-        }
-        let scale = weights.values().copied().fold(5.0, f64::max);
-        let affinity = |artists: &[ArtistRef]| {
-            artists
-                .iter()
-                .filter_map(|a| weights.get(&normalize_name(&a.name)))
-                .fold(0.0f64, |m, w| m.max(w / scale))
-        };
-        let q = normalize_name(&case.query);
-        fn sort<T: Clone>(items: &mut Vec<T>, pin: bool, affinity: impl Fn(&T) -> f64) {
-            let mut keyed: Vec<(f64, T)> = items
-                .drain(..)
-                .enumerate()
-                .map(|(i, t)| {
-                    let score = if pin && i == 0 {
-                        f64::INFINITY
-                    } else {
-                        -(i as f64) + 5.0 * affinity(&t)
-                    };
-                    (score, t)
-                })
-                .collect();
-            keyed.sort_by(|a, b| b.0.total_cmp(&a.0));
-            items.extend(keyed.into_iter().map(|k| k.1));
-        }
-        let pin = r
-            .tracks
-            .first()
-            .is_some_and(|t| normalize_name(&t.title) == q);
-        sort(&mut r.tracks, pin, |t| affinity(&t.artists));
-        let pin = r
-            .albums
-            .first()
-            .is_some_and(|a| normalize_name(&a.title) == q);
-        sort(&mut r.albums, pin, |a| affinity(&a.artists));
-        let pin = r
-            .artists
-            .first()
-            .is_some_and(|a| normalize_name(&a.name) == q);
-        sort(&mut r.artists, pin, |a| affinity(&[artist_ref(&a.name)]));
-        if r.tracks.is_empty() {
-            TopKind::None
-        } else {
-            TopKind::Song
-        }
+/// 0.5.4: its taste profile, its reordering, and the first song as the best result.
+fn before(case: &Case, db: &std::path::Path) -> (SearchResults, TopKind) {
+    let mut r = provider_results(case);
+    if !case.off {
+        let conn = rusqlite::Connection::open(db.join("flowy.db")).unwrap();
+        let profile = v054::taste::compute_taste(&conn, NOW * 1000).unwrap();
+        v054::personalize::personalize_search_for_query(
+            &mut r,
+            &profile,
+            v054::personalize::DEFAULT_STRENGTH,
+            &case.query,
+        );
     }
+    // The page showed the first song as the best result, the other sections as shelves.
+    let top = if r.tracks.is_empty() {
+        TopKind::None
+    } else {
+        TopKind::Song
+    };
+    (r, top)
 }
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -291,54 +483,68 @@ impl Score {
     }
 }
 
+const SETS: [&str; 3] = ["tuning", "held-out 1", "held-out 2"];
+
 #[test]
 fn the_meant_result_comes_first() {
-    let cases = parse(include_str!("data/search_eval.txt"));
-    assert!(cases.len() >= 60, "{} cases", cases.len());
-    let mut before_scores = [Score::default(); 2];
-    let mut now_scores = [Score::default(); 2];
+    let first = parse(include_str!("data/search_eval.txt"));
+    let second = parse(include_str!("data/search_eval_heldout2.txt"));
+    assert!(first.len() >= 60, "{} cases", first.len());
+    let cases = first
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (i % 2, c))
+        .chain(second.iter().map(|c| (2, c)));
+    let mut old_scores = [Score::default(); 3];
+    let mut new_scores = [Score::default(); 3];
     let mut misses = Vec::new();
-    for (i, case) in cases.iter().enumerate() {
-        let half = i % 2;
-        let mut r = provider_results(case);
-        let top = before::rank(case, &mut r);
+    let mut worse = Vec::new();
+    for (set, case) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_of(case, dir.path());
+        let (r, top) = before(case, dir.path());
         let old = place(case, &r, top);
-        before_scores[half].add(old);
+        old_scores[set].add(old);
 
-        let store = store_of(case);
         let mut r = provider_results(case);
         let top = personalize_with_store(&store, &mut r, &case.query, NOW * 1000, Join::Library);
         let new = place(case, &r, top);
-        now_scores[half].add(new);
+        new_scores[set].add(new);
         println!(
-            "{:<8} {:<16} {:<28} before {:<8} now {:?}",
-            ["tuning", "held-out"][half],
+            "{:<11} {:<16} {:<28} before {:<8} now {new:?}",
+            SETS[set],
             case.category,
             case.query,
             format!("{old:?}"),
-            new
         );
+        let head: Vec<String> = r
+            .tracks
+            .iter()
+            .take(4)
+            .map(|t| format!("{} ~ {}", t.title, t.artist_line()))
+            .collect();
+        let line = format!(
+            "{} / {} / {}: want {:?}, top {top:?}, songs {head:?}",
+            SETS[set],
+            case.category,
+            case.query,
+            case.want.as_ref().unwrap()
+        );
+        if old == Some(0) && new != Some(0) {
+            worse.push(line.clone());
+        }
         if new != Some(0) {
-            let head: Vec<String> = r
-                .tracks
-                .iter()
-                .take(3)
-                .map(|t| format!("{} ~ {}", t.title, t.artist_line()))
-                .collect();
-            misses.push(format!(
-                "{} / {}: want {:?}, top {top:?}, songs {head:?}",
-                case.category, case.query, case.want
-            ));
+            misses.push(line);
         }
     }
     println!(
-        "\n{:<10}{:<8}{:>6}{:>8}{:>8}",
+        "\n{:<12}{:<8}{:>6}{:>8}{:>8}",
         "set", "rule", "cases", "top-1", "top-3"
     );
-    for (half, name) in ["tuning", "held-out"].iter().enumerate() {
-        for (rule, s) in [("before", before_scores[half]), ("now", now_scores[half])] {
+    for (i, name) in SETS.iter().enumerate() {
+        for (rule, s) in [("before", old_scores[i]), ("now", new_scores[i])] {
             println!(
-                "{name:<10}{rule:<8}{:>6}{:>8}{:>8}",
+                "{name:<12}{rule:<8}{:>6}{:>8}{:>8}",
                 s.cases, s.first, s.three
             );
         }
@@ -347,11 +553,19 @@ fn the_meant_result_comes_first() {
     for m in &misses {
         println!("  {m}");
     }
+    println!("\nright before, not now:");
+    for m in &worse {
+        println!("  {m}");
+    }
     // A change that makes search worse fails here; the accepted misses are listed above.
-    for s in now_scores {
+    for s in new_scores {
         assert!(s.first * 100 >= s.cases * 90, "top-1 {s:?}: {misses:#?}");
         assert!(s.three * 100 >= s.cases * 95, "top-3 {s:?}: {misses:#?}");
     }
+}
+
+fn track(title: &str, artist: &str) -> Track {
+    Case::default().track(&[title, artist])
 }
 
 /// Library of `n` songs for the timing below.
@@ -371,7 +585,6 @@ fn big_library(n: usize) -> Store {
     let song = |i: usize| {
         let h = i.wrapping_mul(2_654_435_761) % 1_000_003;
         let mut t = track(
-            "song",
             &format!("{} {}", word(h), word(h / 7 + i)),
             &format!("{} {}", word(i % 3_000), word(i % 3_000 / 5)),
         );
@@ -419,7 +632,9 @@ fn timing_with_fifty_thousand_songs() {
     println!("after one play: {:.1} ms", ms(t));
     let mut provider = Vec::new();
     for i in 0..40 {
-        provider.push(track("p", &any.title, &format!("Yabancı {i}")));
+        let mut t = track(&any.title, &format!("Yabancı {i}"));
+        t.id = format!("p{i:010}");
+        provider.push(t);
     }
     let artist = any.artists[0].name.clone();
     let misspelled: String = {
