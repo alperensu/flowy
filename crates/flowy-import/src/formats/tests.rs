@@ -417,3 +417,19 @@ fn only_regular_files_are_opened() {
         Err(FileError::Unreadable)
     );
 }
+
+#[test]
+fn list_name_drops_only_the_android_copy_prefix() {
+    let name = |p: &str| super::stem_name(std::path::Path::new(p));
+    assert_eq!(
+        name("/cache/doc-import/8bb95c4f-Yol_listesi.csv"),
+        "Yol listesi"
+    );
+    assert_eq!(
+        name("/cache/doc-import/8bb95c4f-90'lar - pop.m3u"),
+        "90'lar - pop"
+    );
+    assert_eq!(name("/cache/doc-import/Yol-listesi.csv"), "Yol-listesi");
+    // The user's own file keeps its name.
+    assert_eq!(name("/home/a/deadbeef-mix.csv"), "deadbeef-mix");
+}

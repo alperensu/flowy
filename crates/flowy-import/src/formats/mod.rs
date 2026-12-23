@@ -127,9 +127,24 @@ pub struct ReadFile {
 /// Largest pasted text accepted by [`read_playlist_text`] (4 MiB).
 pub const MAX_PASTED_BYTES: usize = 4 * 1024 * 1024;
 
+/// List name from the file name. The Android document bridge copies a picked file to
+/// `doc-import/<8 hex>-<name>` (`DocBridge.copyToCache`): that prefix is not part of the name.
+/// A file elsewhere keeps its name, whatever it looks like.
 fn stem_name(path: &Path) -> String {
+    let bridged = path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|d| d == "doc-import");
     path.file_stem()
         .and_then(|s| s.to_str())
+        .map(|s| match s.split_once('-') {
+            Some((p, rest))
+                if bridged && p.len() == 8 && p.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                rest
+            }
+            _ => s,
+        })
         .map(|s| decode::clean(&s.replace('_', " ")))
         .unwrap_or_default()
 }
