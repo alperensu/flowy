@@ -62,7 +62,7 @@ impl PagesCtl {
         // "+" önce beğeniyi gönderir; sonucu beklemeden sayfa beğenilmiş gösterir.
         self.save.track = Some(track);
         self.store(move |st| {
-            let liked_count = st.liked_count().unwrap_or(0);
+            let liked_count = crate::pages::library::liked_count_ui(st).unwrap_or(0);
             let lists = st
                 .playlists_sorted(LibrarySort::Recent)
                 .unwrap_or_default()
@@ -99,11 +99,20 @@ impl PagesCtl {
             return;
         }
         let Some(ui) = self.ui() else { return };
+        // "+" beğeniyi bu sayfadan önce istedi. Telefonda bekleyen istek kalpte görünür ve
+        // yazılamazsa geri döner; masaüstünde (ve veritabanı yokken) komutun sonucu beklenmez.
+        let contains = !crate::account_edit::like_needs_store()
+            || !cfg!(target_os = "android")
+            || self
+                .save
+                .track
+                .as_ref()
+                .is_some_and(|t| self.is_hearted(&track_key(t)));
         let mut rows = vec![SaveRow {
             name: t("Beğenilen şarkılar").into(),
             detail: tn("{n} şarkı", liked_count).into(),
             kind: 0,
-            contains: true,
+            contains,
         }];
         self.save.lists.clear();
         for (id, name, count, has) in lists {
@@ -124,6 +133,45 @@ impl PagesCtl {
         s.set_open(true);
     }
 
+    /// Telefonda açık sayfanın Beğenilenler satırı kalbi izler (`key`: yalnız o şarkı değişti).
+    pub(super) fn save_heart_changed(&mut self, key: Option<&str>) {
+        if !cfg!(target_os = "android") {
+            return;
+        }
+        let Some(track) = self.save.track.as_ref().map(track_key) else {
+            return;
+        };
+        if key.is_some_and(|k| k != track) {
+            return;
+        }
+        let contains = self.is_hearted(&track);
+        if let Some(mut data) = self.save.rows.row_data(0)
+            && data.contains != contains
+        {
+            data.contains = contains;
+            self.save.rows.set_row_data(0, data);
+        }
+    }
+
+    /// Açık sayfadaki Beğenilenler sayısını yeniden okur.
+    pub(super) fn save_liked_count(&mut self) {
+        if self.save.track.is_none() {
+            return;
+        }
+        let epoch = self.save.epoch;
+        self.store(move |st| {
+            let n = crate::pages::library::liked_count_ui(st).unwrap_or(0);
+            post_pages(move |p| {
+                if epoch == p.save.epoch
+                    && let Some(mut data) = p.save.rows.row_data(0)
+                {
+                    data.detail = tn("{n} şarkı", n).into();
+                    p.save.rows.set_row_data(0, data);
+                }
+            });
+        });
+    }
+
     /// Satıra dokunuldu: Beğenilenler satırı beğeniyi, liste satırı listeye ekleme/çıkarmayı
     /// değiştirir.
     pub(super) fn save_toggle(&mut self, row: i32) {
@@ -135,17 +183,8 @@ impl PagesCtl {
             return;
         };
         if i == 0 {
-            let cmd = AppCommand::ToggleLike(track.clone());
+            let cmd = AppCommand::ToggleLike(track);
             if self.pc_only_like_blocked(&cmd) {
-                // Beğeni bilgisayarın kuyruğuna yazıldıysa satır onu hemen gösterir.
-                if cfg!(target_os = "android")
-                    && let Some(service) = crate::pages::devices::service()
-                {
-                    let (local, mirror) =
-                        crate::account_edit::stored_hearts(service.receiver().store(), &track);
-                    data.contains = local || mirror;
-                    self.save.rows.set_row_data(0, data);
-                }
                 return;
             }
             if !self.try_send(cmd) {

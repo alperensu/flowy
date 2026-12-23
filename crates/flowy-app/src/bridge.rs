@@ -997,8 +997,7 @@ impl Shell {
     // --- Çalma denetimleri ---
 
     /// Widget, bildirim ve medya oturumunun kaydet isteği: hedef parça ve istenen durum
-    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan (bilgisayar
-    /// beğenisi koruması, yinelenen komut kapısı) gider. İstenen durum yönlendirmeye kadar
+    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan gider. İstenen durum yönlendirmeye kadar
     /// taşınır: zaten o durumdaysa hiçbir şey yazılmaz, ekrandaki kalp eski olsa bile.
     pub fn set_like(&self, key: &str, liked: bool) {
         let current = self.track.as_ref().map(track_key);
@@ -1013,66 +1012,23 @@ impl Shell {
 
     /// `want`: istenen durum; `None` aç/kapat.
     fn change_like(&self, want: Option<bool>) {
-        if let Some(tr) = &self.track {
-            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi hiçbir şey yazmaz; sonuç
-            // çok geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır. Kapı hesap ve yerel
-            // yazımlardan ÖNCE denetlenir.
-            let key = track_key(tr);
-            match crate::pages::library::like_begin(&key) {
-                crate::pages::library::LikeGate::Go => {}
-                crate::pages::library::LikeGate::Busy => return,
-                crate::pages::library::LikeGate::Stale => {
-                    crate::pages::controller::post_pages(|p| p.reconcile_liked());
-                    return;
-                }
-            }
-            if let Some(done) = self.account_like(tr, want) {
-                if done {
-                    // Yerel komut gönderilmeyecek: kapı hemen açılır.
-                    crate::pages::library::like_done(&key);
-                    return;
-                }
-            } else if crate::pages::library::pc_only_liked(&key) {
-                crate::pages::library::like_done(&key);
-                let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
-                    .to_string();
-                post(move |sh| sh.show_toast(&msg));
-                return;
-            }
-            // Komut gerçekten gönderilemediyse (konuk engeli, çekirdek yok, kuyruk dolu)
-            // sonucu hiç gelmeyecek: kapı hemen bırakılır, kalp takılı kalmaz.
-            if !self.try_send(AppCommand::ToggleLike(tr.clone())) {
-                crate::pages::library::like_done(&key);
-            }
+        let Some(tr) = &self.track else { return };
+        if crate::account_edit::like_needs_store() {
+            let tr = tr.clone();
+            crate::pages::controller::post_pages(move |p| p.like_request(&tr, want));
+            return;
         }
-    }
-
-    /// Ortak hesap varsa kalp dokunuşunu giden kutusuna yazar. `Some(true)`: işlendi, başka bir
-    /// şey yapılmaz; `Some(false)`: hesaba yazıldı ama telefonun kendi beğenisi de değişmeli;
-    /// `None`: ortak hesap yolu yok (eski davranış).
-    fn account_like(&self, tr: &Track, want: Option<bool>) -> Option<bool> {
-        use crate::account_edit::{LikeRoute, route_like};
         let key = track_key(tr);
-        let (local, mirror) = crate::pages::library::hearts_state(&key);
-        let Some(service) = crate::pages::devices::service() else {
-            // Veritabanı yok: istenen durum yalnız ekranın kümelerinden bilinir.
-            return (want == Some(local || mirror)).then_some(true);
-        };
-        let (route, msg) = route_like(service.receiver().store(), tr, local, mirror, want);
-        if let Some(msg) = msg {
+        if want == Some(crate::pages::library::hearted(&key)) {
+            return;
+        }
+        if crate::pages::library::pc_only_liked(&key) {
+            let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
+                .to_string();
             post(move |sh| sh.show_toast(&msg));
+            return;
         }
-        match route {
-            LikeRoute::Local => None,
-            LikeRoute::Account | LikeRoute::Refused | LikeRoute::Unchanged => {
-                crate::pages::controller::post_pages(|p| p.reconcile_liked());
-                Some(true)
-            }
-            LikeRoute::AccountAndLocal => {
-                crate::pages::controller::post_pages(|p| p.reconcile_liked());
-                Some(false)
-            }
-        }
+        self.try_send(AppCommand::ToggleLike(tr.clone()));
     }
 
     pub fn cycle_repeat(&self) {

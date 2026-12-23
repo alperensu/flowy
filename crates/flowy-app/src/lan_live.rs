@@ -726,6 +726,9 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
 static KICK: std::sync::LazyLock<(std::sync::Mutex<bool>, std::sync::Condvar)> =
     std::sync::LazyLock::new(Default::default);
 
+/// Vazgeçilmiş işlemler bu aralıkla yeniden denenir.
+const REVIVE_EVERY: Duration = Duration::from_secs(6 * 3600);
+
 /// Giden kutusuna yeni değişiklik yazıldı ya da gönderim yeniden denenmeli: gönderici uyanır.
 pub fn kick() {
     let (m, c) = &*KICK;
@@ -740,6 +743,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     let _ = store.lan_outbox_recover();
     let mut swept: Option<(String, Option<i64>)> = None;
     let mut sweep_in = 0u32;
+    let mut revived: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         {
             let (m, c) = &*KICK;
@@ -752,6 +756,13 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
         let Some(host) = crate::account_edit::home_host(&store) else {
             continue;
         };
+        // Vazgeçilmiş işlemler (yanıtı okunamayan) günde birkaç kez yeniden denenir; bir hafta
+        // sonra kesin başarısız sayılır. Bilgisayar o zamana dek günlüğünü tutar.
+        if revived.is_none_or(|at| at.elapsed() > REVIVE_EVERY) {
+            revived = Some(Instant::now());
+            let _ = store.lan_outbox_expire_given_up(&host);
+            let _ = store.lan_outbox_retry_failed(&host);
+        }
         // Yedek kotası dolu diye bekleyen silmeler dakikada bir kendiliğinden yeniden denenir.
         let _ = store.lan_outbox_resume_quota(&host, false);
         // Süren taşıma: parçalar giden kutusuna sınırlı hızla beslenir.

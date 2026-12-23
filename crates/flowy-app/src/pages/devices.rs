@@ -102,6 +102,34 @@ struct MigUi {
     merges: Vec<bool>,
 }
 
+/// Sihirbazın açılırken gördüğü durum.
+enum MigLook {
+    /// Bilgisayardaki Flowy taşımayı bilmiyor.
+    TooOld,
+    Running,
+    Ready(String, Box<flowy_store::MigrationPreview>),
+}
+
+/// `None`: ortak hesap yok ya da kitaplık okunamadı.
+fn mig_look(store: &Store) -> Option<MigLook> {
+    let host = crate::account_edit::home_host(store)?;
+    if !(crate::account_edit::likes_import_supported(store, &host)
+        && crate::account_edit::playlists_supported(store, &host))
+    {
+        return Some(MigLook::TooOld);
+    }
+    if store
+        .lan_migration_state()
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.state == "running")
+    {
+        return Some(MigLook::Running);
+    }
+    let preview = store.lan_migration_preview(&host, &mig_env()).ok()?;
+    Some(MigLook::Ready(host, Box::new(preview)))
+}
+
 fn mig_env() -> flowy_store::MigEnv {
     flowy_store::MigEnv {
         valid_video_id: flowy_ytmusic::is_valid_video_id,
@@ -777,6 +805,19 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
+/// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş `waiting` değişiklik: başka bir
+/// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
+fn stranded_text(h: &LanHostRecord, waiting: usize) -> String {
+    if waiting == 0 {
+        return String::new();
+    }
+    tn(
+        "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
+        waiting,
+    )
+    .replace("{host}", &h.label)
+}
+
 // ---- Denetleyici ------------------------------------------------------------------------
 
 impl DevCtl {
@@ -1448,51 +1489,48 @@ impl DevCtl {
     }
 
     /// `auto`: bilgisayara ilk bağlanışta kendiliğinden açılış (yalnız bir kez ve hiç sorulmadıysa).
+    /// Önizleme bütün beğenileri ve listeleri okur: arayüz iş parçacığında yapılmaz.
     fn mig_show(&mut self, auto: bool) {
         let Some(store) = self.mig_store() else {
             return;
         };
-        let Some(host) = crate::account_edit::home_host(&store) else {
-            return;
-        };
-        if !(crate::account_edit::likes_import_supported(&store, &host)
-            && crate::account_edit::playlists_supported(&store, &host))
-        {
-            if !auto {
-                crate::bridge::post(|sh| {
+        std::thread::spawn(move || {
+            let Some(found) = mig_look(&store) else {
+                return;
+            };
+            post_ctl(move |c| c.mig_found(found, auto));
+        });
+    }
+
+    fn mig_found(&mut self, found: MigLook, auto: bool) {
+        let (host_id, preview) = match found {
+            MigLook::TooOld if auto => return,
+            MigLook::TooOld => {
+                return crate::bridge::post(|sh| {
                     sh.show_toast(t(
                         "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle",
                     ));
                 });
             }
-            return;
-        }
-        if store
-            .lan_migration_state()
-            .ok()
-            .flatten()
-            .is_some_and(|s| s.state == "running")
-        {
-            self.mig_progress();
-            if let Some(ui) = self.ui.upgrade() {
-                ui.global::<DevicesState>().set_mig_open(true);
+            MigLook::Running => {
+                self.mig_progress();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.global::<DevicesState>().set_mig_open(true);
+                }
+                return;
             }
-            return;
-        }
-        let preview = match store.lan_migration_preview(&host, &mig_env()) {
-            Ok(p) => p,
-            Err(_) => return,
+            MigLook::Ready(_, preview) if preview.transfer_total() == 0 => {
+                if !auto {
+                    crate::bridge::post(|sh| {
+                        sh.show_toast(t("Bu telefonda hesaba taşınabilecek bir şey yok"));
+                    });
+                }
+                return;
+            }
+            MigLook::Ready(host_id, preview) => (host_id, *preview),
         };
-        if preview.transfer_total() == 0 {
-            if !auto {
-                crate::bridge::post(|sh| {
-                    sh.show_toast(t("Bu telefonda hesaba taşınabilecek bir şey yok"));
-                });
-            }
-            return;
-        }
         self.mig = Some(MigUi {
-            host_id: host,
+            host_id,
             likes: preview.likes_transferable > 0,
             picks: vec![true; preview.playlists.len()],
             merges: vec![false; preview.playlists.len()],
@@ -1616,37 +1654,46 @@ impl DevCtl {
     }
 
     fn mig_unhide(&mut self) {
-        if let Some(store) = self.mig_store() {
-            let _ = store.lan_migration_unhide();
-        }
-        self.mig_refresh_available();
-        crate::pages::controller::post_pages(|p| p.lan_changed());
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = store.lan_migration_unhide() {
+                crate::warn(format!("taşınan listeler gösterilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.mig_refresh_available());
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+        });
     }
 
     fn mig_start(&mut self) {
-        let (Some(store), Some(m), Some(choice)) =
-            (self.mig_store(), self.mig.as_ref(), self.mig_selection())
-        else {
+        let (Some(store), Some(choice)) = (self.mig_store(), self.mig_selection()) else {
             return;
         };
-        match store.lan_migration_start(&m.host_id, &choice, &mig_env()) {
-            Ok(_) => {
-                // The "migrated" flag is written when the job finishes (atomically), not now.
-                self.mig = None;
-                crate::lan_live::kick();
-                self.mig_progress();
-                if let Some(ui) = self.ui.upgrade() {
-                    let s = ui.global::<DevicesState>();
-                    s.set_mig_stage(1);
-                    s.set_mig_open(true);
+        // Seçim iş bitene kadar alınır: ikinci dokunuş ikinci bir iş başlatmaz.
+        let Some(m) = self.mig.take() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let started = store.lan_migration_start(&m.host_id, &choice, &mig_env());
+            post_ctl(move |c| match started {
+                Ok(_) => {
+                    // The "migrated" flag is written when the job finishes (atomically), not now.
+                    crate::lan_live::kick();
+                    c.mig_progress();
+                    if let Some(ui) = c.ui.upgrade() {
+                        let s = ui.global::<DevicesState>();
+                        s.set_mig_stage(1);
+                        s.set_mig_open(true);
+                    }
                 }
-            }
-            Err(e) => {
-                crate::warn(format!("taşıma başlatılamadı: {e}"));
-                let msg = t("Taşıma başlatılamadı").to_string();
-                crate::bridge::post(move |sh| sh.show_toast(&msg));
-            }
-        }
+                Err(e) => {
+                    crate::warn(format!("taşıma başlatılamadı: {e}"));
+                    c.mig = Some(m);
+                    crate::bridge::post(|sh| sh.show_toast(t("Taşıma başlatılamadı")));
+                }
+            });
+        });
     }
 
     fn mig_cancel(&mut self) {
@@ -2122,7 +2169,7 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            let rows: Vec<(LanHostRecord, u64)> = service
+            let rows: Vec<(LanHostRecord, u64, usize)> = service
                 .receiver()
                 .hosts()
                 .unwrap_or_default()
@@ -2133,15 +2180,16 @@ impl DevCtl {
                         .store()
                         .lan_mirror_song_count(&h.host_id)
                         .unwrap_or(0);
-                    (h, n)
+                    let waiting = service.store().lan_outbox_discardable(&h.host_id);
+                    (h, n, waiting)
                 })
                 .collect();
             post_ctl(move |c| c.hosts_loaded(rows));
         });
     }
 
-    fn hosts_loaded(&mut self, rows: Vec<(LanHostRecord, u64)>) {
-        let ids: HashSet<String> = rows.iter().map(|(h, _)| h.host_id.clone()).collect();
+    fn hosts_loaded(&mut self, rows: Vec<(LanHostRecord, u64, usize)>) {
+        let ids: HashSet<String> = rows.iter().map(|(h, _, _)| h.host_id.clone()).collect();
         self.host_failed.retain(|k, _| ids.contains(k));
         self.host_busy.retain(|k| ids.contains(k));
         if self
@@ -2151,11 +2199,11 @@ impl DevCtl {
         {
             self.forget_confirm = None;
         }
-        self.hosts = rows.iter().map(|(h, _)| h.clone()).collect();
+        self.hosts = rows.iter().map(|(h, _, _)| h.clone()).collect();
         let Some(ui) = self.ui() else { return };
         let out: Vec<HostRow> = rows
             .iter()
-            .map(|(h, n)| {
+            .map(|(h, n, waiting)| {
                 let (level, status) = host_status(
                     h.stale,
                     h.refreshed_at.is_some(),
@@ -2184,7 +2232,7 @@ impl DevCtl {
                     busy: self.host_busy.contains(&h.host_id),
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
                     unsent: self.unsent_text(&h.host_id).as_str().into(),
-                    stranded: self.stranded_text(h).as_str().into(),
+                    stranded: stranded_text(h, *waiting).as_str().into(),
                     discard_confirm: self.discard_confirm.as_deref() == Some(h.host_id.as_str()),
                 }
             })
@@ -2309,26 +2357,9 @@ impl DevCtl {
             return String::new();
         }
         tf(
-            "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur.",
+            "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur.",
             &[("n", &n.to_string())],
         )
-    }
-
-    /// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş eklemeler: başka bir
-    /// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
-    fn stranded_text(&self, h: &LanHostRecord) -> String {
-        let Some(service) = self.service.as_ref() else {
-            return String::new();
-        };
-        let store = service.store();
-        if !store.lan_outbox_stranded(&h.host_id) {
-            return String::new();
-        }
-        tn(
-            "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
-            store.lan_outbox_discardable(&h.host_id),
-        )
-        .replace("{host}", &h.label)
     }
 
     fn ask_discard(&mut self, i: i32) {
@@ -2355,19 +2386,22 @@ impl DevCtl {
             return;
         };
         self.discard_confirm = None;
-        let discarded = service.store().lan_outbox_discard_unsent(&id);
-        // Silinen beğeniler telefonun kendi beğenisi oldu, silinen eklemeler görünümden kalktı.
-        crate::pages::controller::post_pages(|p| p.lan_changed());
-        match discarded {
-            Ok(0) => crate::bridge::post(|sh| {
-                sh.show_toast(t(
-                    "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı",
-                ))
-            }),
-            Ok(_) => {}
-            Err(e) => crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}")),
-        }
-        self.reload_hosts();
+        // Yazma kilidi arayüz iş parçacığında beklenmez.
+        std::thread::spawn(move || {
+            match service.store().lan_outbox_discard_unsent(&id) {
+                Ok(0) => crate::bridge::post(|sh| {
+                    sh.show_toast(t(
+                        "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı",
+                    ))
+                }),
+                Ok(_) => {}
+                Err(e) => crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}")),
+            }
+            // Silinen beğeniler telefonun kendi beğenisi oldu, silinen eklemeler görünümden
+            // kalktı.
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+            post_ctl(|c| c.reload_hosts());
+        });
     }
 
     fn ask_forget(&mut self, i: i32) {

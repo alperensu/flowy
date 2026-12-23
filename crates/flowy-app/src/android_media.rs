@@ -192,6 +192,25 @@ pub fn on_event(ev: &CoreEvent) {
     emit(out);
 }
 
+/// Kalp kümeleri ya da bekleyen dokunuşlar değişti: çalan şarkının kalbi, çekirdekten olay
+/// gelmese de (hesaba yazılan beğeni, bilgisayardan gelen değişiklik) uygulamadakiyle aynı olur.
+pub fn refresh_heart() {
+    let out = with(|h| set_heart(h, crate::pages::library::hearted));
+    emit(out);
+}
+
+fn set_heart(h: &mut Hub, hearted: impl Fn(&str) -> bool) -> Option<MediaSnapshot> {
+    if !h.snap.has_track {
+        return None;
+    }
+    let liked = hearted(&h.snap.key);
+    if liked == h.snap.liked {
+        return None;
+    }
+    h.snap.liked = liked;
+    push(h)
+}
+
 fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
     match ev {
         CoreEvent::NowPlaying(np) => {
@@ -448,6 +467,20 @@ mod tests {
         );
         assert!(s.is_some());
         assert!(!h.force_position);
+    }
+
+    /// D4: hesaba yazılan beğenide çekirdekten olay gelmez; bildirimin kalbi yine de değişir ve
+    /// aynı durum ikinci kez yayımlanmaz.
+    #[test]
+    fn the_session_heart_follows_the_combined_state_without_a_core_event() {
+        let mut h = hub();
+        assert!(set_heart(&mut h, |_| true).is_none(), "çalan parça yok");
+        h.snap.has_track = true;
+        h.snap.key = "ytmusic:a".into();
+        let s = set_heart(&mut h, |k| k == "ytmusic:a").unwrap();
+        assert!(s.liked);
+        assert!(set_heart(&mut h, |k| k == "ytmusic:a").is_none());
+        assert!(!set_heart(&mut h, |_| false).unwrap().liked);
     }
 
     #[test]

@@ -371,14 +371,6 @@ impl ArtCache {
     }
 }
 
-/// Beğeni anahtarı, yalnız `ToggleLike` komutları için.
-fn like_key_of(cmd: &AppCommand) -> Option<String> {
-    match cmd {
-        AppCommand::ToggleLike(tr) => Some(track_key(tr)),
-        _ => None,
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SongLinkToken {
     revision: u64,
@@ -1263,17 +1255,6 @@ impl PagesCtl {
     }
 
     fn try_send(&self, cmd: AppCommand) -> bool {
-        let like = like_key_of(&cmd);
-        let sent = self.try_send_inner(cmd);
-        // Gönderilemeyen beğeni komutunun sonucu hiç gelmeyecek: kapısı hemen bırakılır
-        // (`like_begin` komut gönderilebilirken değil, gönderimden önce çağrılmıştı).
-        if !sent && let Some(key) = like {
-            super::library::like_done(&key);
-        }
-        sent
-    }
-
-    fn try_send_inner(&self, cmd: AppCommand) -> bool {
         if crate::listen_together::guest_blocks(&cmd) {
             return false;
         }
@@ -6021,8 +6002,8 @@ impl PagesCtl {
 
     fn load_liked(&self) {
         let token = self.liked_sync.begin();
-        // Bu okuma bitince kapısı açılacak (uzlaştırılan) beğeni anahtarları.
-        let reconciling = super::library::like_reconciling();
+        // Yazımı bitmiş dokunuşlar: sonuçlarını bu okuma görür.
+        let settled = super::library::like_taps().settled(std::time::Instant::now());
         self.store(move |st| {
             let keys: HashSet<String> = st
                 .liked()
@@ -6046,14 +6027,13 @@ impl PagesCtl {
                     return;
                 }
                 super::library::hearts_set(&keys, Arc::clone(&mirror));
+                super::library::like_taps().forget(&settled);
                 p.liked = keys;
                 p.liked_mirror = mirror;
                 p.refresh_row_hearts();
                 p.publish_queue_likes();
                 p.refresh_now_heart();
-                // Kalp kümeleri gerçek durumla tazelendi: uzlaştırılan şarkıların kapısı ancak
-                // şimdi açılır (öncesinde ikinci dokunuş eski kümelere bakıp komut gönderirdi).
-                super::library::like_reconciled(&reconciling);
+                p.save_heart_changed(None);
             });
         });
     }
@@ -6061,6 +6041,8 @@ impl PagesCtl {
     /// Şimdi Çalıyor kalbini yerel beğeni kümesi ile bilgisayar beğeni kümesinden yeniden
     /// hesaplar (önceki arayüz değeri geri beslenmez; PC beğenisi kalkınca kalp boşalır).
     fn refresh_now_heart(&self) {
+        // Bildirim, kilit ekranı ve araba da aynı kalbi gösterir.
+        crate::android_media::refresh_heart();
         let Some(ui) = self.ui() else { return };
         let st = ui.global::<crate::AppState>();
         let mut now = st.get_now();
@@ -6114,62 +6096,104 @@ impl PagesCtl {
         }
     }
     fn is_hearted(&self, key: &str) -> bool {
-        self.liked.contains(key) || self.liked_mirror.contains(key)
+        super::library::like_taps()
+            .wanted(key)
+            .unwrap_or_else(|| self.liked.contains(key) || self.liked_mirror.contains(key))
     }
 
-    /// Yalnız bilgisayarın beğendiği şarkının kalbine basıldı: telefon bilgisayarın beğenisini
-    /// değiştiremez (iki yönlü eşitleme sonraki sürümde), kayıt da yazılmaz; kullanıcı
-    /// bilgilendirilir. Gönderilmemesi gereken komutsa `true` döner.
-    fn pc_only_like_blocked(&self, cmd: &AppCommand) -> bool {
+    /// Beğeni komutunu üstlenir: `true` ise çekirdeğe gönderilmez. Telefonda ve başka bir
+    /// bilgisayarı hesap edinmiş masaüstünde istek depo iş parçacığında işlenir. Yalnız
+    /// bilgisayarın beğendiği şarkı buradan değiştirilemez; kullanıcı bilgilendirilir.
+    fn pc_only_like_blocked(&mut self, cmd: &AppCommand) -> bool {
         let AppCommand::ToggleLike(tr) = cmd else {
             return false;
         };
-        let key = track_key(tr);
-        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi hiçbir şey
-        // yazmaz: kapı hesap ve yerel yazımlardan ÖNCE denetlenir (hızlı çift dokunuş iki
-        // bekleyen `LikeSet` bırakmasın). Sonuç çok geciktiyse de yenisi gönderilmez, gerçek
-        // durum Store'dan uzlaştırılır.
-        match super::library::like_begin(&key) {
-            super::library::LikeGate::Go => {}
-            super::library::LikeGate::Busy => return true,
-            super::library::LikeGate::Stale => {
-                self.load_liked();
-                return true;
-            }
+        if crate::account_edit::like_needs_store() {
+            self.like_request(tr, None);
+            return true;
         }
-        // Ortak hesap bilgisayarı varsa beğeni giden kutusuna yazılır (kilit kalkar).
-        if let Some(service) = super::devices::service() {
-            use crate::account_edit::{LikeRoute, route_like};
-            let (route, msg) = route_like(
-                service.receiver().store(),
-                tr,
-                self.liked.contains(&key),
-                self.liked_mirror.contains(&key),
-                None,
-            );
-            if let Some(msg) = msg {
-                toast_owned(msg);
-            }
-            match route {
-                LikeRoute::Local => {}
-                LikeRoute::Account | LikeRoute::Refused | LikeRoute::Unchanged => {
-                    // Yerel komut gönderilmeyecek: kapı hemen açılır.
-                    super::library::like_done(&key);
-                    self.load_liked();
-                    return true;
-                }
-                // Yerel komut da gidecek: kapı onun sonucuyla açılır.
-                LikeRoute::AccountAndLocal => self.load_liked(),
-            }
-        }
-        if self.liked_mirror.contains(&key) && !self.liked.contains(&key) {
-            super::library::like_done(&key);
+        if super::library::pc_only_liked(&track_key(tr)) {
             toast(t(
                 "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır",
             ));
             return true;
         }
         false
+    }
+
+    /// Bir kalp isteği (`want`: istenen durum; `None` aç/kapat). Arayüz iş parçacığında depoya
+    /// dokunulmaz: karar ve yazım, isteklerin sırayla işlendiği depo iş parçacığındadır. Telefonda
+    /// kalp hemen istenen durumu gösterir ve istek o durumu taşır.
+    pub fn like_request(&mut self, tr: &Track, want: Option<bool>) {
+        let (track, key) = (tr.clone(), track_key(tr));
+        if cfg!(target_os = "android") {
+            let want = want.unwrap_or_else(|| !self.is_hearted(&key));
+            let id = super::library::like_taps().tap(&key, want, std::time::Instant::now());
+            self.show_heart(&key);
+            let core = self.handle.clone();
+            self.store(move |st| {
+                let r = crate::account_edit::like_on_phone(st, &track, want);
+                if r.local_changed
+                    && let Some(h) = core
+                {
+                    h.send(AppCommand::RefreshLiked);
+                }
+                post_pages(move |p| p.like_written(&key, id, r.message));
+            });
+            return;
+        }
+        // Masaüstü: karar dokunulan andaki kümelerle verilir (0.5.2'deki davranış).
+        let (local, mirror) = super::library::hearts_state(&key);
+        self.store(move |st| {
+            use crate::account_edit::{LikeRoute, route_like};
+            let (route, msg) = route_like(st, &track, local, mirror, want);
+            post_pages(move |p| {
+                if let Some(msg) = msg {
+                    toast_owned(msg);
+                }
+                match route {
+                    LikeRoute::Local if mirror && !local => toast(t(
+                        "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır",
+                    )),
+                    LikeRoute::Local => p.send(AppCommand::ToggleLike(track)),
+                    LikeRoute::AccountAndLocal => {
+                        p.load_liked();
+                        p.send(AppCommand::ToggleLike(track));
+                    }
+                    LikeRoute::Account | LikeRoute::Refused | LikeRoute::Unchanged => {
+                        p.load_liked();
+                    }
+                }
+            });
+        });
+    }
+
+    /// `key` şarkısının görünen bütün kalpleri.
+    fn show_heart(&mut self, key: &str) {
+        self.set_liked_rows(key, self.is_hearted(key));
+        self.publish_queue_likes();
+        self.refresh_now_heart();
+        self.save_heart_changed(Some(key));
+    }
+
+    /// Telefondaki dokunuşun yazımı bitti: kümeler yeniden okunur, beğeniye bağlı görünümler
+    /// yenilenir.
+    fn like_written(&mut self, key: &str, id: u64, message: Option<String>) {
+        super::library::like_taps().written(key, id);
+        if let Some(m) = message {
+            toast_owned(m);
+        }
+        self.load_liked();
+        if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
+            if self.is_hearted(key) {
+                self.reload_detail();
+            } else {
+                // Satır yerinde düşer; kaydırma konumu korunur.
+                self.remove_detail_row(key);
+            }
+        }
+        self.reload_library_and_sidebar();
+        self.save_liked_count();
     }
 
     fn set_liked_rows(&self, key: &str, liked: bool) {
@@ -6613,11 +6637,11 @@ impl PagesCtl {
                 }
                 self.liked_sync.event();
                 super::library::hearts_local_changed(key, *liked);
-                super::library::like_done(key);
                 // Bilgisayar da beğeniyorsa telefondaki beğeni kalksa da kalp dolu kalır ve
                 // satır Beğenilenler'de durur.
-                let hearted = *liked || self.liked_mirror.contains(key);
+                let hearted = self.is_hearted(key);
                 self.set_liked_rows(key, hearted);
+                crate::android_media::refresh_heart();
                 self.publish_queue_likes();
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
                     if *liked || hearted {
