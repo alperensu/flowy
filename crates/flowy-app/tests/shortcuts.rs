@@ -43,6 +43,8 @@ fn setup() -> (AppWindow, Rc<RefCell<Calls>>) {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(i_slint_backend_testing::init_integration_test_with_mock_time);
     let ui = AppWindow::new().unwrap();
+    // Etiketler Türkçe aranır; sistem dili başka olan makinede (CI) de Türkçe çizilsin.
+    slint::select_bundled_translation("tr").expect("Türkçe çeviri");
     ui.window().set_size(slint::PhysicalSize::new(1400, 900));
     let calls = Rc::new(RefCell::new(Calls::default()));
     let s = ui.global::<AppState>();

@@ -251,6 +251,8 @@ fn visual_pack_screens() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     let ui = VisualHarness::new().expect("pencere");
+    // Etiketler Türkçe aranır; sistem dili başka olan makinede (CI) de Türkçe çizilsin.
+    slint::select_bundled_translation("tr").expect("Türkçe çeviri");
     ui.show().expect("göster");
     // Hareket kapalı: girişler anında, çizim belirlenimci.
     ui.global::<Settings>().set_motion_level(0);
