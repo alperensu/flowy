@@ -44,6 +44,8 @@ const RANK_STEP: f32 = 0.02;
 /// Decayed plays from which a song counts as the user's own: one play in the last month. An old
 /// single play (often a wrong pick from a search) does not outrank a loved artist.
 const OWN_MIN_PLAYS: f32 = 0.5;
+/// Plays (decayed) that make a song one the user returns to, as clear as a like.
+const FAVORITE_MIN_PLAYS: f32 = 3.0;
 /// Artist weight (decayed plays) from which the user "listens to" an artist.
 const ARTIST_MIN_WEIGHT: f32 = 0.2;
 /// Artist weight that counts as a full-strength favourite.
@@ -756,6 +758,8 @@ struct TextMatch {
     closeness: f32,
     /// The query spells out an artist of this song next to its title.
     names_artist: bool,
+    /// Every typed word is, as typed, a word of the title.
+    in_title: bool,
     /// The song has a version mark the query does not mention.
     unwanted_version: bool,
     /// A typed word ("live") is answered by the version mark, not by the title or the artist.
@@ -809,6 +813,10 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
             *f = Some(WordMatch::Exact);
         }
     }
+    let in_title = found
+        .iter()
+        .zip(&q.optional)
+        .all(|(f, optional)| f.is_some() || *optional);
     // "birtanem ozan": the title written as one word, next to the artist.
     if title.len() > 1 && used.iter().all(Option::is_none) {
         let whole = title.concat();
@@ -930,6 +938,7 @@ fn match_song(q: &Query, s: &SongText) -> TextMatch {
             0.0
         },
         names_artist: names_artist && title_whole,
+        in_title,
         unwanted_version: s.versions & !wanted != 0,
         by_version,
     }
@@ -1020,15 +1029,24 @@ pub struct Place {
     pub class: TextClass,
     pub tier: Tier,
     unwanted_version: bool,
+    /// A favourite with the typed words inside a longer title: before the songs of that very
+    /// title by artists the user does not know, after everything else of that title.
+    favorite: bool,
     score: f32,
     base: usize,
 }
 
 impl Place {
     fn compare(&self, o: &Place) -> Ordering {
-        self.class
-            .cmp(&o.class)
-            .then(self.tier.cmp(&o.tier))
+        let group = |p: &Place| {
+            if p.favorite {
+                (TextClass::Full, Tier::Other, false)
+            } else {
+                (p.class, p.tier, true)
+            }
+        };
+        group(self)
+            .cmp(&group(o))
             .then(self.unwanted_version.cmp(&o.unwanted_version))
             .then(o.score.total_cmp(&self.score))
             .then(self.base.cmp(&o.base))
@@ -1084,6 +1102,11 @@ pub fn rank_songs(q: &Query, songs: &[Candidate<'_>]) -> Vec<(usize, Place)> {
                 && singer_words(name).all(|w| title.contains(&w.as_str()))
         })
     };
+    // "mira" typed as an artist's name, or next to a title, is not a word of some other title.
+    let artist_typed = songs.iter().zip(&matches).any(|(c, m)| {
+        m.class == TextClass::Full
+            && (m.names_artist || c.text.artist_names().any(|a| q.is_name(a)))
+    });
     let mut out: Vec<(usize, Place)> = songs
         .iter()
         .zip(&matches)
@@ -1114,6 +1137,12 @@ pub fn rank_songs(q: &Query, songs: &[Candidate<'_>]) -> Vec<(usize, Place)> {
                 class,
                 tier,
                 unwanted_version: class != TextClass::Weak && m.unwanted_version,
+                favorite: m.class == TextClass::Close
+                    && m.in_title
+                    && !m.unwanted_version
+                    && !artist_typed
+                    && tier == Tier::Own
+                    && (c.signals.liked || c.signals.plays >= FAVORITE_MIN_PLAYS),
                 score,
                 base: c.base,
             };
@@ -1549,6 +1578,41 @@ mod tests {
         ] {
             assert_eq!(class(q, title, "Mira"), want, "{q} / {title}");
         }
+    }
+
+    #[test]
+    fn a_favorite_with_the_words_in_its_title_comes_before_strangers() {
+        let liked = Signals {
+            liked: true,
+            ..NONE
+        };
+        let known = Signals {
+            artist: 30.0,
+            ..NONE
+        };
+        let got = order(
+            "sansim",
+            &[
+                ("Şansım", "A", NONE),
+                ("Şansım", "B", NONE),
+                ("Bir Şansım Daha Olsa", "C", liked),
+                ("Şansım Yok", "D", plays(5.0)),
+                ("Şansım", "E", known),
+                ("Şansım Var", "F", plays(1.0)),
+                ("Şansımız", "G", liked),
+                ("Şansım Dönsün (Remix)", "H", liked),
+            ],
+        );
+        // The very title by a known artist, the favourites, strangers, then the rest.
+        assert_eq!(got[0], 4);
+        assert!(got[1..3].contains(&2) && got[1..3].contains(&3), "{got:?}");
+        assert_eq!(got[3..5], [0, 1]);
+        // The typed name is an artist's.
+        let got = order(
+            "mira",
+            &[("Lodos", "Mira", NONE), ("Mira Dağı", "C", liked)],
+        );
+        assert_eq!(got, [0, 1]);
     }
 
     #[test]
