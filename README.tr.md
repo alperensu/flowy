@@ -2,25 +2,27 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark-tr.svg">
-  <img alt="Flowy: Windows için reklamsız müzik. Hesap gerekmez." src="assets/readme/banner-light-tr.svg" width="100%">
+  <img alt="Flowy: Windows ve Android için reklamsız müzik. Hesap gerekmez." src="assets/readme/banner-light-tr.svg" width="100%">
 </picture>
 
 [English](README.md) · **Türkçe** · [Español](docs/i18n/README.es.md) · [Deutsch](docs/i18n/README.de.md) · [Português (BR)](docs/i18n/README.pt-BR.md) · [Français](docs/i18n/README.fr.md) · [Русский](docs/i18n/README.ru.md) · [日本語](docs/i18n/README.ja.md)
 
-YouTube Music'i reklamsız, tarayıcı sekmesi ve hesap olmadan çalan bir Windows müzik çaları.<br>
-Açık kaynak, Rust ile yazıldı ve her şeyi kendi bilgisayarınızda tutar.
+YouTube Music'i reklamsız, tarayıcı sekmesi ve hesap olmadan çalan, Windows ve Android için bir müzik çalar.<br>
+Telefonunuzu bilgisayarınızla eşleştirin; ev ağınız üzerinden, araya bir bulut sunucusu girmeden tek bir kütüphaneyi paylaşırlar.<br>
+Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
 
 [![Sürüm](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=e6b980&label=s%C3%BCr%C3%BCm)](https://github.com/alperensu/flowy/releases/latest)
 [![İndirme](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=e6b980&label=indirme)](https://github.com/alperensu/flowy/releases)
 [![Yıldız](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=e6b980&label=y%C4%B1ld%C4%B1z)](https://github.com/alperensu/flowy/stargazers)
 [![Lisans](https://img.shields.io/badge/lisans-GPL--3.0--or--later-e6b980?style=flat-square)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-e6b980?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%C2%B7%20Android%208%2B-e6b980?style=flat-square)
 ![Yapım](https://img.shields.io/badge/yap%C4%B1m-Rust%20%2B%20Slint-e6b980?style=flat-square)
-![Arayüz](https://img.shields.io/badge/aray%C3%BCz-T%C3%BCrk%C3%A7e-e6b980?style=flat-square)
+![Arayüz](https://img.shields.io/badge/aray%C3%BCz-8%20dil-e6b980?style=flat-square)
 
 <a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Windows için indir" height="56" src="https://img.shields.io/badge/Windows%20i%C3%A7in%20%C4%B0ndir-kurulum%20ya%20da%20ta%C5%9F%C4%B1nabilir-e6b980?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
+<a href="#android"><img alt="Android uygulamasını edin" height="56" src="https://img.shields.io/badge/Android-GitHub%27dan%20APK-e6b980?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
 
-[Neden Flowy](#neden-flowy) · [Özellikler](#özellikler) · [Kurulum](#kurulum) · [Kısayollar](#klavye-kısayolları) · [Gizlilik](#gizlilik) · [SSS](#sık-sorulan-sorular) · [Yol haritası](#yol-haritası) · [Derleme](#kaynaktan-derleme)
+[Neden Flowy](#neden-flowy) · [Özellikler](#özellikler) · [Telefon ve bilgisayar](#telefon-ve-bilgisayar) · [Kurulum](#kurulum) · [Kısayollar](#klavye-kısayolları) · [Gizlilik](#gizlilik) · [SSS](#sık-sorulan-sorular) · [Yol haritası](#yol-haritası) · [Derleme](#kaynaktan-derleme)
 
 <br>
 
@@ -33,9 +35,10 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi bilgisayarınızda tutar.
 ## Neden Flowy
 
 - **Reklam yok, hesap yok.** Flowy müzik kataloğunu YouTube Music'ten alır ve yerel bir pencerede çalar. Kaydolacak ya da ödeyecek bir şey yok. Giriş yapmak isteğe bağlıdır; örneğin YouTube Music'teki beğendiklerinizi ve çalma listelerinizi taşımak için.
-- **Verileriniz sizde kalır.** Geçmişiniz, kütüphaneniz ve ayarlarınız yerel bir veritabanındadır. Analiz ya da izleme yok. Müzik istekleri dışında bilgisayarınızdan çıkan her şey isteğe bağlıdır: anonim bir dinlenme sayacı ve çökme raporları; ikisi de siz evet demeden kapalıdır ([Gizlilik](#gizlilik)).
-- **Gerçek bir masaüstü uygulaması.** Rust ve [Slint](https://slint.dev); içinde tarayıcı motoru yok. Oyun çalışırken müziği sürdüren bir oyun modu, performans ön ayarları ve OpenGL'in açılmadığı bilgisayarlar için yazılımla çizim yedeği var.
-- **Dinlemek için yapıldı.** 10 bantlı ekolayzır, şarkılar arası geçiş, eşzamanlı sözler, yerelde akor tanıma, akıllı karıştırma, çevrimdışı indirme ve hızlı arama paleti hazır gelir.
+- **Telefonda ve bilgisayarda tek kütüphane.** Bir kez QR kodu okutun; ikisi tek hesap gibi davranır: beğeniler ve listeler birlikte güncellenir, telefon bilgisayarın şarkılarını çalabilir ve çalmasını yönetebilir, kuyruğu bir cihazdan ötekine devredebilirsiniz. Hepsi ev ağınızda, araya bulut sunucusu girmeden çalışır (cihazların aynı ağda olması gerekir; bkz. [Telefon ve bilgisayar](#telefon-ve-bilgisayar)).
+- **Verileriniz sizde kalır.** Geçmişiniz, kütüphaneniz ve ayarlarınız yerel bir veritabanındadır. Analiz ya da izleme yok. Müzik istekleri dışında cihazlarınızdan çıkan her şey isteğe bağlıdır: anonim bir dinlenme sayacı ve çökme raporları; ikisi de siz evet demeden kapalıdır ([Gizlilik](#gizlilik)).
+- **Gerçek bir yerel uygulama.** Rust ve [Slint](https://slint.dev); içinde tarayıcı motoru yok. Windows'ta oyun çalışırken müziği sürdüren bir oyun modu, performans ön ayarları ve OpenGL'in açılmadığı bilgisayarlar için yazılımla çizim yedeği var.
+- **Dinlemek için yapıldı.** 10 bantlı ekolayzır, şarkılar arası geçiş, eşzamanlı sözler, yerelde akor tanıma, akıllı karıştırma, çevrimdışı indirme, kendi müzik dosyalarınız ve hızlı arama paleti hazır gelir. Arayüz Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca olarak sunulur.
 
 ## Özellikler
 
@@ -102,7 +105,20 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi bilgisayarınızda tutar.
   </tr>
 </table>
 
-Ayrıca: şarkı, video, sanatçı, albüm ve çalma listesi arama ve gezinme; beğenilen şarkılar; kalite seçimli indirme ve çevrimdışı dinleme; Spotify ve YouTube çalma listelerini bağlantı yapıştırarak aktarma; Discord Rich Presence, ListenBrainz ve Last.fm scrobble (Last.fm için kendi API anahtarınızı girersiniz); Windows medya denetimleri ve görev çubuğu düğmeleri; gizli oturum; kurulum sürümünde imzalı otomatik güncelleme.
+Ayrıca: şarkı, video, sanatçı, albüm ve çalma listesi arama ve gezinme; beğenilen şarkılar; kalite seçimli indirme ve çevrimdışı dinleme; kendi müzik dosyalarınızı çalma (MP3, FLAC, M4A, OGG, Opus, WAV); Spotify ve YouTube çalma listelerini bağlantı yapıştırarak aktarma; Discord Rich Presence, ListenBrainz ve Last.fm scrobble (Last.fm için kendi API anahtarınızı girersiniz); Windows medya denetimleri ve görev çubuğu düğmeleri; gizli oturum; kurulum sürümünde imzalı otomatik güncelleme.
+
+## Telefon ve bilgisayar
+
+Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bilgisayardır; eşleşmiş telefon tam bir kopya tutar ve kütüphaneyi doğrudan düzenler. Hiçbir şey bir Flowy sunucusundan geçmez.
+
+- **QR kodla eşleşme.** Bilgisayarda Ayarlar > Cihazlar bölümünü açın, paylaşımı açın ve "Cihaz ekle"yi seçin. 2 dakika sonra geçersiz olan bir QR kod ve eşleşme metni görünür. Kodu telefondan okutun (kamera izni yalnız tarayıcı açılırken istenir) ve isteği bilgisayarda onaylayın. Siz onaylamadan hiçbir şey paylaşılmaz; "Erişimi kaldır" bir cihazı anında keser.
+- **Tek ortak hesap.** Bilgisayardaki kütüphane değişiklikleri (beğeniler, listeler, paylaşılan klasörler) birkaç saniye içinde telefona ulaşır. Telefonda çalma listesi oluşturabilir, yeniden adlandırabilir, silebilir, sıralayabilir; şarkı ekleyip çıkarabilirsiniz. Bilgisayara ulaşılamazken yaptığınız değişiklikler bir kuyrukta bekler ve sırayla gönderilir. Her cihaza düzenleme ve çalma yönetimi izni ayrı ayrı verilir ya da verilmez.
+- **Bilgisayardaki müziği telefonda çalın.** Bilgisayardan akıtın ya da çevrimdışı dinlemek için indirin. Sık çaldığınız şarkılar, belirlediğiniz boyut sınırı içinde otomatik de indirilebilir.
+- **Uzaktan yönetim ve devir.** Telefon bilgisayarda çalmayı başlatıp duraklatabilir, şarkı atlatabilir, konum ve ses düzeyini ayarlayabilir. "Bu cihazda devam et", geçerli kuyruğu ve konumu eşleşmiş bir cihaza her iki yönde devreder.
+- **Telefona göre yapıldı.** Alt sayfa menüleri, şarkı değiştirmek için kaydırma, hız, perde ve döngü denetimleri, kilit ekranı ve bildirim denetimleri, ana ekran widget'ı, uyku zamanlayıcısı, görsel olarak kaydedip paylaşabileceğiniz söz kartları ve Android Auto'da gezinme (önce Flowy'yi telefonda bir kez açın).
+- **Gizli.** Bağlantılar sabitlenmiş TLS, cihaz başına belirteç ve yalnız özel ağ adresleri kullanır. Gizli oturum diğer cihazla hiçbir şey paylaşmaz.
+
+<sub>Arayüz telefonunuzun diline uyar. Telefondaki beğeniler henüz bilgisayara ulaşmaz ([bilinen sınırlar](#bilinen-sınırlar)).</sub>
 
 <details>
 <summary><b>Özelliklerin tam listesi</b></summary>
@@ -114,9 +130,17 @@ Ayrıca: şarkı, video, sanatçı, albüm ve çalma listesi arama ve gezinme; b
 - **Akıllı karıştırma:** önerilen şarkıları sıraya katar; normal karıştırma da yakın zamanda çalınanları ve art arda aynı sanatçıyı geriye iter.
 - **İndirme ve çevrimdışı dinleme:** şarkıları isteyerek indirin, kaliteyi seçin, bağlantı olmadan dinleyin.
 - **Akor ve enstrüman paneli:** akor ve ton sesten yerelde tanınır (ağ kullanılmaz); gitar, ukulele ve piyano diyagramları, transpoze ve kapo.
-- **Kütüphane:** beğenilen şarkılar, yerel çalma listeleri, filtreleme ve sıralama; hızlı arama paleti (Ctrl+K).
+- **Kütüphane:** beğenilen şarkılar, yerel çalma listeleri, filtreleme ve sıralama, yinelenenleri bulma; hızlı arama paleti (Ctrl+K).
+- **Kendi müziğiniz:** Ayarlar > Kitaplık > Yerel dosyalar'dan klasör ekleyin; Flowy MP3, FLAC, M4A, OGG Vorbis, Opus ve WAV dosyalarını etiketleri ve kapaklarıyla, YouTube Music şarkılarıyla karışık çalar. Dosyalar yalnız okunur, kopyalanmaz ya da yüklenmez.
+- **Akıllı çalma listeleri:** son 30 günün favorileri, unutulmuş beğeniler ve yeni keşifler; hepsi bilgisayarınızda hesaplanır.
+- **Arkadaşa liste gönderme:** isteğe bağlı bir ayar "Arkadaşa gönder"i ekler; şarkı adları ve YouTube Music bağlantılarından oluşan küçük bir `.flowy-share` dosyası kaydeder, ses ya da hesap verisi içermez.
+- **Müzik dışı bölümleri atlama:** isteğe bağlı SponsorBlock ayarı müzik videolarındaki konuşma ve giriş bölümlerini atlar.
+- **Yılın özeti:** İstatistikler sayfası dinleme yılınızın "Yılın özeti" hikâyesini bilgisayarda ve telefonda oynatır; bilgisayarda PNG kart olarak kaydedebilirsiniz.
+- **Ayar ve liste dosyaları:** Ayarlar > Gelişmiş, tercihlerinizi (puan, not ve etiketlerinizle) JSON dosyası olarak dışa ve içe aktarır; bir çalma listesinin menüsü onu M3U8 ya da JSON olarak dışa aktarır. Dosyadan çalma listesi içe aktarma henüz yok.
+- **Telefon ve bilgisayar:** ev ağınız üzerinden QR eşleşme, tek ortak kütüphane, uzaktan yönetim, devir ve otomatik indirme ([Telefon ve bilgisayar](#telefon-ve-bilgisayar)).
+- **Arayüz dilleri:** Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca; sistem dilinden otomatik seçilir ya da Ayarlar'dan (Dil) değiştirilir.
 - **Aktarma:** Spotify ve YouTube çalma listelerini bağlantı yapıştırarak aktarın (Kütüphane → Liste aktar). Spotify'ın hesapsız yolu bir listenin en fazla ilk 100 şarkısını verir; listenin tamamını Spotify'dan kopyalayarak aktarabilirsiniz. Giriş yaparak YouTube Music profilinizi de (beğenilenler ve çalma listeleri) aktarabilirsiniz.
-- **Bağlantılar:** Discord Rich Presence, ListenBrainz ve Last.fm scrobble (Last.fm için kendi API anahtarınızı girersiniz).
+- **Bağlantılar:** Discord Rich Presence, ListenBrainz ve Last.fm scrobble (Last.fm için kendi API anahtarınızı girersiniz). Discord bağlandıktan sonra ayrı bir ayar, arkadaşların oturumunuza Discord'dan katılmasına izin verir.
 - **Sanatçı istatistikleri:** sanatçı sayfalarında herkese açık veriler (MusicBrainz eşleşmesiyle Spotify aylık dinleyici) ve isteğe bağlı Flowy aylık dinlenme sayısı. Kendi dinleme istatistikleriniz bilgisayarınızda hesaplanır.
 - **Oyun modu:** bir oyun çalışırken Flowy en az kaynakla çalışır, müzik sürer.
 - **Performans ön ayarları:** Pil dostu, Dengeli ve Akıcı; ayrıca görsel efektleri kapatan hafif mod.
@@ -139,12 +163,20 @@ Diğer sütunlar sağlayıcıların herkese açık ücretsiz katmanını anlatı
 
 ## Kurulum
 
+### Windows
+
 Son sürüm [GitHub Sürümler sayfasında](https://github.com/alperensu/flowy/releases/latest). İki dosya var:
 
 - **`Flowy_<sürüm>_x64-setup.exe` (önerilen):** Kurulum dosyası. Yönetici izni istemez, yalnız sizin kullanıcınıza `%LOCALAPPDATA%\Flowy` altına kurar. Başlat menüsüne ve masaüstüne kısayol ekler, "Uygulamalar ve özellikler" bölümünden kaldırılabilir.
 - **`Flowy_<sürüm>_x64-portable.zip`:** Taşınabilir sürüm. Zip'i bir klasöre açıp `Flowy.exe` dosyasını çalıştırın. Yeni sürüm çıktığında kendini güncellemez; yeni zip'i elle indirmeniz gerekir.
 
 Windows 10 veya 11 (64 bit) gerekir.
+
+### Android
+
+Android uygulaması Google Play'de değildir; GitHub'dan kurulur: [Sürümler sayfasını](https://github.com/alperensu/flowy/releases) açın, adı "Flowy for Android" ile başlayan en yeni sürümü seçin (etiketi `v0.5.3-android.1` gibidir) ve imzalı APK'yı indirin. Hemen her telefon için `arm64-v8a` dosyasını kullanın; `x86_64` emülatörler ve x86 cihazlar içindir. Android 8.0 ya da daha yenisi gerekir; Android, kullandığınız tarayıcıdan ya da dosya yöneticisinden uygulama kurmaya izin vermenizi isteyecektir. Sürüm notlarında APK'ların SHA-256 özetleri yer alır.
+
+Android sürümleri Windows sürümlerinden ayrıdır ve kendi `-android.N` numaralarını taşır. Uygulama güncellemeleri kendisi denetleyebilir ve onayı sistemin yükleyicisine bırakır.
 
 <details>
 <summary><b>"Windows bilgisayarınızı korudu" uyarısı</b></summary>
@@ -195,6 +227,7 @@ Uygulamada **F1** ya da **Ctrl+/** ile bu liste açılır.
 
 - Verileriniz için Flowy'nin kendi sunucusu yok, hesap gerekmez. Analiz ya da izleme yok: müzik istekleri dışında bilgisayarınızdan çıkan her şey isteğe bağlıdır, anonim bir dinlenme sayacı ve çökme raporları; ikisi de siz evet demeden kapalıdır.
 - Dinleme geçmişi, kütüphane ve ayarlar yalnız bilgisayarınızda tutulur: veritabanı `%APPDATA%\Flowy`, önbellekler `%LOCALAPPDATA%\Flowy` altında.
+- Telefonla paylaşım siz açıp bir cihazı onaylayana kadar kapalıdır. Yalnız yerel ağınızda çalışır; kütüphane verisi bir Flowy sunucusuna gitmez.
 - Dinleme geçmişini Ayarlar > Gizlilik bölümünden silebilirsiniz; uygulamayı kaldırmak veri klasörlerine dokunmaz.
 
 <details>
@@ -207,6 +240,9 @@ Uygulamada **F1** ya da **Ctrl+/** ile bu liste açılır.
 - Yeni sürüm denetimi için GitHub'a (api.github.com ve sürüm dosyaları) bağlanır; Ayarlar > Güncellemeler bölümünden otomatik güncelleme kapatılabilir. Çalma listesi aktarırken verdiğiniz Spotify/YouTube bağlantısı ilgili hizmete gönderilir.
 - **İsteğe bağlı dinlenme sayacı:** Flowy sanatçı başına dinlenme sayabilir. Varsayılan olarak kapalıdır ve bir kez sorulur. Kabul ederseniz küçük bir Cloudflare Worker'a ([`services/sayac`](services/sayac)) yalnız sanatçının YouTube kanal kimliği ve isteğe bağlı olarak şarkının YouTube video kimliği gönderilir. IP adresi, kullanıcı aracısı ve hesap saklanmaz. Gizli oturumda hiçbir şey gönderilmez. Ayarlar'dan istediğiniz an kapatabilirsiniz.
 - **Çökme ve donma raporları:** Ayarlar > Gizlilik'te üç durumlu bir seçenek var: Sor (varsayılan), Her zaman ve Asla. Rapor uygulama sürümünü, Windows sürümünü, hata iletisini ve son günlük satırlarını içerir. Klasörleriniz ve hesap bilgileriniz gönderilmez; bellek dökümleri bilgisayarınızda kalır.
+- **Telefon ve bilgisayar:** eşleşmiş bir cihaz yalnız paylaşmayı seçtiğiniz klasörleri, çalma listelerini ve (izin verirseniz) beğenileri, ayrıca gizli oturumda değilseniz çalan şarkıyı alır. Bağlantılar sabitlenmiş sertifikayla şifrelenir, cihaz başına belirteç kullanır ve yalnız özel ağ adreslerini kabul eder. Flowy güvenlik duvarı kuralı eklemez.
+- **İsteğe bağlı SponsorBlock:** açarsanız, müzik dışı bölümleri sorgulamak için çalan şarkının kimliğinin kısa bir özeti SponsorBlock'a gönderilir.
+- **Discord üzerinden isteğe bağlı birlikte dinleme:** Discord'u bağlayıp Ayarlar > Bağlantılar'dan izin verirseniz, çalan şarkı ve konum dinlenme sayacıyla aynı Worker üzerinden iletilir.
 - Discord, ListenBrainz ve Last.fm yalnız siz bağlarsanız veri alır. Belirteç gibi gizli değerler düz dosyada değil, Windows kimlik bilgisi deposunda tutulur. Gizli oturum bunlara hiçbir şey göndermez.
 - Ayarlar'dan geri bildirim gönderirseniz puan, yazdığınız metin ve uygulama sürümü aynı Worker'a gider.
 - Dinleme geçmişini Ayarlar > Gizlilik bölümünden silebilirsiniz.
@@ -235,20 +271,42 @@ Hayır. Arama, gezinme ve çalma hesapsız çalışır. Giriş yapmak isteğe ba
 </details>
 
 <details>
-<summary><b>Arayüz neden yalnız Türkçe?</b></summary>
+<summary><b>Arayüz hangi dilleri destekliyor?</b></summary>
 
 <br>
 
-Flowy Türkçe bir proje olarak başladı ve metinler doğrudan arayüz dosyalarının içine yazıldı. Henüz bir çeviri sistemi yok. Bunu eklemek [yol haritasında](#yol-haritası); bir dile destek vermek isteyenler için ilk adımı [CONTRIBUTING.md](CONTRIBUTING.md) anlatıyor.
+Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca. Flowy sistem dilinize göre birini seçer, bulamazsa İngilizceye döner; Ayarlar'dan (Dil) değiştirebilirsiniz. Türkçe ve İngilizce eksiksizdir. Öbür altı dilde metinlerin yaklaşık %4'ü (bu sürümde 1.919 metinden 76'sı) henüz çevrilmedi ve biri çevirene kadar İngilizce görünür. Çeviri katalogları `crates/flowy-app/lang` altındadır; bir dili düzeltmek ya da eklemek için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 </details>
 
 <details>
-<summary><b>macOS ya da Linux'ta çalışır mı?</b></summary>
+<summary><b>macOS, Linux ya da iPhone'da çalışır mı?</b></summary>
 
 <br>
 
-Hayır. Flowy yalnız Windows 10 ve 11'i (64 bit) hedefler.
+Hayır. Flowy Windows 10 ve 11'de (64 bit) ve Android 8.0 ya da daha yenisinde çalışır.
+
+</details>
+
+<details>
+<summary><b>Telefon ile bilgisayarın eşitlenmesi için internet ya da hesap gerekir mi?</b></summary>
+
+<br>
+
+Hesap da Flowy sunucusu da yok. Doğrudan yerel ağınız üzerinden eşitlenirler; bu yüzden değişikliklerin aktarılması için ikisinin aynı ağda (örneğin aynı Wi-Fi'da) olması gerekir. Telefon bilgisayar olmadan da çalışır: son kopyayı gösterir ve çevrimdışı indirmelerinizi çalar; değişiklikler bilgisayara yeniden ulaşılana kadar bekler. YouTube Music'ten akıtmak yine internet ister.
+
+</details>
+
+<details id="bilinen-sınırlar">
+<summary><b>Bilinen sınırlar neler?</b></summary>
+
+<br>
+
+- Cihazlar arası paylaşım yalnız aynı yerel ağda çalışır.
+- Telefonda yaptığınız beğeniler şimdilik telefonda kalır; bilgisayara ulaşmaz.
+- Android uygulaması Google Play'den değil, GitHub'dan kurulur.
+- Telefon ve bilgisayar özellikleri otomatik testlerle ve Android emülatöründe denendi; gerçek telefonlarda henüz çok sınanmadı, Android Auto da gerçek bir araçta denenmedi.
+- Sekiz dilden altısında bazı arayüz metinleri çevrilmedi (yukarıya bakın).
 
 </details>
 
@@ -290,19 +348,21 @@ Kurulum dosyası ücretli bir Windows sertifikasıyla değil Flowy'nin kendi ana
 
 ## Yol haritası
 
-Bunlar planlanan ya da üzerinde çalışılan işlerdir. Hiçbiri henüz yayımlanmadı, sıra da söz değildir.
+Bunlar planlanan işlerdir. Hiçbiri henüz yayımlanmadı; tarih yok, sıra da söz değildir.
 
+- [ ] **Aynı ağda birlikte dinleme:** evdeki birkaç cihazda aynı şarkıyı eşzamanlı çalın.
+- [ ] **Masaüstünden Chromecast:** çalmayı bir Chromecast'e gönderin.
+- [ ] **Dosyadan içe aktarma:** bir çalma listesini dosyadan getirin.
+- [ ] **Tek adımda yedekleme ve geri yükleme:** tüm kütüphanenizi ve ayarlarınızı kaydedip geri getirin. Bugün ayarları dışa ve içe aktarabilir, bir çalma listesini dosya olarak dışa aktarabilirsiniz (tam özellik listesine bakın).
+- [ ] **Günlük miksler:** dinlediklerinizden oluşan kişisel miksler.
+- [ ] **Uyandırma alarmı:** seçtiğiniz saatte bir çalma listesi başlatın.
 - [ ] **Liste başına karıştırma kipi:** her çalma listesi, albüm, sanatçı sayfası ve arama kendi Kapalı, Karıştır ya da Akıllı ayarını hatırlar.
-- [ ] **Discord'da birlikte dinleme:** bir arkadaşın dinleme oturumuna Discord'dan katılın.
-- [ ] **Jöle hareketi:** sürükleme kartları ve şarkı değişimi için daha yumuşak, yaylı bir animasyon dili; her animasyonun kendi anahtarı olacak.
-- [ ] **Ayarlar yeniden tasarımı:** yeniden düzenlenmiş kategoriler ve daha fazla özelleştirme.
-- [ ] **Uygulama içi çeviriler:** arayüz metinlerini çeviri kataloglarına taşıyıp uygulamayı daha çok dilde sunmak. Bkz. [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Fikirleriniz ve oylarınız [issue'larda](https://github.com/alperensu/flowy/issues) memnuniyetle karşılanır.
+Fikirler ve oylar [issues](https://github.com/alperensu/flowy/issues) sayfasında memnuniyetle karşılanır.
 
 ## Kaynaktan derleme
 
-Gerekenler: Rust (kararlı sürüm, MSVC araç zinciri) ve Visual Studio Build Tools (C++ iş yükü).
+Gerekenler: Rust (kararlı sürüm, MSVC araç zinciri) ve Visual Studio Build Tools (C++ iş yükü). Android uygulaması `android/` klasöründen Gradle ve Android NDK ile derlenir.
 
 ```
 cargo build --workspace
@@ -327,7 +387,7 @@ Sürüm dosyaları (kurulum, taşınabilir zip, imza) için [docs/release.md](do
 
 ## Katkıda bulunma
 
-Hata bildirimleri, fikirler ve çekme istekleri (pull request) memnuniyetle karşılanır. **Çeviriler de memnuniyetle karşılanır**: hem bu README dosyaları hem de uygulama arayüzü için. Derleme, test ve değişiklik gönderme adımları için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın (İngilizce). CI şunları çalıştırır: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` ve `cargo test --workspace`.
+Hata bildirimleri, fikirler ve çekme istekleri (pull request) memnuniyetle karşılanır. **Çeviriler de memnuniyetle karşılanır**: hem bu README dosyaları hem de uygulama arayüzü için (eksik metinleri `python scripts/i18n-extract.py --stats` gösterir). Derleme, test ve değişiklik gönderme adımları için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın (İngilizce). CI şunları çalıştırır: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` ve `cargo test --workspace`.
 
 ## Yıldız geçmişi
 

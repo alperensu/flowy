@@ -2,9 +2,9 @@
 
 [English](../../README.md) · [Türkçe](../../README.tr.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Português (BR)** · [Français](README.fr.md) · [Русский](README.ru.md) · [日本語](README.ja.md)
 
-O Flowy é um player de música para desktop Windows, sem anúncios, leve e de código aberto, escrito em Rust e Slint. Ele usa o YouTube Music como fonte de músicas e você não precisa criar conta.
+O Flowy é um player de música sem anúncios, leve e de código aberto para Windows e Android, escrito em Rust e Slint. Ele usa o YouTube Music como fonte de músicas e você não precisa criar conta. Ao parear o celular com o computador, os dois compartilham uma única biblioteca pela sua rede doméstica, sem servidor na nuvem.
 
-> Por enquanto, a interface do aplicativo está apenas em turco. Traduções da interface são bem-vindas; veja [Como contribuir](#como-contribuir).
+> A interface está disponível em turco, inglês, espanhol, alemão, português (Brasil), francês, russo e japonês; ela segue o idioma do sistema e, sem correspondência, usa inglês. Em seis desses idiomas cerca de 4% dos textos ainda não foram traduzidos e aparecem em inglês. Traduções são bem-vindas; veja [Como contribuir](#como-contribuir).
 
 ## Recursos
 
@@ -16,6 +16,10 @@ O Flowy é um player de música para desktop Windows, sem anúncios, leve e de c
 - **Downloads e modo offline:** baixe músicas de propósito, escolha a qualidade e ouça sem conexão.
 - **Painel de acordes e instrumentos:** os acordes e o tom são reconhecidos localmente a partir do áudio (sem rede), com diagramas de violão, ukulele e piano, transposição e capotraste.
 - **Biblioteca:** músicas curtidas, playlists locais, filtro e ordenação, e uma paleta de busca rápida (Ctrl+K).
+- **Sua própria música:** adicione pastas nas configurações (Biblioteca, Arquivos locais) e o Flowy toca MP3, FLAC, M4A, OGG Vorbis, Opus e WAV com tags e capas, misturados às músicas do YouTube Music. Os arquivos só são lidos, nunca copiados nem enviados.
+- **Idiomas da interface:** turco, inglês, espanhol, alemão, português (Brasil), francês, russo e japonês, escolhidos pelo sistema ou nas configurações.
+- **Retrospectiva do ano e arquivos:** a página de estatísticas toca uma retrospectiva do ano ("Yılın özeti") no computador e no celular; no computador dá para salvá-la como cartão PNG. As configurações são exportadas e importadas como arquivo JSON, e as playlists são exportadas como M3U8 ou JSON.
+- **Celular e computador:** pareamento por QR code, uma biblioteca compartilhada, controle remoto, transferência da reprodução e downloads automáticos pela sua rede doméstica (veja abaixo).
 - **Importação:** traga playlists do Spotify e do YouTube colando um link (Biblioteca, depois Importar lista). O caminho do Spotify sem conta lê no máximo as 100 primeiras músicas de uma lista; copiar a lista inteira pelo Spotify resolve isso. Você também pode transferir seu perfil do YouTube Music (curtidas e playlists) fazendo login.
 - **Conexões:** Discord Rich Presence e scrobble para ListenBrainz e Last.fm (no Last.fm você usa a sua própria chave de API).
 - **Estatísticas de artistas:** dados públicos nas páginas de artista (ouvintes mensais do Spotify por meio de uma correspondência com o MusicBrainz) e a contagem mensal de reproduções do Flowy, que é opcional. Suas próprias estatísticas de audição são calculadas no seu computador.
@@ -24,6 +28,17 @@ O Flowy é um player de música para desktop Windows, sem anúncios, leve e de c
 - **Visual:** barra de título própria, cor de destaque tirada da capa, transparência Mica ou Acrylic e renderização por software em computadores em que o OpenGL não inicia.
 - **Atalhos de teclado:** no aplicativo, F1 ou Ctrl+/ abre a lista completa.
 - **Sessão privada** e **atualização automática** com verificação de assinatura (apenas na versão instalada pelo instalador).
+
+## Celular e computador
+
+O Flowy para Android é o mesmo player no celular. O computador é o lar da sua biblioteca; um celular pareado guarda uma cópia completa e a edita diretamente. Nada passa por um servidor do Flowy.
+
+- **Pareamento por QR code:** no computador, abra Configurações > Dispositivos, ative o compartilhamento e escolha "Adicionar dispositivo". O QR code e o texto de pareamento expiram em 2 minutos. Leia o código com o celular (a permissão da câmera só é pedida quando o leitor abre) e aprove o pedido no computador. Nada é compartilhado sem a sua aprovação.
+- **Uma biblioteca compartilhada:** as mudanças no computador (curtidas, playlists, pastas compartilhadas) chegam ao celular em poucos segundos. No celular você pode criar, renomear, apagar e ordenar playlists e adicionar ou remover músicas; alterações feitas quando o computador está fora de alcance esperam numa fila e são enviadas em ordem. Cada dispositivo pode ou não ter permissão para editar e para controlar a reprodução.
+- **Controle remoto e transferência:** o celular pode tocar, pausar, pular e ajustar o volume no computador. "Continuar neste dispositivo" passa a fila e a posição para um dispositivo pareado, nos dois sentidos.
+- **Feito para o celular:** menus em painéis inferiores, deslizar para trocar de música, controles na tela de bloqueio e nas notificações, widget na tela inicial, timer de sono, cartões de letra e Android Auto (abra o Flowy uma vez no celular antes).
+
+**Limites conhecidos:** o compartilhamento só funciona na mesma rede local. As curtidas feitas no celular ainda não chegam ao computador. O app Android é instalado pelo GitHub, não pelo Google Play. Os recursos foram testados com testes automáticos e no emulador Android, ainda não em muitos celulares reais, e o Android Auto não foi testado em um carro de verdade.
 
 ## Download
 
@@ -44,10 +59,16 @@ Para conferir se o seu arquivo é o mesmo da página da versão, compare o hash 
 Get-FileHash .\Flowy_<versão>_x64-setup.exe -Algorithm SHA256
 ```
 
+### Android
+
+O app Android não está no Google Play; ele é instalado pelo GitHub: abra a [página de versões](https://github.com/alperensu/flowy/releases), escolha a versão mais recente cujo nome comece com "Flowy for Android" (a tag é parecida com `v0.5.3-android.1`) e baixe o APK assinado. Para quase todos os celulares serve o `arm64-v8a`; o `x86_64` é para emuladores e dispositivos x86. É necessário Android 8.0 ou mais novo, e o Android vai pedir que você permita instalar apps a partir do navegador ou do gerenciador de arquivos usado. Os hashes SHA-256 dos APKs estão nas notas da versão.
+
 ## Privacidade
 
 - O Flowy não tem servidor próprio para os seus dados: sem conta, sem análise de uso, sem telemetria.
 - O histórico de reprodução, a biblioteca e as configurações ficam só no seu computador: o banco de dados em `%APPDATA%\Flowy` e os caches em `%LOCALAPPDATA%\Flowy`.
+- O compartilhamento com o celular fica desligado até você ativá-lo e aprovar um dispositivo. Ele funciona só na rede local; nenhum dado da biblioteca vai para um servidor do Flowy. As conexões são criptografadas com um certificado fixado e só aceitam endereços de rede privada.
+- Opcional: se você ativar o SponsorBlock, um resumo curto do identificador da música atual é enviado ao SponsorBlock. Se você conectar o Discord e permitir ouvir junto, a música e a posição passam pelo mesmo Worker do contador de reproduções.
 - Para buscar e tocar músicas, o aplicativo se conecta ao YouTube Music e, para as letras, ao LRCLIB. Esses serviços têm suas próprias condições de privacidade. As páginas de artista também podem consultar o MusicBrainz e as páginas públicas do Spotify para mostrar estatísticas.
 - O Flowy define o país e o idioma das requisições ao YouTube Music pela região do Windows. Se a região não puder ser lida, usa a Turquia como padrão.
 - Ele se conecta ao GitHub (api.github.com e os arquivos das versões) para verificar novas versões. A atualização automática pode ser desligada em Configurações > Atualizações. O link do Spotify ou do YouTube que você informa na importação de playlists é enviado a esse serviço.
