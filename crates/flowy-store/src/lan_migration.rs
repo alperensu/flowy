@@ -8,7 +8,7 @@
 //! client id and the host id, so a restart, a re-run or a retry produces the same ids: the host
 //! sees duplicates as `already_applied` and nothing is made twice.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context as _, bail};
 use flowy_plugin_api::Track;
@@ -383,18 +383,12 @@ impl Store {
             let (target, create, name) = match (&p.existing, merge) {
                 (Some(existing), true) => {
                     // Only songs the computer's list does not hold yet.
-                    let have: HashSet<String> = self
-                        .lan_mirror_playlist_entries_effective(host_id, existing)?
-                        .iter()
-                        .filter_map(|e| entry_identity(&e.json))
-                        .collect();
-                    for e in self.playlist_entries(*local_id)? {
-                        if let Some(t) = op_track_for(host_id, &e.track, env)
-                            && have.contains(&track_identity(&t))
-                        {
-                            skip.push(row_key(e.entry_uid.as_deref(), e.position));
-                        }
-                    }
+                    skip = rows_already_there(
+                        &self.playlist_entries(*local_id)?,
+                        &self.lan_mirror_playlist_entries_effective(host_id, existing)?,
+                        &|key| entry_id(&client_id, host_id, *local_id, key),
+                        &|t| op_track_for(host_id, t, env),
+                    );
                     (existing.clone(), false, mirror_name(&mirror, existing))
                 }
                 _ => (
@@ -525,6 +519,7 @@ impl Store {
     /// the local list with what the computer's list holds now (queued ops included). False when
     /// that cannot be done yet (the computer's list is not readable): nothing is sent then.
     fn migrate_legacy_plan(&self, host_id: &str, env: &MigEnv) -> anyhow::Result<bool> {
+        let client_id = self.lan_client_id(host_id)?;
         let json: Option<String> = self
             .conn()
             .query_row(
@@ -543,19 +538,12 @@ impl Store {
             let Ok(entries) = self.lan_mirror_playlist_entries_effective(host_id, &p.target) else {
                 return Ok(false);
             };
-            let have: HashSet<String> = entries
-                .iter()
-                .filter_map(|e| entry_identity(&e.json))
-                .collect();
-            let mut keys = Vec::new();
-            for e in self.playlist_entries(p.id)? {
-                if let Some(t) = op_track_for(host_id, &e.track, env)
-                    && have.contains(&track_identity(&t))
-                {
-                    keys.push(row_key(e.entry_uid.as_deref(), e.position));
-                }
-            }
-            p.skip_keys = keys;
+            p.skip_keys = rows_already_there(
+                &self.playlist_entries(p.id)?,
+                &entries,
+                &|key| entry_id(&client_id, host_id, p.id, key),
+                &|t| op_track_for(host_id, t, env),
+            );
             p.skip.clear();
         }
         self.conn().execute(
@@ -713,8 +701,7 @@ impl Store {
         // The rows of the list now, by key. The order to send in is FROZEN when the list is
         // first looked at (and the cursor is an index into it): songs moved, removed or added
         // in the local list while the job runs can neither be skipped nor sent twice.
-        let mut rows: std::collections::HashMap<String, (i64, String)> =
-            std::collections::HashMap::new();
+        let mut rows: HashMap<String, (i64, String)> = HashMap::new();
         let mut order: Vec<(i64, String)> = Vec::new();
         {
             let mut stmt = tx.prepare(
@@ -749,7 +736,7 @@ impl Store {
                 .iter()
                 .filter(|(_, key)| {
                     !skip_keys.contains(key.as_str())
-                        && !left.contains(&id(&format!("entry:{}:{key}", list.id)))
+                        && !left.contains(&entry_id(client_id, &host, list.id, key))
                 })
                 .filter(|(_, key)| {
                     rows.get(key)
@@ -776,6 +763,19 @@ impl Store {
                 let (_, json) = rows.get(key)?;
                 let t = crate::library::track_from_json(json.clone()).ok()?;
                 let op = op_track_for(&host, &t, env)?;
+                // A song too big for an op of its own is left out (the list then stays on the
+                // phone: it is hidden only when all of it is on the computer).
+                let alone = LibraryOp::EntriesAdd {
+                    playlist_id: list.target.clone(),
+                    items: vec![OpEntryAdd {
+                        entry_uid: entry_id(client_id, &host, list.id, key),
+                        track: op.clone(),
+                    }],
+                    anchor: Anchor::End,
+                };
+                if op_size(&alone) > MAX_SINGLE_OP_BYTES {
+                    return None;
+                }
                 Some((i64::try_from(idx).ok()?, key.clone(), op))
             })
             .collect();
@@ -797,7 +797,7 @@ impl Store {
             let items: Vec<OpEntryAdd> = sendable[..take]
                 .iter()
                 .map(|(_, uid, track)| OpEntryAdd {
-                    entry_uid: id(&format!("entry:{}:{uid}", list.id)),
+                    entry_uid: entry_id(client_id, &host, list.id, uid),
                     track: track.clone(),
                 })
                 .collect();
@@ -806,8 +806,7 @@ impl Store {
                 items,
                 anchor: Anchor::End,
             };
-            let size = serde_json::to_string(&op).map_or(usize::MAX, |s| s.len());
-            if size + 256 <= MAX_SINGLE_OP_BYTES || take == 1 {
+            if op_size(&op) <= MAX_SINGLE_OP_BYTES || take == 1 {
                 break Some(op);
             }
             take = take.div_ceil(2);
@@ -900,7 +899,10 @@ fn enqueue_in(
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     if usize::try_from(n).unwrap_or(usize::MAX) >= MAX_OUTBOX_OPS
-        || usize::try_from(bytes).unwrap_or(usize::MAX) + payload.len() > MAX_OUTBOX_BYTES
+        || usize::try_from(bytes)
+            .unwrap_or(usize::MAX)
+            .saturating_add(payload.len())
+            > MAX_OUTBOX_BYTES
     {
         return Ok(false);
     }
@@ -954,6 +956,90 @@ struct Cand {
     id: i64,
     target: String,
     uids: Vec<String>,
+    /// The computer the list was sent to: only its mirror can say the list arrived. `None` in a
+    /// candidate of an older build: the computer [`SETTING_MIGRATED_HOST`] names.
+    #[serde(default)]
+    host_id: Option<String>,
+}
+
+fn setting_in<T: serde::de::DeserializeOwned>(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+) -> anyhow::Result<Option<T>> {
+    Ok(tx
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+fn put_setting_in(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+    value: &impl Serialize,
+) -> anyhow::Result<()> {
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, serde_json::to_string(value)?],
+    )?;
+    Ok(())
+}
+
+/// The id a local row has on the computer: always the same for the same phone, computer, list
+/// and row.
+fn entry_id(client_id: &str, host_id: &str, list: i64, row: &str) -> String {
+    uuid_v5(
+        &MIG_NS,
+        &format!("{client_id}:{host_id}:entry:{list}:{row}"),
+    )
+}
+
+/// Bytes an op takes in the outbox (its envelope included).
+fn op_size(op: &LibraryOp) -> usize {
+    serde_json::to_string(op).map_or(usize::MAX, |s| s.len().saturating_add(256))
+}
+
+/// The local rows ([`row_key`]) the computer's list already holds: a row that was sent before is
+/// known by its id; any other song counts once for every copy the computer has beyond those, so
+/// the second copy of a song the computer has once is still sent.
+fn rows_already_there(
+    local: &[crate::PlaylistEntry],
+    there: &[crate::EffectiveEntry],
+    id_of: &dyn Fn(&str) -> String,
+    op_of: &dyn Fn(&Track) -> Option<OpTrack>,
+) -> Vec<String> {
+    let ids: HashSet<&str> = there.iter().filter_map(|e| e.uid.as_deref()).collect();
+    let mut copies: HashMap<String, usize> = HashMap::new();
+    for e in there {
+        if let Some(song) = entry_identity(&e.json) {
+            *copies.entry(song).or_default() += 1;
+        }
+    }
+    let rows: Vec<(String, String, bool)> = local
+        .iter()
+        .filter_map(|e| {
+            let song = track_identity(&op_of(&e.track)?);
+            let key = row_key(e.entry_uid.as_deref(), e.position);
+            let sent = ids.contains(id_of(&key).as_str());
+            Some((key, song, sent))
+        })
+        .collect();
+    let mut take = |song: &str| match copies.get_mut(song) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    };
+    for (_, song, _) in rows.iter().filter(|r| r.2) {
+        take(song);
+    }
+    rows.iter()
+        .filter(|(_, song, sent)| *sent || take(song))
+        .map(|(key, _, _)| key.clone())
+        .collect()
 }
 
 /// The job is done: the phone-wide flag is written, and the lists that were sent whole become
@@ -967,31 +1053,14 @@ fn finish_in(
     client_id: &str,
     env: &MigEnv,
 ) -> anyhow::Result<()> {
-    let put = |k: &str, v: &serde_json::Value| -> anyhow::Result<()> {
-        tx.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![k, serde_json::to_string(v)?],
-        )?;
-        Ok(())
-    };
-    put(SETTING_MIGRATED, &serde_json::json!("1"))?;
-    put(SETTING_MIGRATED_HOST, &serde_json::json!(host_id))?;
-    let mut cands: Vec<Cand> = tx
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [SETTING_MIGRATED_CANDS],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default();
+    put_setting_in(tx, SETTING_MIGRATED, &"1")?;
+    put_setting_in(tx, SETTING_MIGRATED_HOST, &host_id)?;
+    let mut cands: Vec<Cand> = setting_in(tx, SETTING_MIGRATED_CANDS)?.unwrap_or_default();
     for p in plan {
         // A list whose positional plan could not be re-derived is never hidden automatically.
         if !p.skip.is_empty() {
             continue;
         }
-        let skip: HashSet<i64> = HashSet::new();
         let skip_keys: HashSet<&str> = p.skip_keys.iter().map(String::as_str).collect();
         let mut total = 0i64;
         let mut left = 0i64;
@@ -1016,27 +1085,26 @@ fn finish_in(
                     .is_some();
                 if !sendable {
                     left += 1;
-                } else if !skip.contains(&pos)
-                    && !skip_keys.contains(row_key(uid.as_deref(), pos).as_str())
-                {
-                    let uid = uid.unwrap_or_else(|| format!("p{pos}"));
-                    uids.push(uuid_v5(
-                        &MIG_NS,
-                        &format!("{client_id}:{host_id}:entry:{}:{uid}", p.id),
-                    ));
+                } else {
+                    let key = row_key(uid.as_deref(), pos);
+                    if !skip_keys.contains(key.as_str()) {
+                        uids.push(entry_id(client_id, host_id, p.id, &key));
+                    }
                 }
             }
         }
-        if total > 0 && left == 0 && !cands.iter().any(|c| c.id == p.id) {
+        if total > 0 && left == 0 {
+            // The last move of a list counts (it may have gone to another computer before).
+            cands.retain(|c| c.id != p.id);
             cands.push(Cand {
                 id: p.id,
                 target: p.target.clone(),
                 uids,
+                host_id: Some(host_id.to_string()),
             });
         }
     }
-    put(SETTING_MIGRATED_CANDS, &serde_json::to_value(&cands)?)?;
-    Ok(())
+    put_setting_in(tx, SETTING_MIGRATED_CANDS, &cands)
 }
 
 impl Store {
@@ -1044,85 +1112,51 @@ impl Store {
     /// list is in the computer's active mirror with every entry that was sent AND every song the
     /// local list holds now. The second half covers songs that were not sent because the computer
     /// seemed to have them (it may only have been a waiting add that was refused or dropped
-    /// since), and candidates written by an older build. Pending ops never count. Returns how many
-    /// were hidden now. Cheap when there is nothing to do (the sender calls it every cycle).
+    /// since), and candidates written by an older build. Copies count: a song twice in the local
+    /// list is there only when the computer has it twice. Pending ops never count. A candidate
+    /// whose local list is empty or gone is dropped. Everything is read and written in one write
+    /// transaction, so [`Store::lan_migration_unhide`] can never be undone by a sweep that began
+    /// before it. Returns how many were hidden now.
     pub fn lan_migration_sweep(&self, host_id: &str) -> anyhow::Result<usize> {
-        let cands: Vec<Cand> = self.get(SETTING_MIGRATED_CANDS).unwrap_or_default();
-        if cands.is_empty() {
-            return Ok(0);
-        }
-        let mut done: Vec<i64> = Vec::new();
+        // Cheap when there is nothing to do (no write lock).
+        if self
+            .get::<Vec<Cand>>(SETTING_MIGRATED_CANDS)
+            .is_none_or(|c| c.is_empty())
         {
-            let conn = self.conn();
-            for c in &cands {
-                let present: bool = conn
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM lan_mirror_playlists
-                         WHERE host_id = ?1 AND playlist_id = ?2
-                           AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts
-                                               WHERE host_id = ?1))",
-                        params![host_id, c.target],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(false);
-                if !present {
-                    continue;
-                }
-                let mut stmt = conn.prepare(
-                    "SELECT entry_uid, entry_json FROM lan_mirror_entries
-                     WHERE host_id = ?1 AND playlist_id = ?2
-                       AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts
-                                           WHERE host_id = ?1)",
-                )?;
-                let mut have: HashSet<String> = HashSet::new();
-                let mut songs: HashSet<String> = HashSet::new();
-                let rows = stmt.query_map(params![host_id, c.target], |r| {
-                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
-                })?;
-                for row in rows {
-                    let (uid, json) = row?;
-                    have.extend(uid);
-                    songs.extend(entry_identity(&json));
-                }
-                if !c.uids.iter().all(|u| have.contains(u)) {
-                    continue;
-                }
-                let local: Vec<String> = conn
-                    .prepare("SELECT json FROM playlist_tracks WHERE playlist_id = ?1")?
-                    .query_map([c.id], |r| r.get(0))?
-                    .collect::<Result<_, _>>()?;
-                let any_id = MigEnv {
-                    valid_video_id: |_| true,
-                };
-                let all_there = local.into_iter().all(|json| {
-                    crate::library::track_from_json(json)
-                        .ok()
-                        .and_then(|t| op_track_for(host_id, &t, &any_id))
-                        .is_some_and(|t| songs.contains(&track_identity(&t)))
-                });
-                if all_there {
-                    done.push(c.id);
-                }
-            }
-        }
-        if done.is_empty() {
             return Ok(0);
         }
-        let mut hidden: Vec<i64> = self.get(SETTING_MIGRATED_LISTS).unwrap_or_default();
-        for id in &done {
-            if !hidden.contains(id) {
-                hidden.push(*id);
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let cands: Vec<Cand> = setting_in(&tx, SETTING_MIGRATED_CANDS)?.unwrap_or_default();
+        let migrated_host: Option<String> = setting_in(&tx, SETTING_MIGRATED_HOST)?;
+        let before = cands.len();
+        let mut hidden: Vec<i64> = setting_in(&tx, SETTING_MIGRATED_LISTS)?.unwrap_or_default();
+        let mut rest: Vec<Cand> = Vec::new();
+        let mut done = 0usize;
+        for c in cands {
+            let local: Vec<String> = tx
+                .prepare_cached("SELECT json FROM playlist_tracks WHERE playlist_id = ?1")?
+                .query_map([c.id], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            if local.is_empty() {
+                continue;
             }
+            let its_host = c.host_id.as_deref().or(migrated_host.as_deref());
+            if its_host != Some(host_id) || !arrived_whole_in(&tx, host_id, &c, local)? {
+                rest.push(c);
+                continue;
+            }
+            if !hidden.contains(&c.id) {
+                hidden.push(c.id);
+            }
+            done += 1;
         }
-        let rest: Vec<Cand> = cands
-            .into_iter()
-            .filter(|c| !done.contains(&c.id))
-            .collect();
-        self.set_settings(&[
-            (SETTING_MIGRATED_LISTS, serde_json::to_value(&hidden)?),
-            (SETTING_MIGRATED_CANDS, serde_json::to_value(&rest)?),
-        ])?;
-        Ok(done.len())
+        if rest.len() != before {
+            put_setting_in(&tx, SETTING_MIGRATED_LISTS, &hidden)?;
+            put_setting_in(&tx, SETTING_MIGRATED_CANDS, &rest)?;
+            tx.commit()?;
+        }
+        Ok(done)
     }
 
     /// How many migrated local lists are hidden now.
@@ -1134,13 +1168,68 @@ impl Store {
     /// "Yeniden göster": the hidden lists come back and nothing is hidden by the migration
     /// again. Returns how many were hidden.
     pub fn lan_migration_unhide(&self) -> anyhow::Result<usize> {
-        let n = self.lan_migration_hidden_count();
-        self.set_settings(&[
-            (SETTING_MIGRATED_LISTS, serde_json::json!([])),
-            (SETTING_MIGRATED_CANDS, serde_json::json!([])),
-        ])?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let n = setting_in::<Vec<i64>>(&tx, SETTING_MIGRATED_LISTS)?.map_or(0, |v| v.len());
+        put_setting_in(&tx, SETTING_MIGRATED_LISTS, &Vec::<i64>::new())?;
+        put_setting_in(&tx, SETTING_MIGRATED_CANDS, &Vec::<Cand>::new())?;
+        tx.commit()?;
         Ok(n)
     }
+}
+
+/// Whether the computer's active mirror holds the candidate's list with everything that was sent
+/// and every song (`local`, as stored) of the local list, copy by copy.
+fn arrived_whole_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    c: &Cand,
+    local: Vec<String>,
+) -> anyhow::Result<bool> {
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM lan_mirror_playlists
+         WHERE host_id = ?1 AND playlist_id = ?2
+           AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1))",
+        params![host_id, c.target],
+        |r| r.get(0),
+    )?;
+    if !present {
+        return Ok(false);
+    }
+    let mut have: HashSet<String> = HashSet::new();
+    let mut copies: HashMap<String, usize> = HashMap::new();
+    let mut stmt = tx.prepare(
+        "SELECT entry_uid, entry_json FROM lan_mirror_entries
+         WHERE host_id = ?1 AND playlist_id = ?2
+           AND snapshot_id IS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1)",
+    )?;
+    let rows = stmt.query_map(params![host_id, c.target], |r| {
+        Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (uid, json) = row?;
+        have.extend(uid);
+        if let Some(song) = entry_identity(&json) {
+            *copies.entry(song).or_default() += 1;
+        }
+    }
+    if !c.uids.iter().all(|u| have.contains(u)) {
+        return Ok(false);
+    }
+    let any_id = MigEnv {
+        valid_video_id: |_| true,
+    };
+    Ok(local.into_iter().all(|json| {
+        crate::library::track_from_json(json)
+            .ok()
+            .and_then(|t| op_track_for(host_id, &t, &any_id))
+            .and_then(|t| copies.get_mut(&track_identity(&t)))
+            .is_some_and(|n| {
+                let there = *n > 0;
+                *n = n.saturating_sub(1);
+                there
+            })
+    }))
 }
 
 fn mirror_name(mirror: &[crate::MirrorPlaylist], id: &str) -> String {
@@ -1222,5 +1311,190 @@ mod tests {
         let n = unique_name(&long, &taken);
         assert_eq!(n.chars().count(), 100);
         assert!(n.ends_with(" (Telefon)"));
+    }
+
+    const HOST: &str = "11111111-1111-4111-8111-111111111111";
+    const OTHER: &str = "33333333-3333-4333-8333-333333333333";
+    const LIST: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn env() -> MigEnv {
+        MigEnv {
+            valid_video_id: |id| id.starts_with('v'),
+        }
+    }
+
+    fn song(n: u32) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: format!("v{n}"),
+            title: format!("Şarkı {n}"),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn with_hosts() -> Store {
+        let s = Store::open_in_memory().unwrap();
+        for h in [HOST, OTHER] {
+            s.lan_host_put(&crate::LanHostRecord {
+                host_id: h.into(),
+                label: "PC".into(),
+                address: "10.0.0.2".into(),
+                port: 1,
+                fingerprint: String::new(),
+                device_id: "dev".into(),
+                paired_at: 0,
+                active_snapshot: None,
+                catalog_revision: 0,
+                refreshed_at: None,
+                stale: false,
+            })
+            .unwrap();
+        }
+        s.lan_set_account_home(HOST).unwrap();
+        s
+    }
+
+    /// The computer's list `LIST`: songs with the ids they have there.
+    fn mirror(s: &Store, host: &str, rows: &[(u32, String)]) {
+        let snap = s.lan_mirror_begin(host).unwrap();
+        s.lan_mirror_put_playlist(
+            host,
+            snap,
+            &crate::MirrorPlaylist {
+                playlist_id: LIST.into(),
+                name: "Orta".into(),
+                track_count: rows.len() as u32,
+            },
+        )
+        .unwrap();
+        for (i, (n, uid)) in rows.iter().enumerate() {
+            let json = serde_json::json!({
+                "kind": "ref", "provider": "ytmusic", "id": song(*n).id, "title": "t",
+                "artists": [], "album": null, "duration_ms": null
+            });
+            s.lan_mirror_put_entry_uid(host, snap, LIST, i as i64, &json.to_string(), Some(uid))
+                .unwrap();
+        }
+        s.lan_mirror_activate(host, snap, 1, "dev").unwrap();
+    }
+
+    fn start(s: &Store, local: i64, merge: bool) {
+        s.lan_migration_start(
+            HOST,
+            &MigSelection {
+                include_likes: false,
+                playlists: vec![(local, merge)],
+            },
+            &env(),
+        )
+        .unwrap();
+    }
+
+    /// The entries the job queued: `(song id, entry id)`.
+    fn queued(s: &Store) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for o in s.lan_outbox_list(HOST).unwrap() {
+            for i in o.raw.op["items"].as_array().into_iter().flatten() {
+                out.push((
+                    i["track"]["id"].as_str().unwrap().to_string(),
+                    i["entry_uid"].as_str().unwrap().to_string(),
+                ));
+            }
+        }
+        out
+    }
+
+    /// D8c: a song twice in the phone's list and once in the computer's: the second copy is sent,
+    /// and the list goes out of sight only when the computer has both.
+    #[test]
+    fn a_merge_counts_the_copies_of_a_song() {
+        let s = with_hosts();
+        let local = s
+            .create_playlist_with_tracks("Orta", None, &[song(1), song(2)])
+            .unwrap();
+        // (adding the same song again is refused by the list itself, an import is not)
+        s.conn()
+            .execute(
+                "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at)
+                 SELECT playlist_id, 2, provider, id, json, added_at FROM playlist_tracks
+                 WHERE playlist_id = ?1 AND position = 0",
+                [local],
+            )
+            .unwrap();
+        mirror(&s, HOST, &[(1, "pc".into())]);
+        start(&s, local, true);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        let sent = queued(&s);
+        let mut ids: Vec<&str> = sent.iter().map(|(t, _)| t.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["v1", "v2"]);
+        // An older build sent only song 2 and wrote the candidate for it: one copy is missing.
+        let two = sent.iter().find(|(t, _)| t == "v2").unwrap().1.clone();
+        let one = sent.iter().find(|(t, _)| t == "v1").unwrap().1.clone();
+        s.set(
+            SETTING_MIGRATED_CANDS,
+            &serde_json::json!([{ "id": local, "target": LIST, "uids": [two] }]),
+        )
+        .unwrap();
+        mirror(&s, HOST, &[(1, "pc".into()), (2, two.clone())]);
+        assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 0);
+        mirror(&s, HOST, &[(1, "pc".into()), (2, two), (1, one)]);
+        assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 1);
+    }
+
+    /// D8a: a song too big for an op of its own is left out; the job goes on and ends, and the
+    /// list stays on the phone.
+    #[test]
+    fn a_song_too_big_to_send_does_not_block_the_job() {
+        let s = with_hosts();
+        let mut big = song(2);
+        // (200 characters are kept of the id's neighbours; the id itself is not cut)
+        big.id = format!("v{}", "x".repeat(MAX_SINGLE_OP_BYTES));
+        let local = s
+            .create_playlist_with_tracks("Uzun", None, &[song(1), big, song(3)])
+            .unwrap();
+        start(&s, local, false);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        let sent = queued(&s);
+        assert_eq!(sent.len(), 2);
+        mirror(&s, HOST, &[(1, sent[0].1.clone()), (3, sent[1].1.clone())]);
+        assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 0);
+        assert_eq!(s.playlists().unwrap().len(), 1);
+    }
+
+    /// G6: only the computer a list was sent to can make it go out of sight; D8d: a candidate
+    /// whose list is gone is dropped without counting as hidden, and "show again" is final.
+    #[test]
+    fn a_candidate_belongs_to_its_computer_and_to_a_list_that_exists() {
+        let s = with_hosts();
+        let local = s
+            .create_playlist_with_tracks("Orta", None, &[song(1)])
+            .unwrap();
+        start(&s, local, false);
+        assert!(s.lan_migration_pump(&env()).unwrap().finished);
+        let mut cands: Vec<Cand> = s.get(SETTING_MIGRATED_CANDS).unwrap();
+        assert_eq!(cands[0].host_id.as_deref(), Some(HOST));
+        cands[0].target = LIST.into();
+        s.set(SETTING_MIGRATED_CANDS, &cands).unwrap();
+        let there = [(1, cands[0].uids[0].clone())];
+        mirror(&s, OTHER, &there);
+        assert_eq!(s.lan_migration_sweep(OTHER).unwrap(), 0);
+        mirror(&s, HOST, &there);
+        assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 1);
+        assert_eq!(s.lan_migration_unhide().unwrap(), 1);
+        assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 0);
+        assert_eq!(s.lan_migration_hidden_count(), 0);
+        // The list was deleted while it waited.
+        s.set(SETTING_MIGRATED_CANDS, &cands).unwrap();
+        s.delete_playlist(local).unwrap();
+        assert_eq!(s.lan_migration_sweep(HOST).unwrap(), 0);
+        assert_eq!(s.lan_migration_hidden_count(), 0);
+        let left: Vec<Cand> = s.get(SETTING_MIGRATED_CANDS).unwrap();
+        assert!(left.is_empty());
     }
 }

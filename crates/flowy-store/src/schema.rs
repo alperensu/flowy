@@ -346,6 +346,16 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The song of a mirrored like, as `lan_mirror_likes_song` holds it: a query uses the index only
+/// when it names exactly this expression.
+macro_rules! mirror_like_song {
+    () => {
+        "CASE WHEN json_valid(entry_json) THEN COALESCE(json_extract(entry_json, '$.id'), \
+         json_extract(entry_json, '$.track_id')) END"
+    };
+}
+pub(crate) const MIRROR_LIKE_SONG: &str = mirror_like_song!();
+
 /// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
 /// claim a `user_version`: a database opened by this build stays readable by older releases.
 const ENSURED_INDEXES: &[&str] = &[
@@ -355,6 +365,13 @@ const ENSURED_INDEXES: &[&str] = &[
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
     "CREATE INDEX IF NOT EXISTS local_tracks_file_key ON local_tracks(root_id, native_file_key);",
+    // "Does the computer like this song" for one heart (`lan_effective_has_like`).
+    concat!(
+        "CREATE INDEX IF NOT EXISTS lan_mirror_likes_song
+             ON lan_mirror_likes(host_id, snapshot_id, (",
+        mirror_like_song!(),
+        "));"
+    ),
     // Which playlists hold a track (offline-ready metadata, auto-download sources).
     "CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(provider, id);",
     // "Is this track already a member of the collection" without scanning its positions.
@@ -774,6 +791,17 @@ fn versioned_triggers_sql() -> String {
     )
 }
 
+/// Whether both triggers are there in their current version (the version is in the name).
+fn triggers_current(tx: &rusqlite::Transaction) -> anyhow::Result<bool> {
+    let n: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'
+           AND name IN ('playlists_public_id_ai_v1', 'playlist_tracks_uid_ai_v1')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(n == 2)
+}
+
 /// Fills the ids the new columns lack (idempotent). `public_id` first adopts the id a
 /// published playlist already shows its receivers, so published lists keep their identity.
 fn backfill_sql() -> String {
@@ -783,8 +811,7 @@ fn backfill_sql() -> String {
          WHERE public_id IS NULL
            AND EXISTS (SELECT 1 FROM lan_published_playlists WHERE playlist_id = playlists.id);
          UPDATE playlists SET public_id = {SQL_UUID4} WHERE public_id IS NULL;
-         UPDATE playlist_tracks SET entry_uid = {SQL_UUID4} WHERE entry_uid IS NULL;
-         UPDATE lan_host_state SET library_gen = {SQL_UUID4} WHERE library_gen = '';"
+         UPDATE playlist_tracks SET entry_uid = {SQL_UUID4} WHERE entry_uid IS NULL;"
     )
 }
 
@@ -816,9 +843,10 @@ fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
             if *table == "lan_outbox" && *column == "sent_once" {
                 // Rows of an older build that may have left already count as sent (so they are
                 // never folded into another op or taken back).
+                // A paused one may have been in flight when it was paused.
                 tx.execute_batch(
                     "UPDATE lan_outbox SET sent_once = 1
-                     WHERE state IN ('sending', 'acked') OR attempts > 0;",
+                     WHERE state IN ('sending', 'acked', 'paused') OR attempts > 0;",
                 )?;
             }
             if *table == "lan_outbox" && *column == "answer_unknown" {
@@ -892,8 +920,15 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     for sql in ENSURED_TABLES {
         tx.execute_batch(sql)?;
     }
-    tx.execute_batch(&versioned_triggers_sql())?;
-    tx.execute_batch(&backfill_sql())?;
+    // The triggers give every new row its ids, so rows without one exist only from before the
+    // triggers did: once they are there, no opening has to look through the whole library again.
+    if !triggers_current(&tx)? {
+        tx.execute_batch(&versioned_triggers_sql())?;
+        tx.execute_batch(&backfill_sql())?;
+    }
+    tx.execute_batch(&format!(
+        "UPDATE lan_host_state SET library_gen = {SQL_UUID4} WHERE library_gen = '';"
+    ))?;
     if !had_fts {
         // The index was just created: index rows that were already there.
         tx.execute_batch("INSERT INTO local_search(local_search) VALUES ('rebuild');")?;
@@ -912,6 +947,66 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D10a: an up-to-date database is not looked through again when it is opened. (A row whose
+    /// id was taken away by hand would get one if it were.)
+    #[test]
+    fn opening_an_up_to_date_database_does_not_backfill_again() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1);
+             INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at)
+             VALUES (1, 0, 'p', 'a', '{}', 1), (1, 1, 'p', 'b', '{}', 1);",
+        )
+        .unwrap();
+        let without = |c: &Connection| -> i64 {
+            c.query_row(
+                "SELECT COUNT(*) FROM playlist_tracks WHERE entry_uid IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(without(&conn), 0, "the trigger gives every new row an id");
+        conn.execute("UPDATE playlist_tracks SET entry_uid = NULL", [])
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(without(&conn), 2);
+        // A database from before the triggers gets its ids.
+        conn.execute_batch("DROP TRIGGER playlist_tracks_uid_ai_v1;")
+            .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(without(&conn), 0);
+        assert!(triggers_current(&conn.transaction().unwrap()).unwrap());
+    }
+
+    /// D10b: an op paused by a build that did not note what it had sent may have been in flight.
+    #[test]
+    fn a_paused_op_of_a_build_without_sent_marks_counts_as_sent() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE lan_outbox DROP COLUMN answer_unknown;
+             ALTER TABLE lan_outbox DROP COLUMN hold_until;
+             ALTER TABLE lan_outbox DROP COLUMN sent_once;
+             INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
+             VALUES ('h', 'PC', 'a', 1, 'f', 'd', 1);
+             INSERT INTO lan_outbox (host_id, op_id, kind, payload_json, created_at_ms, state)
+             VALUES ('h', 'paused', 'like_set', '{}', 0, 'paused'),
+                    ('h', 'pending', 'like_set', '{}', 0, 'pending');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let marks: Vec<(String, i64, i64)> = conn
+            .prepare("SELECT op_id, sent_once, answer_unknown FROM lan_outbox ORDER BY op_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(marks, [("paused".into(), 1, 1), ("pending".into(), 0, 0)]);
+    }
 
     #[test]
     fn migration_2_backfills_counted_and_dedupes() {

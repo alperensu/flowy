@@ -4364,10 +4364,17 @@ mod account {
     fn a_lower_applied_seq_under_the_same_generation_resets_the_account_state() {
         let (fx, hid, _) = editable();
         let store = &fx.recv_store;
-        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
-        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
+        enqueue(
+            &fx,
+            &hid,
+            vec![
+                LibraryOp::LikeSet { track: yt(1) },
+                LibraryOp::LikeSet { track: yt(3) },
+            ],
+        );
+        assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 2);
         let sync = store.lan_host_sync(&hid).unwrap().unwrap();
-        assert!(sync.confirmed_seq > 0 && sync.device_applied_seq > 0);
+        assert!(sync.confirmed_seq > 0 && sync.device_applied_seq > 1);
         // The host answers with a counter below what it told before, the generation unchanged
         // (a restored backup).
         enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(2) }]);
@@ -4394,7 +4401,7 @@ mod account {
                 .is_err()
         );
         let applied = store
-            .lan_outbox_apply_response(&hid, &ids, &results, 0, &sync.library_gen, 0)
+            .lan_outbox_apply_response(&hid, &ids, &results, 1, &sync.library_gen, 0)
             .unwrap();
         assert!(applied.gen_reset);
         let after = store.lan_host_sync(&hid).unwrap().unwrap();
@@ -5332,14 +5339,32 @@ mod account {
         assert!(visible(&fx));
     }
 
-    /// H-04: a like the computer applied, given up on the phone without a readable answer. While
+    /// H-04: an add the computer applied, given up on the phone without a readable answer. While
     /// its outcome is unknown nothing the phone sends lets the computer forget it, so sending it
-    /// again later does not bring back a like the owner removed meanwhile.
+    /// again later does not bring back a song the owner removed meanwhile.
     #[test]
     fn a_given_up_op_with_an_unknown_outcome_is_never_applied_twice() {
         let (fx, hid, _) = editable();
         let store = &fx.recv_store;
-        enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(1) }]);
+        let pl = fx.host_store.create_playlist("Orta", None).unwrap();
+        let public = fx
+            .host_store
+            .lan_account_playlist_public(pl)
+            .unwrap()
+            .unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        enqueue(
+            &fx,
+            &hid,
+            vec![LibraryOp::EntriesAdd {
+                playlist_id: public,
+                items: vec![OpEntryAdd {
+                    entry_uid: uid_n(701),
+                    track: yt(1),
+                }],
+                anchor: Anchor::End,
+            }],
+        );
         let post = |acked: i64| {
             let taken = store.lan_outbox_take_batch(&hid, 50, 1 << 20).unwrap();
             let ids: Vec<String> = taken.iter().map(|o| o.op_id.clone()).collect();
@@ -5370,9 +5395,12 @@ mod account {
             enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(n) }]);
             assert_eq!(fx.receiver.flush_outbox(&hid).unwrap().acked, 1);
         }
-        // The owner removes the like on the computer; the phone tries the old op again, and
+        // The owner removes the song on the computer; the phone tries the old op again, and
         // that answer is lost as well before the next try gets through.
-        fx.host_store.unlike("ytmusic", &yt_id(1)).unwrap();
+        assert_eq!(fx.host_store.playlist_entries(pl).unwrap().len(), 1);
+        fx.host_store
+            .remove_tracks_from_playlist(pl, &[track(1)])
+            .unwrap();
         assert_eq!(store.lan_outbox_retry_failed(&hid).unwrap(), 1);
         let again = store.lan_outbox_take_batch(&hid, 50, 1 << 20).unwrap();
         assert_eq!(again[0].op_id, ids[0]);
@@ -5389,7 +5417,7 @@ mod account {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        assert!(!fx.host_store.is_liked("ytmusic", &yt_id(1)).unwrap());
+        assert!(fx.host_store.playlist_entries(pl).unwrap().is_empty());
         // Settled: the log may be pruned again.
         assert!(!store.lan_outbox_has_unconfirmed_sent(&hid, &[]).unwrap());
     }

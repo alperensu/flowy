@@ -1049,7 +1049,12 @@ impl LanReceiver {
                 Ok(resp) => {
                     // Exactly one answer per sent op, by id: a reply naming other ops (or
                     // one twice) must not settle or delete anything.
-                    if !flowy_store::ops_reply_matches(&ids, &resp.results) {
+                    if !flowy_store::ops_reply_valid(
+                        &ids,
+                        &resp.results,
+                        resp.device_applied_seq,
+                        resp.account_revision,
+                    ) {
                         self.store
                             .lan_outbox_retry_later(host_id, &ids, true, true)
                             .map_err(other)?;
@@ -1078,7 +1083,7 @@ impl LanReceiver {
                     if applied.acked > 0 && !applied.cleaned {
                         need_refresh = true;
                     }
-                    if applied.paused > 0 {
+                    if applied.paused > 0 || applied.deferred > 0 {
                         break;
                     }
                 }

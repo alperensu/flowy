@@ -62,7 +62,7 @@ pub use lan_migration::{
 pub use lan_outbox::{
     AppliedBatch, BACKOFF_SECS, DELETE_UNDO_SECS, EffectiveEntry, EnqueueError, LanHostSync,
     MAX_ATTEMPTS, MAX_OUTBOX_BYTES, MAX_OUTBOX_OPS, OutboxOp, OutboxSummary, QUOTA_RETRY_SECS,
-    backoff_secs, ops_reply_matches,
+    backoff_secs, ops_reply_matches, ops_reply_valid,
 };
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,

@@ -244,6 +244,8 @@ fn a_hiding_candidate_of_an_older_build_is_checked_in_full() {
         &serde_json::json!([{ "id": local, "target": LIST, "uids": ["u1"] }]),
     )
     .unwrap();
+    // (the older build wrote the computer's id next to it)
+    s.set("lan.local_migrated_host_id", &HOST).unwrap();
     let conn = Connection::open(&path).unwrap();
     conn.execute(
         "INSERT INTO lan_mirror_playlists (host_id, snapshot_id, playlist_id, name, track_count)
