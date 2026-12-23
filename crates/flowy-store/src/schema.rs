@@ -869,6 +869,11 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.execute_batch(sql)?;
     }
     tx.execute_batch(crate::alternatives::IMPORT_DRAFTS_TABLE)?;
+    // Private list names and results must not outlive their limit if the import page is never opened again.
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    crate::alternatives::prune_import_drafts_in(&tx, wall)?;
     tx.execute_batch(&versioned_triggers_sql())?;
     tx.execute_batch(&backfill_sql())?;
     if !had_fts {
