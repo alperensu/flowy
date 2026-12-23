@@ -1847,7 +1847,11 @@ pub(crate) fn hide_like_in(
         .any(|r| r.key == song && r.set.is_none() && r.at == At::Failed);
     let there =
         hidden || may_have_like_in(tx, host_id, &song)? || mirror_has_like_in(tx, host_id, &song)?;
-    drop_failed_likes_in(tx, host_id, &song)?;
+    for row in like_rows_in(tx, host_id)? {
+        if row.key == song && row.at == At::Failed {
+            delete_in(tx, row.seq)?;
+        }
+    }
     if !there {
         return Ok(());
     }
@@ -2375,17 +2379,54 @@ pub(crate) fn enqueue_ops_in(
     Ok(Ok(ids))
 }
 
-/// A new like or unlike of a song replaces one that was given up earlier: sent again later
-/// ("Tekrar dene") the old one would undo the newer choice.
-fn drop_failed_likes_in(
+/// A new like or unlike of a song replaces one that failed earlier: sent again later ("Tekrar
+/// dene") the old one would undo the newer choice. That the computer may have the song (it took a
+/// like the phone knows no answer of, or never heard of an unlike) stays noted until the newer op
+/// is settled: that op can be taken back or refused.
+fn replace_failed_likes_in(
     tx: &rusqlite::Transaction<'_>,
     host_id: &str,
     key: &SongKey,
 ) -> anyhow::Result<()> {
     for row in like_rows_in(tx, host_id)? {
-        if row.key == *key && row.at == At::Failed {
-            delete_in(tx, row.seq)?;
+        if row.key != *key || row.at != At::Failed {
+            continue;
         }
+        if row.set.is_some() && !row.may_have_landed() {
+            delete_in(tx, row.seq)?;
+            continue;
+        }
+        // (the note needs the song's id only)
+        let track = match (row.set, key.0.as_str()) {
+            (Some(track), _) => track,
+            (None, "local") => OpTrack::HostLocal {
+                track_id: key.1.clone(),
+            },
+            (None, _) => OpTrack::Ytmusic {
+                id: key.1.clone(),
+                title: String::new(),
+                artists: Vec::new(),
+                album: None,
+                duration_ms: None,
+            },
+        };
+        let raw = RawOp {
+            op_id: uuid_in(tx)?,
+            base_revision: 0,
+            client_ts_ms: 0,
+            op: serde_json::to_value(LibraryOp::LikeSet { track })?,
+        };
+        tx.execute(
+            "UPDATE lan_outbox SET kind = 'like_set', payload_json = ?1, op_id = ?2,
+                    last_error = ?3, answer_unknown = 0
+             WHERE seq = ?4",
+            params![
+                serde_json::to_string(&raw)?,
+                raw.op_id,
+                PHONE_ONLY,
+                row.seq
+            ],
+        )?;
     }
     Ok(())
 }
@@ -2420,7 +2461,7 @@ fn compact_in(
             // would trust an earlier like (already sent, or in the mirror) that may have been
             // taken back on the computer meanwhile. For the computer a second like is a no-op.
             let key = song_key(&track.key());
-            drop_failed_likes_in(tx, host_id, &key)?;
+            replace_failed_likes_in(tx, host_id, &key)?;
             for (seq, raw) in pending(tx, "like_unset")? {
                 if let Ok(LibraryOp::LikeUnset { track: t }) = serde_json::from_value(raw.op)
                     && song_key(&t) == key
@@ -2432,15 +2473,11 @@ fn compact_in(
             Ok(like_rows_in(tx, host_id)?
                 .into_iter()
                 .rfind(|r| r.key == key)
-                .is_some_and(|r| r.set.is_some() && !r.sent))
+                .is_some_and(|r| r.set.is_some() && r.at == At::Waiting && !r.sent))
         }
         LibraryOp::LikeUnset { track } => {
             let key = song_key(track);
-            // A like that failed here may be on the computer all the same.
-            let heard = like_rows_in(tx, host_id)?
-                .iter()
-                .any(|r| r.key == key && r.at == At::Failed && r.may_have_landed());
-            drop_failed_likes_in(tx, host_id, &key)?;
+            replace_failed_likes_in(tx, host_id, &key)?;
             let mut folded = false;
             for import in imports_with_in(tx, host_id, &key)? {
                 if import.at_rest && !import.sent {
@@ -2458,7 +2495,6 @@ fn compact_in(
             }
             // Nothing the computer ever heard of: no trace is left.
             Ok(folded
-                && !heard
                 && imports_with_in(tx, host_id, &key)?.is_empty()
                 && !like_rows_in(tx, host_id)?.iter().any(|r| r.key == key)
                 && !mirror_has_like_in(tx, host_id, &key)?)
@@ -3920,8 +3956,12 @@ mod tests {
             )
             .unwrap();
         put(&s, unlike(1));
-        assert_eq!(kinds(&s), ["like_unset"]);
+        // (the like is only a note any more: the computer may have it)
+        assert_eq!(kinds(&s), ["like_set", "like_unset"]);
         assert_eq!(s.lan_outbox_retry_failed(HOST).unwrap(), 0);
+        let sent = s.lan_outbox_take_batch(HOST, 50, 1 << 20).unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].kind, "like_unset");
     }
 
     /// H-04: which ops hold back `acked_through`.

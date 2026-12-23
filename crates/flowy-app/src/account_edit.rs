@@ -1235,11 +1235,13 @@ mod tests {
     #[test]
     fn an_old_computer_does_not_hide_the_one_that_takes_edits() {
         let store = Store::open_in_memory().unwrap();
-        paired_only(&store, Some(10));
+        paired_only(&store, None);
+        connected(&store, HOST);
         let mut old = store.lan_host(HOST).unwrap().unwrap();
+        // (read in the same second or later, and first by id on a tie)
         old.host_id = "33333333-3333-4333-8333-333333333333".into();
-        old.refreshed_at = Some(20);
         store.lan_host_put(&old).unwrap();
+        connected(&store, &old.host_id);
         assert_eq!(latest_host(&store).as_deref(), Some(HOST));
         assert_eq!(tap(&store, &yt("ytvideo0002")), LikeOutcome::Account);
         assert_eq!(home_host(&store).as_deref(), Some(HOST));

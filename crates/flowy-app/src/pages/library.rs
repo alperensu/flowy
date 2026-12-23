@@ -976,7 +976,6 @@ impl LikedSync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn offline_filter_keeps_playable_local_and_cached_tracks_once() {
