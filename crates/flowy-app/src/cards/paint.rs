@@ -19,7 +19,7 @@ use slint::{
 };
 
 use super::color::Rgb;
-use super::draw::{Card, Cover, Item, WIDTH};
+use super::draw::{Align, Card, Cover, Item};
 use super::fit::Measure;
 use crate::{CanvasItem, CardCanvas, CardRuler, Settings};
 
@@ -128,7 +128,7 @@ impl Painter {
         if !scale.is_finite() {
             return None;
         }
-        let scale = scale.clamp(0.05, MAX_SIDE / card.height.max(WIDTH));
+        let scale = scale.clamp(0.05, MAX_SIDE / card.height.max(card.width));
         let (w, h) = pixel_size(card, scale);
         let times = (SHARP / scale).ceil().clamp(1.0, 16.0);
         let img = self.render(card, scale * times)?;
@@ -142,9 +142,14 @@ impl Painter {
     fn render(&self, card: &Card, scale: f32) -> Option<image::RgbaImage> {
         let (w, h) = pixel_size(card, scale);
         let c = &self.canvas;
+        c.set_card_w(card.width);
         c.set_card_h(card.height);
         c.set_ground(rgb(card.ground));
-        let items: Vec<CanvasItem> = card.items.iter().filter_map(|i| lower(i, scale)).collect();
+        let items: Vec<CanvasItem> = card
+            .items
+            .iter()
+            .map(|i| canvas_item(i, picture(i, scale).as_ref().map(to_image)))
+            .collect();
         c.set_items(ModelRc::new(VecModel::from(items)));
         self.window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
@@ -171,7 +176,7 @@ impl Painter {
 
 fn pixel_size(card: &Card, scale: f32) -> (u32, u32) {
     let px = |v: f32| (v * scale).round().max(1.0) as u32;
-    (px(WIDTH), px(card.height))
+    (px(card.width), px(card.height))
 }
 
 impl Measure for Painter {
@@ -200,12 +205,58 @@ fn rgb([r, g, b]: Rgb) -> Color {
     Color::from_rgb_u8(r, g, b)
 }
 
-/// Çizim listesi öğesini Slint öğesine çevirir. Kapak burada tam piksel boyuna indirilir:
-/// çizici ölçekleme yapmaz, görüntü keskin kalır.
-fn lower(item: &Item, scale: f32) -> Option<CanvasItem> {
-    Some(match item {
-        Item::Box { x, y, w, h, color } => CanvasItem {
+/// Görüntü öğesinin kapağını ekrandaki tam piksel boyuna indirir: çizici ölçekleme yapmaz,
+/// görüntü keskin kalır. Görüntü olmayan öğede `None`.
+pub fn picture(item: &Item, scale: f32) -> Option<image::RgbaImage> {
+    let Item::Image {
+        x,
+        y,
+        w,
+        h,
+        cover,
+        focus,
+        radius,
+    } = item
+    else {
+        return None;
+    };
+    let edge = |v: f32| (v * scale).round();
+    let (pw, ph) = (edge(x + w) - edge(*x), edge(y + h) - edge(*y));
+    let mut img = crop(cover, pw.max(1.0) as u32, ph.max(1.0) as u32, *focus)?;
+    round_corners(&mut img, radius * scale);
+    Some(img)
+}
+
+pub fn to_image(img: &image::RgbaImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        img.as_raw(),
+        img.width(),
+        img.height(),
+    ))
+}
+
+/// Çizim listesi öğesinin Slint karşılığı. `image`, [`picture`]'ın verdiği hazır görüntüdür.
+pub fn canvas_item(item: &Item, image: Option<Image>) -> CanvasItem {
+    match item {
+        Item::Box {
+            x,
+            y,
+            w,
+            h,
+            color,
+            radius,
+        } => CanvasItem {
             kind: 0,
+            x: *x,
+            y: *y,
+            w: *w,
+            h: *h,
+            tint: rgb(*color),
+            size: *radius,
+            ..Default::default()
+        },
+        Item::Shade { x, y, w, h, color } => CanvasItem {
+            kind: 6,
             x: *x,
             y: *y,
             w: *w,
@@ -213,34 +264,16 @@ fn lower(item: &Item, scale: f32) -> Option<CanvasItem> {
             tint: rgb(*color),
             ..Default::default()
         },
-        Item::Image {
-            x,
-            y,
-            w,
-            h,
-            cover,
-            focus,
-            radius,
-        } => {
-            let edge = |v: f32| (v * scale).round();
-            let (left, top) = (edge(*x), edge(*y));
-            let (pw, ph) = (edge(x + w) - left, edge(y + h) - top);
-            let mut img = crop(cover, pw.max(1.0) as u32, ph.max(1.0) as u32, *focus)?;
-            round_corners(&mut img, radius * scale);
-            CanvasItem {
-                kind: 1,
-                x: left / scale,
-                y: top / scale,
-                w: pw / scale,
-                h: ph / scale,
-                picture: Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    img.as_raw(),
-                    img.width(),
-                    img.height(),
-                )),
-                ..Default::default()
-            }
-        }
+        Item::Image { x, y, w, h, .. } => CanvasItem {
+            // Çizilemeyen görüntü boş kalır.
+            kind: if image.is_some() { 1 } else { -1 },
+            x: *x,
+            y: *y,
+            w: *w,
+            h: *h,
+            picture: image.unwrap_or_default(),
+            ..Default::default()
+        },
         Item::Fill { path, color } => CanvasItem {
             kind: 2,
             path: path.as_str().into(),
@@ -252,11 +285,13 @@ fn lower(item: &Item, scale: f32) -> Option<CanvasItem> {
             color: [r, g, b],
             alpha,
             width,
+            round,
         } => CanvasItem {
             kind: 3,
             path: path.as_str().into(),
             tint: Color::from_argb_u8((alpha.clamp(0.0, 1.0) * 255.0).round() as u8, *r, *g, *b),
             stroke: *width,
+            round: *round,
             ..Default::default()
         },
         Item::Text {
@@ -269,6 +304,7 @@ fn lower(item: &Item, scale: f32) -> Option<CanvasItem> {
             weight,
             color,
             display,
+            align,
         } => CanvasItem {
             kind: 4,
             x: *x,
@@ -280,6 +316,11 @@ fn lower(item: &Item, scale: f32) -> Option<CanvasItem> {
             weight: *weight,
             tint: rgb(*color),
             display: *display,
+            align: match align {
+                Align::Left => 0,
+                Align::Right => 1,
+                Align::Center => 2,
+            },
             ..Default::default()
         },
         Item::Mark { x, y, size, color } => CanvasItem {
@@ -290,23 +331,30 @@ fn lower(item: &Item, scale: f32) -> Option<CanvasItem> {
             tint: rgb(*color),
             ..Default::default()
         },
-    })
+    }
 }
 
-/// Görüntüyü `w`×`h` alana kırparak sığdırır; yatayda ortadan, dikeyde `focus` oranından.
-pub fn crop(cover: &Cover, w: u32, h: u32, focus: f32) -> Option<image::RgbaImage> {
+/// Görüntüyü `w`×`h` alana kırparak sığdırır; kalan yer `focus` (yatay, dikey) oranında bölünür.
+pub fn crop(cover: &Cover, w: u32, h: u32, focus: (f32, f32)) -> Option<image::RgbaImage> {
     let (sw, sh) = (cover.width, cover.height);
     if w == 0 || h == 0 || sw == 0 || sh == 0 {
         return None;
     }
-    let source =
-        image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(sw, sh, cover.rgba.clone())?;
+    if cover.rgba.len() != sw as usize * sh as usize * 4 {
+        return None;
+    }
     let zoom = (w as f32 / sw as f32).max(h as f32 / sh as f32);
     let cw = ((w as f32 / zoom).round() as u32).clamp(1, sw);
     let ch = ((h as f32 / zoom).round() as u32).clamp(1, sh);
-    let x = (sw - cw) / 2;
-    let y = ((sh - ch) as f32 * focus.clamp(0.0, 1.0)).round() as u32;
-    let part = image::imageops::crop_imm(&source, x, y, cw, ch).to_image();
+    let at = |room: u32, focus: f32| (room as f32 * focus.clamp(0.0, 1.0)).round() as u32;
+    let (x, y) = (at(sw - cw, focus.0), at(sh - ch, focus.1));
+    // Yalnız gereken satır parçaları kopyalanır (liste kartında aynı kapak 64 kez kırpılabilir).
+    let mut part = Vec::with_capacity(cw as usize * ch as usize * 4);
+    for row in y..y + ch {
+        let from = (row as usize * sw as usize + x as usize) * 4;
+        part.extend_from_slice(&cover.rgba[from..from + cw as usize * 4]);
+    }
+    let part = image::RgbaImage::from_raw(cw, ch, part)?;
     Some(if (cw, ch) == (w, h) {
         part
     } else {
@@ -360,19 +408,19 @@ mod tests {
     #[test]
     fn crops_follow_the_focus_and_hit_the_exact_size() {
         let c = cover(100, 100);
-        let top = crop(&c, 200, 60, 0.0).unwrap();
+        let top = crop(&c, 200, 60, (0.5, 0.0)).unwrap();
         assert_eq!(top.dimensions(), (200, 60));
         assert_eq!(top.get_pixel(100, 30).0, [255, 0, 0, 255]);
-        let bottom = crop(&c, 200, 60, 1.0).unwrap();
+        let bottom = crop(&c, 200, 60, (0.5, 1.0)).unwrap();
         assert_eq!(bottom.get_pixel(100, 30).0, [0, 0, 255, 255]);
-        assert_eq!(crop(&c, 100, 100, 0.5).unwrap().as_raw(), &c.rgba);
-        assert!(crop(&c, 0, 10, 0.5).is_none());
+        assert_eq!(crop(&c, 100, 100, (0.5, 0.5)).unwrap().as_raw(), &c.rgba);
+        assert!(crop(&c, 0, 10, (0.5, 0.5)).is_none());
         let broken = Cover {
             width: 50,
             ..cover(4, 4)
         };
         assert!(
-            crop(&broken, 10, 10, 0.5).is_none(),
+            crop(&broken, 10, 10, (0.5, 0.5)).is_none(),
             "bozuk görüntü çökme yapmaz"
         );
     }

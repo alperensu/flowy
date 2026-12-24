@@ -145,7 +145,7 @@ fn cover_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
                 w: WIDTH,
                 h: if d.has_wave() { full + 1.0 } else { full },
                 cover: cover.clone(),
-                focus: 0.42,
+                focus: (0.5, 0.42),
                 radius: 0.0,
             });
             if d.has_wave() {
@@ -160,6 +160,7 @@ fn cover_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
             color: p.accent,
             alpha: 1.0,
             width: 6.0,
+            round: false,
         }),
     }
     c.fitted(&f, MARGIN, text_y, p.ink);
@@ -203,7 +204,7 @@ fn words_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
                     w: WIDTH,
                     h: band,
                     cover: cover.clone(),
-                    focus: 0.45,
+                    focus: (0.5, 0.45),
                     radius: 0.0,
                 });
                 // Kapak yalnız çubukların içinden görünür.
@@ -217,6 +218,7 @@ fn words_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
                 color: p.accent,
                 alpha: 1.0,
                 width: 7.0,
+                round: false,
             }),
         }
     }
@@ -266,7 +268,7 @@ fn night_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
                 w: block,
                 h: block,
                 cover: cover.clone(),
-                focus: 0.5,
+                focus: (0.5, 0.5),
                 radius: 4.0,
             });
             MARGIN + block + 18.0
@@ -293,6 +295,7 @@ fn night_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
             color: p.secondary,
             alpha: if d.moment.is_some() { 0.62 } else { 1.0 },
             width: 1.4,
+            round: false,
         });
         if !lit.is_empty() {
             // Seçilen sözlerin şarkıdaki yeri.
@@ -305,6 +308,7 @@ fn night_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
                 color,
                 alpha: 1.0,
                 width: 2.0,
+                round: false,
             });
         }
     }

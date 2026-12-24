@@ -4,7 +4,7 @@ import { Theme, Settings } from "../theme.slint";
 // gösterilmez: kendi iş parçacığında, istenen ölçekte bir görüntüye çizilir. Bütün hesap
 // Rust'tadır (src/cards), burada yalnız öğeler sırayla çizilir.
 export struct CanvasItem {
-    // 0 kutu, 1 görüntü, 2 dolu yol, 3 çizgi yolu, 4 yazı, 5 Flowy işareti.
+    // 0 kutu, 1 görüntü, 2 dolu yol, 3 çizgi yolu, 4 yazı, 5 Flowy işareti, 6 saydamlaşan örtü.
     kind: int,
     x: length,
     y: length,
@@ -14,11 +14,119 @@ export struct CanvasItem {
     picture: image,
     path: string,
     stroke: length,
+    // Yuvarlak çizgi ucu.
+    round: bool,
     text: string,
+    // Yazı boyu; kutuda köşe yarıçapı.
     size: length,
     weight: int,
     // Başlık yazı tipi ve dar harf aralığı.
     display: bool,
+    // 0 sol, 1 sağ, 2 orta.
+    align: int,
+    // Hareket: görüntünün saydamlığı (1 görünmez) ve soldan açılmayan genişliği.
+    hidden: float,
+    cut: length,
+}
+
+// Çizim listesi. `k` birimin ekrandaki boyudur: paylaşım kartında 1'dir (ölçeği yüzey verir),
+// yıl özetinde ekrana göre değişir.
+export component CanvasLayer inherits Rectangle {
+    in property <length> card-w;
+    in property <length> card-h;
+    in property <float> k: 1;
+    in property <[CanvasItem]> items;
+
+    for it in root.items: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.card-w * root.k;
+        height: root.card-h * root.k;
+        if it.kind == 0: Rectangle {
+            x: it.x * root.k;
+            y: it.y * root.k;
+            width: it.w * root.k;
+            height: it.h * root.k;
+            border-radius: it.size * root.k;
+            background: it.tint;
+        }
+        if it.kind == 1: Rectangle {
+            // Kenarlar tam piksele oturur; görüntü zaten o boyda çizilmiştir.
+            property <length> px: 1phx;
+            property <length> right: round((it.x + it.w) * root.k / self.px) * self.px;
+            property <length> bottom: round((it.y + it.h) * root.k / self.px) * self.px;
+            x: round(it.x * root.k / self.px) * self.px;
+            y: round(it.y * root.k / self.px) * self.px;
+            width: self.right - self.x - it.cut * root.k;
+            height: self.bottom - self.y;
+            clip: it.cut > 0px;
+            Image {
+                x: 0px;
+                y: 0px;
+                width: parent.right - parent.x;
+                height: parent.height;
+                source: it.picture;
+                image-fit: fill;
+                opacity: 1 - it.hidden;
+            }
+        }
+        if it.kind == 2: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.card-w / 1px;
+            viewbox-height: root.card-h / 1px;
+            commands: it.path;
+            fill: it.tint;
+            fill-rule: evenodd;
+        }
+        if it.kind == 3: Path {
+            // Slint çizgili yolu kalınlığı kadar küçültür; alan o kadar büyütülünce ölçek korunur.
+            x: -self.stroke-width / 2;
+            y: self.x;
+            width: root.card-w * root.k + self.stroke-width;
+            height: root.card-h * root.k + self.stroke-width;
+            viewbox-width: root.card-w / 1px;
+            viewbox-height: root.card-h / 1px;
+            commands: it.path;
+            stroke: it.tint;
+            stroke-width: it.stroke * root.k;
+            stroke-line-cap: it.round ? round : butt;
+        }
+        if it.kind == 4: Text {
+            // Yazı satır kutusundan yüksektir (ğ, ş, ç); kutu iki yana eşit büyür, satır yeri değişmez.
+            x: it.x * root.k;
+            y: (it.y - it.size * 0.4) * root.k;
+            width: it.w * root.k;
+            height: (it.h + it.size * 0.8) * root.k;
+            text: it.text;
+            font-family: it.display ? Theme.font-display : Theme.font-text;
+            font-size: it.size * root.k;
+            font-weight: it.weight;
+            // -0.015 em tasarım değeridir; 0.003 em, çizicimizin aynı yazıyı o kadar geniş dizmesini dengeler.
+            letter-spacing: it.display ? it.size * root.k * -0.018 : 0px;
+            color: it.tint;
+            horizontal-alignment: it.align == 1 ? right : it.align == 2 ? center : left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if it.kind == 5: Image {
+            // İşaretin çizili alanı 512'lik ızgarada 60,48 köşesinden 396×414'tür.
+            property <float> m: it.h * root.k / 414px;
+            x: it.x * root.k + (it.h * root.k - 396px * self.m) / 2 - 60px * self.m;
+            y: it.y * root.k - 48px * self.m;
+            width: 512px * self.m;
+            height: 512px * self.m;
+            source: @image-url("../brand/flowy-mark-mono.svg");
+            colorize: it.tint;
+        }
+        if it.kind == 6: Rectangle {
+            x: it.x * root.k;
+            y: it.y * root.k;
+            width: it.w * root.k;
+            height: it.h * root.k;
+            background: @linear-gradient(180deg, it.tint.with-alpha(0.8) 0%, it.tint.with-alpha(0.6) 60%, it.tint.with-alpha(0) 100%);
+        }
+    }
 }
 
 export component CardCanvas inherits Window {
@@ -29,73 +137,14 @@ export component CardCanvas inherits Window {
     preferred-width: root.card-w;
     preferred-height: root.card-h;
     background: root.ground;
-
-    for it in root.items: Rectangle {
+    CanvasLayer {
         x: 0px;
         y: 0px;
         width: root.card-w;
         height: root.card-h;
-        if it.kind == 0: Rectangle {
-            x: it.x;
-            y: it.y;
-            width: it.w;
-            height: it.h;
-            background: it.tint;
-        }
-        if it.kind == 1: Image {
-            x: it.x;
-            y: it.y;
-            width: it.w;
-            height: it.h;
-            source: it.picture;
-            image-fit: fill;
-        }
-        if it.kind == 2: Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: root.card-w / 1px;
-            viewbox-height: root.card-h / 1px;
-            commands: it.path;
-            fill: it.tint;
-        }
-        if it.kind == 3: Path {
-            // Slint çizgili yolu kalınlığı kadar küçültür; alan o kadar büyütülünce ölçek 1 kalır.
-            x: -it.stroke / 2;
-            y: self.x;
-            width: root.card-w + it.stroke;
-            height: root.card-h + it.stroke;
-            viewbox-width: root.card-w / 1px;
-            viewbox-height: root.card-h / 1px;
-            commands: it.path;
-            stroke: it.tint;
-            stroke-width: it.stroke;
-        }
-        if it.kind == 4: Text {
-            // Yazı satır kutusundan yüksektir (ğ, ş, ç); kutu iki yana eşit büyür, satır yeri değişmez.
-            x: it.x;
-            y: it.y - it.size * 0.4;
-            width: it.w;
-            height: it.h + it.size * 0.8;
-            text: it.text;
-            font-family: it.display ? Theme.font-display : Theme.font-text;
-            font-size: it.size;
-            font-weight: it.weight;
-            // -0.015 em tasarım değeridir; 0.003 em, çizicimizin aynı yazıyı o kadar geniş dizmesini dengeler.
-            letter-spacing: it.display ? it.size * -0.018 : 0px;
-            color: it.tint;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if it.kind == 5: Image {
-            // İşaretin çizili alanı 512'lik ızgarada 60,48 köşesinden 396×414'tür.
-            property <float> k: it.h / 414px;
-            x: it.x + (it.h - 396px * self.k) / 2 - 60px * self.k;
-            y: it.y - 48px * self.k;
-            width: 512px * self.k;
-            height: 512px * self.k;
-            source: @image-url("../brand/flowy-mark-mono.svg");
-            colorize: it.tint;
-        }
+        card-w: root.card-w;
+        card-h: root.card-h;
+        items: root.items;
     }
 }
 

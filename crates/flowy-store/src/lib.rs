@@ -112,9 +112,9 @@ pub use search_rank::{
 pub use settings::keys;
 pub use stats::{
     ARTIST_TOP_WINDOW_DAYS, AlbumStat, ArtistListeningStats, ArtistStat, Comparison, DayStat,
-    FirstListen, ListeningStats, LocalDate, MonthSummary, PersonalityDetail, PersonalityKind,
-    PersonalityLabel, RangeAlign, RepeatDay, StatsPreset, StatsRange, Streak, TrackStat,
-    YearSummary, format_local, month_name_tr, weekday_name_tr,
+    FirstListen, ListeningStats, LocalDate, MIN_SUMMARY_COUNTED_MS, MonthSummary,
+    PersonalityDetail, PersonalityKind, PersonalityLabel, RangeAlign, RepeatDay, StatsPreset,
+    StatsRange, Streak, TrackStat, YearSummary, format_local, month_name_tr, weekday_name_tr,
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};
