@@ -3417,6 +3417,13 @@ mod live {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(ok);
+        // The address is stored before the listener hears about it.
+        for _ in 0..40 {
+            if changed.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert_eq!(changed.load(Ordering::SeqCst), 1);
         d.stop();
     }
