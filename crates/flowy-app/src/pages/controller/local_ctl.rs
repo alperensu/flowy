@@ -215,6 +215,7 @@ impl PagesCtl {
             field == 0
         };
         view.field = field;
+        self.detail_shown = None;
         self.show_local_library();
     }
 
@@ -231,8 +232,7 @@ impl PagesCtl {
                 Some(crate::pages::PlaylistRoute::LocalLibrary)
             )
         {
-            let seq = self.route_gen;
-            self.load_local_library(seq);
+            self.reload_detail();
         }
         if let Some(ui) = self.ui() {
             let q = ui.global::<SearchState>().get_result_query().to_string();

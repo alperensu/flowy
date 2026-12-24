@@ -245,11 +245,18 @@ impl PagesCtl {
         }
     }
 
-    /// Küçük resim geldi: sanatçı kartı ve Benzer satırları (her boyutta).
-    pub(super) fn apply_panel_art(&self, ui: &crate::AppWindow, url: &str, img: &Image) {
+    /// Küçük resim geldi: sanatçı kartı ve Benzer satırları. Aynı adres sırada satır boyutunda
+    /// da istenir; o küçük (ve hafif modda köşeleri işlenmiş) sonuç buraya yazılmaz.
+    pub(super) fn apply_panel_art(&self, ui: &crate::AppWindow, url: &str, px: u32, img: &Image) {
         let n = ui.global::<NowState>();
-        if !self.panel.about_art_url.is_empty() && url == self.panel.about_art_url {
+        if px == card_art_px()
+            && !self.panel.about_art_url.is_empty()
+            && url == self.panel.about_art_url
+        {
             n.set_about_art(img.clone());
+        }
+        if px != panel_art_px() {
+            return;
         }
         super::fill(
             &n.get_related(),
@@ -739,6 +746,28 @@ mod tests {
         p.now_track = Some(song(flowy_core::LOCAL_PROVIDER, "c"));
         p.card_wave_wanted(&track_key(&song(flowy_core::LOCAL_PROVIDER, "c")));
         assert_eq!(asked(&p), "");
+    }
+
+    /// Keşfet kutusuna yalnız istediği boyuttaki kapak yazılır: aynı adresin başka boyuttaki
+    /// sonucu (sıra satırı) onu bulanıklaştırmaz.
+    #[test]
+    fn related_art_takes_only_the_size_it_asked_for() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = crate::AppWindow::new().unwrap();
+        let (tx, _jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
+        let p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let n = ui.global::<NowState>();
+        n.set_related(vec_model(vec![RelatedItem {
+            art_url: "https://example.com/a.jpg".into(),
+            ..RelatedItem::default()
+        }]));
+        let art = |side: u32| Image::from_rgba8(slint::SharedPixelBuffer::new(side, side));
+        let shown = || n.get_related().row_data(0).unwrap().art.size().width;
+        let px = panel_art_px();
+        p.apply_panel_art(&ui, "https://example.com/a.jpg", px, &art(40));
+        assert_eq!(shown(), 40);
+        p.apply_panel_art(&ui, "https://example.com/a.jpg", px + 1, &art(8));
+        assert_eq!(shown(), 40);
     }
 
     /// Mini oynatıcının dalgası "Dalga biçimi" ayarına bağlı değildir (ayar varsayılan olarak

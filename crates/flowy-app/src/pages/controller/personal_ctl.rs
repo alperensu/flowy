@@ -487,7 +487,9 @@ impl PagesCtl {
         let empty = rows.is_empty();
         self.lists.insert("tags", tracks);
         let l = ui.global::<LibraryState>();
-        l.set_tag_tracks(vec_model(rows));
+        if crate::pages::row_sync::sync_tracks(&l.get_tag_tracks(), rows.clone()).is_none() {
+            l.set_tag_tracks(vec_model(rows));
+        }
         l.set_tag_status(if empty { 5 } else { 1 });
     }
 

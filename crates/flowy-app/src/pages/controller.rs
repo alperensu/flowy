@@ -430,6 +430,12 @@ pub struct PagesCtl {
     route_gen: u64,
     /// Ziyareti yazılan son sayfa açılışı (`route_gen`).
     visit_gen: u64,
+    /// Sayfa değişince artar; aynı sayfanın tazelenmesi (`route_gen`i de artırır) bunu değiştirmez.
+    page_gen: u64,
+    /// İçeriği ekranda olan detay sayfası: yeniden yüklenmesi tazelemedir, sayfa boşaltılmaz.
+    detail_shown: Option<(Page, String)>,
+    /// Kitaplığın çevrimdışı listesinin gösterildiği sayfa açılışı (`page_gen`).
+    offline_shown: Option<u64>,
     search_gen: u64,
     /// "Daha fazla göster" ile alınan ek sayfa sayısı (son aramaya ait).
     search_more_pages: usize,
@@ -782,6 +788,23 @@ fn shelves_model(v: Vec<ShelfVm>) -> ModelRc<Shelf> {
     )
 }
 
+/// Raflar ekrandakiyle aynı mı (kapak görüntüleri dışında): aynıysa yeniden kurulmaz.
+fn same_shelves(shown: &ModelRc<Shelf>, new: &[ShelfVm]) -> bool {
+    let bare = |c: &CardItem| CardItem {
+        art: Image::default(),
+        ..c.clone()
+    };
+    shown.row_count() == new.len()
+        && shown.iter().zip(new).all(|(a, b)| {
+            a.title.as_str() == t(&b.title)
+                && a.items.row_count() == b.items.len()
+                && a.items
+                    .iter()
+                    .zip(&b.items)
+                    .all(|(x, y)| bare(&x) == bare(y))
+        })
+}
+
 /// Modeldeki URL'si eşleşen satırlara görüntüyü yazar.
 fn fill<T: Clone + 'static>(
     m: &ModelRc<T>,
@@ -1024,6 +1047,9 @@ impl PagesCtl {
             route: (Page::Home, String::new()),
             route_gen: 0,
             visit_gen: u64::MAX,
+            page_gen: 0,
+            detail_shown: None,
+            offline_shown: None,
             search_gen: 0,
             search_more_pages: 0,
             search_shown: 0,
@@ -1617,7 +1643,7 @@ impl PagesCtl {
 
     fn apply_art(&mut self, url: &str, px: u32, img: &Image, accent: Option<(u8, u8, u8)>) {
         let Some(ui) = self.ui() else { return };
-        self.apply_panel_art(&ui, url, img);
+        self.apply_panel_art(&ui, url, px, img);
         if px == LARGE_ART_PX {
             if url == self.detail_art_url {
                 let d = ui.global::<DetailState>();
@@ -1772,6 +1798,7 @@ impl PagesCtl {
 
     fn bump_route(&mut self) {
         self.route_gen += 1;
+        self.page_gen += 1;
         self.cancel_song_link();
     }
 
@@ -1787,6 +1814,7 @@ impl PagesCtl {
             // Yeni sayfanın kaynağı yüklenene kadar düğme "Çal" gösterir.
             self.detail_source = None;
             self.local_view = None;
+            self.detail_shown = None;
             self.clear_playlist_selection();
             self.sync_source_active();
         }
@@ -2877,9 +2905,13 @@ impl PagesCtl {
     fn load_offline_library(&mut self) {
         let Some(ui) = self.ui() else { return };
         let l = ui.global::<LibraryState>();
-        l.set_offline_status(0);
-        l.set_offline_tracks(vec_model(Vec::new()));
-        self.lists.remove("offline");
+        // Zaten ekrandaysa yenisi gelene kadar kalır (kaydırması bozulmaz).
+        let refresh = self.offline_shown == Some(self.page_gen);
+        if !refresh {
+            l.set_offline_status(0);
+            l.set_offline_tracks(vec_model(Vec::new()));
+            self.lists.remove("offline");
+        }
         self.offline_seq += 1;
         let seq = self.offline_seq;
         let route = self.route_gen;
@@ -2908,7 +2940,10 @@ impl PagesCtl {
                     row.dimmed = false;
                 }
                 l.set_offline_status(if rows.is_empty() { 3 } else { 1 });
-                l.set_offline_tracks(vec_model(rows));
+                if super::row_sync::sync_tracks(&l.get_offline_tracks(), rows.clone()).is_none() {
+                    l.set_offline_tracks(vec_model(rows));
+                }
+                p.offline_shown = Some(p.page_gen);
                 p.lists.insert("offline", tracks);
             });
         });
@@ -3416,9 +3451,39 @@ impl PagesCtl {
             .map(|(_, v)| v.clone())
     }
 
+    /// Bu sayfanın içeriği şu an ekranda mı (yeniden yüklenirse yerinde tazelenir).
+    fn detail_is_shown(&self, page: Page, id: &str) -> bool {
+        self.detail_shown
+            .as_ref()
+            .is_some_and(|(p, i)| *p == page && i == id)
+            && self
+                .ui()
+                .is_some_and(|ui| ui.global::<DetailState>().get_status() == 1)
+    }
+
+    /// Sayfayı yükler. Aynı sayfa zaten ekrandaysa eski içerik (kaydırma, sıralama, arama ve
+    /// seçimiyle) yeni veri gelene kadar kalır ve `show_detail` onu yerinde günceller.
     fn load_detail(&mut self, page: Page, id: &str) {
+        if !self.detail_is_shown(page, id) {
+            self.reset_detail(page, id);
+        }
+        let key = (page, id.to_string());
+        let seq = self.route_gen;
+        if !matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_)))
+            && let Some(vm) = self.cached_detail(&key)
+        {
+            self.show_detail(page, id, vm);
+            return;
+        }
+        self.fetch_detail(seq, page, id);
+    }
+
+    /// Başka bir sayfa açılıyor: öncekinden kalan her şey temizlenir.
+    fn reset_detail(&mut self, page: Page, id: &str) {
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
+        self.detail_shown = None;
+        d.set_open_seq(d.get_open_seq().wrapping_add(1));
         let kind = match page {
             Page::Album => "album",
             Page::Artist => "artist",
@@ -3455,14 +3520,6 @@ impl PagesCtl {
         self.detail_pin = None;
         self.detail_meta = None;
         self.detail_art_url.clear();
-        let key = (page, id.to_string());
-        let seq = self.route_gen;
-        if !matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_)))
-            && let Some(vm) = self.cached_detail(&key)
-        {
-            self.show_detail(page, id, vm);
-            return;
-        }
         d.set_status(0);
         d.set_title(SharedString::new());
         d.set_tracks(vec_model(Vec::new()));
@@ -3470,6 +3527,9 @@ impl PagesCtl {
         self.artist_stats = ArtistStatsVm::default();
         d.set_audience(vec_model(Vec::new()));
         d.set_personal(vec_model(Vec::new()));
+    }
+
+    fn fetch_detail(&mut self, seq: u64, page: Page, id: &str) {
         if page == Page::Playlist {
             match PlaylistRoute::parse(id) {
                 Some(PlaylistRoute::Liked) => {
@@ -3520,6 +3580,9 @@ impl PagesCtl {
                             (Some(name), Ok(entries))
                                 if seq == p.route_gen && p.local_playlist_id() == Some(n) =>
                             {
+                                let held = p.selected_ids();
+                                // Tazelemede ekrandaki sıralama geçerlidir (kaydı sırada olabilir).
+                                let sort = p.local_view.as_ref().map_or(sort, |v| v.sort);
                                 p.local_view = Some(LocalPlaylistView {
                                     name,
                                     entries,
@@ -3527,10 +3590,11 @@ impl PagesCtl {
                                     rows: Vec::new(),
                                 });
                                 p.show_local_playlist();
+                                p.restore_selected(held);
                                 p.load_resume_chip(n);
                             }
                             (Some(_), Ok(_)) => {}
-                            (None, _) => p.detail_failed(seq, "Bu liste artık yok."),
+                            (None, _) => p.detail_gone(seq, "Bu liste artık yok."),
                             (_, Err(e)) => p.detail_failed(seq, &format!("{e:#}")),
                         });
                     });
@@ -3585,6 +3649,8 @@ impl PagesCtl {
         } else {
             t("Çalma listesi")
         };
+        // Tazelemede ekrandaki tam liste, yalnız indirilenlerden kurulan alt kümeyle değişmez.
+        let refresh = self.detail_is_shown(page, &id);
         // Görünüm modeli Send değil: iş parçacığına ham kayıt gider, model UI'da kurulur.
         let fallback = local.filter(|(_, t)| !t.is_empty());
         if let Some((title, t)) = fallback.clone() {
@@ -3594,11 +3660,13 @@ impl PagesCtl {
                 // Ağ hazır değilse `set_meta` gelince tam sayfa yüklenir (yalnız indirilen alt
                 // küme kalıcı olmasın); ağ hazırsa yanıt gelince tam görünümle değişir.
                 self.detail_waiting = self.meta.is_none();
-                self.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                if !refresh {
+                    self.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                }
                 if plan == DetailPlan::LocalOnly {
                     return;
                 }
-            } else {
+            } else if !refresh {
                 // Durum henüz bilinmiyor (taze çevrimdışı açılış olabilir): ağ kısa sürede
                 // yanıt vermezse yerel liste açılır, yanıt gelince tam görünüm onu değiştirir.
                 slint::Timer::single_shot(DETAIL_LOCAL_AFTER, move || {
@@ -3614,6 +3682,7 @@ impl PagesCtl {
             // Ağ hazır değil: set_meta geldiğinde yeniden denenir.
             self.detail_waiting = true;
             if self.meta_failed
+                && !refresh
                 && let Some(ui) = self.ui()
             {
                 let d = ui.global::<DetailState>();
@@ -3674,7 +3743,7 @@ impl PagesCtl {
                 Err(e) => {
                     p.detail_net_done = seq;
                     p.detail_net_down = true;
-                    match fallback {
+                    match fallback.filter(|_| !refresh) {
                         Some((title, t)) => {
                             p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
                         }
@@ -3686,10 +3755,21 @@ impl PagesCtl {
     }
 
     fn detail_failed(&mut self, seq: u64, err: &str) {
+        if seq == self.route_gen && self.detail_is_shown(self.route.0, &self.route.1) {
+            // Tazeleme başarısız: ekrandaki liste kalır.
+            warn(format!("sayfa tazelenemedi: {err}"));
+            return;
+        }
+        self.detail_gone(seq, err);
+    }
+
+    /// Sayfa gösterilemez (yüklenemedi ya da listesi artık yok).
+    fn detail_gone(&mut self, seq: u64, err: &str) {
         if seq != self.route_gen {
             return;
         }
         warn(format!("sayfa yüklenemedi: {err}"));
+        self.detail_shown = None;
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
         d.set_status(2);
@@ -3707,10 +3787,10 @@ impl PagesCtl {
     /// Sanatçı sayfası ziyareti kenar çubuğundaki otomatik sanatçılara girer. Gizli oturumda
     /// ve her sayfa açılışında yalnız bir kez sayılır.
     fn record_artist_visit(&mut self, id: &str, name: &str, art_url: &str) {
-        if self.visit_gen == self.route_gen {
+        if self.visit_gen == self.page_gen {
             return;
         }
-        self.visit_gen = self.route_gen;
+        self.visit_gen = self.page_gen;
         let private = self
             .ui()
             .is_some_and(|ui| ui.global::<SettingsState>().get_private_session());
@@ -3748,6 +3828,8 @@ impl PagesCtl {
         }
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
+        let refresh = self.detail_is_shown(page, id);
+        let held = self.selected_ids();
         let route = PlaylistRoute::parse(id);
         let local = matches!(route, Some(PlaylistRoute::Local(_))) && page == Page::Playlist;
         let mut rows: Vec<TrackRow> = vm
@@ -3843,18 +3925,32 @@ impl PagesCtl {
         d.set_artist_id(vm.artist_id.into());
         d.set_has_album(vm.tracks.iter().any(|t| t.album.is_some()));
         d.set_has_plays(vm.tracks.iter().any(|t| t.view_count.is_some()));
-        d.set_tracks(vec_model(rows));
-        d.set_shelves(shelves_model(vm.shelves));
+        let tracks = d.get_tracks();
+        if !refresh || super::row_sync::sync_tracks(&tracks, rows.clone()).is_none() {
+            d.set_tracks(vec_model(rows));
+        }
+        if !refresh || !same_shelves(&d.get_shelves(), &vm.shelves) {
+            d.set_shelves(shelves_model(vm.shelves));
+        }
         d.set_status(1);
-        if page == Page::Artist {
+        self.detail_shown = Some((page, id.to_string()));
+        if page == Page::Artist && !refresh {
             self.record_artist_visit(id, &artist_title, &vm.art_url);
             let top_titles: Vec<String> = vm.tracks.iter().map(|t| t.title.clone()).collect();
             self.start_artist_stats(id, artist_title, vm.artist_subscribers, top_titles);
         }
         self.lists.insert("detail", vm.tracks);
+        self.restore_selected(held);
         self.set_dl_target(page, id, &vm.title);
         self.sync_source_active();
+        if refresh && self.detail_art_url == vm.art_url {
+            return;
+        }
+        // Tazelemede kapak değiştiyse yenisi gelene kadar eskisi kalır.
         self.detail_art_url = vm.art_url.clone();
+        if vm.art_url.is_empty() {
+            d.set_has_art(false);
+        }
         if !vm.art_url.is_empty() {
             let k = (vm.art_url, LARGE_ART_PX);
             if let Some(img) = self.art.get(&k) {
@@ -3889,7 +3985,7 @@ impl PagesCtl {
     }
 
     fn artist_stats_current(&self, seq: u64) -> bool {
-        seq == self.route_gen && self.route.0 == Page::Artist
+        seq == self.page_gen && self.route.0 == Page::Artist
     }
 
     /// Sayfa çizildikten sonra: yerel sayılar ve önbellek Store iş parçacığında, ağ sayıları
@@ -3901,7 +3997,7 @@ impl PagesCtl {
         subscribers: Option<u64>,
         top_titles: Vec<String>,
     ) {
-        let seq = self.route_gen;
+        let seq = self.page_gen;
         self.artist_stats = ArtistStatsVm {
             youtube_subscribers: subscribers,
             ..Default::default()
@@ -4212,7 +4308,7 @@ impl PagesCtl {
         };
         let Some(ui) = self.ui() else { return };
         let want = !ui.global::<DetailState>().get_pinned();
-        let seq = self.route_gen;
+        let seq = self.page_gen;
         self.store(move |st| {
             match st.set_pinned(kind, &key, want) {
                 Ok(()) => {
@@ -4229,7 +4325,7 @@ impl PagesCtl {
                         );
                     }
                     post_pages(move |p| {
-                        if seq == p.route_gen
+                        if seq == p.page_gen
                             && let Some(ui) = p.ui()
                         {
                             ui.global::<DetailState>().set_pinned(want);
@@ -4346,11 +4442,67 @@ impl PagesCtl {
     fn publish_playlist_selection(&self) {
         if let Some(ui) = self.ui() {
             let d = ui.global::<DetailState>();
-            d.set_selected(vec_model(
-                self.playlist_selection.mask(self.playlist_row_count()),
-            ));
+            let mask = self.playlist_selection.mask(self.playlist_row_count());
+            if !d.get_selected().iter().eq(mask.iter().copied()) {
+                d.set_selected(vec_model(mask));
+            }
             d.set_selected_count(self.playlist_selection.rows().len() as i32);
         }
+    }
+
+    /// Açık listedeki satırların kimlikleri: satır kimliği varsa o, yoksa şarkı ve kaçıncı kez
+    /// geçtiği.
+    fn detail_row_ids(&self) -> Vec<String> {
+        let tracks = self.lists.get("detail").map_or(&[][..], Vec::as_slice);
+        let uids: Vec<Option<&str>> = match (&self.local_view, &self.account_rows) {
+            (Some(v), _) if self.local_playlist_id().is_some() => {
+                v.rows.iter().map(|r| Some(r.entry_uid.as_str())).collect()
+            }
+            (_, Some(a)) => a.rows.iter().map(|(_, u)| u.as_deref()).collect(),
+            _ => Vec::new(),
+        };
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if let Some(uid) = uids.get(i).copied().flatten().filter(|u| !u.is_empty()) {
+                    return format!("u:{uid}");
+                }
+                let key = track_key(t);
+                let n = seen.entry(key.clone()).or_default();
+                *n += 1;
+                format!("{n}:{key}")
+            })
+            .collect()
+    }
+
+    /// Seçili satırlar kimlikleriyle: liste tazelenince aynı şarkılar seçili kalır.
+    fn selected_ids(&self) -> (HashSet<String>, Option<String>) {
+        if self.playlist_selection.rows().is_empty() {
+            return Default::default();
+        }
+        let ids = self.detail_row_ids();
+        (
+            self.playlist_selection
+                .rows()
+                .iter()
+                .filter_map(|i| ids.get(*i).cloned())
+                .collect(),
+            self.playlist_selection
+                .anchor()
+                .and_then(|i| ids.get(i).cloned()),
+        )
+    }
+
+    fn restore_selected(&mut self, (held, anchor): (HashSet<String>, Option<String>)) {
+        if !held.is_empty() {
+            let ids = self.detail_row_ids();
+            let rows = (0..ids.len()).filter(|i| held.contains(&ids[*i]));
+            let anchor = anchor.and_then(|a| ids.iter().position(|i| *i == a));
+            self.playlist_selection.restore(rows.collect(), anchor);
+        }
+        self.publish_playlist_selection();
     }
 
     fn playlist_row_count(&self) -> usize {
@@ -4392,6 +4544,7 @@ impl PagesCtl {
                 d.set_sort_descending(descending);
             }
             let (page, id) = self.route.clone();
+            self.detail_shown = None;
             self.show_detail(page, &id, vm);
             return;
         }
@@ -4405,6 +4558,7 @@ impl PagesCtl {
         let sort = PlaylistSort { field, descending };
         view.sort = sort;
         self.playlist_selection.clear();
+        self.detail_shown = None;
         self.show_local_playlist();
         self.store(move |st| {
             if let Err(err) = st.set(&sort_setting(id), &sort) {
@@ -4500,6 +4654,8 @@ impl PagesCtl {
     fn reload_detail(&mut self) {
         if matches!(self.route.0, Page::Album | Page::Artist | Page::Playlist) {
             let (page, id) = self.route.clone();
+            // Önceki yüklemenin geç gelen yanıtı bunu ezmesin.
+            self.route_gen += 1;
             self.load_detail(page, &id);
         }
     }
@@ -7376,6 +7532,7 @@ fn wire(ui: &AppWindow) {
             if let Some(ui) = p.ui() {
                 let l = ui.global::<LibraryState>();
                 l.set_offline_only(!l.get_offline_only());
+                p.offline_shown = None;
                 p.offline_seq += 1;
                 let id = p.route.1.clone();
                 p.load_library(&id);
@@ -8211,6 +8368,9 @@ fn pin_first(tracks: &mut Vec<Track>, pin: Track) {
         None => tracks.insert(0, pin),
     }
 }
+
+#[cfg(all(test, not(target_os = "android")))]
+mod detail_refresh_tests;
 
 #[cfg(test)]
 mod linked_song_tests {

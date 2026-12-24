@@ -859,12 +859,20 @@ export component PhoneNowPlaying inherits Rectangle {
                     accessible-role: button;
                     accessible-label: r.title + ", " + r.artist;
                     accessible-action-default => { NowState.play-related(i); }
-                    related-art := Image {
+                    // Hafif modda kart kapağının köşeleri resme işlenmiş gelir (kenarın 8/152'si):
+                    // resim biraz taşırılır; üstte kutunun köşesi görünür, altta kapak düz biter.
+                    related-art := Rectangle {
                         y: 0px;
-                        source: r.art;
-                        width: 100%;
                         height: 128px;
-                        image-fit: ImageFit.cover;
+                        clip: true;
+                        Image {
+                            x: (parent.width - self.width) / 2;
+                            y: 0px;
+                            width: 136px;
+                            height: 136px;
+                            source: r.art;
+                            image-fit: ImageFit.cover;
+                        }
                     }
                     related-title := Text {
                         x: 8px;

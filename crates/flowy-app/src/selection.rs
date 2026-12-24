@@ -42,6 +42,16 @@ impl Selection {
         &self.rows
     }
 
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Satırları liste değiştikten sonraki yerleriyle yeniden kurar.
+    pub fn restore(&mut self, rows: BTreeSet<usize>, anchor: Option<usize>) {
+        self.rows = rows;
+        self.anchor = anchor;
+    }
+
     pub fn mask(&self, count: usize) -> Vec<bool> {
         (0..count).map(|i| self.rows.contains(&i)).collect()
     }

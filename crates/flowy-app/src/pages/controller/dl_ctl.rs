@@ -583,7 +583,15 @@ impl PagesCtl {
         }
         let d = ui.global::<DownloadsState>();
         d.set_status(if items.is_empty() { 3 } else { 1 });
-        d.set_items(vec_model(items));
+        let ids = |v: &mut dyn Iterator<Item = DownloadItem>| -> Vec<String> {
+            v.map(|r| format!("{}:{}", r.kind, r.id)).collect()
+        };
+        let shown = d.get_items();
+        let old = ids(&mut shown.iter());
+        let new = ids(&mut items.iter().cloned());
+        if crate::pages::row_sync::sync(&shown, old, items.clone(), new).is_none() {
+            d.set_items(vec_model(items));
+        }
         self.dl.lib = entries;
         self.dl.lib_keys = keys;
         self.refresh_lib_header();

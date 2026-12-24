@@ -633,6 +633,8 @@ export component TrackListPage inherits Rectangle {
     if DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         x: Phone.active ? 0px : Theme.sp-16;
         changed content-y => { root.scroll-offset = self.content-y; }
+        property <int> open-seq: DetailState.open-seq;
+        changed open-seq => { self.content-y = 0px; }
         property <bool> filter-open: DetailState.filter-open;
         changed filter-open => { if self.filter-open { self.ensure-row-visible(0, ScrollBehavior.instant); } }
         property <int> focus-tick: Pages.focus-tick;

@@ -1529,12 +1529,13 @@ fn now_playing_scrolled(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
     } else {
         panic!("söz önizlemesi bulunamadı");
     }
-    // Keşfet: kapak kutunun tepesindedir, şarkı adının altına girmez.
+    // Keşfet: kapak kutunun tepesindedir, şarkı adının altına girmez. Kapaklar telefondaki gibi
+    // köşeleri işlenmiş kart kapağıdır.
     let related = now.get_related();
     let item = |title: &str, hue: u8| RelatedItem {
         title: title.into(),
         artist: "Örnek Sanatçı".into(),
-        art: cover(hue),
+        art: to_image(&flowy_app::images::light_cover(&cover_rgba(hue), 96, 5)),
         art_url: "".into(),
     };
     now.set_related(model(vec![item("Benzer şarkı", 1), item("Öteki şarkı", 3)]));

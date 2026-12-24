@@ -513,6 +513,28 @@ fn sized_thumb_rewrites_google_sizes_only() {
     assert_eq!(sized_thumb(odd, 480), odd);
 }
 
+/// Telefondaki Keşfet kapağı kart boyutunda istenir; elde yalnız küçük adres varsa sunucudan
+/// büyüğü istenir, yeterince büyüğü varsa ana sayfayla aynı adres kullanılır.
+#[test]
+fn related_covers_ask_for_the_card_size() {
+    use flowy_app::pages::{PHONE_CARD_ART_PX, panel_art_url_at};
+    use flowy_plugin_api::Thumbnail;
+    let t = |w: u32| Thumbnail {
+        url: format!("https://lh3.googleusercontent.com/a=w{w}-h{w}-l90-rj"),
+        width: w,
+        height: w,
+    };
+    assert_eq!(
+        panel_art_url_at(&[t(60), t(120)], PHONE_CARD_ART_PX),
+        "https://lh3.googleusercontent.com/a=w512-h512-l90-rj"
+    );
+    assert_eq!(
+        panel_art_url_at(&[t(120), t(544)], PHONE_CARD_ART_PX),
+        "https://lh3.googleusercontent.com/a=w544-h544-l90-rj"
+    );
+    assert_eq!(panel_art_url_at(&[], PHONE_CARD_ART_PX), "");
+}
+
 #[test]
 fn now_art_prefers_high_resolution() {
     use flowy_app::pages::now_art_urls;

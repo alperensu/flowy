@@ -24,6 +24,8 @@ export component ArtistPage inherits Rectangle {
     }
 
     if DetailState.status == 1: AutoFlickable {
+        property <int> open-seq: DetailState.open-seq;
+        changed open-seq => { self.content-y = 0px; }
         content-height: body.preferred-height;
         // Fareyle basılı kaydırma kapalı: şarkılar ve kartlar sürüklenir.
         mouse-drag-pan-enabled: false;

@@ -114,7 +114,7 @@ impl PagesCtl {
                 }
             }
             let Ok(Some(rec)) = rx.store().lan_host(&host) else {
-                post_pages(move |p| p.detail_failed(seq, "Bu bilgisayarla bağlantı artık yok."));
+                post_pages(move |p| p.detail_gone(seq, "Bu bilgisayarla bağlantı artık yok."));
                 return;
             };
             let mut uids: Option<Vec<Option<String>>> = None;
@@ -195,6 +195,7 @@ impl PagesCtl {
             self.lan_dl.entry(k).or_insert(v);
         }
         let Some(ui) = self.ui() else { return };
+        let held = self.selected_ids();
         let total = tracks.len();
         let account_status = super::super::devices::service()
             .map(|s| crate::account_edit::status_line(s.receiver().store(), &rec.host_id))
@@ -269,6 +270,7 @@ impl PagesCtl {
             }),
             _ => None,
         };
+        self.restore_selected(held);
         // Telefondan düzenlenebilen hesap listesi: başlıkta "…" menüsü (ad değiştir, sil).
         let editable = view_is_playlist
             && PlaylistRoute::parse(&self.route.1).is_some_and(|r| {
@@ -305,10 +307,9 @@ impl PagesCtl {
             self.load_lan_cards();
         }
         if self.route.0 == Page::Playlist
-            && let Some(PlaylistRoute::Lan { host, view }) = PlaylistRoute::parse(&self.route.1)
+            && let Some(PlaylistRoute::Lan { .. }) = PlaylistRoute::parse(&self.route.1)
         {
-            let seq = self.route_gen;
-            self.load_lan_page(seq, host, view);
+            self.reload_detail();
         }
     }
 

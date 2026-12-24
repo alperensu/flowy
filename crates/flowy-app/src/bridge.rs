@@ -329,6 +329,14 @@ impl Default for ShellPrefs {
 /// Kapak zemini kapalıyken tam ekran sözler için istenen bulanık zeminin boyutu.
 const FULLSCREEN_BG_PX: u32 = 400;
 
+/// Sıra panelinin satırlarını günceller: açık panelde kaydırma ve görünen şarkılar yerinde kalır.
+pub(crate) fn show_queue(s: &crate::AppState, old: &[Track], new: &[Track], items: Vec<QueueItem>) {
+    let keys = |v: &[Track]| v.iter().map(track_key).collect::<Vec<_>>();
+    if crate::pages::row_sync::sync(&s.get_queue(), keys(old), items.clone(), keys(new)).is_none() {
+        s.set_queue(ModelRc::new(VecModel::from(items)));
+    }
+}
+
 /// UI iş parçacığındaki köprü durumu.
 struct UndoToast {
     until: Instant,
@@ -1191,7 +1199,7 @@ impl Shell {
                     self.publish_undo_toast();
                 }
                 self.queue_manual = manual.min(tracks.len());
-                self.queue_tracks = tracks.clone();
+                let old_tracks = std::mem::replace(&mut self.queue_tracks, tracks.clone());
                 self.queue_recommended = recommended.clone();
                 self.clear_queue_selection();
                 let items: Vec<QueueItem> = tracks
@@ -1210,7 +1218,7 @@ impl Shell {
                 let manual = manual.min(items.len());
                 self.state(|s| {
                     s.set_queue_model_tick(s.get_queue_model_tick().wrapping_add(1));
-                    s.set_queue(ModelRc::new(VecModel::from(items)));
+                    show_queue(s, &old_tracks, &tracks, items);
                     s.set_queue_manual(manual as i32);
                 });
                 self.publish_queue_filter();

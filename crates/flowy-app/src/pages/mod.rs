@@ -20,6 +20,7 @@ pub mod personal;
 mod playlist;
 mod profile_sync;
 mod prompts;
+pub(crate) mod row_sync;
 pub mod search;
 pub mod settings;
 pub mod share;
@@ -317,7 +318,6 @@ pub fn plain_lyric_lines(s: &str) -> Vec<SharedString> {
         .collect()
 }
 
-/// Satır küçük resmi URL'si.
 /// Şimdi çalıyor kartlarındaki (benzer şarkılar) kapak boyutu: telefonda büyük kart kapağı,
 /// masaüstünde satır boyutu.
 pub fn panel_art_px() -> u32 {
@@ -329,7 +329,21 @@ pub fn panel_art_px() -> u32 {
 }
 
 pub fn panel_art_url(t: &Track) -> SharedString {
-    thumb_url(&t.thumbnails, panel_art_px())
+    panel_art_url_at(&t.thumbnails, panel_art_px())
+}
+
+/// `px` boyutundaki kapağın adresi: listede yeterince büyüğü varsa o (ana sayfa kartlarıyla
+/// ortak), yoksa sunucudan bu boyut istenir.
+pub fn panel_art_url_at(thumbs: &[Thumbnail], px: u32) -> SharedString {
+    best_thumbnail(thumbs, px)
+        .map(|t| {
+            if t.width < px {
+                sized_thumb(&t.url, px).into()
+            } else {
+                t.url.as_str().into()
+            }
+        })
+        .unwrap_or_default()
 }
 
 pub fn row_art_url(t: &Track) -> SharedString {
