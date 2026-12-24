@@ -391,7 +391,7 @@ impl Shared {
                     "range request cancelled or timed out".into(),
                 ));
             }
-            match self.fetch_once(start, end_inclusive, range_only) {
+            match self.fetch_once(start, end_inclusive, range_only, stopped) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
                 Err(e @ RangeError::Protocol(_)) if e.to_string().contains("untrusted") => {
@@ -420,15 +420,18 @@ impl Shared {
         start: u64,
         end_inclusive: u64,
         range_only: bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Fetched, RangeError> {
+        let given_up = || self.cancel.load(Ordering::SeqCst) || stopped();
         let mut renewals = 0;
         loop {
             let address = self.address.lock().unwrap().clone();
             match self.fetch_at(&address, start, end_inclusive, range_only) {
                 Err(RangeError::Expired) => {
                     if renewals < MAX_RENEWALS
-                        && !self.cancel.load(Ordering::SeqCst)
-                        && self.renew(&address.issued)
+                        && !given_up()
+                        && self.renew(&address.issued, &given_up)
+                        && !given_up()
                     {
                         renewals += 1;
                         continue;
@@ -443,13 +446,13 @@ impl Shared {
 
     /// Swaps the refused address for a new one of the same file. True if there is one to try
     /// (also when another request of this stream has just done it).
-    fn renew(&self, refused: &str) -> bool {
+    fn renew(&self, refused: &str, given_up: &dyn Fn() -> bool) -> bool {
         if self.address.lock().unwrap().issued != refused {
             return true;
         }
         let Some(issued) = self
             .rewriter
-            .renew(refused)
+            .renew(refused, given_up)
             .filter(|u| u != refused && allowed_rewrite(&self.origin, u))
         else {
             return false;
@@ -668,7 +671,7 @@ impl RangeReader {
                     .as_ref()
                     .is_some_and(|c| c.total() == Some(n) && c.has_chunk(0));
                 if prime && n > 0 && !held {
-                    let first = shared.fetch_once(0, (n - 1).min(CHUNK - 1), true)?;
+                    let first = shared.fetch_once(0, (n - 1).min(CHUNK - 1), true, &never)?;
                     ready.insert(0, first.data);
                 }
                 n
@@ -676,7 +679,7 @@ impl RangeReader {
             None => {
                 // Unknown size: the first Range response tells us the total length.
                 let f = if prime {
-                    shared.fetch_once(0, CHUNK - 1, true)?
+                    shared.fetch_once(0, CHUNK - 1, true, &never)?
                 } else {
                     shared.fetch(0, CHUNK - 1, std::time::Instant::now() + DEFAULT_WAIT)?
                 };

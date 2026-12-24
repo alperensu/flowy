@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use common::{Behavior, fixture_named, pattern, serve, stream};
 use flowy_audio::cache::{
-    AudioCache, CacheKey, CacheListener, NoListener, fetch_to_cache, finish, format_of,
+    AudioCache, CacheKey, CacheListener, FillError, NoListener, fetch_to_cache, finish, format_of,
     is_disk_full, prefetch,
 };
 use flowy_audio::decoder::TrackSource;
 use flowy_audio::mixer::FrameSource;
 use flowy_audio::range_reader::{CHUNK, RangeReader, default_client};
-use flowy_plugin_api::NoRewrite;
+use flowy_plugin_api::{NoRewrite, UrlRewriter};
 
 #[derive(Default)]
 struct Recorder {
@@ -49,6 +49,54 @@ fn key_stem_is_hash_and_format_comes_from_itag() {
     assert_eq!(format_of("https://x/y"), "0");
     assert!(is_disk_full(&std::io::Error::from_raw_os_error(112)));
     assert!(!is_disk_full(&std::io::Error::other("x")));
+}
+
+/// Every address is refused; the job is cancelled while the provider looks for the first one.
+struct CancelsOnRenew {
+    cancel: AtomicBool,
+    renewals: AtomicUsize,
+}
+
+impl UrlRewriter for CancelsOnRenew {
+    fn rewrite(&self, url: &str) -> String {
+        url.to_string()
+    }
+    fn failover(&self, _url: &str) -> Option<String> {
+        None
+    }
+    fn remember(&self, _from_host: &str, _to_host: &str) {}
+    fn renew(&self, url: &str, _cancelled: &dyn Fn() -> bool) -> Option<String> {
+        self.renewals.fetch_add(1, Ordering::SeqCst);
+        self.cancel.store(true, Ordering::SeqCst);
+        Some(format!("{url}x"))
+    }
+}
+
+#[test]
+fn a_cancelled_download_asks_for_no_further_address() {
+    let srv = serve(Vec::new(), Behavior::Forbidden);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let rw = Arc::new(CancelsOnRenew {
+        cancel: AtomicBool::new(false),
+        renewals: AtomicUsize::new(0),
+    });
+    let e = fetch_to_cache(
+        default_client(),
+        &stream(srv.url("/a.m4a"), Some(CHUNK * 2)),
+        rw.clone(),
+        &cache.entry(&key("t")),
+        &rw.cancel,
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    assert!(matches!(e, FillError::Cancelled), "{e}");
+    assert_eq!(rw.renewals.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        srv.hits.load(Ordering::SeqCst),
+        1,
+        "no request after the cancel"
+    );
 }
 
 #[test]

@@ -303,21 +303,27 @@ impl UrlRewriter for StreamSource {
     }
     /// Yalnız bu kaynağın verdiği, süresi dolmamış adresler yenilenir; hesap (TV) ve yt-dlp
     /// adresleri burada bilinmez.
-    fn renew(&self, url: &str) -> Option<String> {
+    fn renew(&self, url: &str, cancelled: &dyn Fn() -> bool) -> Option<String> {
         if expired(url) {
             return None;
         }
         let (video_id, generation) = self.issue_of(url)?;
         let _one = self.renewing.lock().unwrap_or_else(|e| e.into_inner());
-        tokio::runtime::Builder::new_current_thread()
+        // Sıra beklenirken okuyucu kapanmış veya iş iptal edilmiş olabilir.
+        if cancelled() {
+            return None;
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .ok()?
-            .block_on(with_timeout(
-                RENEW_TIMEOUT,
-                self.renewed(url, &video_id, generation),
-            ))
-            .ok()
+            .ok()?;
+        let renewed = rt.block_on(with_timeout(
+            RENEW_TIMEOUT,
+            self.renewed(url, &video_id, generation),
+        ));
+        // Olağan kapanış, takılan bir DNS sorgusunu kilit elde beklerdi.
+        rt.shutdown_background();
+        renewed.ok()
     }
 }
 

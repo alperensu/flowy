@@ -16,6 +16,8 @@ struct World {
     players: AtomicUsize,
     refusals: AtomicUsize,
     requests: AtomicUsize,
+    /// Kimlik isteği ardında takılan bir engelleyici iş (DNS sorgusu gibi) bırakır.
+    hangs: AtomicBool,
 }
 
 struct FakeWeb(Arc<World>);
@@ -23,6 +25,10 @@ struct FakeWeb(Arc<World>);
 #[async_trait]
 impl Web for FakeWeb {
     async fn scrape(&self) -> ProviderResult<String> {
+        if self.0.hangs.load(Ordering::SeqCst) {
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(5)));
+            tokio::task::yield_now().await;
+        }
         let n = self.0.scrapes.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(format!("k{n}"))
     }
@@ -89,6 +95,7 @@ fn world(limited: usize) -> (Arc<World>, Arc<StreamSource>) {
         players: AtomicUsize::new(0),
         refusals: AtomicUsize::new(0),
         requests: AtomicUsize::new(0),
+        hangs: AtomicBool::new(false),
     });
     let served = w.clone();
     std::thread::spawn(move || serve(&server, &served));
@@ -170,7 +177,7 @@ fn many_refusals_at_once_replace_the_visitor_once() {
         for song in &songs {
             t.spawn(|| {
                 gate.wait();
-                let new = s.renew(&song.url).unwrap();
+                let new = s.renew(&song.url, &|| false).unwrap();
                 assert!(new.contains("/k2/"), "{new}");
             });
         }
@@ -185,7 +192,7 @@ fn a_late_refusal_of_an_old_visitor_keeps_the_new_one() {
     let (w, s) = world(1);
     let (a, b) = (resolve(&s, "a"), resolve(&s, "b"));
     for url in [&a.url, &b.url, &a.url] {
-        assert!(s.renew(url).unwrap().contains("/k2/"));
+        assert!(s.renew(url, &|| false).unwrap().contains("/k2/"));
     }
     assert_eq!(count(&w.scrapes), 2);
     assert_eq!(s.visitor_at(Instant::now()).unwrap().id, "k2");
@@ -228,11 +235,31 @@ fn expired_and_foreign_addresses_are_not_renewed() {
     let (w, s) = world(1);
     let old = resolve(&s, "a").url.replace("9999999999", "1000");
     s.state().issued[0].urls.push(old.clone());
-    assert_eq!(s.renew(&old), None);
+    assert_eq!(s.renew(&old, &|| false), None);
     // Hesap (TV) ve yt-dlp adresleri bu kaynaktan çıkmaz.
-    assert_eq!(s.renew("https://rr1.googlevideo.com/x?itag=140"), None);
+    let foreign = "https://rr1.googlevideo.com/x?itag=140";
+    assert_eq!(s.renew(foreign, &|| false), None);
     assert_eq!(count(&w.scrapes), 1);
     assert_eq!(s.visitor_at(Instant::now()).unwrap().id, "k1");
+}
+
+#[test]
+fn a_cancelled_reader_spends_no_new_visitor() {
+    let (w, s) = world(1);
+    let song = resolve(&s, "a");
+    assert_eq!(s.renew(&song.url, &|| true), None);
+    assert_eq!(count(&w.scrapes), 1);
+    assert_eq!(s.visitor_at(Instant::now()).unwrap().id, "k1");
+}
+
+#[test]
+fn a_hanging_lookup_does_not_hold_the_renewal() {
+    let (w, s) = world(1);
+    let song = resolve(&s, "a");
+    w.hangs.store(true, Ordering::SeqCst);
+    let began = Instant::now();
+    assert!(s.renew(&song.url, &|| false).is_some());
+    assert!(began.elapsed() < Duration::from_secs(3));
 }
 
 #[test]

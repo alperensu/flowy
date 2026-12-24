@@ -5,8 +5,8 @@ pub trait UrlRewriter: Send + Sync {
     fn remember(&self, from_host: &str, to_host: &str);
     /// The server refused `url` (HTTP 403/410). Returns another address of the very same file
     /// to go on with, or `None` when there is none. Called off the async runtime; may block on
-    /// the network.
-    fn renew(&self, _url: &str) -> Option<String> {
+    /// the network, and does nothing once `cancelled` says nobody waits for the answer.
+    fn renew(&self, _url: &str, _cancelled: &dyn Fn() -> bool) -> Option<String> {
         None
     }
 }
