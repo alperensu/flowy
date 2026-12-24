@@ -568,6 +568,24 @@ export component SearchPage inherits Rectangle {
                         count: SearchState.local-tracks.length;
                         show-album: !root.narrow;
                     }
+                    // Yalnız yerel dosyalar listeleniyor: ağ bekleniyor ya da yanıt vermedi.
+                    if i == SearchState.local-tracks.length - 1 && SearchState.more-status >= 2: HorizontalLayout {
+                        alignment: center;
+                        padding-top: Theme.sp-16;
+                        padding-bottom: Theme.sp-24;
+                        spacing: Theme.sp-12;
+                        Text {
+                            text: SearchState.more-status == 2 ? @tr("Daha fazla şarkı aranıyor…") : @tr("Daha fazla sonuç alınamadı.");
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                        if SearchState.more-status == 3: PillButton {
+                            width: self.min-width;
+                            text: @tr("Yeniden dene");
+                            clicked => { SearchState.more(); }
+                        }
+                    }
                 }
             }
             if SearchState.tab == 1 && SearchState.artists.length > 0: CardGrid {

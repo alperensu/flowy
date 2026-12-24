@@ -874,12 +874,7 @@ fn library_revision_sql() -> String {
         // that hides nothing changes no list.
         ("mirror", "lan_like_notes", "INSERT", "NEW.hidden = 1"),
         ("mirror", "lan_like_notes", "DELETE", "OLD.hidden = 1"),
-        (
-            "mirror",
-            "lan_like_notes",
-            "UPDATE OF hidden",
-            "NEW.hidden <> OLD.hidden",
-        ),
+        ("mirror", "lan_like_notes", "UPDATE OF hidden", ""),
         ("muted", "blocked_tracks", "INSERT", ""),
         ("muted", "blocked_tracks", "DELETE", ""),
         ("muted", "home_hidden_artists", "INSERT", ""),
@@ -900,10 +895,22 @@ fn library_revision_sql() -> String {
     }
     for (source, table, event, when) in triggers {
         let kind = event[..3].to_lowercase();
-        let when = if when.is_empty() {
+        let mut conditions: Vec<String> = Vec::new();
+        if !when.is_empty() {
+            conditions.push(format!("({when})"));
+        }
+        // Such a trigger also fires when a column is written with the value it already has.
+        if let Some(columns) = event.strip_prefix("UPDATE OF ") {
+            let changed: Vec<String> = columns
+                .split(", ")
+                .map(|c| format!("NEW.{c} IS NOT OLD.{c}"))
+                .collect();
+            conditions.push(format!("({})", changed.join(" OR ")));
+        }
+        let when = if conditions.is_empty() {
             String::new()
         } else {
-            format!("WHEN {when}")
+            format!("WHEN {}", conditions.join(" AND "))
         };
         // A faulty trigger can be replaced later under a new number (`library_rev2_…`).
         sql.push_str(&format!(

@@ -173,7 +173,7 @@ impl PagesCtl {
         }
         let q = s.get_result_query().to_string();
         // Kutudaki metin değiştiyse eski sorgu artık istenmiyor.
-        if !(status == 4 || (status == 2 && more == 3))
+        if !(status == 4 || (status == 2 && (more == 3 || (more == 0 && self.search_failed))))
             || crate::pages::search::debounce_key(&s.get_text()).as_deref() != Some(q.as_str())
         {
             return;
@@ -283,10 +283,13 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
         let own_shown = self.search_own_shown == seq;
+        // Ağ yokken yerel dosyaların açılmıştı: geç gelen sonuç o listeden çıkarmaz.
+        let on_local = s.get_status() == 2 && s.get_tab() == super::local_ctl::LOCAL_TAB;
         match res {
             Ok((mut r, top)) => {
                 self.search_shown = seq;
                 self.search_net_back = 0;
+                self.search_failed = false;
                 let pinned = self
                     .pinned_search_track
                     .take_if(|(pin_seq, _)| *pin_seq == seq)
@@ -303,6 +306,9 @@ impl PagesCtl {
                     self.append_search_results(r);
                 } else {
                     self.show_search_results(r, top, focus_first);
+                    if on_local && s.get_local_count() > 0 {
+                        s.set_tab(super::local_ctl::LOCAL_TAB);
+                    }
                 }
             }
             Err(e) => {
@@ -711,6 +717,33 @@ mod tests {
         p.search_done(p.search_gen, failed(), false);
         assert_eq!(s.get_status(), 4);
         assert_eq!(back(p), 1);
+        // Yalnız yerel dosyalar eşleşti: liste sonunda yeniden denenebilir, bağlantı dönünce de
+        // sürer; gelen sonuç kullanıcıyı açık listeden çıkarmaz.
+        let local_tab = super::super::local_ctl::LOCAL_TAB;
+        p.search_submit("lodos".into());
+        s.set_local_count(1);
+        s.set_status(1);
+        let seq = p.search_gen;
+        p.search_done(seq, failed(), false);
+        assert_eq!((s.get_status(), s.get_more_status()), (2, 3));
+        assert_eq!(s.get_tab(), local_tab);
+        assert!(p.search_failed);
+        assert_eq!(back(p), 1);
+        s.set_more_status(0);
+        assert_eq!(back(p), 1);
+        let net = results(&[("n1", "Lodos", "Yabancı")]);
+        p.search_done(seq, Ok((net, TopKind::Song)), false);
+        assert_eq!((ids(p), s.get_tab()), (vec!["n1"], local_tab));
+        assert_eq!((s.get_more_status(), back(p)), (1, 0));
+        // Servis hiç yokken yerel sonuç sonradan geldi.
+        p.search_submit("lodos".into());
+        assert_eq!(s.get_status(), 4);
+        s.set_local_count(1);
+        p.adopt_local_results();
+        assert_eq!((s.get_status(), s.get_more_status()), (2, 3));
+        assert!(p.search_failed);
+        s.set_local_count(0);
+        s.set_tab(0);
         // Düşen "daha fazla" isteği de.
         let seq = start(p);
         p.search_shown = seq;

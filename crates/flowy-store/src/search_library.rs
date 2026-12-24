@@ -1681,6 +1681,28 @@ mod tests {
             Arc::ptr_eq(&first, &s.search_library(NOW_MS)),
             "hiçbir şeyi gizlemeyen not dizini yeniletmez"
         );
+        // The computer answers "nothing changed": the same values are written again.
+        let count = || s.library_state().unwrap().0;
+        let generation = "33333333-3333-4333-8333-333333333333";
+        s.lan_account_rebase(HOSTS[0], 5, generation).unwrap();
+        let before = count();
+        s.lan_account_rebase(HOSTS[0], 5, generation).unwrap();
+        s.conn()
+            .execute_batch(
+                "UPDATE lan_hosts SET active_snapshot = active_snapshot,
+                     device_applied_seq = device_applied_seq, account_home = account_home;
+                 UPDATE lan_like_notes SET hidden = hidden;",
+            )
+            .unwrap();
+        assert_eq!(count(), before);
+        s.lan_account_rebase(HOSTS[0], 6, generation).unwrap();
+        assert_ne!(count(), before, "gerçek değişiklik sayılır");
+        // `NULL` to a value is a change, too.
+        let before = count();
+        s.conn()
+            .execute("UPDATE lan_hosts SET active_snapshot = NULL", [])
+            .unwrap();
+        assert_ne!(count(), before);
     }
 
     #[test]
