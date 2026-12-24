@@ -538,6 +538,11 @@ export global DownloadsState {
 export global DetailState {
     in-out property <bool> filter-open;
     in-out property <string> filter-query;
+    // Aramaya uyan şarkı sayısı (`sidebar-matches` kuralıyla); ikinci değer listenin boyudur:
+    // liste değişince yeniden sayılır.
+    pure callback filter-hits(string, int) -> int;
+    // Telefon: sayfanın üst kenarındaki renk; durum çubuğunun arkası bununla boyanır.
+    in-out property <color> edge-color;
     callback export-menu(length, length);
     // "album" | "artist" | "playlist" | "liked"
     in-out property <string> kind;

@@ -501,6 +501,11 @@ pub struct PagesCtl {
     home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
+    /// Kapağın istendiği adres ve boyut. Aynı adresin başka boydaki sonucu (satır, kart)
+    /// kapağın yerine geçmez.
+    detail_art_req: (String, u32),
+    /// Telefon: büyük liste kapağı (`phone_detail_art`).
+    phone_art: bool,
     /// Ana sayfadaki akıllı listeler ve kapakları (şarkı sayısı yetmeyenler yok).
     home_smart: Vec<SmartEntry>,
     /// Sanatçı sayfasının dinleyici sayıları (tembel yüklenir).
@@ -1089,6 +1094,8 @@ impl PagesCtl {
             detail_cache: VecDeque::new(),
             artist_stats: ArtistStatsVm::default(),
             detail_art_url: String::new(),
+            detail_art_req: Default::default(),
+            phone_art: cfg!(target_os = "android"),
             home_smart: Vec::new(),
             detail_source: None,
             detail_recency: HashMap::new(),
@@ -1615,6 +1622,16 @@ impl PagesCtl {
         self.pending.remove(&k);
         if k.1 == NOW_ART_PX {
             // Tek büyük görsel: ArtCache'e girmez (küçük resimleri taşırmasın).
+            if k == self.detail_art_req {
+                match &res.buffer {
+                    Some(buf) => self.show_detail_art(Image::from_rgba8(buf.clone()), res.accent),
+                    None => {
+                        // Büyüğü alınamadı (çevrimdışı): her zamanki boy denenir.
+                        self.detail_art_req = (self.detail_art_url.clone(), LARGE_ART_PX);
+                        self.request_detail_art();
+                    }
+                }
+            }
             if k.0 != self.now_art_url {
                 return;
             }
@@ -1641,17 +1658,31 @@ impl PagesCtl {
         self.apply_art(&k.0, k.1, &img, res.accent);
     }
 
+    fn show_detail_art(&self, img: Image, accent: Option<(u8, u8, u8)>) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        d.set_art(img);
+        d.set_has_art(true);
+        if let Some(a) = accent {
+            d.set_tint(rgb(a));
+        }
+    }
+
+    fn request_detail_art(&mut self) {
+        let k = self.detail_art_req.clone();
+        if let Some(img) = self.art.get(&k) {
+            self.show_detail_art(img, None);
+        } else if let Some(t) = &self.thumbs {
+            t.request(&k.0, k.1);
+        }
+    }
+
     fn apply_art(&mut self, url: &str, px: u32, img: &Image, accent: Option<(u8, u8, u8)>) {
         let Some(ui) = self.ui() else { return };
         self.apply_panel_art(&ui, url, px, img);
         if px == LARGE_ART_PX {
-            if url == self.detail_art_url {
-                let d = ui.global::<DetailState>();
-                d.set_art(img.clone());
-                d.set_has_art(true);
-                if let Some(a) = accent {
-                    d.set_tint(rgb(a));
-                }
+            if self.detail_art_req == (url.to_string(), px) {
+                self.show_detail_art(img.clone(), accent);
             }
             return;
         }
@@ -3189,6 +3220,22 @@ impl PagesCtl {
     }
 
     /// Açık hesap listesinin "…" menüsü: yeniden adlandır, sil.
+    /// Açık sayfanın kart menüsündeki türü ve kimliği (başlıktaki "…").
+    fn detail_card(&self) -> Option<(&'static str, String)> {
+        let (page, id) = &self.route;
+        match page {
+            Page::Album => Some(("album", id.clone())),
+            Page::Playlist => match PlaylistRoute::parse(id)? {
+                PlaylistRoute::Local(n) => Some(("local", n.to_string())),
+                PlaylistRoute::Liked => Some(("liked", id.clone())),
+                PlaylistRoute::Smart(_) => Some(("smart", id.clone())),
+                PlaylistRoute::Remote(rid) => Some(("playlist", rid)),
+                PlaylistRoute::LocalLibrary | PlaylistRoute::Lan { .. } => None,
+            },
+            _ => None,
+        }
+    }
+
     fn account_list_menu(&mut self, x: f32, y: f32) {
         let Some((_, playlist)) = self.account_playlist_route() else {
             return;
@@ -3520,6 +3567,7 @@ impl PagesCtl {
         self.detail_pin = None;
         self.detail_meta = None;
         self.detail_art_url.clear();
+        self.detail_art_req = Default::default();
         d.set_status(0);
         d.set_title(SharedString::new());
         d.set_tracks(vec_model(Vec::new()));
@@ -3950,16 +3998,15 @@ impl PagesCtl {
         self.detail_art_url = vm.art_url.clone();
         if vm.art_url.is_empty() {
             d.set_has_art(false);
+            self.detail_art_req = Default::default();
+            return;
         }
-        if !vm.art_url.is_empty() {
-            let k = (vm.art_url, LARGE_ART_PX);
-            if let Some(img) = self.art.get(&k) {
-                d.set_art(img);
-                d.set_has_art(true);
-            } else if let Some(t) = &self.thumbs {
-                t.request(&k.0, k.1);
-            }
-        }
+        self.detail_art_req = if self.phone_art && page != Page::Artist {
+            super::phone_detail_art(&vm.art_url)
+        } else {
+            (vm.art_url, LARGE_ART_PX)
+        };
+        self.request_detail_art();
     }
 
     // --- Sanatçı dinleyici sayıları ---
@@ -7517,10 +7564,7 @@ fn wire(ui: &AppWindow) {
     ps.on_close(|| with_pages(|p| p.palette_close()));
 
     let l = ui.global::<LibraryState>();
-    l.on_sidebar_matches(|title, subtitle, query| {
-        let q = query.to_lowercase();
-        title.to_lowercase().contains(&q) || subtitle.to_lowercase().contains(&q)
-    });
+    wire_list_search(ui);
     l.on_density_committed(|n| {
         with_pages(|p| {
             let n = crate::pages::settings::library_density(n.max(0) as u32);
@@ -7714,11 +7758,11 @@ fn wire(ui: &AppWindow) {
                 p.account_list_menu(x, y);
                 return;
             }
-            if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
+            if let (Some((kind, id)), Some(ui)) = (p.detail_card(), p.ui()) {
                 let d = ui.global::<DetailState>();
                 let card = CardItem {
-                    kind: "local".into(),
-                    id: n.to_string().into(),
+                    kind: kind.into(),
+                    id: id.into(),
                     title: d.get_title(),
                     pinned: d.get_pinned(),
                     ..Default::default()
@@ -8369,8 +8413,30 @@ fn pin_first(tracks: &mut Vec<Track>, pin: Track) {
     }
 }
 
+/// Listede ve kenar çubuğunda arama: büyük/küçük harf ve Türkçe I/İ fark etmez.
+fn wire_list_search(ui: &AppWindow) {
+    fn matches(title: &str, rest: &str, query: &str) -> bool {
+        let q = menu_ctl::fold(query);
+        menu_ctl::fold(title).contains(&q) || menu_ctl::fold(rest).contains(&q)
+    }
+    ui.global::<LibraryState>()
+        .on_sidebar_matches(|title, rest, query| matches(&title, &rest, &query));
+    let weak = ui.as_weak();
+    ui.global::<DetailState>().on_filter_hits(move |query, _| {
+        let Some(ui) = weak.upgrade() else { return 0 };
+        ui.global::<DetailState>()
+            .get_tracks()
+            .iter()
+            .filter(|r| matches(&r.title, &format!("{} {}", r.artist, r.album), &query))
+            .count() as i32
+    });
+}
+
 #[cfg(all(test, not(target_os = "android")))]
 mod detail_refresh_tests;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod phone_list_tests;
 
 #[cfg(test)]
 mod linked_song_tests {

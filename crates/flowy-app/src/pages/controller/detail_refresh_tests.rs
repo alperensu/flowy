@@ -10,7 +10,7 @@ use slint::{LogicalPosition, LogicalSize};
 
 use super::*;
 
-const LIKED: &str = crate::pages::LIKED_ROUTE;
+pub(super) const LIKED: &str = crate::pages::LIKED_ROUTE;
 const OTHER: &str = "PLbaska";
 
 fn song(n: usize) -> Track {
@@ -27,24 +27,25 @@ fn song(n: usize) -> Track {
     }
 }
 
-fn songs(n: usize) -> Vec<Track> {
+pub(super) fn songs(n: usize) -> Vec<Track> {
     (0..n).map(song).collect()
 }
 
-struct Rig {
-    ui: crate::AppWindow,
-    p: PagesCtl,
+pub(super) struct Rig {
+    pub(super) ui: crate::AppWindow,
+    pub(super) p: PagesCtl,
     _jobs: crossbeam_channel::Receiver<crate::StoreJob>,
 }
 
 impl Rig {
-    fn open(tracks: Vec<Track>) -> Rig {
+    pub(super) fn open(tracks: Vec<Track>) -> Rig {
         i_slint_backend_testing::init_no_event_loop();
         let ui = crate::AppWindow::new().unwrap();
         ui.window().set_size(LogicalSize::new(390.0, 844.0));
         ui.global::<crate::Phone>().set_enabled(true);
         ui.show().unwrap();
         assert!(ui.global::<crate::Phone>().get_active(), "telefon düzeni");
+        wire_list_search(&ui);
         let (tx, jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
         let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
         ui.global::<AppState>().set_page(Page::Playlist);
@@ -57,19 +58,19 @@ impl Rig {
     }
 
     /// Yanıt geldi.
-    fn arrive(&mut self, tracks: Vec<Track>) {
+    pub(super) fn arrive(&mut self, tracks: Vec<Track>) {
         let vm = local_vm("Çalma listesi", "Beğenilen şarkılar", tracks);
         self.p.detail_loaded(self.p.route_gen, Page::Playlist, vm);
         self.settle();
     }
 
-    fn settle(&self) {
+    pub(super) fn settle(&self) {
         for _ in 0..4 {
             mock_elapsed_time(Duration::from_millis(120));
         }
     }
 
-    fn scroll(&self, down: f32) {
+    pub(super) fn scroll(&self, down: f32) {
         self.ui
             .window()
             .dispatch_event(WindowEvent::PointerScrolled {
@@ -81,7 +82,7 @@ impl Rig {
     }
 
     /// Ekranın ortasındaki şarkı satırları (yukarıdan aşağı): ad ve y.
-    fn rows(&self) -> Vec<(String, f32)> {
+    pub(super) fn rows(&self) -> Vec<(String, f32)> {
         let mut out: Vec<(String, f32)> = ElementQuery::from_root(&self.ui)
             .match_descendants()
             .match_predicate(|h: &ElementHandle| {
@@ -101,12 +102,12 @@ impl Rig {
         out
     }
 
-    fn first(&self) -> (String, f32) {
+    pub(super) fn first(&self) -> (String, f32) {
         self.rows().first().cloned().expect("görünen satır yok")
     }
 
     /// Tazeleme başlar; yanıt gelene kadar ekrandaki hiçbir şey değişmez.
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         let before = self.rows();
         assert!(!before.is_empty());
         let title = self.ui.global::<DetailState>().get_title();
@@ -199,6 +200,7 @@ fn a_refresh_keeps_the_sorting_the_search_and_the_selection() {
     let d = r.ui.global::<DetailState>();
     d.set_filter_open(true);
     d.set_filter_query("Şarkı".into());
+    r.settle();
 
     r.refresh();
     // 055 silindi, 900 eklendi.

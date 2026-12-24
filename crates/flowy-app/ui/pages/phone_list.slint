@@ -1,0 +1,799 @@
+import { ListView, AutoFlickable } from "../components/autoscroll.slint";
+import { Theme, Motion } from "../theme.slint";
+import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState } from "../state.slint";
+import { EmptyState, TrackTableRow, SkeletonBar, TextField } from "../components/page_parts.slint";
+import { PlayButton } from "../components/buttons.slint";
+import { ProgressRing } from "../components/download.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { DetailCover } from "../components/detail_cover.slint";
+import { LocalFilesState } from "local_files.slint";
+import { EnrichState, EnrichPanel } from "../components/enrich.slint";
+
+// Telefon liste sayfası (çalma listesi, Beğenilenler, albüm, bilgisayardaki listeler, akıllı ve
+// yerel listeler). Kapak büyük ve ortada, altında ad, bilgi satırı, düğmeler, çipler ve
+// şarkılar. En üstteyken aşağı çekince (ya da "Listede ara" çipiyle) arama kutusu açılır.
+
+global PhoneList {
+    out property <length> bar-h: 56px;
+    // Arama açıkken liste bu kadar aşağı iner: üst çubuk + kutu.
+    out property <length> search-h: 116px;
+    // Satırların kapağıyla aynı kenar boşluğu.
+    out property <length> edge: 20px;
+    out property <length> chips-h: 44px;
+
+    out property <bool> can-sort: DetailState.tracks.length > 0
+        && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib");
+    out property <bool> has-menu: DetailState.status == 1 && DetailState.kind != "locallib"
+        && (DetailState.kind != "lanhost" || DetailState.account-edit);
+    out property <bool> has-chips: DetailState.tracks.length > 0 || DetailState.local || DetailState.account-edit;
+    // Boş "Yerel müzik" sayfasında çalacak şey yok.
+    out property <bool> has-actions: DetailState.kind != "locallib" || DetailState.tracks.length > 0;
+    out property <bool> playing: DetailState.source-active && AppState.now.playing;
+    out property <bool> can-play: DetailState.tracks.length > 0 || DetailState.source-active;
+
+    // Yerel müzik varsayılan olarak en yeniyi üstte gösterir, diğer listeler artan sıradadır.
+    out property <bool> sorted: DetailState.sort-field != 0
+        || DetailState.sort-descending != (DetailState.kind == "locallib");
+    out property <[string]> sort-names: DetailState.kind == "locallib"
+        ? [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm")]
+        : [DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")];
+
+    public function sort-sheet() {
+        let way = DetailState.sort-descending ? 1 : 0;
+        if DetailState.kind == "locallib" {
+            OptionSheet.show-split("detail-sort", @tr("Sırala"), [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 4, way);
+        } else {
+            OptionSheet.show-split("detail-sort", @tr("Sırala"), [DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 5, way);
+        }
+    }
+    public function sort-pick(i: int) {
+        let n = DetailState.kind == "locallib" ? 4 : 5;
+        if i < n {
+            DetailState.change-sort(i, DetailState.sort-descending);
+        } else {
+            DetailState.change-sort(DetailState.sort-field, i == n + 1);
+        }
+    }
+}
+
+// Yuvarlak simge düğmesi: `plate` verilirse arkasında daire (kapağın üstünde yüzen düğmeler).
+component RoundButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> size: 48px;
+    in property <length> icon-size: 24px;
+    in property <color> plate: transparent;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    // >= 0: simge yerine ilerleme halkası (0: belirsiz).
+    in property <float> ring: -1;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    opacity: root.enabled ? 1 : 0.4;
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.plate;
+        transform-scale: ta.pressed ? 0.92 : 1.0;
+        animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+        Rectangle {
+            border-radius: self.height / 2;
+            background: ta.pressed ? Theme.pressed : transparent;
+        }
+        if root.ring < 0: Image {
+            width: root.icon-size;
+            height: root.icon-size;
+            source: root.icon;
+            colorize: root.active ? Theme.accent : Theme.text;
+        }
+        if root.ring >= 0: ProgressRing {
+            width: root.icon-size;
+            height: root.icon-size;
+            progress: root.ring;
+            indeterminate: root.ring <= 0.001;
+            tint: Theme.accent;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+// Simgeli çip: görünen hap 36 px, dokunma alanı satır boyu (44 px).
+component ActionChip inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: PhoneList.chips-h;
+    width: min(260px, row.preferred-width);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        height: 36px;
+        border-radius: 18px;
+        background: root.active ? Theme.accent.with-alpha(ta.pressed ? 0.34 : 0.24) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+        row := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 16px;
+            spacing: 8px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                height: 16px;
+                source: root.icon;
+                colorize: root.active ? Theme.accent : Theme.text;
+            }
+            Text {
+                text: root.text;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: root.active ? Theme.accent : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    KeyFocus {
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+// Şarkıların hemen üstündeki tek satır çip şeridi. Kaydırmayı sayfadaki tek hareket tanıyıcı
+// yürütür (`shift`): iç içe kaydırma alanı olsaydı eğik bir hareket sayfayı kaydırırdı.
+component ChipStrip inherits Rectangle {
+    in property <length> shift;
+    out property <length> overflow: max(0px, strip.preferred-width - root.width);
+    callback search();
+    height: PhoneList.chips-h;
+    clip: true;
+    strip := HorizontalLayout {
+        x: root.shift;
+        width: self.preferred-width;
+        padding-left: PhoneList.edge;
+        padding-right: PhoneList.edge;
+        spacing: 8px;
+        if PhoneList.can-sort: ActionChip {
+            icon: @image-url("../icons/arrow-down-up.svg");
+            text: @tr("Sırala") + ": " + PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)] + (DetailState.sort-descending ? " ↓" : " ↑");
+            active: PhoneList.sorted;
+            clicked => { PhoneList.sort-sheet(); }
+        }
+        if DetailState.tracks.length > 0: ActionChip {
+            icon: @image-url("../icons/search.svg");
+            text: @tr("Listede ara");
+            clicked => { root.search(); }
+        }
+        if DetailState.resume-label != "" && DetailState.tracks.length > 0: ActionChip {
+            icon: @image-url("../icons/play.svg");
+            text: DetailState.resume-label;
+            clicked => { DetailState.resume(); }
+        }
+        if DetailState.local || DetailState.account-edit: ActionChip {
+            icon: @image-url("../icons/pencil.svg");
+            text: @tr("Yeniden adlandır");
+            clicked => { DetailState.rename(); }
+        }
+        if DetailState.local && DetailState.tracks.length > 0: ActionChip {
+            icon: @image-url("../icons/sparkles.svg");
+            text: @tr("Listeyi zenginleştir");
+            clicked => { EnrichState.start(); }
+        }
+        if DetailState.local && DetailState.tracks.length > 0: ActionChip {
+            icon: @image-url("../icons/copy.svg");
+            text: @tr("Yinelenenleri bul");
+            clicked => { DetailState.find-duplicates(); }
+        }
+        if DetailState.kind == "locallib": ActionChip {
+            icon: @image-url("../icons/folder-plus.svg");
+            text: @tr("Klasör ekle");
+            clicked => { LocalFilesState.add-folder(); }
+        }
+        if DetailState.kind == "locallib": ActionChip {
+            icon: @image-url("../icons/repeat.svg");
+            text: @tr("Yeniden tara");
+            clicked => { LocalFilesState.rescan-all(); }
+        }
+    }
+    // Kesilen çip kenarda söner: devamı olduğu görülür.
+    Rectangle {
+        x: root.width - self.width;
+        width: 40px;
+        visible: root.shift > -root.overflow + 1px && root.overflow > 1px;
+        background: @linear-gradient(90deg, Theme.bg.with-alpha(0) 0%, Theme.bg.with-alpha(0.92) 100%);
+    }
+    Rectangle {
+        x: 0px;
+        width: 40px;
+        visible: root.shift < -1px;
+        background: @linear-gradient(90deg, Theme.bg.with-alpha(0.92) 0%, Theme.bg.with-alpha(0) 100%);
+    }
+}
+
+// Sayfa başlığı. Dikeyde kapak üstte ortada, yatayda solda. Ölçüler sayfa boyundandır.
+component ListHeader inherits Rectangle {
+    in property <length> page-w;
+    in property <length> page-h;
+    in property <length> chips-shift;
+    callback search();
+
+    property <bool> wide: root.page-w > root.page-h;
+    property <length> art: root.wide ? clamp(root.page-h * 0.6, 96px, 220px) : max(140px, min(root.page-w * 0.65, root.page-h * 0.42, 420px));
+    property <length> text-x: root.wide ? 64px + root.art + 24px : PhoneList.edge;
+    property <length> text-w: root.page-w - root.text-x - (root.wide ? 64px : PhoneList.edge);
+    property <length> info-y: root.wide ? 12px : 12px + root.art + 20px;
+    property <length> actions-y: root.info-y + info.height + 10px;
+    property <length> actions-end: PhoneList.has-actions ? root.actions-y + 56px : root.info-y + info.height;
+    // Sayfanın kullandığı sınırlar (başlığın üst kenarına göre).
+    out property <length> title-end: root.info-y + title.height;
+    out property <length> play-end: root.actions-end;
+    out property <length> chips-y: max(root.actions-end, root.wide ? 12px + root.art : 0px) + 12px;
+    out property <length> chips-overflow: chips.overflow;
+
+    width: root.page-w;
+    height: root.chips-y + (PhoneList.has-chips ? PhoneList.chips-h + 8px : 0px);
+
+    DetailCover {
+        x: root.wide ? 64px : (root.page-w - self.width) / 2;
+        y: 12px;
+        size: root.art;
+    }
+
+    // Tek satırın yüksekliği (başlık en çok iki satır).
+    line := Text {
+        visible: false;
+        accessible-role: none;
+        text: "Ağ";
+        font-family: Theme.font-display;
+        font-size: root.wide ? Theme.fs-24 : Theme.fs-28;
+        font-weight: 700;
+    }
+    info := VerticalLayout {
+        x: root.text-x;
+        y: root.info-y;
+        width: root.text-w;
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 4px;
+        title := Text {
+            text: DetailState.title;
+            font-family: Theme.font-display;
+            font-size: line.font-size;
+            font-weight: 700;
+            letter-spacing: -0.4px;
+            color: Theme.text;
+            wrap: word-wrap;
+            overflow: elide;
+            height: min(self.preferred-height, 2 * line.preferred-height + 1px);
+        }
+        if DetailState.subtitle != "": Text {
+            property <bool> link: DetailState.kind == "album" && DetailState.artist-id != "";
+            text: DetailState.subtitle;
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: self.link ? Theme.text : Theme.text-2;
+            wrap: word-wrap;
+            overflow: elide;
+            height: min(self.preferred-height, 3 * line.preferred-height);
+            TouchArea {
+                y: -8px;
+                height: parent.height + 16px;
+                enabled: parent.link;
+                clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
+        }
+        Text {
+            text: DetailState.eyebrow + (DetailState.eyebrow != "" && DetailState.meta != "" ? " · " : "") + DetailState.meta;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+            overflow: elide;
+            height: min(self.preferred-height, 2 * line.preferred-height);
+        }
+        // "Bu liste zevkimi etkilemesin" açık.
+        if DetailState.taste-off: HorizontalLayout {
+            spacing: 6px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../icons/ban.svg");
+                width: 13px;
+                height: 13px;
+                colorize: Theme.text-2;
+            }
+            Text {
+                text: @tr("Zevkimi etkilemiyor");
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                accessible-role: AccessibleRole.text;
+                accessible-label: @tr("Bu liste zevkini etkilemiyor");
+                horizontal-stretch: 1;
+            }
+        }
+    }
+
+    if PhoneList.has-actions: Rectangle {
+        // Simgenin sol kenarı metinle hizalı (düğme 48, simge 24).
+        x: root.text-x - 12px;
+        y: root.actions-y;
+        width: root.text-w + 12px;
+        height: 56px;
+        HorizontalLayout {
+            x: 0px;
+            y: 4px;
+            height: 48px;
+            width: min(self.preferred-width, parent.width - 124px);
+            spacing: 4px;
+            if DetailState.dl-visible: RoundButton {
+                icon: DetailState.dl-state == 2 ? @image-url("../icons/circle-check.svg")
+                    : DetailState.dl-state == 3 ? @image-url("../icons/pause.svg")
+                    : DetailState.dl-state == 4 ? @image-url("../icons/circle-alert.svg")
+                    : @image-url("../icons/download.svg");
+                ring: DetailState.dl-state == 1 ? DetailState.dl-progress : -1;
+                active: DetailState.dl-state == 2;
+                label: DetailState.dl-label;
+                clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+            if DetailState.can-pin: RoundButton {
+                icon: DetailState.pinned ? @image-url("../icons/pin-fill.svg") : @image-url("../icons/pin.svg");
+                active: DetailState.pinned;
+                label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Sabitle");
+                clicked => { DetailState.toggle-pin(); }
+            }
+            // İniyor / duraklatıldı / hata: durum yazıyla da söylenir.
+            if DetailState.dl-visible && (DetailState.dl-state == 1 || DetailState.dl-state >= 3): Text {
+                text: DetailState.dl-label;
+                font-size: Theme.fs-13;
+                color: DetailState.dl-state == 4 ? Theme.danger : Theme.text-2;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+                horizontal-stretch: 1;
+            }
+        }
+        RoundButton {
+            x: parent.width - 56px - 12px - self.width;
+            y: 4px;
+            icon: @image-url("../icons/shuffle.svg");
+            label: @tr("Karıştırarak çal");
+            enabled: DetailState.tracks.length > 1;
+            clicked => { DetailState.shuffle-all(); }
+        }
+        PlayButton {
+            x: parent.width - self.width;
+            y: 0px;
+            width: 56px;
+            height: 56px;
+            border-radius: 28px;
+            glyph: 22px;
+            playing: PhoneList.playing;
+            enabled: PhoneList.can-play;
+            clicked => { DetailState.play-all(); }
+        }
+    }
+
+    chips := ChipStrip {
+        visible: PhoneList.has-chips;
+        x: 0px;
+        y: root.chips-y;
+        width: root.page-w;
+        shift: root.chips-shift;
+        search => { root.search(); }
+    }
+}
+
+// Yüklenirken: sayfayla aynı biçimde iskelet.
+component ListSkeleton inherits Rectangle {
+    property <bool> wide: root.width > root.height;
+    property <length> art: root.wide ? clamp(root.height * 0.6, 96px, 220px) : max(140px, min(root.width * 0.65, root.height * 0.42, 420px));
+    property <length> text-x: root.wide ? 64px + root.art + 24px : PhoneList.edge;
+    property <length> text-y: root.wide ? 16px : 12px + root.art + 24px;
+    property <length> rows-y: root.wide ? root.art + 80px : root.text-y + 188px;
+    clip: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: @tr("Yükleniyor");
+    SkeletonBar {
+        x: root.wide ? 64px : (root.width - self.width) / 2;
+        y: 12px;
+        width: root.art;
+        height: root.art;
+        border-radius: Theme.r-cover-l;
+    }
+    SkeletonBar { x: root.text-x; y: root.text-y; width: root.width * 0.52; height: 28px; }
+    SkeletonBar { x: root.text-x; y: root.text-y + 42px; width: root.width * 0.34; height: 12px; }
+    SkeletonBar { x: root.text-x; y: root.text-y + 76px; width: 32px; height: 32px; }
+    SkeletonBar { x: root.width - self.width - PhoneList.edge; y: root.text-y + 64px; width: 56px; height: 56px; border-radius: 28px; }
+    if !root.wide: SkeletonBar { x: root.text-x; y: root.text-y + 136px; width: 176px; height: 36px; border-radius: 18px; }
+    for i in 6: Rectangle {
+        x: PhoneList.edge;
+        y: root.rows-y + i * 68px;
+        width: root.width - 2 * PhoneList.edge;
+        height: 68px;
+        SkeletonBar { x: 0px; y: 7px; width: 54px; height: 54px; border-radius: 6px; }
+        SkeletonBar { x: 66px; y: 18px; width: 190px - mod(i, 3) * 34px; height: 12px; }
+        SkeletonBar { x: 66px; y: 40px; width: 110px - mod(i, 2) * 26px; height: 10px; }
+    }
+}
+
+export component PhoneTrackList inherits Rectangle {
+    in property <string> empty-title;
+    in property <string> empty-body;
+    in property <string> empty-action;
+    callback empty-act;
+
+    property <bool> filled: DetailState.status == 1 && DetailState.tracks.length > 0;
+    property <bool> narrow: root.width < 760px;
+
+    // --- Arama ---
+    // Parmakla çekilen miktar (yalnız çekerken) ve listenin o anki inişi.
+    property <bool> pulling;
+    property <length> pull;
+    property <bool> search-open: root.filled && DetailState.filter-open;
+    property <length> reveal: root.pulling ? root.pull : root.search-open ? PhoneList.search-h : 0px;
+    animate reveal { duration: root.pulling ? 0ms : Motion.base; easing: Motion.ease; }
+    property <bool> field-focus;
+    changed search-open => { if !root.search-open { root.field-focus = false; } }
+    // Yazarken başlık çekilir: sonuçlar klavyenin üstünde hemen görünür.
+    property <bool> searching: root.search-open && (root.field-focus || DetailState.filter-query != "");
+    changed searching => { lv.content-y = 0px; }
+    property <int> hits: root.searching && DetailState.filter-query != "" ? DetailState.filter-hits(DetailState.filter-query, DetailState.tracks.length) : 1;
+
+    function open-search() {
+        lv.content-y = 0px;
+        DetailState.filter-open = true;
+    }
+    function close-search() {
+        DetailState.filter-query = "";
+        DetailState.filter-open = false;
+        AppState.restore-focus();
+    }
+
+    // --- Başlık ölçüleri ve kaydırma ---
+    property <length> title-end: 100000px;
+    property <length> play-end: 100000px;
+    property <length> chips-y: 100000px;
+    property <length> chips-overflow;
+    // Şeridin konumu burada durur: başlık satırı ekrandan çıkıp yeniden kurulsa da kaybolmaz.
+    property <length> chips-x;
+    property <length> chips-shift: clamp(root.chips-x, -root.chips-overflow, 0px);
+    property <length> chips-start;
+    property <length> chips-last;
+    property <length> chips-step;
+    property <bool> chips-drag;
+    animate chips-x { duration: root.chips-drag ? 0ms : Motion.base; easing: Motion.ease; }
+    property <length> scrolled: max(0px, -(root.filled ? lv.content-y : empty.content-y));
+    property <bool> title-gone: DetailState.status == 1 && root.scrolled > max(8px, root.title-end - PhoneList.bar-h);
+    property <bool> play-gone: DetailState.status == 1 && root.scrolled > root.play-end - PhoneList.bar-h;
+    property <bool> bar-solid: root.title-gone && !root.searching;
+
+    // Boş ve kutuya dokunulmamış arama, liste yukarı kaydırılınca kapanır.
+    changed scrolled => {
+        if root.scrolled > 12px && DetailState.filter-open && !root.searching && !root.pulling {
+            DetailState.filter-open = false;
+        }
+    }
+    property <int> open-seq: DetailState.open-seq;
+    changed open-seq => {
+        lv.content-y = 0px;
+        root.chips-x = 0px;
+    }
+    property <int> focus-tick: Pages.focus-tick;
+    changed focus-tick => {
+        if Pages.focus-pending && Pages.focus-list == "detail" {
+            lv.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
+        }
+    }
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "detail-sort" {
+            PhoneList.sort-pick(OptionSheet.pick-index);
+        }
+    }
+
+    // --- Kapak rengi ---
+    // Üstte kapağın rengi, düğmelere doğru zemine karışır. Kapağı olmayan listede nötr.
+    property <bool> liked-tile: DetailState.kind == "liked" && !DetailState.has-art;
+    property <bool> has-tint: DetailState.tint.alpha > 0 || root.liked-tile;
+    // Vurgu rengi açıktır (okunur olsun diye); zeminde aynı tonun koyusu kullanılır.
+    property <color> hue: root.liked-tile ? #7b6cf0 : DetailState.tint;
+    property <color> tint: !root.has-tint ? Theme.text : Theme.light ? root.hue : root.hue.darker(0.6);
+    property <float> tint-a: DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
+    animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
+    property <length> tint-h: root.reveal + (root.searching ? 60px : root.play-end < 100000px ? root.play-end : root.height * 0.75);
+    property <color> bar-color: Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
+    // Durum çubuğunun arkası (app.slint) sayfanın üst kenarıyla aynı renktedir.
+    property <color> edge: root.bar-solid ? root.bar-color : root.tint.with-alpha(root.tint-a * max(0, 1 - root.scrolled / root.tint-h));
+    changed edge => { DetailState.edge-color = root.edge; }
+    init => { DetailState.edge-color = root.edge; }
+
+    Rectangle {
+        x: 0px;
+        y: -min(root.scrolled, root.tint-h);
+        width: root.width;
+        height: root.tint-h;
+        background: @linear-gradient(180deg, root.tint.with-alpha(root.tint-a) 0%, root.tint.with-alpha(0) 100%);
+    }
+
+    // --- İçerik ---
+    if DetailState.status == 0: ListSkeleton { }
+
+    if DetailState.status == 2: EmptyState {
+        icon: @image-url("../icons/wifi-off.svg");
+        title: @tr("Yüklenemedi");
+        body: DetailState.message;
+        action: @tr("Yeniden dene");
+        act => { DetailState.retry(); }
+    }
+
+    // Boş liste: aynı başlık, altında öneriler ya da açıklama.
+    empty := AutoFlickable {
+        visible: DetailState.status == 1 && DetailState.tracks.length == 0;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        mouse-drag-pan-enabled: true;
+        content-height: empty-column.preferred-height;
+        empty-column := VerticalLayout {
+            width: root.width;
+            if empty.visible: head := ListHeader {
+                page-w: root.width;
+                page-h: root.height;
+                function report() {
+                    root.title-end = self.title-end;
+                    root.play-end = self.play-end;
+                }
+                init => { self.report(); }
+                changed title-end => { self.report(); }
+                changed play-end => { self.report(); }
+            }
+            if empty.visible && DetailState.local && EnrichState.status != 0: HorizontalLayout {
+                padding-left: PhoneList.edge;
+                padding-right: PhoneList.edge;
+                EnrichPanel { }
+            }
+            if empty.visible && (!DetailState.local || EnrichState.status != 2): EmptyState {
+                icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
+                title: root.empty-title;
+                body: root.empty-body;
+                action: root.empty-action;
+                act => { root.empty-act(); }
+            }
+        }
+    }
+
+    // Tek hareket tanıyıcı: en üstteyken aşağı çekme aramayı açar, çip şeridinde yatay hareket
+    // şeridi kaydırır. Kalan her hareket olduğu gibi listeye gider.
+    gesture := SwipeGestureHandler {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        enabled: root.filled;
+        // 0 karar yok, 1 arama, 2 çipler.
+        property <int> mode;
+        property <length> dx: self.current-position.x - self.pressed-position.x;
+        property <length> dy: self.current-position.y - self.pressed-position.y;
+        property <length> band: root.reveal + lv.content-y + root.chips-y;
+        property <bool> on-chips: !root.searching && root.chips-overflow > 0px
+            && self.pressed-position.y >= self.band && self.pressed-position.y < self.band + PhoneList.chips-h;
+        property <bool> can-pull: lv.content-y >= 0px && !DetailState.filter-open;
+        handle-swipe-down: self.can-pull;
+        handle-swipe-left: self.on-chips;
+        handle-swipe-right: self.on-chips;
+        moved => {
+            if !self.swiping {
+                return;
+            }
+            if self.mode == 0 {
+                if self.on-chips && (!self.can-pull || abs(self.dx) > self.dy) {
+                    self.mode = 2;
+                    root.chips-start = root.chips-shift;
+                    root.chips-last = self.dx;
+                    root.chips-drag = true;
+                } else {
+                    self.mode = 1;
+                    root.pull = 0px;
+                    root.pulling = true;
+                }
+            }
+            if self.mode == 2 {
+                root.chips-step = self.dx - root.chips-last;
+                root.chips-last = self.dx;
+                root.chips-x = clamp(root.chips-start + self.dx, -root.chips-overflow, 0px);
+            } else {
+                // Tanıma eşiğinden (8 px) sonra parmağı izler; kutu tam açılınca ağırlaşır.
+                let d = max(0px, self.dy - 8px);
+                root.pull = d <= PhoneList.search-h ? d : PhoneList.search-h + min(40px, (d - PhoneList.search-h) * 0.25);
+            }
+        }
+        function finish(done: bool) {
+            if self.mode == 2 {
+                root.chips-drag = false;
+                if done {
+                    // Bırakınca son hızla biraz daha akar.
+                    root.chips-x = clamp(root.chips-shift + root.chips-step * 8, -root.chips-overflow, 0px);
+                }
+            } else if self.mode == 1 {
+                if done && root.pull >= PhoneList.search-h / 2 {
+                    DetailState.filter-open = true;
+                }
+                root.pulling = false;
+            }
+            self.mode = 0;
+        }
+        swiped => { self.finish(true); }
+        cancelled => { self.finish(false); }
+
+        lv := ListView {
+            visible: root.filled;
+            x: 0px;
+            y: root.reveal;
+            width: root.width;
+            height: root.height - root.reveal;
+            mouse-drag-pan-enabled: true;
+            for t[i] in DetailState.tracks: VerticalLayout {
+                if i == 0 && !root.searching: ListHeader {
+                    page-w: root.width;
+                    page-h: root.height;
+                    chips-shift: root.chips-shift;
+                    search => { root.open-search(); }
+                    function report() {
+                        root.title-end = self.title-end;
+                        root.play-end = self.play-end;
+                        root.chips-y = self.chips-y;
+                        root.chips-overflow = self.chips-overflow;
+                    }
+                    init => { self.report(); }
+                    changed title-end => { self.report(); }
+                    changed play-end => { self.report(); }
+                    changed chips-y => { self.report(); }
+                    changed chips-overflow => { self.report(); }
+                }
+                if i == 0 && !root.searching && DetailState.local && EnrichState.status != 0: HorizontalLayout {
+                    padding-left: PhoneList.edge;
+                    padding-right: PhoneList.edge;
+                    EnrichPanel { }
+                }
+                if !root.searching || DetailState.filter-query == "" || LibraryState.sidebar-matches(t.title, t.artist + " " + t.album, DetailState.filter-query): HorizontalLayout {
+                    TrackTableRow {
+                        track: t;
+                        list: "detail";
+                        index: i;
+                        count: DetailState.tracks.length;
+                        show-plays: !root.narrow && DetailState.has-plays;
+                        selectable: DetailState.selectable;
+                        selected: DetailState.selectable && i < DetailState.selected.length && DetailState.selected[i];
+                        reorderable: DetailState.reorderable && !root.searching;
+                        clip-top: lv.absolute-position.y;
+                        clip-bottom: lv.absolute-position.y + lv.visible-height;
+                        show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
+                    }
+                }
+                if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-16; }
+            }
+        }
+    }
+
+    if root.searching && root.hits == 0: EmptyState {
+        y: root.reveal;
+        height: min(root.height - root.reveal, 260px);
+        icon: @image-url("../icons/search-x.svg");
+        title: @tr("Bu listede eşleşen şarkı yok");
+    }
+
+    // --- Arama kutusu ---
+    // Listenin üstünden iner; açıkken üst çubuğun altında sabittir.
+    if root.filled && root.reveal > 1px: Rectangle {
+        x: PhoneList.edge - 4px;
+        y: root.reveal - 52px;
+        width: root.width - 2 * self.x;
+        height: 44px;
+        opacity: clamp((root.reveal - 60px) / 40px, 0, 1);
+        TextField {
+            x: 0px;
+            width: parent.width - (root.searching ? 48px : 0px);
+            icon: @image-url("../icons/search.svg");
+            placeholder: @tr("Listede ara");
+            text <=> DetailState.filter-query;
+            changed has-focus => { root.field-focus = self.has-focus; }
+        }
+        if root.searching: RoundButton {
+            x: parent.width - self.width + 4px;
+            y: -2px;
+            icon: @image-url("../icons/x.svg");
+            icon-size: 22px;
+            label: @tr("Aramayı kapat");
+            clicked => { root.close-search(); }
+        }
+    }
+
+    // --- Üst çubuk ---
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: PhoneList.bar-h;
+        opacity: root.bar-solid ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        background: root.bar-color;
+        TouchArea { }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.text.with-alpha(0.08);
+        }
+    }
+    property <color> plate: root.bar-solid ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : #00000052;
+    RoundButton {
+        x: 8px;
+        y: 6px;
+        size: 44px;
+        icon: @image-url("../icons/chevron-left.svg");
+        label: @tr("Geri");
+        plate: root.plate;
+        clicked => {
+            if AppState.can-go-back {
+                AppState.go-back();
+            } else {
+                AppState.navigate(Page.home, "");
+            }
+        }
+    }
+    Text {
+        property <bool> shown: root.title-gone || root.searching;
+        x: 60px;
+        y: 0px;
+        width: root.width - self.x - 60px - (bar-play.shown ? 48px : 0px);
+        height: PhoneList.bar-h;
+        visible: self.opacity > 0.01;
+        text: DetailState.title;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        font-size: Theme.fs-17;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    bar-play := PlayButton {
+        property <bool> shown: (root.play-gone || root.searching) && PhoneList.has-actions;
+        x: root.width - self.width - (PhoneList.has-menu ? 56px : 12px);
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        glyph: 16px;
+        playing: PhoneList.playing;
+        enabled: self.shown && PhoneList.can-play;
+        visible: self.shown;
+        clicked => { DetailState.play-all(); }
+    }
+    if PhoneList.has-menu: RoundButton {
+        x: root.width - self.width - 8px;
+        y: 6px;
+        size: 44px;
+        icon: @image-url("../icons/ellipsis.svg");
+        label: @tr("Diğer seçenekler");
+        plate: root.plate;
+        clicked => {
+            MenuState.keyboard = false;
+            DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height);
+        }
+    }
+}

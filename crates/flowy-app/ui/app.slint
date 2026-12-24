@@ -358,6 +358,11 @@ export component AppWindow inherits Window {
                 } else if Phone.active && router.page == Page.settings && SettingsState.phone-section != -1 {
                     // Ayarlar bölüm sayfası: Geri kategori listesine döner.
                     SettingsState.phone-section = -1;
+                } else if Phone.active && DetailState.filter-open && (AppState.page == Page.playlist || AppState.page == Page.album) {
+                    // Listedeki arama açık: Geri önce onu kapatır.
+                    DetailState.filter-query = "";
+                    DetailState.filter-open = false;
+                    root.restore-focus();
                 } else if AppState.can-go-back {
                     AppState.go-back();
                 } else {
@@ -549,6 +554,17 @@ export component AppWindow inherits Window {
             b: AppState.bg-b;
             show-b: AppState.bg-show-b;
             has-image: AppState.has-bg;
+        }
+
+        // Telefon: liste sayfasının kapak rengi durum çubuğunun arkasına uzanır.
+        if root.phone && !NowState.fullscreen: Rectangle {
+            x: root.content-x;
+            y: 0;
+            width: root.width - self.x;
+            height: root.safe-top;
+            background: DetailState.edge-color;
+            opacity: AppState.page == Page.playlist || AppState.page == Page.album ? 1 : 0;
+            animate opacity { duration: Motion.pages; easing: Motion.ease; }
         }
 
         router := Router {
