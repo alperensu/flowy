@@ -353,6 +353,9 @@ pub struct Controller {
     skips: u32,
     /// Expiry re-resolves used for the current track.
     expiries: usize,
+    /// Where the current track stopped because its stream could not be loaded any more: Play
+    /// continues there instead of at the start. 0 after every track change.
+    failed_at_ms: u64,
     /// Playback since the last expiry reload (resets the counter at 30 s).
     played_since_expiry: u64,
     /// Bumped for every Load, expiry reload and new track (guards in-flight preloads).
@@ -816,6 +819,7 @@ impl Controller {
             deferred_seek: None,
             skips: 0,
             expiries: 0,
+            failed_at_ms: 0,
             played_since_expiry: 0,
             preload_epoch: 0,
             preload_seq: 0,
@@ -3333,7 +3337,7 @@ impl Controller {
                 if want && self.queue.current().is_some() {
                     self.restored_awaiting_play = false;
                     self.skips = 0;
-                    self.enter_current(true);
+                    self.enter_current_at(true, true, self.failed_at_ms);
                     self.set_desired(true);
                 } else if !want && self.desired_playing == Some(true) {
                     // Autoplay is still resolving: the tap cancels it (the load arrives paused);
@@ -3396,7 +3400,7 @@ impl Controller {
                     self.restored_awaiting_play = false;
                     // A manual retry starts a fresh run of skips.
                     self.skips = 0;
-                    self.enter_current(true);
+                    self.enter_current_at(true, true, self.failed_at_ms);
                     self.set_desired(true);
                 }
             }
@@ -3549,6 +3553,7 @@ impl Controller {
         self.cur_load = 0;
         self.deferred_seek = None;
         self.expiries = 0;
+        self.failed_at_ms = 0;
         self.played_since_expiry = 0;
         self.ttfa = Some((Instant::now(), "önyüklü"));
         if load {
@@ -4538,7 +4543,12 @@ impl Controller {
                 self.paused_resolve = !autoplay || self.restored_awaiting_play;
                 // A persistent 403/410 must not hammer the server: back off, then give up.
                 let Some(&delay) = EXPIRY_BACKOFF.get(self.expiries) else {
+                    let entered = self.track_gen;
                     self.on_unplayable();
+                    // No other track to go on with: Play tries this spot again.
+                    if entered == self.track_gen {
+                        self.failed_at_ms = at_ms;
+                    }
                     return;
                 };
                 self.expiries += 1;
@@ -5172,6 +5182,7 @@ impl Controller {
                         self.sink.send(PlayerCommand::Stop);
                         self.stream_pending();
                         self.state = PlaybackState::Stopped;
+                        self.failed_at_ms = self.snapshot_position();
                         self.clear_desired();
                         self.emit_now_playing();
                         self.toast("Şarkı yüklenemedi, bağlantını kontrol et");

@@ -575,6 +575,46 @@ fn stream_expired_resolves_again_and_resumes_at_position() {
     assert_eq!(r.audio.calls_for("a"), 2);
 }
 
+/// The stream dies at 1:04 and cannot be loaded again: Play goes on from there, and a restart
+/// (queue snapshot) keeps the spot even when that Play fails too.
+#[test]
+fn a_song_that_could_not_be_reloaded_keeps_its_position() {
+    let audio = FakeAudio::new();
+    let r = rig_with(audio.clone());
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    audio.fail("a", ErrorKind::RateLimited);
+    r.player
+        .send(PlayerEvent::StreamExpired {
+            id: r.sink.last_load_id(),
+            at_ms: 64_000,
+        })
+        .unwrap();
+    let failed = |e: &CoreEvent| matches!(e, CoreEvent::Toast(m) if m == "Şarkı yüklenemedi, bağlantını kontrol et");
+    r.wait_event("load error", failed);
+    r.handle.send(AppCommand::TogglePlay);
+    r.wait_event("second load error", failed);
+    assert_eq!(snapshot(&r).expect("queue").position_ms, 64_000);
+    audio.results.lock().unwrap().clear();
+    r.handle.send(AppCommand::Play);
+    r.sink.wait_for("load at the same spot", |c| {
+        matches!(
+            c,
+            PlayerCommand::Load {
+                start_ms: 64_000,
+                autoplay: true,
+                ..
+            }
+        )
+    });
+    // Another track starts at its own beginning.
+    r.play(&["b"]);
+    r.sink.wait_for("load b", |c| {
+        matches!(c, PlayerCommand::Load { stream, start_ms: 0, .. } if stream.url.ends_with("b.m4a"))
+    });
+}
+
 #[test]
 fn a_stream_resolved_ahead_is_dropped_once_the_provider_disowns_it() {
     let r = rig();
