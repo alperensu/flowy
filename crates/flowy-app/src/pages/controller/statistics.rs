@@ -11,6 +11,14 @@ const HISTORY_PAGE: usize = 48;
 
 type Played = (i64, Track, i64);
 
+/// "En uzun seri" olarak gösterilen gün sayısı. Mağaza en uzun seriyi seçili aralıkla sınırlar,
+/// güncel seri ise aralığın başından önceye de uzanır ("Bu hafta": güncel 6, aralıktaki en uzun 3).
+/// Güncel seri de gerçek bir seridir; en uzun seri ondan küçük gösterilemez. Yılın özetindeki
+/// "en uzun serin" bundan etkilenmez, o doğrudan mağazadaki aralık değerini kullanır.
+fn shown_longest_streak(longest_in_range: u32, current: u32) -> u32 {
+    longest_in_range.max(current)
+}
+
 #[derive(Default)]
 pub(super) struct Statistics {
     generation: u64,
@@ -144,7 +152,10 @@ impl PagesCtl {
         s.set_longest(
             crate::i18n::tn(
                 "{n} gün",
-                stats.longest_streak.as_ref().map_or(0, |r| r.days) as usize,
+                shown_longest_streak(
+                    stats.longest_streak.as_ref().map_or(0, |r| r.days),
+                    stats.current_streak_days,
+                ) as usize,
             )
             .into(),
         );
@@ -388,5 +399,21 @@ pub(super) fn strip_art(ui: &AppWindow) {
             row.track.art = Image::default();
             history.set_row_data(i, row);
         }
+    }
+}
+
+#[cfg(test)]
+mod streak_tests {
+    use super::shown_longest_streak;
+
+    #[test]
+    fn longest_never_below_current() {
+        // Bu hafta: güncel seri aralık sınırını aşar.
+        assert_eq!(shown_longest_streak(3, 6), 6);
+        // Aralıktaki en uzun zaten büyükse değişmez.
+        assert_eq!(shown_longest_streak(9, 6), 9);
+        assert_eq!(shown_longest_streak(4, 4), 4);
+        // Kayıt yoksa ikisi de sıfır.
+        assert_eq!(shown_longest_streak(0, 0), 0);
     }
 }
