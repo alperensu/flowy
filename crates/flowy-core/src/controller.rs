@@ -354,8 +354,9 @@ pub struct Controller {
     /// Expiry re-resolves used for the current track.
     expiries: usize,
     /// Where the current track stopped because its stream could not be loaded any more: Play
-    /// continues there instead of at the start. 0 after every track change.
-    failed_at_ms: u64,
+    /// continues there instead of at the start. A seek moves it; `None` once a stream was loaded
+    /// or the track changed.
+    failed_at_ms: Option<u64>,
     /// Playback since the last expiry reload (resets the counter at 30 s).
     played_since_expiry: u64,
     /// Bumped for every Load, expiry reload and new track (guards in-flight preloads).
@@ -819,7 +820,7 @@ impl Controller {
             deferred_seek: None,
             skips: 0,
             expiries: 0,
-            failed_at_ms: 0,
+            failed_at_ms: None,
             played_since_expiry: 0,
             preload_epoch: 0,
             preload_seq: 0,
@@ -2131,6 +2132,11 @@ impl Controller {
     fn seek_engine(&mut self, ms: u64) {
         self.seek_id += 1;
         self.pending_seek = Some((self.seek_id, ms));
+        if self.failed_at_ms.is_some() {
+            // Nothing is loaded that could answer: the next Play starts here.
+            self.failed_at_ms = Some(ms);
+            self.position_ms = ms;
+        }
         if self.near_end_seen {
             self.near_end_seen = false;
             self.clear_preload();
@@ -3337,7 +3343,7 @@ impl Controller {
                 if want && self.queue.current().is_some() {
                     self.restored_awaiting_play = false;
                     self.skips = 0;
-                    self.enter_current_at(true, true, self.failed_at_ms);
+                    self.enter_current_at(true, true, self.failed_at_ms.unwrap_or(0));
                     self.set_desired(true);
                 } else if !want && self.desired_playing == Some(true) {
                     // Autoplay is still resolving: the tap cancels it (the load arrives paused);
@@ -3400,7 +3406,7 @@ impl Controller {
                     self.restored_awaiting_play = false;
                     // A manual retry starts a fresh run of skips.
                     self.skips = 0;
-                    self.enter_current_at(true, true, self.failed_at_ms);
+                    self.enter_current_at(true, true, self.failed_at_ms.unwrap_or(0));
                     self.set_desired(true);
                 }
             }
@@ -3553,7 +3559,7 @@ impl Controller {
         self.cur_load = 0;
         self.deferred_seek = None;
         self.expiries = 0;
-        self.failed_at_ms = 0;
+        self.failed_at_ms = None;
         self.played_since_expiry = 0;
         self.ttfa = Some((Instant::now(), "önyüklü"));
         if load {
@@ -3601,6 +3607,7 @@ impl Controller {
         if let Some(track) = self.queue.current().cloned() {
             self.note_cached_stream(&track, &stream, key.as_ref());
         }
+        self.failed_at_ms = None;
         // The load reaches the engine now: a later Play goes straight to it.
         self.paused_resolve = false;
         // A Load empties the engine's next slot (without an answer): forget its preloads.
@@ -4547,7 +4554,7 @@ impl Controller {
                     self.on_unplayable();
                     // No other track to go on with: Play tries this spot again.
                     if entered == self.track_gen {
-                        self.failed_at_ms = at_ms;
+                        self.failed_at_ms = Some(at_ms);
                     }
                     return;
                 };
@@ -5182,7 +5189,7 @@ impl Controller {
                         self.sink.send(PlayerCommand::Stop);
                         self.stream_pending();
                         self.state = PlaybackState::Stopped;
-                        self.failed_at_ms = self.snapshot_position();
+                        self.failed_at_ms = Some(self.snapshot_position());
                         self.clear_desired();
                         self.emit_now_playing();
                         self.toast("Şarkı yüklenemedi, bağlantını kontrol et");

@@ -615,6 +615,85 @@ fn a_song_that_could_not_be_reloaded_keeps_its_position() {
     });
 }
 
+/// Plays `a`, lets its stream die at 1:04 and the re-resolve fail; it can be resolved again after.
+fn rig_failed_at_64s() -> Rig {
+    let audio = FakeAudio::new();
+    let r = rig_with(audio.clone());
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    audio.fail("a", ErrorKind::RateLimited);
+    r.player
+        .send(PlayerEvent::StreamExpired {
+            id: r.sink.last_load_id(),
+            at_ms: 64_000,
+        })
+        .unwrap();
+    r.wait_event(
+        "load error",
+        |e| matches!(e, CoreEvent::Toast(m) if m == "Şarkı yüklenemedi, bağlantını kontrol et"),
+    );
+    audio.results.lock().unwrap().clear();
+    r
+}
+
+/// Start position of the `n`th load (0 = first).
+fn start_of_load(r: &Rig, n: usize) -> u64 {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let starts: Vec<u64> = r
+            .sink
+            .snapshot()
+            .into_iter()
+            .filter_map(|c| match c {
+                PlayerCommand::Load { start_ms, .. } => Some(start_ms),
+                _ => None,
+            })
+            .collect();
+        if let Some(ms) = starts.get(n) {
+            return *ms;
+        }
+        assert!(Instant::now() < end, "load {n} missing: {starts:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_seek_after_a_failed_load_decides_where_play_starts() {
+    for (seeks, want) in [
+        (vec![AppCommand::Seek(10_000)], 10_000),
+        (vec![AppCommand::Seek(0)], 0),
+        (vec![AppCommand::Prev], 0),
+        (vec![AppCommand::Seek(0), AppCommand::Seek(20_000)], 20_000),
+    ] {
+        let r = rig_failed_at_64s();
+        for s in seeks {
+            r.handle.send(s);
+        }
+        assert_eq!(snapshot(&r).expect("queue").position_ms, want);
+        r.handle.send(AppCommand::Play);
+        assert_eq!(start_of_load(&r, 1), want);
+    }
+}
+
+#[test]
+fn a_load_that_reached_the_engine_forgets_the_failed_spot() {
+    let r = rig_failed_at_64s();
+    // Another recording loads (paused) in place of the failed one, plays and ends.
+    r.store
+        .set_alternative("fake", "a", &alt("a-live"))
+        .unwrap();
+    r.handle.send(AppCommand::AlternativeChanged(track("a")));
+    assert_eq!(start_of_load(&r, 1), 64_000);
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Stopped))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    r.handle.send(AppCommand::Play);
+    assert_eq!(start_of_load(&r, 2), 0);
+}
+
 #[test]
 fn a_stream_resolved_ahead_is_dropped_once_the_provider_disowns_it() {
     let r = rig();
