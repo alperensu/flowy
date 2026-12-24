@@ -1337,6 +1337,33 @@ fn now_playing_scrolled(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
     } else {
         panic!("söz önizlemesi bulunamadı");
     }
+    // Keşfet: kapak kutunun tepesindedir, şarkı adının altına girmez.
+    let related = now.get_related();
+    let item = |title: &str, hue: u8| RelatedItem {
+        title: title.into(),
+        artist: "Örnek Sanatçı".into(),
+        art: cover(hue),
+        art_url: "".into(),
+    };
+    now.set_related(model(vec![item("Benzer şarkı", 1), item("Öteki şarkı", 3)]));
+    let bounds = (0..150)
+        .find_map(|step| {
+            ui.set_now_scroll(step as f32 * 20.0);
+            render(window, 390, 844, "");
+            by_label(ui, "Benzer şarkı, Örnek Sanatçı")
+                .first()
+                .map(rect)
+                .filter(|b| b.3 < 780.0)
+        })
+        .expect("Keşfet kutusu");
+    render(window, 390, 844, "calan-kesfet");
+    let art = one("::related-art").map(|a| rect(&a)).expect("kapak");
+    let title = one("::related-title").map(|t| rect(&t)).expect("ad");
+    assert!(
+        (art.1 - bounds.1).abs() < 0.5 && art.3 <= title.1,
+        "kapak {art:?}, kutu {bounds:?}, ad {title:?}"
+    );
+    now.set_related(related);
     ui.set_now_scroll(0.0);
     now.set_lyrics_kind(kind);
     now.set_lines(lines);

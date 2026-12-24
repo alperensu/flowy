@@ -521,7 +521,8 @@ impl PagesCtl {
 
     /// Söz kartı `key` şarkısının dalgasını istiyor: kayıtlıysa hemen gelir, değilse bir kez
     /// hesaplanır ("Dalga biçimi" ayarından ve Pil dostu'dan bağımsız, telefonda da). Oyun
-    /// modunda yalnız kayıtlı dalga okunur; yerel dosyada dalga yoktur.
+    /// modunda yalnız kayıtlı dalga okunur; yerel dosyada dalga yoktur. Şarkı tamamı inmeden
+    /// çalıyorsa kalanı beklenmeden indirilir.
     pub(crate) fn card_wave_wanted(&mut self, key: &str) {
         let Some(t) = self.now_track.clone().filter(|t| track_key(t) == key) else {
             return;
@@ -543,12 +544,14 @@ impl PagesCtl {
         self.panel.card_track = Some(t);
         self.panel.peaks_key.clear();
         self.request_peaks();
+        self.send_quiet(AppCommand::FinishPeaksFile(true));
     }
 
     /// Kart artık dalga beklemiyor (geldi, seçimden çıkıldı ya da sayfa kapandı): hesap yalnız
     /// kart içinse iptal edilir.
     pub(crate) fn card_wave_done(&mut self) {
         if self.panel.card_track.take().is_some() {
+            self.send_quiet(AppCommand::FinishPeaksFile(false));
             self.sync_peaks();
         }
     }

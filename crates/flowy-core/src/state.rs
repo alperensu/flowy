@@ -180,6 +180,11 @@ pub enum AppCommand {
     /// audio file; `None` cancels a running computation. Answered with `CoreEvent::Peaks`;
     /// nothing is downloaded and a track whose file is not cached yet is computed once it is.
     ComputePeaks(Option<Track>),
+    /// Sent after `ComputePeaks`: true when the user is waiting for that waveform, so the rest
+    /// of the playing track's audio is fetched into the cache now instead of with playback.
+    /// Nothing is fetched while offline or once another track plays; false (or a new
+    /// `ComputePeaks`) ends it and keeps what is on disk.
+    FinishPeaksFile(bool),
     SetVolume(f32),
     SetRepeat(RepeatMode),
     SetShuffle(bool),

@@ -1518,6 +1518,120 @@ fn chords_start_by_themselves_when_the_cache_file_completes() {
     }
 }
 
+impl Rig {
+    /// The `FillCache` / `StopFillCache` commands so far: the track id, or "" for a stop.
+    fn fills(&self) -> Vec<String> {
+        self.sink
+            .snapshot()
+            .into_iter()
+            .filter_map(|c| match c {
+                PlayerCommand::FillCache { stream, key } => {
+                    assert!(!stream.url.is_empty());
+                    Some(key.track_id)
+                }
+                PlayerCommand::StopFillCache => Some(String::new()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Asks for the waveform of `id` the way the lyrics card does.
+    fn want_wave(&self, id: &str) {
+        self.handle.send(AppCommand::ComputePeaks(Some(track(id))));
+        self.handle.send(AppCommand::FinishPeaksFile(true));
+    }
+
+    /// Everything sent so far has been handled.
+    fn settle(&self) {
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    fn streams(&self, id: &str) {
+        self.sink.wait_for(
+            "load",
+            |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == id),
+        );
+    }
+}
+
+#[test]
+fn a_waveform_the_user_waits_for_finishes_the_playing_file() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.streams("a");
+    let e = r
+        .media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "a", "140"));
+    let body = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../flowy-audio/tests/fixtures/tone_44k.m4a"),
+    )
+    .unwrap();
+    e.init_total(body.len() as u64).unwrap();
+    // The mini player and the player bar only wait, as before.
+    r.handle.send(AppCommand::ComputePeaks(Some(track("a"))));
+    r.settle();
+    assert!(r.fills().is_empty());
+    // The card does not: the same cache file is completed, asked for once.
+    r.want_wave("a");
+    r.settle();
+    r.playing_until(3000);
+    r.settle();
+    assert_eq!(r.fills(), vec!["a"]);
+    for (idx, c) in body.chunks(CHUNK as usize).enumerate() {
+        e.write_chunk(idx as u64, c).unwrap();
+    }
+    r.wait_event(
+        "Peaks",
+        |e| matches!(e, CoreEvent::Peaks { key, peaks } if key == "fake:a" && !peaks.is_empty()),
+    );
+    // Known now: asking again fetches nothing.
+    r.want_wave("a");
+    r.settle();
+    assert_eq!(r.fills(), vec!["a", ""]);
+}
+
+#[test]
+fn finishing_the_file_ends_with_the_card_or_the_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.streams("a");
+    // Another track than the playing one is never fetched.
+    r.want_wave("b");
+    r.settle();
+    assert!(r.fills().is_empty());
+    r.want_wave("a");
+    r.settle();
+    r.handle.send(AppCommand::FinishPeaksFile(false));
+    r.settle();
+    r.playing_until(3000);
+    r.settle();
+    assert_eq!(r.fills(), vec!["a", ""]);
+    r.want_wave("a");
+    r.settle();
+    r.handle.send(AppCommand::Next);
+    r.streams("b");
+    r.settle();
+    assert_eq!(r.fills(), vec!["a", "", "a", ""]);
+}
+
+#[test]
+fn nothing_is_fetched_for_the_waveform_while_offline() {
+    let r = rig();
+    r.audio.fail("b", ErrorKind::Network);
+    r.play(&["a", "b"]);
+    r.streams("a");
+    r.settle();
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 9000 })
+        .unwrap();
+    r.wait_event("offline", |e| matches!(e, CoreEvent::OfflineChanged(true)));
+    r.want_wave("a");
+    r.settle();
+    assert!(r.fills().is_empty());
+}
+
 struct CountingLyrics(Arc<Mutex<Vec<String>>>);
 
 #[async_trait::async_trait]

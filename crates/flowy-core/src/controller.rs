@@ -493,7 +493,16 @@ pub struct Controller {
     peaks_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Track whose waveform waits for its cache file to complete.
     peaks_waiting: Option<Track>,
+    /// The user waits for `peaks_waiting` (`AppCommand::FinishPeaksFile`).
+    peaks_urgent: bool,
+    /// Streams last sent to the engine through the cache, by track (newest last).
+    cached_streams: VecDeque<(String, AudioStream, CacheKey)>,
+    /// URL of the running `PlayerCommand::FillCache`.
+    fill_sent: Option<String>,
 }
+
+/// Entries of `Controller::cached_streams` (the playing track and those preloaded after it).
+const CACHED_STREAMS: usize = 4;
 
 /// Disk cache and downloads for [`Controller::new_with_media`].
 #[derive(Clone)]
@@ -870,6 +879,9 @@ impl Controller {
             sb_video: String::new(),
             peaks_cancel: None,
             peaks_waiting: None,
+            peaks_urgent: false,
+            cached_streams: VecDeque::new(),
+            fill_sent: None,
         };
         let mut core = core;
         core.restore_audio_settings();
@@ -971,7 +983,10 @@ impl Wiring {
             }
             core.sync_listen();
             core.sync_sleep();
+            core.sync_fill();
         }
+        core.peaks_urgent = false;
+        core.sync_fill();
         // Quit (Shutdown or every handle dropped): save pending settings, flush the listen.
         core.save_eq();
         core.finish_listen(EndedReason::Stopped);
@@ -1052,6 +1067,7 @@ impl Controller {
             c.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.peaks_waiting = None;
+        self.peaks_urgent = false;
         let Some(track) = track else { return };
         let key = track_key(&track);
         if let Some(p) = crate::peaks::stored(&self.store, &track.provider, &track.id) {
@@ -1080,6 +1096,53 @@ impl Controller {
             events: self.events.clone(),
             cancel,
         });
+    }
+
+    /// Remembers what the engine reads through the cache, so `sync_fill` continues the very
+    /// same file.
+    fn note_cached_stream(&mut self, track: &Track, stream: &AudioStream, key: &CacheKey) {
+        // A complete file is loaded without an address: there is nothing to fetch.
+        if stream.url.is_empty() {
+            return;
+        }
+        let id = track_key(track);
+        self.cached_streams.retain(|(k, ..)| *k != id);
+        if self.cached_streams.len() >= CACHED_STREAMS {
+            self.cached_streams.pop_front();
+        }
+        self.cached_streams
+            .push_back((id, stream.clone(), key.clone()));
+    }
+
+    /// Starts or ends fetching the rest of the playing track's file for a waveform the user
+    /// waits for. Runs after every event, so a track change, going offline or the finished file
+    /// ends it, and coming back resumes it.
+    fn sync_fill(&mut self) {
+        if !self.peaks_urgent && self.fill_sent.is_none() {
+            return;
+        }
+        let wanted = self
+            .peaks_waiting
+            .as_ref()
+            .filter(|t| self.peaks_urgent && !is_local(t) && !self.known_offline())
+            .map(track_key)
+            .filter(|k| self.queue.current().map(track_key).as_ref() == Some(k))
+            .and_then(|k| self.cached_streams.iter().find(|(id, ..)| *id == k))
+            .filter(|(_, s, _)| s.expires_at.is_none_or(|t| t > now_unix()))
+            .map(|(_, s, key)| (s.clone(), key.clone()));
+        match wanted {
+            Some((stream, key)) => {
+                if self.fill_sent.as_ref() != Some(&stream.url) {
+                    self.fill_sent = Some(stream.url.clone());
+                    self.sink.send(PlayerCommand::FillCache { stream, key });
+                }
+            }
+            None => {
+                if self.fill_sent.take().is_some() {
+                    self.sink.send(PlayerCommand::StopFillCache);
+                }
+            }
+        }
     }
 
     fn emit(&self, ev: CoreEvent) {
@@ -1471,6 +1534,7 @@ impl Controller {
             }
             AppCommand::AnalyzeChords(t) => self.analyze_chords(t),
             AppCommand::ComputePeaks(t) => self.compute_peaks(t),
+            AppCommand::FinishPeaksFile(on) => self.peaks_urgent = on,
             AppCommand::SetVolume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 self.sink
@@ -3512,6 +3576,9 @@ impl Controller {
             self.remember_stream(info.clone());
             self.emit(CoreEvent::StreamInfo(info));
         }
+        if let (Some(track), Some(key)) = (self.queue.current().cloned(), &key) {
+            self.note_cached_stream(&track, &stream, key);
+        }
         // The load reaches the engine now: a later Play goes straight to it.
         self.paused_resolve = false;
         // A Load empties the engine's next slot (without an answer): forget its preloads.
@@ -3708,6 +3775,9 @@ impl Controller {
     fn send_preload_cmd(&mut self, track: &Track, stream: AudioStream, key: Option<CacheKey>) {
         self.preload_seq += 1;
         let id = self.preload_seq;
+        if let Some(key) = &key {
+            self.note_cached_stream(track, &stream, key);
+        }
         match key {
             Some(key) => self
                 .sink

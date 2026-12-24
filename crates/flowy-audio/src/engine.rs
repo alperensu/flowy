@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -69,6 +69,14 @@ pub enum PlayerCommand {
         stream: AudioStream,
         key: Option<CacheKey>,
     },
+    /// Completes the cache file of the playing track without waiting for playback (someone
+    /// waits for the whole file). Replaces an earlier one; never affects playback.
+    FillCache {
+        stream: AudioStream,
+        key: CacheKey,
+    },
+    /// Ends `FillCache`; what is on disk stays.
+    StopFillCache,
     /// Warm a second upcoming track without scheduling it in the mixer.
     Prime {
         stream: AudioStream,
@@ -407,6 +415,8 @@ struct Engine {
     load_tx: Sender<Loaded>,
     load_rx: Receiver<Loaded>,
     prime_tx: Sender<(u64, Option<RangeReader>)>,
+    /// Stop flag of the running `FillCache`.
+    fill_stop: Option<Arc<AtomicBool>>,
     prime_rx: Receiver<(u64, Option<RangeReader>)>,
     primes: [Option<Priming>; 2],
     out: Option<Output>,
@@ -518,6 +528,7 @@ impl Engine {
             load_tx,
             load_rx,
             prime_tx,
+            fill_stop: None,
             prime_rx,
             primes: Default::default(),
             out,
@@ -823,6 +834,12 @@ impl Engine {
         self.current_token = self.spawn_load(stream, key, start_ms, Slot::Current, reader, id);
     }
 
+    fn stop_fill(&mut self) {
+        if let Some(stop) = self.fill_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// A primed reader of `stream` built on the same cache entry (`key`), if any.
     fn take_prime(&mut self, stream: &AudioStream, key: &Option<CacheKey>) -> Option<Priming> {
         self.primes
@@ -995,6 +1012,20 @@ impl Engine {
                         let _ = crate::cache::prefetch(client, &stream, rewriter, entry.as_deref());
                     });
             }
+            PlayerCommand::FillCache { stream, key } => {
+                self.stop_fill();
+                let Some(cache) = &self.cfg.cache else { return };
+                let entry = cache.entry(&key);
+                let stop = Arc::new(AtomicBool::new(false));
+                self.fill_stop = Some(stop.clone());
+                let (client, rewriter) = (self.client.clone(), self.cfg.rewriter.clone());
+                let _ = std::thread::Builder::new()
+                    .name("flowy-cache-finish".into())
+                    .spawn(move || {
+                        let _ = crate::cache::finish(client, &stream, rewriter, &entry, &stop);
+                    });
+            }
+            PlayerCommand::StopFillCache => self.stop_fill(),
             PlayerCommand::Prime { stream } => self.prime(stream, None, 1),
             PlayerCommand::PrimeCached { stream, key } => self.prime(stream, Some(key), 1),
             PlayerCommand::ClearPreload => self.clear_preload_requested(),

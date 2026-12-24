@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use common::{Behavior, fixture_named, pattern, serve, stream};
 use flowy_audio::cache::{
-    AudioCache, CacheKey, CacheListener, NoListener, fetch_to_cache, format_of, is_disk_full,
-    prefetch,
+    AudioCache, CacheKey, CacheListener, NoListener, fetch_to_cache, finish, format_of,
+    is_disk_full, prefetch,
 };
 use flowy_audio::decoder::TrackSource;
 use flowy_audio::mixer::FrameSource;
@@ -375,6 +375,141 @@ fn background_fill_survives_a_reopened_reader() {
     }
     drop(second);
     assert_eq!(e.read_chunk(3).unwrap(), body[(3 * CHUNK) as usize..]);
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A cache entry holding only the first chunk, served by a host that is `down`, and a running
+/// [`finish`] with its stop flag.
+struct Finishing {
+    body: Vec<u8>,
+    srv: common::TestServer,
+    down: Arc<AtomicBool>,
+    entry: Arc<flowy_audio::cache::CacheEntry>,
+    stop: Arc<AtomicBool>,
+    job: std::thread::JoinHandle<Result<(), flowy_audio::cache::FillError>>,
+    _dir: tempfile::TempDir,
+}
+
+fn finishing(id: &str) -> Finishing {
+    let body = pattern((CHUNK * 2 + 10) as usize);
+    let down = Arc::new(AtomicBool::new(false));
+    let srv = serve(body.clone(), Behavior::Down(down.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let entry = cache.entry(&key(id));
+    let st = stream(srv.url("/a"), Some(body.len() as u64));
+    prefetch(default_client(), &st, Arc::new(NoRewrite), Some(&entry)).unwrap();
+    assert_eq!(entry.missing_chunks(), vec![1, 2]);
+    down.store(true, Ordering::SeqCst);
+    let stop = Arc::new(AtomicBool::new(false));
+    let job = std::thread::spawn({
+        let (entry, stop) = (entry.clone(), stop.clone());
+        move || finish(default_client(), &st, Arc::new(NoRewrite), &entry, &stop)
+    });
+    // The first round of requests has failed (that is where a plain fill gives up).
+    wait_until("requests", || srv.hits.load(Ordering::SeqCst) >= 6);
+    Finishing {
+        body,
+        srv,
+        down,
+        entry,
+        stop,
+        job,
+        _dir: dir,
+    }
+}
+
+#[test]
+fn finish_keeps_at_it_through_a_network_failure_and_fetches_only_what_is_missing() {
+    let f = finishing("finish");
+    f.down.store(false, Ordering::SeqCst);
+    f.job.join().unwrap().unwrap();
+    assert!(f.entry.is_complete());
+    assert_eq!(*f.srv.served.lock().unwrap(), vec![0, CHUNK, 2 * CHUNK]);
+    assert_eq!(
+        f.entry.read_chunk(2).unwrap(),
+        f.body[(2 * CHUNK) as usize..]
+    );
+}
+
+#[test]
+fn a_stopped_finish_sends_nothing_more_and_keeps_the_partial_file() {
+    let f = finishing("finish-stop");
+    f.stop.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        f.job.join().unwrap(),
+        Err(flowy_audio::cache::FillError::Cancelled)
+    ));
+    let hits = f.srv.hits.load(Ordering::SeqCst);
+    f.down.store(false, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(f.srv.hits.load(Ordering::SeqCst), hits);
+    assert_eq!(f.entry.missing_chunks(), vec![1, 2]);
+    assert_eq!(f.entry.read_chunk(0).unwrap(), f.body[..CHUNK as usize]);
+}
+
+#[test]
+fn a_reader_opened_during_finish_still_gets_its_file_completed_after_the_stop() {
+    let f = finishing("finish-reader");
+    let reader = RangeReader::with_cache(
+        default_client(),
+        stream(f.srv.url("/a"), Some(f.body.len() as u64)),
+        Arc::new(NoRewrite),
+        Some(f.entry.clone()),
+    )
+    .unwrap();
+    f.stop.store(true, Ordering::SeqCst);
+    f.down.store(false, Ordering::SeqCst);
+    wait_until("completion", || f.entry.is_complete());
+    drop(reader);
+    f.job.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_fill_never_fetches_a_chunk_the_reader_is_fetching() {
+    let body = pattern((CHUNK * 3) as usize);
+    // Chunk 2 is still on its way to the reader when the background fill starts (3 s).
+    let srv = serve(
+        body.clone(),
+        Behavior::StallAfter(1, std::time::Duration::from_secs(2)),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("claim"));
+    let st = stream(srv.url("/a"), Some(body.len() as u64));
+    let mut r = RangeReader::with_cache(
+        default_client(),
+        st.clone(),
+        Arc::new(NoRewrite),
+        Some(e.clone()),
+    )
+    .unwrap();
+    let mut first = [0u8; 16];
+    r.read_exact(&mut first).unwrap();
+    finish(
+        default_client(),
+        &st,
+        Arc::new(NoRewrite),
+        &e,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    // Playback reads on undisturbed, and nothing was downloaded twice.
+    let mut rest = Vec::new();
+    r.read_to_end(&mut rest).unwrap();
+    assert_eq!(first[..], body[..16]);
+    assert_eq!(rest, body[16..]);
+    std::thread::sleep(std::time::Duration::from_millis(2300));
+    let mut served = srv.served.lock().unwrap().clone();
+    served.sort_unstable();
+    assert_eq!(served, vec![0, CHUNK, 2 * CHUNK]);
 }
 
 #[test]

@@ -859,13 +859,14 @@ export component PhoneNowPlaying inherits Rectangle {
                     accessible-role: button;
                     accessible-label: r.title + ", " + r.artist;
                     accessible-action-default => { NowState.play-related(i); }
-                    Image {
+                    related-art := Image {
+                        y: 0px;
                         source: r.art;
                         width: 100%;
                         height: 128px;
                         image-fit: ImageFit.cover;
                     }
-                    Text {
+                    related-title := Text {
                         x: 8px;
                         y: 134px;
                         width: parent.width - 16px;

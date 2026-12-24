@@ -10,7 +10,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, UrlRewriter};
 use symphonia::core::io::MediaSource;
 
-use crate::cache::{CacheEntry, fill_with};
+use crate::cache::{CacheEntry, ReadingChunk, fill_with};
 
 /// Size of one Range request.
 pub const CHUNK: u64 = 1024 * 1024;
@@ -693,7 +693,10 @@ impl RangeReader {
         let len = self.len;
         let deadline = std::time::Instant::now() + self.wait;
         let cache = self.cache.clone();
+        // Held until the chunk is on disk (or the request failed).
+        let claim = cache.clone().map(|c| ReadingChunk::new(c, idx));
         std::thread::spawn(move || {
+            let _claim = claim;
             crate::realtime::raise_producer_thread();
             let start = idx * CHUNK;
             let end = (start + CHUNK - 1).min(len - 1);

@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 //! Tiny local HTTP server with Range support for tests.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -20,11 +20,15 @@ pub enum Behavior {
     Redirect(String),
     /// Serve the first `n` requests normally, then sleep this long before answering each later one.
     StallAfter(usize, Duration),
+    /// Answer 503 while the flag is set, else normally.
+    Down(Arc<AtomicBool>),
 }
 
 pub struct TestServer {
     pub base: String,
     pub hits: Arc<AtomicUsize>,
+    /// First byte of every range answered with data, in order.
+    pub served: Arc<Mutex<Vec<u64>>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -53,7 +57,8 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
     let addr = server.server_addr().to_ip().expect("ip addr");
     let stop = Arc::new(AtomicBool::new(false));
     let hits = Arc::new(AtomicUsize::new(0));
-    let (stop2, hits2) = (stop.clone(), hits.clone());
+    let served = Arc::new(Mutex::new(Vec::new()));
+    let (stop2, hits2, served2) = (stop.clone(), hits.clone(), served.clone());
     let handle = std::thread::spawn(move || {
         while !stop2.load(Ordering::SeqCst) {
             let Ok(Some(rq)) = server.recv_timeout(Duration::from_millis(50)) else {
@@ -75,6 +80,11 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
                     let _ = rq.respond(Response::empty(302).with_header(h));
                     continue;
                 }
+                Behavior::Down(down) if down.load(Ordering::SeqCst) => {
+                    let _ = rq.respond(Response::empty(503));
+                    continue;
+                }
+                Behavior::Down(_) => {}
                 Behavior::Normal | Behavior::StallAfter(..) | Behavior::IgnoreRange => {}
             }
             let total = body.len() as u64;
@@ -89,6 +99,7 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
                 Some(r) => {
                     let (a, b) = r.split_once('-').unwrap();
                     let start: u64 = a.parse().unwrap();
+                    served2.lock().unwrap().push(start);
                     let end: u64 = b
                         .parse::<u64>()
                         .map(|e| e.min(total - 1))
@@ -111,6 +122,7 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
     TestServer {
         base: format!("http://{addr}"),
         hits,
+        served,
         stop,
         handle: Some(handle),
     }
