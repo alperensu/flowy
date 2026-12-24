@@ -3399,7 +3399,7 @@ msgstr "Снег"
 msgid "Karakter sayacı: "
 msgstr "Счётчик символов: "
 
-#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs
+#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs crates/flowy-app/src/year_story.rs
 msgid "Kart hazırlanamadı. Yeniden dene."
 msgstr "Не удалось подготовить карточку. Попробуйте ещё раз."
 

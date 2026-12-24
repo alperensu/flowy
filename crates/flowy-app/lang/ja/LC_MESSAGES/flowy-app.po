@@ -3379,7 +3379,7 @@ msgstr "雪"
 msgid "Karakter sayacı: "
 msgstr "文字数: "
 
-#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs
+#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs crates/flowy-app/src/year_story.rs
 msgid "Kart hazırlanamadı. Yeniden dene."
 msgstr "カードを作成できませんでした。もう一度お試しください。"
 

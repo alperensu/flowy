@@ -3389,7 +3389,7 @@ msgstr "Nieve"
 msgid "Karakter sayacı: "
 msgstr "Contador de caracteres: "
 
-#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs
+#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs crates/flowy-app/src/year_story.rs
 msgid "Kart hazırlanamadı. Yeniden dene."
 msgstr "No se pudo preparar la tarjeta. Inténtalo de nuevo."
 

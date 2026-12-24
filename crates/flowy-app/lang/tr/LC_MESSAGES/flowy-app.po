@@ -3379,7 +3379,7 @@ msgstr "Kar"
 msgid "Karakter sayacı: "
 msgstr "Karakter sayacı: "
 
-#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs
+#: crates/flowy-app/src/card_sheet.rs crates/flowy-app/src/pages/controller/cards_ctl.rs crates/flowy-app/src/year_story.rs
 msgid "Kart hazırlanamadı. Yeniden dene."
 msgstr "Kart hazırlanamadı. Yeniden dene."
 
