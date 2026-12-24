@@ -451,40 +451,36 @@ impl PagesCtl {
     // --- Dalga biçimi ---
 
     /// Çalan şarkının dalga biçimini ister (önbellek dosyasından arka planda; ağdan indirmez).
-    /// Ayar kapalıyken, Pil dostu hazır ayarında ve oyun modunda hesaplanmaz.
+    /// İki yerde çizilir: çalar çubuğunda (yalnız "Dalga biçimi" ayarı açıksa) ve masaüstü mini
+    /// oynatıcısında (açıksa, ayardan bağımsız). İkisi de yoksa süren hesap iptal edilir. Pil
+    /// dostu hazır ayarında ve oyun modunda hesaplanmaz.
     pub(super) fn request_peaks(&mut self) {
         let Some(ui) = self.ui() else { return };
-        let n = ui.global::<NowState>();
-        n.set_wave_peaks(vec_model(Vec::new()));
+        ui.global::<NowState>()
+            .set_wave_peaks(vec_model(Vec::new()));
         self.panel.peaks_key.clear();
-        let wanted = ui.global::<SettingsState>().get_waveform()
-            && !self.chords_battery_saver()
-            && !crate::game::ui_quiet();
-        match (&self.now_track, wanted) {
+        let shown = ui.global::<SettingsState>().get_waveform() || mini_open();
+        let allowed = !self.chords_battery_saver() && !crate::game::ui_quiet();
+        match &self.now_track {
             // Dalga biçimi önbellekteki YouTube sesinden çıkarılır; yerel dosyada gösterilmez.
-            (Some(t), true) if !flowy_core::is_local(t) => {
+            Some(t) if shown && allowed && !flowy_core::is_local(t) => {
                 self.panel.peaks_key = track_key(t);
                 self.send_quiet(AppCommand::ComputePeaks(Some(t.clone())));
             }
             _ => self.send_quiet(AppCommand::ComputePeaks(None)),
         }
         #[cfg(not(target_os = "android"))]
-        self.request_mini_peaks();
+        if !allowed {
+            self.read_mini_peaks();
+        }
     }
 
-    /// Oyun modunda dalga hesaplanmaz; mini oynatıcı açıksa yalnız daha önce kaydedilmiş dalga
-    /// okunur (tek satırlık sorgu, ses çözülmez).
+    /// Hesap yapılmayan durumlarda (oyun modu, Pil dostu) mini oynatıcı açıksa daha önce
+    /// kaydedilmiş dalga okunur (tek satırlık sorgu, ses çözülmez).
     #[cfg(not(target_os = "android"))]
-    pub(super) fn request_mini_peaks(&self) {
+    fn read_mini_peaks(&self) {
         let Some(t) = &self.now_track else { return };
-        let shown = self
-            .ui()
-            .is_some_and(|ui| ui.global::<SettingsState>().get_waveform());
-        if !shown
-            || !crate::game::ui_quiet()
-            || !crate::mini_player::is_open()
-            || flowy_core::is_local(t)
-        {
+        if !mini_open() || flowy_core::is_local(t) {
             return;
         }
         let (provider, id, key) = (t.provider.clone(), t.id.clone(), track_key(t));
@@ -511,6 +507,20 @@ impl PagesCtl {
         }));
     }
 
+    /// Mini oynatıcı açıldı ya da kapandı, oyun modu bitti: dalga gerekiyorsa istenir, artık
+    /// gerekmiyorsa süren hesap bırakılır. Zaten istenmiş dalga yeniden istenmez.
+    pub(super) fn sync_peaks(&mut self) {
+        let kept = self.panel.peaks_key.as_str();
+        let current = self.now_track.as_ref().map(track_key);
+        let shown = mini_open()
+            || self
+                .ui()
+                .is_some_and(|ui| ui.global::<SettingsState>().get_waveform());
+        if !shown || current.as_deref() != Some(kept) {
+            self.request_peaks();
+        }
+    }
+
     /// "Dalga biçimi" ayarı değişti.
     pub(super) fn waveform_changed(&mut self, _on: bool) {
         self.request_peaks();
@@ -521,10 +531,24 @@ impl PagesCtl {
         if let CoreEvent::Peaks { key, peaks } = ev
             && *key == self.panel.peaks_key
             && let Some(ui) = self.ui()
+            // Yalnız mini oynatıcı için hesaplanan dalga çalar çubuğunda görünmez.
+            && ui.global::<SettingsState>().get_waveform()
         {
             ui.global::<NowState>()
                 .set_wave_peaks(vec_model(wave_bars(peaks)));
         }
+    }
+}
+
+/// Masaüstü mini oynatıcısı ekranda mı (telefonda böyle bir pencere yoktur).
+fn mini_open() -> bool {
+    #[cfg(not(target_os = "android"))]
+    {
+        crate::mini_player::is_open()
+    }
+    #[cfg(target_os = "android")]
+    {
+        false
     }
 }
 
@@ -586,4 +610,106 @@ pub(super) fn wire(ui: &crate::AppWindow) {
     n.on_toggle_about_follow(|| with_pages(|p| p.toggle_about_follow()));
     n.on_play_related(|i| with_pages(|p| p.play_related(i)));
     n.on_share_now(|| with_pages(|p| p.share_now()));
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::mini_player::set_open_for_test;
+
+    fn song(provider: &str, id: &str) -> Track {
+        Track {
+            provider: provider.into(),
+            id: id.into(),
+            title: id.into(),
+            artists: vec![],
+            album: None,
+            duration_ms: Some(200_000),
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    /// Mini oynatıcının dalgası "Dalga biçimi" ayarına bağlı değildir (ayar varsayılan olarak
+    /// kapalıdır); ayar yalnız çalar çubuğundaki dalgayı yönetir.
+    #[test]
+    fn the_mini_player_gets_its_wave_while_the_setting_is_off() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = crate::AppWindow::new().unwrap();
+        let (tx, jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let settings = ui.global::<SettingsState>();
+        // Pil dostu olmayan, varsayılan başarım ayarları; dalga ayarı kapalı.
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        crate::pages::settings::apply_ui_prefs(&ui, &crate::pages::settings::load_ui_prefs(&store));
+        assert!(!settings.get_waveform() && !p.chords_battery_saver());
+        let bar = || ui.global::<NowState>().get_wave_peaks().row_count();
+        let asked = |p: &PagesCtl| p.panel.peaks_key.clone();
+        let ready = |p: &mut PagesCtl, key: &str| {
+            p.panel_core_event(&CoreEvent::Peaks {
+                key: key.into(),
+                peaks: Arc::new(vec![9; 400]),
+            });
+        };
+        let (a, b) = (song("yt", "a"), song("yt", "b"));
+
+        // Ayar ve mini kapalı: hesap yok.
+        p.now_track = Some(a.clone());
+        p.request_peaks();
+        assert_eq!(asked(&p), "");
+
+        // Mini açılınca çalan şarkı için istenir; çalar çubuğu boş kalır.
+        set_open_for_test(true);
+        p.mini_opened();
+        assert_eq!(asked(&p), track_key(&a));
+        ready(&mut p, &track_key(&a));
+        assert_eq!(bar(), 0, "ayar kapalıyken çalar çubuğunda dalga");
+        // Şarkı değişince de.
+        p.now_track = Some(b.clone());
+        p.request_peaks();
+        assert_eq!(asked(&p), track_key(&b));
+        // Yerel dosyada istenmez.
+        p.now_track = Some(song(flowy_core::LOCAL_PROVIDER, "c"));
+        p.request_peaks();
+        assert_eq!(asked(&p), "");
+
+        // Kapanınca süren hesap bırakılır.
+        p.now_track = Some(b.clone());
+        p.request_peaks();
+        set_open_for_test(false);
+        p.mini_closed();
+        assert_eq!(asked(&p), "");
+
+        // Oyun modunda hesap yok; mini açıksa ayar kapalıyken de kayıtlı dalga okunur.
+        let _ = jobs.try_iter().count();
+        crate::game::set_ui_quiet(true);
+        p.request_peaks();
+        assert_eq!((asked(&p).as_str(), jobs.try_iter().count()), ("", 0));
+        set_open_for_test(true);
+        p.mini_opened();
+        let read = jobs.try_iter().count();
+        crate::game::set_ui_quiet(false);
+        assert_eq!((asked(&p).as_str(), read), ("", 1));
+        // Oyundan çıkınca hesap istenir.
+        p.game_quiet(false);
+        assert_eq!(asked(&p), track_key(&b));
+
+        // Ayar açık: çalar çubuğu dolar ve mini kapanması hesabı bozmaz.
+        settings.set_waveform(true);
+        p.waveform_changed(true);
+        ready(&mut p, &track_key(&b));
+        assert!(bar() > 0);
+        set_open_for_test(false);
+        p.mini_closed();
+        assert_eq!(asked(&p), track_key(&b));
+        assert!(bar() > 0);
+        // Ayar kapatılınca çubuk hemen boşalır.
+        settings.set_waveform(false);
+        p.waveform_changed(false);
+        assert_eq!((asked(&p).as_str(), bar()), ("", 0));
+    }
 }
