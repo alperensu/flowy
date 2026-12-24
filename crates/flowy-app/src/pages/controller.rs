@@ -1156,6 +1156,8 @@ impl PagesCtl {
             } else {
                 self.sync_chords_position();
             }
+            // Oyun sırasında başlayan şarkının dalgası şimdi hesaplanabilir.
+            self.sync_peaks();
         }
     }
 
@@ -6276,9 +6278,15 @@ impl PagesCtl {
 
     /// Mini oynatıcı açıldı: çalan şarkının dalgası ve o anki söz satırı.
     #[cfg(not(target_os = "android"))]
-    pub(crate) fn mini_opened(&self) {
-        self.request_mini_peaks();
+    pub(crate) fn mini_opened(&mut self) {
+        self.sync_peaks();
         self.mini_lyric();
+    }
+
+    /// Mini oynatıcı kapandı: dalga yalnız onun için hesaplanıyorsa bırakılır.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn mini_closed(&mut self) {
+        self.sync_peaks();
     }
 
     /// Çalan şarkı bağlantısız da çalınabilir mi (indirilmiş ya da tamamı önbellekte).

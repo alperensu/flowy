@@ -885,7 +885,17 @@ impl Mini {
 
 /// Mini pencereyi kapatır (ana pencere kapanırken de çağrılır).
 pub fn close() {
+    if !is_open() {
+        return;
+    }
     with_mini(Mini::hide);
+    with_pages(|p| p.mini_closed());
+}
+
+/// Yalnız testler: pencere kurmadan açık/kapalı durumu.
+#[cfg(test)]
+pub(crate) fn set_open_for_test(open: bool) {
+    OPEN.with(|o| o.set(open));
 }
 
 /// Çıkışta: konum her bırakışta zaten yazılır; hiç bırakılmadıysa burada yazılır.
