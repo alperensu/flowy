@@ -27,6 +27,7 @@ O Flowy é um player de música sem anúncios, leve e de código aberto para Win
 - **Perfis de desempenho:** Economia de bateria, Equilibrado e Fluido, além de um modo leve que desativa os efeitos visuais.
 - **Visual:** barra de título própria, cor de destaque tirada da capa, transparência Mica ou Acrylic e renderização por software em computadores em que o OpenGL não inicia.
 - **Miniplayer (Windows):** uma janela pequena que fica sempre visível, em três tamanhos, com as cores da capa, a linha atual da letra e controles de curtir, volume e posição. Também funciona no modo jogo.
+- **Cartões de letra:** escolha até cinco linhas e transforme-as em uma imagem com a capa, as cores dela e a forma de onda da música. Escolha o visual e o formato (publicação ou story) e salve ou copie no computador, ou salve ou compartilhe no celular.
 - **Atalhos de teclado:** no aplicativo, F1 ou Ctrl+/ abre a lista completa.
 - **Sessão privada** e **atualização automática** com verificação de assinatura (apenas na versão instalada pelo instalador).
 

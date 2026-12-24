@@ -146,6 +146,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **Performance presets:** Battery-friendly, Balanced and Smooth, plus a light mode that turns off visual effects.
 - **Look and feel:** custom title bar, accent colour from the cover art, Mica or Acrylic transparency, software rendering on computers where OpenGL cannot start.
 - **Mini player (Windows):** a small window that stays on top, in three sizes, with colours taken from the cover, the current lyric line, and like, volume and seek controls. It keeps working in game mode.
+- **Lyrics cards:** pick up to five lines and turn them into an image with the cover, its colours and the song's waveform. Choose a look and a size (post or story), then save or copy it on the computer, or save or share it on the phone.
 - **Keyboard shortcuts:** press F1 or Ctrl+/ inside the app for the full list.
 - **Private session** and **automatic updates** with a signature check (installer version only).
 

@@ -27,6 +27,7 @@ Flowy es un reproductor de música sin anuncios, ligero y de código abierto par
 - **Perfiles de rendimiento:** Ahorro de batería, Equilibrado y Fluido, y un modo ligero que desactiva los efectos visuales.
 - **Aspecto:** barra de título propia, color de acento a partir de la carátula, transparencia Mica o Acrylic y renderizado por software en equipos donde OpenGL no arranca.
 - **Minirreproductor (Windows):** una ventana pequeña que queda siempre encima, en tres tamaños, con los colores de la carátula, la línea actual de la letra y controles de me gusta, volumen y posición. También funciona en el modo juego.
+- **Tarjetas de letras:** elige hasta cinco líneas y conviértelas en una imagen con la carátula, sus colores y la forma de onda de la canción. Escoge el aspecto y el formato (publicación o historia) y guárdala o cópiala en el ordenador, o guárdala o compártela en el teléfono.
 - **Atajos de teclado:** pulsa F1 o Ctrl+/ en la aplicación para ver la lista completa.
 - **Sesión privada** y **actualizaciones automáticas** con comprobación de firma (solo en la versión instalada con el instalador).
 

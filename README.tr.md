@@ -146,6 +146,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 - **Performans ön ayarları:** Pil dostu, Dengeli ve Akıcı; ayrıca görsel efektleri kapatan hafif mod.
 - **Görünüm:** özel başlık çubuğu, kapaktan vurgu rengi, Mica ya da Acrylic saydamlık; OpenGL açılamayan bilgisayarlarda yazılımla çizim.
 - **Mini oynatıcı (Windows):** hep üstte duran, üç boyda küçük bir pencere. Renklerini kapaktan alır; o anki söz satırını, beğeni, ses ve şarkı konumu denetimlerini gösterir. Oyun modunda da çalışır.
+- **Söz kartları:** en çok beş satır seçin; kapak, kapağın renkleri ve şarkının dalga biçimiyle bir görsele dönüşsün. Görünümü ve boyu (gönderi ya da hikâye) seçin; bilgisayarda kaydedin ya da kopyalayın, telefonda kaydedin ya da paylaşın.
 - **Klavye kısayolları:** uygulamada F1 ya da Ctrl+/ ile tam liste açılır.
 - **Gizli oturum** ve imza denetimli **otomatik güncelleme** (yalnız kurulum dosyasıyla yüklenen sürümde).
 

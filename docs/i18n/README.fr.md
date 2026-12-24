@@ -27,6 +27,7 @@ Flowy est un lecteur de musique sans publicité, léger et open source pour Wind
 - **Profils de performance :** Économie de batterie, Équilibré et Fluide, plus un mode léger qui coupe les effets visuels.
 - **Apparence :** barre de titre personnalisée, couleur d'accentuation tirée de la pochette, transparence Mica ou Acrylic, et rendu logiciel sur les ordinateurs où OpenGL ne démarre pas.
 - **Mini-lecteur (Windows) :** une petite fenêtre toujours au premier plan, en trois tailles, aux couleurs de la pochette, avec la ligne de paroles en cours et les commandes J'aime, volume et position. Il fonctionne aussi en mode jeu.
+- **Cartes de paroles :** choisissez jusqu'à cinq lignes et faites-en une image avec la pochette, ses couleurs et la forme d'onde du titre. Choisissez l'apparence et le format (publication ou story), puis enregistrez-la ou copiez-la sur l'ordinateur, enregistrez-la ou partagez-la sur le téléphone.
 - **Raccourcis clavier :** dans l'application, F1 ou Ctrl+/ affiche la liste complète.
 - **Session privée** et **mises à jour automatiques** avec vérification de la signature (uniquement pour la version installée avec le programme d'installation).
 
