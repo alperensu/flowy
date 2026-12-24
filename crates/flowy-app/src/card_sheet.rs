@@ -162,16 +162,7 @@ pub fn open(ui: &AppWindow, spec: Spec) {
     c.set_accent(slint::Color::from_rgb_u8(r, g, b));
     let action = spec.text.as_ref().map(|(name, _)| name.as_str());
     c.set_text_action(action.unwrap_or_default().into());
-    c.set_looks(ModelRc::new(VecModel::from(
-        spec.looks
-            .iter()
-            .map(|(id, name)| CardLook {
-                id: *id,
-                name: name.as_str().into(),
-                thumb: Image::default(),
-            })
-            .collect::<Vec<_>>(),
-    )));
+    c.set_looks(ModelRc::new(VecModel::from(empty_looks(&spec.looks))));
     c.set_busy(false);
     c.set_preview_a(Image::default());
     c.set_preview_b(Image::default());
@@ -200,6 +191,53 @@ pub fn open(ui: &AppWindow, spec: Spec) {
     draw_thumbs(ui);
 }
 
+/// Açık kartın verisi tamamlandı (ör. dalga sonradan geldi): önizleme ve küçük resimler
+/// kendiliğinden yenilenir, seçili görünüm ve biçim kalır. `old` artık açık değilse bir şey olmaz.
+pub fn replace(
+    ui: &AppWindow,
+    old: &Arc<dyn CardSource>,
+    source: Arc<dyn CardSource>,
+    looks: Vec<(i32, String)>,
+) {
+    let changed = STATE.with_borrow_mut(|s| {
+        let o = s
+            .open
+            .as_mut()
+            .filter(|o| Arc::ptr_eq(&o.spec.source, old))?;
+        o.spec.source = source;
+        let changed = o.spec.looks != looks;
+        o.spec.looks = looks.clone();
+        Some(changed)
+    });
+    let Some(changed) = changed else { return };
+    if changed {
+        ui.global::<CardSheet>()
+            .set_looks(ModelRc::new(VecModel::from(empty_looks(&looks))));
+    }
+    draw_preview(ui);
+    draw_thumbs(ui);
+}
+
+/// Bu kaynak hâlâ sayfada mı.
+pub fn is_open(source: &Arc<dyn CardSource>) -> bool {
+    STATE.with_borrow(|s| {
+        s.open
+            .as_ref()
+            .is_some_and(|o| Arc::ptr_eq(&o.spec.source, source))
+    })
+}
+
+fn empty_looks(looks: &[(i32, String)]) -> Vec<CardLook> {
+    looks
+        .iter()
+        .map(|(id, name)| CardLook {
+            id: *id,
+            name: name.as_str().into(),
+            thumb: Image::default(),
+        })
+        .collect()
+}
+
 fn close(ui: &AppWindow) {
     PREVIEW.fetch_add(1, Ordering::Relaxed);
     STATE.with_borrow_mut(|s| {
@@ -212,6 +250,7 @@ fn close(ui: &AppWindow) {
     c.set_preview_b(Image::default());
     c.set_looks(ModelRc::default());
     ui.global::<AppState>().invoke_restore_focus();
+    crate::lyric_card::sheet_closed();
 }
 
 fn choose(weak: &slint::Weak<AppWindow>, change: impl FnOnce(&mut Open)) {

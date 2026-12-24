@@ -170,7 +170,10 @@ pub fn core_event(ev: &CoreEvent) {
             });
             queue_sync();
         }
-        CoreEvent::Peaks { key, peaks } => on_peaks(key.clone(), peaks.clone()),
+        // Söz kartı başka bir şarkının dalgasını istemiş olabilir.
+        CoreEvent::Peaks { key, peaks } if DATA.with_borrow(|d| d.feed.key == *key) => {
+            on_peaks(key.clone(), peaks.clone())
+        }
         CoreEvent::LikedChanged { .. } | CoreEvent::OfflineChanged(_) => queue_sync(),
         _ => {}
     }

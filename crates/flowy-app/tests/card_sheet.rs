@@ -328,5 +328,22 @@ fn a_lyric_card_is_picked_previewed_and_closed() {
     assert_eq!(ids, [1, 2]);
     rig.until("kapaksız önizleme", |c| Rig::shown(c).size().width > 0);
     rig.shot("telefon-kapaksiz");
+
+    // Dalga kart açıkken gelir: kart, küçük resimler ve görünümler kendiliğinden yenilenir.
+    let before = Rig::shown(&sheet).to_rgba8().unwrap();
+    flowy_app::lyric_card::on_peaks(&rig.ui, "test:baska", &[200; 400]);
+    rig.turn();
+    assert_eq!(sheet.get_looks().row_count(), 2, "başka şarkının dalgası");
+    let wave: Vec<u8> = (0..400).map(|i| (60 + i % 190) as u8).collect();
+    flowy_app::lyric_card::on_peaks(&rig.ui, "test:cam", &wave);
+    let ids: Vec<i32> = sheet.get_looks().iter().map(|l| l.id).collect();
+    assert_eq!(ids, [0, 1, 2]);
+    assert_eq!(sheet.get_look(), 1, "seçili görünüm değişmez");
+    rig.until("dalgalı önizleme", |c| {
+        let img = Rig::shown(c).to_rgba8();
+        img.is_some_and(|i| i.as_bytes() != before.as_bytes())
+            && c.get_looks().iter().all(|l| l.thumb.size().width > 0)
+    });
+    rig.shot("telefon-dalga-sonradan");
     sheet.invoke_close();
 }

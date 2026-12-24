@@ -46,6 +46,8 @@ pub(super) struct PanelState {
     related_tracks: Vec<Track>,
     /// Dalga biçimi istenen şarkı anahtarı (geç gelen sonuçlar elenir).
     peaks_key: String,
+    /// Söz kartının dalgasını beklediği şarkı (seçim ya da kart sayfası açıkken).
+    card_track: Option<Track>,
 }
 
 fn remember<V>(map: &mut HashMap<String, V>, order: &mut VecDeque<String>, key: String, v: V) {
@@ -458,6 +460,16 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         ui.global::<NowState>()
             .set_wave_peaks(vec_model(Vec::new()));
+        // Söz kartı bekliyorsa önce onun şarkısı hesaplanır (şarkı değişse de baştan başlamaz);
+        // bitince ya da vazgeçilince çalan şarkıya dönülür.
+        if let Some(t) = self.panel.card_track.clone() {
+            let key = track_key(&t);
+            if self.panel.peaks_key != key {
+                self.panel.peaks_key = key;
+                self.send_quiet(AppCommand::ComputePeaks(Some(t)));
+            }
+            return;
+        }
         self.panel.peaks_key.clear();
         let shown = ui.global::<SettingsState>().get_waveform() || mini_open();
         let allowed = !self.chords_battery_saver() && !crate::game::ui_quiet();
@@ -507,6 +519,40 @@ impl PagesCtl {
         }));
     }
 
+    /// Söz kartı `key` şarkısının dalgasını istiyor: kayıtlıysa hemen gelir, değilse bir kez
+    /// hesaplanır ("Dalga biçimi" ayarından ve Pil dostu'dan bağımsız, telefonda da). Oyun
+    /// modunda yalnız kayıtlı dalga okunur; yerel dosyada dalga yoktur.
+    pub(crate) fn card_wave_wanted(&mut self, key: &str) {
+        let Some(t) = self.now_track.clone().filter(|t| track_key(t) == key) else {
+            return;
+        };
+        if flowy_core::is_local(&t) {
+            return;
+        }
+        if crate::game::ui_quiet() {
+            let key = key.to_string();
+            self.stored_peaks(&key.clone(), move |peaks| {
+                post_pages(move |p| {
+                    if let Some(ui) = p.ui() {
+                        crate::lyric_card::on_peaks(&ui, &key, &peaks);
+                    }
+                })
+            });
+            return;
+        }
+        self.panel.card_track = Some(t);
+        self.panel.peaks_key.clear();
+        self.request_peaks();
+    }
+
+    /// Kart artık dalga beklemiyor (geldi, seçimden çıkıldı ya da sayfa kapandı): hesap yalnız
+    /// kart içinse iptal edilir.
+    pub(crate) fn card_wave_done(&mut self) {
+        if self.panel.card_track.take().is_some() {
+            self.sync_peaks();
+        }
+    }
+
     /// Mini oynatıcı açıldı ya da kapandı, oyun modu bitti: dalga gerekiyorsa istenir, artık
     /// gerekmiyorsa süren hesap bırakılır. Zaten istenmiş dalga yeniden istenmez.
     pub(super) fn sync_peaks(&mut self) {
@@ -528,14 +574,30 @@ impl PagesCtl {
 
     /// Çekirdek olayı: dalga biçimi hazır.
     pub(super) fn panel_core_event(&mut self, ev: &CoreEvent) {
-        if let CoreEvent::Peaks { key, peaks } = ev
-            && *key == self.panel.peaks_key
-            && let Some(ui) = self.ui()
-            // Yalnız mini oynatıcı için hesaplanan dalga çalar çubuğunda görünmez.
-            && ui.global::<SettingsState>().get_waveform()
+        let CoreEvent::Peaks { key, peaks } = ev else {
+            return;
+        };
+        let Some(ui) = self.ui().filter(|_| *key == self.panel.peaks_key) else {
+            return;
+        };
+        // Yalnız mini oynatıcı ya da kart için hesaplanan dalga çalar çubuğunda görünmez.
+        if ui.global::<SettingsState>().get_waveform()
+            && self
+                .now_track
+                .as_ref()
+                .is_some_and(|t| track_key(t) == *key)
         {
             ui.global::<NowState>()
                 .set_wave_peaks(vec_model(wave_bars(peaks)));
+        }
+        if self
+            .panel
+            .card_track
+            .as_ref()
+            .is_some_and(|t| track_key(t) == *key)
+        {
+            crate::lyric_card::on_peaks(&ui, key, peaks);
+            self.card_wave_done();
         }
     }
 }
@@ -632,6 +694,48 @@ mod tests {
             explicit: false,
             view_count: None,
         }
+    }
+
+    /// Söz kartı dalgayı ayardan ve Pil dostu'dan bağımsız ister; vazgeçilince hesap bırakılır.
+    #[test]
+    fn the_lyric_card_asks_for_a_wave_once_and_lets_it_go() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = crate::AppWindow::new().unwrap();
+        let (tx, _jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let asked = |p: &PagesCtl| p.panel.peaks_key.clone();
+        let peaks = |key: &str| CoreEvent::Peaks {
+            key: key.into(),
+            peaks: Arc::new(vec![9; 400]),
+        };
+        let (a, b) = (song("yt", "a"), song("yt", "b"));
+        assert!(!ui.global::<SettingsState>().get_waveform());
+        p.now_track = Some(a.clone());
+        // Başka şarkı için istek yok sayılır.
+        p.card_wave_wanted("yt:b");
+        assert_eq!(asked(&p), "");
+        p.card_wave_wanted("yt:a");
+        assert_eq!(asked(&p), "yt:a");
+        // Seçimden çıkıldı: iptal.
+        p.card_wave_done();
+        assert_eq!(asked(&p), "");
+
+        // Kart sayfası açıkken şarkı değişse de kartın şarkısı beklenir; gelince bırakılır.
+        p.card_wave_wanted("yt:a");
+        p.now_track = Some(b);
+        p.request_peaks();
+        assert_eq!(asked(&p), "yt:a");
+        p.panel_core_event(&peaks("yt:b"));
+        assert!(p.panel.card_track.is_some());
+        p.panel_core_event(&peaks("yt:a"));
+        assert!(p.panel.card_track.is_none());
+        assert_eq!(asked(&p), "");
+        assert_eq!(ui.global::<NowState>().get_wave_peaks().row_count(), 0);
+
+        // Yerel dosyada dalga yoktur.
+        p.now_track = Some(song(flowy_core::LOCAL_PROVIDER, "c"));
+        p.card_wave_wanted(&track_key(&song(flowy_core::LOCAL_PROVIDER, "c")));
+        assert_eq!(asked(&p), "");
     }
 
     /// Mini oynatıcının dalgası "Dalga biçimi" ayarına bağlı değildir (ayar varsayılan olarak

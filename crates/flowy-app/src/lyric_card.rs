@@ -140,6 +140,7 @@ pub fn dib(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Kartın çizimi: veri sabittir, görünüm ve biçim sayfada değişir.
+#[derive(Clone)]
 struct LyricSource(Lyrics);
 
 impl CardSource for LyricSource {
@@ -160,12 +161,20 @@ struct State {
     duration_ms: i32,
     cover: Option<slint::Image>,
     peaks: Vec<u8>,
-    /// Geç gelen dalganın başka seçime karışmaması için.
-    serial: u64,
+    /// Şarkı anahtarı: geç gelen dalga başka şarkının kartına karışmaz.
+    key: String,
+}
+
+/// Sayfada açık olan söz kartı: dalgası sonradan gelirse yerinde yenilenir.
+struct Shown {
+    key: String,
+    data: Lyrics,
+    source: Arc<dyn CardSource>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+    static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
 }
 
 fn toast(msg: &str) {
@@ -183,13 +192,53 @@ fn publish(ui: &crate::AppWindow) {
     });
 }
 
-/// Çalan şarkının kaydedilmiş dalgası geldi.
-fn on_peaks(serial: u64, peaks: Vec<u8>) {
+fn look_names(data: &Lyrics) -> Vec<(i32, String)> {
+    data.looks()
+        .into_iter()
+        .map(|l| {
+            let name = match l {
+                Look::Cover => t("Kapak"),
+                Look::Words => t("Söz"),
+                Look::Night => t("Gece"),
+            };
+            (l.index(), name.to_string())
+        })
+        .collect()
+}
+
+/// `key` şarkısının dalgası geldi: seçim sürüyorsa karta hazırdır, kart açıksa yenilenir.
+#[doc(hidden)]
+pub fn on_peaks(ui: &crate::AppWindow, key: &str, peaks: &[u8]) {
     STATE.with_borrow_mut(|s| {
-        if s.serial == serial {
-            s.peaks = peaks;
+        if s.key == key {
+            s.peaks = peaks.to_vec();
         }
     });
+    let updated = SHOWN.with_borrow_mut(|s| {
+        let s = s.as_mut().filter(|s| s.key == key)?;
+        s.data.peaks = peaks.to_vec();
+        let source: Arc<dyn CardSource> = Arc::new(LyricSource(s.data.clone()));
+        let old = std::mem::replace(&mut s.source, source.clone());
+        Some((old, source, look_names(&s.data)))
+    });
+    if let Some((old, source, looks)) = updated {
+        card_sheet::replace(ui, &old, source, looks);
+    }
+}
+
+/// Kart sayfası kapandı: seçim de bitmişse beklenen dalga hesabı bırakılır.
+pub(crate) fn sheet_closed() {
+    SHOWN.set(None);
+    release_wave();
+}
+
+/// Ne seçim ne açık kart varsa dalga artık beklenmez.
+fn release_wave() {
+    let picking = STATE.with_borrow(|s| !s.lines.is_empty());
+    let shown = SHOWN.with_borrow(|s| s.as_ref().is_some_and(|s| card_sheet::is_open(&s.source)));
+    if !picking && !shown {
+        crate::pages::controller::with_pages(|p| p.card_wave_done());
+    }
 }
 
 fn begin(ui: &crate::AppWindow) {
@@ -217,8 +266,8 @@ fn begin(ui: &crate::AppWindow) {
     } else {
         Vec::new()
     };
-    let serial = STATE.with_borrow_mut(|s| {
-        let serial = s.serial.wrapping_add(1);
+    let key = now.track_key.to_string();
+    STATE.with_borrow_mut(|s| {
         *s = State {
             lines,
             starts,
@@ -226,15 +275,12 @@ fn begin(ui: &crate::AppWindow) {
             artist: now.artist.to_string(),
             duration_ms: now.duration_ms,
             cover,
-            serial,
+            key: key.clone(),
             ..State::default()
         };
-        serial
     });
-    // Dalga seçim yapılırken okunur; kart açıldığında hazırdır.
-    crate::pages::controller::with_pages(|p| {
-        p.stored_peaks(now.track_key.as_str(), move |peaks| on_peaks(serial, peaks))
-    });
+    // Dalga seçim yapılırken okunur ya da hesaplanır; kart onu beklemez, gelince yenilenir.
+    crate::pages::controller::with_pages(|p| p.card_wave_wanted(&key));
     ui.global::<crate::LyricCard>().set_selecting(true);
     publish(ui);
 }
@@ -265,30 +311,24 @@ fn make(ui: &crate::AppWindow) {
         })
     });
     let Some(data) = data else { return };
-    let name = |l: Look| match l {
-        Look::Cover => t("Kapak"),
-        Look::Words => t("Söz"),
-        Look::Night => t("Gece"),
-    };
-    let looks = data.looks();
+    let key = STATE.with_borrow(|s| s.key.clone());
+    let source: Arc<dyn CardSource> = Arc::new(LyricSource(data.clone()));
     card_sheet::open(
         ui,
         Spec {
             kind: "lyrics",
             title: t("Söz kartı").to_string(),
-            looks: looks
-                .iter()
-                .map(|l| (l.index(), name(*l).to_string()))
-                .collect(),
+            looks: look_names(&data),
             accent: color::on_surface(data.seed.as_ref(), [0x1c, 0x1d, 0x23]),
             text: Some((
                 t("Metni kopyala").to_string(),
                 share_text(&data.lines, &data.title, &data.artist),
             )),
             file: card_sheet::file_stem("Flowy", &data.title),
-            source: Arc::new(LyricSource(data)),
+            source: source.clone(),
         },
     );
+    SHOWN.set(Some(Shown { key, data, source }));
 }
 
 /// Kartı bağlar.
@@ -319,12 +359,8 @@ pub fn install(ui: &crate::AppWindow) {
     let weak = ui.as_weak();
     c.on_cancel(move || {
         let Some(ui) = weak.upgrade() else { return };
-        STATE.with_borrow_mut(|s| {
-            *s = State {
-                serial: s.serial,
-                ..State::default()
-            }
-        });
+        STATE.set(State::default());
+        release_wave();
         ui.global::<crate::LyricCard>().set_selecting(false);
         publish(&ui);
     });
