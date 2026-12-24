@@ -22,6 +22,8 @@ pub enum Behavior {
     StallAfter(usize, Duration),
     /// Answer 503 while the flag is set, else normally.
     Down(Arc<AtomicBool>),
+    /// Answer 206 with a range that was not asked for.
+    WrongRange,
 }
 
 pub struct TestServer {
@@ -82,6 +84,15 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
                 }
                 Behavior::Down(down) if down.load(Ordering::SeqCst) => {
                     let _ = rq.respond(Response::empty(503));
+                    continue;
+                }
+                Behavior::WrongRange => {
+                    let cr = Header::from_bytes(&b"Content-Range"[..], &b"bytes 7-9/99"[..]);
+                    let _ = rq.respond(
+                        Response::from_data(vec![0; 3])
+                            .with_status_code(206)
+                            .with_header(cr.unwrap()),
+                    );
                     continue;
                 }
                 Behavior::Down(_) => {}

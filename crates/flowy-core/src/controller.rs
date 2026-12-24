@@ -499,7 +499,12 @@ pub struct Controller {
     cached_streams: VecDeque<(String, AudioStream, CacheKey)>,
     /// URL of the running `PlayerCommand::FillCache`.
     fill_sent: Option<String>,
+    /// URL whose `FillCache` gave up, and when it may be tried again.
+    fill_failed: Option<(String, Instant)>,
 }
+
+/// Pause before the network is tried again for a waveform the user still waits for.
+const FILL_AGAIN: Duration = Duration::from_secs(30);
 
 /// Entries of `Controller::cached_streams` (the playing track and those preloaded after it).
 const CACHED_STREAMS: usize = 4;
@@ -882,6 +887,7 @@ impl Controller {
             peaks_urgent: false,
             cached_streams: VecDeque::new(),
             fill_sent: None,
+            fill_failed: None,
         };
         let mut core = core;
         core.restore_audio_settings();
@@ -1100,13 +1106,14 @@ impl Controller {
 
     /// Remembers what the engine reads through the cache, so `sync_fill` continues the very
     /// same file.
-    fn note_cached_stream(&mut self, track: &Track, stream: &AudioStream, key: &CacheKey) {
-        // A complete file is loaded without an address: there is nothing to fetch.
-        if stream.url.is_empty() {
-            return;
-        }
+    fn note_cached_stream(&mut self, track: &Track, stream: &AudioStream, key: Option<&CacheKey>) {
         let id = track_key(track);
         self.cached_streams.retain(|(k, ..)| *k != id);
+        // Played without the cache, or from a complete file (which is loaded without an
+        // address): there is nothing to fetch.
+        let Some(key) = key.filter(|_| !stream.url.is_empty()) else {
+            return;
+        };
         if self.cached_streams.len() >= CACHED_STREAMS {
             self.cached_streams.pop_front();
         }
@@ -1118,7 +1125,7 @@ impl Controller {
     /// waits for. Runs after every event, so a track change, going offline or the finished file
     /// ends it, and coming back resumes it.
     fn sync_fill(&mut self) {
-        if !self.peaks_urgent && self.fill_sent.is_none() {
+        if !self.peaks_urgent && self.fill_sent.is_none() && self.fill_failed.is_none() {
             return;
         }
         let wanted = self
@@ -1132,12 +1139,21 @@ impl Controller {
             .map(|(_, s, key)| (s.clone(), key.clone()));
         match wanted {
             Some((stream, key)) => {
-                if self.fill_sent.as_ref() != Some(&stream.url) {
+                let failed = self
+                    .fill_failed
+                    .as_ref()
+                    .is_some_and(|(url, again)| *url == stream.url && Instant::now() < *again);
+                if self.fill_sent.as_ref() != Some(&stream.url)
+                    && !failed
+                    && self.media.as_ref().is_some_and(|m| m.enabled())
+                {
+                    self.fill_failed = None;
                     self.fill_sent = Some(stream.url.clone());
                     self.sink.send(PlayerCommand::FillCache { stream, key });
                 }
             }
             None => {
+                self.fill_failed = None;
                 if self.fill_sent.take().is_some() {
                     self.sink.send(PlayerCommand::StopFillCache);
                 }
@@ -3576,8 +3592,8 @@ impl Controller {
             self.remember_stream(info.clone());
             self.emit(CoreEvent::StreamInfo(info));
         }
-        if let (Some(track), Some(key)) = (self.queue.current().cloned(), &key) {
-            self.note_cached_stream(&track, &stream, key);
+        if let Some(track) = self.queue.current().cloned() {
+            self.note_cached_stream(&track, &stream, key.as_ref());
         }
         // The load reaches the engine now: a later Play goes straight to it.
         self.paused_resolve = false;
@@ -3775,9 +3791,7 @@ impl Controller {
     fn send_preload_cmd(&mut self, track: &Track, stream: AudioStream, key: Option<CacheKey>) {
         self.preload_seq += 1;
         let id = self.preload_seq;
-        if let Some(key) = &key {
-            self.note_cached_stream(track, &stream, key);
-        }
+        self.note_cached_stream(track, &stream, key.as_ref());
         match key {
             Some(key) => self
                 .sink
@@ -4629,6 +4643,12 @@ impl Controller {
             }
             PlayerEvent::Buffering(on) => self.buffering = on,
             PlayerEvent::DeviceChanged => {}
+            PlayerEvent::FillCacheFailed { url } => {
+                if self.fill_sent.as_ref() == Some(&url) {
+                    self.fill_sent = None;
+                    self.fill_failed = Some((url, Instant::now() + FILL_AGAIN));
+                }
+            }
             PlayerEvent::DeviceFallback => {
                 self.toast("Seçili ses aygıtı açılamadı; Windows varsayılan çıkışı kullanılıyor");
             }

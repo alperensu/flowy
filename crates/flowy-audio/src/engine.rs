@@ -270,6 +270,10 @@ pub enum PlayerEvent {
     CrossfadeStarted {
         id: u64,
     },
+    /// `FillCache` of the stream at `url` gave up: the network kept failing.
+    FillCacheFailed {
+        url: String,
+    },
     /// A `FadeOut` with `pause_when_done` reached silence and the engine paused.
     FadeFinished,
 }
@@ -1019,10 +1023,14 @@ impl Engine {
                 let stop = Arc::new(AtomicBool::new(false));
                 self.fill_stop = Some(stop.clone());
                 let (client, rewriter) = (self.client.clone(), self.cfg.rewriter.clone());
+                let events = self.ev_tx.clone();
                 let _ = std::thread::Builder::new()
                     .name("flowy-cache-finish".into())
                     .spawn(move || {
-                        let _ = crate::cache::finish(client, &stream, rewriter, &entry, &stop);
+                        let res = crate::cache::finish(client, &stream, rewriter, &entry, &stop);
+                        if res.is_err_and(|e| e.is_network()) {
+                            let _ = events.send(PlayerEvent::FillCacheFailed { url: stream.url });
+                        }
                     });
             }
             PlayerCommand::StopFillCache => self.stop_fill(),

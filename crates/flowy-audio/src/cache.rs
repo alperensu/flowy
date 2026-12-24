@@ -11,7 +11,7 @@
 //!
 //! Only audio bytes are stored. Stream URLs (signed, expiring) never reach the disk.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 use flowy_plugin_api::{AudioStream, UrlRewriter};
 use sha2::{Digest, Sha256};
 
-use crate::range_reader::{CHUNK, MAX_STREAM_LEN, RangeError, Shared};
+use crate::range_reader::{CHUNK, FILL_DELAY_STEPS, MAX_STREAM_LEN, RangeError, Shared};
 
 const MAP_MAGIC: &[u8; 8] = b"FLWYMAP1";
 /// Partial files untouched for this long are deleted at startup.
@@ -352,8 +352,9 @@ pub struct CacheEntry {
     /// Stop flag of the reader that currently owns the background fill. A reopened reader
     /// (seek) takes over, so the old reader's drop does not end the fill.
     fill_owner: Mutex<Option<Arc<AtomicBool>>>,
-    /// Chunks a playback reader is downloading right now: a fill leaves them to it.
-    reading: Mutex<HashSet<u64>>,
+    /// Chunks playback readers are downloading right now, with the number of downloads: a
+    /// fill leaves them to the reader.
+    reading: Mutex<HashMap<u64, usize>>,
     loudness_db: Mutex<Option<f32>>,
 }
 
@@ -400,7 +401,7 @@ impl CacheEntry {
             disabled: AtomicBool::new(false),
             filling: AtomicBool::new(false),
             fill_owner: Mutex::new(None),
-            reading: Mutex::new(HashSet::new()),
+            reading: Mutex::new(HashMap::new()),
             loudness_db: Mutex::new(None),
         }
     }
@@ -495,7 +496,7 @@ impl CacheEntry {
             .clone()
     }
 
-    fn reading(&self) -> std::sync::MutexGuard<'_, HashSet<u64>> {
+    fn reading(&self) -> std::sync::MutexGuard<'_, HashMap<u64, usize>> {
         self.reading.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -641,14 +642,20 @@ pub(crate) struct ReadingChunk(Arc<CacheEntry>, u64);
 
 impl ReadingChunk {
     pub(crate) fn new(entry: Arc<CacheEntry>, idx: u64) -> ReadingChunk {
-        entry.reading().insert(idx);
+        *entry.reading().entry(idx).or_default() += 1;
         ReadingChunk(entry, idx)
     }
 }
 
 impl Drop for ReadingChunk {
     fn drop(&mut self) {
-        self.0.reading().remove(&self.1);
+        let mut reading = self.0.reading();
+        if let Some(n) = reading.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                reading.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -810,6 +817,15 @@ pub enum FillError {
 }
 
 impl FillError {
+    /// The network failed (not the address, the answer or the disk): worth another try later.
+    pub fn is_network(&self) -> bool {
+        match self {
+            FillError::Range(RangeError::Network(_)) => true,
+            FillError::Range(RangeError::Http(c)) => *c >= 500,
+            _ => false,
+        }
+    }
+
     pub fn is_disk_full(&self) -> bool {
         matches!(self, FillError::Disk(e) if is_disk_full(e))
     }
@@ -841,6 +857,10 @@ pub fn fetch_to_cache(
     )
 }
 
+/// A fill that has nothing else to do waits this long for the reader's chunks to arrive, then
+/// fetches them itself.
+const READER_WAIT: Duration = Duration::from_secs(15);
+
 pub(crate) fn fill_with(
     shared: &Shared,
     content_length: Option<u64>,
@@ -848,11 +868,31 @@ pub(crate) fn fill_with(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, FillError> {
+    fill_waiting(shared, content_length, entry, cancel, progress, READER_WAIT)
+}
+
+fn fill_waiting(
+    shared: &Shared,
+    content_length: Option<u64>,
+    entry: &CacheEntry,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(u64, u64),
+    reader_wait: Duration,
+) -> Result<u64, FillError> {
+    let fetch = |start, end| {
+        shared.fetch_now(start, end, cancel).map_err(|e| {
+            if cancel() {
+                FillError::Cancelled
+            } else {
+                e.into()
+            }
+        })
+    };
     // The stream's own length wins: a stale partial of another length is then discarded.
     let total = match content_length.or(entry.total()) {
         Some(t) => t,
         None => {
-            let f = shared.fetch_now(0, CHUNK - 1)?;
+            let f = fetch(0, CHUNK - 1)?;
             let t = f
                 .total
                 .ok_or_else(|| RangeError::Protocol("unknown content length".into()))?;
@@ -866,6 +906,9 @@ pub(crate) fn fill_with(
     entry.init_total(total).map_err(FillError::Disk)?;
     entry.complete_if_ready();
     progress(entry.bytes_cached(), total);
+    let mut held = entry.bytes_cached();
+    let mut moved = std::time::Instant::now();
+    let mut waits = true;
     loop {
         let missing = entry.missing_chunks();
         if missing.is_empty() {
@@ -877,11 +920,11 @@ pub(crate) fn fill_with(
                 return Err(FillError::Cancelled);
             }
             // The player is downloading this one itself: its copy lands in the same file.
-            if entry.has_chunk(idx) || entry.reading().contains(&idx) {
+            if entry.has_chunk(idx) || (waits && entry.reading().contains_key(&idx)) {
                 continue;
             }
             let end = (idx * CHUNK + CHUNK).min(total) - 1;
-            let f = shared.fetch_now(idx * CHUNK, end)?;
+            let f = fetch(idx * CHUNK, end)?;
             // A short or long body is a network problem (retried), not a disk one.
             if f.data.len() as u64 != chunk_len(total, idx) {
                 return Err(RangeError::Protocol("short range response".into()).into());
@@ -889,6 +932,13 @@ pub(crate) fn fill_with(
             entry.write_chunk(idx, &f.data).map_err(FillError::Disk)?;
             fetched = true;
             progress(entry.bytes_cached(), total);
+        }
+        let now_held = entry.bytes_cached();
+        if fetched || now_held != held {
+            held = now_held;
+            moved = std::time::Instant::now();
+        } else if moved.elapsed() >= reader_wait {
+            waits = false;
         }
         if !fetched {
             if cancel() {
@@ -915,6 +965,15 @@ const FINISH_BACKOFF: [Duration; 5] = [
     Duration::from_secs(15),
 ];
 
+/// Clears `CacheEntry::filling` however the fill ends.
+struct Filling<'a>(&'a CacheEntry);
+
+impl Drop for Filling<'_> {
+    fn drop(&mut self) {
+        self.0.filling.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Completes the file of a track the listener is waiting on, until `stop` is set. The reader's
 /// own background fill does the same work once and gives up at the first chunk it cannot get;
 /// this one lets it run if it is alive and otherwise takes its place, with bounded retries. A
@@ -927,6 +986,16 @@ pub fn finish(
     stop: &AtomicBool,
 ) -> Result<(), FillError> {
     let stopped = || stop.load(Ordering::Relaxed);
+    // No reader yet: the track is just being loaded. Its first chunks belong to playback, like
+    // with the reader's own fill.
+    for _ in 0..FILL_DELAY_STEPS {
+        if stopped() || entry.is_complete() || !entry.fill_stopped() {
+            break;
+        }
+        std::thread::sleep(FILL_POLL);
+    }
+    // A reader that just opened starts its own fill first (which waits for playback too).
+    std::thread::sleep(FILL_POLL);
     loop {
         if entry.is_complete() {
             return Ok(());
@@ -939,6 +1008,7 @@ pub fn finish(
         }
         std::thread::sleep(FILL_POLL);
     }
+    let _filling = Filling(entry);
     let owner = entry.fill_owner();
     let taken_over = || {
         !entry.fill_stopped()
@@ -950,8 +1020,10 @@ pub fn finish(
     };
     let cancelled = || stopped() && !taken_over();
     let mut pauses = FINISH_BACKOFF.iter();
-    let res = loop {
-        let shared = Shared::new(client.clone(), stream, rewriter.clone());
+    let mut wrong_answers = 0;
+    loop {
+        let mut shared = Shared::new(client.clone(), stream, rewriter.clone());
+        shared.protocol_retries = 0;
         let e = match fill_with(
             &shared,
             stream.content_length,
@@ -959,29 +1031,32 @@ pub fn finish(
             &cancelled,
             &mut |_, _| {},
         ) {
-            Ok(_) => break Ok(()),
+            Ok(_) => return Ok(()),
             Err(e) => e,
         };
         let passing = match &e {
             // A refused address stays refused: the player resolves a new one when it needs it.
             FillError::Range(RangeError::Expired) => false,
             FillError::Range(RangeError::Http(c)) => *c >= 500,
-            FillError::Range(_) => true,
+            // Whole bodies of the wrong kind cost as much as the right one: once more, no more.
+            FillError::Range(RangeError::Protocol(_)) => {
+                wrong_answers += 1;
+                wrong_answers < 2
+            }
+            FillError::Range(RangeError::Network(_)) => true,
             _ => false,
         };
         let Some(pause) = pauses.next().filter(|_| passing) else {
-            break Err(e);
+            return Err(e);
         };
         let until = std::time::Instant::now() + *pause;
         while !cancelled() && std::time::Instant::now() < until {
             std::thread::sleep(FILL_POLL);
         }
         if cancelled() {
-            break Err(FillError::Cancelled);
+            return Err(FillError::Cancelled);
         }
-    };
-    entry.filling.store(false, Ordering::SeqCst);
-    res
+    }
 }
 
 /// Prefetch: puts the first chunk of `stream` into `entry` (or, without an entry or when it
@@ -1014,4 +1089,63 @@ pub fn prefetch(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(dir: &Path) -> Arc<CacheEntry> {
+        let cache = AudioCache::open(dir.to_path_buf(), Arc::new(NoListener)).unwrap();
+        cache.entry(&CacheKey::new("ytmusic", "t", "140"))
+    }
+
+    #[test]
+    fn a_chunk_stays_the_readers_until_the_last_reader_lets_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = entry(dir.path());
+        let first = ReadingChunk::new(e.clone(), 3);
+        let second = ReadingChunk::new(e.clone(), 3);
+        drop(first);
+        assert!(e.reading().contains_key(&3));
+        drop(second);
+        assert!(e.reading().is_empty());
+    }
+
+    #[test]
+    fn a_fill_stops_waiting_for_a_reader_that_never_delivers() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a", server.server_addr().to_ip().unwrap());
+        std::thread::spawn(move || {
+            let rq = server.recv().unwrap();
+            let range = tiny_http::Header::from_bytes(&b"Content-Range"[..], &b"bytes 0-9/10"[..]);
+            let _ = rq.respond(
+                tiny_http::Response::from_data(vec![7; 10])
+                    .with_status_code(206)
+                    .with_header(range.unwrap()),
+            );
+        });
+        let stream = AudioStream {
+            url,
+            codec: flowy_plugin_api::AudioCodec::Aac,
+            bitrate: 128_000,
+            content_length: Some(10),
+            expires_at: None,
+            loudness_db: None,
+            headers: vec![],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let e = entry(dir.path());
+        let _reader = ReadingChunk::new(e.clone(), 0);
+        let shared = Shared::new(
+            crate::range_reader::default_client(),
+            &stream,
+            Arc::new(flowy_plugin_api::NoRewrite),
+        );
+        let wait = Duration::from_millis(400);
+        let began = std::time::Instant::now();
+        fill_waiting(&shared, Some(10), &e, &|| false, &mut |_, _| {}, wait).unwrap();
+        assert!(began.elapsed() >= wait);
+        assert!(e.is_complete());
+    }
 }

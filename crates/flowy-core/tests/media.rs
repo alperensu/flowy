@@ -1617,6 +1617,44 @@ fn finishing_the_file_ends_with_the_card_or_the_track() {
 }
 
 #[test]
+fn a_fill_that_gave_up_is_not_repeated_at_once_but_a_new_card_tries_again() {
+    let r = rig();
+    r.play(&["a"]);
+    r.streams("a");
+    r.want_wave("a");
+    r.settle();
+    let url = r
+        .sink
+        .snapshot()
+        .into_iter()
+        .find_map(|c| match c {
+            PlayerCommand::FillCache { stream, .. } => Some(stream.url),
+            _ => None,
+        })
+        .expect("FillCache");
+    r.player.send(PlayerEvent::FillCacheFailed { url }).unwrap();
+    r.playing_until(3000);
+    r.settle();
+    assert_eq!(r.fills(), vec!["a"]);
+    r.handle.send(AppCommand::FinishPeaksFile(false));
+    r.want_wave("a");
+    r.settle();
+    assert_eq!(r.fills(), vec!["a", "a"]);
+}
+
+#[test]
+fn nothing_is_fetched_for_the_waveform_with_the_audio_cache_off() {
+    let r = rig();
+    r.play(&["a"]);
+    r.streams("a");
+    // Turned off while the song plays.
+    r.store.set("cache.max_bytes", &0u64).unwrap();
+    r.want_wave("a");
+    r.settle();
+    assert!(r.fills().is_empty());
+}
+
+#[test]
 fn nothing_is_fetched_for_the_waveform_while_offline() {
     let r = rig();
     r.audio.fail("b", ErrorKind::Network);

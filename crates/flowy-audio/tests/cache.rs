@@ -473,6 +473,96 @@ fn a_reader_opened_during_finish_still_gets_its_file_completed_after_the_stop() 
 }
 
 #[test]
+fn finish_leaves_the_start_of_a_new_load_to_the_reader() {
+    let body = pattern((CHUNK * 2) as usize);
+    let srv = serve(body.clone(), Behavior::Normal);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("finish-load"));
+    let st = stream(srv.url("/a"), Some(body.len() as u64));
+    let stop = Arc::new(AtomicBool::new(false));
+    // The card is open while another song loads: `finish` starts before the reader does.
+    let job = std::thread::spawn({
+        let (e, st, stop) = (e.clone(), st.clone(), stop.clone());
+        move || finish(default_client(), &st, Arc::new(NoRewrite), &e, &stop)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!(srv.hits.load(Ordering::SeqCst), 0, "raced the first audio");
+    let mut r = RangeReader::with_cache(default_client(), st, Arc::new(NoRewrite), Some(e.clone()))
+        .unwrap();
+    let mut all = Vec::new();
+    r.read_to_end(&mut all).unwrap();
+    assert_eq!(all, body);
+    job.join().unwrap().unwrap();
+    let mut served = srv.served.lock().unwrap().clone();
+    served.sort_unstable();
+    assert_eq!(served, vec![0, CHUNK]);
+    // The wait itself ends at once with the stop.
+    let e = cache.entry(&key("finish-load-2"));
+    let job = std::thread::spawn({
+        let st = stream(srv.url("/b"), Some(body.len() as u64));
+        let stop = stop.clone();
+        move || finish(default_client(), &st, Arc::new(NoRewrite), &e, &stop)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let asked = std::time::Instant::now();
+    stop.store(true, Ordering::SeqCst);
+    assert!(job.join().unwrap().is_err());
+    assert!(asked.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(srv.hits.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn finish_retries_a_wrong_body_only_once() {
+    let srv = serve(pattern(CHUNK as usize), Behavior::WrongRange);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("finish-wrong"));
+    let st = stream(srv.url("/a"), Some(CHUNK));
+    let res = finish(
+        default_client(),
+        &st,
+        Arc::new(NoRewrite),
+        &e,
+        &AtomicBool::new(false),
+    );
+    assert!(res.is_err());
+    assert_eq!(srv.hits.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_cancelled_fill_gives_up_the_retries_of_its_request() {
+    let body = pattern(CHUNK as usize);
+    let down = Arc::new(AtomicBool::new(true));
+    let srv = serve(body.clone(), Behavior::Down(down));
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("cancel-retry"));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let job = std::thread::spawn({
+        let st = stream(srv.url("/a"), Some(body.len() as u64));
+        let cancel = cancel.clone();
+        move || {
+            fetch_to_cache(
+                default_client(),
+                &st,
+                Arc::new(NoRewrite),
+                &e,
+                &cancel,
+                &mut |_, _| {},
+            )
+        }
+    });
+    wait_until("a request", || srv.hits.load(Ordering::SeqCst) >= 1);
+    cancel.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        job.join().unwrap(),
+        Err(flowy_audio::cache::FillError::Cancelled)
+    ));
+    assert!(srv.hits.load(Ordering::SeqCst) <= 2);
+}
+
+#[test]
 fn a_fill_never_fetches_a_chunk_the_reader_is_fetching() {
     let body = pattern((CHUNK * 3) as usize);
     // Chunk 2 is still on its way to the reader when the background fill starts (3 s).

@@ -25,7 +25,7 @@ pub const MAX_FULL_BODY: u64 = 64 * 1024 * 1024;
 /// Upper bound on how long one `ensure` waits for a chunk before failing.
 const DEFAULT_WAIT: Duration = Duration::from_secs(90);
 /// Background cache fill starts this many 100 ms steps after the reader opened.
-const FILL_DELAY_STEPS: u32 = 30;
+pub(crate) const FILL_DELAY_STEPS: u32 = 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RangeError {
@@ -178,6 +178,8 @@ pub(crate) struct Shared {
     trusted: Mutex<Vec<String>>,
     /// Whole body, kept when a server ignores the Range header (status 200) so it is downloaded once.
     full: Mutex<Option<Arc<Vec<u8>>>>,
+    /// How often a well-delivered but wrong answer (length, range) is asked for again.
+    pub(crate) protocol_retries: u32,
 }
 
 pub(crate) struct Fetched {
@@ -191,6 +193,11 @@ enum SendError {
 }
 
 const RETRIES: u32 = 3;
+
+/// No cancel condition besides [`Shared::cancel`].
+fn never() -> bool {
+    false
+}
 
 impl Shared {
     /// Shared state for one stream: the URL rewritten only within the stream's host policy,
@@ -216,6 +223,7 @@ impl Shared {
             expired: Arc::new(AtomicBool::new(false)),
             trusted: Mutex::new(Vec::new()),
             full: Mutex::new(None),
+            protocol_retries: RETRIES,
         };
         shared.trust(&url);
         shared
@@ -234,15 +242,23 @@ impl Shared {
             expired: Arc::new(AtomicBool::new(false)),
             trusted: Mutex::new(self.trusted.lock().unwrap().clone()),
             full: Mutex::new(None),
+            protocol_retries: self.protocol_retries,
         }
     }
 
-    /// [`Shared::fetch`] with the default overall wait.
-    pub(crate) fn fetch_now(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
-        self.fetch(
+    /// [`Shared::fetch`] with the default overall wait; no new attempt once `stopped`.
+    pub(crate) fn fetch_now(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Fetched, RangeError> {
+        self.fetch_with(
             start,
             end_inclusive,
             std::time::Instant::now() + DEFAULT_WAIT,
+            false,
+            stopped,
         )
     }
 
@@ -318,7 +334,7 @@ impl Shared {
         end_inclusive: u64,
         deadline: std::time::Instant,
     ) -> Result<Fetched, RangeError> {
-        self.fetch_with(start, end_inclusive, deadline, false)
+        self.fetch_with(start, end_inclusive, deadline, false, &never)
     }
 
     /// Like [`Shared::fetch_now`], but refuses a full-body (non-206) answer: a server that
@@ -333,6 +349,7 @@ impl Shared {
             end_inclusive,
             std::time::Instant::now() + DEFAULT_WAIT,
             true,
+            &never,
         )
     }
 
@@ -342,10 +359,14 @@ impl Shared {
         end_inclusive: u64,
         deadline: std::time::Instant,
         range_only: bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Fetched, RangeError> {
         let mut attempt = 0;
         loop {
-            if self.cancel.load(Ordering::SeqCst) || std::time::Instant::now() >= deadline {
+            if self.cancel.load(Ordering::SeqCst)
+                || stopped()
+                || std::time::Instant::now() >= deadline
+            {
                 return Err(RangeError::Network(
                     "range request cancelled or timed out".into(),
                 ));
@@ -358,6 +379,9 @@ impl Shared {
                 }
                 // The server ignores Range: retrying cannot change that.
                 Err(e @ RangeError::Protocol(_)) if range_only => return Err(e),
+                Err(e @ RangeError::Protocol(_)) if attempt >= self.protocol_retries => {
+                    return Err(e);
+                }
                 Err(e) if attempt < RETRIES => {
                     let _ = e;
                     std::thread::sleep(Duration::from_millis(200 << attempt));
