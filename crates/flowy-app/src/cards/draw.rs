@@ -10,6 +10,10 @@ use super::fit::Fitted;
 pub const WIDTH: f32 = 360.0;
 /// Dışa aktarma ölçeği: 1080 piksel genişlik.
 pub const EXPORT_SCALE: f32 = 3.0;
+/// Ad ve söz kalınlığı. Onaylanan taslak kalın (700) ve yarı kalın (600) çizilmiştir: tarayıcı
+/// sözleşmedeki 650 ve 500'ü en yakın hazır kalınlığa yuvarlar, çizicimiz ise sayıyı aynen uygular.
+pub const BOLD: i32 = 700;
+pub const SEMIBOLD: i32 = 600;
 /// Yan kenar boşluğu.
 pub const MARGIN: f32 = 28.0;
 
@@ -181,7 +185,7 @@ impl Card {
 
     /// Şarkı künyesi: ad ve altında sanatçı.
     pub fn credit(&mut self, title: &str, artist: &str, at: (f32, f32), w: f32, p: &Palette) {
-        self.text(title, at, w, 15.0, 650, 1.3, p.ink);
+        self.text(title, at, w, 15.0, BOLD, 1.3, p.ink);
         self.text(artist, (at.0, at.1 + 20.0), w, 13.0, 400, 1.3, p.secondary);
     }
 
@@ -198,7 +202,7 @@ impl Card {
             (right - 35.0, y - 1.0),
             40.0,
             13.0,
-            650,
+            BOLD,
             1.3,
             p.ink,
         );

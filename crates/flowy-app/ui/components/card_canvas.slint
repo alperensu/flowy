@@ -59,8 +59,11 @@ export component CardCanvas inherits Window {
             fill: it.tint;
         }
         if it.kind == 3: Path {
-            width: 100%;
-            height: 100%;
+            // Slint çizgili yolu kalınlığı kadar küçültür; alan o kadar büyütülünce ölçek 1 kalır.
+            x: -it.stroke / 2;
+            y: self.x;
+            width: root.card-w + it.stroke;
+            height: root.card-h + it.stroke;
             viewbox-width: root.card-w / 1px;
             viewbox-height: root.card-h / 1px;
             commands: it.path;
@@ -68,15 +71,17 @@ export component CardCanvas inherits Window {
             stroke-width: it.stroke;
         }
         if it.kind == 4: Text {
+            // Yazı satır kutusundan yüksektir (ğ, ş, ç); kutu iki yana eşit büyür, satır yeri değişmez.
             x: it.x;
-            y: it.y;
+            y: it.y - it.size * 0.4;
             width: it.w;
-            height: it.h;
+            height: it.h + it.size * 0.8;
             text: it.text;
             font-family: it.display ? Theme.font-display : Theme.font-text;
             font-size: it.size;
             font-weight: it.weight;
-            letter-spacing: it.display ? it.size * -0.015 : 0px;
+            // -0.015 em tasarım değeridir; 0.003 em, çizicimizin aynı yazıyı o kadar geniş dizmesini dengeler.
+            letter-spacing: it.display ? it.size * -0.018 : 0px;
             color: it.tint;
             vertical-alignment: center;
             overflow: elide;
@@ -104,6 +109,6 @@ export component CardRuler inherits Window {
         font-family: Theme.font-display;
         font-size: 100px;
         font-weight: root.weight;
-        letter-spacing: -1.5px;
+        letter-spacing: -1.8px;
     }
 }

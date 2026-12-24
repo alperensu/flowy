@@ -99,6 +99,15 @@ impl Rig {
         }
     }
 
+    /// Önizleme ekrandaki piksel boyunda mı (eski boydan kalan görüntü değil).
+    fn sharp(&self, c: &CardSheet) -> bool {
+        let card = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label("Kart önizlemesi")
+            .find_first();
+        card.is_some_and(|h| (h.size().width - Self::shown(c).size().width as f32).abs() <= 1.0)
+    }
+
     fn resize(&self, w: u32, h: u32, phone: bool) {
         self.ui.global::<Phone>().set_enabled(phone);
         self.ui.global::<Phone>().set_active(phone);
@@ -269,7 +278,7 @@ fn a_lyric_card_is_picked_previewed_and_closed() {
         (412, 915, true),
     ] {
         rig.resize(w, h, phone);
-        rig.until("yeni boyda önizleme", |c| Rig::shown(c).size().width > 0);
+        rig.until("yeni boyda önizleme", |c| rig.sharp(c));
         let main = if phone { "Paylaş" } else { "Kaydet" };
         for label in [main, "Metni kopyala"] {
             let (top, bottom) = button_bottom(label);

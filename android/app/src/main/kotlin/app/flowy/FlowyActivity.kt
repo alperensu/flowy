@@ -16,6 +16,16 @@ class FlowyActivity : NativeActivity() {
         accept(intent)
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (!PlatformBridge.onPermissionResult(requestCode, grantResults)) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
+    }
+
     private fun accept(intent: Intent?) {
         try {
             when (intent?.action) {

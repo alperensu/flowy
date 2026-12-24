@@ -33,6 +33,7 @@ object PlatformBridge {
 
     /** Depolama izni isteği (yalnız Android 8 ve 9). */
     private const val STORAGE_REQUEST = 4102
+    private const val STORAGE_WAIT_SECONDS = 120L
 
     private fun ctx(): Context? = MediaBridge.context()
 
@@ -107,7 +108,8 @@ object PlatformBridge {
     /**
      * Paylaşım kartını galeriye kopyalar (Resimler/Flowy, MediaStore). Yalnız uygulama önbelleğindeki
      * `share/` klasöründe duran bir PNG kopyalanır. Android 10 ve sonrası izin istemez; Android 8 ve 9'da
-     * depolama izni yoksa istenir ve `false` döner (kullanıcı izin verince yeniden dener).
+     * depolama izni yoksa istenir ve yanıt beklenir: izin verilince kaydetme kendiliğinden sürer. Rust bunu
+     * kart iş parçacığından çağırır; ana iş parçacığında asla beklenmez.
      */
     @JvmStatic
     fun saveImage(path: String): Boolean {
@@ -133,9 +135,7 @@ object PlatformBridge {
             } else {
                 val permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
                 if (c.checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    val act = MediaBridge.currentActivity() ?: return false
-                    act.runOnUiThread { act.requestPermissions(arrayOf(permission), STORAGE_REQUEST) }
-                    return false
+                    if (!askStorage(permission)) return false
                 }
             }
             target = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -160,6 +160,44 @@ object PlatformBridge {
             }
             false
         }
+    }
+
+    /** Yanıtı beklenen depolama izni isteği. */
+    private class StorageAsk {
+        val done = CountDownLatch(1)
+        val granted = AtomicBoolean(false)
+    }
+
+    private val storageAsk = java.util.concurrent.atomic.AtomicReference<StorageAsk?>(null)
+
+    /** İzin penceresini açar ve yanıtı bekler. Reddedilirse, yanıtsız kalırsa ya da ana iş parçacığındaysa `false`. */
+    private fun askStorage(permission: String): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        val act = MediaBridge.currentActivity() ?: return false
+        val ask = StorageAsk()
+        if (!storageAsk.compareAndSet(null, ask)) return false
+        return try {
+            act.runOnUiThread {
+                try {
+                    act.requestPermissions(arrayOf(permission), STORAGE_REQUEST)
+                } catch (e: Exception) {
+                    android.util.Log.w("flowy", "depolama izni istenemedi: ${e.javaClass.simpleName}")
+                    ask.done.countDown()
+                }
+            }
+            ask.done.await(STORAGE_WAIT_SECONDS, TimeUnit.SECONDS) && ask.granted.get()
+        } finally {
+            storageAsk.compareAndSet(ask, null)
+        }
+    }
+
+    /** Etkinlikten gelen izin yanıtı; bu isteğe ait değilse `false`. */
+    internal fun onPermissionResult(request: Int, results: IntArray): Boolean {
+        if (request != STORAGE_REQUEST) return false
+        val ask = storageAsk.get() ?: return true
+        ask.granted.set(results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        ask.done.countDown()
+        return true
     }
 
     /** Hafif dokunsal geri bildirim; sistemin "dokunma geri bildirimi" ayarına uyar. */

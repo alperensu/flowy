@@ -644,7 +644,7 @@ fn pick_file_blocking(
             }])?;
             dlg.SetTitle(&HSTRING::from(title))?;
             let opts = dlg.GetOptions()?;
-            let mode = if save {
+            let mode = if save.is_some() {
                 windows::Win32::UI::Shell::FOS_OVERWRITEPROMPT
             } else {
                 FOS_FILEMUSTEXIST

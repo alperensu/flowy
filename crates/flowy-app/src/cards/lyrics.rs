@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::color::{Mode, Palette, Seed};
-use super::draw::{Card, Cover, Format, Item, MARGIN, WIDTH};
+use super::draw::{BOLD, Card, Cover, Format, Item, MARGIN, SEMIBOLD, WIDTH};
 use super::fit::{Fitted, Measure, Rules, fit, truncate};
 use super::wave;
 
@@ -98,7 +98,9 @@ pub fn card(d: &Lyrics, look: Look, format: Format, measure: &dyn Measure) -> Ca
     }
 }
 
-const TEXT_W: f32 = WIDTH - 2.0 * MARGIN;
+/// Söz kutusu. İki birimlik pay, taslakta kutuya kıl payı sığan satırın yazı tipi farkıyla
+/// kırılmasını önler; sağ boşluk yine 26 birimdir.
+const TEXT_W: f32 = WIDTH - 2.0 * MARGIN + 2.0;
 const CREDIT_W: f32 = 212.0;
 
 fn cover_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
@@ -127,6 +129,7 @@ fn cover_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
     let (f, (_, depth, _)) = tiers(measure, &d.lines, &steps, |(least, _, min_px)| Rules {
         min_px,
         max_px,
+        weight: BOLD,
         ..Rules::new(TEXT_W, credit_y - 24.0 - least - 16.0)
     });
     let text_y = credit_y - 24.0 - f.height;
@@ -182,6 +185,7 @@ fn words_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
         let used = if band > 0.0 { band + 14.0 } else { floor };
         Rules {
             min_px,
+            weight: BOLD,
             ..Rules::new(TEXT_W, height - used - text_y)
         }
     });
@@ -240,7 +244,7 @@ fn night_card(d: &Lyrics, format: Format, measure: &dyn Measure) -> Card {
     let (f, (mut block, _)) = tiers(measure, &d.lines, &steps, |(block, min_px)| Rules {
         min_px,
         max_px,
-        weight: 500,
+        weight: SEMIBOLD,
         line: 1.2,
         gap: 0.42,
         ..Rules::new(TEXT_W, height - below - block - above - space)

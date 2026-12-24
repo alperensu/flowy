@@ -293,3 +293,46 @@ fn odd_scales_are_bounded() {
         p.paint(&c, f32::NAN).is_none()
     }));
 }
+
+/// "ğ", "ş", "ç" ve "g" satır kutusunun altında kesilmez; çizgiler kartın kenarına değer.
+#[test]
+fn descenders_and_edges_are_not_cut() {
+    let (words, bars) = on_painter(|p| {
+        let c = card(&song("yok", &["ğğğ"], false), Look::Words, Format::Post, p);
+        let bars = card(&song("yok", ONE, false), Look::Cover, Format::Post, p);
+        let Some((y, h, color)) = c.items.iter().find_map(|i| match i {
+            Item::Text {
+                text, y, h, color, ..
+            } if text == "ğğğ" => Some((*y, *h, *color)),
+            _ => None,
+        }) else {
+            panic!("söz satırı yok");
+        };
+        (
+            (p.paint(&c, 3.0).unwrap(), y, h, color),
+            (p.paint(&bars, 3.0).unwrap(), bars.ground),
+        )
+    });
+    let (img, y, h, color) = words;
+    // Kuyruğun altı yuvarlaktır: kesilseydi son dolu satır geniş ve dümdüz biterdi.
+    let ink = |row: u32| {
+        (84..600u32)
+            .filter(|x| (0..3).all(|k| img.get_pixel(*x, row).0[k].abs_diff(color[k]) < 40))
+            .count()
+    };
+    let last = (0..((y + h + 20.0) * 3.0) as u32)
+        .rev()
+        .find(|r| ink(*r) > 0)
+        .unwrap();
+    let widest = (last - 20..=last).map(ink).max().unwrap();
+    assert!(
+        ink(last) * 3 < widest * 2,
+        "kuyruk kesildi: {} / {widest}",
+        ink(last)
+    );
+    let (img, ground) = bars;
+    assert!(
+        (0..img.width()).any(|x| img.get_pixel(x, 0).0[..3] != ground),
+        "sarkan çubuklar üst kenara değmiyor"
+    );
+}

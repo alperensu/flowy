@@ -27,6 +27,8 @@ use crate::{CanvasItem, CardCanvas, CardRuler, Settings};
 const IDLE: Duration = Duration::from_secs(30);
 /// Ölçülmüş yazı genişliği sınırı.
 const MEASURED: usize = 4096;
+/// Bundan küçük ölçekler katıyla çizilip indirilir.
+const SHARP: f32 = 2.0;
 /// Çizilebilecek en uzun kenar (piksel).
 const MAX_SIDE: f32 = 4096.0;
 
@@ -120,17 +122,25 @@ impl Painter {
         })
     }
 
-    /// Kartı `scale` katında çizer (3 → 1080 piksel genişlik). Saydam piksel yoktur.
+    /// Kartı `scale` katında çizer (3 → 1080 piksel genişlik). Saydam piksel yoktur. Küçük boyda
+    /// önce büyük çizilip indirilir: harf araları ve ince çizgiler tam piksele takılmaz.
     pub fn paint(&self, card: &Card, scale: f32) -> Option<image::RgbaImage> {
-        let scale = if scale.is_finite() {
-            scale.clamp(0.05, MAX_SIDE / card.height.max(WIDTH))
-        } else {
+        if !scale.is_finite() {
             return None;
-        };
-        let (w, h) = (
-            (WIDTH * scale).round().max(1.0) as u32,
-            (card.height * scale).round().max(1.0) as u32,
-        );
+        }
+        let scale = scale.clamp(0.05, MAX_SIDE / card.height.max(WIDTH));
+        let (w, h) = pixel_size(card, scale);
+        let times = (SHARP / scale).ceil().clamp(1.0, 16.0);
+        let img = self.render(card, scale * times)?;
+        Some(if img.dimensions() == (w, h) {
+            img
+        } else {
+            image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle)
+        })
+    }
+
+    fn render(&self, card: &Card, scale: f32) -> Option<image::RgbaImage> {
+        let (w, h) = pixel_size(card, scale);
         let c = &self.canvas;
         c.set_card_h(card.height);
         c.set_ground(rgb(card.ground));
@@ -157,6 +167,11 @@ impl Painter {
             .collect();
         image::RgbaImage::from_raw(w, h, bytes)
     }
+}
+
+fn pixel_size(card: &Card, scale: f32) -> (u32, u32) {
+    let px = |v: f32| (v * scale).round().max(1.0) as u32;
+    (px(WIDTH), px(card.height))
 }
 
 impl Measure for Painter {

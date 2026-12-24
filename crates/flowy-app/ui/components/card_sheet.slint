@@ -471,7 +471,7 @@ export component CardSheetOverlay inherits Rectangle {
                 y: 76px;
                 width: 290px;
                 height: max(0px, panel.height - self.y - panel.actions-h - 40px);
-                viewport-height: options.preferred-height;
+                content-height: options.preferred-height;
                 options := VerticalLayout {
                     alignment: start;
                     if CardSheet.looks.length > 1: VerticalLayout {
