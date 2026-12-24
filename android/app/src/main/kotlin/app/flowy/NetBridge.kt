@@ -43,8 +43,14 @@ object NetBridge {
                 ?: return
             manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = changed()
-                override fun onLost(network: Network) = changed()
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
+                override fun onLost(network: Network) {
+                    if (network == working) working = null
+                    changed()
+                }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    changed()
+                    reaches(network, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                }
             })
             listening = true
         } catch (e: Exception) {
@@ -66,6 +72,30 @@ object NetBridge {
         }
     }
 
+    /** The default network known to reach the internet; touched only by the network callback. */
+    private var working: Network? = null
+
+    /**
+     * Reports once that a working network took over. [changed] cannot tell this: "no network"
+     * and "mobile data" are both metered, and Wi-Fi is reported before it reaches the internet.
+     */
+    private fun reaches(network: Network, validated: Boolean) {
+        if (!validated) {
+            working = null
+            return
+        }
+        if (network == working) return
+        working = network
+        try {
+            nativeNetworkBack()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Bağlantının döndüğü bildirilemedi", e)
+        }
+    }
+
     @JvmStatic
     external fun nativeNetworkChanged()
+
+    @JvmStatic
+    external fun nativeNetworkBack()
 }

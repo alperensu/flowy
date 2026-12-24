@@ -323,13 +323,13 @@ impl PagesCtl {
             }
             return;
         }
-        match s.get_status() {
-            3 | 4 => {
-                s.set_tab(LOCAL_TAB);
-                s.set_status(2);
-                s.set_more_status(0);
-            }
-            _ => {}
+        let status = s.get_status();
+        if matches!(status, 3 | 4) {
+            s.set_tab(LOCAL_TAB);
+            s.set_status(2);
+            // Ağ yanıt vermediyse liste sonunda yeniden denenebilir.
+            self.search_failed |= status == 4;
+            s.set_more_status(if status == 4 { 3 } else { 0 });
         }
     }
 }

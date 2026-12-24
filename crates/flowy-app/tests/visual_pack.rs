@@ -186,6 +186,166 @@ fn link(name: &str) -> ArtistLink {
     }
 }
 
+/// Kişisel arama: en iyi sonuç sanatçı/albüm, ağ beklenirken kendi şarkıların, çevrimdışı.
+fn personal_search_screens(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
+    let search = ui.global::<SearchState>();
+    let song = |n: usize, title: &str, artist: &str, liked: bool, dl: i32| TrackRow {
+        artist: artist.into(),
+        artists: model(vec![link(artist)]),
+        liked,
+        explicit: false,
+        ..row(n, title, "Kıyı", "", dl, n as u8)
+    };
+    let songs = vec![
+        song(1, "Lodos", "Mira Solen", true, 2),
+        song(2, "Lodos", "Umay", false, 0),
+        song(3, "Lodos", "Kerem Aytun", false, 0),
+        song(4, "Lodos Vakti", "Mira Solen", false, 0),
+        song(5, "Lodos (Canlı)", "Mira Solen", false, 0),
+    ];
+    let card = |kind: &str, title: &str, sub: &str, round: bool, hue: u8| CardItem {
+        kind: kind.into(),
+        id: title.into(),
+        title: title.into(),
+        subtitle: sub.into(),
+        round,
+        art: cover(hue),
+        ..Default::default()
+    };
+    search.set_tracks(model(songs.clone()));
+    search.set_artists(model(vec![
+        card("artist", "Mira Solen", "", true, 4),
+        card("artist", "Mira", "", true, 2),
+    ]));
+    search.set_albums(model(vec![card("album", "Kıyı", "Mira Solen", false, 3)]));
+    search.set_tab_counts(model(vec![5, 2, 1, 0]));
+    let phone = ui.global::<Phone>();
+    for (kind, name) in [(0, "sarki"), (1, "sanatci"), (2, "album")] {
+        search.set_top_kind(kind);
+        search.set_more_status(1);
+        search.set_tab(5);
+        window.set_size(PhysicalSize::new(1100, 800));
+        render(window, 1100, 800, &format!("arama-masaustu-{name}"));
+        phone.set_active(true);
+        search.set_tab(0);
+        window.set_size(PhysicalSize::new(412, 860));
+        render(window, 412, 860, &format!("arama-telefon-{name}"));
+        // Telefonda en iyi sonuç şarkı değilse listenin üstünde tek satır.
+        assert_eq!(
+            !by_label(ui, "En iyi sonuç: Mira Solen").is_empty(),
+            kind == 1
+        );
+        phone.set_active(false);
+    }
+    // Yalnız sanatçı ve albüm bulundu: en iyi sonuç yine gösterilir.
+    search.set_top_kind(1);
+    search.set_tracks(model(Vec::new()));
+    search.set_tab_counts(model(vec![0, 2, 1, 0]));
+    search.set_more_status(0);
+    search.set_tab(5);
+    window.set_size(PhysicalSize::new(1100, 800));
+    render(window, 1100, 800, "arama-masaustu-sarkisiz");
+    assert!(!by_label(ui, "Aç").is_empty(), "şarkısız en iyi sonuç");
+    // Bir satırın içindeki düğmeye basmak sırayı dondurur ve şarkıyı işaretler.
+    search.set_top_kind(0);
+    search.set_tracks(model(songs.clone()));
+    phone.set_active(true);
+    search.set_tab(0);
+    window.set_size(PhysicalSize::new(412, 860));
+    render(window, 412, 860, "");
+    search.set_touched(false);
+    let asked = Rc::new(std::cell::RefCell::new(Vec::<(i32, String)>::new()));
+    let heard = Rc::clone(&asked);
+    ui.global::<Pages>()
+        .on_row_menu(move |_, i, key, _, _| heard.borrow_mut().push((i, key.to_string())));
+    let more = rect(&by_label(ui, "Diğer seçenekler")[1]);
+    let at = LogicalPosition::new((more.0 + more.2) / 2.0, (more.1 + more.3) / 2.0);
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    slint::platform::update_timers_and_animations();
+    assert!(search.get_touched(), "satır içi düğmeye basınca sıra donar");
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    // Satırın her yerinden açılan menü o satırın anahtarını taşır: önce 2. satırın düğmesi,
+    // sonra 3. satırın sanatçı adına ve notuna sağ tık.
+    let mut noted = songs.clone();
+    noted[2].note = "Kısa not".into();
+    noted[2].artists = model(vec![ArtistLink {
+        name: "Kerem Aytun".into(),
+        id: "UC3".into(),
+    }]);
+    search.set_tracks(model(noted));
+    search.set_tab_counts(model(vec![5, 2, 1, 0]));
+    // İç içe listeler yeni modeli bir sonraki çizimde kurar.
+    render(window, 412, 860, "");
+    render(window, 412, 860, "");
+    for label in ["Sanatçıya git: Kerem Aytun", "Notu var"] {
+        search.set_touched(false);
+        let found = by_label(ui, label);
+        let r = rect(
+            found
+                .first()
+                .unwrap_or_else(|| panic!("{label}: bulunamadı")),
+        );
+        let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+        let button = PointerEventButton::Right;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        assert!(search.get_touched(), "{label}: basınca sıra donar");
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+    let third = (2, songs[2].key.to_string());
+    assert_eq!(
+        *asked.borrow(),
+        [(1, songs[1].key.to_string()), third.clone(), third]
+    );
+    // Sekme değiştirmek sırayı dondurmaz.
+    search.set_touched(false);
+    let click = |label: &str| {
+        let r = rect(&by_label(ui, label)[0]);
+        let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    search.set_tab_counts(model(vec![5, 2, 1, 0]));
+    render(window, 412, 860, "");
+    click("Sanatçılar 2");
+    assert_eq!(search.get_tab(), 1);
+    assert!(!search.get_touched(), "sekme sırayı dondurmaz");
+    search.set_tab(0);
+    phone.set_active(false);
+    // Ağ beklenirken (2) ve çevrimdışıyken (3) yalnız kendi şarkıların.
+    search.set_top_kind(0);
+    search.set_artists(model(Vec::new()));
+    search.set_albums(model(Vec::new()));
+    let second = TrackRow {
+        number: "2".into(),
+        ..songs[3].clone()
+    };
+    search.set_tracks(model(vec![songs[0].clone(), second]));
+    search.set_tab_counts(model(vec![2, 0, 0, 0]));
+    for (status, name) in [(2, "bekliyor"), (3, "cevrimdisi")] {
+        search.set_more_status(status);
+        search.set_tab(5);
+        window.set_size(PhysicalSize::new(1100, 800));
+        render(window, 1100, 800, &format!("arama-masaustu-{name}"));
+        // Çevrimdışıyken iki düzende de yeniden denenebilir.
+        assert_eq!(!by_label(ui, "Yeniden dene").is_empty(), status == 3);
+        phone.set_active(true);
+        search.set_tab(0);
+        window.set_size(PhysicalSize::new(412, 860));
+        render(window, 412, 860, &format!("arama-telefon-{name}"));
+        assert_eq!(!by_label(ui, "Yeniden dene").is_empty(), status == 3);
+        phone.set_active(false);
+    }
+    search.set_more_status(0);
+    window.set_size(PhysicalSize::new(1100, 800));
+}
+
 /// Örnek satır (test verisi). `dl`: 0 yok, 1 iniyor, 2 indirildi, 4 hata.
 fn row(n: usize, title: &str, album: &str, plays: &str, dl: i32, hue: u8) -> TrackRow {
     TrackRow {
@@ -982,6 +1142,7 @@ fn visual_pack_screens() {
     search.set_tab_counts(model(vec![8, 0, 0, 0]));
     ui.set_scene(11);
     render(&window, 1100, 800, "p34-arama-tumu");
+    personal_search_screens(&window, &ui);
     search.set_status(0);
     search.set_recent(model(vec!["Örnek arama".into(), "Akşam müziği".into()]));
     render(&window, 1100, 800, "p34-son-aramalar");
@@ -997,6 +1158,37 @@ fn visual_pack_screens() {
     }]));
     ui.set_scene(15);
     render(&window, 1100, 800, "p34-spotlight");
+    let item = |kind: &str, title: &str, sub: &str, hue: u8| PaletteItem {
+        kind: kind.into(),
+        title: title.into(),
+        subtitle: sub.into(),
+        art: cover(hue),
+        ..Default::default()
+    };
+    palette.set_items(model(vec![
+        item("Sanatçı", "Mira Solen", "", 4),
+        item("Şarkı", "Lodos", "Mira Solen", 0),
+        item("Şarkı", "Fener", "Mira Solen", 1),
+        item("Şarkı", "Poyraz", "Umay", 2),
+        item("Albüm", "Kıyı", "Mira Solen", 3),
+    ]));
+    render(&window, 1100, 800, "arama-hizli-sanatci");
+    // Üzerinde gezinmek sırayı dondurmaz; basmak dondurur.
+    palette.set_touched(false);
+    let r = rect(&by_label(&ui, "Şarkı: Poyraz")[0]);
+    let position = LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    assert!(!palette.get_touched(), "gezinmek sırayı dondurmaz");
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    assert!(palette.get_touched());
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    window.dispatch_event(WindowEvent::PointerExited);
     ui.set_scene(16);
     window.set_size(PhysicalSize::new(360, 800));
     render(&window, 360, 800, "p34-sira");

@@ -16,6 +16,7 @@ export component IconButton inherits Rectangle {
     in property <bool> tab-stop: true;
     out property <bool> focused: kf.has-focus;
     out property <bool> hovered: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
     callback clicked;
 
     width: root.size;
@@ -426,6 +427,7 @@ export component PillButton inherits Rectangle {
     in property <bool> enabled: true;
     // Telefon onay sayfasında yıkıcı eylem (kırmızı zemin); masaüstü hep false.
     in property <bool> danger: false;
+    out property <bool> pressed: ta.pressed;
     callback clicked;
 
     height: Phone.active ? 44px : 32px;

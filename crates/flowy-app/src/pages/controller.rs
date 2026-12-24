@@ -16,6 +16,7 @@ mod menu_ctl;
 mod panel_ctl;
 mod personal_ctl;
 mod save_ctl;
+mod search_ctl;
 mod statistics;
 
 /// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
@@ -79,13 +80,16 @@ use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
 use flowy_chords::display::transpose_label;
 use flowy_chords::voicings::Instrument;
-use flowy_core::{AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key};
+use flowy_core::{
+    AppCommand, CollectionKind, ControllerHandle, CoreEvent, Join, QueueSource, track_key,
+};
 use flowy_import::counter::{self, CounterPermit};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
-use flowy_store::{EntryRef, PinKind, PlaylistEntry, Store};
+use flowy_store::{EntryRef, PinKind, PlaylistEntry, Store, TopKind};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use self::dl_ctl::{DlState, DlTarget};
+use self::search_ctl::personalized;
 use super::chords_ui::{ChordsPanel, Phase};
 use super::detail::{ArtistStatsVm, ChipVm, DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{
@@ -111,8 +115,9 @@ use super::settings::{
 };
 use super::{
     FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
-    NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartEntry, SmartPlaylist, card_art_px, card_route,
-    lyric_text, menu_effect, menu_entries_with, move_selection, palette_items, personal, track_row,
+    NOW_ART_PX, PALETTE_TRACKS, PaletteTarget, PlaylistRoute, SmartEntry, SmartPlaylist,
+    card_art_px, card_route, lyric_text, menu_effect, menu_entries_with, move_selection,
+    palette_items_for, personal, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
@@ -371,14 +376,6 @@ impl ArtCache {
     }
 }
 
-/// Beğeni anahtarı, yalnız `ToggleLike` komutları için.
-fn like_key_of(cmd: &AppCommand) -> Option<String> {
-    match cmd {
-        AppCommand::ToggleLike(tr) => Some(track_key(tr)),
-        _ => None,
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SongLinkToken {
     revision: u64,
@@ -436,6 +433,24 @@ pub struct PagesCtl {
     search_gen: u64,
     /// "Daha fazla göster" ile alınan ek sayfa sayısı (son aramaya ait).
     search_more_pages: usize,
+    /// Ağ sonucu gösterilen ve (ondan önce) kendi şarkıların gösterildiği son arama
+    /// (`search_gen`).
+    search_shown: u64,
+    search_own_shown: u64,
+    /// Son aramada ağ yanıt vermedi: listede yalnız kendi şarkıların var.
+    search_failed: bool,
+    /// Son arama gönderildiğinde müzik servisi hazır değildi: hazır olunca yinelenir.
+    search_waits_for_meta: bool,
+    /// İsteği yoldayken bağlantının geri geldiği arama (`search_gen`; 0: yok).
+    search_net_back: u64,
+    /// Aynısı açık hızlı arama için.
+    palette_waits_for_meta: bool,
+    /// Dizin hazır olmadığından ağ sonucu önce sağlayıcının sırasıyla gösterilen arama.
+    search_early_shown: u64,
+    /// Sonuçlar gösterilirken seçilen sekme; şimdiki farklıysa kullanıcı değiştirmiştir.
+    search_tab: i32,
+    /// Paletin sonuçlarının ait olduğu sorgu.
+    palette_query: String,
     suggest_gen: u64,
     palette_gen: u64,
     search_timer: slint::Timer,
@@ -913,27 +928,6 @@ pub async fn build_home_raw(
     })
 }
 
-/// Başarılı arama sonucunu depo iş parçacığında dinleme geçmişine göre kişiselleştirir
-/// (ayar kapalıysa dokunmaz), sonra `done` çağrılır. UI iş parçacığı beklemez.
-fn personalized(
-    store_tx: &Sender<StoreJob>,
-    query: String,
-    res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
-    done: impl FnOnce(flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>)
-    + Send
-    + 'static,
-) {
-    match res {
-        Ok(mut r) => {
-            let _ = store_tx.send(Box::new(move |st: &Store| {
-                flowy_core::personalize_with_store(st, &mut r, &query, now_ms());
-                done(Ok(r));
-            }));
-        }
-        Err(e) => done(Err(e)),
-    }
-}
-
 /// Bugünün tarihi (gün, ay, yıl). Windows dışında saat dilimi bilgisi olmadan UTC kullanılır.
 #[cfg(not(windows))]
 pub(super) fn today() -> (u32, u32, i32) {
@@ -1032,6 +1026,15 @@ impl PagesCtl {
             visit_gen: u64::MAX,
             search_gen: 0,
             search_more_pages: 0,
+            search_shown: 0,
+            search_own_shown: 0,
+            search_failed: false,
+            search_waits_for_meta: false,
+            search_net_back: 0,
+            palette_waits_for_meta: false,
+            search_early_shown: 0,
+            search_tab: 0,
+            palette_query: String::new(),
             suggest_gen: 0,
             palette_gen: 0,
             search_timer: slint::Timer::default(),
@@ -1266,17 +1269,6 @@ impl PagesCtl {
     }
 
     fn try_send(&self, cmd: AppCommand) -> bool {
-        let like = like_key_of(&cmd);
-        let sent = self.try_send_inner(cmd);
-        // Gönderilemeyen beğeni komutunun sonucu hiç gelmeyecek: kapısı hemen bırakılır
-        // (`like_begin` komut gönderilebilirken değil, gönderimden önce çağrılmıştı).
-        if !sent && let Some(key) = like {
-            super::library::like_done(&key);
-        }
-        sent
-    }
-
-    fn try_send_inner(&self, cmd: AppCommand) -> bool {
         if crate::listen_together::guest_blocks(&cmd) {
             return false;
         }
@@ -1353,6 +1345,7 @@ impl PagesCtl {
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
         self.load_song_link();
+        self.repeat_waiting_search();
     }
 
     /// Arka uç kurulamadı (main.rs). Açık sayfa hata durumuna geçer.
@@ -1487,26 +1480,41 @@ impl PagesCtl {
                 artists: Vec::new(),
                 playlists: Vec::new(),
             },
+            TopKind::Song,
             true,
         );
     }
 
     /// Arama sonuçlarını (ya da tek bir çözülen şarkıyı) arayüze basar.
-    fn show_search_results(&mut self, r: flowy_plugin_api::SearchResults, focus_first: bool) {
+    fn show_search_results(
+        &mut self,
+        r: flowy_plugin_api::SearchResults,
+        top: TopKind,
+        focus_first: bool,
+    ) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
         let mut tabs = search_tabs(&r, |t| self.is_hearted(&track_key(t)));
         self.decorate_rows(&mut tabs.tracks);
+        self.mark_unavailable(&mut tabs.tracks, &r.tracks);
         self.multi_selection.clear();
         self.publish_multi_selection();
         self.lists.insert("search", r.tracks);
         s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
-        s.set_tab(if focus_first || ui.global::<crate::Phone>().get_active() {
+        let tab = if focus_first || ui.global::<crate::Phone>().get_active() {
             tabs.first_tab()
         } else {
             5
-        });
+        };
+        // Aynı aramanın sonuçları yenilenirken kullanıcının açtığı sekme kalır.
+        let gen_ = self.search_gen;
+        let again = self.search_own_shown == gen_ || self.search_early_shown == gen_;
+        if !again || s.get_tab() == self.search_tab {
+            s.set_tab(tab);
+            self.search_tab = tab;
+        }
         s.set_status(if tabs.is_empty() { 3 } else { 2 });
+        self.set_search_top(&s, top);
         self.search_more_pages = 0;
         s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
         s.set_has_album(tabs.tracks.iter().any(|t| !t.album.is_empty()));
@@ -1799,6 +1807,7 @@ impl PagesCtl {
                 if !same {
                     let s = ui.global::<SearchState>();
                     s.set_focus_seq(s.get_focus_seq() + 1);
+                    self.prepare_search();
                 }
                 self.load_recent_searches();
             }
@@ -2663,76 +2672,18 @@ impl PagesCtl {
         s.set_suggestions(vec_model(Vec::new()));
         s.set_status(1);
         s.set_more_status(0);
+        s.set_touched(false);
+        s.set_top_kind(0);
         s.set_result_query(q.as_str().into());
+        self.search_failed = false;
         // Yerel sonuçlar YouTube'u beklemez (çevrimdışıyken de gelir).
         self.clear_local_search();
         self.search_local(&q);
-        let Some(meta) = self.meta.clone() else {
-            s.set_status(4);
-            return;
-        };
-        let q2 = q.clone();
-        let limit = if ui.global::<crate::Phone>().get_active() {
-            20
-        } else {
-            15
-        };
-        self.store(move |st| {
-            if let Err(e) = st.add_search_with_limit(&q2, limit) {
-                warn(format!("arama geçmişi yazılamadı: {e:#}"));
-            }
-        });
-        self.load_recent_searches();
-        let seq = self.search_gen;
-        let tx = self.store_tx.clone();
-        meta.clone().spawn(async move {
-            let yt = meta.yt.clone();
-            let q2 = q.clone();
-            let res = guarded(async move { yt.search(&q2).await }).await;
-            personalized(&tx, q, res, move |res| {
-                post_pages(move |p| p.search_done(seq, res));
-            });
-        });
-    }
-
-    fn search_done(
-        &mut self,
-        seq: u64,
-        res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
-    ) {
-        if seq != self.search_gen {
-            return;
+        self.search_own(self.search_gen, q.clone());
+        if self.meta.is_some() {
+            self.note_recent_search(&q);
         }
-        let Some(ui) = self.ui() else { return };
-        let s = ui.global::<SearchState>();
-        match res {
-            Ok(mut r) => {
-                let pinned = self
-                    .pinned_search_track
-                    .take_if(|(pin_seq, _)| *pin_seq == seq)
-                    .map(|(_, t)| t);
-                let focus_first = pinned.is_some();
-                if let Some(pin) = pinned {
-                    pin_first(&mut r.tracks, pin);
-                }
-                self.show_search_results(r, focus_first);
-            }
-            Err(e) => {
-                warn(format!("arama başarısız: {e}"));
-                if self
-                    .pinned_search_track
-                    .as_ref()
-                    .is_some_and(|(pin_seq, _)| *pin_seq == seq)
-                {
-                    // Bağlantıdaki şarkı zaten gösteriliyor: arama hatası onu silmez.
-                    s.set_status(2);
-                    s.set_more_status(0);
-                } else {
-                    s.set_status(4);
-                }
-                self.adopt_local_results();
-            }
-        }
+        self.search_fetch(self.search_gen, q);
     }
 
     /// Şarkılar sekmesi: ek sayfaları ister. Var olan sıra korunur, yeni şarkılar sona eklenir.
@@ -2743,12 +2694,30 @@ impl PagesCtl {
         if s.get_status() != 2 || s.get_more_status() == 2 {
             return;
         }
+        // Düğmeye basmak ya da sona kaydırmak: görünen satırlar artık yerinde kalır.
+        s.set_touched(true);
+        if self.search_failed {
+            // Yalnız kendi şarkıların listeleniyor: ilk arama baştan denenir.
+            let q = s.get_result_query();
+            self.search_submit(q);
+            return;
+        }
+        self.search_more_page();
+    }
+
+    /// Sıradaki ek sonuç sayfasını ister.
+    fn search_more_page(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
         let pages = self.search_more_pages + 1;
         if pages > SEARCH_MORE_PAGES {
             s.set_more_status(0);
             return;
         }
         let Some(meta) = self.meta.clone() else {
+            // Servis sonradan düştü: yeniden kurulur, hazır olunca arama sürer.
+            self.retry_core();
+            self.search_waits_for_meta = true;
             s.set_more_status(3);
             return;
         };
@@ -2767,7 +2736,7 @@ impl PagesCtl {
                     artists: vec![],
                     playlists: vec![],
                 });
-            personalized(&tx, q, res, move |res| {
+            personalized(&tx, q, Join::None, res, move |res, _| {
                 post_pages(move |p| p.search_more_done(seq, pages, res));
             });
         });
@@ -2777,57 +2746,25 @@ impl PagesCtl {
         &mut self,
         seq: u64,
         pages: usize,
-        res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
+        res: flowy_plugin_api::ProviderResult<(flowy_plugin_api::SearchResults, TopKind)>,
     ) {
         if seq != self.search_gen {
             return;
         }
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
-        let r = match res {
+        let (r, _) = match res {
             Ok(r) => r,
             Err(e) => {
                 warn(format!("ek arama sonuçları alınamadı: {e}"));
                 s.set_more_status(3);
+                self.search_request_failed(seq);
                 return;
             }
         };
         self.search_more_pages = pages;
-        let mut tracks = self.lists.get("search").cloned().unwrap_or_default();
-        let before = tracks.len();
-        let mut seen: HashSet<String> = tracks.iter().map(track_key).collect();
-        tracks.extend(r.tracks.into_iter().filter(|t| seen.insert(track_key(t))));
-        let grew = tracks.len() > before;
-        if grew {
-            let all = flowy_plugin_api::SearchResults {
-                tracks,
-                albums: vec![],
-                artists: vec![],
-                playlists: vec![],
-            };
-            let mut rows = search_tabs(&all, |t| self.is_hearted(&track_key(t))).tracks;
-            self.decorate_rows(&mut rows);
-            let counts = s.get_tab_counts();
-            let mut c: Vec<i32> = counts.iter().collect();
-            if let Some(first) = c.first_mut() {
-                *first = all.tracks.len() as i32;
-            }
-            s.set_tab_counts(vec_model(c));
-            if rows.iter().any(|t| !t.album.is_empty()) {
-                s.set_has_album(true);
-            }
-            self.lists.insert("search", all.tracks);
-            // Var olan modele ekle: liste baştan kurulmaz, kaydırma konumu korunur.
-            let model = s.get_tracks();
-            match model.as_any().downcast_ref::<VecModel<TrackRow>>() {
-                Some(vm) if vm.row_count() == before => {
-                    for r in rows.into_iter().skip(before) {
-                        vm.push(r);
-                    }
-                }
-                _ => s.set_tracks(vec_model(rows)),
-            }
-        }
+        self.search_net_back = 0;
+        let grew = self.append_search_tracks(r.tracks);
         s.set_more_status(if grew && pages < SEARCH_MORE_PAGES {
             1
         } else {
@@ -2843,6 +2780,7 @@ impl PagesCtl {
         // En fazla üç bulanık alan: palet açıkken kuyruk çekmecesi kapanır.
         ui.global::<AppState>().set_queue_open(false);
         self.close_menu();
+        self.prepare_search();
         p.set_open(true);
     }
 
@@ -2871,6 +2809,7 @@ impl PagesCtl {
         ps.set_status(1);
         ps.set_items(vec_model(Vec::new()));
         ps.set_selected(-1);
+        ps.set_touched(false);
         self.palette_targets.clear();
         let seq = self.palette_gen;
         self.palette_timer
@@ -2879,57 +2818,10 @@ impl PagesCtl {
             });
     }
 
-    fn palette_fetch(&mut self, seq: u64, key: String) {
-        if seq != self.palette_gen {
-            return;
-        }
-        let Some(meta) = self.meta.clone() else {
-            // Müzik servisi hazır değil (çevrimdışı ya da başlatılamadı): "Aranıyor…"da
-            // kalmasın, hata durumu görünsün; başlatma başarısızsa yeniden denenir.
-            if let Some(ui) = self.ui() {
-                let ps = ui.global::<PaletteState>();
-                ps.set_items(vec_model(Vec::new()));
-                ps.set_selected(-1);
-                ps.set_status(4);
-            }
-            self.palette_targets.clear();
-            self.retry_core();
-            return;
-        };
-        let tx = self.store_tx.clone();
-        meta.clone().spawn(async move {
-            let yt = meta.yt.clone();
-            let q2 = key.clone();
-            let res = guarded(async move { yt.search(&q2).await }).await;
-            personalized(&tx, key, res, move |res| {
-                post_pages(move |p| {
-                    if seq != p.palette_gen {
-                        return;
-                    }
-                    let Some(ui) = p.ui() else { return };
-                    let ps = ui.global::<PaletteState>();
-                    match res {
-                        Ok(r) => {
-                            let items = palette_items(&r);
-                            ps.set_status(if items.is_empty() { 3 } else { 2 });
-                            ps.set_selected(if items.is_empty() { -1 } else { 0 });
-                            let (rows, targets): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-                            p.palette_targets = targets;
-                            ps.set_items(vec_model(rows));
-                        }
-                        Err(e) => {
-                            warn(format!("hızlı arama başarısız: {e}"));
-                            ps.set_status(4);
-                        }
-                    }
-                })
-            });
-        });
-    }
-
     fn palette_move(&mut self, delta: i32) {
         let Some(ui) = self.ui() else { return };
         let ps = ui.global::<PaletteState>();
+        ps.set_touched(true);
         ps.set_selected(move_selection(
             ps.get_selected(),
             delta,
@@ -2937,7 +2829,8 @@ impl PagesCtl {
         ));
     }
 
-    fn palette_activate(&mut self, i: i32, mode: i32) {
+    fn palette_activate(&mut self, i: i32, key: &str, mode: i32) {
+        let i = self.palette_row(i, key);
         let Some(target) = usize::try_from(i)
             .ok()
             .and_then(|i| self.palette_targets.get(i).cloned())
@@ -2948,9 +2841,16 @@ impl PagesCtl {
             return;
         }
         self.palette_close();
+        let query = std::mem::take(&mut self.palette_query);
         match target {
-            PaletteTarget::Play(t) => self.send(super::search::spotlight_track(t, mode)),
-            PaletteTarget::Open(page, id) => self.navigate(page, &id),
+            PaletteTarget::Play(t) => {
+                self.remember_song(&query, &t);
+                self.send(super::search::spotlight_track(t, mode))
+            }
+            PaletteTarget::Open(page, id) => {
+                self.remember_opened(&query, page, &id);
+                self.navigate(page, &id)
+            }
             // Sayfa durumu şu an ödünç alınmış: pencere bir sonraki turda açılır.
             PaletteTarget::Import(input) => {
                 slint::Timer::single_shot(Duration::ZERO, move || super::import::show_input(input))
@@ -3380,16 +3280,32 @@ impl PagesCtl {
 
     /// Hesap listesindeki `index`. satırı taşır (`ACCT_MOVE_*`). Hedef satırlar, açık listenin
     /// satırlarıyla birlikte okunan kimliklerdir.
-    fn account_move_row(&mut self, index: usize, action: i32, acct: Option<AccountRow>) {
+    fn account_move_row(
+        &mut self,
+        index: usize,
+        action: i32,
+        acct: Option<AccountRow>,
+        menu_track: &Track,
+    ) {
         let Some(acct) = acct else {
             toast_owned(crate::account_edit::row_changed());
             self.lan_changed();
             return;
         };
-        let Some(current) = self.lists.get("detail").and_then(|r| r.get(index)).cloned() else {
+        // The song the menu was opened on is the one that moves: a refreshed view that put
+        // another song at this index must not be moved in its place.
+        let Some(current) = self
+            .lists
+            .get("detail")
+            .and_then(|r| r.get(index))
+            .filter(|t| track_key(t) == track_key(menu_track))
+            .cloned()
+        else {
+            toast_owned(crate::account_edit::row_changed());
+            self.lan_changed();
             return;
         };
-        if acct.index != index || !self.account_row_valid(&acct, &current) {
+        if acct.index != index || !self.account_row_valid(&acct, menu_track) {
             return;
         }
         let Some(service) = super::devices::service() else {
@@ -4196,9 +4112,15 @@ impl PagesCtl {
             .and_then(|t| t.get(index))
             .map(track_key);
         let playing_row = row_key.is_some_and(|k| !self.now_key.is_empty() && k == self.now_key);
+        self.note_search_touch(list);
         if playing_row && self.now_state != PlaybackState::Stopped {
             self.send(AppCommand::TogglePlay);
             return;
+        }
+        if list == "search"
+            && let Some(t) = self.lists.get(list).and_then(|l| l.get(index))
+        {
+            self.remember_song(&self.shown_search_query(), t);
         }
         self.play_list(list, index, None);
     }
@@ -4623,7 +4545,9 @@ impl PagesCtl {
         }
     }
 
-    fn row_menu(&mut self, list: SharedString, index: i32, x: f32, y: f32) {
+    fn row_menu(&mut self, list: SharedString, index: i32, key: &str, x: f32, y: f32) {
+        self.note_search_touch(list.as_str());
+        let index = self.keyed_row(&list, index, key);
         let Ok(i) = usize::try_from(index) else {
             return;
         };
@@ -4930,7 +4854,7 @@ impl PagesCtl {
                 acct,
             } => {
                 if matches!(action, ACCT_MOVE_TOP | ACCT_MOVE_UP | ACCT_MOVE_DOWN) {
-                    self.account_move_row(index, action, acct);
+                    self.account_move_row(index, action, acct, &track);
                     return;
                 }
                 if action == menu_ctl::CARD_HIDE_ARTIST && list == "home-card" {
@@ -5027,6 +4951,11 @@ impl PagesCtl {
                                 toast(list_changed_text());
                                 self.reload_detail();
                             }
+                        } else if list == "detail" && self.account_playlist_route().is_some() {
+                            // Bilgisayar listesinde satırın kimliği yok ya da bozuk: çıkarılacak
+                            // satır adlandırılamaz. Sessiz kalmak yerine uyarılır, liste yenilenir.
+                            toast_owned(crate::account_edit::row_changed());
+                            self.lan_changed();
                         }
                     }
                     None => {}
@@ -6015,8 +5944,8 @@ impl PagesCtl {
 
     fn load_liked(&self) {
         let token = self.liked_sync.begin();
-        // Bu okuma bitince kapısı açılacak (uzlaştırılan) beğeni anahtarları.
-        let reconciling = super::library::like_reconciling();
+        // Yazımı bitmiş dokunuşlar: sonuçlarını bu okuma görür.
+        let settled = super::library::like_taps().settled();
         self.store(move |st| {
             let keys: HashSet<String> = st
                 .liked()
@@ -6040,15 +5969,13 @@ impl PagesCtl {
                     return;
                 }
                 super::library::hearts_set(&keys, Arc::clone(&mirror));
+                super::library::like_taps().forget(&settled);
                 p.liked = keys;
                 p.liked_mirror = mirror;
                 p.refresh_row_hearts();
                 p.publish_queue_likes();
                 p.refresh_now_heart();
                 p.save_heart_changed();
-                // Kalp kümeleri gerçek durumla tazelendi: uzlaştırılan şarkıların kapısı ancak
-                // şimdi açılır (öncesinde ikinci dokunuş eski kümelere bakıp komut gönderirdi).
-                super::library::like_reconciled(&reconciling);
             });
         });
     }
@@ -6056,6 +5983,8 @@ impl PagesCtl {
     /// Şimdi Çalıyor kalbini yerel beğeni kümesi ile bilgisayar beğeni kümesinden yeniden
     /// hesaplar (önceki arayüz değeri geri beslenmez; PC beğenisi kalkınca kalp boşalır).
     fn refresh_now_heart(&self) {
+        // Bildirim, kilit ekranı ve araba da aynı kalbi gösterir.
+        crate::android_media::refresh_heart();
         let Some(ui) = self.ui() else { return };
         let st = ui.global::<crate::AppState>();
         let mut now = st.get_now();
@@ -6109,54 +6038,69 @@ impl PagesCtl {
         }
     }
     fn is_hearted(&self, key: &str) -> bool {
-        self.liked.contains(key) || self.liked_mirror.contains(key)
+        super::library::like_taps()
+            .wanted(key)
+            .unwrap_or_else(|| self.liked.contains(key) || self.liked_mirror.contains(key))
     }
 
-    /// Yalnız bilgisayarın beğendiği şarkının kalbine basıldı: telefon bilgisayarın beğenisini
-    /// değiştiremez (iki yönlü eşitleme sonraki sürümde), kayıt da yazılmaz; kullanıcı
-    /// bilgilendirilir. Gönderilmemesi gereken komutsa `true` döner.
-    fn pc_only_like_blocked(&self, cmd: &AppCommand) -> bool {
+    /// Beğeni komutunu üstlenir: `true` ise çekirdeğe gönderilmez. Telefonda istek
+    /// [`crate::likes`] yoluna gider. Yalnız
+    /// bilgisayarın beğendiği şarkı buradan değiştirilemez; kullanıcı bilgilendirilir.
+    fn pc_only_like_blocked(&mut self, cmd: &AppCommand) -> bool {
         let AppCommand::ToggleLike(tr) = cmd else {
             return false;
         };
-        let key = track_key(tr);
-        // Ortak hesap bilgisayarı varsa beğeni giden kutusuna yazılır (kilit kalkar).
-        if let Some(service) = super::devices::service() {
-            use crate::account_edit::{LikeRoute, route_like};
-            let (route, msg) = route_like(
-                service.receiver().store(),
-                tr,
-                self.liked.contains(&key),
-                self.liked_mirror.contains(&key),
-            );
-            if let Some(msg) = msg {
-                toast_owned(msg);
-            }
-            match route {
-                LikeRoute::Local => {}
-                LikeRoute::Account | LikeRoute::Refused => {
-                    self.load_liked();
-                    return true;
-                }
-                LikeRoute::AccountAndLocal => self.load_liked(),
-            }
+        if crate::account_edit::likes_use_account() {
+            self.like_request(tr);
+            return true;
         }
-        if self.liked_mirror.contains(&key) && !self.liked.contains(&key) {
+        if super::library::pc_only_liked(&track_key(tr)) {
             toast(t(
                 "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır",
             ));
             return true;
         }
-        // Aynı şarkının önceki komutu sonuçlanmadıysa (kümeler henüz eski) ikincisi gitmez;
-        // sonuç çok geciktiyse de yenisi gönderilmez, gerçek durum Store'dan uzlaştırılır.
-        match super::library::like_begin(&key) {
-            super::library::LikeGate::Go => false,
-            super::library::LikeGate::Busy => true,
-            super::library::LikeGate::Stale => {
-                self.load_liked();
-                true
+        false
+    }
+
+    /// Telefonda kalbe dokunuldu: istek o an görünen kalbin tersini taşır, kalp hemen değişir.
+    /// Karar ve yazım depo iş parçacığındadır.
+    pub fn like_request(&mut self, tr: &Track) {
+        let key = track_key(tr);
+        crate::likes::request(self.handle.clone(), tr, !self.is_hearted(&key));
+        self.show_heart(&key);
+    }
+
+    /// `key` şarkısının görünen bütün kalpleri.
+    pub fn show_heart(&mut self, key: &str) {
+        self.set_liked_rows(key, self.is_hearted(key));
+        self.publish_queue_likes();
+        self.refresh_now_heart();
+        self.save_heart_changed();
+    }
+
+    /// İstek hiç yazılamadı (dokunuş geri alındı).
+    pub fn like_failed(&mut self, key: &str) {
+        self.show_heart(key);
+        toast(t("Değişiklik kaydedilemedi"));
+    }
+
+    /// Telefondaki isteğin yazımı bitti: kümeler yeniden okunur, beğeniye bağlı görünümler
+    /// yenilenir.
+    pub fn like_written(&mut self, key: &str, message: Option<String>) {
+        if let Some(m) = message {
+            toast_owned(m);
+        }
+        self.load_liked();
+        if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
+            if self.is_hearted(key) {
+                self.reload_detail();
+            } else {
+                // Satır yerinde düşer; kaydırma konumu korunur.
+                self.remove_detail_row(key);
             }
         }
+        self.reload_library_and_sidebar();
     }
 
     fn set_liked_rows(&self, key: &str, liked: bool) {
@@ -6639,11 +6583,11 @@ impl PagesCtl {
                 }
                 self.liked_sync.event();
                 super::library::hearts_local_changed(key, *liked);
-                super::library::like_done(key);
                 // Bilgisayar da beğeniyorsa telefondaki beğeni kalksa da kalp dolu kalır ve
                 // satır Beğenilenler'de durur.
-                let hearted = *liked || self.liked_mirror.contains(key);
+                let hearted = self.is_hearted(key);
                 self.set_liked_rows(key, hearted);
+                crate::android_media::refresh_heart();
                 self.save_heart_changed();
                 self.publish_queue_likes();
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
@@ -7254,15 +7198,17 @@ fn wire(ui: &AppWindow) {
     let pg = ui.global::<crate::Pages>();
     pg.on_want_art(|url, px| with_pages(|p| p.want_art(url, px, false)));
     pg.on_want_art_sticky(|url, px| with_pages(|p| p.want_art(url, px, true)));
-    pg.on_play_row(|list, i| {
+    pg.on_play_row(|list, i, key| {
         with_pages(|p| {
-            if let Ok(i) = usize::try_from(i) {
+            if let Ok(i) = usize::try_from(p.keyed_row(&list, i, &key)) {
                 p.play_row(list.as_str(), i)
             }
         })
     });
-    pg.on_row_like(|list, i| {
+    pg.on_row_like(|list, i, key| {
         with_pages(|p| {
+            p.note_search_touch(list.as_str());
+            let i = p.keyed_row(&list, i, &key);
             if let Some(t) = usize::try_from(i)
                 .ok()
                 .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
@@ -7275,12 +7221,14 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
-    pg.on_row_menu(|list, i, x, y| with_pages(|p| p.row_menu(list, i, x, y)));
+    pg.on_row_menu(|list, i, key, x, y| with_pages(|p| p.row_menu(list, i, &key, x, y)));
     let save = ui.global::<crate::SaveSheet>();
-    save.on_open_now(|| with_pages(|p| p.save_open_now()));
-    save.on_open_row(|list, i| {
+    // "+" aynı dokunuşta önce kalbi ister, sonra sayfayı açar. Kalp isteği olay döngüsünün
+    // sonraki turuna gider; sayfa da oradan açılınca okuması istekten sonra sıraya girer.
+    save.on_open_now(|| post_pages(|p| p.save_open_now()));
+    save.on_open_row(|list, i, key| {
         with_pages(|p| {
-            if let Ok(i) = usize::try_from(i) {
+            if let Ok(i) = usize::try_from(p.keyed_row(&list, i, &key)) {
                 p.save_open_row(list.as_str(), i)
             }
         })
@@ -7296,8 +7244,10 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
-    picker.on_open_row(|list, i, x, y| {
+    picker.on_open_row(|list, i, key, x, y| {
         with_pages(|p| {
+            p.note_search_touch(list.as_str());
+            let i = p.keyed_row(&list, i, &key);
             if let Some(track) = usize::try_from(i)
                 .ok()
                 .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
@@ -7312,9 +7262,9 @@ fn wire(ui: &AppWindow) {
     picker.on_decide(|i| with_pages(|p| p.picker_decide(i)));
     picker.on_new_list(|| with_pages(|p| p.picker_new()));
     pg.on_now_menu(|x, y| with_pages(|p| p.now_menu(x, y)));
-    pg.on_multi_select(|list, i, control, shift| {
+    pg.on_multi_select(|list, i, key, control, shift| {
         with_pages(|p| {
-            if let Ok(i) = usize::try_from(i) {
+            if let Ok(i) = usize::try_from(p.keyed_row(&list, i, &key)) {
                 p.select_multi(list.as_str(), Some(i), control, shift);
             }
         })
@@ -7350,6 +7300,9 @@ fn wire(ui: &AppWindow) {
                     });
                 }
             } else if let Some((page, id)) = card_route(&card.kind, &card.id) {
+                if matches!(card.kind.as_str(), "artist" | "album" | "playlist") {
+                    p.remember_opened(&p.shown_search_query(), page, &id);
+                }
                 p.navigate(page, &id);
             }
         })
@@ -7402,8 +7355,8 @@ fn wire(ui: &AppWindow) {
     let ps = ui.global::<PaletteState>();
     ps.on_show(|| with_pages(|p| p.palette_show()));
     ps.on_edited(|t| with_pages(|p| p.palette_edited(t)));
-    ps.on_activate(|i| with_pages(|p| p.palette_activate(i, 0)));
-    ps.on_activate_mode(|i, mode| with_pages(|p| p.palette_activate(i, mode)));
+    ps.on_activate(|i, key| with_pages(|p| p.palette_activate(i, &key, 0)));
+    ps.on_activate_mode(|i, key, mode| with_pages(|p| p.palette_activate(i, &key, mode)));
     ps.on_move(|d| with_pages(|p| p.palette_move(d)));
     ps.on_close(|| with_pages(|p| p.palette_close()));
 
@@ -7871,6 +7824,8 @@ fn wire(ui: &AppWindow) {
             }
             p.counter_private = on;
             if let Some(ui) = p.ui() {
+                // Çekirdeğin yanıtı beklenmez: hemen ardından seçilen bir arama sonucu yazılmasın.
+                ui.global::<SettingsState>().set_private_session(on);
                 p.update_counter_access(ui.global::<SettingsState>().get_counter());
             }
             p.send(AppCommand::SetPrivateSession(on));
@@ -7887,6 +7842,9 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_search_personalize(on);
             }
             p.persist(flowy_core::SEARCH_PERSONALIZE_KEY, on);
+            if !on {
+                p.store(|st| st.release_search_library());
+            }
         })
     });
     st.on_set_home_generic(|on| {

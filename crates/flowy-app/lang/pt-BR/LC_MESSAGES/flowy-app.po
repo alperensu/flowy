@@ -297,7 +297,7 @@ msgstr "Mostrar playlists inteligentes na biblioteca"
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "O Flowy escolhe automaticamente AAC (cerca de 128 kbps) ou o stream de maior taxa de bits disponível."
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Albüm"
 msgstr "Álbum"
 
@@ -585,7 +585,7 @@ msgstr "O que você ouviu desde o início do mês"
 msgid "Azalan"
 msgstr "Decrescente"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Aç"
 msgstr "Abrir"
 
@@ -1247,7 +1247,7 @@ msgstr "Descobertas do mês"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "Link não reconhecido. Cole o link de uma playlist ou álbum do Spotify, ou de uma playlist do YouTube."
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "Esta curtida vem do computador; remova-a lá"
 
@@ -1316,8 +1316,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
-msgstr "O computador não aplicou estas alterações; depois de excluídas, não voltam."
+msgid "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
+msgstr "Estas alterações não foram aplicadas no computador. Se você as excluir, suas curtidas ficam no celular, mas as alterações nas playlists não podem ser recuperadas."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1731,7 +1731,7 @@ msgstr "Continuar"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "Nada está tocando para transferir"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 
@@ -1746,6 +1746,10 @@ msgstr "Não foi possível salvar a configuração de idioma."
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Dinledikçe burası dolacak."
 msgstr "Vai se preencher conforme você ouve."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Dinlediğin, beğendiğin ve listelerindeki şarkılar aramada öne çıkar; sonuçlardan seçtiklerin hatırlanır. Hepsi yalnız bu cihazda kalır."
+msgstr "As músicas que você ouve, curte ou tem nas suas playlists aparecem primeiro na busca, e os resultados que você escolhe são lembrados. Tudo fica só neste dispositivo."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme geçmişi"
@@ -4783,7 +4787,7 @@ msgstr "Animações suaves, fundo Mica, capa de fundo em baixa resolução, cach
 msgid "Sana özel karışımlar"
 msgstr "Mixes para você"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Sanatçı"
 msgstr "Artista"
 
@@ -5462,10 +5466,6 @@ msgstr "Os dados de verificação da versão estão ausentes ou ilegíveis; a at
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Sıfırla"
 msgstr "Redefinir"
-
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
-msgstr "Artistas e álbuns que você ouve com frequência ganham destaque nos resultados da busca. Usa apenas o histórico deste computador."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sık çalınanları otomatik indir"
@@ -6792,8 +6792,8 @@ msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki y
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
-msgstr ""
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
+msgstr "{n} alterações ainda não foram enviadas ao computador. Se você desconectar, suas curtidas ficam no celular, mas as alterações nas playlists serão perdidas."
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"

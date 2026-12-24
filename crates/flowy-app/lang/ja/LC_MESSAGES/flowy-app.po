@@ -293,7 +293,7 @@ msgstr "スマートプレイリストをライブラリに表示"
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "ストリームは自動選択されます。AAC（約128 kbps）を優先し、ない場合は最高ビットレートを使用します。"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Albüm"
 msgstr "アルバム"
 
@@ -581,7 +581,7 @@ msgstr "月初めから聴いた曲"
 msgid "Azalan"
 msgstr "降順"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Aç"
 msgstr "開く"
 
@@ -1238,7 +1238,7 @@ msgstr "今月の新発見"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "このリンクには対応していません。Spotify のプレイリストまたはアルバム、あるいは YouTube のプレイリストのリンクを貼り付けてください。"
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır"
 msgstr "このお気に入りはパソコン由来です。パソコンで解除してください"
 
@@ -1307,8 +1307,8 @@ msgid "Bu değişiklik çok büyük"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/devices.slint
-msgid "Bu değişiklikler bilgisayarda uygulanmadı; silinirse geri gelmez."
-msgstr "パソコンはこれらの変更を適用していません。削除すると元に戻せません。"
+msgid "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
+msgstr "これらの変更はパソコンに反映されていません。削除しても「いいね」はスマートフォンに残りますが、プレイリストの変更は元に戻せません。"
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
@@ -1722,7 +1722,7 @@ msgstr "再開"
 msgid "Devredilecek bir şey çalmıyor"
 msgstr "引き継ぐ再生がありません"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
 msgstr ""
 
@@ -1737,6 +1737,10 @@ msgstr "言語設定を保存できませんでした。"
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Dinledikçe burası dolacak."
 msgstr "聴くほどにここが埋まっていきます。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Dinlediğin, beğendiğin ve listelerindeki şarkılar aramada öne çıkar; sonuçlardan seçtiklerin hatırlanır. Hepsi yalnız bu cihazda kalır."
+msgstr "よく聴く曲、高く評価した曲、プレイリストの曲が検索で先に表示され、選んだ結果も記憶されます。すべてこのデバイス内だけに保存されます。"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme geçmişi"
@@ -4770,7 +4774,7 @@ msgstr "穏やかな動き、Mica 背景、低解像度のジャケット背景�
 msgid "Sana özel karışımlar"
 msgstr "あなたへのミックス"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller/panel_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Sanatçı"
 msgstr "アーティスト"
 
@@ -5449,10 +5453,6 @@ msgstr "このバージョンの検証データが見つからないか読み取
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Sıfırla"
 msgstr "リセット"
-
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır."
-msgstr "よく聴くアーティストやアルバムが検索結果で少し上位に表示されます。この PC の履歴のみを使用します。"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sık çalınanları otomatik indir"
@@ -6771,8 +6771,8 @@ msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki y
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur."
-msgstr ""
+msgid "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
+msgstr "{n}件の変更がまだパソコンに送信されていません。接続を解除しても「いいね」はスマートフォンに残りますが、プレイリストの変更は失われます。"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik “{host}” bilgisayarının izni bekliyor: Ayarlar → Cihazlar → bu telefon → 'Kitaplığı düzenleyebilir'"

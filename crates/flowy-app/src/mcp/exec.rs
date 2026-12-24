@@ -165,10 +165,48 @@ fn stats_preset(r: StatsRange) -> StatsPreset {
     }
 }
 
+/// Same order as the search page. Songs from the likes and playlists join too (they are the
+/// answer when the network fails): the other tools can read those anyway. The history,
+/// downloads and the paired computer only order what the provider sent. Every song has a
+/// YouTube id, the other tools take nothing else.
+async fn personal_search(
+    store: &Store,
+    query: &str,
+    found: Result<SearchResults, String>,
+    songs: bool,
+) -> Result<SearchResults, String> {
+    use flowy_core::Join;
+    let usable = |t: &Track| t.provider == flowy_ytmusic::PROVIDER_ID;
+    let query = query.to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    flowy_core::on_search_thread(store, move |store| {
+        let now = flowy_store::unix_now_ms();
+        let result = match found {
+            Ok(mut r) => {
+                flowy_core::personalize_with_store(store, &mut r, &query, now, Join::Shareable);
+                r.tracks.retain(usable);
+                Ok(r)
+            }
+            Err(e) => {
+                let mut own = flowy_core::own_results(store, &query, now, Join::Shareable);
+                own.tracks.retain(usable);
+                if !songs || own.tracks.is_empty() {
+                    Err(e)
+                } else {
+                    Ok(own)
+                }
+            }
+        };
+        let _ = tx.send(result);
+    });
+    rx.await.map_err(|_| "search failed".to_string())?
+}
+
 pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Value, String> {
     match call {
         Call::Search { query, kind, limit } => {
-            let r = host.search(query).await?;
+            let found = host.search(query.clone()).await;
+            let r = personal_search(store, &query, found, kind == SearchKind::Songs).await?;
             for t in &r.tracks {
                 state::remember(t);
             }
@@ -722,6 +760,47 @@ mod tests {
         assert_eq!(r["songs"].as_array().unwrap().len(), 2);
         assert!(state::lookup("bbbbbbbbbbb").is_some());
         state::reset_for_tests();
+    }
+
+    #[tokio::test]
+    async fn search_uses_the_personal_order_and_only_youtube_ids() {
+        let st = Store::open_in_memory().unwrap();
+        let named = |id: &str, provider: &str| {
+            let mut t = track(id);
+            t.provider = provider.into();
+            t.title = "Lodos".into();
+            t.artists[0].name = format!("Sanatçı {id}");
+            t
+        };
+        st.like(&named("ccccccccccc", "ytmusic")).unwrap();
+        st.like(&named("ddddddddddd", "local")).unwrap();
+        // Dinleme geçmişi başka programlara açılmaz.
+        st.record_play(
+            &named("eeeeeeeeeee", "ytmusic"),
+            flowy_store::unix_now_ms() / 1000,
+        )
+        .unwrap();
+        let found = || SearchResults {
+            tracks: vec![
+                named("aaaaaaaaaaa", "ytmusic"),
+                named("bbbbbbbbbbb", "ytmusic"),
+            ],
+            albums: vec![],
+            artists: vec![],
+            playlists: vec![],
+        };
+        let ids = |r: SearchResults| r.tracks.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        let r = personal_search(&st, "lodos", Ok(found()), true).await;
+        assert_eq!(
+            ids(r.unwrap()),
+            ["ccccccccccc", "aaaaaaaaaaa", "bbbbbbbbbbb"]
+        );
+        // Ağ yoksa kendi şarkıları; hiç yoksa ya da sanatçı aranıyorsa hata bildirilir.
+        let down = || Err("yok".to_string());
+        let r = personal_search(&st, "lodos", down(), true).await;
+        assert_eq!(ids(r.unwrap()), ["ccccccccccc"]);
+        assert!(personal_search(&st, "poyraz", down(), true).await.is_err());
+        assert!(personal_search(&st, "lodos", down(), false).await.is_err());
     }
 
     #[tokio::test]

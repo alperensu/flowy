@@ -87,6 +87,8 @@ struct DevCtl {
     host_dirty: HashSet<String>,
     /// Taşıma sihirbazı (açıksa): önizleme ve işaretler.
     mig: Option<MigUi>,
+    /// Gösterilen taşıma durumunun okuma sırası (`MIG_READ`).
+    mig_shown: u64,
     /// Sihirbaz bu oturumda kendiliğinden bir kez açıldı.
     mig_prompted: bool,
 }
@@ -100,6 +102,34 @@ struct MigUi {
     /// Per list: add to the same-named list on the computer (default: a separate list with the
     /// "(Telefon)" suffix).
     merges: Vec<bool>,
+}
+
+/// Sihirbazın açılırken gördüğü durum.
+enum MigLook {
+    /// Bilgisayardaki Flowy taşımayı bilmiyor.
+    TooOld,
+    Running,
+    Ready(String, Box<flowy_store::MigrationPreview>),
+}
+
+/// `None`: ortak hesap yok ya da kitaplık okunamadı.
+fn mig_look(store: &Store) -> Option<MigLook> {
+    let host = crate::account_edit::home_host(store)?;
+    if !(crate::account_edit::likes_import_supported(store, &host)
+        && crate::account_edit::playlists_supported(store, &host))
+    {
+        return Some(MigLook::TooOld);
+    }
+    if store
+        .lan_migration_state()
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.state == "running")
+    {
+        return Some(MigLook::Running);
+    }
+    let preview = store.lan_migration_preview(&host, &mig_env()).ok()?;
+    Some(MigLook::Ready(host, Box::new(preview)))
 }
 
 fn mig_env() -> flowy_store::MigEnv {
@@ -126,6 +156,21 @@ enum HostFail {
     Revoked,
     /// Kimlik (sertifika) uymuyor.
     Identity,
+}
+
+/// Taşıma durumunun son okunuşunun sırası: her okuma ayrı iş parçacığındadır, haberi geç varabilir.
+static MIG_READ: ReadOrder = ReadOrder(std::sync::Mutex::new(0));
+
+/// Okumaları tek tek yaptırır ve numaralar: büyük numara daha yeni durumdur.
+struct ReadOrder(std::sync::Mutex<u64>);
+
+impl ReadOrder {
+    fn read<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let value = read();
+        *last += 1;
+        (*last, value)
+    }
 }
 
 /// Her `install` çağrısında artan süreç genelindeki kurulum nesli: eski bir etkinlikten
@@ -282,6 +327,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             last_auto: HashMap::new(),
             host_dirty: HashSet::new(),
             mig: None,
+            mig_shown: 0,
             mig_prompted: false,
         })
     });
@@ -437,12 +483,45 @@ pub fn refresh_host_if_old(host_id: &str) {
 /// Canlı bağlantıdan: bağlı bilgisayarın kataloğu değişti. Yenileme sürüyorsa bitince bir kez
 /// daha yapılır (haber kaybolmaz).
 pub fn request_refresh(host_id: &str) {
+    if !crate::android_media::ui_alive() && crate::account_edit::likes_use_account() {
+        return refresh_without_ui(host_id);
+    }
     let host_id = host_id.to_string();
     post_ctl(move |c| {
         if c.host_busy.contains(&host_id) {
             c.host_dirty.insert(host_id);
         } else {
             c.refresh_host_id(host_id, None);
+        }
+    });
+}
+
+/// Etkinlik kapalı, yalnız ön plan hizmeti çalıyor: bilgisayarın listesi yine yenilenir (bildirimin
+/// kalbi ona bakar). Aynı bilgisayar için süren bir yenileme varsa bitince bir kez daha yapılır.
+fn refresh_without_ui(host_id: &str) {
+    /// Süren yenilemeler; `true`: bitince bir daha.
+    static BUSY: std::sync::Mutex<std::collections::BTreeMap<String, bool>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let busy = || BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(service) = service() else { return };
+    if let Some(again) = busy().get_mut(host_id) {
+        *again = true;
+        return;
+    }
+    busy().insert(host_id.to_string(), false);
+    let host = host_id.to_string();
+    std::thread::spawn(move || {
+        loop {
+            if service.receiver().refresh(&host).is_ok() {
+                crate::likes::lan_changed();
+            }
+            let mut b = busy();
+            if b.get(&host) == Some(&true) {
+                b.insert(host.clone(), false);
+            } else {
+                b.remove(&host);
+                return;
+            }
         }
     });
 }
@@ -775,6 +854,22 @@ fn synced_text(refreshed_at: Option<i64>) -> String {
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
+}
+
+/// Bağlı bir bilgisayar: kaydı, şarkı sayısı, silinebilecek ve gönderilmemiş değişiklik sayısı.
+type HostFacts = (LanHostRecord, u64, usize, usize);
+
+/// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş `waiting` değişiklik: başka bir
+/// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
+fn stranded_text(h: &LanHostRecord, waiting: usize) -> String {
+    if waiting == 0 {
+        return String::new();
+    }
+    tn(
+        "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
+        waiting,
+    )
+    .replace("{host}", &h.label)
 }
 
 // ---- Denetleyici ------------------------------------------------------------------------
@@ -1448,51 +1543,48 @@ impl DevCtl {
     }
 
     /// `auto`: bilgisayara ilk bağlanışta kendiliğinden açılış (yalnız bir kez ve hiç sorulmadıysa).
+    /// Önizleme bütün beğenileri ve listeleri okur: arayüz iş parçacığında yapılmaz.
     fn mig_show(&mut self, auto: bool) {
         let Some(store) = self.mig_store() else {
             return;
         };
-        let Some(host) = crate::account_edit::home_host(&store) else {
-            return;
-        };
-        if !(crate::account_edit::likes_import_supported(&store, &host)
-            && crate::account_edit::playlists_supported(&store, &host))
-        {
-            if !auto {
-                crate::bridge::post(|sh| {
+        std::thread::spawn(move || {
+            let Some(found) = mig_look(&store) else {
+                return;
+            };
+            post_ctl(move |c| c.mig_found(found, auto));
+        });
+    }
+
+    fn mig_found(&mut self, found: MigLook, auto: bool) {
+        let (host_id, preview) = match found {
+            MigLook::TooOld if auto => return,
+            MigLook::TooOld => {
+                return crate::bridge::post(|sh| {
                     sh.show_toast(t(
                         "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle",
                     ));
                 });
             }
-            return;
-        }
-        if store
-            .lan_migration_state()
-            .ok()
-            .flatten()
-            .is_some_and(|s| s.state == "running")
-        {
-            self.mig_progress();
-            if let Some(ui) = self.ui.upgrade() {
-                ui.global::<DevicesState>().set_mig_open(true);
+            MigLook::Running => {
+                self.mig_progress();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.global::<DevicesState>().set_mig_open(true);
+                }
+                return;
             }
-            return;
-        }
-        let preview = match store.lan_migration_preview(&host, &mig_env()) {
-            Ok(p) => p,
-            Err(_) => return,
+            MigLook::Ready(_, preview) if preview.transfer_total() == 0 => {
+                if !auto {
+                    crate::bridge::post(|sh| {
+                        sh.show_toast(t("Bu telefonda hesaba taşınabilecek bir şey yok"));
+                    });
+                }
+                return;
+            }
+            MigLook::Ready(host_id, preview) => (host_id, *preview),
         };
-        if preview.transfer_total() == 0 {
-            if !auto {
-                crate::bridge::post(|sh| {
-                    sh.show_toast(t("Bu telefonda hesaba taşınabilecek bir şey yok"));
-                });
-            }
-            return;
-        }
         self.mig = Some(MigUi {
-            host_id: host,
+            host_id,
             likes: preview.likes_transferable > 0,
             picks: vec![true; preview.playlists.len()],
             merges: vec![false; preview.playlists.len()],
@@ -1616,50 +1708,71 @@ impl DevCtl {
     }
 
     fn mig_unhide(&mut self) {
-        if let Some(store) = self.mig_store() {
-            let _ = store.lan_migration_unhide();
-        }
-        self.mig_refresh_available();
-        crate::pages::controller::post_pages(|p| p.lan_changed());
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = store.lan_migration_unhide() {
+                crate::warn(format!("taşınan listeler gösterilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.mig_refresh_available());
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+        });
     }
 
     fn mig_start(&mut self) {
-        let (Some(store), Some(m), Some(choice)) =
-            (self.mig_store(), self.mig.as_ref(), self.mig_selection())
-        else {
+        let (Some(store), Some(choice)) = (self.mig_store(), self.mig_selection()) else {
             return;
         };
-        match store.lan_migration_start(&m.host_id, &choice, &mig_env()) {
-            Ok(_) => {
-                // The "migrated" flag is written when the job finishes (atomically), not now.
-                self.mig = None;
-                crate::lan_live::kick();
-                self.mig_progress();
-                if let Some(ui) = self.ui.upgrade() {
-                    let s = ui.global::<DevicesState>();
-                    s.set_mig_stage(1);
-                    s.set_mig_open(true);
+        // Seçim iş bitene kadar alınır: ikinci dokunuş ikinci bir iş başlatmaz.
+        let Some(m) = self.mig.take() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let started = store.lan_migration_start(&m.host_id, &choice, &mig_env());
+            post_ctl(move |c| match started {
+                Ok(_) => {
+                    // The "migrated" flag is written when the job finishes (atomically), not now.
+                    crate::lan_live::kick();
+                    c.mig_progress();
+                    if let Some(ui) = c.ui.upgrade() {
+                        let s = ui.global::<DevicesState>();
+                        s.set_mig_stage(1);
+                        s.set_mig_open(true);
+                    }
                 }
-            }
-            Err(e) => {
-                crate::warn(format!("taşıma başlatılamadı: {e}"));
-                let msg = t("Taşıma başlatılamadı").to_string();
-                crate::bridge::post(move |sh| sh.show_toast(&msg));
-            }
-        }
+                Err(e) => {
+                    crate::warn(format!("taşıma başlatılamadı: {e}"));
+                    c.mig = Some(m);
+                    crate::bridge::post(|sh| sh.show_toast(t("Taşıma başlatılamadı")));
+                }
+            });
+        });
     }
 
     fn mig_cancel(&mut self) {
-        if let Some(store) = self.mig_store() {
+        let Some(store) = self.mig_store() else {
+            return;
+        };
+        std::thread::spawn(move || {
             let _ = store.lan_migration_cancel();
-        }
-        self.mig_progress();
+            post_ctl(|c| c.mig_progress());
+        });
     }
 
     /// `never`: bir daha sorma (taşıma işareti konur); aksi halde yalnız kapanır.
     fn mig_close(&mut self, never: bool) {
-        if never && let (Some(store), Some(m)) = (self.mig_store(), self.mig.as_ref()) {
-            let _ = store.lan_migration_mark(&m.host_id);
+        if let (Some(store), Some(m)) = (self.mig_store(), self.mig.as_ref()) {
+            // "Bir daha sorma": işaret konur. "Şimdi değil": bu bilgisayar için hatırlanır,
+            // uygulama yeniden açılınca sihirbaz kendiliğinden gelmez (ayarlardan açılır).
+            let host = m.host_id.clone();
+            std::thread::spawn(move || {
+                let _ = if never {
+                    store.lan_migration_mark(&host)
+                } else {
+                    store.lan_migration_dismiss(&host)
+                };
+            });
         }
         self.mig = None;
         if let Some(ui) = self.ui.upgrade() {
@@ -1668,10 +1781,25 @@ impl DevCtl {
     }
 
     /// Süren / biten taşımanın durumunu sihirbaza yazar (sihirbaz açıksa ya da iş sürüyorsa).
+    /// Depo arayüz iş parçacığında beklenmez: taşımanın kendisi o sırada yazıyor olabilir.
     fn mig_progress(&mut self) {
         let Some(store) = self.mig_store() else {
             return;
         };
+        std::thread::spawn(move || {
+            if let (nth, Ok(Some(job))) = MIG_READ.read(|| store.lan_migration_state()) {
+                post_ctl(move |c| {
+                    // Daha önce okunmuş bir durum sonrakinin üstüne yazılmaz.
+                    if nth > c.mig_shown {
+                        c.mig_shown = nth;
+                        c.mig_show_progress(job);
+                    }
+                });
+            }
+        });
+    }
+
+    fn mig_show_progress(&mut self, job: flowy_store::MigrationState) {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -1679,9 +1807,6 @@ impl DevCtl {
         if self.mig.is_some() {
             return; // seçim ekranı açık
         }
-        let Ok(Some(job)) = store.lan_migration_state() else {
-            return;
-        };
         let percent = if job.total_items > 0 {
             i32::try_from(job.enqueued_items.saturating_mul(100) / job.total_items).unwrap_or(0)
         } else {
@@ -2116,7 +2241,7 @@ impl DevCtl {
             return;
         };
         std::thread::spawn(move || {
-            let rows: Vec<(LanHostRecord, u64)> = service
+            let rows: Vec<HostFacts> = service
                 .receiver()
                 .hosts()
                 .unwrap_or_default()
@@ -2127,15 +2252,20 @@ impl DevCtl {
                         .store()
                         .lan_mirror_song_count(&h.host_id)
                         .unwrap_or(0);
-                    (h, n)
+                    let waiting = service.store().lan_outbox_discardable(&h.host_id);
+                    let s = service
+                        .store()
+                        .lan_outbox_summary(&h.host_id)
+                        .unwrap_or_default();
+                    (h, n, waiting, s.waiting + s.paused + s.failed)
                 })
                 .collect();
             post_ctl(move |c| c.hosts_loaded(rows));
         });
     }
 
-    fn hosts_loaded(&mut self, rows: Vec<(LanHostRecord, u64)>) {
-        let ids: HashSet<String> = rows.iter().map(|(h, _)| h.host_id.clone()).collect();
+    fn hosts_loaded(&mut self, rows: Vec<HostFacts>) {
+        let ids: HashSet<String> = rows.iter().map(|(h, ..)| h.host_id.clone()).collect();
         self.host_failed.retain(|k, _| ids.contains(k));
         self.host_busy.retain(|k| ids.contains(k));
         if self
@@ -2145,11 +2275,11 @@ impl DevCtl {
         {
             self.forget_confirm = None;
         }
-        self.hosts = rows.iter().map(|(h, _)| h.clone()).collect();
+        self.hosts = rows.iter().map(|(h, ..)| h.clone()).collect();
         let Some(ui) = self.ui() else { return };
         let out: Vec<HostRow> = rows
             .iter()
-            .map(|(h, n)| {
+            .map(|(h, n, waiting, unsent)| {
                 let (level, status) = host_status(
                     h.stale,
                     h.refreshed_at.is_some(),
@@ -2177,8 +2307,8 @@ impl DevCtl {
                     tracks: tn("{n} şarkı", *n as usize).as_str().into(),
                     busy: self.host_busy.contains(&h.host_id),
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
-                    unsent: self.unsent_text(&h.host_id).as_str().into(),
-                    stranded: self.stranded_text(h).as_str().into(),
+                    unsent: self.unsent_text(&h.host_id, *unsent).as_str().into(),
+                    stranded: stranded_text(h, *waiting).as_str().into(),
                     discard_confirm: self.discard_confirm.as_deref() == Some(h.host_id.as_str()),
                 }
             })
@@ -2274,7 +2404,7 @@ impl DevCtl {
             && self.mig.is_none()
             && self.mig_store().is_some_and(|s| {
                 s.lan_account_home().ok().flatten().as_deref() == Some(host_id.as_str())
-                    && s.lan_migration_due()
+                    && s.lan_migration_due_for(&host_id)
             })
         {
             self.mig_prompted = true;
@@ -2287,42 +2417,17 @@ impl DevCtl {
     }
 
     /// Bu bilgisayara gönderilmemiş değişiklik sayısını anlatır; yoksa boş.
-    fn unsent_text(&self, host_id: &str) -> String {
+    fn unsent_text(&self, host_id: &str, n: usize) -> String {
         if self.forget_confirm.as_deref() != Some(host_id) {
             return String::new();
         }
-        let Some(service) = self.service.as_ref() else {
-            return String::new();
-        };
-        let s = service
-            .store()
-            .lan_outbox_summary(host_id)
-            .unwrap_or_default();
-        let n = s.waiting + s.paused + s.failed;
         if n == 0 {
             return String::new();
         }
         tf(
-            "{n} değişiklik henüz bilgisayara gönderilmedi; bağlantıyı kaldırırsan kaybolur.",
+            "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur.",
             &[("n", &n.to_string())],
         )
-    }
-
-    /// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş eklemeler: başka bir
-    /// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
-    fn stranded_text(&self, h: &LanHostRecord) -> String {
-        let Some(service) = self.service.as_ref() else {
-            return String::new();
-        };
-        let store = service.store();
-        if !store.lan_outbox_stranded(&h.host_id) {
-            return String::new();
-        }
-        tn(
-            "{n} değişiklik “{host}” için bekliyor; bilgisayar henüz uygulamadı. Başka bir bilgisayardan izin aldıysan önce bunları sil.",
-            store.lan_outbox_discardable(&h.host_id),
-        )
-        .replace("{host}", &h.label)
     }
 
     fn ask_discard(&mut self, i: i32) {
@@ -2349,16 +2454,22 @@ impl DevCtl {
             return;
         };
         self.discard_confirm = None;
-        match service.store().lan_outbox_discard_unsent(&id) {
-            Ok(0) => crate::bridge::post(|sh| {
-                sh.show_toast(t(
-                    "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı",
-                ))
-            }),
-            Ok(_) => {}
-            Err(e) => crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}")),
-        }
-        self.reload_hosts();
+        // Yazma kilidi arayüz iş parçacığında beklenmez.
+        std::thread::spawn(move || {
+            match service.store().lan_outbox_discard_unsent(&id) {
+                Ok(0) => crate::bridge::post(|sh| {
+                    sh.show_toast(t(
+                        "Silinecek bekleyen değişiklik kalmadı; bilgisayar zaten yanıtlıyor ya da hesap onaylandı",
+                    ))
+                }),
+                Ok(_) => {}
+                Err(e) => crate::warn(format!("bekleyen değişiklikler silinemedi: {e:#}")),
+            }
+            // Silinen beğeniler telefonun kendi beğenisi oldu, silinen eklemeler görünümden
+            // kalktı.
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+            post_ctl(|c| c.reload_hosts());
+        });
     }
 
     fn ask_forget(&mut self, i: i32) {
@@ -2753,6 +2864,37 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
 mod tests {
     use super::*;
 
+    /// Taşıma durumunu sonra okuyan her zaman daha büyük numara alır; geç varan eski "sürüyor"
+    /// haberi böylece "bitti"nin üstüne yazılmaz.
+    #[test]
+    fn a_later_read_of_the_move_has_the_higher_number() {
+        static ORDER: ReadOrder = ReadOrder(Mutex::new(0));
+        static STATE: AtomicU64 = AtomicU64::new(0);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    (0..200)
+                        .map(|_| {
+                            let read = ORDER.read(|| STATE.load(Ordering::SeqCst));
+                            STATE.fetch_add(1, Ordering::SeqCst);
+                            read
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut reads: Vec<(u64, u64)> = threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect();
+        reads.sort_unstable();
+        assert!(
+            reads
+                .windows(2)
+                .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1)
+        );
+    }
+
     /// Genel hizmeti değiştiren testler birbirini ezmesin.
     static SERVICE_TEST: Mutex<()> = Mutex::new(());
 
@@ -2847,6 +2989,7 @@ mod tests {
             last_auto: HashMap::new(),
             host_dirty: HashSet::new(),
             mig: None,
+            mig_shown: 0,
             mig_prompted: false,
         }
     }

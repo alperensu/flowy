@@ -172,6 +172,8 @@ export struct MenuEntry {
 
 // Hızlı arama paleti satırı.
 export struct PaletteItem {
+    // Satırın neyi açtığı ("song:…", "artist:…"): basılan satır bununla bulunur.
+    key: string,
     kind: string,
     title: string,
     subtitle: string,
@@ -366,11 +368,12 @@ export global Pages {
     // Kuyruk çekmecesi ve palet satırları: sayfa değişince iptal edilmeyen istek.
     callback want-art-sticky(string, int);
     // Liste satırını çal (liste kimliği, dizin).
-    callback play-row(string, int);
+    // Satır eylemleri: liste, sıra ve satırın anahtarı (`TrackRow.key`).
+    callback play-row(string, int, string);
     // Satırdaki kalp: beğen / beğeniyi kaldır.
-    callback row-like(string, int);
+    callback row-like(string, int, string);
     // Satır sağ tık menüsü (liste, dizin, pencere x, y).
-    callback row-menu(string, int, length, length);
+    callback row-menu(string, int, string, length, length);
     // Çalan şarkının "..." menüsü (oynatıcı çubuğu): ayrıntılar, başka kayıt, listeye ekle…
     callback now-menu(length, length);
     // Kart aç (gezin ya da çal).
@@ -382,7 +385,7 @@ export global Pages {
     in-out property <[string]> queue-keys;
     in-out property <string> multi-list;
     in-out property <[bool]> multi-selected;
-    callback multi-select(string, int, bool, bool);
+    callback multi-select(string, int, string, bool, bool);
     callback multi-all(string);
     callback queue-menu(int, length, length);
     callback edit-history(bool, bool);
@@ -444,6 +447,11 @@ export global SearchState {
     in-out property <int> local-count;
     // Şarkılar sekmesinin sonundaki "Daha fazla göster": 0 yok, 1 hazır, 2 yükleniyor, 3 hata.
     in-out property <int> more-status: 0;
+    // "En iyi sonuç": 0 ilk şarkı, 1 ilk sanatçı, 2 ilk albüm, 3 ilk liste.
+    in-out property <int> top-kind: 0;
+    // Sonuçlar gösterildikten sonra kaydırıldı ya da dokunuldu: ağ sonucu gelince satırlar yer
+    // değiştirmez, yeniler sona eklenir. Yeni aramada Rust sıfırlar.
+    in-out property <bool> touched;
     callback more();
     // Rust arama kutusuna odak ister (sayfa açılınca).
     in-out property <int> focus-seq;
@@ -460,10 +468,13 @@ export global PaletteState {
     in-out property <int> selected: -1;
     // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
     in-out property <int> status: 0;
+    // Basıldı, klavyeyle seçildi ya da kaydırıldı: ağ sonucu gelince satırlar yer değiştirmez.
+    in-out property <bool> touched;
     callback show();
     callback edited(string);
-    callback activate(int);
-    callback activate-mode(int, int);
+    // Sıra ve satırın anahtarı (`PaletteItem.key`).
+    callback activate(int, string);
+    callback activate-mode(int, string, int);
     callback move(int);
     callback close();
 }
@@ -743,7 +754,7 @@ export global PlaylistPicker {
     callback decide(int);
     callback new-list();
     callback open-now(length, length);
-    callback open-row(string, int, length, length);
+    callback open-row(string, int, string, length, length);
 }
 export global SaveSheet {
     in-out property <bool> open;
@@ -752,7 +763,7 @@ export global SaveSheet {
     in-out property <string> hint;
     // "+" düğmesi: şarkıyı Beğenilenlere ekledikten sonra (ya da onay işaretine dokununca) sayfayı açar.
     callback open-now();
-    callback open-row(string, int);
+    callback open-row(string, int, string);
     callback toggle(int);
     callback new-list();
     // Sayfa kapandı: satırlardaki kapaklar bellekten bırakılır.

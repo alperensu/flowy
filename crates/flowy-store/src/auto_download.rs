@@ -5,12 +5,14 @@
 //! * `automatic = 1` rows: songs picked by play count / likes. They share one quota and are the
 //!   only rows an eviction may ever delete.
 //! * Songs of a downloaded list that follows its list are ordinary downloads (`automatic = 0`):
-//!   never counted in the quota and never evicted.
+//!   never counted in the quota and never evicted. One exception, on a phone: of the followed
+//!   liked songs, those only a paired computer likes are `automatic = 1`. A computer's whole
+//!   library must not fill the phone.
 
 use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
-use crate::downloads::{DL_COL_COUNT, DL_COLS, dl_row};
+use crate::downloads::{DL_COL_COUNT, DL_COLS, all_paused_in, dl_row};
 use crate::{DownloadRow, Store};
 
 pub const AUTO_FREQUENT_KEY: &str = "downloads.auto_frequent";
@@ -57,16 +59,64 @@ const RECENT: &str = "recent AS (
     SELECT provider, id, COUNT(*) AS n, MAX(at) AS last_at, MAX(seq) AS last_seq
     FROM plays WHERE at BETWEEN ?1 AND ?2 GROUP BY provider, id)";
 
-/// The songs the switched-on sources make eligible (`?3` frequent, `?4` liked), with plays.
+/// The songs the switched-on sources make eligible (`?3` frequent, `?4` liked, `?5` only the likes
+/// of a computer), with plays.
 const ELIGIBLE: &str = "eligible AS (
     SELECT r.provider AS provider, r.id AS id, r.n AS n, r.last_at AS last_at,
            (SELECT json FROM plays p WHERE p.seq = r.last_seq) AS json
         FROM recent r WHERE ?3 AND r.n >= 3
     UNION ALL
     SELECT l.provider, l.id, COALESCE(r.n, 0), COALESCE(r.last_at, 0), l.json
-        FROM liked l LEFT JOIN recent r ON r.provider = l.provider AND r.id = l.id WHERE ?4)";
+        FROM all_liked l LEFT JOIN recent r ON r.provider = l.provider AND r.id = l.id
+        WHERE ?4 OR (?5 AND NOT l.own))";
+
+/// Every liked song: the own likes, then (on a phone) those a computer has or gets. `own`: liked
+/// on this device. Needs
+/// [`Store::conn_with_computer_likes`].
+pub(crate) const ALL_LIKED: &str = "all_liked AS (
+    SELECT provider, id, json, liked_at, seq, 1 AS own FROM liked
+    UNION ALL
+    SELECT c.provider, c.id, c.json, 9223372036854775807, c.place, c.own FROM temp.computer_likes c
+        WHERE NOT EXISTS (SELECT 1 FROM liked o WHERE o.provider = c.provider AND o.id = c.id))";
+
+/// The automatic sources as they are switched on now.
+#[derive(Debug, Clone, Copy)]
+struct Sources {
+    frequent: bool,
+    liked: bool,
+    /// Phone: the downloaded liked songs follow their list, so songs a computer likes come too.
+    computer: bool,
+}
+
+impl Sources {
+    fn any(self) -> bool {
+        self.frequent || self.liked || self.computer
+    }
+
+    /// Whether the likes of the computers matter at all.
+    fn needs_computers(self) -> bool {
+        self.liked || self.computer
+    }
+}
 
 impl Store {
+    fn auto_sources(&self) -> Sources {
+        Sources {
+            frequent: self.auto_frequent_enabled(),
+            liked: self.auto_liked_enabled(),
+            computer: self.phone
+                && self
+                    .conn()
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM download_collections
+                                       WHERE kind = 'liked' AND auto_download = 1)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(false),
+        }
+    }
+
     pub fn auto_frequent_enabled(&self) -> bool {
         self.get(AUTO_FREQUENT_KEY)
             .unwrap_or(cfg!(target_os = "android"))
@@ -76,9 +126,9 @@ impl Store {
         self.get::<bool>(AUTO_LIKED_KEY).unwrap_or(false)
     }
 
-    /// Whether any automatic source is switched on (cheap: two settings reads).
+    /// Whether any automatic source is switched on (cheap: three small reads).
     pub fn auto_sources_enabled(&self) -> bool {
-        self.auto_frequent_enabled() || self.auto_liked_enabled()
+        self.auto_sources().any()
     }
 
     pub fn auto_quota(&self) -> u64 {
@@ -150,35 +200,36 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> anyhow::Result<Vec<AutoCandidate>> {
-        let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
-        if !frequent && !liked {
-            return Ok(Vec::new());
-        }
+        let from = self.auto_sources();
         let now = self.now();
         let quota = self.auto_quota();
-        let conn = self.conn();
+        if !from.any() || all_paused_in(&self.conn())? {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn_with_computer_likes(from.needs_computers())?;
         let mut st = conn.prepare(&format!(
-            "WITH {RECENT}, {ELIGIBLE}
+            "WITH {RECENT}, {ALL_LIKED}, {ELIGIBLE}
              SELECT e.json, MAX(e.n), MAX(e.last_at) FROM eligible e
-             WHERE e.provider = ?7
+             WHERE e.provider = ?8
                AND NOT EXISTS (SELECT 1 FROM downloads d
                                WHERE d.provider = e.provider AND d.track_id = e.id)
                AND NOT EXISTS (SELECT 1 FROM download_removed x
                                WHERE x.provider = e.provider AND x.track_id = e.id)
                AND NOT EXISTS (SELECT 1 FROM auto_download_skipped s
-                   WHERE s.provider = e.provider AND s.track_id = e.id AND s.quota = ?5
+                   WHERE s.provider = e.provider AND s.track_id = e.id AND s.quota = ?6
                      AND s.play_seq = COALESCE((SELECT MAX(seq) FROM plays p
                                                 WHERE p.provider = e.provider AND p.id = e.id), 0))
              GROUP BY e.provider, e.id
              ORDER BY MAX(e.n) DESC, MAX(e.last_at) DESC, e.provider, e.id
-             LIMIT ?6 OFFSET ?8"
+             LIMIT ?7 OFFSET ?9"
         ))?;
         let rows = st.query_map(
             params![
                 now.saturating_sub(MONTH_SECONDS),
                 now,
-                frequent,
-                liked,
+                from.frequent,
+                from.liked,
+                from.computer,
                 quota as i64,
                 limit as i64,
                 provider,
@@ -204,17 +255,26 @@ impl Store {
             .collect())
     }
 
-    /// A new automatic request never changes existing manual or automatic rows.
+    /// A new automatic request never changes existing manual or automatic rows. Refused while
+    /// "pause all" holds.
     pub fn auto_download_enqueue(&self, track: &Track) -> anyhow::Result<bool> {
         let quota = self.auto_quota();
         if quota == 0 {
             return Ok(false);
         }
         let now = self.now();
+        let from = self.auto_sources();
+        let from_computer = from.computer
+            && !from.liked
+            && !(from.frequent && self.auto_download_plays(track) >= FREQUENT_MIN_PLAYS);
         let conn = self.conn();
+        if all_paused_in(&conn)? {
+            return Ok(false);
+        }
         let n = conn.execute(
-            "INSERT INTO downloads (provider, track_id, json, state, added_at, seq, automatic)
-             SELECT ?1, ?2, ?3, 'queued', ?4, (SELECT COALESCE(MAX(seq),0)+1 FROM downloads), 1
+            "INSERT INTO downloads (provider, track_id, json, state, added_at, seq, automatic,
+                                    from_computer)
+             SELECT ?1, ?2, ?3, 'queued', ?4, (SELECT COALESCE(MAX(seq),0)+1 FROM downloads), 1, ?6
              WHERE NOT EXISTS (SELECT 1 FROM auto_download_skipped s WHERE s.provider = ?1 AND s.track_id = ?2
                 AND s.quota = ?5 AND s.play_seq = COALESCE((SELECT MAX(seq) FROM plays WHERE provider = ?1 AND id = ?2),0))
                AND NOT EXISTS (SELECT 1 FROM download_removed x WHERE x.provider = ?1 AND x.track_id = ?2)
@@ -224,7 +284,8 @@ impl Store {
                 track.id,
                 serde_json::to_string(track)?,
                 now,
-                quota as i64
+                quota as i64,
+                from_computer
             ],
         )?;
         Ok(n > 0)
@@ -358,16 +419,17 @@ impl Store {
     /// Clearing automatic downloads keeps every currently eligible song suppressed until it is
     /// played again or the quota changes (one statement, whatever the number of songs).
     pub fn auto_download_suppress_eligible(&self) -> anyhow::Result<()> {
-        let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
+        let from = self.auto_sources();
         let now = self.now();
         let quota = self.auto_quota();
-        self.conn().execute(
+        let conn = self.conn_with_computer_likes(from.needs_computers())?;
+        conn.execute(
             &format!(
-                "WITH {RECENT}, {ELIGIBLE}
+                "WITH {RECENT}, {ALL_LIKED}, {ELIGIBLE}
                  INSERT INTO auto_download_skipped (provider, track_id, play_seq, quota)
                  SELECT e.provider, e.id,
                         COALESCE((SELECT MAX(seq) FROM plays p
-                                  WHERE p.provider = e.provider AND p.id = e.id), 0), ?5
+                                  WHERE p.provider = e.provider AND p.id = e.id), 0), ?6
                  FROM eligible e WHERE true GROUP BY e.provider, e.id
                  ON CONFLICT(provider, track_id)
                      DO UPDATE SET play_seq = excluded.play_seq, quota = excluded.quota"
@@ -375,8 +437,9 @@ impl Store {
             params![
                 now.saturating_sub(MONTH_SECONDS),
                 now,
-                frequent,
-                liked,
+                from.frequent,
+                from.liked,
+                from.computer,
                 quota as i64
             ],
         )?;
@@ -387,13 +450,15 @@ impl Store {
     /// removed from the other source stay removed.
     pub fn auto_download_reset_skips(&self, source: AutoSource) -> anyhow::Result<()> {
         let now = self.now();
+        let conn = self.conn_with_computer_likes(source == AutoSource::Liked)?;
         match source {
-            AutoSource::Liked => self.conn().execute(
+            AutoSource::Liked => conn.execute(
                 "DELETE FROM auto_download_skipped
-                 WHERE (provider, track_id) IN (SELECT provider, id FROM liked)",
+                     WHERE (provider, track_id) IN (SELECT provider, id FROM liked
+                           UNION ALL SELECT provider, id FROM temp.computer_likes)",
                 [],
             )?,
-            AutoSource::Frequent => self.conn().execute(
+            AutoSource::Frequent => conn.execute(
                 "DELETE FROM auto_download_skipped
                  WHERE (provider, track_id) IN (
                      SELECT provider, id FROM plays WHERE at BETWEEN ?1 AND ?2
@@ -428,20 +493,68 @@ impl Store {
     /// Whether a switched-on source still makes `track` eligible right now and the user did not
     /// remove it (checked again when its automatic download starts).
     pub fn auto_download_eligible(&self, track: &Track) -> bool {
-        let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
+        let from = self.auto_sources();
         if self.download_removed_by_user(&track.provider, &track.id) {
             return false;
         }
-        (frequent && self.auto_download_plays(track) >= FREQUENT_MIN_PLAYS)
-            || (liked && self.is_liked(&track.provider, &track.id).unwrap_or(false))
+        (from.frequent && self.auto_download_plays(track) >= FREQUENT_MIN_PLAYS)
+            || from.needs_computers()
+                && self
+                    .shown_as_liked(track)
+                    .is_ok_and(|(here, computer)| (from.liked && here) || computer)
+    }
+
+    /// Whether the song is among the liked songs this device shows: (its own, a computer's).
+    pub(crate) fn shown_as_liked(&self, track: &Track) -> anyhow::Result<(bool, bool)> {
+        let conn = self.conn_with_computer_likes(true)?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2),
+                    EXISTS(SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2)",
+            params![track.provider, track.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    /// The liked collection was removed: the automatic downloads it brought from a computer's
+    /// likes, and that no other source asks for.
+    pub fn auto_downloads_of_computer_likes(&self) -> anyhow::Result<Vec<Track>> {
+        if !self.phone || self.auto_liked_enabled() {
+            return Ok(Vec::new());
+        }
+        let frequent = self.auto_frequent_enabled();
+        let now = self.now();
+        let conn = self.conn();
+        let rows: Vec<String> = conn
+            .prepare(
+                "SELECT d.json FROM downloads d
+                 WHERE d.automatic = 1 AND d.from_computer = 1
+                   AND NOT (?1 AND (SELECT COUNT(*) FROM plays p
+                                    WHERE p.provider = d.provider AND p.id = d.track_id
+                                      AND p.at BETWEEN ?2 AND ?3) >= ?4)",
+            )?
+            .query_map(
+                params![
+                    frequent,
+                    now.saturating_sub(MONTH_SECONDS),
+                    now,
+                    FREQUENT_MIN_PLAYS as i64
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<Result<_, _>>()?;
+        Ok(rows
+            .iter()
+            .filter_map(|j| serde_json::from_str(j).ok())
+            .collect())
     }
 
     /// Deletes queued automatic rows that no switched-on source makes eligible any more (one
     /// source of two was switched off, the song was unliked, removed by the user).
     pub fn auto_download_drop_ineligible(&self) -> anyhow::Result<usize> {
-        let (frequent, liked) = (self.auto_frequent_enabled(), self.auto_liked_enabled());
+        let from = self.auto_sources();
         let now = self.now();
-        Ok(self.conn().execute(
+        let conn = self.conn_with_computer_likes(from.needs_computers())?;
+        Ok(conn.execute(
             "DELETE FROM downloads
              WHERE automatic = 1 AND state = 'queued'
                AND (EXISTS (SELECT 1 FROM download_removed x
@@ -450,13 +563,16 @@ impl Store {
                                      WHERE p.provider = downloads.provider AND p.id = downloads.track_id
                                        AND p.at BETWEEN ?3 AND ?4) >= ?5)
                             OR (?2 AND EXISTS (SELECT 1 FROM liked l
+                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id))
+                            OR (?6 AND EXISTS (SELECT 1 FROM temp.computer_likes l
                                      WHERE l.provider = downloads.provider AND l.id = downloads.track_id))))",
             params![
-                frequent,
-                liked,
+                from.frequent,
+                from.liked,
                 now.saturating_sub(MONTH_SECONDS),
                 now,
-                FREQUENT_MIN_PLAYS as i64
+                FREQUENT_MIN_PLAYS as i64,
+                from.needs_computers()
             ],
         )?)
     }
@@ -505,9 +621,10 @@ impl Store {
         Ok(())
     }
 
-    /// At most one automatically queued/running job to limit quota overshoot.
+    /// At most one automatically queued/running job to limit quota overshoot. One the user paused
+    /// keeps the place: the next song does not start in its stead.
     pub fn auto_download_pending(&self) -> bool {
-        self.conn().query_row("SELECT 1 FROM downloads WHERE automatic = 1 AND state IN ('queued','downloading') LIMIT 1",
+        self.conn().query_row("SELECT 1 FROM downloads WHERE automatic = 1 AND state IN ('queued','downloading','paused') LIMIT 1",
             [], |_| Ok(())).optional().ok().flatten().is_some()
     }
 

@@ -8,7 +8,7 @@ use crate::library::track_from_json;
 
 const MAX_SEARCHES: i64 = 20;
 /// Retention: only the most recent plays are kept.
-const MAX_PLAYS: i64 = 10_000;
+pub(crate) const MAX_PLAYS: i64 = 10_000;
 /// Upper bound for `recent_plays`.
 const MAX_RECENT_LIMIT: usize = 10_000;
 
@@ -103,6 +103,8 @@ impl Store {
             let conn = self.conn();
             let tx = conn.unchecked_transaction()?;
             tx.execute("DELETE FROM plays", [])?;
+            // What was picked in searches is listening history too.
+            tx.execute("DELETE FROM search_choices", [])?;
             // Cache metadata left without a complete file (an interrupted prefetch) goes too.
             tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
             tx.execute(
@@ -188,13 +190,18 @@ impl Store {
     }
 
     pub fn remove_search(&self, q: &str) -> anyhow::Result<()> {
-        self.conn()
-            .execute("DELETE FROM searches WHERE q = ?1", params![q])?;
+        let conn = self.conn();
+        conn.execute("DELETE FROM searches WHERE q = ?1", params![q])?;
+        conn.execute(
+            "DELETE FROM search_choices WHERE q = ?1",
+            params![crate::search_library::choice_query(q)],
+        )?;
         Ok(())
     }
 
     pub fn clear_searches(&self) -> anyhow::Result<()> {
-        self.conn().execute("DELETE FROM searches", [])?;
+        self.conn()
+            .execute_batch("DELETE FROM searches; DELETE FROM search_choices;")?;
         Ok(())
     }
 }

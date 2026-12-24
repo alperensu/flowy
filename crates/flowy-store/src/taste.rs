@@ -1,35 +1,34 @@
-//! Local taste profile: what the user listens to, derived only from the
-//! on-device `plays` and `liked` tables. Nothing here leaves the machine, and
-//! private-session plays are never recorded, so they cannot appear here.
+//! Local taste profile: which artists the user listens to, derived only from data on this
+//! device: plays, likes, and songs saved in lists or downloaded (on the phone also the mirrored
+//! library of the paired computer). It is computed together with the search library (see
+//! `search_library.rs`). Nothing here leaves the machine, and private-session plays are never
+//! recorded, so they cannot appear here.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use flowy_plugin_api::Track;
-use rusqlite::params;
-
 use crate::Store;
-use crate::library::track_from_json;
+use crate::search_fold::fold_search;
 
 /// Half-life of a play's influence, in days.
 const HALF_LIFE_DAYS: f64 = 30.0;
 /// A like counts this many plays (with a recency floor, see `like_weight`).
 const LIKE_MULTIPLIER: f64 = 3.0;
-/// Album weight relative to artist weight.
-const ALBUM_FACTOR: f64 = 0.5;
+/// A like of the paired computer: its date is not mirrored, so it counts like an old one.
+const UNDATED_LIKE: f64 = LIKE_MULTIPLIER * 0.25;
+/// Weight of one song of the artist saved in a list or downloaded...
+const SAVED_WEIGHT: f64 = 0.5;
+/// ...and the most that saved songs add up to, so an imported list of hundreds of songs does
+/// not drown what is actually played.
+const SAVED_MAX: f64 = 3.0;
+/// An artist found only by name although both sides carry an id: the same artist under a second
+/// channel, or a namesake. Counts half.
+const NAMESAKE_FACTOR: f32 = 0.5;
 /// Only the strongest artists are kept.
-const MAX_ARTISTS: usize = 200;
-/// Only the strongest albums are kept.
-const MAX_ALBUMS: usize = 200;
+const MAX_ARTISTS: usize = 1000;
 /// Raw weight at which affinity saturates to 1.0 (about five recent plays);
 /// keeps a single play from producing a full-strength signal.
 const SATURATION: f64 = 5.0;
-/// Cached profiles older than this are recomputed (decay drifts slowly).
-const CACHE_TTL_MS: i64 = 10 * 60 * 1000;
-/// Upper bound on plays read per computation.
-const MAX_PLAYS_READ: i64 = 10_000;
-/// Rows with larger JSON are skipped.
-const MAX_JSON_BYTES: usize = 16 * 1024;
 /// Artists counted per play.
 const MAX_ARTISTS_PER_TRACK: usize = 10;
 /// Names and ids are truncated to this many chars.
@@ -80,8 +79,8 @@ pub fn normalize_name(s: &str) -> String {
 /// Truncates to `MAX_KEY_CHARS` chars, then normalizes.
 fn normalize_capped(s: &str) -> String {
     match s.char_indices().nth(MAX_KEY_CHARS) {
-        Some((i, _)) => normalize_name(&s[..i]),
-        None => normalize_name(s),
+        Some((i, _)) => fold_search(&s[..i]),
+        None => fold_search(s),
     }
 }
 
@@ -89,237 +88,219 @@ fn cap_chars(s: &str) -> String {
     s.chars().take(MAX_KEY_CHARS).collect()
 }
 
-/// Affinity values are in `0.0..=1.0`.
+/// Artist of a song as the profile looks it up.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ArtistKey {
+    pub id: Option<Box<str>>,
+    /// Normalized, at most `MAX_KEY_CHARS` characters of the original.
+    pub name: Box<str>,
+}
+
+/// Keys of the first `MAX_ARTISTS_PER_TRACK` artists of a song.
+pub(crate) fn artist_keys<'a>(
+    artists: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
+) -> Vec<ArtistKey> {
+    artists
+        .into_iter()
+        .take(MAX_ARTISTS_PER_TRACK)
+        .map(|(id, name)| ArtistKey {
+            id: id.filter(|i| !i.is_empty()).map(|i| cap_chars(i).into()),
+            name: normalize_capped(name).into(),
+        })
+        .filter(|k| k.id.is_some() || !k.name.is_empty())
+        .collect()
+}
+
+/// What the user listens to. Weights are decayed plays; affinities are scaled to `0.0..=1.0`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TasteProfile {
-    /// Keyed by `id:<artist id>` and `name:<normalized name>`.
-    artists: HashMap<String, f32>,
-    /// Keyed by album id.
-    albums: HashMap<String, f32>,
+    /// Weight by artist id.
+    ids: HashMap<Box<str>, f32>,
+    /// Weight by normalized name, and whether it was collected under an id.
+    names: HashMap<Box<str>, (f32, bool)>,
+    /// Weight that counts as affinity 1.0.
+    scale: f32,
 }
 
 impl TasteProfile {
     pub fn is_empty(&self) -> bool {
-        self.artists.is_empty() && self.albums.is_empty()
+        self.ids.is_empty() && self.names.is_empty()
     }
 
-    /// Affinity for an artist: by id when present, falling back to the
+    fn affinity(&self, weight: f32) -> f32 {
+        if self.scale > 0.0 && weight.is_finite() {
+            (weight / self.scale).min(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn weight_of(&self, key: &ArtistKey) -> f32 {
+        if let Some(w) = key.id.as_ref().and_then(|i| self.ids.get(i)) {
+            return *w;
+        }
+        match self.names.get(&key.name) {
+            Some((w, true)) if key.id.is_some() => w * NAMESAKE_FACTOR,
+            Some((w, _)) => *w,
+            None => 0.0,
+        }
+    }
+
+    /// Weight of an artist in decayed plays: by id when present, falling back to the
     /// normalized name.
-    pub fn artist_affinity(&self, id: Option<&str>, name: &str) -> f32 {
-        let by_id = id
-            .filter(|i| !i.is_empty())
-            .and_then(|i| self.artists.get(&format!("id:{i}")))
-            .copied();
-        let v = by_id
-            .or_else(|| {
-                self.artists
-                    .get(&format!("name:{}", normalize_name(name)))
-                    .copied()
-            })
-            .unwrap_or(0.0);
-        if v.is_finite() { v } else { 0.0 }
+    pub fn artist_weight(&self, id: Option<&str>, name: &str) -> f32 {
+        artist_keys([(id, name)])
+            .first()
+            .map_or(0.0, |k| self.weight_of(k))
     }
 
-    /// Affinity for an album id.
-    pub fn album_affinity(&self, album_id: &str) -> f32 {
-        let v = self.albums.get(album_id).copied().unwrap_or(0.0);
-        if v.is_finite() { v } else { 0.0 }
+    /// [`TasteProfile::artist_weight`] relative to the strongest artist.
+    pub fn artist_affinity(&self, id: Option<&str>, name: &str) -> f32 {
+        self.affinity(self.artist_weight(id, name))
+    }
+
+    /// A new play, without building the profile again.
+    pub(crate) fn add_play<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, w: f32) {
+        for a in artists {
+            // Bounded between two builds too.
+            if self.names.len() >= 2 * MAX_ARTISTS && !self.names.contains_key(&a.name) {
+                continue;
+            }
+            let mut total = w;
+            if let Some(id) = &a.id {
+                let slot = self.ids.entry(id.clone()).or_insert(0.0);
+                *slot += w;
+                total = *slot;
+            }
+            if !a.name.is_empty() {
+                let has_id = a.id.is_some();
+                let slot = self.names.entry(a.name.clone()).or_insert((0.0, has_id));
+                slot.0 = if has_id {
+                    slot.0.max(total)
+                } else {
+                    slot.0 + w
+                };
+                slot.1 &= has_id;
+                total = slot.0;
+            }
+            self.scale = self.scale.max(total).max(SATURATION as f32);
+        }
     }
 
     /// Number of distinct artists in the profile.
     pub fn artist_count(&self) -> usize {
-        self.artists
-            .keys()
-            .filter(|k| k.starts_with("name:"))
-            .count()
+        self.names.len()
     }
 }
 
+struct ArtistAcc {
+    weight: f64,
+    saved: f64,
+    key: ArtistKey,
+}
+
+/// Collects the weights of one profile.
 #[derive(Default)]
-pub(crate) struct TasteCache {
-    slot: Option<(i64, Arc<TasteProfile>)>,
-    /// Bumped on every invalidation; a computation only stores its result if
-    /// the generation did not change while it ran.
-    generation: u64,
+pub(crate) struct TasteBuilder {
+    /// By id, or by name for artists without one.
+    artists: HashMap<Box<str>, ArtistAcc>,
 }
 
-impl TasteCache {
-    pub(crate) fn invalidate(&mut self) {
-        self.slot = None;
-        self.generation = self.generation.wrapping_add(1);
-    }
-}
-
-#[derive(Default)]
-struct Acc {
-    /// canonical key -> (weight, optional id, normalized name)
-    artists: HashMap<String, (f64, Option<String>, String)>,
-    albums: HashMap<String, f64>,
-}
-
-impl Acc {
-    fn add(&mut self, t: &Track, w: f64) {
-        for a in t.artists.iter().take(MAX_ARTISTS_PER_TRACK) {
-            let name = normalize_capped(&a.name);
-            let id = a.id.as_deref().filter(|i| !i.is_empty()).map(cap_chars);
-            let key = match &id {
-                Some(i) => format!("id:{i}"),
-                None if !name.is_empty() => format!("name:{name}"),
-                None => continue,
-            };
-            if let Some(e) = self.artists.get_mut(&key) {
-                e.0 += w;
-            } else if self.artists.len() < MAX_ACC_KEYS {
-                self.artists.insert(key, (w, id, name));
-            }
+impl TasteBuilder {
+    fn artist(&mut self, a: &ArtistKey) -> Option<&mut ArtistAcc> {
+        // Ids and names cannot collide: a name key never holds the separator.
+        let key: Box<str> = match &a.id {
+            Some(i) => i.clone(),
+            None => format!("\n{}", a.name).into(),
+        };
+        if !self.artists.contains_key(&key) && self.artists.len() >= MAX_ACC_KEYS {
+            return None;
         }
-        if let Some(al) = &t.album {
-            let key = cap_chars(&al.id);
-            if let Some(v) = self.albums.get_mut(&key) {
-                *v += w * ALBUM_FACTOR;
-            } else if self.albums.len() < MAX_ACC_KEYS {
-                self.albums.insert(key, w * ALBUM_FACTOR);
+        Some(self.artists.entry(key).or_insert_with(|| ArtistAcc {
+            weight: 0.0,
+            saved: 0.0,
+            key: a.clone(),
+        }))
+    }
+
+    /// A play or a like of weight `w`.
+    pub(crate) fn add<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>, w: f64) {
+        for a in artists {
+            if let Some(e) = self.artist(a) {
+                e.weight += w;
             }
         }
     }
 
-    fn finish(self) -> TasteProfile {
-        let mut artists: Vec<_> = self.artists.into_values().collect();
+    /// A song kept in a list or downloaded (once per song).
+    pub(crate) fn add_saved<'a>(&mut self, artists: impl Iterator<Item = &'a ArtistKey>) {
+        for a in artists {
+            if let Some(e) = self.artist(a) {
+                e.saved = (e.saved + SAVED_WEIGHT).min(SAVED_MAX);
+            }
+        }
+    }
+
+    pub(crate) fn finish(self) -> TasteProfile {
+        let mut artists: Vec<(f64, ArtistKey)> = self
+            .artists
+            .into_values()
+            .map(|a| (a.weight + a.saved, a.key))
+            .collect();
         // Strongest first; ties by name for determinism.
-        artists.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+        artists.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
         artists.truncate(MAX_ARTISTS);
-        let mut albums: Vec<_> = self.albums.into_iter().collect();
-        albums.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        albums.truncate(MAX_ALBUMS);
-
         let top = artists.first().map_or(0.0, |a| a.0);
-        let scale = top.max(SATURATION);
-        let mut profile = TasteProfile::default();
-        for (w, id, name) in artists {
-            let v = (w / scale).min(1.0) as f32;
-            if let Some(id) = id {
-                profile.artists.insert(format!("id:{id}"), v);
+        let mut profile = TasteProfile {
+            scale: top.max(SATURATION) as f32,
+            ..Default::default()
+        };
+        for (w, key) in artists {
+            let w = w as f32;
+            let has_id = key.id.is_some();
+            if let Some(id) = key.id {
+                profile.ids.insert(id, w);
             }
-            if !name.is_empty() {
-                let slot = profile.artists.entry(format!("name:{name}")).or_insert(0.0);
-                *slot = slot.max(v);
+            if !key.name.is_empty() {
+                let slot = profile.names.entry(key.name).or_insert((0.0, true));
+                slot.0 = slot.0.max(w);
+                slot.1 &= has_id;
             }
-        }
-        for (id, w) in albums {
-            profile.albums.insert(id, (w / scale).min(1.0) as f32);
         }
         profile
     }
 }
 
-fn decay(age_ms: i64) -> f64 {
+/// Influence left of something that happened `age_ms` ago.
+pub(crate) fn decay(age_ms: i64) -> f64 {
     let days = age_ms.max(0) as f64 / MS_PER_DAY;
     0.5f64.powf(days / HALF_LIFE_DAYS)
 }
 
-/// A like keeps some influence however old it is.
-fn like_weight(age_ms: i64) -> f64 {
-    LIKE_MULTIPLIER * (0.25 + 0.75 * decay(age_ms))
+/// A like keeps some influence however old it is; `None`: its date is unknown.
+pub(crate) fn like_weight(age_ms: Option<i64>) -> f64 {
+    age_ms.map_or(UNDATED_LIKE, |age| {
+        LIKE_MULTIPLIER * (0.25 + 0.75 * decay(age))
+    })
 }
 
 impl Store {
-    /// Taste profile at `now_ms` (unix milliseconds). Cached for a few minutes
-    /// and invalidated by `record_play`, `like`, `unlike` and `clear_history`.
-    /// On a database error returns an empty profile (personalization is
-    /// best-effort and must never break search).
+    /// Taste profile at `now_ms` (unix milliseconds), cached with the search library and
+    /// refreshed when plays, likes, lists or downloads change. On a database error returns an
+    /// empty profile (personalization is best-effort and must never break search). Does not
+    /// wait for a build under way: the last known profile is returned then.
     pub fn taste_profile(&self, now_ms: i64) -> Arc<TasteProfile> {
-        self.taste_profile_with(now_ms, || {})
+        Arc::clone(self.search_library_now(now_ms).taste())
     }
 
-    fn cached_taste(&self, now_ms: i64) -> Result<Arc<TasteProfile>, u64> {
-        let cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, p)) = &cache.slot
-            && now_ms.saturating_sub(*at).abs() < CACHE_TTL_MS
-        {
-            return Ok(Arc::clone(p));
-        }
-        Err(cache.generation)
-    }
-
-    /// `between` runs after the computation and before the result is stored
-    /// (test hook for interleavings).
-    fn taste_profile_with(&self, now_ms: i64, between: impl FnOnce()) -> Arc<TasteProfile> {
-        if let Ok(p) = self.cached_taste(now_ms) {
-            return p;
-        }
-        // Single-flight: concurrent cold callers queue here and then reuse the
-        // first caller's cached result.
-        let _flight = self.taste_flight.lock().unwrap_or_else(|e| e.into_inner());
-        let generation = match self.cached_taste(now_ms) {
-            Ok(p) => return p,
-            Err(g) => g,
-        };
-        let computed = self.compute_taste(now_ms);
-        between();
-        let Ok(profile) = computed else {
-            // Do not cache a failure (e.g. a transient busy database).
-            return Arc::new(TasteProfile::default());
-        };
-        let profile = Arc::new(profile);
-        let mut cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.generation == generation {
-            cache.slot = Some((now_ms, Arc::clone(&profile)));
-        }
-        profile
-    }
-
-    fn compute_taste(&self, now_ms: i64) -> anyhow::Result<TasteProfile> {
-        // Copy the rows out so the connection lock is not held while parsing.
-        let (plays, likes) = {
-            let conn = self.conn();
-            let mut stmt = conn.prepare(
-                "SELECT json, at FROM plays WHERE taste_off = 0
-                 ORDER BY at DESC, seq DESC LIMIT ?1",
-            )?;
-            let plays = stmt
-                .query_map(params![MAX_PLAYS_READ], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut stmt = conn.prepare("SELECT json, liked_at FROM liked")?;
-            let likes = stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
-                .collect::<Result<Vec<_>, _>>()?;
-            (plays, likes)
-        };
-        let mut acc = Acc::default();
-        for (json, at) in plays {
-            if json.len() > MAX_JSON_BYTES {
-                continue;
-            }
-            if let Ok(t) = track_from_json(json) {
-                acc.add(&t, decay(now_ms.saturating_sub(at.saturating_mul(1000))));
-            }
-        }
-        // Likes are explicit library actions: they count even if made during a
-        // private session (only automatic play history is suppressed there).
-        for (json, at) in likes {
-            if let Ok(t) = track_from_json(json) {
-                acc.add(
-                    &t,
-                    like_weight(now_ms.saturating_sub(at.saturating_mul(1000))),
-                );
-            }
-        }
-        Ok(acc.finish())
-    }
-
-    pub fn invalidate_taste(&self) {
-        self.taste
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .invalidate();
-    }
+    /// Nothing to do any more: the database counts its own changes (`library_revision`), also
+    /// those of other connections. Kept because every writer of a taste source calls it.
+    pub fn invalidate_taste(&self) {}
 }
 
 #[cfg(test)]
 mod tests {
-    use flowy_plugin_api::{AlbumRef, ArtistRef};
+    use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
 
     use super::*;
 
@@ -347,11 +328,11 @@ mod tests {
     const NOW_MS: i64 = 1_800_000_000_000;
 
     #[test]
-    fn plays_build_artist_and_album_affinity() {
+    fn plays_build_artist_affinity() {
         let s = Store::open_in_memory().unwrap();
         for i in 0..5 {
             s.record_play(
-                &track(&i.to_string(), (Some("A1"), "Alpha"), Some("AL1")),
+                &track(&i.to_string(), (Some("A1"), "Alpha"), None),
                 NOW_MS / 1000,
             )
             .unwrap();
@@ -360,7 +341,6 @@ mod tests {
         assert!((p.artist_affinity(Some("A1"), "x") - 1.0).abs() < 1e-6);
         // Name fallback when the result carries no id.
         assert!((p.artist_affinity(None, "  ALPHA ") - 1.0).abs() < 1e-6);
-        assert!((p.album_affinity("AL1") - 0.5).abs() < 1e-6);
         assert_eq!(p.artist_affinity(Some("zzz"), "Nobody"), 0.0);
     }
 
@@ -421,14 +401,14 @@ mod tests {
     #[test]
     fn capped_to_top_artists() {
         let s = Store::open_in_memory().unwrap();
-        for i in 0..250 {
+        for i in 0..MAX_ARTISTS + 50 {
             s.record_play(
                 &track(&i.to_string(), (None, &format!("artist {i}")), None),
                 NOW_MS / 1000,
             )
             .unwrap();
         }
-        assert_eq!(s.taste_profile(NOW_MS).artist_count(), 200);
+        assert_eq!(s.taste_profile(NOW_MS).artist_count(), MAX_ARTISTS);
     }
 
     #[test]
@@ -458,18 +438,17 @@ mod tests {
 
     #[test]
     fn accumulator_stops_admitting_new_keys() {
-        let mut acc = Acc::default();
+        let mut acc = TasteBuilder::default();
         for i in 0..(MAX_ACC_KEYS + 100) {
             acc.add(
-                &track("t", (None, &format!("artist {i}")), Some(&format!("al{i}"))),
+                artist_keys([(None, format!("artist {i}").as_str())]).iter(),
                 1.0,
             );
         }
         assert_eq!(acc.artists.len(), MAX_ACC_KEYS);
-        assert_eq!(acc.albums.len(), MAX_ACC_KEYS);
         // Existing keys still update.
-        acc.add(&track("t", (None, "artist 0"), None), 1.0);
-        assert_eq!(acc.artists["name:artist 0"].0, 2.0);
+        acc.add(artist_keys([(None, "artist 0")]).iter(), 1.0);
+        assert_eq!(acc.artists["\nartist 0"].weight, 2.0);
     }
 
     #[test]
@@ -490,15 +469,51 @@ mod tests {
     }
 
     #[test]
-    fn invalidation_during_compute_is_not_cached() {
+    fn saved_songs_shape_the_profile_but_do_not_drown_plays() {
+        let s = Store::open_in_memory().unwrap();
+        let list = s.create_playlist("Yol", None).unwrap();
+        let saved: Vec<Track> = (0..200)
+            .map(|i| track(&format!("s{i}"), (None, "Saved"), None))
+            .collect();
+        s.add_to_playlist(list, &saved).unwrap();
+        for i in 0..5 {
+            s.record_play(
+                &track(&format!("p{i}"), (None, "Played"), None),
+                NOW_MS / 1000,
+            )
+            .unwrap();
+        }
+        let p = s.taste_profile(NOW_MS);
+        assert_eq!(p.artist_weight(None, "Saved"), SAVED_MAX as f32);
+        assert_eq!(p.artist_weight(None, "Played"), 5.0);
+        // An excluded list says nothing about the taste.
+        s.set_playlist_taste_off(list, true).unwrap();
+        assert_eq!(s.taste_profile(NOW_MS).artist_weight(None, "Saved"), 0.0);
+    }
+
+    #[test]
+    fn a_namesake_with_another_id_counts_half() {
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..4 {
+            s.record_play(
+                &track(&i.to_string(), (Some("A1"), "Alpha"), None),
+                NOW_MS / 1000,
+            )
+            .unwrap();
+        }
+        let p = s.taste_profile(NOW_MS);
+        assert_eq!(p.artist_weight(Some("A1"), "Alpha"), 4.0);
+        assert_eq!(p.artist_weight(None, "Alpha"), 4.0);
+        assert_eq!(p.artist_weight(Some("B7"), "Alpha"), 2.0);
+    }
+
+    #[test]
+    fn changes_are_seen_at_once() {
         let s = Store::open_in_memory().unwrap();
         s.record_play(&track("1", (None, "Old"), None), NOW_MS / 1000)
             .unwrap();
-        // A like lands between compute and store: the stale result must not stick.
-        let stale = s.taste_profile_with(NOW_MS, || {
-            s.like(&track("2", (None, "Fresh"), None)).unwrap();
-        });
-        assert_eq!(stale.artist_affinity(None, "Fresh"), 0.0);
+        assert_eq!(s.taste_profile(NOW_MS).artist_affinity(None, "Fresh"), 0.0);
+        s.like(&track("2", (None, "Fresh"), None)).unwrap();
         assert!(s.taste_profile(NOW_MS).artist_affinity(None, "Fresh") > 0.0);
     }
 }

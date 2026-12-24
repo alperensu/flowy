@@ -1,0 +1,339 @@
+# Second held-out set (format: see search_eval.txt). Every name is invented. Written and committed
+# before the fixes that followed the independent review; never used to choose a weight.
+
+# --- learned choices ---------------------------------------------------------------------------
+case learned: lodos
+  pick 1 3d: song Lodos | Grup Yelken
+  song: Lodos | Kerem Aytun
+  song: Lodos | Umay
+  song: Lodos | Grup Yelken
+  want: song Lodos | Grup Yelken
+
+case learned: kar
+  pick 3 5d: song Kar Tanesi | Naz Birol
+  song: Kar | Bora Tekin
+  song: Kar | Umay
+  song: Kar Tanesi | Naz Birol
+  want: song Kar Tanesi | Naz Birol
+
+case learned: fener
+  pick 2 2d: song Fener | Umay
+  own: play 6 4d | Fener | Bora Tekin
+  song: Fener | Bora Tekin
+  song: Fener | Umay
+  want: song Fener | Umay
+
+case learned: gece
+  pick 1 400d: song Gece Kuşu | Dj Marlo
+  own: play 6 4d | Gece | Arda Velin
+  song: Gece Kuşu | Dj Marlo
+  song: Gece | Tolga Ersin
+  song: Gece | Arda Velin
+  want: song Gece | Arda Velin
+
+case learned: yakamoz
+  pick 2 6d: artist Yakamoz
+  song: Yakamoz | Selin Oral
+  song: Yakamoz | Kerem Aytun
+  artist: Yakamoz
+  want: artist Yakamoz
+
+case learned: harbor
+  pick 2 1d: album Harbor Nights | Lana Whitmore
+  song: Harbor | North & Pine
+  song: Harbor | Jon Ashdown
+  album: Harbor | North & Pine
+  album: Harbor Nights | Lana Whitmore
+  want: album Harbor Nights | Lana Whitmore
+
+# --- blocked songs and hidden artists --------------------------------------------------------------
+case muted: poyraz
+  own: like | Poyraz | Dj Marlo
+  block: Poyraz | Dj Marlo
+  song: Poyraz | Umay
+  song: Poyraz | Dj Marlo
+  want: song Poyraz | Umay
+
+case muted: mavi
+  own: play 20 2d | Mavi | Dj Marlo
+  hide: Dj Marlo
+  song: Mavi | Naz Birol
+  song: Mavi | Dj Marlo
+  want: song Mavi | Naz Birol
+
+case muted: köprü
+  own: play 15 2d | Köprü | Dj Marlo | other
+  block: Köprü | Dj Marlo
+  song: Köprü | Çınar
+  video: Köprü | Dj Marlo
+  want: song Köprü | Çınar
+
+case muted: marlo
+  pick 3 3d: artist Marlo
+  hide: Marlo
+  song: Marlo | Bora Tekin
+  song: Marlo | Umay
+  artist: Marlo
+  want: song Marlo | Bora Tekin
+
+case muted: perde
+  pick 3 3d: song Perde | Dj Marlo
+  hide: Dj Marlo
+  song: Perde | Selin Oral
+  song: Perde | Dj Marlo
+  want: song Perde | Selin Oral
+
+case muted: kış
+  pick 2 3d: album Kış Masalı | Dj Marlo
+  hide: Dj Marlo
+  song: Kış | Ece Varlı
+  album: Kış | Umay
+  album: Kış Masalı | Dj Marlo
+  want: song Kış | Ece Varlı
+
+case muted: uzak
+  pick 2 3d: song Uzak | Dj Marlo
+  block: Uzak | Dj Marlo
+  song: Uzak | Selin Oral
+  song: Uzak | Dj Marlo
+  want: song Uzak | Selin Oral
+
+# --- lists kept out of the taste ----------------------------------------------------------------------
+case quiet: yağmur
+  own: quiet | Yağmur | Doğa Sesleri
+  song: Yağmur | Naz Birol
+  song: Yağmur | Doğa Sesleri
+  want: song Yağmur | Naz Birol
+
+case quiet: dalga sesi
+  own: quiet | Dalga Sesi | Doğa Sesleri | other
+  song: Dalga | Umay
+  song: Ses | Bora Tekin
+  want: song Dalga Sesi | Doğa Sesleri
+
+case quiet: orman
+  own: quiet | Rüzgar Uğultusu | Doğa Sesleri
+  own: quiet | Dalga Sesi | Doğa Sesleri
+  own: play 5 4d | Eski Ev | Umay
+  song: Orman | Doğa Sesleri
+  song: Orman | Bora Tekin
+  song: Orman | Umay
+  want: song Orman | Umay
+
+# --- the paired computer's library ------------------------------------------------------------------------
+case mirror: kuzey yıldızı
+  own: mirror | Kuzey Yıldızı | Mira Solen | other
+  song: Kuzey | Umay
+  song: Yıldız | Naz Birol
+  want: song Kuzey Yıldızı | Mira Solen
+
+case mirror: rıhtım
+  own: mirrorlist | Rıhtım | Kerem Aytun
+  song: Rıhtım | Selim Artuk
+  song: Rıhtım | Kerem Aytun
+  want: song Rıhtım | Kerem Aytun
+
+case mirror: durak
+  own: mirror | Uzak | Selin Oral
+  own: mirror | Perde | Selin Oral
+  song: Durak | Tolga Ersin
+  song: Durak | Selin Oral
+  want: song Durak | Selin Oral
+
+case mirror: glass city
+  own: mirrorlist | Glass City | Violet Parade | other | @g
+  song: Glass City | Jon Ashdown
+  video: Glass City (Official Audio) | Violet Parade | @g
+  want: song @g
+
+# --- the provider sends one recording twice ------------------------------------------------------------------
+case duplicate: lodos
+  own: like | Lodos | Mira Solen | @l
+  song: Lodos | Umay
+  song: Lodos | Mira Solen | @l
+  video: Lodos (Official Video) | Mira Solen | @l
+  want: song @l
+
+case duplicate: gölge
+  song: Gölge | Kerem Aytun | Kıyı | @g
+  video: Kerem Aytun - Gölge (Official Video) | Kerem Aytun | @g
+  song: Gölge | Umay
+  want: song @g
+
+case duplicate: runaway
+  own: play 7 2d | Violet Parade - Runaway (Official Video) | Violet Parade | @r
+  song: Runaway | Violet Parade | First Light | @r
+  song: Runaway | Lana Whitmore
+  video: Violet Parade - Runaway (Official Video) | Violet Parade | @r
+  want: song @r
+
+case duplicate: rüya
+  own: like | Rüya | Selin Oral | other | @r
+  song: Rüya | Selin Oral | t=200 | @r
+  video: Rüya (Resmi Video) | Selin Oral | t=207 | @r
+  song: Rüya | Bora Tekin
+  want: song @r
+
+case duplicate: masal
+  own: like | Masal (Dj Ali Remix) | Umay
+  song: Masal | Umay
+  song: Masal (Dj Ali Remix) | Umay
+  song: Masal (Dj Veli Remix) | Umay
+  keep: Masal (Dj Veli Remix) | Umay
+  keep: Masal | Umay
+  want: song Masal (Dj Ali Remix) | Umay
+
+case duplicate: yelkovan canlı
+  song: Yelkovan (Canlı İzmir) | Umay
+  song: Yelkovan (Canlı Ankara) | Umay
+  song: Yelkovan | Umay
+  keep: Yelkovan (Canlı Ankara) | Umay
+  want: song Yelkovan (Canlı İzmir) | Umay
+
+case duplicate: fener sped up
+  own: like | Fener | Mira Solen
+  song: Fener | Mira Solen
+  video: Fener Sped Up | Mira Solen
+  keep: Fener | Mira Solen
+  want: song Fener Sped Up | Mira Solen
+
+case duplicate: official story
+  own: like | My Way | North & Pine
+  song: My Way | North & Pine
+  song: My Official Story | North & Pine
+  song: Official Story | Jon Ashdown
+  want: song Official Story | Jon Ashdown
+
+# --- several artists -------------------------------------------------------------------------------------------
+case artists: köprü
+  own: play 9 3d | Yelkovan | Umay
+  song: Köprü | Bora Tekin
+  song: Köprü | Çınar; Umay
+  want: song Köprü | Çınar; Umay
+
+case artists: poyraz naz birol
+  own: play 9 3d | Poyraz | Umay
+  song: Poyraz | Umay
+  song: Poyraz | Selim Artuk; Naz Birol
+  want: song Poyraz | Selim Artuk; Naz Birol
+
+case artists: ayna
+  own: like | Ayna (feat. Arda Velin) | Umay
+  song: Ayna | Umay
+  song: Ayna (feat. Arda Velin) | Umay
+  keep: Ayna | Umay
+  want: song Ayna (feat. Arda Velin) | Umay
+
+case artists: glass city north & pine
+  own: play 9 3d | Glass City | Violet Parade
+  song: Glass City | Violet Parade
+  video: Glass City (feat. North & Pine) | Jon Ashdown
+  want: song Glass City (feat. North & Pine) | Jon Ashdown
+
+case artists: poyraz umay
+  video: Poyraz Umay | Şarkı Deposu
+  song: Poyraz | Selim Artuk
+  song: Poyraz | Umay
+  own: play 6 3d | Kolaj | Şarkı Deposu
+  want: song Poyraz | Umay
+
+case artists: kara sevda
+  song: Kara Sevda | Naz Birol
+  song: Kara Sevda | Bora Tekin
+  song: Kara | Sevda
+  want: song Kara Sevda | Naz Birol
+
+# --- Japanese and Cyrillic ----------------------------------------------------------------------------------------
+case scripts: ガラスの街
+  own: play 5 3d | ガラスの街 | 青井ミラ
+  song: ガラスの街 | 森川ソラ
+  song: ガラスの街 | 青井ミラ
+
+# (this query is written in decomposed form, NFD)
+case scripts: ガラスの街
+  own: like | ガラスの街 | 青井ミラ | other
+  song: ガラスの靴 | 森川ソラ
+  want: song ガラスの街 | 青井ミラ
+
+case scripts: 夜の港
+  song: 夜の港 | 森川ソラ
+  song: 夜 | 青井ミラ
+  own: play 30 1d | 夜 | 青井ミラ
+  want: song 夜の港 | 森川ソラ
+
+case scripts: СЕВЕРНЫЙ ВЕТЕР
+  own: play 5 3d | Северный ветер | Мира Солен
+  song: Северный ветер | Артём Велин
+  song: Северный ветер | Мира Солен
+
+case scripts: самолет
+  own: like | Самолёт | Артём Велин
+  song: Самолет | Диджей Марло
+  song: Самолёт | Артём Велин
+
+case scripts: стеклянный гор
+  own: like | Стеклянный город | Мира Солен | other
+  song: Город | Артём Велин
+  want: song Стеклянный город | Мира Солен
+
+case scripts: cafe lumiere
+  own: like | Café Lumière | Élodie Varenne | @c
+  song: Cafe Lumiere | Dj Marlo
+  song: Café Lumière | Élodie Varenne | @c
+  want: song @c
+
+case scripts: м
+  own: like | Мост | Мира Солен | other
+  song: М | Артём Велин
+  want: song М | Артём Велин
+
+# --- personal search switched off --------------------------------------------------------------------------------------
+case off: lodos
+  off: yes
+  own: play 30 1d | Lodos | Mira Solen
+  pick 3 1d: song Lodos | Mira Solen
+  song: Lodos | Umay
+  song: Lodos | Mira Solen
+  video: Lodos (Official Video) | Mira Solen
+  want: order054
+
+case off: poyraz
+  off: yes
+  own: like | Poyraz | Deniz Korel | other
+  song: Poyraz Vakti | Umay
+  video: Poyraz | Deniz Korel
+  want: order054
+
+case off: gece yarsı
+  off: yes
+  own: like | Gece Yarısı | Arda Velin | other
+  song: Gece | Umay
+  song: Gece Yarısı (Remix) | Dj Marlo
+  want: order054
+
+# --- mixed --------------------------------------------------------------------------------------------------------------
+case mixed: bir tanem şarkısı
+  own: like | Birtanem | Selin Oral
+  song: Bir Tanem | Dj Marlo
+  song: Birtanem | Selin Oral
+
+case mixed: perde remix
+  own: like | Perde | Selin Oral
+  song: Perde | Selin Oral
+  song: Perde (Remix) | Bora Tekin
+  song: Perde (Dj Ali Remix) | Selin Oral
+  want: song Perde (Dj Ali Remix) | Selin Oral
+
+case mixed: umay
+  own: play 6 3d | Mavi | Umay
+  song: Mavi | Umay
+  song: Umay | Bora Tekin
+  artist: Umay
+  list: Umay Şarkıları
+  want: artist Umay
+
+case mixed: slowed gölge
+  own: like | Gölge | Umay
+  song: Gölge | Umay
+  video: Gölge (Slowed + Reverb) | Umay
+  want: song Gölge (Slowed + Reverb) | Umay

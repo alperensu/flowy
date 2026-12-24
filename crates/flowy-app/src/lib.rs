@@ -30,6 +30,7 @@ pub mod images;
 pub mod lan_live;
 pub mod lan_service;
 pub mod launch;
+pub mod likes;
 pub mod listen_together;
 pub mod lyric_card;
 pub mod mcp;

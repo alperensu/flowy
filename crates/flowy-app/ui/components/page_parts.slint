@@ -1,6 +1,6 @@
 import { AutoFlickable } from "autoscroll.slint";
 import { Phone, Theme, Motion, Animations } from "../theme.slint";
-import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
+import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
@@ -878,7 +878,8 @@ component TrackRowBody inherits Rectangle {
         if root.selectable {
             DetailState.select-row(root.index, false, false);
         } else {
-            Pages.play-row(root.list, root.index);
+            root.note-press();
+            Pages.play-row(root.list, root.index, root.track.key);
         }
     }
 
@@ -899,6 +900,14 @@ component TrackRowBody inherits Rectangle {
         }
     }
 
+    // Arama sonucunda satırın herhangi bir yerine basıldı: sıra donar. Eylemler ayrıca satırın
+    // anahtarını taşır (`root.track.key`), Rust satırı onunla bulur.
+    function note-press() {
+        if root.list == "search" {
+            SearchState.touched = true;
+        }
+    }
+
     // Telefon: ~500 ms uzun basma satır menüsünü açar (parmak 12 dp'den fazla kayarsa iptal).
     property <bool> lp-armed: false;
     property <bool> lp-fired: false;
@@ -911,7 +920,7 @@ component TrackRowBody inherits Rectangle {
             root.lp-armed = false;
             root.lp-fired = true;
             MenuState.keyboard = false;
-            Pages.row-menu(root.list, root.index, root.lp-x, root.lp-y);
+            Pages.row-menu(root.list, root.index, root.track.key, root.lp-x, root.lp-y);
         }
     }
     ta := TouchArea {
@@ -929,14 +938,14 @@ component TrackRowBody inherits Rectangle {
             }
             // Telefon: tek dokunuş çalar (seçim kipi yok).
             if Phone.active {
-                Pages.play-row(root.list, root.index);
+                Pages.play-row(root.list, root.index, root.track.key);
                 return;
             }
             // Sürükleme bırakması tıklama sayılmaz.
             if (root.selectable || !Phone.active) && !Drag.blocks-click {
                 kf.focus();
                 if root.selectable { DetailState.select-row(root.index, self.control-click, self.shift-click); }
-                else { Pages.multi-select(root.list, root.index, self.control-click, self.shift-click); }
+                else { Pages.multi-select(root.list, root.index, root.track.key, self.control-click, self.shift-click); }
             }
         }
         double-clicked => {
@@ -944,10 +953,13 @@ component TrackRowBody inherits Rectangle {
                 return;
             }
             if Phone.active || (!self.control-click && !self.shift-click) {
-                Pages.play-row(root.list, root.index);
+                Pages.play-row(root.list, root.index, root.track.key);
             }
         }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.note-press();
+            }
             if (root.selectable || !Phone.active) && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 self.control-click = e.modifiers.control || e.modifiers.meta;
                 self.shift-click = e.modifiers.shift;
@@ -963,7 +975,7 @@ component TrackRowBody inherits Rectangle {
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
-                Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
 
@@ -1011,7 +1023,8 @@ component TrackRowBody inherits Rectangle {
                 enabled: root.hot;
                 tab-stop: false;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
-                clicked => { Pages.play-row(root.list, root.index); }
+                changed pressed => { if self.pressed { root.note-press(); } }
+                clicked => { Pages.play-row(root.list, root.index, root.track.key); }
             }
         }
 
@@ -1119,9 +1132,10 @@ component TrackRowBody inherits Rectangle {
                             root.note-x = self.absolute-position.x - root.absolute-position.x;
                         }
                         pointer-event(e) => {
+                            if e.kind == PointerEventKind.down { root.note-press(); }
                             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                                 MenuState.keyboard = false;
-                                Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }
                         }
                     }
@@ -1137,10 +1151,11 @@ component TrackRowBody inherits Rectangle {
             ArtistLinks {
                 artists: root.track.artists;
                 fallback: root.track.artist;
+                pressed => { root.note-press(); }
                 font-size: root.phone-detail ? Theme.fs-13 : Theme.fs-12;
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
-                    Pages.row-menu(root.list, root.index, x, y);
+                    Pages.row-menu(root.list, root.index, root.track.key, x, y);
                 }
             }
         }
@@ -1259,11 +1274,12 @@ component TrackRowBody inherits Rectangle {
                     size: root.phone-detail ? 48px : 44px;
                     icon-size: 24px;
                     saved: root.track.liked;
+                    changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
                         if !root.track.liked {
-                            Pages.row-like(root.list, root.index);
+                            Pages.row-like(root.list, root.index, root.track.key);
                         }
-                        SaveSheet.open-row(root.list, root.index);
+                        SaveSheet.open-row(root.list, root.index, root.track.key);
                     }
                 }
                 if !Phone.active: SaveButton {
@@ -1271,13 +1287,14 @@ component TrackRowBody inherits Rectangle {
                     icon-size: 20px;
                     saved: root.track.liked;
                     enabled: root.track.liked || root.hot;
+                    changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
                         if root.track.liked {
-                            PlaylistPicker.open-row(root.list, root.index, self.absolute-position.x, self.absolute-position.y);
+                            PlaylistPicker.open-row(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y);
                         } else {
                             AppState.save-toast-key = root.track.key;
                             AppState.save-toast-art = root.track.art;
-                            Pages.row-like(root.list, root.index);
+                            Pages.row-like(root.list, root.index, root.track.key);
                         }
                     }
                 }
@@ -1305,9 +1322,10 @@ component TrackRowBody inherits Rectangle {
                 enabled: root.hot || Phone.active;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
                 tab-stop: false;
+                changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => {
                     MenuState.keyboard = false;
-                    Pages.row-menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height);
+                    Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
         }
@@ -1377,10 +1395,11 @@ component TrackRowBody inherits Rectangle {
         radius: Theme.r-cover-s + 2px;
         arrows: true;
         has-menu: true;
-        activate => { Pages.play-row(root.list, root.index); }
+        activate => { root.note-press(); Pages.play-row(root.list, root.index, root.track.key); }
         menu => {
+            root.note-press();
             MenuState.keyboard = true;
-            Pages.row-menu(root.list, root.index, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
+            Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
         }
         step(d) => {
             if root.index + d >= 0 && root.index + d < root.count {
@@ -1410,7 +1429,8 @@ component TrackRowBody inherits Rectangle {
                 if !root.track.liked && Animations.likes-ms > 0 && Animations.jelly && !AppState.window-minimized {
                     heart-slot.popping = true;
                 }
-                Pages.row-like(root.list, root.index);
+                root.note-press();
+                Pages.row-like(root.list, root.index, root.track.key);
                 return accept;
             }
             reject

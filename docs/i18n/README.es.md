@@ -8,7 +8,7 @@ Flowy es un reproductor de música sin anuncios, ligero y de código abierto par
 
 ## Características
 
-- **Búsqueda y exploración:** canciones y vídeos de YouTube Music, además de páginas de artistas, álbumes y listas de reproducción.
+- **Búsqueda y exploración:** canciones y vídeos de YouTube Music, además de páginas de artistas, álbumes y listas de reproducción. Los resultados se ordenan según lo que escuchas, y las canciones de tu biblioteca aparecen enseguida, también sin conexión. Todo ocurre en tu dispositivo y se puede desactivar en los ajustes.
 - **Inicio personalizado:** la página de inicio puede seguir tu historial de escucha. El historial nunca sale de tu ordenador. Si prefieres, puedes pasar a listas genéricas u ocultar a los artistas que no quieras ver.
 - **Reproducción:** pantalla de reproducción actual, letras de LRCLIB, una cola que puedes reordenar, fundido entre canciones (crossfade), normalización del volumen, salto de silencios y temporizador de apagado.
 - **Ecualizador de 10 bandas** con ajustes predefinidos y preamplificador.
@@ -26,6 +26,7 @@ Flowy es un reproductor de música sin anuncios, ligero y de código abierto par
 - **Modo juego:** mientras hay un juego en marcha, Flowy consume los mínimos recursos y la música sigue sonando.
 - **Perfiles de rendimiento:** Ahorro de batería, Equilibrado y Fluido, y un modo ligero que desactiva los efectos visuales.
 - **Aspecto:** barra de título propia, color de acento a partir de la carátula, transparencia Mica o Acrylic y renderizado por software en equipos donde OpenGL no arranca.
+- **Minirreproductor (Windows):** una ventana pequeña que queda siempre encima, en tres tamaños, con los colores de la carátula, la línea actual de la letra y controles de me gusta, volumen y posición. También funciona en el modo juego.
 - **Atajos de teclado:** pulsa F1 o Ctrl+/ en la aplicación para ver la lista completa.
 - **Sesión privada** y **actualizaciones automáticas** con comprobación de firma (solo en la versión instalada con el instalador).
 
@@ -38,7 +39,7 @@ Flowy para Android es el mismo reproductor en el teléfono. El ordenador es el h
 - **Control remoto y traspaso:** el teléfono puede reproducir, pausar, saltar y cambiar el volumen en el ordenador. «Continuar en este dispositivo» pasa la cola y la posición a un dispositivo emparejado en ambos sentidos.
 - **Hecho para el teléfono:** menús en hojas inferiores, deslizar para cambiar de canción, controles en la pantalla de bloqueo y en las notificaciones, widget de inicio, temporizador de sueño, tarjetas de letras y Android Auto (abre antes Flowy una vez en el teléfono).
 
-**Límites conocidos:** compartir solo funciona en la misma red local. Los favoritos hechos en el teléfono todavía no llegan al ordenador. La app de Android se instala desde GitHub, no desde Google Play. Las funciones se han probado con pruebas automáticas y en el emulador de Android, aún no en muchos teléfonos reales, y Android Auto no se ha probado en un coche real.
+**Límites conocidos:** compartir solo funciona en la misma red local. Los favoritos hechos en el teléfono antes de vincularlo o antes de la versión 0.5.6 hay que transferirlos una vez. La app de Android se instala desde GitHub, no desde Google Play. Las funciones se han probado con pruebas automáticas y en el emulador de Android, aún no en muchos teléfonos reales, y Android Auto no se ha probado en un coche real.
 
 ## Descarga
 

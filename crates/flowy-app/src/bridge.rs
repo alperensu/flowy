@@ -118,19 +118,6 @@ pub fn sleep_view(rem: Option<u64>, end_of_track: bool, running: bool) -> SleepV
     }
 }
 
-/// Dışarıdan (widget, bildirim, medya oturumu) gelen "şu parçayı şu duruma getir" beğeni
-/// isteği ters çevirme gerektirir mi? Hedef parça hâlâ çalan parça olmalı ve ekrandaki kalp
-/// istenen durumdan farklı olmalı; aksi halde komut yutulur (çift dokunuş ya da gecikmiş istek
-/// başka bir parçanın ya da zaten ulaşılmış durumun beğenisini ters çevirmez).
-pub fn like_flip_needed(
-    current_key: Option<&str>,
-    target: &str,
-    shown_liked: bool,
-    desired: bool,
-) -> bool {
-    !target.is_empty() && current_key == Some(target) && shown_liked != desired
-}
-
 /// Geri yığınının (başlangıç sayfası dahil) ve ileri yığınının üst sınırı.
 const NAV_LIMIT: usize = 50;
 
@@ -1011,80 +998,22 @@ impl Shell {
 
     // --- Çalma denetimleri ---
 
-    /// Widget, bildirim ve medya oturumunun kaydet isteği: hedef parça ve istenen durum
-    /// yürütme anında doğrulanır; geçerliyse uygulamadaki kalple aynı yoldan
-    /// (`toggle_like`: bilgisayar beğenisi koruması, yinelenen komut kapısı) gider.
-    pub fn set_like(&self, key: &str, liked: bool) {
-        let current = self.track.as_ref().map(track_key);
-        let shown = self
-            .state(|s| {
-                let now = s.get_now();
-                if now.track_key.as_str() == key {
-                    now.liked
-                } else {
-                    crate::pages::library::hearted(key)
-                }
-            })
-            .unwrap_or(false);
-        if like_flip_needed(current.as_deref(), key, shown, liked) {
-            self.toggle_like();
-        }
-    }
-
+    /// Çalan şarkının kalbi. Telefonda istek [`crate::likes`] yoluyla ortak hesaba da gidebilir;
+    /// masaüstünde çekirdeğin kendi beğenisidir.
     pub fn toggle_like(&self) {
-        if let Some(tr) = &self.track {
-            if let Some(done) = self.account_like(tr) {
-                if done {
-                    return;
-                }
-            } else if crate::pages::library::pc_only_liked(&track_key(tr)) {
-                let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
-                    .to_string();
-                post(move |sh| sh.show_toast(&msg));
-                return;
-            }
-            // Önceki beğeni komutu sonuçlanmadıysa (Android) ikincisi gönderilmez; sonuç çok
-            // geciktiyse de gönderilmez, kümeler Store'dan uzlaştırılır.
-            let key = track_key(tr);
-            match crate::pages::library::like_begin(&key) {
-                crate::pages::library::LikeGate::Go => {}
-                crate::pages::library::LikeGate::Busy => return,
-                crate::pages::library::LikeGate::Stale => {
-                    crate::pages::controller::post_pages(|p| p.reconcile_liked());
-                    return;
-                }
-            }
-            // Komut gerçekten gönderilemediyse (konuk engeli, çekirdek yok, kuyruk dolu)
-            // sonucu hiç gelmeyecek: kapı hemen bırakılır, kalp takılı kalmaz.
-            if !self.try_send(AppCommand::ToggleLike(tr.clone())) {
-                crate::pages::library::like_done(&key);
-            }
+        let Some(tr) = &self.track else { return };
+        if crate::account_edit::likes_use_account() {
+            let tr = tr.clone();
+            crate::pages::controller::post_pages(move |p| p.like_request(&tr));
+            return;
         }
-    }
-
-    /// Ortak hesap varsa kalp dokunuşunu giden kutusuna yazar. `Some(true)`: işlendi, başka bir
-    /// şey yapılmaz; `Some(false)`: hesaba yazıldı ama telefonun kendi beğenisi de değişmeli;
-    /// `None`: ortak hesap yolu yok (eski davranış).
-    fn account_like(&self, tr: &Track) -> Option<bool> {
-        use crate::account_edit::{LikeRoute, route_like};
-        let service = crate::pages::devices::service()?;
-        let key = track_key(tr);
-        let (local, mirror) = crate::pages::library::hearts_state(&key);
-        let (route, msg) = route_like(service.receiver().store(), tr, local, mirror);
-        if let Some(msg) = msg {
+        if crate::pages::library::pc_only_liked(&track_key(tr)) {
+            let msg = t("Bu beğeni bilgisayardan geliyor; kaldırmak için bilgisayarda kaldır")
+                .to_string();
             post(move |sh| sh.show_toast(&msg));
+            return;
         }
-        match route {
-            LikeRoute::Local => None,
-            LikeRoute::Account | LikeRoute::Refused => {
-                crate::pages::controller::post_pages(|p| p.reconcile_liked());
-                Some(true)
-            }
-            LikeRoute::AccountAndLocal => {
-                crate::pages::controller::post_pages(|p| p.reconcile_liked());
-                Some(false)
-            }
-        }
+        self.try_send(AppCommand::ToggleLike(tr.clone()));
     }
 
     pub fn cycle_repeat(&self) {

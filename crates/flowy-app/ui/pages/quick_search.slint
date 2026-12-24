@@ -9,6 +9,7 @@ component PaletteRow inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     callback hovered;
+    callback pressed;
     height: 48px;
     border-radius: 10px;
     background: root.selected ? Theme.pressed : transparent;
@@ -83,6 +84,7 @@ component PaletteRow inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
         moved => { root.hovered(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { root.pressed(); } }
     }
 }
 
@@ -114,7 +116,7 @@ export component QuickSearch inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Return {
-                if Phone.active { PaletteState.activate(PaletteState.selected); } else { PaletteState.activate-mode(PaletteState.selected, e.modifiers.control ? 2 : e.modifiers.shift ? 1 : 0); }
+                if Phone.active { PaletteState.activate(PaletteState.selected, PaletteState.items[PaletteState.selected].key); } else { PaletteState.activate-mode(PaletteState.selected, PaletteState.items[PaletteState.selected].key, e.modifiers.control ? 2 : e.modifiers.shift ? 1 : 0); }
                 return accept;
             }
             reject
@@ -163,6 +165,7 @@ export component QuickSearch inherits Rectangle {
                     zone-modal: true;
                     vertical-stretch: PaletteState.status == 2 ? 1 : 0;
                     visible: PaletteState.status == 2;
+                    changed content-y => { if abs(self.content-y) > 1px { PaletteState.touched = true; } }
                     for it[i] in PaletteState.items: VerticalLayout {
                         // Tür değişince küçük grup başlığı ("Şarkılar", "Sanatçılar"…).
                         if i == 0 || PaletteState.items[i - 1].kind != it.kind: HorizontalLayout {
@@ -179,8 +182,9 @@ export component QuickSearch inherits Rectangle {
                         PaletteRow {
                             item: it;
                             selected: i == PaletteState.selected;
-                            clicked => { PaletteState.activate(i); }
+                            clicked => { PaletteState.activate(i, it.key); }
                             hovered => { PaletteState.selected = i; }
+                            pressed => { PaletteState.touched = true; }
                         }
                     }
                 }

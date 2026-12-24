@@ -16,6 +16,7 @@ pub mod network;
 mod peaks;
 mod personalize;
 mod queue;
+mod search_worker;
 mod shuffle;
 mod sleep;
 mod smart;
@@ -46,10 +47,12 @@ pub use local::{
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
 pub use peaks::{BUCKETS as PEAK_BUCKETS, PEAKS_VERSION, PeakBuilder};
 pub use personalize::{
-    DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,
-    personalize_search, personalize_search_for_query, personalize_with_store,
+    Join, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, first_kind, library_results,
+    own_results, personalize_with_store, prepare_search, remember_opened, remember_song,
+    search_ready,
 };
 pub use queue::{Queue, QueueSource, RemovedUpcoming, RepeatMode, SharedContext, track_key};
+pub use search_worker::on_search_thread;
 pub use shuffle::{
     NEWEST_BONUS, recency_ranks, shuffle_less_repetition, shuffle_spread, shuffle_weighted,
 };

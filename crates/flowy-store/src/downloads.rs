@@ -7,6 +7,7 @@ use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
+use crate::auto_download::ALL_LIKED;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadState {
@@ -252,6 +253,36 @@ fn cap_removed(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Most songs of the liked collection that wait for their download at a time.
+pub const LIKED_PORTION: i64 = 50;
+
+/// Set by "pause all" ([`Store::download_pause_all`]).
+const ALL_PAUSED_KEY: &str = "downloads.all_paused";
+
+/// Whether "pause all" still holds: something it paused waits (or is just stopping). Until then
+/// nothing is queued by itself. The mark goes when nothing is left to resume (else there would be
+/// no button to end it with).
+pub(crate) fn all_paused_in(conn: &rusqlite::Connection) -> anyhow::Result<bool> {
+    let marked: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
+        [ALL_PAUSED_KEY],
+        |r| r.get(0),
+    )?;
+    if !marked {
+        return Ok(false);
+    }
+    let waits: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM downloads
+                       WHERE state IN ('paused', 'downloading'))",
+        [],
+        |r| r.get(0),
+    )?;
+    if !waits {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [ALL_PAUSED_KEY])?;
+    }
+    Ok(waits)
+}
+
 impl Store {
     /// Most tracks one downloaded collection may hold; a bigger list is refused as a whole.
     pub const MAX_COLLECTION_TRACKS: usize = 5_000;
@@ -401,8 +432,8 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Moves the user's `from` rows to `to` (e.g. all paused -> queued); returns the affected
-    /// tracks. Automatic downloads are managed by the reconcile and never touched here.
+    /// Moves all `from` rows to `to` (e.g. all paused -> queued), automatic ones too; returns the
+    /// affected tracks.
     pub fn download_move_all(
         &self,
         from: DownloadState,
@@ -410,7 +441,7 @@ impl Store {
     ) -> anyhow::Result<Vec<Track>> {
         let conn = self.conn();
         let mut st = conn.prepare(
-            "UPDATE downloads SET state = ?2, error = NULL WHERE state = ?1 AND automatic = 0
+            "UPDATE downloads SET state = ?2, error = NULL WHERE state = ?1
              RETURNING json",
         )?;
         let rows = st
@@ -421,6 +452,39 @@ impl Store {
             .filter_map(|j| serde_json::from_str(&j).ok())
             .collect();
         Ok(rows)
+    }
+
+    /// "Pause all": every waiting download is paused, automatic ones too, and neither lists that
+    /// follow themselves nor the automatic sources queue anything more until they are resumed
+    /// ([`Self::download_resume_lists`]). Returns the paused tracks; the running ones are stopped
+    /// by the caller.
+    pub fn download_pause_all(&self) -> anyhow::Result<Vec<Track>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let paused: Vec<String> = tx
+            .prepare(
+                "UPDATE downloads SET state = 'paused', error = NULL
+                 WHERE state = 'queued' RETURNING json",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, 'true')",
+            [ALL_PAUSED_KEY],
+        )?;
+        all_paused_in(&tx)?; // nothing was there to pause: no mark
+        tx.commit()?;
+        Ok(paused
+            .iter()
+            .filter_map(|j| serde_json::from_str(j).ok())
+            .collect())
+    }
+
+    /// The end of "pause all" for what is queued by itself.
+    pub fn download_resume_lists(&self) -> anyhow::Result<()> {
+        self.conn()
+            .execute("DELETE FROM settings WHERE key = ?1", [ALL_PAUSED_KEY])?;
+        Ok(())
     }
 
     pub fn download_progress(
@@ -566,11 +630,14 @@ impl Store {
             .collect())
     }
 
-    /// Restart: downloads that were running are queued again.
+    /// Restart: downloads that were running are queued again, or paused if the app ended while
+    /// "pause all" was stopping them.
     pub fn downloads_requeue_running(&self) -> anyhow::Result<()> {
         self.conn().execute(
-            "UPDATE downloads SET state = 'queued' WHERE state = 'downloading'",
-            [],
+            "UPDATE downloads SET state = CASE
+                 WHEN EXISTS(SELECT 1 FROM settings WHERE key = ?1) THEN 'paused' ELSE 'queued' END
+             WHERE state = 'downloading'",
+            [ALL_PAUSED_KEY],
         )?;
         Ok(())
     }
@@ -717,10 +784,22 @@ impl Store {
     /// liked songs (the collection's flag), restricted to downloadable `provider` tracks and to
     /// songs the user did not remove. A list that is gone or whose members are all known is
     /// not reported. Lists of other devices are read by the app
-    /// ([`Self::download_collections_followed_elsewhere`]).
+    /// ([`Self::download_collections_followed_elsewhere`]). Nothing while "pause all" holds.
+    ///
+    /// On a phone the liked collection gains the phone's own likes here; songs only a computer
+    /// likes come as automatic downloads, within their quota (`auto_download.rs`).
     pub fn auto_collections_pending(&self, provider: &str) -> anyhow::Result<Vec<CollectionSync>> {
-        let conn = self.conn();
+        let follows_liked: bool = self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM download_collections
+                           WHERE kind = 'liked' AND auto_download = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        let conn = self.conn_with_computer_likes(follows_liked)?;
         let mut out = Vec::new();
+        if all_paused_in(&conn)? {
+            return Ok(out);
+        }
         let lists: Vec<(i64, String)> = conn
             .prepare(
                 "SELECT p.id, p.name FROM playlists p
@@ -754,22 +833,37 @@ impl Store {
                 });
             }
         }
+        // Songs the liked collection gained go in portions: a whole library that turns up at once
+        // must not become thousands of waiting downloads. More follow as these finish. One the
+        // user paused keeps its place: pausing is not finishing.
+        let waiting: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM downloads WHERE automatic = 0
+               AND (state IN ('queued', 'downloading') OR state = 'paused' AND followed = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        let room = LIKED_PORTION - waiting;
         let liked: Vec<(String, String)> = conn
             .prepare("SELECT id, title FROM download_collections WHERE kind = 'liked' AND auto_download = 1")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        for (id, title) in liked {
+        if !follows_liked {
+            return Ok(out); // (switched on this very moment: the next scan)
+        }
+        for (id, title) in liked.into_iter().filter(|_| room > 0) {
             let tracks = new_members(
                 &conn,
-                "SELECT l.json FROM liked l
-                 WHERE l.provider = ?1
+                &format!(
+                    "WITH {ALL_LIKED} SELECT l.json FROM all_liked l
+                 WHERE l.provider = ?1 AND l.own
                    AND NOT EXISTS (SELECT 1 FROM download_collection_tracks m
                        WHERE m.kind = 'liked' AND m.id = ?2
                          AND m.provider = l.provider AND m.track_id = l.id)
                    AND NOT EXISTS (SELECT 1 FROM download_removed r
                        WHERE r.provider = l.provider AND r.track_id = l.id)
-                 ORDER BY l.liked_at, l.seq LIMIT ?3",
-                params![provider, id, limit],
+                 ORDER BY l.liked_at, l.seq LIMIT ?3"
+                ),
+                params![provider, id, room.min(limit)],
             )?;
             if !tracks.is_empty() {
                 out.push(CollectionSync {
@@ -824,9 +918,10 @@ impl Store {
         complete: bool,
     ) -> anyhow::Result<Vec<Track>> {
         let now = self.now();
-        let mut conn = self.conn();
+        let mut conn = self.conn_with_computer_likes(kind == CollectionKind::Liked)?;
         let tx = conn.transaction()?;
-        if !follows(&tx, kind, id)? {
+        // (what a list gained meanwhile is found again by the next scan or read)
+        if !follows(&tx, kind, id)? || all_paused_in(&tx)? {
             return Ok(Vec::new());
         }
         if let Some(title) = title {
@@ -847,12 +942,14 @@ impl Store {
                 params![id, n],
             )?;
         } else if kind == CollectionKind::Liked {
-            // Unliked songs whose download is gone; one still downloaded keeps its place (the
-            // phone's liked view also shows the computer's likes, which this table lacks).
+            // Unliked songs whose download is gone; one still downloaded keeps its place.
             tx.execute(
                 "DELETE FROM download_collection_tracks
                  WHERE kind = 'liked' AND id = ?1
                    AND NOT EXISTS (SELECT 1 FROM liked l
+                       WHERE l.provider = download_collection_tracks.provider
+                         AND l.id = download_collection_tracks.track_id)
+                   AND NOT EXISTS (SELECT 1 FROM temp.computer_likes l
                        WHERE l.provider = download_collection_tracks.provider
                          AND l.id = download_collection_tracks.track_id)
                    AND NOT EXISTS (SELECT 1 FROM downloads d
@@ -896,7 +993,14 @@ impl Store {
             let mut in_playlist = tx.prepare(
                 "SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND provider = ?2 AND id = ?3",
             )?;
-            let mut in_liked = tx.prepare("SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2")?;
+            // (the second table exists only once it was asked for)
+            let mut in_liked = tx.prepare(if kind == CollectionKind::Liked {
+                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2
+                 UNION ALL
+                 SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2 AND own"
+            } else {
+                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2"
+            })?;
             for t in tracks {
                 if added.len() >= room {
                     break;

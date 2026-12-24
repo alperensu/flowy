@@ -8,7 +8,7 @@ Flowy est un lecteur de musique sans publicité, léger et open source pour Wind
 
 ## Fonctionnalités
 
-- **Recherche et navigation :** titres et vidéos de YouTube Music, ainsi que les pages d'artistes, d'albums et de playlists.
+- **Recherche et navigation :** titres et vidéos de YouTube Music, ainsi que les pages d'artistes, d'albums et de playlists. Les résultats sont classés selon ce que vous écoutez, et les titres de votre bibliothèque apparaissent aussitôt, même hors ligne. Tout se passe sur votre appareil et se désactive dans les paramètres.
 - **Accueil personnalisé :** la page d'accueil peut suivre votre historique d'écoute. Cet historique ne quitte jamais votre ordinateur. Si vous préférez, passez à des listes génériques ou masquez les artistes que vous ne voulez pas voir.
 - **Lecture :** écran de lecture en cours, paroles via LRCLIB, file d'attente réorganisable, fondu enchaîné (crossfade), normalisation du volume, saut des silences et minuteur de mise en veille.
 - **Égaliseur 10 bandes** avec préréglages et préampli.
@@ -26,6 +26,7 @@ Flowy est un lecteur de musique sans publicité, léger et open source pour Wind
 - **Mode jeu :** pendant qu'un jeu tourne, Flowy consomme un minimum de ressources et la musique continue.
 - **Profils de performance :** Économie de batterie, Équilibré et Fluide, plus un mode léger qui coupe les effets visuels.
 - **Apparence :** barre de titre personnalisée, couleur d'accentuation tirée de la pochette, transparence Mica ou Acrylic, et rendu logiciel sur les ordinateurs où OpenGL ne démarre pas.
+- **Mini-lecteur (Windows) :** une petite fenêtre toujours au premier plan, en trois tailles, aux couleurs de la pochette, avec la ligne de paroles en cours et les commandes J'aime, volume et position. Il fonctionne aussi en mode jeu.
 - **Raccourcis clavier :** dans l'application, F1 ou Ctrl+/ affiche la liste complète.
 - **Session privée** et **mises à jour automatiques** avec vérification de la signature (uniquement pour la version installée avec le programme d'installation).
 
@@ -38,7 +39,7 @@ Flowy pour Android est le même lecteur sur le téléphone. L'ordinateur est le 
 - **Télécommande et transfert :** le téléphone peut lancer, mettre en pause, passer au titre suivant et régler le volume sur l'ordinateur. « Continuer sur cet appareil » transfère la file et la position vers un appareil associé, dans les deux sens.
 - **Pensé pour le téléphone :** menus en feuilles du bas, balayage pour changer de titre, commandes sur l'écran de verrouillage et dans les notifications, widget d'accueil, minuteur de sommeil, cartes de paroles et Android Auto (ouvrez d'abord Flowy une fois sur le téléphone).
 
-**Limites connues :** le partage ne fonctionne que sur le même réseau local. Les titres aimés sur le téléphone n'arrivent pas encore sur l'ordinateur. L'application Android s'installe depuis GitHub, pas depuis Google Play. Les fonctions ont été testées avec des tests automatiques et sur l'émulateur Android, pas encore sur beaucoup de vrais téléphones, et Android Auto n'a pas été essayé dans une vraie voiture.
+**Limites connues :** le partage ne fonctionne que sur le même réseau local. Les titres aimés sur le téléphone avant l'association ou avant la version 0.5.6 doivent être transférés une fois. L'application Android s'installe depuis GitHub, pas depuis Google Play. Les fonctions ont été testées avec des tests automatiques et sur l'émulateur Android, pas encore sur beaucoup de vrais téléphones, et Android Auto n'a pas été essayé dans une vraie voiture.
 
 ## Téléchargement
 

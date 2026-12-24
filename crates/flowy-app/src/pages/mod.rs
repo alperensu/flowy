@@ -1249,6 +1249,7 @@ pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
     };
     Some((
         PaletteItem {
+            key: "import".into(),
             kind: t("Aktar").into(),
             title: t("Bu listeyi aktar").into(),
             subtitle: match import::pasted_tracks(url) {
@@ -1271,10 +1272,20 @@ pub const PALETTE_TRACKS: usize = 8;
 
 /// Arama sonuçlarından palet listesi: en çok 8 şarkı, 3 sanatçı, 3 albüm, 3 liste.
 pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, PaletteTarget)> {
+    palette_items_for(r, flowy_store::TopKind::Song)
+}
+
+/// [`palette_items`]; en iyi sonucun bölümü (sanatçı, albüm ya da liste) en üste gelir.
+pub fn palette_items_for(
+    r: &flowy_plugin_api::SearchResults,
+    top: flowy_store::TopKind,
+) -> Vec<(PaletteItem, PaletteTarget)> {
+    use flowy_store::TopKind;
     let mut out = Vec::new();
     for t in r.tracks.iter().take(PALETTE_TRACKS) {
         out.push((
             PaletteItem {
+                key: format!("song:{}", flowy_core::track_key(t)).into(),
                 kind: crate::i18n::t("Şarkı").into(),
                 title: ui_text(&t.title),
                 subtitle: ui_text(&t.artist_line()),
@@ -1287,6 +1298,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for a in r.artists.iter().take(3) {
         out.push((
             PaletteItem {
+                key: format!("artist:{}", a.id).into(),
                 kind: t("Sanatçı").into(),
                 title: ui_text(&a.name),
                 subtitle: SharedString::new(),
@@ -1299,6 +1311,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for a in r.albums.iter().take(3) {
         out.push((
             PaletteItem {
+                key: format!("album:{}", a.id).into(),
                 kind: t("Albüm").into(),
                 title: ui_text(&a.title),
                 subtitle: album_card(a).subtitle,
@@ -1311,6 +1324,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for p in r.playlists.iter().take(3) {
         out.push((
             PaletteItem {
+                key: format!("playlist:{}", p.id).into(),
                 kind: t("Liste").into(),
                 title: ui_text(&p.title),
                 subtitle: playlist_card(p).subtitle,
@@ -1320,6 +1334,14 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
             PaletteTarget::Open(Page::Playlist, p.id.clone()),
         ));
     }
+    let first = match top {
+        TopKind::Artist => Page::Artist,
+        TopKind::Album => Page::Album,
+        TopKind::Playlist => Page::Playlist,
+        TopKind::Song | TopKind::None => return out,
+    };
+    // Kararlı sıralama: öteki bölümlerin ve satırların sırası değişmez.
+    out.sort_by_key(|(_, t)| !matches!(t, PaletteTarget::Open(page, _) if *page == first));
     out
 }
 

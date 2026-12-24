@@ -148,6 +148,20 @@ pub fn activity_alive(alive: bool) {
     life_changed(|l| l.activity = alive);
 }
 
+/// Olay döngüsü bitti (etkinlik henüz kapanış işlerini yaparken de).
+static LOOP_ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Etkinliğin olay döngüsü başlayacak (`false`) ya da bitti (`true`).
+pub fn set_loop_ended(ended: bool) {
+    LOOP_ENDED.store(ended, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Arayüz var mı (olay döngüsüne gönderilen işler çalışır mı).
+pub fn ui_alive() -> bool {
+    !LOOP_ENDED.load(std::sync::atomic::Ordering::SeqCst)
+        && LIFE.lock().unwrap_or_else(|e| e.into_inner()).activity
+}
+
 /// Ön plan medya hizmeti var/yok (Kotlin bildirir).
 pub fn service_alive(alive: bool) {
     life_changed(|l| l.service = alive);
@@ -237,6 +251,25 @@ fn set_art(h: &mut Hub, key: &str, art_url: &str) -> Option<MediaSnapshot> {
         return None;
     }
     h.snap.art_url = art_url.to_string();
+    push(h)
+}
+
+/// Kalp kümeleri ya da bekleyen dokunuşlar değişti: çalan şarkının kalbi, çekirdekten olay
+/// gelmese de (hesaba yazılan beğeni, bilgisayardan gelen değişiklik) uygulamadakiyle aynı olur.
+pub fn refresh_heart() {
+    let out = with(|h| set_heart(h, crate::pages::library::hearted));
+    emit(out);
+}
+
+fn set_heart(h: &mut Hub, hearted: impl Fn(&str) -> bool) -> Option<MediaSnapshot> {
+    if !h.snap.has_track {
+        return None;
+    }
+    let liked = hearted(&h.snap.key);
+    if liked == h.snap.liked {
+        return None;
+    }
+    h.snap.liked = liked;
     push(h)
 }
 
@@ -351,10 +384,13 @@ pub fn command(cmd: MediaCommand) {
         MediaCommand::Pause | MediaCommand::Stop => handle.send(AppCommand::Pause),
         MediaCommand::SetLike { key, liked } => {
             // Hedef parça artık çalan değilse hiçbir şey yapılmaz (gecikmiş dokunuş başka
-            // parçanın beğenisini değiştirmesin). Kurallar arayüz iş parçacığında, uygulamadaki
-            // kalple aynı yoldan işler.
-            if like_target_is_current(track.as_ref().map(flowy_core::track_key).as_deref(), &key) {
-                crate::bridge::post(move |sh| sh.set_like(&key, liked));
+            // parçanın beğenisini değiştirmesin). Uygulamadaki kalple aynı yol; arayüz kapalıyken
+            // de işler.
+            if let Some(track) = track
+                && like_target_is_current(Some(&flowy_core::track_key(&track)), &key)
+            {
+                crate::likes::request(Some(handle), &track, liked);
+                crate::pages::controller::post_pages(move |p| p.show_heart(&key));
             }
         }
         MediaCommand::Next => handle.send(AppCommand::Next),
@@ -485,6 +521,20 @@ mod tests {
         );
         assert!(s.is_some());
         assert!(!h.force_position);
+    }
+
+    /// D4: hesaba yazılan beğenide çekirdekten olay gelmez; bildirimin kalbi yine de değişir ve
+    /// aynı durum ikinci kez yayımlanmaz.
+    #[test]
+    fn the_session_heart_follows_the_combined_state_without_a_core_event() {
+        let mut h = hub();
+        assert!(set_heart(&mut h, |_| true).is_none(), "çalan parça yok");
+        h.snap.has_track = true;
+        h.snap.key = "ytmusic:a".into();
+        let s = set_heart(&mut h, |k| k == "ytmusic:a").unwrap();
+        assert!(s.liked);
+        assert!(set_heart(&mut h, |k| k == "ytmusic:a").is_none());
+        assert!(!set_heart(&mut h, |_| false).unwrap().liked);
     }
 
     #[test]

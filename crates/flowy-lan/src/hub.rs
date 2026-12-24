@@ -482,7 +482,7 @@ impl LiveHub {
         let Some(slot) = g.handoff_results.get_mut(&(device.to_string(), n)) else {
             return false;
         };
-        if slot.session != session || !slot.delivered || slot.epoch != epoch || now > slot.until {
+        if slot.session != session || !slot.delivered || slot.epoch != epoch || now >= slot.until {
             return false;
         }
         match slot.outcome {
@@ -511,7 +511,9 @@ impl LiveHub {
         if slot.session != session {
             return None;
         }
-        if slot.epoch != epoch || now > slot.until {
+        // An answer recorded in time (`record_handoff_result` refuses later ones) is handed out
+        // whenever the waiter looks; with none, the deadline closes the slot.
+        if slot.epoch != epoch || (slot.outcome.is_none() && now >= slot.until) {
             g.handoff_results.remove(&key);
             return None;
         }
@@ -617,6 +619,12 @@ impl LiveHub {
                 continue;
             }
             if let LiveEvent::Handoff { n, .. } = &e.event {
+                // A copy that already went out stays recorded (it cannot be called back), but
+                // once its sender may no longer hand off (private session) it is not offered
+                // again to a poll that has not acknowledged the first copy yet.
+                if e.delivered && e.guard.as_ref().is_some_and(|g| !g()) {
+                    continue;
+                }
                 // The first delivery is recorded: from now on it cannot be called back.
                 e.delivered = true;
                 delivered_handoffs.push(*n);
@@ -1109,6 +1117,84 @@ mod tests {
         assert_eq!(handoffs_in(&d), [7]);
         hub.drop_control_state("d");
         assert!(!hub.record_handoff_result("d", S1, 7, CmdOutcome::Applied, now()));
+    }
+
+    /// 0.5.0 review D1: the answer slot and the waiter share one absolute deadline. An answer
+    /// that arrives at or after it is refused (the waiter that wakes late never consumes it);
+    /// one recorded in time is still handed out when the waiter looks after the deadline.
+    #[test]
+    fn an_answer_after_the_shared_deadline_is_never_taken_but_one_in_time_is() {
+        let hub = LiveHub::new();
+        hub.events_for("d", 0, true, now()).unwrap();
+        let t0 = now();
+        let deadline = t0 + Duration::from_secs(8);
+        for n in [11u64, 12, 13] {
+            hub.push_handoff(
+                "d",
+                S1,
+                n,
+                t0 + Duration::from_secs(30),
+                deadline,
+                handoff_payload(),
+                yes(),
+            )
+            .unwrap();
+        }
+        let d = hub.events_for("d", 0, true, t0).unwrap();
+        assert_eq!(handoffs_in(&d), [11, 12, 13]);
+        // Recorded just before the deadline, read just after: still the real answer.
+        assert!(hub.record_handoff_result(
+            "d",
+            S1,
+            11,
+            CmdOutcome::Applied,
+            deadline - Duration::from_millis(10)
+        ));
+        assert_eq!(
+            hub.take_handoff_result("d", S1, 11, deadline + Duration::from_millis(60)),
+            Some(CmdOutcome::Applied)
+        );
+        // Arriving at or after the deadline: refused, nothing for the waiter to consume.
+        assert!(!hub.record_handoff_result("d", S1, 12, CmdOutcome::Applied, deadline));
+        assert!(!hub.record_handoff_result(
+            "d",
+            S1,
+            12,
+            CmdOutcome::Applied,
+            deadline + Duration::from_millis(20)
+        ));
+        assert_eq!(
+            hub.take_handoff_result("d", S1, 12, deadline + Duration::from_millis(60)),
+            None
+        );
+        // No answer by the deadline closes the slot for good.
+        assert_eq!(hub.take_handoff_result("d", S1, 13, deadline), None);
+        assert!(!hub.record_handoff_result("d", S1, 13, CmdOutcome::Applied, t0));
+    }
+
+    /// 0.5.0 review D3: a handoff whose first copy went out is not copied again once the
+    /// sender's guard closed (private session), but stays recorded as delivered.
+    #[test]
+    fn a_delivered_handoff_is_not_offered_again_after_its_guard_closes() {
+        let hub = LiveHub::new();
+        hub.events_for("d", 0, true, now()).unwrap();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let o = open.clone();
+        push_h(
+            &hub,
+            2,
+            Arc::new(move || o.load(std::sync::atomic::Ordering::SeqCst)),
+        );
+        let first = hub.events_for("d", 0, true, now()).unwrap();
+        assert_eq!(handoffs_in(&first), [2]);
+        // Same `since` again (the first answer never made it): still offered while allowed.
+        let again = hub.events_for("d", 0, true, now()).unwrap();
+        assert_eq!(handoffs_in(&again), [2]);
+        open.store(false, std::sync::atomic::Ordering::SeqCst);
+        let after = hub.events_for("d", 0, true, now()).unwrap();
+        assert!(handoffs_in(&after).is_empty());
+        // The first copy is out: it is never reported as withdrawn.
+        assert!(!hub.cancel_handoff("d", S1, 2));
     }
 
     /// Z5: a handoff whose guard says no (the sender's private session started) is dropped

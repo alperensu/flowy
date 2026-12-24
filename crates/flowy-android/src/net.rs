@@ -85,6 +85,24 @@ fn setup(activity_ptr: *mut std::ffi::c_void) -> jni::errors::Result<()> {
         let listened = env.with_local_frame(4, |env| {
             // SAFETY: global başvuru yukarıda kuruldu ve bu blok boyunca yaşar.
             let cls = unsafe { JClass::from_raw(class.as_obj().as_raw()) };
+            // NativeActivity's library is not known to this class loader: a lookup by name fails
+            // at the call, so the methods are registered before anything can call them.
+            env.register_native_methods(
+                &cls,
+                &[
+                    jni::NativeMethod {
+                        name: "nativeNetworkChanged".into(),
+                        sig: "()V".into(),
+                        fn_ptr: Java_app_flowy_NetBridge_nativeNetworkChanged
+                            as *mut std::ffi::c_void,
+                    },
+                    jni::NativeMethod {
+                        name: "nativeNetworkBack".into(),
+                        sig: "()V".into(),
+                        fn_ptr: Java_app_flowy_NetBridge_nativeNetworkBack as *mut std::ffi::c_void,
+                    },
+                ],
+            )?;
             env.call_static_method(&cls, "listen", "()V", &[])
                 .map(|_| ())
         });
@@ -118,4 +136,13 @@ pub extern "system" fn Java_app_flowy_NetBridge_nativeNetworkChanged(
     _class: JClass,
 ) {
     flowy_app::pages::settings::network_changed();
+}
+
+/// Kotlin `NetBridge.nativeNetworkBack()`: the default network reaches the internet (again).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_NetBridge_nativeNetworkBack(
+    _env: jni::JNIEnv,
+    _class: JClass,
+) {
+    flowy_app::pages::settings::network_back();
 }

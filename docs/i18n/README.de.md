@@ -8,7 +8,7 @@ Flowy ist ein werbefreier, schlanker Open-Source-Musikplayer für Windows und An
 
 ## Funktionen
 
-- **Suchen und Stöbern:** Songs und Videos auf YouTube Music sowie Seiten für Künstler, Alben und Playlists.
+- **Suchen und Stöbern:** Songs und Videos auf YouTube Music sowie Seiten für Künstler, Alben und Playlists. Die Ergebnisse richten sich nach dem, was du hörst, und Songs aus deiner Bibliothek erscheinen sofort, auch offline. Das geschieht auf deinem Gerät und lässt sich in den Einstellungen abschalten.
 - **Personalisierte Startseite:** Die Startseite kann sich an deinem Hörverlauf orientieren. Der Verlauf verlässt deinen Rechner nie. Wenn du magst, wechselst du zu allgemeinen Listen oder blendest Künstler aus, die du nicht sehen willst.
 - **Wiedergabe:** Ansicht „Jetzt läuft“, Songtexte von LRCLIB, eine Warteschlange mit änderbarer Reihenfolge, Überblenden (Crossfade), Lautstärkeangleichung, Stille überspringen und Einschlaf-Timer.
 - **10-Band-Equalizer** mit Voreinstellungen und Vorverstärker.
@@ -26,6 +26,7 @@ Flowy ist ein werbefreier, schlanker Open-Source-Musikplayer für Windows und An
 - **Spielemodus:** Läuft ein Spiel, braucht Flowy so wenig Ressourcen wie möglich, die Musik läuft weiter.
 - **Leistungsprofile:** Akkuschonend, Ausgewogen und Flüssig, dazu ein Leichtmodus, der visuelle Effekte abschaltet.
 - **Optik:** eigene Titelleiste, Akzentfarbe aus dem Cover, Mica- oder Acrylic-Transparenz und Software-Rendering auf Rechnern, auf denen OpenGL nicht startet.
+- **Mini-Player (Windows):** ein kleines Fenster, das im Vordergrund bleibt, in drei Größen, mit Farben aus dem Cover, der aktuellen Songtextzeile sowie Like, Lautstärke und Songposition. Es funktioniert auch im Spielemodus.
 - **Tastenkürzel:** In der App zeigt F1 oder Strg+/ die vollständige Liste.
 - **Privater Modus** und **automatische Updates** mit Signaturprüfung (nur in der mit dem Installer installierten Version).
 
@@ -38,7 +39,7 @@ Flowy für Android ist derselbe Player auf dem Smartphone. Der Computer ist das 
 - **Fernsteuerung und Übergabe:** Das Smartphone kann am Computer abspielen, pausieren, springen und die Lautstärke ändern. „Auf diesem Gerät fortsetzen“ übergibt Warteschlange und Position in beide Richtungen an ein gekoppeltes Gerät.
 - **Für das Smartphone gemacht:** Bottom-Sheet-Menüs, Wischen zum Songwechsel, Sperrbildschirm- und Benachrichtigungssteuerung, Homescreen-Widget, Einschlaf-Timer, Songtext-Karten und Android Auto (öffne Flowy davor einmal am Smartphone).
 
-**Bekannte Grenzen:** Das Teilen funktioniert nur im selben lokalen Netzwerk. Likes vom Smartphone erreichen den Computer noch nicht. Die Android-App wird von GitHub installiert, nicht über Google Play. Die Funktionen sind mit automatisierten Tests und im Android-Emulator geprüft, noch nicht auf vielen echten Smartphones; Android Auto wurde nicht in einem echten Auto getestet.
+**Bekannte Grenzen:** Das Teilen funktioniert nur im selben lokalen Netzwerk. Likes, die vor dem Koppeln oder vor Version 0.5.6 auf dem Smartphone entstanden sind, musst du einmal übertragen. Die Android-App wird von GitHub installiert, nicht über Google Play. Die Funktionen sind mit automatisierten Tests und im Android-Emulator geprüft, noch nicht auf vielen echten Smartphones; Android Auto wurde nicht in einem echten Auto getestet.
 
 ## Download
 
