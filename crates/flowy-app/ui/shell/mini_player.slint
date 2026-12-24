@@ -514,7 +514,7 @@ export component MiniPlayer inherits Window {
                             accessible-role: none;
                             text: root.track-title;
                             font-size: title-line.font-size;
-                            font-weight: 650;
+                            font-weight: 700;
                         }
                         title-line := Line {
                             x: title-box.sliding ? -title-box.hidden-part : 0px;
@@ -522,7 +522,7 @@ export component MiniPlayer inherits Window {
                             height: 100%;
                             text: root.track-title;
                             font-size: (root.strip ? 14px : root.large ? 17px : 15px) * root.ts;
-                            font-weight: 650;
+                            font-weight: 700;
                             color: root.colors.ink;
                             animate x {
                                 duration: title-box.sliding ? title-box.hidden-part / 40px * 1s : 0ms;
