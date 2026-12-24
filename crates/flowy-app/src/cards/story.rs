@@ -15,6 +15,9 @@ use super::when::{self, Date};
 use super::year::{self, Look, Picture, Song, Year, lay, month_color, trace_items};
 use crate::i18n::{t, tf, tn};
 
+/// Özetin başladığı dinleme (dakika). Sınırı depo uygular (`YearSummary::insufficient_data`);
+/// burada yalnız cümlede geçer, `cards_ctl` testi ikisini bir tutar.
+pub const MIN_MINUTES: u64 = 60;
 /// Yılın izi slaytında çizimin süresi.
 const DRAW: f32 = 2600.0;
 /// Sayılan çizgilerin ve üst üste kapakların üst sınırı.
@@ -1601,11 +1604,10 @@ fn moved_path(path: &str, k: f32, x0: f32, y0: f32) -> String {
 /// Az veri: izin boş yolu ve varsa dinlenen günler.
 fn short(d: &Story, mut b: Build) -> Scene {
     let s = b.stage;
-    let floor = (flowy_store::MIN_SUMMARY_COUNTED_MS / 60_000) as usize;
     let title = if s.wide { 48.0 } else { 38.0 };
     let need = tn(
         "Yılın özeti için en az {n} dakika dinlemen gerekiyor.",
-        floor,
+        MIN_MINUTES as usize,
     );
     let now = tn("Şu an {n} dakikadasın.", d.counted_minutes as usize);
     let rows = vec![

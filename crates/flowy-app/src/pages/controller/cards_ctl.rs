@@ -818,6 +818,40 @@ mod tests {
         assert_eq!(day_minutes(&day(2026, 1, 1, 0)), 0);
     }
 
+    /// Ekranda yazan sınır, deponun uyguladığı sınırdır.
+    #[test]
+    fn the_short_year_floor_is_the_one_the_store_applies() {
+        let offset = flowy_store::local_utc_offset_min();
+        let now = flowy_store::unix_now_ms();
+        let year = flowy_store::format_local(now, offset)[..4].parse().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let track = Track {
+            provider: "yt".into(),
+            id: "a".into(),
+            title: "Şarkı".into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: Some(600_000),
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        };
+        let mut short = Vec::new();
+        for i in 0..crate::cards::story::MIN_MINUTES as i64 {
+            let ev = flowy_store::ListenEvent::from_track(
+                &track,
+                60_000,
+                now - 1000 - i,
+                flowy_store::EndedReason::Completed,
+                offset,
+            );
+            assert!(store.record_listen(ev).unwrap());
+            short.push(store.year_summary(year, offset).unwrap().insufficient_data);
+        }
+        let last = short.pop();
+        assert!(short.iter().all(|s| *s) && last == Some(false));
+    }
+
     #[test]
     fn weeks_and_months_leave_the_future_open() {
         let store = Store::open_in_memory().unwrap();
