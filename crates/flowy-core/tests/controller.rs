@@ -576,6 +576,36 @@ fn stream_expired_resolves_again_and_resumes_at_position() {
 }
 
 #[test]
+fn a_stream_resolved_ahead_is_dropped_once_the_provider_disowns_it() {
+    let r = rig();
+    r.handle
+        .send(AppCommand::SetPreload(flowy_core::PreloadMode::UrlOnly));
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.audio.calls_for("b") == 0 {
+        assert!(Instant::now() < end, "b was not resolved ahead");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    r.audio
+        .unusable
+        .lock()
+        .unwrap()
+        .push("https://fake/b.m4a".into());
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert_eq!(r.audio.calls_for("b"), 2);
+}
+
+#[test]
 fn unplayable_track_toasts_and_moves_on() {
     let audio = FakeAudio::new();
     audio.fail("a", ErrorKind::Unavailable);

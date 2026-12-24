@@ -21,7 +21,7 @@ fn host_range(url: &str) -> Option<(usize, usize)> {
     Some((start, start + end))
 }
 
-fn query_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn query_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
     let q = url.split_once('?')?.1;
     q.split('&')
         .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))

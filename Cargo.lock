@@ -2004,12 +2004,14 @@ version = "0.5.8"
 dependencies = [
  "anyhow",
  "async-trait",
+ "flowy-audio",
  "flowy-plugin-api",
  "keyring",
  "reqwest",
  "rustypipe",
  "serde_json",
  "tempfile",
+ "tiny_http",
  "tokio",
  "url",
 ]

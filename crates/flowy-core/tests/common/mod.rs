@@ -156,6 +156,8 @@ pub struct FakeAudio {
     pub delays: Mutex<HashMap<String, Duration>>,
     /// Track ids whose resolve panics (like rustypipe's offline `unwrap`).
     pub panics: Mutex<Vec<String>>,
+    /// Stream URLs the provider no longer vouches for.
+    pub unusable: Mutex<Vec<String>>,
 }
 
 impl FakeAudio {
@@ -166,6 +168,7 @@ impl FakeAudio {
             calls: Mutex::new(vec![]),
             delays: Mutex::new(HashMap::new()),
             panics: Mutex::new(vec![]),
+            unusable: Mutex::new(vec![]),
         })
     }
 
@@ -218,6 +221,10 @@ impl AudioProvider for FakeAudio {
             stream(&format!("https://fake/{}.m4a", t.id), AudioCodec::Aac),
             stream(&format!("https://fake/{}.webm", t.id), AudioCodec::Opus),
         ])
+    }
+
+    fn stream_usable(&self, s: &AudioStream) -> bool {
+        !self.unusable.lock().unwrap().contains(&s.url)
     }
 }
 

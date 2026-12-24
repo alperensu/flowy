@@ -16,8 +16,10 @@ url.workspace = true
 tokio = { workspace = true, features = ["time", "macros", "process"] }
 
 [dev-dependencies]
+flowy-audio = { path = "../flowy-audio" }
 reqwest.workspace = true
 tempfile.workspace = true
+tiny_http.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 # OS keyring backends (session tokens live only there).

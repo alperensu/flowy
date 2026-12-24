@@ -92,6 +92,10 @@ impl AudioProvider for OverrideAudio {
         }
         self.inner.resolve_streams(track).await
     }
+
+    fn stream_usable(&self, stream: &AudioStream) -> bool {
+        self.inner.stream_usable(stream)
+    }
 }
 
 /// What kind of upload a candidate is.

@@ -3574,6 +3574,7 @@ impl Controller {
             .and_then(Option::take)
             .map(|(_, stream)| stream)
             .filter(|stream| stream.expires_at.is_none_or(|t| t > now_unix()))
+            .filter(|stream| self.audio_src.stream_usable(stream))
     }
 
     /// Sends the engine a load (through the cache entry `key` if any). A seek made while the
@@ -3822,7 +3823,7 @@ impl Controller {
     /// A memoized, still-valid stream of `track` (used once).
     fn memo_take(&mut self, track: &Track) -> Option<AudioStream> {
         let (stream, at) = self.memo.remove(&track_key(track))?;
-        Self::memo_fresh(&stream, at).then_some(stream)
+        (Self::memo_fresh(&stream, at) && self.audio_src.stream_usable(&stream)).then_some(stream)
     }
 
     fn memo_put(&mut self, track: &Track, stream: AudioStream) {
@@ -3875,6 +3876,7 @@ impl Controller {
             }
             if let Some((s, at)) = self.memo.get(&track_key(&t))
                 && Self::memo_fresh(s, *at)
+                && self.audio_src.stream_usable(s)
             {
                 let stream = s.clone();
                 let key = self.cache_key(&t, &stream, self.private_epoch);

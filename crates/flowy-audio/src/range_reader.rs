@@ -18,6 +18,9 @@ pub const CHUNK: u64 = 1024 * 1024;
 pub const READAHEAD: u64 = 2;
 const MAX_REDIRECTS: usize = 5;
 const MAX_FAILOVERS: usize = 4;
+/// How many replacement addresses one request accepts after refusals (403/410). The provider
+/// has its own, stricter bounds; this one only guarantees an end.
+const MAX_RENEWALS: usize = 5;
 /// Largest stream we accept (a 10-minute 256 kbps AAC track is ~20 MB).
 pub const MAX_STREAM_LEN: u64 = 1 << 30;
 /// Largest whole body kept in memory when a server ignores the Range header (status 200).
@@ -140,6 +143,16 @@ fn allowed_rewrite(original: &str, candidate: &str) -> bool {
         })
 }
 
+/// `url` as the rewriter wants it, if that stays within the policy.
+fn rewritten(rewriter: &dyn UrlRewriter, url: &str) -> String {
+    let out = rewriter.rewrite(url);
+    if allowed_rewrite(url, &out) {
+        out
+    } else {
+        url.to_string()
+    }
+}
+
 /// One process-wide player client: the engine, prefetch and downloads share its keep-alive
 /// connections (a warmed connection is then used by the next track).
 pub fn shared_client() -> reqwest::blocking::Client {
@@ -163,6 +176,15 @@ fn host_of(url: &str) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
+/// The address in use, always swapped as a pair.
+#[derive(Clone)]
+struct Address {
+    /// As the provider issued it (what [`UrlRewriter::renew`] is asked about).
+    issued: String,
+    /// What requests go to: rewritten, failed over or redirected.
+    current: String,
+}
+
 pub(crate) struct Shared {
     client: reqwest::blocking::Client,
     /// The stream URL as resolved (policy anchor for rewrites and failovers).
@@ -171,7 +193,7 @@ pub(crate) struct Shared {
     cancel: AtomicBool,
     rewriter: Arc<dyn UrlRewriter>,
     headers: Vec<(String, String)>,
-    url: Mutex<String>,
+    address: Mutex<Address>,
     expired: Arc<AtomicBool>,
     /// Hosts that may receive the stream headers and be redirected to (origin and failover hosts;
     /// `*.googlevideo.com` is always trusted).
@@ -207,19 +229,17 @@ impl Shared {
         stream: &AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
     ) -> Shared {
-        let rewritten = rewriter.rewrite(&stream.url);
-        let url = if allowed_rewrite(&stream.url, &rewritten) {
-            rewritten
-        } else {
-            stream.url.clone()
-        };
+        let url = rewritten(&*rewriter, &stream.url);
         let shared = Shared {
             client,
             origin: stream.url.clone(),
             cancel: AtomicBool::new(false),
             rewriter,
             headers: stream.headers.clone(),
-            url: Mutex::new(url.clone()),
+            address: Mutex::new(Address {
+                issued: stream.url.clone(),
+                current: url.clone(),
+            }),
             expired: Arc::new(AtomicBool::new(false)),
             trusted: Mutex::new(Vec::new()),
             full: Mutex::new(None),
@@ -238,7 +258,7 @@ impl Shared {
             cancel: AtomicBool::new(false),
             rewriter: self.rewriter.clone(),
             headers: self.headers.clone(),
-            url: Mutex::new(self.url.lock().unwrap().clone()),
+            address: Mutex::new(self.address.lock().unwrap().clone()),
             expired: Arc::new(AtomicBool::new(false)),
             trusted: Mutex::new(self.trusted.lock().unwrap().clone()),
             full: Mutex::new(None),
@@ -392,8 +412,60 @@ impl Shared {
         }
     }
 
+    /// One request. An address the server refuses is replaced by the provider's next one and the
+    /// same range asked again, so playback, cache fill, preload and downloads all go on in place;
+    /// `Expired` comes back only when the provider has no replacement.
     fn fetch_once(
         &self,
+        start: u64,
+        end_inclusive: u64,
+        range_only: bool,
+    ) -> Result<Fetched, RangeError> {
+        let mut renewals = 0;
+        loop {
+            let address = self.address.lock().unwrap().clone();
+            match self.fetch_at(&address, start, end_inclusive, range_only) {
+                Err(RangeError::Expired) => {
+                    if renewals < MAX_RENEWALS
+                        && !self.cancel.load(Ordering::SeqCst)
+                        && self.renew(&address.issued)
+                    {
+                        renewals += 1;
+                        continue;
+                    }
+                    self.expired.store(true, Ordering::SeqCst);
+                    return Err(RangeError::Expired);
+                }
+                other => return other,
+            }
+        }
+    }
+
+    /// Swaps the refused address for a new one of the same file. True if there is one to try
+    /// (also when another request of this stream has just done it).
+    fn renew(&self, refused: &str) -> bool {
+        if self.address.lock().unwrap().issued != refused {
+            return true;
+        }
+        let Some(issued) = self
+            .rewriter
+            .renew(refused)
+            .filter(|u| u != refused && allowed_rewrite(&self.origin, u))
+        else {
+            return false;
+        };
+        let current = rewritten(&*self.rewriter, &issued);
+        self.trust(&current);
+        let mut address = self.address.lock().unwrap();
+        if address.issued == refused {
+            *address = Address { issued, current };
+        }
+        true
+    }
+
+    fn fetch_at(
+        &self,
+        address: &Address,
         start: u64,
         end_inclusive: u64,
         range_only: bool,
@@ -407,7 +479,7 @@ impl Shared {
             });
         }
         let range = format!("bytes={start}-{end_inclusive}");
-        let first_url = self.url.lock().unwrap().clone();
+        let first_url = &address.current;
         let mut url = first_url.clone();
         let mut failovers = 0;
         let (resp, final_url) = loop {
@@ -437,7 +509,6 @@ impl Shared {
 
         let status = resp.status().as_u16();
         if status == 403 || status == 410 {
-            self.expired.store(true, Ordering::SeqCst);
             return Err(RangeError::Expired);
         }
         if !matches!(status, 200 | 206 | 416) {
@@ -453,13 +524,19 @@ impl Shared {
         // target: a redirect `Location` carries its own signed query (`cms_redirect`, `rrc`, ...),
         // so swapping just its host into another track's URL gets HTTP 400 from googlevideo.
         if failovers > 0
-            && let (Some(from), Some(to)) = (authority(&first_url), authority(&url))
+            && let (Some(from), Some(to)) = (authority(first_url), authority(&url))
             && from != to
         {
             self.rewriter.remember(&from, &to);
         }
         // This reader keeps the full final URL (redirect included): it is valid for this stream.
-        *self.url.lock().unwrap() = final_url;
+        // Not when the address was replaced while this answer was on its way.
+        {
+            let mut now = self.address.lock().unwrap();
+            if now.issued == address.issued {
+                now.current = final_url;
+            }
+        }
 
         let cr = resp
             .headers()

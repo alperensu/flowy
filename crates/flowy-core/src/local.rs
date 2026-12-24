@@ -131,4 +131,8 @@ impl AudioProvider for LocalFirstAudio {
             Err(LocalOpenError::Failed(m)) => Err(ProviderError::new(ErrorKind::Unavailable, m)),
         }
     }
+
+    fn stream_usable(&self, stream: &AudioStream) -> bool {
+        self.inner.stream_usable(stream)
+    }
 }

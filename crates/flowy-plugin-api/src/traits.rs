@@ -27,6 +27,11 @@ pub trait MetadataProvider: Send + Sync {
 pub trait AudioProvider: Send + Sync {
     fn id(&self) -> &str;
     async fn resolve_streams(&self, track: &Track) -> ProviderResult<Vec<AudioStream>>;
+    /// Whether a stream resolved earlier is still worth playing. `false` when the provider has
+    /// learned since that such an address is cut short; the caller then resolves again.
+    fn stream_usable(&self, _stream: &AudioStream) -> bool {
+        true
+    }
 }
 
 #[async_trait]

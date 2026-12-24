@@ -11,14 +11,14 @@ use flowy_plugin_api::{
 use serde_json::Value;
 
 use crate::client::YtMusic;
-use crate::clients::{self, UA};
+use crate::clients::UA;
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// rustypipe'ın TV istemcisi için kullandığı kullanıcı aracısı (akış adresleriyle uyumlu).
 const TV_UA: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/5.0 NativeTVAds Safari/538.1";
 const YTDLP_TIMEOUT: Duration = Duration::from_secs(25);
 
-fn expire_of(url: &str) -> Option<i64> {
+pub(crate) fn expire_of(url: &str) -> Option<i64> {
     url.split_once('?')?
         .1
         .split('&')
@@ -253,7 +253,7 @@ fn retry_with_fresh_visitor(e: &ProviderError) -> bool {
 
 /// Önce saklanan kimlikle (`cached`), başarısız olursa (HTTP hatası dahil) yeni kazınan
 /// kimlikle bir kez daha dener. Sonuç ve, yeni kimlik başarılı olduysa, o kimlik döner.
-async fn resolve_with_visitor<P, PF, S, SF>(
+pub(crate) async fn resolve_with_visitor<P, PF, S, SF>(
     cached: Option<String>,
     mut player: P,
     scrape: S,
@@ -301,33 +301,16 @@ impl YtMusic {
     }
 
     async fn resolve_visionos(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
-        let http = clients::http_client()
-            .map_err(|e| ProviderError::new(ErrorKind::Other, e.to_string()))?;
         if self.visitor_data().is_none() {
             self.remember_visitor().await;
         }
-        let (res, fresh) = resolve_with_visitor(
-            self.visitor_data(),
-            |v| {
-                let http = &http;
-                async move {
-                    let json = clients::fetch_player(http, video_id, &v).await?;
-                    parse_player_response(&json)
-                }
-            },
-            || clients::scrape_visitor_data(&http),
-        )
-        .await;
-        if let Some(v) = fresh {
-            // Eski kimlik reddedildi, yenisi çalıştı: sonraki çözümler yenisini kullanır.
-            self.set_visitor(Some(v));
-        }
-        res
+        self.source.resolve(video_id).await
     }
 
-    /// Paylaşılan düğüm hafızası; ses katmanı URL'leri bununla yeniden yazar.
+    /// Paylaşılan akış kaynağı; ses katmanı URL'leri bununla yeniden yazar ve reddedilen
+    /// adresin yerine yenisini ister.
     pub fn url_rewriter(&self) -> Arc<dyn UrlRewriter> {
-        self.nodes.clone()
+        self.source.clone()
     }
 }
 
@@ -370,6 +353,10 @@ impl AudioProvider for YtMusic {
             Ok(s) => Ok(s),
             Err(_) => Err(err),
         }
+    }
+
+    fn stream_usable(&self, stream: &AudioStream) -> bool {
+        self.source.usable(&stream.url)
     }
 }
 
