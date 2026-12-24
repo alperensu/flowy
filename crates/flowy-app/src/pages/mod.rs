@@ -803,10 +803,12 @@ pub enum MenuAction {
     OtherRecording,
     /// "Arkadaşa gönder": şarkıyı `.flowy-share` dosyasına yazar (ayar açıkken).
     ShareFile,
+    /// "Kart olarak paylaş": şarkı kartını (görsel) açar.
+    ShareCard,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 17] = [
+    pub const ALL: [MenuAction; 18] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -824,6 +826,7 @@ impl MenuAction {
         MenuAction::Details,
         MenuAction::OtherRecording,
         MenuAction::ShareFile,
+        MenuAction::ShareCard,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -854,6 +857,7 @@ pub enum MenuEffect {
     Details,
     OtherRecording,
     ShareFile,
+    ShareCard,
     /// Bağlı bilgisayardan çevrimdışı indir (`true`) ya da çevrimdışı kopyayı kaldır (`false`).
     LanOffline(Track, bool),
 }
@@ -1000,6 +1004,13 @@ pub fn menu_entries_with_share(
             "disc-3",
             2,
         ),
+        entry(
+            MenuAction::ShareCard,
+            crate::i18n::t("Kart olarak paylaş"),
+            true,
+            "share-2",
+            2,
+        ),
     ];
     // Ayar kapalıyken giriş hiç görünmez.
     if share_file {
@@ -1113,6 +1124,7 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::Details => MenuEffect::Details,
         MenuAction::OtherRecording => MenuEffect::OtherRecording,
         MenuAction::ShareFile => MenuEffect::ShareFile,
+        MenuAction::ShareCard => MenuEffect::ShareCard,
     })
 }
 

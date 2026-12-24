@@ -11,9 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use slint::{
-    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
-};
+use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::cards::color::Rgb;
 use crate::cards::draw::{Card, EXPORT_SCALE, Format, WIDTH};
@@ -40,12 +38,44 @@ pub struct Spec {
     pub title: String,
     /// Görünümler: numara ve ad. Tekse seçici çizilmez.
     pub looks: Vec<(i32, String)>,
+    /// Bu tür ilk kez açılırken seçili biçim.
+    pub format: Format,
     pub accent: Rgb,
     pub source: Arc<dyn CardSource>,
-    /// Metin eylemi: düğmenin adı ve kopyalanan metin.
-    pub text: Option<(String, String)>,
+    pub text: Option<TextAction>,
     /// Dosya adının başı (uzantısız).
     pub file: String,
+}
+
+/// Sayfanın zemini (`Tone.surface`); seçim rengi ona karşı okunur kılınır.
+pub const SURFACE: Rgb = [0x1c, 0x1d, 0x23];
+
+/// Metin eylemi: düğmenin adı, kopyalanan metin ve bildirimler.
+pub struct TextAction {
+    pub label: String,
+    pub text: String,
+    pub done: &'static str,
+    pub failed: &'static str,
+}
+
+impl TextAction {
+    pub fn text(text: String) -> TextAction {
+        TextAction {
+            label: t("Metni kopyala").to_string(),
+            text,
+            done: t("Metin kopyalandı"),
+            failed: t("Metin kopyalanamadı"),
+        }
+    }
+
+    pub fn link(url: String) -> TextAction {
+        TextAction {
+            label: t("Bağlantıyı kopyala").to_string(),
+            text: url,
+            done: t("Bağlantı kopyalandı"),
+            failed: t("Bağlantı kopyalanamadı"),
+        }
+    }
 }
 
 struct Open {
@@ -87,11 +117,7 @@ fn toast(msg: &str) {
 }
 
 fn to_image(img: &image::RgbaImage) -> Image {
-    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-        img.as_raw(),
-        img.width(),
-        img.height(),
-    ))
+    paint::to_image(img)
 }
 
 pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
@@ -122,14 +148,14 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
     c.on_share(with(ui.as_weak(), |ui| export(ui, Export::Share)));
     c.on_copy_text(|| {
         let text = STATE.with_borrow(|s| {
-            let (_, text) = s.open.as_ref()?.spec.text.as_ref()?;
-            Some(text.clone())
+            let a = s.open.as_ref()?.spec.text.as_ref()?;
+            Some((a.text.clone(), a.done, a.failed))
         });
-        if let Some(text) = text {
+        if let Some((text, done, failed)) = text {
             toast(if crate::pages::share::copy_text(&text) {
-                t("Metin kopyalandı")
+                done
             } else {
-                t("Metin kopyalanamadı")
+                failed
             });
         }
     });
@@ -160,14 +186,18 @@ pub fn open(ui: &AppWindow, spec: Spec) {
     c.set_title(spec.title.as_str().into());
     let [r, g, b] = spec.accent;
     c.set_accent(slint::Color::from_rgb_u8(r, g, b));
-    let action = spec.text.as_ref().map(|(name, _)| name.as_str());
+    let action = spec.text.as_ref().map(|a| a.label.as_str());
     c.set_text_action(action.unwrap_or_default().into());
     c.set_looks(ModelRc::new(VecModel::from(empty_looks(&spec.looks))));
     c.set_busy(false);
     c.set_preview_a(Image::default());
     c.set_preview_b(Image::default());
     let (look, format) = STATE.with_borrow_mut(|s| {
-        let (look, format) = s.choices.get(spec.kind).copied().unwrap_or((first, 0));
+        let (look, format) = s
+            .choices
+            .get(spec.kind)
+            .copied()
+            .unwrap_or((first, spec.format.index()));
         let look = if spec.looks.iter().any(|l| l.0 == look) {
             look
         } else {

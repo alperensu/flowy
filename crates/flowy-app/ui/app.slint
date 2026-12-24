@@ -21,7 +21,8 @@ import { AlbumPage } from "pages/album.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { NowPlayingPage } from "pages/now_playing.slint";
 import { FullscreenLyrics } from "pages/lyrics_panel.slint";
-import { StatisticsPage, StatisticsState, StatisticRow, HistoryRow, StorySlide } from "pages/statistics.slint";
+import { StatisticsPage, StatisticsState, StatisticRow, HistoryRow } from "pages/statistics.slint";
+import { StoryState, YearStory } from "pages/year_story.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
@@ -54,7 +55,7 @@ export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingVie
 export { AutoScroll, Drag, Animations }
 export { Phone }
 export { SaveSheet, OptionSheet, PlaylistPicker }
-export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
+export { StatisticsState, StatisticRow, HistoryRow, StoryState }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 export { LocalFilesState, LocalRootRow }
@@ -345,8 +346,8 @@ export component AppWindow inherits Window {
                 } else if DevicesState.approval-open {
                     // Geri, eşleşme isteğini reddeder (güvenli seçenek).
                     DevicesState.answer-approval(false);
-                } else if StatisticsState.slide >= 0 {
-                    StatisticsState.slide = -1;
+                } else if StoryState.slide >= 0 {
+                    StoryState.close();
                 } else if PaletteState.open {
                     PaletteState.close();
                 } else if NowState.fullscreen {
@@ -631,7 +632,8 @@ export component AppWindow inherits Window {
         // bara konamaz; sayfa içeriğinin sol kenarıyla (başlık hizası) aynı çizgide, başlığın
         // üstünde yüzer. Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
         // Özel üst bar açıkken düğmeler barın solundadır (TitleBar).
-        if !Settings.titlebar && !NowState.fullscreen && !root.phone: Rectangle {
+        // Yılın özeti açıkken gizlenir: ilerleme çubuğunun üstüne binerdi.
+        if !Settings.titlebar && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
             y: root.top-y + 6px;
             width: nav.width;
@@ -894,6 +896,24 @@ export component AppWindow inherits Window {
             height: root.height;
             top-inset: root.safe-top;
             bottom-inset: root.safe-bottom;
+        }
+
+        // Telefon: yılın özeti bütün ekranı kaplar (alt gezinme ve mini çalar dahil).
+        if StoryState.slide >= 0 && Phone.enabled: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            background: StoryState.ground;
+            // Yatayda kamera çentiği ve gezinme çubuğu yanlardadır.
+            YearStory {
+                x: root.safe-area-insets.left;
+                y: 0;
+                width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+                height: root.height;
+                top-inset: max(root.safe-area-insets.top, 24px);
+                bottom-inset: root.safe-area-insets.bottom;
+            }
         }
 
         // Paylaşım kartı sayfası (her şeyin üstünde; bildirimler yine görünür).

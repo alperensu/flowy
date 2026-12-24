@@ -494,6 +494,7 @@ impl ImageLoader {
         let tgen = generation.clone();
         let slot = Arc::new(std::sync::OnceLock::new());
         let slot2 = slot.clone();
+        let shared = slot.clone();
         let scale_milli = Arc::new(AtomicU32::new(1000));
         let tscale = scale_milli.clone();
         let _ = std::thread::Builder::new()
@@ -532,6 +533,7 @@ impl ImageLoader {
                 tx: ttx,
                 generation,
                 scale_milli,
+                cache: shared,
             },
         )
     }
@@ -596,6 +598,15 @@ pub struct ThumbResult {
 /// Bu boyuttaki istekler sayfa değişince atlanmaz ve vurgu rengi hesaplanır.
 pub const LARGE_PX: u32 = 480;
 
+fn card_cover(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+    if url.starts_with(flowy_store::LAN_COVER_URL_PREFIX)
+        && let Some(service) = crate::pages::devices::service()
+    {
+        return lan_now_cover(service.receiver(), url, px);
+    }
+    fetch_art(cache, url, px)
+}
+
 /// Küçük resim yükleyici: istekler birleştirilmez, sayfa değişince (`bump`) eski sayfanın
 /// henüz başlamamış istekleri atlanır.
 #[derive(Clone)]
@@ -604,9 +615,65 @@ pub struct ThumbLoader {
     generation: Arc<AtomicU64>,
     /// Pencere DPI ölçeği x 1000 (arayüz yazar, çözücüler okur).
     scale_milli: Arc<AtomicU32>,
+    cache: Arc<std::sync::OnceLock<Arc<ImageCache>>>,
 }
 
+/// Kart kapaklarını aynı anda alan iş parçacığı.
+const COVER_WORKERS: usize = 4;
+
 impl ThumbLoader {
+    /// Paylaşım kartlarının kapakları (adres ve piksel), en çok `wait` beklenerek. Süresinde
+    /// gelmeyen ya da alınamayan kapak sonuçta yoktur; indirme sürer ve önbelleğe girer.
+    /// Arayüz iş parçacığında çağrılmaz.
+    pub fn covers(
+        &self,
+        mut wants: Vec<(String, u32)>,
+        wait: std::time::Duration,
+    ) -> std::collections::HashMap<(String, u32), Arc<crate::cards::draw::Cover>> {
+        wants.sort();
+        wants.dedup();
+        let mut found = std::collections::HashMap::new();
+        let Some(cache) = self.cache.get().cloned() else {
+            return found;
+        };
+        let deadline = std::time::Instant::now() + wait;
+        let total = wants.len();
+        let (jobs, queue) = unbounded();
+        for w in wants {
+            let _ = jobs.send(w);
+        }
+        drop(jobs);
+        let (done, results) = unbounded();
+        for i in 0..COVER_WORKERS.min(total) {
+            let (cache, queue, done) = (cache.clone(), queue.clone(), done.clone());
+            let _ = std::thread::Builder::new()
+                .name(format!("flowy-kart-kapak-{i}"))
+                .spawn(move || {
+                    while let Ok((url, px)) = queue.recv() {
+                        let img = card_cover(&cache, &url, px);
+                        if done.send(((url, px), img)).is_err() {
+                            return;
+                        }
+                    }
+                });
+        }
+        drop(done);
+        while let Ok((want, img)) = results.recv_deadline(deadline) {
+            match img {
+                Ok(img) => {
+                    let cover = crate::cards::draw::Cover {
+                        width: img.width(),
+                        height: img.height(),
+                        rgba: img.as_raw().clone(),
+                    };
+                    found.insert(want, Arc::new(cover));
+                }
+                Err(e) => crate::warn(format!("kart kapağı alınamadı: {e:#}")),
+            }
+        }
+        found
+    }
+
     /// İsteği sıraya koyar; sıra doluysa `false` (istek bırakılır).
     pub fn request(&self, url: &str, px: u32) -> bool {
         self.send(url, px, self.generation.load(Ordering::Relaxed))

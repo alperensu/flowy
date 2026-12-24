@@ -69,6 +69,8 @@ const CARD_SHARE_FILE: i32 = 129;
 /// Android: bağlantıyı sistem paylaşım sayfasıyla paylaş (`ACTION_SEND`).
 #[cfg(target_os = "android")]
 const CARD_SHARE_SHEET: i32 = 135;
+/// Yerel liste / beğenilenler: liste kartı (görsel).
+const CARD_SHARE_CARD: i32 = 137;
 const CARD_AUTO_DOWNLOAD: i32 = 130;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
@@ -289,6 +291,9 @@ fn share_sub(f: &CardFacts) -> Vec<MenuEntry> {
             0,
         ));
     }
+    if f.kind == "local" && !f.empty {
+        v.push(it(t("Kart olarak paylaş"), CARD_SHARE_CARD, "share-2", 1));
+    }
     if f.share_file {
         v.push(it(t("Arkadaşa gönder"), CARD_SHARE_FILE, "share-2", 1));
     }
@@ -424,6 +429,7 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             }
             if !f.empty {
                 b.push(auto_download_entry(f, 1));
+                b.push(it(t("Kart olarak paylaş"), CARD_SHARE_CARD, "share-2", 1));
             }
             if f.share_file {
                 b.push(it(t("Arkadaşa gönder"), CARD_SHARE_FILE, "share-2", 1));
@@ -1032,6 +1038,16 @@ impl PagesCtl {
             CARD_BLOCK_ARTIST => self.toggle_block(&card),
             CARD_RADIO => self.artist_radio(id),
             CARD_REMOVE_AUTO => self.remove_auto_artist(&card),
+            CARD_SHARE_CARD => {
+                let title = card.title.to_string();
+                match (card.kind.as_str(), local_id) {
+                    ("local", Some(n)) => {
+                        self.share_list(title, subs.link, move |st| st.playlist_tracks(n));
+                    }
+                    ("liked", _) => self.share_list(title, None, |st| st.liked()),
+                    _ => {}
+                }
+            }
             CARD_SHARE_FILE => {
                 let kind = flowy_import::share_file::ShareKind::Playlist;
                 let title = card.title.to_string();
@@ -1596,6 +1612,7 @@ mod tests {
                 "Listelerle işlem",
                 "Sabitle",
                 "Bu liste zevkimi etkilemesin",
+                "Paylaş",
             ]
         );
         let shortcuts: Vec<(String, String)> = m
@@ -1613,6 +1630,7 @@ mod tests {
                     "Başka bir çalma listesine ekle".to_string(),
                     "P".to_string()
                 ),
+                ("Paylaş".to_string(), "S".to_string()),
             ]
         );
         assert_eq!(sub_labels(&m, CARD_MOVE), ["Arşiv", "Yeni klasör…"]);
@@ -1620,8 +1638,14 @@ mod tests {
             sub_labels(&m, CARD_ADD_TO),
             ["Yeni çalma listesi…", "Yol", "Spor"]
         );
-        // Paylaşılacak bağlantı yok: Paylaş gösterilmez; sil kırmızı.
-        assert!(!labels(&m).contains(&"Paylaş".to_string()));
+        // Paylaşılacak bağlantı yok: yalnız liste kartı kalır; sil kırmızı. Boş listenin kartı
+        // da yoktur, Paylaş hiç gösterilmez.
+        assert_eq!(sub_labels(&m, CARD_SHARE), ["Kart olarak paylaş"]);
+        let empty = card_menu_model(&CardFacts {
+            empty: true,
+            ..base("local")
+        });
+        assert!(!labels(&empty).contains(&"Paylaş".to_string()));
         assert!(
             m.entries
                 .iter()
@@ -1692,7 +1716,10 @@ mod tests {
             ..base("local")
         });
         assert_consistent(&on);
-        assert_eq!(sub_labels(&on, CARD_SHARE), ["Arkadaşa gönder"]);
+        assert_eq!(
+            sub_labels(&on, CARD_SHARE),
+            ["Kart olarak paylaş", "Arkadaşa gönder"]
+        );
         let liked = card_menu_model(&CardFacts {
             share_file: true,
             ..base("liked")
@@ -1704,7 +1731,7 @@ mod tests {
                 .iter()
                 .any(|e| e.action == CARD_SHARE_FILE && e.label.as_str() == "Arkadaşa gönder")
         );
-        // Bağlantılı listede iki giriş birlikte durur.
+        // Bağlantılı listede hepsi birlikte durur.
         let both = card_menu_model(&CardFacts {
             share_file: true,
             link: Some("https://music.youtube.com/playlist?list=PLx".into()),
@@ -1715,6 +1742,7 @@ mod tests {
             [
                 "Bağlantıyı kopyala",
                 "YouTube Music'te aç",
+                "Kart olarak paylaş",
                 "Arkadaşa gönder"
             ]
         );
@@ -1824,6 +1852,7 @@ mod tests {
                 "Sıraya ekle",
                 "İndir",
                 "Otomatik indir",
+                "Kart olarak paylaş",
                 "Başka bir çalma listesine ekle"
             ]
         );

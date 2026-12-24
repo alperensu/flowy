@@ -202,7 +202,7 @@ fn track_row_maps_fields() {
 // --- Bağlam menüsü ---
 
 #[test]
-fn context_menu_has_eleven_actions() {
+fn context_menu_has_twelve_actions() {
     let items = menu_entries(&track("a", "Gidiyorum"), false, false, 0);
     let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
     assert_eq!(
@@ -218,14 +218,15 @@ fn context_menu_has_eleven_actions() {
             "Albüme git",
             "Şarkı ayrıntıları",
             "Başka kayıt seç",
+            "Kart olarak paylaş",
             "Bunu bir daha çalma"
         ]
     );
     assert!(items.iter().all(|e| e.enabled));
     let liked = menu_entries(&track("a", "x"), true, true, 0);
     assert_eq!(liked[3].label, "Beğeniyi kaldır");
-    assert_eq!(liked.len(), 12);
-    assert_eq!(liked[10].label, "Listeden çıkar");
+    assert_eq!(liked.len(), 13);
+    assert_eq!(liked[11].label, "Listeden çıkar");
 }
 
 #[test]
@@ -234,9 +235,9 @@ fn share_for_a_friend_entry_follows_the_setting_and_is_a_file_action() {
     // Ayar kapalıyken (varsayılan) giriş yok.
     let (off, _) = menu_entries_with_share(&t, false, false, 0, None, false);
     assert!(off.iter().all(|e| e.label != "Arkadaşa gönder"));
-    assert_eq!(off.len(), 11);
+    assert_eq!(off.len(), 12);
     let (on, subs) = menu_entries_with_share(&t, false, true, 0, None, true);
-    assert_eq!(on.len(), 13);
+    assert_eq!(on.len(), 14);
     assert_eq!(subs.len(), on.len());
     let at = on
         .iter()
@@ -335,7 +336,7 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     assert_eq!(items.len(), subs.len(), "her girişin alt menü yuvası var");
     let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
     assert_eq!(
-        &labels[10..],
+        &labels[11..],
         [
             "Puan ver",
             "Notu düzenle",
@@ -346,12 +347,12 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     );
     let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
     assert!(groups.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı");
-    assert_eq!(&groups[10..], [3, 3, 3, 4, 4]);
+    assert_eq!(&groups[11..], [3, 3, 3, 4, 4]);
     // Yalnız Puan ver ve Etiketler alt menü açar; eylem numaraları ana menüyle çakışmaz.
-    assert!(items[10].submenu && !items[11].submenu && items[12].submenu);
-    assert_eq!(subs[10][0].action, RATE_BASE + 1);
-    assert_eq!(subs[12][0].action, TAG_NEW);
-    assert!(subs[11].is_empty());
+    assert!(items[11].submenu && !items[12].submenu && items[13].submenu);
+    assert_eq!(subs[11][0].action, RATE_BASE + 1);
+    assert_eq!(subs[13][0].action, TAG_NEW);
+    assert!(subs[12].is_empty());
     for (i, e) in items.iter().enumerate() {
         assert!(MenuAction::from_index(e.action).is_some(), "{i}");
         assert_eq!(e.submenu, !subs[i].is_empty(), "{i}");
@@ -364,7 +365,7 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     ));
     // Kişisel olgu yoksa menü eskisi gibidir.
     let (plain, plain_subs) = menu_entries_with(&track("a", "x"), false, true, 0, None);
-    assert_eq!(plain.len(), 12);
+    assert_eq!(plain.len(), 13);
     assert!(plain_subs.iter().all(Vec::is_empty));
 }
 
@@ -1159,6 +1160,7 @@ fn local_track_menu_offers_only_what_works_for_a_file() {
         MenuAction::AddLast,
         MenuAction::AddToPlaylist,
         MenuAction::Like,
+        MenuAction::ShareCard,
     ] {
         assert!(has(kept), "{kept:?} yerel dosyada olmalı");
     }

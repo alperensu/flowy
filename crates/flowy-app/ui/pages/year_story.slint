@@ -1,0 +1,289 @@
+import { Theme, Motion, Phone } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { CanvasLayer, CanvasItem } from "../components/card_canvas.slint";
+import { CardSheet, SheetButton } from "../components/card_sheet.slint";
+
+// Yılın özeti. Slaytın yerleşimi ve hareketi Rust'ta hesaplanır (src/cards/story.rs, motion.rs);
+// burada çizim listesi, ilerleme çubuğu, düğmeler ve dokunma vardır. Akış: src/year_story.rs.
+export global StoryState {
+    // Slayt sırası; -1 kapalı.
+    in-out property <int> slide: -1;
+    in property <int> count;
+    // Veri ve kapaklar hazırlanıyor.
+    in property <bool> loading;
+    // Kapanış slaytı: Paylaş ve Baştan izle.
+    in property <bool> last;
+    // Dinleme yetmiyor: tek ekran, Müziğe dön.
+    in property <bool> short;
+    // Geniş düzen (iki sütun).
+    in property <bool> wide;
+    in property <color> ground: #171522;
+    in property <color> ink: #ffffff;
+    // Yerleşim birimi ve onun ekrandaki boyu.
+    in property <float> k: 1;
+    in property <length> card-w: 390px;
+    in property <length> card-h: 844px;
+    in property <length> margin: 24px;
+    in property <length> top: 56px;
+    in property <length> foot: 800px;
+    in property <[CanvasItem]> items;
+    // Slaytın dolan ilerleme parçası (0..1).
+    in property <float> progress: 1;
+    // Sade harekette slayt değişirken örten zemin (1..0).
+    in property <float> veil;
+    // Zamanlayıcı gerekli mi; çizim sürerken sık, yalnız çubuk ilerlerken seyrek.
+    in property <bool> ticking;
+    in property <bool> drawing;
+    // Kendiliğinden ilerleme var mı ve kullanıcı durdurdu mu.
+    in property <bool> auto-play;
+    in property <bool> paused;
+    // Ekran okuyucu için slaytın metni.
+    in property <string> spoken;
+    callback resized(length, length, length, length);
+    callback tick();
+    callback next();
+    callback prev();
+    callback hold(bool);
+    callback toggle-pause();
+    callback restart();
+    callback share();
+    callback leave();
+    callback close();
+}
+
+component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+        background: StoryState.ink.with-alpha(0.12);
+        opacity: touch.has-hover && root.enabled ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    }
+    Image {
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: StoryState.ink;
+        opacity: root.enabled ? 1 : 0.4;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: 22px;
+        activate => { root.clicked(); }
+    }
+}
+
+export component YearStory inherits Rectangle {
+    // Sistem çubukları (telefonda tam ekran).
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
+    property <float> k: StoryState.k;
+    property <length> pad: StoryState.margin * root.k;
+    property <length> card-width: StoryState.card-w * root.k;
+    property <length> button-h: StoryState.wide ? 40px * root.k : 48px * root.k;
+    property <length> button-y: StoryState.foot * root.k - (StoryState.wide ? 40px : 52px) * root.k;
+    property <length> button-text: (StoryState.wide ? 13px : 15px) * root.k;
+    property <length> icon-y: (StoryState.top + 28px) * root.k - 22px;
+    // Kart sayfası kapanınca tuşlar yine burada çalışır.
+    property <bool> covered: CardSheet.open;
+    changed covered => { if !self.covered { keys.focus(); } }
+
+    background: StoryState.ground;
+    animate background { duration: Motion.medium; easing: Motion.ease; }
+    clip: true;
+
+    function report() {
+        StoryState.resized(root.width, root.height, root.top-inset, root.bottom-inset);
+    }
+    changed width => { root.report(); }
+    changed height => { root.report(); }
+    changed top-inset => { root.report(); }
+    changed bottom-inset => { root.report(); }
+    init => {
+        root.report();
+        keys.focus();
+    }
+
+    Timer {
+        interval: StoryState.drawing ? 16ms : 50ms;
+        running: StoryState.ticking && !AppState.window-minimized && !root.covered;
+        triggered => { StoryState.tick(); }
+    }
+
+    keys := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt { return reject; }
+            if e.text == Key.Escape || e.text == Key.Back {
+                StoryState.close();
+                return accept;
+            }
+            if e.text == Key.RightArrow {
+                StoryState.next();
+                return accept;
+            }
+            if e.text == Key.LeftArrow {
+                StoryState.prev();
+                return accept;
+            }
+            if e.text == " " && StoryState.auto-play {
+                if !e.repeat { StoryState.toggle-pause(); }
+                return accept;
+            }
+            reject
+        }
+
+        CanvasLayer {
+            x: 0px;
+            y: 0px;
+            width: root.card-width;
+            height: StoryState.card-h * root.k;
+            card-w: StoryState.card-w;
+            card-h: StoryState.card-h;
+            k: root.k;
+            items: StoryState.items;
+        }
+        if StoryState.veil > 0: Rectangle {
+            background: StoryState.ground;
+            opacity: StoryState.veil;
+        }
+
+        // Sağ üçte ikiye dokunmak ilerletir, sol üçte bir geri götürür; basılı tutmak durdurur.
+        if !StoryState.short: zone := TouchArea {
+            property <bool> held;
+            accessible-role: image;
+            accessible-label: StoryState.spoken;
+            changed pressed => {
+                if self.pressed {
+                    self.held = false;
+                } else if self.held {
+                    StoryState.hold(false);
+                }
+            }
+            Timer {
+                interval: 250ms;
+                running: zone.pressed && !zone.held;
+                triggered => {
+                    zone.held = true;
+                    StoryState.hold(true);
+                }
+            }
+            clicked => {
+                if self.held { return; }
+                if self.mouse-x < root.width / 3 {
+                    StoryState.prev();
+                } else {
+                    StoryState.next();
+                }
+            }
+        }
+
+        if StoryState.count > 1: HorizontalLayout {
+            x: root.pad;
+            y: StoryState.top * root.k;
+            width: root.card-width - 2 * root.pad;
+            height: 3px;
+            spacing: 4px;
+            for i in StoryState.count: Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 1.5px;
+                background: StoryState.ink.with-alpha(0.3);
+                clip: true;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * (i < StoryState.slide ? 1 : i > StoryState.slide ? 0 : StoryState.progress);
+                    background: StoryState.ink.with-alpha(0.95);
+                }
+            }
+        }
+
+        if StoryState.wide && !StoryState.last && !StoryState.short: Rectangle {
+            x: root.card-width - 182px * root.k - 22px;
+            y: root.icon-y;
+            width: 0px;
+            height: 0px;
+            if StoryState.auto-play: IconButton {
+                x: -44px * root.k;
+                y: 0px;
+                icon: StoryState.paused ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg");
+                label: StoryState.paused ? @tr("Sürdür") : @tr("Duraklat");
+                clicked => { StoryState.toggle-pause(); }
+            }
+            IconButton {
+                x: 0px;
+                y: 0px;
+                icon: @image-url("../icons/chevron-left.svg");
+                label: @tr("Önceki");
+                enabled: StoryState.slide > 0;
+                clicked => { StoryState.prev(); }
+            }
+            IconButton {
+                x: 44px * root.k;
+                y: 0px;
+                icon: @image-url("../icons/chevron-right.svg");
+                label: @tr("Sonraki");
+                clicked => { StoryState.next(); }
+            }
+        }
+        IconButton {
+            x: root.card-width - root.pad - 10px * root.k - 22px;
+            y: root.icon-y;
+            icon: @image-url("../icons/x.svg");
+            label: @tr("Kapat");
+            clicked => { StoryState.close(); }
+        }
+
+        if StoryState.last: SheetButton {
+            x: root.pad;
+            y: root.button-y;
+            width: StoryState.wide ? 120px * root.k : root.card-width - 2 * root.pad - 150px * root.k;
+            height: root.button-h;
+            font-size: root.button-text;
+            primary: true;
+            has-icon: true;
+            icon: @image-url("../icons/share-2.svg");
+            text: @tr("Paylaş");
+            clicked => { StoryState.share(); }
+        }
+        if StoryState.last: SheetButton {
+            x: StoryState.wide ? root.pad + 132px * root.k : root.card-width - root.pad - self.width;
+            y: root.button-y;
+            width: 140px * root.k;
+            height: root.button-h;
+            font-size: root.button-text;
+            text: @tr("Baştan izle");
+            clicked => { StoryState.restart(); }
+        }
+        if StoryState.short: SheetButton {
+            x: root.pad;
+            y: root.button-y;
+            width: 150px * root.k;
+            height: root.button-h;
+            font-size: root.button-text;
+            primary: true;
+            text: @tr("Müziğe dön");
+            clicked => { StoryState.leave(); }
+        }
+    }
+}

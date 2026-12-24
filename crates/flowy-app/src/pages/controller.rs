@@ -5,6 +5,7 @@
 //! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
 //! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
 
+mod cards_ctl;
 mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
@@ -18,6 +19,7 @@ mod personal_ctl;
 mod save_ctl;
 mod search_ctl;
 mod statistics;
+pub(crate) use cards_ctl::card_closed;
 
 /// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
 /// menüsü). Klasör "Arşiv" içinde, indirme boşta, paylaşma bağlantısı var.
@@ -996,6 +998,7 @@ impl PagesCtl {
         crate::card_sheet::install(ui, &store_tx);
         super::account_library::install(ui, store_tx);
         statistics::install(ui);
+        crate::year_story::install(ui);
         with_pages(|p| {
             p.load_liked();
             p.refresh_local_missing();
@@ -5083,6 +5086,7 @@ impl PagesCtl {
                             vec![track],
                         );
                     }
+                    Some(MenuEffect::ShareCard) => self.share_song(track),
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(acct) = acct

@@ -3,8 +3,8 @@ import { KeyFocus } from "focus.slint";
 
 // Paylaşım kartı önizlemesi (telefonda alt sayfa, geniş pencerede iki sütunlu panel). Kartın
 // kendisi Rust'ta çizilir (src/cards/paint.rs); burada görülen görüntü, kaydedilecek kartın ta
-// kendisidir. Rust: src/card_sheet.rs. Şimdilik söz kartı kullanır; öteki kart türleri de aynı
-// sayfayı kullanacak.
+// kendisidir. Rust: src/card_sheet.rs. Söz, yıl, şarkı, liste, hafta ve ay
+// kartlarının ortak sayfasıdır.
 export struct CardLook {
     // Rust'taki görünüm numarası.
     id: int,
@@ -49,7 +49,7 @@ global Tone {
     out property <color> line: #ffffff1f;
 }
 
-component SheetButton inherits Rectangle {
+export component SheetButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> has-icon;

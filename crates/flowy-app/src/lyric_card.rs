@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::card_sheet::{self, CardSource, Spec};
+use crate::card_sheet::{self, CardSource, Spec, TextAction};
 use crate::cards::color;
 use crate::cards::draw::{Card, Cover, Format};
 use crate::cards::fit::Measure;
@@ -229,6 +229,7 @@ pub fn on_peaks(ui: &crate::AppWindow, key: &str, peaks: &[u8]) {
 /// Kart sayfası kapandı: seçim de bitmişse beklenen dalga hesabı bırakılır.
 pub(crate) fn sheet_closed() {
     SHOWN.set(None);
+    crate::pages::controller::card_closed();
     release_wave();
 }
 
@@ -319,11 +320,13 @@ fn make(ui: &crate::AppWindow) {
             kind: "lyrics",
             title: t("Söz kartı").to_string(),
             looks: look_names(&data),
-            accent: color::on_surface(data.seed.as_ref(), [0x1c, 0x1d, 0x23]),
-            text: Some((
-                t("Metni kopyala").to_string(),
-                share_text(&data.lines, &data.title, &data.artist),
-            )),
+            format: Format::Post,
+            accent: color::on_surface(data.seed.as_ref(), card_sheet::SURFACE),
+            text: Some(TextAction::text(share_text(
+                &data.lines,
+                &data.title,
+                &data.artist,
+            ))),
             file: card_sheet::file_stem("Flowy", &data.title),
             source: source.clone(),
         },

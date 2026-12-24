@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use flowy_app::{
     AppState, AppWindow, HiddenArtistRow, HistoryRow, ImportState, Page, Settings, SettingsState,
-    StatisticRow, StatisticsState, StorySlide,
+    StatisticRow, StatisticsState,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
@@ -123,36 +123,13 @@ fn hidden_features_render_without_a_native_window() {
             .collect(),
     ));
     state.set_history_more(true);
-    state.set_slides(model(vec![
-        StorySlide {
-            kicker: "Yılın özeti".into(),
-            title: "2026 senin ritminle".into(),
-            detail: "86 gün dinledin".into(),
-            count: 1284,
-            count_label: "dakika".into(),
-        },
-        StorySlide {
-            kicker: "Flowy · Yılın özeti".into(),
-            title: "2026".into(),
-            detail: "Örnek sanatçı · Gün Batımından Sonra\n62 farklı sanatçı · 104 farklı şarkı"
-                .into(),
-            count: 1284,
-            count_label: "dakika".into(),
-        },
-    ]));
     for (width, height) in [(640, 600), (1280, 800), (1920, 1080)] {
         adapter.set_size(PhysicalSize::new(width, height));
         app.set_page(Page::Statistics);
         state.set_history_tab(false);
-        state.set_slide(-1);
         render(&ui, output, "istatistikler");
         state.set_history_tab(true);
         render(&ui, output, "gecmis");
-        state.set_slide(0);
-        render(&ui, output, "ozet");
-        state.set_slide(1);
-        render(&ui, output, "ozet-kart");
-        state.set_slide(-1);
 
         app.set_page(Page::Settings);
         render(&ui, None, "settings-prime");

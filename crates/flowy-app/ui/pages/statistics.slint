@@ -1,12 +1,12 @@
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { OptionSheet } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
 import { AutoScrollView } from "../components/autoscroll.slint";
+import { YearStory, StoryState } from "year_story.slint";
 
 export struct StatisticRow { title: string, subtitle: string, art-url: string, art: image }
 export struct HistoryRow { id: string, day: string, time: string, track: StatisticRow }
-// `count` >= 0 ise kartta büyük bir sayı sayarak belirir (örn. dakika); `count-label` yanındaki birim.
-export struct StorySlide { kicker: string, title: string, detail: string, count: int, count-label: string }
 
 export global StatisticsState {
     in-out property <int> range;
@@ -23,9 +23,6 @@ export global StatisticsState {
     in property <[StatisticRow]> albums;
     in property <[HistoryRow]> history;
     in property <bool> history-more;
-    in property <[StorySlide]> slides;
-    in-out property <int> slide: -1;
-    in-out property <bool> paused;
     callback range-selected(int);
     callback create-history-list();
     callback tab-selected(bool);
@@ -33,7 +30,10 @@ export global StatisticsState {
     callback play-history(string);
     callback remove-history(string);
     callback open-story();
-    callback save-story(length, length, length, length);
+    // Seçili aralığın kartı (0 hafta, 1 ay, 2 yıl), listedeki şarkının kartı, liste kartı.
+    callback share-range(int);
+    callback share-song(int);
+    callback share-top-list(int);
 }
 
 component Metric inherits Rectangle {
@@ -55,7 +55,6 @@ component Metric inherits Rectangle {
 component CoverLine inherits HorizontalLayout {
     in property <StatisticRow> entry;
     spacing: Theme.sp-12;
-    alignment: start;
     Rectangle {
         width: 42px;
         height: 42px;
@@ -78,197 +77,67 @@ component CoverLine inherits HorizontalLayout {
     }
 }
 
+// Kart paylaşma düğmesi: yalnız simge, 44 piksellik dokunma alanı.
+component ShareButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 44px;
+    height: 42px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: Theme.hover;
+        opacity: touch.has-hover ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    }
+    Image {
+        width: 18px;
+        height: 18px;
+        source: @image-url("../icons/share-2.svg");
+        colorize: touch.has-hover ? Theme.text : Theme.text-2;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 17px;
+        activate => { root.clicked(); }
+    }
+}
+
 component Ranking inherits VerticalLayout {
     in property <string> label;
     in property <[StatisticRow]> rows;
+    // Satırlar ve listenin tamamı kart olarak paylaşılabilir.
+    in property <bool> shareable;
     spacing: Theme.sp-12;
-    Text { text: root.label; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: Theme.sp-8;
+        Text { text: root.label; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        if root.shareable && root.rows.length > 0: ShareButton {
+            label: @tr("Listeyi kart olarak paylaş");
+            clicked => { StatisticsState.share-top-list(StatisticsState.range); }
+        }
+    }
     if root.rows.length == 0: Text { text: @tr("Bu aralıkta kayıt yok"); color: Theme.text-2; font-size: Theme.fs-13; }
-    for row in root.rows: CoverLine { entry: row; }
-}
-
-// Yılın özeti: tam panel kartlar. Hareket düzeyine uyar: Kapalı'da her şey anında (kendiliğinden
-// ilerleme ve sayım yok); Sade ve üstünde kart girişi, sayı sayımı ve kart başına ilerleme çubuğu.
-// Tüm hareket zamanlayıcılarla sürülür ve yalnız çalışırken yeniden çizdirir.
-component StoryOverlay inherits Rectangle {
-    background: #171522;
-    clip: true;
-    property <bool> overlay-entered: Animations.panels-ms == 0;
-    opacity: root.overlay-entered ? 1 : 0;
-    transform-scale: !Theme.lite && Animations.jelly && !root.overlay-entered ? 0.96 : 1.0;
-    animate opacity { duration: Motion.panels; easing: Motion.enter; }
-    animate transform-scale { duration: Motion.panels; easing: Motion.spring; }
-    property <bool> last: StatisticsState.slide + 1 >= StatisticsState.slides.length;
-    property <StorySlide> current: StatisticsState.slides[StatisticsState.slide];
-    property <[color]> slide-colors: [#1d213a, #42253d, #122e33, #34292b, #262244];
-    property <bool> auto-play: !root.last && !StatisticsState.paused && Motion.level > 0;
-    // Kartın giriş ilerlemesi 0..1 (sayım, solma ve kayma) ve kartın kalan süre çubuğu 0..1.
-    property <float> enter: 1;
-    property <float> progress: 0;
-    property <int> slide-id: StatisticsState.slide;
-    // 33 ms'de bir ilerler; süre Motion'dan gelir (Kapalı: anında).
-    property <duration> enter-time: Motion.slow * 2.5;
-    function pad3(m: int) -> string {
-        return m < 10 ? "00" + m : m < 100 ? "0" + m : "" + m;
-    }
-    // Binlik ayraçlı sayı (Türkçe: 12.345).
-    function group-thousands(n: int) -> string {
-        if n < 1000 {
-            return "" + n;
-        }
-        if n < 1000000 {
-            return floor(n / 1000) + "." + root.pad3(mod(n, 1000));
-        }
-        return floor(n / 1000000) + "." + root.pad3(mod(floor(n / 1000), 1000)) + "." + root.pad3(mod(n, 1000));
-    }
-    // Çıkış eğrisi: hızlı başlar, yumuşak oturur.
-    function eased(t: float) -> float {
-        let u = 1 - min(1.0, max(0.0, t));
-        return 1 - u * u * u;
-    }
-    // Öğe `k` (0, 1, 2...) kademeli girer: önce üst yazı, sonra başlık, sayı, ayrıntı.
-    function part(k: int) -> float {
-        return root.eased((root.enter - k * 0.14) / 0.5);
-    }
-    function reset() {
-        root.progress = 0;
-        root.enter = Motion.level > 0 ? 0 : 1;
-    }
-    init => {
-        root.overlay-entered = true;
-        root.reset();
-    }
-    changed slide-id => { root.reset(); }
-    function advance() {
-        if !root.last {
-            StatisticsState.slide += 1;
-        }
-    }
-    // Kart girişi / sayım.
-    Timer {
-        interval: 33ms;
-        running: root.enter < 1 && Motion.level > 0;
-        triggered => { root.enter = min(1.0, root.enter + 33ms / root.enter-time); }
-    }
-    // Kendiliğinden ilerleme: çubuk 5,5 sn'de dolar ve sıradaki karta geçer. Duraklatınca durur.
-    Timer {
-        interval: 33ms;
-        running: root.auto-play;
-        triggered => {
-            root.progress = min(1.0, root.progress + 33ms / 5500ms);
-            if root.progress >= 1 {
-                root.advance();
-            }
-        }
-    }
-    VerticalLayout {
-        padding: Theme.sp-24;
-        spacing: Theme.sp-16;
-        HorizontalLayout {
-            spacing: Theme.sp-8;
-            for slide[i] in StatisticsState.slides: Rectangle {
-                height: 4px;
-                border-radius: 2px;
-                clip: true;
-                background: #ffffff3b;
-                // Geçen kartlar dolu, şimdiki kart kalan süreyi gösterir (Kapalı'da dolu), sonrakiler boş.
-                Rectangle {
-                    x: 0;
-                    width: parent.width * (i < StatisticsState.slide ? 1.0 : i == StatisticsState.slide ? (Motion.level > 0 && !root.last ? root.progress : 1.0) : 0.0);
-                    height: parent.height;
-                    background: #f5c990;
-                }
-            }
-        }
-        card := Rectangle {
-            vertical-stretch: 1;
-            clip: true;
-            background: root.slide-colors[StatisticsState.slide];
-            animate background { duration: Motion.base; easing: Motion.ease; }
-            // İçerik sağdan kayarak ve solarak girer; öğeler kademeli belirir.
-            VerticalLayout {
-                x: (1 - root.eased(root.enter)) * 36px;
-                width: parent.width;
-                height: parent.height;
-                padding: 28px;
-                spacing: Theme.sp-16;
-                alignment: center;
-                Text {
-                    text: root.current.kicker;
-                    font-size: Theme.fs-15;
-                    color: #f5c990;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                    opacity: root.part(0);
-                }
-                if root.current.title != "": Text {
-                    text: root.current.title;
-                    font-family: Theme.font-display;
-                    font-size: card.width < 520px ? Theme.fs-28 : Theme.fs-40;
-                    font-weight: 750;
-                    color: #fff6ed;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                    opacity: root.part(1);
-                    transform-scale: 0.94 + 0.06 * root.part(1);
-                }
-                // Sayı sayarak belirir; bitince tam değeri gösterir.
-                if root.current.count >= 0: VerticalLayout {
-                    spacing: 2px;
-                    opacity: root.part(2);
-                    Text {
-                        text: root.group-thousands(round(root.current.count * root.eased(root.enter)));
-                        font-family: Theme.font-display;
-                        font-size: card.width < 520px ? Theme.fs-40 : Theme.fs-40 * 1.5;
-                        font-weight: 800;
-                        color: #f5c990;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: root.current.count-label;
-                        font-size: Theme.fs-15;
-                        color: #eee1e6;
-                        horizontal-alignment: center;
-                    }
-                }
-                if root.current.detail != "": Text {
-                    text: root.current.detail;
-                    font-size: Theme.fs-15;
-                    color: #eee1e6;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                    opacity: root.part(3);
-                }
-            }
-            TouchArea {
-                enabled: !root.last;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.advance(); }
-            }
-        }
-        HorizontalLayout {
-            spacing: Theme.sp-8;
-            PillButton { text: @tr("Kapat"); clicked => { StatisticsState.slide = -1; } }
-            Rectangle { horizontal-stretch: 1; }
-            if !root.last && Motion.level > 0: PillButton {
-                text: StatisticsState.paused ? @tr("Sürdür") : @tr("Duraklat");
-                clicked => { StatisticsState.paused = !StatisticsState.paused; }
-            }
-            if !root.last: PillButton { primary: true; text: @tr("İleri"); clicked => { root.advance(); } }
-            if root.last && !Phone.active: PillButton {
-                primary: true;
-                text: @tr("PNG olarak kaydet");
-                clicked => {
-                    // Giriş sürerken kaydedilen kart yarım kalmasın: önce tam hâle gelir.
-                    root.enter = 1;
-                    StatisticsState.save-story(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
-                }
-            }
+    for row[i] in root.rows: HorizontalLayout {
+        spacing: Theme.sp-8;
+        CoverLine { entry: row; horizontal-stretch: 1; }
+        if root.shareable: ShareButton {
+            label: @tr("Şarkıyı paylaş");
+            clicked => { StatisticsState.share-song(i); }
         }
     }
 }
 
 export component StatisticsPage inherits Rectangle {
+    // Hafta, ay ve yılın kartı vardır; dinleme yoksa paylaşılacak bir şey de yoktur.
+    property <bool> can-share: StatisticsState.range < 3 && StatisticsState.songs.length > 0;
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
         if OptionSheet.pick-owner == "stats-range" { StatisticsState.range-selected(OptionSheet.pick-index); }
@@ -296,14 +165,16 @@ export component StatisticsPage inherits Rectangle {
                 clicked => { StatisticsState.create-history-list(); }
             }
             if !Phone.active: PillButton {
-                text: @tr("Yılın özeti (Wrapped)");
+                text: StoryState.loading ? @tr("Hazırlanıyor") : @tr("Yılın özeti (Wrapped)");
+                enabled: !StoryState.loading;
                 clicked => { StatisticsState.open-story(); }
             }
         }
         if Phone.active: VerticalLayout {
             spacing: Theme.sp-4;
             PillButton {
-                text: @tr("Yılın özeti");
+                text: StoryState.loading ? @tr("Hazırlanıyor") : @tr("Yılın özeti");
+                enabled: !StoryState.loading;
                 clicked => { StatisticsState.open-story(); }
             }
             PillButton {
@@ -325,9 +196,18 @@ export component StatisticsPage inherits Rectangle {
                 clicked => { StatisticsState.tab-selected(true); }
             }
         }
-        if Phone.active && !StatisticsState.history-tab: PillButton {
+        if Phone.active && !StatisticsState.history-tab: HorizontalLayout {
+            spacing: Theme.sp-8;
+            PillButton {
+            horizontal-stretch: 1;
             text: [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")][clamp(StatisticsState.range, 0, 3)];
             clicked => { OptionSheet.show("stats-range", @tr("Dinleme istatistikleri"), [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")], StatisticsState.range); }
+            }
+            if root.can-share: PillButton {
+                text: @tr("Kartını paylaş");
+                enabled: !StoryState.loading;
+                clicked => { StatisticsState.share-range(StatisticsState.range); }
+            }
         }
         if !Phone.active && !StatisticsState.history-tab: HorizontalLayout {
             spacing: Theme.sp-8;
@@ -336,6 +216,12 @@ export component StatisticsPage inherits Rectangle {
                 text: label;
                 primary: StatisticsState.range == i;
                 clicked => { StatisticsState.range-selected(i); }
+            }
+            if root.can-share: Rectangle { width: Theme.sp-8; }
+            if root.can-share: PillButton {
+                text: @tr("Kartını paylaş");
+                enabled: !StoryState.loading;
+                clicked => { StatisticsState.share-range(StatisticsState.range); }
             }
         }
         if StatisticsState.message != "": Text {
@@ -388,7 +274,7 @@ export component StatisticsPage inherits Rectangle {
                         }
                     }
                 }
-                Ranking { label: @tr("En çok dinlenen şarkılar"); rows: StatisticsState.songs; }
+                Ranking { label: @tr("En çok dinlenen şarkılar"); rows: StatisticsState.songs; shareable: true; }
                 Ranking { label: @tr("En çok dinlenen sanatçılar"); rows: StatisticsState.artists; }
                 Ranking { label: @tr("En çok dinlenen albümler"); rows: StatisticsState.albums; }
             }
@@ -425,5 +311,12 @@ export component StatisticsPage inherits Rectangle {
             }
         }
     }
-    if StatisticsState.slide >= 0 && StatisticsState.slides.length > 0: StoryOverlay { width: 100%; height: 100%; }
+    // Telefonda hikâye bütün ekranı kaplar (app.slint).
+    if StoryState.slide >= 0 && !Phone.enabled: YearStory {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.r-panel;
+    }
 }
