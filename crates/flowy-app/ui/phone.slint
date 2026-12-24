@@ -426,7 +426,8 @@ export component PhoneNowPlaying inherits Rectangle {
     property <length> peek: 72px;
     property <length> page-h: root.height - root.top-inset - 56px - root.bottom-inset - root.peek;
     // Kaydırma (kartlar yalnız dikeyde).
-    property <length> scroll: 0px;
+    // `in-out`: yalnız görsel koşum ara konumları kurar (ui/visual_harness.slint).
+    in-out property <length> scroll: 0px;
     property <length> scroll-start: 0px;
     property <int> vmode: 0;
     property <bool> touch-scroll: false;
@@ -511,59 +512,6 @@ export component PhoneNowPlaying inherits Rectangle {
             clicked => {
                 Pages.now-menu(root.width - 24px, root.top-inset + 52px);
             }
-        }
-    }
-
-    // Küçük yapışkan başlık (aşağı kaydırınca): ad + kaydet + oynat.
-    sticky := Rectangle {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.top-inset + 64px;
-        opacity: root.fade;
-        visible: self.opacity > 0.01;
-        background: Theme.source-accent.mix(Theme.bg, 0.4);
-        TouchArea { }
-        Text {
-            x: root.left-inset + 20px;
-            y: root.top-inset + 6px;
-            width: parent.width - 150px - root.left-inset;
-            height: 24px;
-            text: AppState.now.title;
-            font-size: Theme.fs-15;
-            font-weight: 600;
-            color: Theme.text;
-            overflow: elide;
-        }
-        Text {
-            x: root.left-inset + 20px;
-            y: root.top-inset + 30px;
-            width: parent.width - 150px - root.left-inset;
-            height: 20px;
-            text: AppState.now.artist;
-            font-size: Theme.fs-13;
-            color: Theme.text-2;
-            overflow: elide;
-        }
-        SaveButton {
-            x: parent.width - 108px - root.right-inset;
-            y: root.top-inset + 6px;
-            saved: AppState.now.liked;
-            clicked => {
-                if !AppState.now.liked {
-                    AppState.toggle-like();
-                }
-                SaveSheet.open-now();
-            }
-        }
-        IconButton {
-            x: parent.width - 56px - root.right-inset;
-            y: root.top-inset + 6px;
-            size: 48px;
-            icon-size: 26px;
-            icon: AppState.now.playing ? @image-url("icons/pause-fill.svg") : @image-url("icons/play-fill.svg");
-            label: AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
-            clicked => { AppState.toggle-play(); }
         }
     }
 
@@ -776,7 +724,8 @@ export component PhoneNowPlaying inherits Rectangle {
         if NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2: NpCard {
             property <[string]> src: NowState.lyrics-kind == 1 ? NowState.lines : NowState.plain-lines;
             property <int> first: NowState.lyrics-kind == 1 ? max(0, NowState.current) : 0;
-            height: 28px + 4 * 40px + 12px + 56px + 12px;
+            // Başlık, dört satır, boşluk, düğme, alt boşluk.
+            height: 48px + 4 * 40px + Theme.sp-12 + 48px + 20px;
             accessible-role: groupbox;
             accessible-label: @tr("Şarkı sözleri önizlemesi");
             Text {
@@ -942,6 +891,63 @@ export component PhoneNowPlaying inherits Rectangle {
             }
         }
       }
+    }
+
+    // Küçük yapışkan başlık (aşağı kaydırınca): ad + kaydet + oynat. Kaydırılan sayfanın üstünde
+    // ve opaktır.
+    sticky := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.top-inset + 64px;
+        // Büyük ad tamamen bu şeridin arkasına geçince belirir: ad ekranda iki kez görünmez.
+        property <bool> stuck: !root.landscape && page.y + titles.y + titles.height <= self.height;
+        opacity: self.stuck ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        background: Theme.source-accent.mix(Theme.bg, 0.4);
+        TouchArea { }
+        Text {
+            x: root.left-inset + 20px;
+            y: root.top-inset + 6px;
+            width: parent.width - 150px - root.left-inset;
+            height: 24px;
+            text: AppState.now.title;
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            x: root.left-inset + 20px;
+            y: root.top-inset + 30px;
+            width: parent.width - 150px - root.left-inset;
+            height: 20px;
+            text: AppState.now.artist;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+        SaveButton {
+            x: parent.width - 108px - root.right-inset;
+            y: root.top-inset + 6px;
+            saved: AppState.now.liked;
+            clicked => {
+                if !AppState.now.liked {
+                    AppState.toggle-like();
+                }
+                SaveSheet.open-now();
+            }
+        }
+        IconButton {
+            x: parent.width - 56px - root.right-inset;
+            y: root.top-inset + 6px;
+            size: 48px;
+            icon-size: 26px;
+            icon: AppState.now.playing ? @image-url("icons/pause-fill.svg") : @image-url("icons/play-fill.svg");
+            label: AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
+            clicked => { AppState.toggle-play(); }
+        }
     }
 
     function open-artist(id: string) {

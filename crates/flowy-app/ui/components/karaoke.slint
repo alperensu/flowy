@@ -32,6 +32,8 @@ export component KaraokeText inherits Rectangle {
     in property <brush> fill-color;
     in property <float> fill: 0;
     in property <TextHorizontalAlignment> alignment: TextHorizontalAlignment.left;
+    // Yazının altındaki zemin (söz kartında seçili satır); yazının iki yanına ve altına üstüne taşar.
+    in property <color> backdrop: transparent;
 
     // Görsel satır sayısı: sarılmış yükseklik / tek satır yüksekliği.
     property <length> line-h: root.fill > 0 ? probe.preferred-height : base.preferred-height;
@@ -44,6 +46,14 @@ export component KaraokeText inherits Rectangle {
     min-height: root.line-h;
     accessible-role: AccessibleRole.none;
 
+    if root.backdrop.alpha > 0: Rectangle {
+        x: -Theme.sp-12;
+        y: -Theme.sp-6;
+        width: root.width + 2 * Theme.sp-12;
+        height: root.height + 2 * Theme.sp-6;
+        border-radius: Theme.r-card;
+        background: root.backdrop;
+    }
     probe := Text {
         visible: false;
         x: 0px; y: 0px; width: 0px; height: 0px;

@@ -1139,6 +1139,37 @@ fn visual_pack_screens() {
         !by_label(&ui, "Kart oluştur").is_empty(),
         "söz seçimi: kart oluştur"
     );
+    // Çalan satır seçili değilken; telefonda tam ekran boyunda ve düz sözde.
+    now.set_current(0);
+    render(&window, 560, 720, "secim-panel");
+    ui.set_lyrics_large(true);
+    window.set_size(PhysicalSize::new(412, 860));
+    render(&window, 412, 860, "secim-telefon");
+    // Çalan satır değişince yerleşim oynamaz: satırlar parmağın altında kalır.
+    let place = |label: &str| rect(&by_label(&ui, label)[0]);
+    let before = place("Ve ben hâlâ buradayım");
+    now.set_current(2);
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        render(&window, 412, 860, "");
+    }
+    assert_eq!(
+        place("Ve ben hâlâ buradayım"),
+        before,
+        "seçim sürerken satır kaydı"
+    );
+    ui.global::<Settings>().set_light_theme(true);
+    render(&window, 412, 860, "secim-telefon-acik");
+    ui.global::<Settings>().set_light_theme(false);
+    let timed = now.get_lines();
+    now.set_plain_lines(timed.clone());
+    now.set_lines(model(Vec::new()));
+    now.set_lyrics_kind(2);
+    render(&window, 412, 860, "secim-duz-soz");
+    now.set_lyrics_kind(1);
+    now.set_lines(timed);
+    now.set_plain_lines(model(Vec::new()));
+    ui.set_lyrics_large(false);
     // Kart sayfası (kartın kendisi tests/cards.rs'de, akışı tests/card_sheet.rs'de denenir).
     let sheet = ui.global::<CardSheet>();
     sheet.set_title("Söz kartı".into());
@@ -1195,6 +1226,7 @@ fn visual_pack_screens() {
         !by_label(&ui, "Cihazlar").is_empty(),
         "telefon şimdi çalıyor: cihaz seçici"
     );
+    now_playing_scrolled(&window, &ui);
     ui.global::<AudioState>().set_tune_open(true);
     ui.set_scene(18);
     render(&window, 390, 844, "dalga2-hiz-ton-dongu");
@@ -1247,6 +1279,67 @@ fn visual_pack_screens() {
     render(&window, 844, 390, "dalga2-simdi-caliyor-yatay");
     window.set_size(PhysicalSize::new(390, 844));
     save_sheet_greyed_computer_lists(&window, &ui);
+}
+
+/// Telefon Şimdi çalıyor, yarı kaydırılmış: şarkı adı ekranda iki kez okunmaz, "Şarkı sözlerini
+/// göster" düğmesi son söz satırından ayrı durur.
+fn now_playing_scrolled(window: &MinimalSoftwareWindow, ui: &VisualHarness) {
+    let now = ui.global::<NowState>();
+    let (kind, lines) = (now.get_lyrics_kind(), now.get_lines());
+    now.set_lyrics_kind(1);
+    now.set_lines(model(vec![
+        "Gece uzun, yollar sessiz".into(),
+        "Bir şarkı çalıyor uzaktan".into(),
+        "Sesin geliyor rüzgârla".into(),
+        "Ve ben hâlâ buradayım".into(),
+    ]));
+    ui.global::<Settings>().set_motion_level(0);
+    // Görünmeyen öğe sorguda çıkmaz.
+    let one = |suffix: &'static str| by_id_suffix(ui, suffix).into_iter().next();
+    let mut shown = 0;
+    for step in 0..=90 {
+        let scroll = step as f32 * 8.0;
+        ui.set_now_scroll(scroll);
+        render(window, 390, 844, "");
+        let title = one("::titles").map(|t| rect(&t));
+        assert!(step > 0 || title.is_some(), "büyük ad başta görünür");
+        if let Some(sticky) = one("::sticky").filter(|s| s.computed_opacity() > 0.0) {
+            shown += 1;
+            // Tamamen ekrandan çıkan ad sorguda hiç yoktur.
+            assert!(
+                title.is_none_or(|t| t.3 <= rect(&sticky).3 + 0.5),
+                "{scroll}: büyük ad {title:?} yapışkan başlıkla birlikte görünüyor"
+            );
+        } else {
+            assert!(
+                title.is_some(),
+                "{scroll}: şarkı adı hiçbir yerde görünmüyor"
+            );
+        }
+    }
+    assert!(shown > 5, "yapışkan başlık hiç görünmedi");
+    for (scroll, name) in [
+        (180.0, "calan-kaydirma-1"),
+        (460.0, "calan-kaydirma-2"),
+        (620.0, "calan-kaydirma-3"),
+    ] {
+        ui.set_now_scroll(scroll);
+        render(window, 390, 844, name);
+    }
+    let label = by_label(ui, "Şarkı sözlerini göster");
+    let button = label.iter().map(rect).min_by(|a, b| b.1.total_cmp(&a.1));
+    let last = by_label(ui, "Ve ben hâlâ buradayım");
+    if let (Some(button), Some(last)) = (button, last.first().map(rect)) {
+        assert!(
+            button.1 >= last.3 + 8.0,
+            "düğme {button:?} söze yapışık {last:?}"
+        );
+    } else {
+        panic!("söz önizlemesi bulunamadı");
+    }
+    ui.set_now_scroll(0.0);
+    now.set_lyrics_kind(kind);
+    now.set_lines(lines);
 }
 
 // Telefon "Kaydedildiği çalma listesi" sayfası: bilgisayar listeleri bağ henüz onaylanmamışken de

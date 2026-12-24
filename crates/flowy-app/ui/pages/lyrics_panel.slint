@@ -59,6 +59,12 @@ export component LyricsPanel inherits Rectangle {
     property <bool> stacked-header: NowState.chords-enabled && root.width < 400px;
     property <length> header-height: root.stacked-header ? 78px : 42px;
 
+    // Seçim sürerken liste kendiliğinden kaymaz: satır parmağın altından kaçmasın.
+    property <bool> picking: LyricCard.selecting;
+    changed picking => {
+        if !root.picking && root.follow { root.recenter(true); }
+    }
+
     function recenter(smooth: bool) {
         fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth && Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
     }
@@ -86,7 +92,7 @@ export component LyricsPanel inherits Rectangle {
     changed current => {
         if NowState.current < 0 {
             root.current-y = 0px;
-            if root.follow {
+            if root.follow && !root.picking {
                 root.recenter(true);
             }
         }
@@ -124,6 +130,9 @@ export component LyricsPanel inherits Rectangle {
 
     fl := AutoFlickable {
         visible: !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2);
+        // Seçili satırın zemini yazının iki yanına taşar; liste o kadar geniştir ki kenarda kesilmesin.
+        x: -Theme.sp-12;
+        width: root.width + 2 * Theme.sp-12;
         y: root.header-height;
         height: root.height - self.y - 44px;
         content-height: col.preferred-height;
@@ -133,19 +142,26 @@ export component LyricsPanel inherits Rectangle {
         col := VerticalLayout {
             padding-top: fl.height * 0.3;
             padding-bottom: fl.height * 0.5;
+            padding-left: Theme.sp-12;
+            padding-right: Theme.sp-12;
             spacing: Theme.sp-16;
 
             if NowState.lyrics-kind == 2: VerticalLayout {
                 spacing: 4px;
-                for l[i] in NowState.plain-lines: Rectangle {
+                for l[i] in NowState.plain-lines: plain-row := Rectangle {
                     property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
-                    height: plain-text.preferred-height;
-                    border-radius: 6px;
-                    background: self.picked ? Theme.accent.with-alpha(0.22) : transparent;
+                    height: plain-text.preferred-height + (root.picking ? 2 * Theme.sp-6 : 0px);
+                    if plain-row.picked: Rectangle {
+                        x: -Theme.sp-12;
+                        width: parent.width + 2 * Theme.sp-12;
+                        border-radius: Theme.r-card;
+                        background: Theme.accent.with-alpha(0.22);
+                    }
                     plain-text := Text {
+                        width: parent.width;
                         text: l;
                         font-size: (root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
-                        color: Theme.text;
+                        color: root.picking && !plain-row.picked ? Theme.text-2 : Theme.text;
                         wrap: word-wrap;
                     }
                     if LyricCard.selecting: TouchArea {
@@ -160,7 +176,7 @@ export component LyricsPanel inherits Rectangle {
                 property <bool> past: i < NowState.current;
                 // Çalan satırın soldan sağa dolgusu (konum 250 ms'de bir gelir; dolgu aradaki
                 // süreyi doğrusal doldurur).
-                property <bool> ka: self.on && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
+                property <bool> ka: self.on && !root.picking && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
                 property <color> hi: Theme.text.mix(Theme.accent, 0.82);
                 property <float> kf: self.ka
                     ? Karaoke.fraction(i, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, line.character-count) : 0;
@@ -170,14 +186,15 @@ export component LyricsPanel inherits Rectangle {
                 text: line;
                 font-family: Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
-                font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on ? 1.12 : 1);
+                font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
                 animate font-size { duration: Motion.lyric; easing: Motion.spring; }
                 font-weight: 600;
                 letter-spacing: -0.3px;
                 // Koyu tema: gelecek satırlar #f2f1ee52, geçmişler 0,55 saydamlık (eski değerler).
                 // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.text-2 / text-3 ile sağlanır.
-                base-color: self.on ? (self.ka ? Theme.text-2 : self.hi) : (self.past ? Theme.text-3 : (Theme.light ? Theme.text-2 : #f2f1ee52));
-                opacity: self.past && !Theme.light ? 0.55 : 1;
+                // Seçim sürerken: seçili satır tam parlak, çalan satır vurgu renginde, ötekiler okunur sönük.
+                base-color: root.picking ? (self.picked ? Theme.text : self.on ? self.hi : Theme.text-2) : self.on ? (self.ka ? Theme.text-2 : self.hi) : (self.past ? Theme.text-3 : (Theme.light ? Theme.text-2 : #f2f1ee52));
+                opacity: self.past && !Theme.light && !root.picking ? 0.55 : 1;
                 animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
                 property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
                 accessible-role: button;
@@ -199,18 +216,12 @@ export component LyricsPanel inherits Rectangle {
                 changed on => {
                     if self.on {
                         root.current-y = self.y;
-                        if root.follow {
+                        if root.follow && !root.picking {
                             root.recenter(true);
                         }
                     }
                 }
-                // Seçim açıkken satır işaretlenir (vurgu arka planı).
-                if LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i]: Rectangle {
-                    x: -8px;
-                    width: parent.width + 16px;
-                    border-radius: 8px;
-                    background: Theme.accent.with-alpha(0.22);
-                }
+                backdrop: self.picked ? Theme.accent.with-alpha(0.22) : transparent;
                 TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {

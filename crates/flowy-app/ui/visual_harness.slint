@@ -42,6 +42,10 @@ export { HandoffState, HandoffTarget, EnrichState, EnrichRow, LyricCard, CardShe
 export component VisualHarness inherits Window {
     in property <int> scene;
     in property <length> side-w: 232px;
+    // Telefon Şimdi çalıyor: kaydırma konumu.
+    in property <length> now-scroll;
+    // Söz paneli tam ekran boyunda.
+    in property <bool> lyrics-large;
     background: Theme.bg;
 
     if root.scene == 0: TrackListPage { }
@@ -123,6 +127,7 @@ export component VisualHarness inherits Window {
         width: root.width;
         height: root.height;
         landscape: root.width > root.height;
+        scroll: root.now-scroll;
     }
     if root.scene == 18: TunePanel { bottom-y: root.height; }
     if root.scene == 19: OptionSheetLayer { }
@@ -147,6 +152,7 @@ export component VisualHarness inherits Window {
         }
     }
     if root.scene == 23: LyricsPanel {
+        large: root.lyrics-large;
         x: 16px;
         y: 16px;
         width: root.width - 32px;
