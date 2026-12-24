@@ -186,7 +186,8 @@ struct Shared {
     /// the same file; the main store itself for in-memory databases). Account writes never open
     /// a connection per request.
     write_store: Store,
-    /// The library stamp the host last accounted for in `library_seq`.
+    /// The library stamp the host last accounted for in `library_seq`. Held while a batch is
+    /// applied: whoever looks at the library waits for the batch and its new stamp.
     last_stamp: Mutex<Option<u64>>,
     edit_handler: Mutex<Option<Arc<dyn LibraryEditHandler>>>,
     on_presence: Mutex<Option<PresenceCallback>>,
@@ -1632,6 +1633,11 @@ fn account_catalog(shared: &Shared, device: &str, q: &CatalogQuery) -> Result<Ca
 /// off cannot be told apart).
 fn observe_library(shared: &Shared) -> Option<i64> {
     let mut last = shared.last_stamp.lock().unwrap_or_else(|e| e.into_inner());
+    observe_with(shared, &mut last)
+}
+
+/// [`observe_library`] for a caller that holds `last_stamp` already.
+fn observe_with(shared: &Shared, last: &mut Option<u64>) -> Option<i64> {
     let stamp = shared.store.lan_library_stamp().ok()?;
     if *last != Some(stamp) {
         if shared.write_store.lan_bump_library_seq().is_ok() {
@@ -2198,10 +2204,11 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
                 valid_video_id: flowy_ytmusic::is_valid_video_id,
                 video_thumbnails: flowy_ytmusic::video_thumbnails,
             };
-            // The stamp before the batch: the watcher's baseline moves to "after" only when
-            // nothing but this batch wrote in between.
-            observe_library(&sh);
-            let stamp_before = sh.store.lan_library_stamp().ok();
+            // The batch counts itself (in its own transactions). Until the stamp includes it,
+            // nobody else may look, or it would be counted as a desktop write once more.
+            // A desktop write inside this short window goes out with the batch's own hint.
+            let mut last = sh.last_stamp.lock().unwrap_or_else(|e| e.into_inner());
+            observe_with(&sh, &mut last);
             let out = sh
                 .write_store
                 .apply_library_ops(
@@ -2217,7 +2224,13 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
             if let Some(e) = out.error {
                 return Err(ops_error(e));
             }
-            after_ops(&sh, &out.summary, stamp_before);
+            if changed_library(&out.summary)
+                && let Ok(stamp) = sh.store.lan_library_stamp()
+            {
+                *last = Some(stamp);
+            }
+            drop(last);
+            after_ops(&sh, &out.summary);
             if out.db_failed {
                 // What committed before the failure was reported above; the phone replays the
                 // rest (the log answers for what was applied).
@@ -2240,23 +2253,16 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
     }
 }
 
+fn changed_library(summary: &LibraryEditSummary) -> bool {
+    summary.likes_changed || summary.lists_changed || !summary.playlists_changed.is_empty()
+}
+
 /// After a batch (no store lock held): the taste caches are stale, the desktop hears about it,
-/// and every device is told the account moved. The watcher must not count the batch again, so
-/// the stamp it compares against is brought up to date here.
-fn after_ops(shared: &Shared, summary: &LibraryEditSummary, stamp_before: Option<u64>) {
-    let changed =
-        summary.likes_changed || summary.lists_changed || !summary.playlists_changed.is_empty();
+/// and every device is told the account moved.
+fn after_ops(shared: &Shared, summary: &LibraryEditSummary) {
+    let changed = changed_library(summary);
     if changed {
         shared.store.invalidate_taste();
-        let mut last = shared.last_stamp.lock().unwrap_or_else(|e| e.into_inner());
-        // Only when the baseline is still what it was before the batch: if the desktop wrote
-        // meanwhile, the watcher counts that write once more (a harmless extra refresh).
-        if *last == stamp_before
-            && let Ok(stamp) = shared.store.lan_library_stamp()
-        {
-            *last = Some(stamp);
-        }
-        drop(last);
         shared.kick.notify_one();
     }
     let handler = shared

@@ -4246,6 +4246,47 @@ mod account {
         assert_eq!(client.hello().unwrap().account_revision.unwrap(), after);
     }
 
+    /// Whoever looks at the library while a batch is being applied (a hello, the watcher) must
+    /// not count that batch as a desktop write on top of its own count.
+    #[test]
+    fn a_look_at_the_library_during_a_batch_does_not_count_it_twice() {
+        let fx = db_fixture();
+        fx.start();
+        let rec = fx.pair();
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let hid = rec.host_id.clone();
+        let (hello, _) = fx.receiver.hello(&hid).unwrap();
+        fx.receiver.refresh(&hid).unwrap();
+        let before = hello.account_revision.unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        const BATCHES: u32 = 25;
+        std::thread::scope(|t| {
+            for _ in 0..3 {
+                let client = fx.receiver.client(&hid).unwrap();
+                let done = &done;
+                t.spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = client.hello();
+                    }
+                });
+            }
+            for n in 0..BATCHES {
+                enqueue(&fx, &hid, vec![LibraryOp::LikeSet { track: yt(n) }]);
+                let sent = fx.receiver.flush_outbox(&hid);
+                if !matches!(&sent, Ok(r) if r.acked == 1) {
+                    done.store(true, std::sync::atomic::Ordering::SeqCst);
+                    panic!("batch {n}: {sent:?}");
+                }
+            }
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let client = fx.receiver.client(&hid).unwrap();
+        assert_eq!(
+            client.hello().unwrap().account_revision.unwrap(),
+            before + i64::from(BATCHES)
+        );
+    }
+
     #[test]
     #[allow(non_snake_case)]
     fn T3b_a_lost_answer_keeps_the_log_and_the_replay_is_not_applied_twice() {
