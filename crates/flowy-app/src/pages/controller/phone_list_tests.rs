@@ -692,8 +692,21 @@ fn the_edit_mode_drags_by_the_handle_removes_by_the_minus_and_keeps_its_place() 
     assert_eq!(r.first(), seen);
     assert!(r.ui.global::<DetailState>().get_editing());
     let n: usize = seen.0.trim_start_matches("Şarkı ").parse().unwrap();
-    tap(&r, &chip(&r, &format!("Listeden çıkar: {}", seen.0)));
+    let minus = chip(&r, &format!("Listeden çıkar: {}", seen.0));
+    tap(&r, &minus);
     assert_eq!(*calls.borrow(), [format!("çıkar {n} yt:v{n}")]);
+    // Çift dokunuş ikinci şarkıyı çıkarmaz; kısa süre sonra düğme yine çalışır.
+    calls.borrow_mut().clear();
+    let (x, y) = center(&minus);
+    let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
+    for _ in 0..2 {
+        event(&r, WindowEvent::PointerPressed { position, button });
+        mock_elapsed_time(Duration::from_millis(60));
+        event(&r, WindowEvent::PointerReleased { position, button });
+        mock_elapsed_time(Duration::from_millis(60));
+    }
+    assert_eq!(calls.borrow().len(), 1);
+    r.settle();
     calls.borrow_mut().clear();
 
     // Android Geri önce kipi kapatır.

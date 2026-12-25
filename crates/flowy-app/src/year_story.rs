@@ -206,6 +206,9 @@ pub fn close(ui: &AppWindow) {
     s.set_ticking(false);
     // Kapaklar bellekte durmasın.
     s.set_items(ModelRc::default());
+    // Yılın şarkısının dalgası artık beklenmiyor: çalan şarkınınki ona takılı kalmasın. Kapanış
+    // sayfa durumu ödünçteyken de gelebilir, bu yüzden sıraya konur.
+    crate::pages::controller::post_pages(|p| p.card_wave_done());
     ui.global::<AppState>().invoke_restore_focus();
 }
 

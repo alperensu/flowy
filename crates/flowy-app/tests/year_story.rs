@@ -388,6 +388,18 @@ fn the_year_opens_from_statistics_and_every_card_is_shared() {
     assert_eq!(story.get_items().row_count(), 0, "kapaklar bellekte kalmaz");
     assert!(!year_story::is_open());
 
+    // Başka sayfaya geçince kapanır; İstatistikler'e dönünce kendiliğinden açılmaz.
+    rig.press("Yılın özeti (Wrapped)");
+    rig.until("yeniden açılış", |r| r.on(0));
+    app.invoke_navigate(Page::Home, "".into());
+    assert!(!year_story::is_open());
+    assert_eq!(story.get_slide(), -1);
+    app.invoke_navigate(Page::Statistics, "".into());
+    rig.until("istatistiklere dönüş", |_| {
+        stats.get_message().is_empty() && stats.get_songs().row_count() > 0
+    });
+    assert_eq!(story.get_slide(), -1);
+
     // Sayfadaki öteki kartlar.
     for (range, title, name) in [
         (0, "Haftanı paylaş", "masaustu-hafta-karti"),

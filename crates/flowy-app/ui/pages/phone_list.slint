@@ -592,6 +592,12 @@ export component PhoneTrackList inherits Rectangle {
     changed edit-stale => { if root.edit-stale { DetailState.edit-songs(false); } }
     // Sürüklenen satır (-1: yok), bırakılacağı aralık ve parmağın yeri (pencere koordinatı).
     property <int> drag-from: -1;
+    property <bool> just-removed: false;
+    Timer {
+        interval: 350ms;
+        running: root.just-removed;
+        triggered => { root.just-removed = false; }
+    }
     property <int> drag-gap: -1;
     property <TrackRow> drag-track;
     property <length> drag-grab;
@@ -844,7 +850,13 @@ export component PhoneTrackList inherits Rectangle {
                     shift: root.drag-from < 0 ? 0px
                         : i > root.drag-from && i < root.drag-gap ? -68px
                         : i < root.drag-from && i >= root.drag-gap ? 68px : 0px;
-                    remove => { DetailState.edit-remove(i, t.key); }
+                    remove => {
+                        // Çift dokunuş, parmağın altına kayan sonraki şarkıyı da çıkarmasın.
+                        if !root.just-removed {
+                            root.just-removed = true;
+                            DetailState.edit-remove(i, t.key);
+                        }
+                    }
                     step(d) => {
                         if i + d >= 0 && i + d < self.count {
                             DetailState.edit-grab(i, t.key);
