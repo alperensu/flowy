@@ -298,7 +298,14 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
         "Yeniden tara",
     ];
     // tür, yerel, hesaptan düzenlenebilir, sırala çipi, diğerleri
-    let cases: [(&str, bool, bool, Option<&str>, &[&str]); 8] = [
+    type Case = (
+        &'static str,
+        bool,
+        bool,
+        Option<&'static str>,
+        &'static [&'static str],
+    );
+    let cases: [Case; 8] = [
         (
             "playlist",
             true,
