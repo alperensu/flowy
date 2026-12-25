@@ -60,7 +60,14 @@ impl Meta {
 pub async fn guarded<T: Send + 'static>(
     fut: impl Future<Output = ProviderResult<T>> + Send + 'static,
 ) -> ProviderResult<T> {
-    // Bekleyen iş bırakılırsa (iptal, zaman aşımı) alttaki istek de durur.
+    settled(tokio::spawn(fut).await)
+}
+
+/// `guarded` ile aynı; bekleyen iş bırakılırsa (`Meta::spawn_abortable` tutamacı) sağlayıcı
+/// isteği de durur.
+pub async fn guarded_abortable<T: Send + 'static>(
+    fut: impl Future<Output = ProviderResult<T>> + Send + 'static,
+) -> ProviderResult<T> {
     struct StopOnDrop(tokio::task::AbortHandle);
     impl Drop for StopOnDrop {
         fn drop(&mut self) {
@@ -69,7 +76,11 @@ pub async fn guarded<T: Send + 'static>(
     }
     let task = tokio::spawn(fut);
     let _stop = StopOnDrop(task.abort_handle());
-    match task.await {
+    settled(task.await)
+}
+
+fn settled<T>(done: Result<ProviderResult<T>, tokio::task::JoinError>) -> ProviderResult<T> {
+    match done {
         Ok(r) => r,
         Err(e) => Err(ProviderError::new(
             ErrorKind::Network,

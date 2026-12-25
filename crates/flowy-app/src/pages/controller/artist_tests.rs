@@ -166,6 +166,14 @@ impl Rig {
             .find_first()
     }
 
+    /// Öğenin ekrandaki üst kenarı (kaydırma gerçekten uygulandı mı).
+    fn top_of(&self, text: &str) -> f32 {
+        self.label(text)
+            .unwrap_or_else(|| panic!("ekranda yok: {text}"))
+            .absolute_position()
+            .y
+    }
+
     fn names(&self) -> Vec<String> {
         self.d()
             .get_items()
@@ -401,12 +409,23 @@ fn back_returns(phone: bool) {
     r.scroll(420.0);
     let main = r.d().get_main_y();
     assert!(main > 200.0, "sayfa kaymadı: {main}");
+    let more = r.top_of("Daha fazla göster");
     r.view(ArtistView::Discography, false);
     assert_eq!(r.d().get_disco_y(), 0.0);
     r.scroll(2500.0);
     let disco = r.d().get_disco_y();
     assert!(disco > 1000.0, "liste kaymadı: {disco}");
     let top = r.names()[0].clone();
+    let on_screen = r
+        .d()
+        .get_items()
+        .iter()
+        .find(|i| i.y > disco + 10.0)
+        .unwrap()
+        .card
+        .title
+        .to_string();
+    let seen = r.top_of(&on_screen);
 
     // Albüme girip geri dönmek listeyi bıraktığı yerde açar.
     let s = r.ui.global::<AppState>();
@@ -419,9 +438,11 @@ fn back_returns(phone: bool) {
     r.shelves();
     assert!((r.d().get_disco_y() - disco).abs() < 1.0);
     assert_eq!(r.names()[0], top);
+    assert!((r.top_of(&on_screen) - seen).abs() < 1.0);
 
     r.view(ArtistView::Main, true);
     assert!((r.d().get_main_y() - main).abs() < 1.0);
+    assert!((r.top_of("Daha fazla göster") - more).abs() < 1.0);
 
     // Başka yerden yeniden açılış baştan başlar.
     r.go("UCbaska", false);
@@ -466,6 +487,51 @@ fn old_information_is_labelled_and_never_called_the_newest_for_sure() {
     r.p.artist_save(&artist("Umay Karan"));
     r.releases(true, Ok(page(0, 24, None)));
     assert!(r.d().get_note().is_empty() && r.d().get_latest_certain());
+}
+
+#[test]
+fn the_wide_picture_is_used_only_when_there_is_one_and_falls_back() {
+    let thumb = |w: u32, h: u32| flowy_plugin_api::Thumbnail {
+        url: format!("https://ornek/{w}x{h}"),
+        width: w,
+        height: h,
+    };
+    let wide = [
+        thumb(540, 225),
+        thumb(1440, 600),
+        thumb(1920, 800),
+        thumb(2880, 1200),
+    ];
+    let pick = |t: &[_], phone| crate::pages::artist_hero_art(t, phone).map(|(u, _)| u);
+    assert_eq!(pick(&wide, false).unwrap(), "https://ornek/1920x800");
+    assert_eq!(pick(&wide, true).unwrap(), "https://ornek/2880x1200");
+    assert_eq!(pick(&[thumb(1200, 1200), thumb(540, 225)], false), None);
+
+    let mut r = Rig::open(false);
+    let mut a = artist("Umay Karan");
+    a.summary.thumbnails = wide.to_vec();
+    r.p.detail_loaded(r.p.route_gen, Page::Artist, artist_vm(&a));
+    assert!(r.d().get_hero());
+    let (url, px) = r.p.detail_art_req.clone();
+    r.p.on_thumb(crate::images::ThumbResult {
+        url,
+        px,
+        buffer: None,
+        accent: None,
+    });
+    assert!(!r.d().get_hero(), "kare resim geniş başlığa gerilmez");
+    assert_eq!(r.p.detail_art_req.1, LARGE_ART_PX);
+}
+
+#[test]
+fn a_late_answer_for_another_artist_keeps_the_note() {
+    let mut r = Rig::open(false);
+    r.p.artist.saved_at = Some(now_ms() / 1000);
+    r.p.artist_note(true);
+    let mut other = artist("Başka");
+    other.summary.id = "UCbaska".into();
+    r.p.artist_save(&other);
+    assert!(!r.d().get_note().is_empty());
 }
 
 #[test]

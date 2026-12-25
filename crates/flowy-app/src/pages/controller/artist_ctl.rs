@@ -7,6 +7,7 @@ use std::ops::Range;
 use tokio::task::AbortHandle;
 
 use super::*;
+use crate::meta::guarded_abortable;
 use crate::pages::discography::{
     BlockMetrics, ReleaseFilter, ReleaseSort, SAVED_TTL_SECS, SavedArtist, TrackBook, TrackQueue,
     anchor_y, arrange, artist_key, block_tops, grid_tops, grid_window, liked_by, newest,
@@ -200,8 +201,8 @@ impl PagesCtl {
             a.fresh = known.is_some();
             a.disc = known.map(|(_, d)| d.clone()).unwrap_or_default();
             a.shelf_full = false;
-            a.capped = false;
             a.pages = a.disc.releases.len().div_ceil(100);
+            a.capped = a.pages >= MAX_PAGES;
             a.page_loading = false;
             a.page_failed = false;
             a.book.clear();
@@ -302,8 +303,11 @@ impl PagesCtl {
     }
 
     pub(super) fn artist_save(&mut self, a: &Artist) {
-        self.artist.saved_at = None;
-        self.artist_note(false);
+        // Geç gelen yanıt başka bir sanatçının notunu silmesin.
+        if self.artist.id == a.summary.id {
+            self.artist.saved_at = None;
+            self.artist_note(false);
+        }
         let saved = SavedArtist {
             fetched_at: now_ms() / 1000,
             artist: a.clone(),
@@ -357,9 +361,10 @@ impl PagesCtl {
         self.artist.page_failed = false;
         let (seq, id, yt) = (self.artist.seq, self.artist.id.clone(), meta.yt.clone());
         let task = meta.spawn_abortable(async move {
-            let res = guarded(async move { yt.artist_releases(&id, token.as_deref()).await })
-                .await
-                .map_err(|e| e.to_string());
+            let res =
+                guarded_abortable(async move { yt.artist_releases(&id, token.as_deref()).await })
+                    .await
+                    .map_err(|e| e.to_string());
             post_pages(move |p| p.artist_page_loaded(seq, first, res));
         });
         self.artist.page_task = Some(task);
@@ -441,7 +446,14 @@ impl PagesCtl {
         self.artist_load_liked();
     }
 
-    fn artist_load_liked(&mut self) {
+    /// Beğeniler değişti: açık sanatçının sayısı ve listesi yenilenir.
+    pub(super) fn artist_likes_changed(&self) {
+        if self.route.0 == Page::Artist {
+            self.artist_load_liked();
+        }
+    }
+
+    fn artist_load_liked(&self) {
         let (id, name) = (self.artist.id.clone(), self.artist.name.clone());
         if name.is_empty() {
             return;
@@ -831,7 +843,7 @@ impl PagesCtl {
             let yt = meta.yt.clone();
             let task = meta.spawn_abortable(async move {
                 let key = id.clone();
-                let res = guarded(async move { yt.album(&key).await }).await;
+                let res = guarded_abortable(async move { yt.album(&key).await }).await;
                 post_pages(move |p| match res {
                     Ok(a) => p.release_tracks_loaded(generation, id, Some(a.tracks)),
                     Err(e) => {

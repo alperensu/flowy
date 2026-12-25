@@ -599,7 +599,7 @@ fn artist_page_and_discography_in_every_state() {
     r.shot("39-telefon-300-yayin-ortasi");
     r.discography(300, true, 0.0, &[]);
     r.shot("40-telefon-izgara");
-    s.set_query("şehir".into());
+    s.set_query("gece".into());
     r.discography(1, false, 0.0, &[]);
     r.shot("41-telefon-arama");
     s.set_query("".into());

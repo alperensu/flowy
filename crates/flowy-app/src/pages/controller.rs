@@ -1626,14 +1626,17 @@ impl PagesCtl {
     pub fn on_thumb(&mut self, res: crate::images::ThumbResult) {
         let k = (res.url, res.px);
         self.pending.remove(&k);
-        // 800 px ve üstü (Şimdi Çalıyor, detay başlığı) tek görseldir.
-        if k.1 >= NOW_ART_PX {
+        if k.1 == NOW_ART_PX || (k.1 > LARGE_ART_PX && k == self.detail_art_req) {
             // Tek büyük görsel: ArtCache'e girmez (küçük resimleri taşırmasın).
             if k == self.detail_art_req {
                 match &res.buffer {
                     Some(buf) => self.show_detail_art(Image::from_rgba8(buf.clone()), res.accent),
                     None => {
-                        // Büyüğü alınamadı (çevrimdışı): her zamanki boy denenir.
+                        // Büyüğü alınamadı (çevrimdışı): her zamanki boy denenir. Kare resim geniş
+                        // sanatçı başlığına gerilmez, yuvarlak resme düşülür.
+                        if let Some(ui) = self.ui() {
+                            ui.global::<crate::DiscoState>().set_hero(false);
+                        }
                         self.detail_art_req = (self.detail_art_url.clone(), LARGE_ART_PX);
                         self.request_detail_art();
                     }
@@ -3830,7 +3833,7 @@ impl PagesCtl {
                         }
                         None => p.detail_failed(seq, &e),
                     }
-                    if page == Page::Artist {
+                    if (page, id.as_str()) == (Page::Artist, p.route.1.as_str()) {
                         p.artist_note(true);
                     }
                 }
@@ -6241,6 +6244,7 @@ impl PagesCtl {
                 p.publish_queue_likes();
                 p.refresh_now_heart();
                 p.save_heart_changed();
+                p.artist_likes_changed();
             });
         });
     }
@@ -6854,6 +6858,7 @@ impl PagesCtl {
                 // satır Beğenilenler'de durur.
                 let hearted = self.is_hearted(key);
                 self.set_liked_rows(key, hearted);
+                self.artist_likes_changed();
                 crate::android_media::refresh_heart();
                 self.save_heart_changed();
                 self.publish_queue_likes();

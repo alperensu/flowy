@@ -256,6 +256,9 @@ async fn artist_releases_probe() {
     for (name, pages) in [("Duman", 1), ("Armin van Buuren", 2)] {
         let found = yt.search(name).await.unwrap();
         let id = found.artists[0].id.clone();
+        let sizes: Vec<_> = yt.artist(&id).await.unwrap().summary.thumbnails;
+        let sizes: Vec<_> = sizes.iter().map(|t| (t.width, t.height)).collect();
+        println!("{name} görselleri: {sizes:?}");
         let mut next: Option<String> = None;
         for page in 0..pages {
             let p = yt.artist_releases(&id, next.as_deref()).await.unwrap();
