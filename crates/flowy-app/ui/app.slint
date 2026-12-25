@@ -35,6 +35,7 @@ import { PhoneNav, PhoneMini, PhoneNowHost } from "phone.slint";
 import { PlaylistPickerPopover } from "components/playlist_picker.slint";
 import { PlaylistPicker } from "state.slint";
 import { SaveSheetLayer, OptionSheetLayer } from "components/save_sheet.slint";
+import { AddSheet, AddSheetLayer, AddRow } from "components/add_sheet.slint";
 export { MiniPlayer, MiniColors } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { TunePanel } from "shell/tune_panel.slint";
@@ -61,6 +62,7 @@ export { LocalFilesState, LocalRootRow }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { HandoffState, HandoffTarget }
 export { EnrichState, EnrichRow }
+export { AddSheet, AddRow }
 export { LyricCard, CardSheet, CardLook }
 
 export component AppWindow inherits Window {
@@ -166,7 +168,7 @@ export component AppWindow inherits Window {
     property <bool> menu-open: MenuState.open;
     changed menu-open => { if !self.menu-open { root.restore-focus(); } }
     // Palet, menü, iletişim kutusu, geri bildirim, aktarma ve hesap kitaplığı: çal/duraklat kısayolları kapalı.
-    property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || PlaylistPicker.open || SaveSheet.open || OptionSheet.open || CardSheet.open;
+    property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || PlaylistPicker.open || SaveSheet.open || OptionSheet.open || AddSheet.open || CardSheet.open;
     changed any-modal => { ModalState.open = self.any-modal; }
     // Shift+ok sarmada bekleyen hedef (ms); -1: yok. Kısa süre sonra düşer, konum çubuğuna döner.
     property <int> seek-pending-ms: -1;
@@ -338,6 +340,8 @@ export component AppWindow inherits Window {
                     SaveSheet.closed();
                 } else if OptionSheet.open {
                     OptionSheet.open = false;
+                } else if AddSheet.open {
+                    AddSheet.close();
                 } else if AudioState.tune-open {
                     AudioState.tune-open = false;
                 } else if DevicesState.mig-open {
@@ -358,6 +362,8 @@ export component AppWindow inherits Window {
                 } else if Phone.active && router.page == Page.settings && SettingsState.phone-section != -1 {
                     // Ayarlar bölüm sayfası: Geri kategori listesine döner.
                     SettingsState.phone-section = -1;
+                } else if Phone.active && DetailState.editing && (AppState.page == Page.playlist || AppState.page == Page.album) {
+                    DetailState.edit-songs(false);
                 } else if Phone.active && DetailState.filter-open && (AppState.page == Page.playlist || AppState.page == Page.album) {
                     // Listedeki arama açık: Geri önce onu kapatır.
                     DetailState.filter-query = "";
@@ -966,6 +972,14 @@ export component AppWindow inherits Window {
         // Telefon alt sayfaları: "Kaydedildiği çalma listesi" ve seçenek seçici.
         if PlaylistPicker.open && !Phone.active: PlaylistPickerPopover { width: root.width; height: root.height; x: 0; y: 0; }
         if SaveSheet.open: SaveSheetLayer {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+        }
+        if AddSheet.open: AddSheetLayer {
             x: 0;
             y: 0;
             width: root.width;

@@ -11,6 +11,8 @@ export component BottomSheet inherits Rectangle {
     in property <length> bottom-inset: 0px;
     in property <length> content-h: 200px;
     in property <string> label;
+    // Panelin en çok kaplayacağı pay (tam boy sayfalar büyütür).
+    in property <float> max-part: 0.78;
     // Karartmaya dokunmak ve tutamaçtan sürüklemek kapatır; kapalıyken yalnız `request-close` kapatır.
     in property <bool> dismissible: true;
     // Kullanıcı kapatmak istedi (kapanış animasyonu bittikten sonra çağrılır).
@@ -18,7 +20,7 @@ export component BottomSheet inherits Rectangle {
 
     // 28 dp köşe yarıçapı, 32x4 dp tutamaç, 48 dp tutamaç bölgesi (Material 3).
     property <length> head-h: 40px;
-    out property <length> panel-h: min(root.content-h + root.head-h + root.bottom-inset, (root.height - root.top-inset) * 0.78);
+    out property <length> panel-h: min(root.content-h + root.head-h + root.bottom-inset, (root.height - root.top-inset) * root.max-part);
     property <bool> entered: Animations.menus-ms == 0;
     property <bool> leaving: false;
     property <length> drag-y: 0px;

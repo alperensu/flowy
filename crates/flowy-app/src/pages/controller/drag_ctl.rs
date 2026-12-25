@@ -264,7 +264,7 @@ impl PagesCtl {
         }
     }
 
-    fn reorder_local_playlist(
+    pub(super) fn reorder_local_playlist(
         &mut self,
         rows: Vec<usize>,
         positions: Vec<flowy_store::EntryRef>,
@@ -298,7 +298,12 @@ impl PagesCtl {
         view.rows = visible;
         // Hemen görünsün: model satırları yeni sırada (depo yanıtıyla yeniden yüklenir).
         if let Some(ui) = self.ui() {
-            reorder_rows(&ui.global::<DetailState>().get_tracks(), &new, true);
+            let model = ui.global::<DetailState>().get_tracks();
+            if ui.global::<crate::Phone>().get_active() {
+                place_rows(&model, &new);
+            } else {
+                reorder_rows(&model, &new, true);
+            }
         }
         if let Some(tracks) = self.lists.get_mut("detail") {
             let old = std::mem::take(tracks);
@@ -882,6 +887,21 @@ fn reorder_rows<T: Clone + Renumber + 'static>(
     }
     if let Some(vec) = model.as_any().downcast_ref::<VecModel<T>>() {
         vec.set_vec(rows);
+    }
+}
+
+/// Telefon: satırlar yeniden kurulmadan yeni sıraya yazılır, kaydırma konumu oynamaz.
+pub(super) fn place_rows(model: &ModelRc<TrackRow>, order: &[usize]) {
+    let old: Vec<TrackRow> = model.iter().collect();
+    if old.len() != order.len() {
+        return;
+    }
+    for (i, &from) in order.iter().enumerate() {
+        if i != from {
+            let mut row = old[from].clone();
+            row.renumber(i);
+            model.set_row_data(i, row);
+        }
     }
 }
 
