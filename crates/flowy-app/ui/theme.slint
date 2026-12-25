@@ -240,8 +240,6 @@ export global Motion {
 
 }
 
-// Telefon kabuğu (yalnız Android derlemesinde `enabled` Rust'tan açılır; masaüstü hiç etkilenmez).
-// `active` = enabled && pencere ~600 mantıksal pikselden dar.
 // Ekran klavyesi (yalnız telefon): pencerenin alt kenarından klavyenin üst kenarına kadar kapladığı
 // yükseklik. Pencere kenardan kenara çizildiği için Android pencereyi küçültmez; alt sayfalar,
 // pencereler ve sayfa alanı bu tek değerden yukarı çekilir. Klavye gezinme çubuğunun üstünü de
@@ -261,6 +259,8 @@ export global Keyboard {
     }
 }
 
+// Telefon kabuğu (yalnız Android derlemesinde `enabled` Rust'tan açılır; masaüstü hiç etkilenmez).
+// `active` = enabled && pencere ~600 mantıksal pikselden dar.
 export global Phone {
     in-out property <bool> enabled: false;
     in-out property <bool> active: false;

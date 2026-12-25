@@ -14,6 +14,8 @@ export component BottomSheet inherits Rectangle {
     in property <length> bottom-inset: 0px;
     in property <length> content-h: 200px;
     in property <string> label;
+    // Panelin en çok kaplayacağı pay (tam boy sayfalar büyütür).
+    in property <float> max-part: 0.78;
     // Karartmaya dokunmak ve tutamaçtan sürüklemek kapatır; kapalıyken yalnız `request-close` kapatır.
     in property <bool> dismissible: true;
     // Kullanıcı kapatmak istedi (kapanış animasyonu bittikten sonra çağrılır).
@@ -23,7 +25,7 @@ export component BottomSheet inherits Rectangle {
     property <length> head-h: 40px;
     // Alt boşluk: klavye kapalıyken gezinme boşluğu, açıkken klavyenin yüksekliği.
     out property <length> eff-bottom: Keyboard.bottom(root.bottom-inset, Keyboard.height);
-    property <length> max-h: Keyboard.height > 0px ? root.height - root.top-inset : (root.height - root.top-inset) * 0.78;
+    property <length> max-h: Keyboard.height > 0px ? root.height - root.top-inset : (root.height - root.top-inset) * root.max-part;
     out property <length> panel-h: min(root.content-h + root.head-h + root.eff-bottom, root.max-h);
     // Panelin üst kenarı (testler ve yerleşim ölçümü için).
     out property <length> panel-y: panel.y;

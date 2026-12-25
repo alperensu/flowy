@@ -1,0 +1,58 @@
+import { Theme, Motion } from "../theme.slint";
+import { AppState, DetailState } from "../state.slint";
+import { LikedTile } from "cards.slint";
+import { SmartCoverOverlay } from "smart_cover.slint";
+import { Flight } from "flight.slint";
+
+// Detay sayfasının kapağı (masaüstü ve telefon başlığı): görsel, yer tutucu simge ya da
+// Beğenilenler karosu; kart kapağının uçuş hedefi.
+export component DetailCover inherits Rectangle {
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    border-radius: DetailState.kind == "artist" ? root.size / 2 : Theme.r-cover-l;
+    clip: true;
+    background: Theme.text.with-alpha(0.051);
+    // Kart kapağı uçarken asıl kapak gizlenir; uçuş bitince yerine oturur.
+    opacity: Flight.phase == 2 && DetailState.kind != "artist" ? 0 : 1;
+    // Uçuş hedefi: konum sayfa kayarken de değişir, her değişimde bildirilir.
+    property <length> ax: self.absolute-position.x;
+    property <length> ay: self.absolute-position.y;
+    function report() {
+        if Flight.phase != 0 && DetailState.kind != "artist" {
+            Flight.arrived(self.absolute-position.x, self.absolute-position.y, self.width, Theme.r-cover-l);
+        }
+    }
+    init => { self.report(); }
+    changed ax => { self.report(); }
+    changed ay => { self.report(); }
+    drop-shadow-blur: Theme.lite ? 0px : 24px;
+    drop-shadow-offset-y: Theme.lite ? 0px : 8px;
+    drop-shadow-color: #00000060;
+    if DetailState.kind == "liked" && !DetailState.has-art: LikedTile {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.r-cover-l;
+        icon-ratio: 0.34;
+    }
+    if !DetailState.has-art && DetailState.kind != "liked": Image {
+        source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "smart" ? @image-url("../icons/sparkles.svg") : DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : DetailState.kind == "lanhost" ? @image-url("../icons/monitor.svg") : @image-url("../icons/list-music.svg");
+        width: 40%;
+        height: 40%;
+        colorize: Theme.text-3;
+    }
+    Image {
+        source: DetailState.art;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+        opacity: DetailState.has-art ? 1 : 0;
+        animate opacity { duration: Motion.slow; easing: Motion.ease; }
+    }
+    if DetailState.kind == "smart": SmartCoverOverlay {
+        width: 100%;
+        height: 100%;
+        list-id: AppState.route-id;
+        badge: 34px;
+    }
+}

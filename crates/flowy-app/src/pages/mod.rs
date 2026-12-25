@@ -133,6 +133,22 @@ pub fn large_art_url(thumbs: &[Thumbnail]) -> String {
         .unwrap_or_default()
 }
 
+/// Telefonda liste sayfasının kapağı ekranın yaklaşık üçte ikisidir (~700 fiziksel px):
+/// `LARGE_ART_PX` bulanık kalır. `url` sayfanın kapak adresidir; dönen adres ve boyut Şimdi
+/// Çalıyor kapağınınkiyle aynıdır, indirilmiş şarkının kapağı çevrimdışı da bulunur. Dört
+/// parçalı mozaiğin parçaları (480 px) zaten yeter, yalnız birleşik görüntü büyür.
+pub fn phone_detail_art(url: &str) -> (String, u32) {
+    let single = match crate::images::parse_mosaic(url) {
+        Some((_, urls)) if urls.len() == 1 => urls[0],
+        Some(_) => return (url.to_string(), NOW_ART_PX),
+        None => url,
+    };
+    if single.starts_with(flowy_store::LAN_COVER_URL_PREFIX) {
+        return (url.to_string(), NOW_ART_PX);
+    }
+    (sized_thumb(single, NOW_ART_PX), NOW_ART_PX)
+}
+
 /// Mozaik için tek seferde okunacak ilk şarkı sayısı (veritabanı sorgusu sınırı). Bu aralıkta dört
 /// uygun kapak yoksa yine de eldeki liste sonuna kadar taranır (`mosaic_art_url` sınır koymaz).
 pub const MOSAIC_SCAN: usize = 200;

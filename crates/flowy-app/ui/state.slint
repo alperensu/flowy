@@ -538,6 +538,11 @@ export global DownloadsState {
 export global DetailState {
     in-out property <bool> filter-open;
     in-out property <string> filter-query;
+    // Aramaya uyan şarkı sayısı (`sidebar-matches` kuralıyla); ikinci değer listenin boyudur:
+    // liste değişince yeniden sayılır.
+    pure callback filter-hits(string, int) -> int;
+    // Telefon: sayfanın üst kenarındaki renk; durum çubuğunun arkası bununla boyanır.
+    in-out property <color> edge-color;
     callback export-menu(length, length);
     // "album" | "artist" | "playlist" | "liked"
     in-out property <string> kind;
@@ -568,6 +573,15 @@ export global DetailState {
     in-out property <bool> local;
     // Telefonda açık, bilgisayardaki (ortak hesap) düzenlenebilir liste: başlıkta "…" menüsü.
     in-out property <bool> account-edit;
+    // Bilgisayardaki listenin şarkıları telefondan eklenip çıkarılabilir (yerel listede hep olur).
+    in-out property <bool> songs-edit;
+    // Telefon düzenleme kipi: satırlarda çıkarma düğmesi ve sürükleme tutamacı.
+    in-out property <bool> editing;
+    callback edit-songs(bool);
+    callback edit-remove(int, string);
+    // Tutamaca basıldı (satır, anahtar) ve `gap` aralığına bırakıldı.
+    callback edit-grab(int, string);
+    callback edit-drop(int);
     // Yerel liste "Bu liste zevkimi etkilemesin" modunda (başlıkta rozet).
     in-out property <bool> taste-off;
     // Yerel liste Eklenme sırasında: satırlar sürüklenerek yeniden sıralanır.

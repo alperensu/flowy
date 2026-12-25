@@ -146,6 +146,8 @@ pub(super) struct CardFacts {
     pub share_file: bool,
     /// Kartın açılabileceği bir sayfa var ("Aç" girişi).
     pub openable: bool,
+    /// Menü kartın kendi sayfasının başlığından açıldı.
+    pub here: bool,
 }
 
 pub(super) struct MenuModel {
@@ -449,7 +451,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
         }
         "album" => {
             play_group(&mut b, 0);
-            b.push(it(t("Albüme git"), CARD_GO, "disc-album", 1));
+            if !f.here {
+                b.push(it(t("Albüme git"), CARD_GO, "disc-album", 1));
+            }
             if let Some(d) = dl_entry(&f.dl, 1) {
                 b.push(d);
             }
@@ -590,7 +594,7 @@ fn view_entries(all: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
     v
 }
 
-fn fold(s: &str) -> String {
+pub(super) fn fold(s: &str) -> String {
     s.trim()
         .chars()
         .flat_map(|c| match c {
@@ -684,7 +688,13 @@ impl PagesCtl {
                     && !f.empty
                     && matches!(f.kind.as_str(), "local" | "liked");
                 f.home_hide = home_hide;
-                f.openable = crate::pages::card_route(&kind, &id).is_some();
+                let to = crate::pages::card_route(&kind, &id);
+                // Telefonda menü sayfanın kendi başlığından da açılır: kendine götüren giriş olmaz.
+                f.here = p
+                    .ui()
+                    .is_some_and(|ui| ui.global::<crate::Phone>().get_active())
+                    && to.as_ref() == Some(&p.route);
+                f.openable = to.is_some() && !f.here;
                 f.auto = auto;
                 if let Some(keys) = &read.keys {
                     let vm = p.dl.tracker.button(keys.iter().map(String::as_str));
@@ -1908,6 +1918,17 @@ mod tests {
         for want in ["Albüme git", "İndirildi: kaldır", "Sabitle", "Paylaş"] {
             assert!(l.contains(&want.to_string()), "{want}");
         }
+    }
+
+    #[test]
+    fn a_menu_opened_from_the_page_itself_has_no_entry_leading_back_to_it() {
+        let go = t("Albüme git").to_string();
+        let mut f = base("album");
+        assert!(labels(&card_menu_model(&f)).contains(&go));
+        f.here = true;
+        let m = card_menu_model(&f);
+        assert!(!labels(&m).contains(&go));
+        assert_consistent(&m);
     }
 
     #[test]

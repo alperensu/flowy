@@ -5,6 +5,7 @@
 //! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
 //! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
 
+mod add_ctl;
 mod cards_ctl;
 mod crash_ctl;
 mod dl_ctl;
@@ -419,6 +420,9 @@ pub struct PagesCtl {
     lists: HashMap<&'static str, Vec<Track>>,
     /// Açık ortak hesap listesinin satırlarıyla aynı okumadan gelen giriş kimlikleri.
     account_rows: Option<AccountRows>,
+    /// Telefon: "Bu listeye ekle" sayfası ve liste düzenleme kipi.
+    add: add_ctl::AddState,
+    edit: add_ctl::EditState,
     /// Kart kimliği → (raf şarkıları, dizin): ana sayfadaki şarkı kartları çalınır.
     card_tracks: HashMap<String, (Vec<Track>, usize)>,
     palette_targets: Vec<PaletteTarget>,
@@ -503,6 +507,11 @@ pub struct PagesCtl {
     home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
+    /// Kapağın istendiği adres ve boyut. Aynı adresin başka boydaki sonucu (satır, kart)
+    /// kapağın yerine geçmez.
+    detail_art_req: (String, u32),
+    /// Telefon: büyük liste kapağı (`phone_detail_art`).
+    phone_art: bool,
     /// Ana sayfadaki akıllı listeler ve kapakları (şarkı sayısı yetmeyenler yok).
     home_smart: Vec<SmartEntry>,
     /// Sanatçı sayfasının dinleyici sayıları (tembel yüklenir).
@@ -652,6 +661,32 @@ pub fn post_pages(f: impl FnOnce(&mut PagesCtl) + Send + 'static) {
 
 fn toast(msg: &'static str) {
     post(move |sh| sh.show_toast(msg));
+}
+
+/// Satır çıkarma bitti (depo iş parçacığında): geçmiş adımı, yenileme ve "Geri al" bildirimi.
+fn rows_removed(id: i64, result: anyhow::Result<flowy_store::PlaylistChange<Vec<PlaylistEntry>>>) {
+    match result {
+        Ok(change) => post_pages(move |p| {
+            let entries = change.value;
+            p.record_list_edit(id, change.before, change.after);
+            let count = entries.len();
+            p.refresh_playlist_after_edit(id);
+            with_shell(|sh| {
+                sh.show_undo_toast(
+                    &tn("{n} şarkı listeden çıkarıldı", count),
+                    move || {
+                        // The toast runs inside Shell's borrow; restore on the next event-loop turn.
+                        post_pages(move |p| p.restore_playlist_rows(id, entries));
+                    },
+                )
+            });
+        }),
+        Err(err) => {
+            warn(format!("listeden çıkarılamadı: {err:#}"));
+            list_edit_toast(&err, t("Şarkılar listeden çıkarılamadı"));
+            post_pages(move |p| p.refresh_playlist_after_edit(id));
+        }
+    }
 }
 
 /// Satır düzenlemesi reddedildiyse (başka cihaz listeyi değiştirdi: [`flowy_store::ListChanged`])
@@ -1042,6 +1077,8 @@ impl PagesCtl {
             game_quiet: false,
             lists: HashMap::new(),
             account_rows: None,
+            add: Default::default(),
+            edit: Default::default(),
             card_tracks: HashMap::new(),
             palette_targets: Vec::new(),
             liked: HashSet::new(),
@@ -1092,6 +1129,8 @@ impl PagesCtl {
             detail_cache: VecDeque::new(),
             artist_stats: ArtistStatsVm::default(),
             detail_art_url: String::new(),
+            detail_art_req: Default::default(),
+            phone_art: cfg!(target_os = "android"),
             home_smart: Vec::new(),
             detail_source: None,
             detail_recency: HashMap::new(),
@@ -1618,6 +1657,16 @@ impl PagesCtl {
         self.pending.remove(&k);
         if k.1 == NOW_ART_PX {
             // Tek büyük görsel: ArtCache'e girmez (küçük resimleri taşırmasın).
+            if k == self.detail_art_req {
+                match &res.buffer {
+                    Some(buf) => self.show_detail_art(Image::from_rgba8(buf.clone()), res.accent),
+                    None => {
+                        // Büyüğü alınamadı (çevrimdışı): her zamanki boy denenir.
+                        self.detail_art_req = (self.detail_art_url.clone(), LARGE_ART_PX);
+                        self.request_detail_art();
+                    }
+                }
+            }
             if k.0 != self.now_art_url {
                 return;
             }
@@ -1644,17 +1693,31 @@ impl PagesCtl {
         self.apply_art(&k.0, k.1, &img, res.accent);
     }
 
+    fn show_detail_art(&self, img: Image, accent: Option<(u8, u8, u8)>) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        d.set_art(img);
+        d.set_has_art(true);
+        if let Some(a) = accent {
+            d.set_tint(rgb(a));
+        }
+    }
+
+    fn request_detail_art(&mut self) {
+        let k = self.detail_art_req.clone();
+        if let Some(img) = self.art.get(&k) {
+            self.show_detail_art(img, None);
+        } else if let Some(t) = &self.thumbs {
+            t.request(&k.0, k.1);
+        }
+    }
+
     fn apply_art(&mut self, url: &str, px: u32, img: &Image, accent: Option<(u8, u8, u8)>) {
         let Some(ui) = self.ui() else { return };
         self.apply_panel_art(&ui, url, px, img);
         if px == LARGE_ART_PX {
-            if url == self.detail_art_url {
-                let d = ui.global::<DetailState>();
-                d.set_art(img.clone());
-                d.set_has_art(true);
-                if let Some(a) = accent {
-                    d.set_tint(rgb(a));
-                }
+            if self.detail_art_req == (url.to_string(), px) {
+                self.show_detail_art(img.clone(), accent);
             }
             return;
         }
@@ -1688,6 +1751,13 @@ impl PagesCtl {
             url,
             img,
             |r: &crate::SaveRow| &r.art_url,
+            |r, i| r.art = i,
+        );
+        fill(
+            &ui.global::<crate::AddSheet>().get_rows(),
+            url,
+            img,
+            |r: &crate::AddRow| &r.art_url,
             |r, i| r.art = i,
         );
         dl_ctl::fill_download_art(&ui, url, img);
@@ -3192,6 +3262,22 @@ impl PagesCtl {
     }
 
     /// Açık hesap listesinin "…" menüsü: yeniden adlandır, sil.
+    /// Açık sayfanın kart menüsündeki türü ve kimliği (başlıktaki "…").
+    fn detail_card(&self) -> Option<(&'static str, String)> {
+        let (page, id) = &self.route;
+        match page {
+            Page::Album => Some(("album", id.clone())),
+            Page::Playlist => match PlaylistRoute::parse(id)? {
+                PlaylistRoute::Local(n) => Some(("local", n.to_string())),
+                PlaylistRoute::Liked => Some(("liked", id.clone())),
+                PlaylistRoute::Smart(_) => Some(("smart", id.clone())),
+                PlaylistRoute::Remote(rid) => Some(("playlist", rid)),
+                PlaylistRoute::LocalLibrary | PlaylistRoute::Lan { .. } => None,
+            },
+            _ => None,
+        }
+    }
+
     fn account_list_menu(&mut self, x: f32, y: f32) {
         let Some((_, playlist)) = self.account_playlist_route() else {
             return;
@@ -3292,12 +3378,13 @@ impl PagesCtl {
         ok
     }
 
-    fn account_remove_row(&mut self, acct: &AccountRow, track: &Track) {
+    /// Çıkarma giden kutusuna yazıldıysa `true`.
+    fn account_remove_row(&mut self, acct: &AccountRow, track: &Track) -> bool {
         if !self.account_row_valid(acct, track) {
-            return;
+            return false;
         }
         let Some(service) = super::devices::service() else {
-            return;
+            return false;
         };
         match crate::account_edit::remove_entry(
             service.receiver().store(),
@@ -3308,10 +3395,12 @@ impl PagesCtl {
             Ok(()) => {
                 toast(t("Listeden çıkarıldı"));
                 self.lan_changed();
+                true
             }
             Err(msg) => {
                 toast_owned(msg);
                 self.lan_changed();
+                false
             }
         }
     }
@@ -3346,41 +3435,57 @@ impl PagesCtl {
         if acct.index != index || !self.account_row_valid(&acct, menu_track) {
             return;
         }
-        let Some(service) = super::devices::service() else {
-            return;
+        let rows_len = self.lists.get("detail").map_or(0, Vec::len);
+        let after = match action {
+            ACCT_MOVE_TOP => None,
+            ACCT_MOVE_UP if index >= 1 => index.checked_sub(2),
+            ACCT_MOVE_DOWN if index + 1 < rows_len => Some(index + 1),
+            _ => return,
         };
-        // Bir önceki/sonraki satır, aynı kimlik listesinden ve aynı dizinden alınır.
+        self.account_move_after(&acct, &current, after);
+    }
+
+    /// Doğrulanmış `acct` satırını `after` dizinindeki satırın ardına (`None`: başa) taşır.
+    /// Taşıma giden kutusuna yazıldıysa `true`.
+    fn account_move_after(
+        &mut self,
+        acct: &AccountRow,
+        current: &Track,
+        after: Option<usize>,
+    ) -> bool {
+        let Some(service) = super::devices::service() else {
+            return false;
+        };
+        // Komşu satır, aynı kimlik listesinden ve aynı dizinden alınır.
         let neighbour = |i: usize| -> Option<(String, Track)> {
             let track = self.lists.get("detail")?.get(i)?.clone();
             let (key, uid) = self.account_rows.as_ref()?.rows.get(i)?;
             (key == &track_key(&track)).then_some(())?;
             Some((uid.clone()?, track))
         };
-        let rows_len = self.lists.get("detail").map_or(0, Vec::len);
-        let after: Option<Option<(String, Track)>> = match action {
-            ACCT_MOVE_TOP => Some(None),
-            ACCT_MOVE_UP if index >= 1 => match index.checked_sub(2) {
-                Some(p) => neighbour(p).map(Some),
-                None => Some(None),
-            },
-            ACCT_MOVE_DOWN if index + 1 < rows_len => neighbour(index + 1).map(Some),
-            _ => return,
-        };
-        let Some(after) = after else {
-            toast_owned(crate::account_edit::row_changed());
-            self.lan_changed();
-            return;
+        let after = match after.map(neighbour) {
+            None => None,
+            Some(Some(row)) => Some(row),
+            Some(None) => {
+                toast_owned(crate::account_edit::row_changed());
+                self.lan_changed();
+                return false;
+            }
         };
         match crate::account_edit::move_entry(
             service.receiver().store(),
             &acct.playlist,
-            (&acct.uid, &current),
+            (&acct.uid, current),
             after.as_ref().map(|(u, t)| (u.as_str(), t)),
         ) {
-            Ok(()) => self.lan_changed(),
+            Ok(()) => {
+                self.lan_changed();
+                true
+            }
             Err(msg) => {
                 toast_owned(msg);
                 self.lan_changed();
+                false
             }
         }
     }
@@ -3516,6 +3621,7 @@ impl PagesCtl {
         self.hide_resume_chip();
         self.local_view = None;
         self.account_rows = None;
+        self.edit_reset();
         self.enrich_reset();
         self.clear_playlist_selection();
         d.set_can_pin(false);
@@ -3523,6 +3629,7 @@ impl PagesCtl {
         self.detail_pin = None;
         self.detail_meta = None;
         self.detail_art_url.clear();
+        self.detail_art_req = Default::default();
         d.set_status(0);
         d.set_title(SharedString::new());
         d.set_tracks(vec_model(Vec::new()));
@@ -3943,6 +4050,7 @@ impl PagesCtl {
             self.start_artist_stats(id, artist_title, vm.artist_subscribers, top_titles);
         }
         self.lists.insert("detail", vm.tracks);
+        self.add_refresh_marks();
         self.restore_selected(held);
         self.set_dl_target(page, id, &vm.title);
         self.sync_source_active();
@@ -3953,16 +4061,15 @@ impl PagesCtl {
         self.detail_art_url = vm.art_url.clone();
         if vm.art_url.is_empty() {
             d.set_has_art(false);
+            self.detail_art_req = Default::default();
+            return;
         }
-        if !vm.art_url.is_empty() {
-            let k = (vm.art_url, LARGE_ART_PX);
-            if let Some(img) = self.art.get(&k) {
-                d.set_art(img);
-                d.set_has_art(true);
-            } else if let Some(t) = &self.thumbs {
-                t.request(&k.0, k.1);
-            }
-        }
+        self.detail_art_req = if self.phone_art && page != Page::Artist {
+            super::phone_detail_art(&vm.art_url)
+        } else {
+            (vm.art_url, LARGE_ART_PX)
+        };
+        self.request_detail_art();
     }
 
     // --- Sanatçı dinleyici sayıları ---
@@ -4595,32 +4702,7 @@ impl PagesCtl {
         if rows.is_empty() {
             return;
         }
-        self.store(move |st| {
-            match st.remove_playlist_rows(id, &rows) {
-                Ok(change) => {
-                    post_pages(move |p| {
-                        let entries = change.value;
-                        p.record_list_edit(id, change.before, change.after);
-                        let count = entries.len();
-                        p.refresh_playlist_after_edit(id);
-                        with_shell(|sh| {
-                            sh.show_undo_toast(
-                                &tn("{n} şarkı listeden çıkarıldı", count),
-                                move || {
-                                    // The toast runs inside Shell's borrow; restore on the next event-loop turn.
-                                    post_pages(move |p| p.restore_playlist_rows(id, entries));
-                                },
-                            )
-                        });
-                    })
-                }
-                Err(err) => {
-                    warn(format!("listeden çıkarılamadı: {err:#}"));
-                    list_edit_toast(&err, t("Şarkılar listeden çıkarılamadı"));
-                    post_pages(move |p| p.refresh_playlist_after_edit(id));
-                }
-            }
-        });
+        self.store(move |st| rows_removed(id, st.remove_playlist_rows(id, &rows)));
     }
 
     fn restore_playlist_rows(&self, id: i64, entries: Vec<PlaylistEntry>) {
@@ -7353,6 +7435,7 @@ fn wire(ui: &AppWindow) {
         });
     drag_ctl::wire(ui);
     enrich_ctl::wire(ui);
+    add_ctl::wire(ui);
     ui.global::<crate::Phone>()
         .on_now_visibility(|open| with_pages(|p| p.phone_now_visibility(open)));
     let pg = ui.global::<crate::Pages>();
@@ -7521,10 +7604,7 @@ fn wire(ui: &AppWindow) {
     ps.on_close(|| with_pages(|p| p.palette_close()));
 
     let l = ui.global::<LibraryState>();
-    l.on_sidebar_matches(|title, subtitle, query| {
-        let q = query.to_lowercase();
-        title.to_lowercase().contains(&q) || subtitle.to_lowercase().contains(&q)
-    });
+    wire_list_search(ui);
     l.on_density_committed(|n| {
         with_pages(|p| {
             let n = crate::pages::settings::library_density(n.max(0) as u32);
@@ -7718,11 +7798,11 @@ fn wire(ui: &AppWindow) {
                 p.account_list_menu(x, y);
                 return;
             }
-            if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
+            if let (Some((kind, id)), Some(ui)) = (p.detail_card(), p.ui()) {
                 let d = ui.global::<DetailState>();
                 let card = CardItem {
-                    kind: "local".into(),
-                    id: n.to_string().into(),
+                    kind: kind.into(),
+                    id: id.into(),
                     title: d.get_title(),
                     pinned: d.get_pinned(),
                     ..Default::default()
@@ -8373,8 +8453,30 @@ fn pin_first(tracks: &mut Vec<Track>, pin: Track) {
     }
 }
 
+/// Listede ve kenar çubuğunda arama: büyük/küçük harf ve Türkçe I/İ fark etmez.
+fn wire_list_search(ui: &AppWindow) {
+    fn matches(title: &str, rest: &str, query: &str) -> bool {
+        let q = menu_ctl::fold(query);
+        menu_ctl::fold(title).contains(&q) || menu_ctl::fold(rest).contains(&q)
+    }
+    ui.global::<LibraryState>()
+        .on_sidebar_matches(|title, rest, query| matches(&title, &rest, &query));
+    let weak = ui.as_weak();
+    ui.global::<DetailState>().on_filter_hits(move |query, _| {
+        let Some(ui) = weak.upgrade() else { return 0 };
+        ui.global::<DetailState>()
+            .get_tracks()
+            .iter()
+            .filter(|r| matches(&r.title, &format!("{} {}", r.artist, r.album), &query))
+            .count() as i32
+    });
+}
+
 #[cfg(all(test, not(target_os = "android")))]
 mod detail_refresh_tests;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod phone_list_tests;
 
 #[cfg(test)]
 mod linked_song_tests {
