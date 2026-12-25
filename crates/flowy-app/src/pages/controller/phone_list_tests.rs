@@ -239,7 +239,7 @@ fn swiping_the_chips_moves_only_the_chips() {
         let p = chip(r, label).absolute_position();
         (p.x, p.y)
     };
-    let at = |r: &Rig| at_chip(r, "Listede ara");
+    let at = |r: &Rig| at_chip(r, "Düzenle");
     let start = at(&r);
     let y = start.1 + 22.0;
     // Eğik hareket: 100 sola, 30 aşağı.
@@ -280,12 +280,23 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
     const RENAME: &str = "Yeniden adlandır";
     const ENRICH: &str = "Listeyi zenginleştir";
     const TWINS: &str = "Yinelenenleri bul";
+    const ADD: &str = "Ekle";
+    const EDIT: &str = "Düzenle";
     const SEARCH: &str = "Listede ara";
     let r = rig(3);
     // Bütün çipler görünsün diye geniş (dikey) pencere.
     r.ui.window().set_size(LogicalSize::new(1400.0, 1900.0));
     let d = r.ui.global::<DetailState>();
-    let all = [RENAME, ENRICH, TWINS, SEARCH, "Klasör ekle", "Yeniden tara"];
+    let all = [
+        ADD,
+        EDIT,
+        RENAME,
+        ENRICH,
+        TWINS,
+        SEARCH,
+        "Klasör ekle",
+        "Yeniden tara",
+    ];
     // tür, yerel, hesaptan düzenlenebilir, sırala çipi, diğerleri
     let cases: [(&str, bool, bool, Option<&str>, &[&str]); 8] = [
         (
@@ -293,7 +304,7 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
             true,
             false,
             Some(SORT),
-            &[RENAME, ENRICH, TWINS, SEARCH],
+            &[ADD, EDIT, SEARCH, RENAME, ENRICH, TWINS],
         ),
         ("liked", false, false, Some(SORT), &[SEARCH]),
         (
@@ -304,7 +315,7 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
             &[SEARCH],
         ),
         ("lanhost", false, false, None, &[SEARCH]),
-        ("lanhost", false, true, None, &[RENAME, SEARCH]),
+        ("lanhost", false, true, None, &[ADD, EDIT, SEARCH, RENAME]),
         ("smart", false, false, None, &[SEARCH]),
         ("playlist", false, false, None, &[SEARCH]),
         (
@@ -319,6 +330,7 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
         d.set_kind(kind.into());
         d.set_local(local);
         d.set_account_edit(edit);
+        d.set_songs_edit(edit);
         r.settle();
         let ctx = format!("{kind} yerel={local} düzenle={edit}");
         match sort {
@@ -333,6 +345,13 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
         for c in all {
             assert_eq!(button(&r, c).is_some(), chips.contains(&c), "{ctx}: {c}");
         }
+        // Sırası: önce sıralama, sonra listedeki gibi.
+        let xs: Vec<f32> = sort
+            .iter()
+            .chain(chips)
+            .map(|c| chip(&r, c).absolute_position().x)
+            .collect();
+        assert!(xs.is_sorted(), "{ctx}: çip sırası {xs:?}");
         // Menü düğmesi yalnız menüsü olan listede.
         assert_eq!(
             find(&r, AccessibleRole::Button, "Diğer seçenekler")
@@ -341,6 +360,24 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
             "{ctx}: menü"
         );
     }
+    // Bilgisayar yalnız ekleme ve çıkarmayı biliyorsa ad değiştirme çipi yoktur.
+    d.set_kind("lanhost".into());
+    d.set_local(false);
+    d.set_account_edit(false);
+    d.set_songs_edit(true);
+    r.settle();
+    assert!(button(&r, ADD).is_some() && button(&r, EDIT).is_some());
+    assert!(button(&r, RENAME).is_none());
+    d.set_songs_edit(false);
+    // Boş kendi listesi: eklenebilir, düzenlenecek şarkı yoktur.
+    let rows = d.get_tracks();
+    d.set_kind("playlist".into());
+    d.set_local(true);
+    d.set_tracks(vec_model(Vec::new()));
+    r.settle();
+    assert!(button(&r, ADD).is_some() && button(&r, "Şarkı ekle").is_some());
+    assert!(button(&r, EDIT).is_none() && button(&r, SEARCH).is_none());
+    d.set_tracks(rows);
     // Sıralama seçilince çip seçili görünür.
     d.set_kind("playlist".into());
     d.set_local(true);
@@ -492,4 +529,390 @@ fn a_mosaic_keeps_its_sharp_parts_and_a_single_cover_grows() {
         crate::pages::phone_detail_art(&one).0,
         "https://lh3.googleusercontent.com/1=w800-h800-l90-rj"
     );
+}
+
+// --- Düzenleme kipi ve "Bu listeye ekle" ---
+
+/// Deposu olan yerel liste sayfası; depo işleri `run` ile elle yürütülür.
+struct Own {
+    r: Rig,
+    st: flowy_store::Store,
+    id: i64,
+}
+
+impl Own {
+    fn open(n: usize, sort: PlaylistSort) -> Own {
+        let mut r = rig(3);
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        let id = st
+            .create_playlist_with_tracks("Liste", None, &songs(n))
+            .unwrap();
+        r.ui.global::<AppState>()
+            .set_route_id(format!("local:{id}").into());
+        r.p.route_changed();
+        let mut o = Own { r, st, id };
+        o.load(sort);
+        o
+    }
+
+    /// Depodaki liste sayfaya gelir (`fetch_detail` yanıtı).
+    fn load(&mut self, sort: PlaylistSort) {
+        let sort = self.r.p.local_view.as_ref().map_or(sort, |v| v.sort);
+        self.r.p.local_view = Some(LocalPlaylistView {
+            name: "Liste".into(),
+            entries: self.st.playlist_entries(self.id).unwrap(),
+            sort,
+            rows: Vec::new(),
+        });
+        self.r.p.show_local_playlist();
+        self.r.settle();
+    }
+
+    fn run(&self) {
+        for job in self.r.jobs.try_iter() {
+            job(&self.st);
+        }
+    }
+
+    fn stored(&self) -> Vec<String> {
+        let v = self.st.playlist_tracks(self.id).unwrap();
+        v.into_iter().map(|t| t.id).collect()
+    }
+
+    fn shown(&self) -> Vec<String> {
+        self.r.p.lists["detail"]
+            .iter()
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    fn saved_sort(&self) -> Option<PlaylistSort> {
+        self.st.get(&sort_setting(self.id))
+    }
+}
+
+const BY_TITLE_DOWN: PlaylistSort = PlaylistSort {
+    field: SortField::Title,
+    descending: true,
+};
+
+fn grip(r: &Rig, title: &str) -> ElementHandle {
+    find(
+        r,
+        AccessibleRole::Slider,
+        &format!("Sırasını değiştir: {title}"),
+    )
+    .unwrap_or_else(|| panic!("tutamaç yok: {title}"))
+}
+
+fn center(h: &ElementHandle) -> (f32, f32) {
+    let (p, s) = (h.absolute_position(), h.size());
+    (p.x + s.width / 2.0, p.y + s.height / 2.0)
+}
+
+type Calls = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// Sayfadan gelen düzenleme çağrıları (kipin açılıp kapanması gerçekten uygulanır).
+fn edit_calls(r: &Rig) -> Calls {
+    let calls = Calls::default();
+    let d = r.ui.global::<DetailState>();
+    let (weak, c) = (r.ui.as_weak(), calls.clone());
+    d.on_edit_songs(move |on| {
+        c.borrow_mut().push(format!("kip {on}"));
+        weak.unwrap().global::<DetailState>().set_editing(on);
+    });
+    let c = calls.clone();
+    d.on_edit_remove(move |i, key| c.borrow_mut().push(format!("çıkar {i} {key}")));
+    let c = calls.clone();
+    d.on_edit_grab(move |i, _| c.borrow_mut().push(format!("tut {i}")));
+    let c = calls.clone();
+    d.on_edit_drop(move |gap| c.borrow_mut().push(format!("bırak {gap}")));
+    calls
+}
+
+#[test]
+fn the_edit_mode_drags_by_the_handle_removes_by_the_minus_and_keeps_its_place() {
+    let mut r = rig(60);
+    let calls = edit_calls(&r);
+    // Düzenleme hakkı bilgisayar listesindeki gibi tazelemede yerinde kalır.
+    r.ui.global::<DetailState>().set_songs_edit(true);
+    r.ui.global::<DetailState>().set_account_edit(true);
+    r.settle();
+    r.scroll(120.0);
+    let seen = r.first();
+    tap(&r, &chip(&r, "Düzenle"));
+    assert_eq!(*calls.borrow(), ["kip true"]);
+    assert_eq!(r.first(), seen, "kipe girince liste oynadı");
+    assert!(button(&r, SORT).is_none(), "düzenlerken çipler durdu");
+    assert!(button(&r, "Bitti").unwrap().size().height >= 44.0);
+    calls.borrow_mut().clear();
+
+    // Tutamaç: 1. satır iki satır aşağı. Liste kaymaz.
+    let from = center(&grip(&r, "Şarkı 001"));
+    drag(&r, from, (from.0, from.1 + 2.0 * 68.0 + 4.0));
+    assert_eq!(*calls.borrow(), ["tut 1", "bırak 4"]);
+    assert_eq!(r.first(), seen, "sürüklerken liste kaydı");
+    assert!(!open(&r));
+    calls.borrow_mut().clear();
+    // Yukarı, ilk satırın önüne.
+    let from = center(&grip(&r, "Şarkı 003"));
+    let top = center(&grip(&r, "Şarkı 000"));
+    drag(&r, from, (from.0, top.1 - 20.0));
+    assert_eq!(*calls.borrow(), ["tut 3", "bırak 0"]);
+    calls.borrow_mut().clear();
+
+    // Alt kenarda bekleyince liste kayar ve satır ekranda olmayan bir yere bırakılabilir.
+    let from = center(&grip(&r, "Şarkı 002"));
+    drag_with(&r, from, (from.0, 800.0), |_| {
+        for _ in 0..200 {
+            mock_elapsed_time(Duration::from_millis(16));
+        }
+    });
+    let got = calls.borrow().clone();
+    assert_eq!(got[0], "tut 2");
+    let gap: usize = got[1].strip_prefix("bırak ").unwrap().parse().unwrap();
+    assert!(gap > 20, "liste kaymadı: {got:?}");
+    calls.borrow_mut().clear();
+
+    // Satırın kendisinden sürüklemek listeyi kaydırır; dokunmak çalmaz.
+    let y = r.first();
+    drag(&r, (180.0, 300.0), (180.0, 500.0));
+    // Bırakınca akan kaydırma dursun.
+    for _ in 0..8 {
+        r.settle();
+    }
+    assert_ne!(r.first(), y);
+    assert!(calls.borrow().is_empty());
+
+    // Çıkarma düğmesi satırın anahtarını taşır; tazeleme kipi ve yeri bozmaz.
+    let seen = r.first();
+    r.refresh();
+    r.arrive(songs(60));
+    r.settle();
+    assert_eq!(r.first(), seen);
+    assert!(r.ui.global::<DetailState>().get_editing());
+    let n: usize = seen.0.trim_start_matches("Şarkı ").parse().unwrap();
+    tap(&r, &chip(&r, &format!("Listeden çıkar: {}", seen.0)));
+    assert_eq!(*calls.borrow(), [format!("çıkar {n} yt:v{n}")]);
+    calls.borrow_mut().clear();
+
+    // Android Geri önce kipi kapatır.
+    event(
+        &r,
+        WindowEvent::KeyPressed {
+            text: slint::platform::Key::Back.into(),
+        },
+    );
+    r.settle();
+    assert_eq!(*calls.borrow(), ["kip false"]);
+    assert_eq!(r.first(), seen);
+}
+
+/// Taşımayı bilmeyen bilgisayarın listesinde yalnız çıkarma vardır.
+#[test]
+fn a_computer_list_that_cannot_reorder_shows_no_handles() {
+    let r = rig(5);
+    let _calls = edit_calls(&r);
+    let d = r.ui.global::<DetailState>();
+    d.set_kind("lanhost".into());
+    d.set_songs_edit(true);
+    d.set_editing(true);
+    r.settle();
+    assert!(button(&r, "Listeden çıkar: Şarkı 000").is_some());
+    assert!(find(&r, AccessibleRole::Slider, "Sırasını değiştir: Şarkı 000").is_none());
+    d.set_account_edit(true);
+    r.settle();
+    grip(&r, "Şarkı 000");
+}
+
+#[test]
+fn dragging_writes_the_lists_own_order_never_the_sorted_one() {
+    let mut o = Own::open(6, BY_TITLE_DOWN);
+    assert_eq!(o.shown()[0], "v5");
+    o.r.p.edit_songs(true);
+    assert_eq!(o.shown(), ["v0", "v1", "v2", "v3", "v4", "v5"]);
+    // Hiçbir şey taşınmadan bitince eski görünüm döner, ayar yazılmaz.
+    o.r.p.edit_songs(false);
+    o.run();
+    assert_eq!(o.shown()[0], "v5");
+    assert!(o.saved_sort().is_none());
+    assert_eq!(o.stored(), ["v0", "v1", "v2", "v3", "v4", "v5"]);
+
+    o.r.p.edit_songs(true);
+    o.r.p.edit_grab(0, "yt:v0");
+    o.r.p.edit_drop(1);
+    o.run();
+    assert!(o.saved_sort().is_none(), "yerinde bırakmak ayar yazdı");
+    o.r.p.edit_grab(0, "yt:v0");
+    o.r.p.edit_drop(3);
+    let want = ["v1", "v2", "v0", "v3", "v4", "v5"];
+    assert_eq!(o.shown(), want, "satır hemen taşınmadı");
+    o.run();
+    assert_eq!(o.stored(), want);
+    assert!(matches!(o.saved_sort().unwrap().field, SortField::Added));
+    o.r.p.edit_songs(false);
+    o.load(BY_TITLE_DOWN);
+    assert_eq!(o.shown(), want);
+}
+
+#[test]
+fn a_list_that_changed_during_the_drag_is_not_written() {
+    let mut o = Own::open(4, PlaylistSort::default());
+    o.r.p.edit_songs(true);
+    o.r.p.edit_grab(3, "yt:v3");
+    // Başka bir cihaz ilk satırı sildi, liste yenilendi.
+    let first = o.st.playlist_entries(o.id).unwrap()[0].entry_ref().unwrap();
+    o.st.remove_playlist_rows(o.id, &[first]).unwrap();
+    o.load(PlaylistSort::default());
+    o.r.p.edit_drop(0);
+    o.run();
+    assert_eq!(o.stored(), ["v1", "v2", "v3"]);
+    assert!(o.r.ui.global::<DetailState>().get_editing());
+    // Eski satır anahtarıyla çıkarma da başka şarkıya dokunmaz.
+    o.r.p.edit_remove(0, "yt:v0");
+    o.run();
+    assert_eq!(o.stored(), ["v1", "v2", "v3"]);
+}
+
+#[test]
+fn quick_removals_each_take_the_row_that_was_tapped() {
+    let mut o = Own::open(6, PlaylistSort::default());
+    o.r.p.edit_songs(true);
+    // Depo yanıtı gelmeden art arda üç çıkarma.
+    o.r.p.edit_remove(1, "yt:v1");
+    o.r.p.edit_remove(1, "yt:v2");
+    o.r.p.edit_remove(3, "yt:v5");
+    assert_eq!(o.shown(), ["v0", "v3", "v4"]);
+    assert_eq!(o.r.ui.global::<DetailState>().get_tracks().row_count(), 3);
+    o.run();
+    assert_eq!(o.stored(), ["v0", "v3", "v4"]);
+    // Son şarkı da çıkınca kip kapanır.
+    let calls = edit_calls(&o.r);
+    for id in ["v0", "v3", "v4"] {
+        o.r.p.edit_remove(0, &format!("yt:{id}"));
+    }
+    o.r.settle();
+    assert_eq!(*calls.borrow(), ["kip false"]);
+}
+
+fn found(tracks: Vec<Track>) -> flowy_plugin_api::SearchResults {
+    flowy_plugin_api::SearchResults {
+        tracks,
+        albums: vec![],
+        artists: vec![],
+        playlists: vec![],
+    }
+}
+
+fn added(r: &Rig) -> Vec<(String, bool)> {
+    r.ui.global::<crate::AddSheet>()
+        .get_rows()
+        .iter()
+        .map(|x| (x.title.to_string(), x.added))
+        .collect()
+}
+
+#[test]
+fn the_add_sheet_writes_to_the_open_list_and_marks_what_is_there() {
+    use super::add_ctl::{AddTarget, membership, set_member, suggestions};
+    let mut o = Own::open(3, PlaylistSort::default());
+    let all = songs(8);
+    // Öneriler: son çalınanlar, sonra beğenilenler; aynı şarkı iki kez çıkmaz.
+    for (at, n) in [(10, 1), (20, 6), (30, 1)] {
+        o.st.record_play(&all[n], at).unwrap();
+    }
+    o.st.like_new(&[all[6].clone(), all[7].clone()]).unwrap();
+    let (tracks, recent) = suggestions(&o.st);
+    let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!((ids.as_slice(), recent), (["v1", "v6", "v7"].as_slice(), 2));
+
+    o.r.p.add_open();
+    let sheet = o.r.ui.global::<crate::AddSheet>();
+    assert!(sheet.get_open());
+    let target = AddTarget::Local(o.id);
+    let marks = membership(&o.st, &target, &tracks);
+    o.r.p.add_show(tracks, marks, Some(recent));
+    o.r.settle();
+    let sections: Vec<i32> = sheet.get_rows().iter().map(|r| r.section).collect();
+    assert_eq!(sections, [1, 0, 2]);
+    assert_eq!(
+        added(&o.r),
+        [
+            ("Şarkı 001".into(), true),
+            ("Şarkı 006".into(), false),
+            ("Şarkı 007".into(), false)
+        ]
+    );
+    // Klavye kendiliğinden açılmaz; sayfa satırları dokunulabilir boydadır.
+    let row = find(&o.r, AccessibleRole::Checkbox, "Şarkı 006, ").expect("satır");
+    assert!(row.size().height >= 48.0);
+
+    o.run();
+    // Hızlı ekle-çıkar-ekle: sonuncusu geçerlidir.
+    for _ in 0..3 {
+        o.r.p.add_toggle(1, "yt:v6");
+    }
+    assert!(added(&o.r)[1].1);
+    o.run();
+    assert_eq!(o.stored(), ["v0", "v1", "v2", "v6"]);
+    // Yoldaki üyelik okuması dokunulan satırı geri çevirmez.
+    o.r.p.add_marks_loaded(&all[6..7], &[Some(false)]);
+    assert!(added(&o.r)[1].1);
+    o.r.p.add_applied(&target, "yt:v6", 1, Ok(()), Some(false));
+    assert!(added(&o.r)[1].1, "eski işlemin sonucu yazıldı");
+    o.r.p.add_applied(&target, "yt:v6", 3, Ok(()), Some(true));
+    // Tazelemede başka yerden çıkarılan şarkının işareti kalkar.
+    o.r.p.add_marks_loaded(&all[6..7], &[Some(false)]);
+    assert!(!added(&o.r)[1].1);
+    // Listede olan şarkıya dokunmak çıkarır.
+    o.r.p.add_toggle(0, "yt:v1");
+    o.run();
+    assert_eq!(o.stored(), ["v0", "v2", "v6"]);
+    // Satır kaymışsa başka şarkı eklenmez.
+    o.r.p.add_toggle(2, "yt:v1");
+    o.run();
+    assert_eq!(o.stored(), ["v0", "v2", "v6"]);
+    // Liste arkada tazelenince sayfa açık kalır; başka sayfaya geçilince kapanır.
+    o.load(PlaylistSort::default());
+    assert!(o.r.ui.global::<crate::AddSheet>().get_open());
+    o.r.p.reset_detail(Page::Playlist, "local:99");
+    assert!(!o.r.ui.global::<crate::AddSheet>().get_open());
+    assert!(added(&o.r).is_empty());
+    set_member(&o.st, &target, &all[0], false).unwrap();
+    assert_eq!(o.stored(), ["v2", "v6"]);
+}
+
+#[test]
+fn late_results_never_move_a_row_the_user_has_touched() {
+    let mut o = Own::open(1, PlaylistSort::default());
+    let all = songs(9);
+    o.r.p.add_open();
+    o.r.p.add_edited("şarkı");
+    let none = |n: usize| vec![Some(false); n];
+    // Kendi şarkıların önce gelir; dokunulmadıysa ağ sonucu yerine geçer.
+    o.r.p.add_found(all[2..4].to_vec(), none(2), false);
+    o.r.p.add_found(all[4..6].to_vec(), none(2), true);
+    let names = |o: &Own| -> Vec<String> { added(&o.r).into_iter().map(|x| x.0).collect() };
+    assert_eq!(names(&o), ["Şarkı 004", "Şarkı 005"]);
+    o.r.p.add_toggle(1, "yt:v5");
+    o.r.p.add_found(all[5..8].to_vec(), none(3), true);
+    assert_eq!(
+        names(&o),
+        ["Şarkı 004", "Şarkı 005", "Şarkı 006", "Şarkı 007"]
+    );
+    // Yazılamayan şarkı gösterilmez.
+    o.r.p.add_edited("başka");
+    assert!(names(&o).is_empty());
+    let sheet = o.r.ui.global::<crate::AddSheet>();
+    assert_eq!(sheet.get_status(), 1);
+    o.r.p
+        .add_found(all[..2].to_vec(), vec![None, Some(true)], true);
+    assert_eq!(names(&o), ["Şarkı 001"]);
+    // Eski sorgunun yanıtı yok sayılır, sonuçsuz arama bunu söyler.
+    o.r.p.add_edited("yok");
+    o.r.p.add_results(0, found(all.clone()), true);
+    o.run();
+    assert!(names(&o).is_empty());
+    o.r.p.add_found(vec![], vec![], true);
+    assert_eq!(sheet.get_status(), 3);
 }

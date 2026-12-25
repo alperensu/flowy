@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use flowy_app::{
-    AppState, AppWindow, ArtistLink, DetailState, LibraryState, NowPlayingView, Page, Phone,
-    Settings, TrackRow,
+    AddRow, AddSheet, AppState, AppWindow, ArtistLink, DetailState, LibraryState, NowPlayingView,
+    Page, Phone, Settings, TrackRow,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use image::RgbaImage;
@@ -193,6 +193,8 @@ impl Rig {
         d.set_filter_query("".into());
         d.set_local(kind == "playlist");
         d.set_account_edit(false);
+        d.set_songs_edit(false);
+        d.set_editing(false);
         d.set_can_pin(matches!(kind, "playlist" | "album"));
         d.set_dl_visible(kind != "smart");
         d.set_dl_state(0);
@@ -203,6 +205,23 @@ impl Rig {
         d.set_tracks(model(self.rows(n)));
         d.set_status(1);
         self.settle();
+    }
+
+    /// "Bu listeye ekle" satırları; `added` işaretli sıralar, `sections` (satır, bölüm).
+    fn add_rows(&self, from: usize, n: usize, added: &[usize], sections: &[(usize, i32)]) {
+        let rows = self.rows(from + n).into_iter().skip(from).enumerate();
+        let rows = rows
+            .map(|(i, r)| AddRow {
+                key: r.key,
+                title: r.title,
+                artist: r.artist,
+                art: r.art,
+                art_url: r.art_url,
+                added: added.contains(&i),
+                section: sections.iter().find(|s| s.0 == i).map_or(0, |s| s.1),
+            })
+            .collect();
+        self.ui.global::<AddSheet>().set_rows(model(rows));
     }
 
     fn scroll(&self, down: f32) {
@@ -402,6 +421,7 @@ fn phone_list_page_in_every_state() {
             48,
         );
         d.set_account_edit(edit);
+        d.set_songs_edit(edit);
         d.set_can_pin(false);
     };
     liked();
@@ -424,8 +444,51 @@ fn phone_list_page_in_every_state() {
     d.set_message("Bağlantı kurulamadı.".into());
     r.shot("16-hata");
 
+    // --- Bu listeye ekle, düzenleme ---
+    let sheet = r.ui.global::<AddSheet>();
+    let add = |shot: [&str; 3]| {
+        sheet.set_list_name(d.get_title());
+        sheet.set_query("".into());
+        sheet.set_status(0);
+        r.add_rows(0, 12, &[1, 4], &[(0, 1), (5, 2)]);
+        sheet.set_open(true);
+        r.shot(shot[0]);
+        if !shot[1].is_empty() {
+            sheet.set_query("kıyı".into());
+            sheet.set_rows(model(Vec::new()));
+            sheet.set_status(1);
+            r.shot(&format!("{}-araniyor", shot[1]));
+            sheet.set_status(0);
+            r.add_rows(1, 7, &[0, 3], &[]);
+            r.shot(shot[1]);
+            sheet.set_rows(model(Vec::new()));
+            sheet.set_status(4);
+            r.shot(shot[2]);
+        }
+        sheet.set_open(false);
+    };
+    own(124);
+    add(["40-ekle-oneriler", "41-ekle-sonuclar", "42-ekle-aranamadi"]);
+    d.set_editing(true);
+    r.shot("43-duzenle-ustte");
+    r.scroll(420.0);
+    r.shot("44-duzenle");
+    r.drag((390.0, 330.0), (390.0, 520.0), "45-duzenle-suruklerken");
+    d.set_editing(false);
+    computer(true);
+    r.shot("46-bilgisayar-listesi-cipler");
+    d.set_account_edit(false);
+    d.set_editing(true);
+    r.scroll(420.0);
+    r.shot("47-bilgisayar-listesi-yalniz-cikarma");
+
     // --- 360 dp ---
     r.size(720, 1280, 2.0);
+    own(124);
+    add(["48-360dp-ekle", "", ""]);
+    d.set_editing(true);
+    r.scroll(300.0);
+    r.shot("49-360dp-duzenle");
     own(124);
     r.fits("360", SORT);
     r.shot("20-360dp-kendi-liste");
@@ -450,6 +513,14 @@ fn phone_list_page_in_every_state() {
     r.shot("31-acik-tema");
     r.scroll(1200.0);
     r.shot("32-acik-tema-kaydirilmis");
+    d.set_editing(true);
+    r.shot("35-acik-tema-duzenle");
+    d.set_editing(false);
+    d.set_filter_open(true);
+    d.set_filter_query("mira".into());
+    r.shot("36-acik-tema-arama");
+    own(124);
+    add(["37-acik-tema-ekle", "", ""]);
     r.ui.global::<Settings>().set_light_theme(false);
     r.size(2400, 1080, 2.625);
     own(124);
