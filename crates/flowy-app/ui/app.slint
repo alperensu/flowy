@@ -1,6 +1,6 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
-import { Theme, Motion, Settings, Animations, Phone } from "theme.slint";
+import { Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
 import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, SaveSheet, OptionSheet } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -85,7 +85,13 @@ export component AppWindow inherits Window {
     changed phone-layout => { Phone.active = self.phone-layout; }
     property <bool> landscape: root.phone-layout && root.width > root.height;
     changed landscape => { Phone.landscape = self.landscape; }
-    init => { root.update-widget-palette(); Phone.active = root.phone-layout; Phone.landscape = root.landscape; }
+    init => {
+        root.update-widget-palette();
+        Phone.active = root.phone-layout;
+        Phone.landscape = root.landscape;
+        Keyboard.height = root.kb-open;
+        Keyboard.top-inset = root.safe-top;
+    }
     changed palette-is-light => { root.update-widget-palette(); }
 
     property <bool> phone: Phone.active;
@@ -95,6 +101,17 @@ export component AppWindow inherits Window {
     // Yatayda kesik/çentik ve gezinme çubuğu yanlardadır.
     property <length> safe-left: root.phone ? root.safe-area-insets.left : 0px;
     property <length> safe-right: root.phone ? root.safe-area-insets.right : 0px;
+    // Ekran klavyesi: Android pencereyi küçültmez (kenardan kenara), klavyenin kapladığı alan pencere
+    // özelliklerinden gelir ve tek yerden `Keyboard` globaline yazılır; alt sayfalar, pencereler
+    // ve sayfa alanı oradan okur. Masaüstünde hep 0.
+    property <length> kb-inset: root.phone ? Keyboard.inset-from(root.height, root.virtual-keyboard-position.y, root.virtual-keyboard-size.height) : 0px;
+    // Android 11 öncesinde klavye alanı görünür çerçeveden tahmin edilir ve klavye kapalıyken gezinme
+    // çubuğu kadar çıkabilir: gezinme boşluğunu aşmayan değer klavye sayılmaz.
+    property <length> kb-open: root.kb-inset > root.safe-bottom ? root.kb-inset : 0px;
+    changed kb-open => { Keyboard.height = self.kb-open; }
+    changed safe-top => { Keyboard.top-inset = self.safe-top; }
+    // Sayfa alanının klavye tarafından örtülen kısmı (alt gezinme ve mini çalar zaten altta durur).
+    property <length> kb-extra: root.phone ? max(0px, Keyboard.height - root.bar-h - root.together-h) : 0px;
     property <length> rail-w: root.phone && root.landscape ? Phone.rail-w : 0px;
     property <length> inset: root.phone ? 0px : Theme.sp-12;
     property <bool> compact: root.width < 1100px;
@@ -557,7 +574,8 @@ export component AppWindow inherits Window {
             x: root.content-x;
             y: root.top-y;
             width: root.width - root.content-x - root.content-right - root.panel-slot;
-            height: root.top-h;
+            // Klavye açıkken sayfa alanı klavyenin üstünde biter: alttaki alanlar kaydırılıp görünür olur.
+            height: root.top-h - root.kb-extra;
             page: AppState.page;
 
             // Sayfa yalnız görünürken var: gizli sayfaların bileşenleri, dokuları ve
@@ -689,7 +707,7 @@ export component AppWindow inherits Window {
             x: root.phone && !AppState.queue-open ? root.width + 8px : root.width - self.w - root.inset;
             y: root.top-y + (!root.phone && !AppState.queue-open ? 200px : 0px);
             width: self.w;
-            height: root.phone ? root.height - root.safe-top - root.safe-bottom : root.top-h;
+            height: root.phone ? root.height - root.safe-top - Keyboard.bottom(root.safe-bottom, Keyboard.height) : root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
             visible: !NowState.fullscreen && self.opacity > 0.001;
             animate x { duration: Motion.panels; easing: Motion.spring; }

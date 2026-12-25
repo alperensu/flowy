@@ -1,6 +1,9 @@
-import { Theme } from "theme.slint";
+import { Theme, Keyboard, Phone, Animations } from "theme.slint";
 import { LyricsPanel } from "pages/lyrics_panel.slint";
-export { NowState } from "state.slint";
+import { BottomSheet } from "components/sheet.slint";
+import { Dialog } from "components/overlays.slint";
+export { NowState, DialogState } from "state.slint";
+export { Keyboard, Phone, Animations }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): sözler paneli (başlık,
 // Enstrüman sekmesi) tek başına, başsız çizim ve yerleşim ölçümü için.
@@ -8,4 +11,56 @@ export component LyricsHarness inherits Window {
     in property <bool> large;
     background: Theme.bg;
     LyricsPanel { large: root.large; }
+}
+
+// Ekran klavyesi testi: alt sayfa (`dialog` kapalı) ya da ad girme penceresi (`dialog` açık),
+// pencere boyu ve `Keyboard.height` testten verilir. "alan" ve "düğme" alt sayfanın içeriğidir.
+export component KeyboardHarness inherits Window {
+    in property <bool> dialog;
+    in property <length> top-inset: 24px;
+    in property <length> bottom-inset: 0px;
+    in property <length> content-h: 160px;
+    background: Theme.bg;
+    init => {
+        Phone.active = true;
+        Animations.menus = false;
+    }
+    if !root.dialog: sheet := BottomSheet {
+        width: root.width;
+        height: root.height;
+        top-inset: root.top-inset;
+        bottom-inset: root.bottom-inset;
+        content-h: root.content-h;
+        label: "Yeni çalma listesi";
+        // Gerçek alt sayfalardaki gibi: kalan yeri dolduran, sığmazsa kayan gövde.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            accessible-role: list;
+            accessible-label: "gövde";
+            Flickable {
+                content-height: root.content-h;
+                Rectangle {
+                    y: 0px;
+                    height: root.content-h;
+                    Rectangle {
+                        y: 8px;
+                        height: 56px;
+                        accessible-role: text-input;
+                        accessible-label: "alan";
+                    }
+                    Rectangle {
+                        y: root.content-h - 48px;
+                        height: 48px;
+                        accessible-role: button;
+                        accessible-label: "düğme";
+                    }
+                }
+            }
+        }
+    }
+    if root.dialog: Dialog {
+        width: root.width;
+        height: root.height;
+    }
 }

@@ -1,6 +1,6 @@
 import { JellyPopup } from "jelly_popup.slint";
-import { Theme, Motion, Animations, Phone } from "../theme.slint";
-import { BottomSheet } from "sheet.slint";
+import { Theme, Motion, Animations, Phone, Keyboard } from "../theme.slint";
+import { BottomSheet, KeyboardScroll } from "sheet.slint";
 import { MenuState, DialogState, DialogRow, FeedbackState, Pages, MenuEntry, SaveSheet } from "../state.slint";
 import { ListView } from "autoscroll.slint";
 import { KeyFocus } from "focus.slint";
@@ -631,6 +631,18 @@ export component Dialog inherits Rectangle {
     out property <length> panel-height: box.height;
     property <bool> shown: Animations.menus-ms == 0;
     init => { root.shown = true; }
+    // Alttan giriş kayması (yalnız bu canlandırılır; klavye yüksekliği `y`yi doğrudan izler).
+    property <length> slide: root.shown ? 0px : box.height;
+    animate slide { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+    // Alt köşe yuvarlaması için ek pay; klavye altı kapladığında gerekmez.
+    property <length> tail: Phone.active ? max(0px, 28px - Keyboard.height) : 0px;
+    // Klavye açıkken alt köşe yuvarlaması klavyenin arkasında kalır (üstünde karartma görünmesin).
+    property <length> sink: Phone.active ? min(28px, Keyboard.height) : 0px;
+    // Yatayda klavyenin üstünde az yer kalır: tutamaç gizlenir, boşluklar daralır; o da yetmiyorsa
+    // başlık gizlenir ki metin kutusu ve düğmeler birlikte görünsün.
+    property <length> room: root.height - Keyboard.height - Keyboard.top-inset;
+    property <bool> tight: Phone.active && Keyboard.height > 0px && root.room < 260px;
+    property <bool> cramped: root.tight && root.room < 160px;
     background: root.shown ? #00000080 : #00000000;
     animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
@@ -669,12 +681,13 @@ export component Dialog inherits Rectangle {
             }
             origin-x: self.initial-x;
             origin-y: self.initial-y;
-            height: col.preferred-height + (Phone.active ? 28px : 0px);
+            // Telefon: klavye açıkken sayfa klavyenin üstüne çıkar (alt boşluk klavyeyle yer değiştirir,
+            // eklenmez); durum çubuğunu aşacak kadar uzunsa gövde kendi içinde kayar.
+            height: Phone.active ? min(col.preferred-height + root.tail, root.height - Keyboard.top-inset - Keyboard.height + root.sink) : col.preferred-height;
             x: Phone.active ? 0px : (root.width - self.width) / 2 + self.offset-x;
             y: Phone.active
-                ? root.height - self.height + (root.shown ? 0px : self.height)
+                ? root.height - self.height - Keyboard.height + root.sink + root.slide
                 : (root.height - self.height) / 2 + self.offset-y;
-            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
             border-radius: Phone.active ? 28px : Theme.r-panel;
             background: Theme.surface;
             border-width: 1px;
@@ -685,11 +698,14 @@ export component Dialog inherits Rectangle {
 
             TouchArea { }
 
+            KeyboardScroll {
+                body-h: col.preferred-height;
             col := VerticalLayout {
-                padding: Theme.sp-24;
-                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
-                spacing: Theme.sp-16;
-                if Phone.active: Rectangle {
+                height: max(self.preferred-height, parent.height);
+                padding: root.cramped ? Theme.sp-8 : root.tight ? Theme.sp-12 : Theme.sp-24;
+                padding-bottom: (root.cramped ? Theme.sp-8 : root.tight ? Theme.sp-12 : Theme.sp-24) + (Phone.active ? 28px : 0px);
+                spacing: root.tight ? Theme.sp-8 : Theme.sp-16;
+                if Phone.active && !root.tight: Rectangle {
                     height: 4px;
                     Rectangle {
                         width: 32px;
@@ -698,7 +714,7 @@ export component Dialog inherits Rectangle {
                         background: Theme.text.with-alpha(0.3);
                     }
                 }
-                Text {
+                if !root.cramped: Text {
                     text: DialogState.title;
                     font-family: Theme.font-display;
                     font-size: Theme.fs-20;
@@ -831,6 +847,7 @@ export component Dialog inherits Rectangle {
                     }
                 }
             }
+            }
         }
     }
 }
@@ -939,6 +956,10 @@ component FeedbackTextArea inherits FocusScope {
 export component FeedbackDialog inherits Rectangle {
     // Telefon: alttan kayan alt sayfa girişi (hareket kapalıyken anında).
     property <bool> sheet-in: Animations.menus-ms == 0;
+    property <length> slide: root.sheet-in ? 0px : box.height;
+    animate slide { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+    property <length> tail: Phone.active ? max(0px, 28px - Keyboard.height) : 0px;
+    property <length> sink: Phone.active ? min(28px, Keyboard.height) : 0px;
     Timer {
         interval: 16ms;
         running: !root.sheet-in && Animations.menus-ms > 0;
@@ -961,10 +982,9 @@ export component FeedbackDialog inherits Rectangle {
 
         box := JellyPopup {
             width: Phone.active ? root.width : min(440px, root.width - 64px);
-            height: col.preferred-height + (Phone.active ? 28px : 0px);
+            height: Phone.active ? min(col.preferred-height + root.tail, root.height - Keyboard.top-inset - Keyboard.height + root.sink) : col.preferred-height;
             x: Phone.active ? 0px : (root.width - self.width) / 2;
-            y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
-            animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
+            y: Phone.active ? root.height - self.height - Keyboard.height + root.sink + root.slide : (root.height - self.height) / 2;
             border-radius: Phone.active ? 28px : Theme.r-panel;
             background: Theme.surface;
             border-width: 1px;
@@ -975,9 +995,12 @@ export component FeedbackDialog inherits Rectangle {
 
             TouchArea { }
 
+            KeyboardScroll {
+                body-h: col.preferred-height;
             col := VerticalLayout {
+                height: max(self.preferred-height, parent.height);
                 padding: Theme.sp-24;
-                padding-bottom: Phone.active ? Theme.sp-24 + 28px : Theme.sp-24;
+                padding-bottom: Theme.sp-24 + (Phone.active ? 28px : 0px);
                 spacing: Theme.sp-16;
                 Text {
                     text: FeedbackState.prompt ? @tr("Flowy deneyimin nasıl?") : @tr("Geri bildirim gönder");
@@ -1084,6 +1107,7 @@ export component FeedbackDialog inherits Rectangle {
                         clicked => { FeedbackState.submit(); }
                     }
                 }
+            }
             }
         }
     }

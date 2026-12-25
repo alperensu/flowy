@@ -1,4 +1,4 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Keyboard } from "../theme.slint";
 
 // Telefon alt sayfası (bağlam menüsü, "Kaydedildiği çalma listesi"). Karartma solarak gelir,
 // panel alttan kayar; karartmaya dokunmak, tutamaçtan aşağı sürüklemek (parmağı izler, eşikte
@@ -6,6 +6,9 @@ import { Theme, Motion, Animations } from "../theme.slint";
 // canlandırılır; hareket kapalıyken (Animations) hepsi anında olur.
 // Kullanım: içerik `@children` ile gelir; `content-h` içeriğin yüksekliğidir (panel bunu
 // pencerenin %78'ine kadar kullanır, fazlası içerikte kayar).
+// Ekran klavyesi (`Keyboard.height`): panel klavyenin üstüne çıkar, alt boşluk `max(gezinme, klavye)`
+// olur (gezinme çubuğu iki kez eklenmez), klavyeyle birlikte yumuşakça yükselir ve iner. Klavye
+// açıkken panel durum çubuğu boşluğuna kadar uzayabilir; sığmayan içerik kendi içinde kayar.
 export component BottomSheet inherits Rectangle {
     in property <length> top-inset: 0px;
     in property <length> bottom-inset: 0px;
@@ -18,12 +21,24 @@ export component BottomSheet inherits Rectangle {
 
     // 28 dp köşe yarıçapı, 32x4 dp tutamaç, 48 dp tutamaç bölgesi (Material 3).
     property <length> head-h: 40px;
-    out property <length> panel-h: min(root.content-h + root.head-h + root.bottom-inset, (root.height - root.top-inset) * 0.78);
+    // Alt boşluk: klavye kapalıyken gezinme boşluğu, açıkken klavyenin yüksekliği.
+    out property <length> eff-bottom: Keyboard.bottom(root.bottom-inset, Keyboard.height);
+    property <length> max-h: Keyboard.height > 0px ? root.height - root.top-inset : (root.height - root.top-inset) * 0.78;
+    out property <length> panel-h: min(root.content-h + root.head-h + root.eff-bottom, root.max-h);
+    // Panelin üst kenarı (testler ve yerleşim ölçümü için).
+    out property <length> panel-y: panel.y;
     property <bool> entered: Animations.menus-ms == 0;
     property <bool> leaving: false;
     property <length> drag-y: 0px;
     property <length> start-y: 0px;
     property <bool> dragging: handle.pressed;
+    // İçerik boyu değişince (alt menü) panel yumuşakça büyür/küçülür; klavye açıkken gecikmesiz.
+    property <length> shown-h: root.panel-h;
+    animate shown-h { duration: Keyboard.height > 0px ? 0ms : Motion.menus; easing: Motion.ease; }
+    // Giriş/çıkış kayması ve sürükleme payı: yalnız bu canlandırılır. Klavye yüksekliği doğrudan
+    // `y`yi değiştirir (Android her karede verir), böylece panel klavyeyi gecikmeden izler.
+    property <length> off: (root.entered && !root.leaving ? 0px : root.shown-h) + root.drag-y;
+    animate off { duration: root.dragging ? 0ms : Motion.menus; easing: root.leaving ? Motion.exit : Motion.enter; }
 
     accessible-role: none;
 
@@ -63,9 +78,8 @@ export component BottomSheet inherits Rectangle {
     panel := Rectangle {
         x: 0px;
         width: root.width;
-        height: root.panel-h;
-        y: root.height - self.height + (root.entered && !root.leaving ? 0px : self.height) + root.drag-y;
-        animate y { duration: root.dragging ? 0ms : Motion.menus; easing: root.leaving ? Motion.exit : Motion.enter; }
+        height: root.shown-h;
+        y: root.height - self.height + root.off;
         background: Theme.popup;
         // Üst köşeler yuvarlak, alt kenar ekranın dışında kalır.
         border-radius: 28px;
@@ -77,7 +91,7 @@ export component BottomSheet inherits Rectangle {
 
         // Alt köşe yuvarlaması görünmesin: panel alttan 28 px taşar.
         VerticalLayout {
-            padding-bottom: root.bottom-inset;
+            padding-bottom: root.eff-bottom;
             Rectangle {
                 height: root.head-h;
                 Rectangle {
@@ -111,4 +125,13 @@ export component BottomSheet inherits Rectangle {
             @children
         }
     }
+}
+
+// Alta yaslı pencerelerin (adlandırma, geri bildirim...) gövdesi: klavye ya da yatay ekran yüzünden
+// sığmazsa dikey kayar; odaktaki metin kutusu görünür alana kaydırılır.
+// Kullanım: `KeyboardScroll { body-h: col.preferred-height; col := VerticalLayout { ... } }`.
+export component KeyboardScroll inherits Flickable {
+    in property <length> body-h;
+    content-width: self.width;
+    content-height: max(root.body-h, self.height);
 }

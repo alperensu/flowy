@@ -242,6 +242,25 @@ export global Motion {
 
 // Telefon kabuğu (yalnız Android derlemesinde `enabled` Rust'tan açılır; masaüstü hiç etkilenmez).
 // `active` = enabled && pencere ~600 mantıksal pikselden dar.
+// Ekran klavyesi (yalnız telefon): pencerenin alt kenarından klavyenin üst kenarına kadar kapladığı
+// yükseklik. Pencere kenardan kenara çizildiği için Android pencereyi küçültmez; alt sayfalar,
+// pencereler ve sayfa alanı bu tek değerden yukarı çekilir. Klavye gezinme çubuğunun üstünü de
+// kapladığı için alt boşluk `max(gezinme, klavye)` alınır, ikisi toplanmaz. Masaüstünde hep 0.
+// `app.slint` pencerenin `virtual-keyboard-*` değerlerinden besler (Android'de insetler animasyonla gelir).
+export global Keyboard {
+    in-out property <length> height: 0px;
+    // Durum çubuğu boşluğu: klavye açıkken yükselen panel bunun üstüne çıkmaz.
+    in-out property <length> top-inset: 0px;
+    // Pencere yüksekliği, klavye bölgesinin üst kenarı ve yüksekliği (pencere koordinatı) -> alttan kapladığı yükseklik.
+    public pure function inset-from(win-h: length, kb-y: length, kb-h: length) -> length {
+        return kb-h > 0px ? max(0px, win-h - kb-y) : 0px;
+    }
+    // Alta yaslı panelin alt boşluğu: normalde gezinme boşluğu, klavye açıkken klavye yüksekliği.
+    public pure function bottom(safe: length, kb: length) -> length {
+        return max(safe, kb);
+    }
+}
+
 export global Phone {
     in-out property <bool> enabled: false;
     in-out property <bool> active: false;
