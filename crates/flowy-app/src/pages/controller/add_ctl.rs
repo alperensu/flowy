@@ -180,6 +180,7 @@ impl PagesCtl {
             return;
         };
         let Some(ui) = self.ui() else { return };
+        self.enrich_drop_suggestions(false);
         self.add.target = Some(target);
         self.add.pending.clear();
         let s = ui.global::<AddSheet>();
@@ -491,6 +492,8 @@ impl PagesCtl {
         }
         d.set_filter_query("".into());
         d.set_filter_open(false);
+        // Düzenlerken yalnız listenin satırları görünür.
+        self.enrich_dismiss();
         d.set_editing(true);
         // Ada ya da sanatçıya göre dizilmiş görünümde sürüklemek yanlış sıra yazardı: düzenlerken
         // listenin kendi sırası gösterilir. Kayıtlı sıralama ancak bir satır taşınınca değişir.

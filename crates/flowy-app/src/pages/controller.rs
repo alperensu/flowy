@@ -1901,6 +1901,7 @@ impl PagesCtl {
             }
             self.pending.clear();
             self.close_menu();
+            self.enrich_drop_suggestions(true);
         }
         match route.0 {
             Page::Home => self.load_home(false),

@@ -289,6 +289,20 @@ impl PagesCtl {
         self.enrich_reset_view();
     }
 
+    /// Boş listeye başlama önerisi bırakılır (Ekle yaprağı açıldı ya da sayfadan çıkıldı): yoksa
+    /// yeni eklenen şarkıların üstünde durup onları aşağı iter. İstenen zenginleştirme kalır.
+    /// `left`: sayfadan çıkıldı; liste hâlâ boşsa dönüşte yeniden önerilir.
+    pub(super) fn enrich_drop_suggestions(&mut self, left: bool) {
+        let Some(ui) = self.ui() else { return };
+        let e = ui.global::<EnrichState>();
+        if e.get_status() != 0 && !e.get_enrich() {
+            self.enrich_dismiss();
+            if left {
+                self.enrich.auto_for = None;
+            }
+        }
+    }
+
     fn enrich_reset_view(&self) {
         if let Some(ui) = self.ui() {
             set_status(&ui, 0, Mode::Suggest, "");

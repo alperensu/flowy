@@ -824,6 +824,26 @@ fn found(tracks: Vec<Track>) -> flowy_plugin_api::SearchResults {
     }
 }
 
+/// Boş listeye başlama önerisi yeni şarkıların üstünde kalmaz; istenen zenginleştirme kalır.
+#[test]
+fn suggestions_step_aside_when_adding_or_editing() {
+    let mut o = Own::open(3, PlaylistSort::default());
+    let ui = o.r.ui.clone_strong();
+    let e = ui.global::<crate::EnrichState>();
+    e.set_enrich(false);
+    e.set_status(2);
+    o.r.p.add_open();
+    assert_eq!(e.get_status(), 0);
+    o.r.p.add_closed();
+    e.set_enrich(true);
+    e.set_status(2);
+    o.r.p.add_open();
+    assert_eq!(e.get_status(), 2);
+    o.r.p.add_closed();
+    o.r.p.edit_songs(true);
+    assert_eq!(e.get_status(), 0);
+}
+
 fn added(r: &Rig) -> Vec<(String, bool)> {
     r.ui.global::<crate::AddSheet>()
         .get_rows()
