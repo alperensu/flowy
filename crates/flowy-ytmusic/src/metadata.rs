@@ -4,7 +4,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use flowy_plugin_api::{
     Album, Artist, ArtistSummary, ErrorKind, HomeShelf, Lyrics, LyricsProvider, MediaItem,
-    MetadataProvider, Playlist, ProviderError, ProviderResult, SearchResults, Track, with_timeout,
+    MetadataProvider, Playlist, ProviderError, ProviderResult, ReleasePage, SearchResults, Track,
+    with_timeout,
 };
 
 use rustypipe::model::{MusicSearchResult, TrackItem};
@@ -375,6 +376,43 @@ impl MetadataProvider for YtMusic {
         }
         let a = self.run(self.query().music_artist(id, false)).await?;
         Ok(map_music_artist(&a))
+    }
+
+    async fn artist_releases(&self, id: &str, page: Option<&str>) -> ProviderResult<ReleasePage> {
+        if id.trim().is_empty() {
+            return Err(empty_id("sanatçı"));
+        }
+        // Tek sayfa ister: kitaplığın hazır yöntemi yüzlerce yayını tek seferde topladığı için
+        // zaman sınırını aşıyor. Sonraki sayfalar ilk yanıtın ziyaretçi kimliğini ister.
+        let q = self.query().lang(rustypipe::param::Language::En);
+        let (visitor, body, name) = match page {
+            None => (
+                self.run(q.get_visitor_data(false)).await?,
+                serde_json::json!({
+                    "browseId": format!("MPAD{id}"),
+                    "params": RELEASES_NEWEST_FIRST,
+                }),
+                None,
+            ),
+            Some(token) => {
+                let t = ReleaseToken::parse(token).ok_or_else(|| {
+                    ProviderError::new(ErrorKind::Other, "diskografi sayfa anahtarı geçersiz")
+                })?;
+                (
+                    t.visitor,
+                    serde_json::json!({ "continuation": t.continuation }),
+                    Some(t.artist),
+                )
+            }
+        };
+        let raw = self
+            .run(q.visitor_data(visitor.clone()).raw(
+                rustypipe::client::ClientType::DesktopMusic,
+                "browse",
+                &body,
+            ))
+            .await?;
+        parse_release_page(&raw, id, &visitor, name.as_deref())
     }
 
     async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {

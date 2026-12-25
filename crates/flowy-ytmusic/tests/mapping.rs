@@ -1,4 +1,4 @@
-use flowy_plugin_api::{ErrorKind, ProviderError};
+use flowy_plugin_api::{AlbumKind, ErrorKind, ProviderError};
 use flowy_ytmusic::mapping::*;
 use flowy_ytmusic::{PROVIDER_ID, normalize_query};
 use rustypipe::model::{AlbumItem, ArtistItem, MusicItem, TrackItem};
@@ -532,4 +532,64 @@ fn token_count_is_capped() {
         .join(" ");
     let r = merge_ranked(&long, vec![mk("s", &long, "A")], vec![mk("v", &long, "B")]);
     assert_eq!(r.len(), 2); // no panic / blow-up; different artists are both kept
+}
+
+#[test]
+fn release_page_keeps_the_source_order_kind_and_year() {
+    let raw = include_str!("fixtures/releases_page.json");
+    let p = parse_release_page(raw, "UCa", "ilk", None).unwrap();
+    assert!(p.ordered);
+    assert_eq!(p.next, None);
+    assert_eq!(p.releases.len(), 16);
+    let first = &p.releases[0];
+    assert_eq!((first.title.as_str(), first.year), ("Amor", Some(2026)));
+    assert_eq!(first.kind, Some(AlbumKind::Single));
+    assert_eq!(first.artists[0].name, "Adamlar");
+    assert_eq!(first.artists[0].id.as_deref(), Some("UCa"));
+    assert_eq!(first.thumbnails.last().unwrap().width, 544);
+    assert_eq!(p.releases[4].kind, Some(AlbumKind::Album));
+    assert_eq!(p.releases[5].kind, Some(AlbumKind::Ep));
+    // Ana bloktan sonra gelen remiksler yeniden yeni bir yılla başlar; sıra bozulmaz.
+    assert_eq!(p.releases[11].year, Some(2014));
+    assert_eq!(p.releases[12].year, Some(2025));
+}
+
+#[test]
+fn release_continuation_carries_the_visitor_and_artist() {
+    let raw = include_str!("fixtures/releases_continuation.json");
+    let p = parse_release_page(raw, "UCa", "ilk", Some("Armin van Buuren")).unwrap();
+    assert_eq!(p.releases.len(), 3);
+    assert_eq!(p.releases[0].artists[0].name, "Armin van Buuren");
+    let token: Vec<String> = serde_json::from_str(p.next.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        token,
+        ["ZIYARETCI_ORNEK", "DEVAM_ORNEK_2", "Armin van Buuren"]
+    );
+}
+
+#[test]
+fn release_error_message_is_not_an_empty_discography() {
+    // YouTube hatayı 200 yanıtında ileti olarak döndürür.
+    let raw = json!({"contents": {"messageRenderer": {"subtext": "Something went wrong"}}});
+    assert!(parse_release_page(&raw.to_string(), "UCa", "v", None).is_err());
+    let empty = json!({"continuationContents": {"gridContinuation": {"items": []}}});
+    assert!(parse_release_page(&empty.to_string(), "UCa", "v", Some("A")).is_err());
+    assert!(parse_release_page("{", "UCa", "v", None).is_err());
+}
+
+#[test]
+fn unknown_release_kind_and_year_stay_empty() {
+    let raw = json!({"contents": {"gridRenderer": {"items": [
+        {"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": "Ad"}]},
+            "subtitle": {"runs": [{"text": "Audiobook"}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_1"}}}},
+        {"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": "Liste"}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL1"}}}}
+    ]}}});
+    let p = parse_release_page(&raw.to_string(), "UCa", "v", None).unwrap();
+    assert_eq!(p.releases.len(), 1);
+    assert_eq!((p.releases[0].kind, p.releases[0].year), (None, None));
+    assert!(p.releases[0].artists.is_empty());
 }

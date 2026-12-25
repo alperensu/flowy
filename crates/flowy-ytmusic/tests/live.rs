@@ -247,3 +247,24 @@ async fn monthly_audience_probe() {
     let id = r.tracks[0].artists[0].id.clone().unwrap();
     println!("aylık kitle: {:?}", yt.artist_monthly_audience(&id).await);
 }
+
+#[tokio::test]
+#[ignore]
+async fn artist_releases_probe() {
+    // Duman (tek sayfa) ve Armin van Buuren (çok sayfa; yalnız ilk ikisi istenir).
+    let yt = client();
+    for (name, pages) in [("Duman", 1), ("Armin van Buuren", 2)] {
+        let found = yt.search(name).await.unwrap();
+        let id = found.artists[0].id.clone();
+        let mut next: Option<String> = None;
+        for page in 0..pages {
+            let p = yt.artist_releases(&id, next.as_deref()).await.unwrap();
+            println!("{name} sayfa {page}: {} yayın", p.releases.len());
+            for r in p.releases.iter().take(4) {
+                println!("  {} {:?} {:?}", r.title, r.kind, r.year);
+            }
+            assert!(p.ordered && !p.releases.is_empty());
+            next = p.next;
+        }
+    }
+}

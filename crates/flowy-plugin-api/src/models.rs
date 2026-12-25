@@ -67,6 +67,19 @@ impl AlbumKind {
     }
 }
 
+/// Bir sanatçının yayınlarının tek sayfası (diskografi).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReleasePage {
+    /// Kaynağın verdiği sırayla yayınlar.
+    pub releases: Vec<AlbumSummary>,
+    /// Sonraki sayfanın sağlayıcıya özel anahtarı; `None`: başka sayfa yok.
+    #[serde(default)]
+    pub next: Option<String>,
+    /// Kaynak yayınları tarihe göre (yeniden eskiye) sıraladı mı.
+    #[serde(default)]
+    pub ordered: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Album {
     pub summary: AlbumSummary,

@@ -2,8 +2,8 @@
 
 use flowy_plugin_api::{
     Album, AlbumKind, AlbumRef, AlbumSummary, Artist, ArtistRef, ArtistSummary, ErrorKind,
-    HomeShelf, MediaItem, Playlist, PlaylistSummary, ProviderError, SearchResults, Thumbnail,
-    Track,
+    HomeShelf, MediaItem, Playlist, PlaylistSummary, ProviderError, ReleasePage, SearchResults,
+    Thumbnail, Track,
 };
 use rustypipe::error::{Error, ExtractionError};
 use rustypipe::model::{
@@ -419,6 +419,148 @@ pub fn album_kind(t: AlbumType) -> Option<AlbumKind> {
         AlbumType::Single => Some(AlbumKind::Single),
         _ => None,
     }
+}
+
+/// Diskografi sayfasının "en yeni önce" sırası (filtresiz).
+pub(crate) const RELEASES_NEWEST_FIRST: &str = "GguCAwh6BhABGgIBAg==";
+
+/// Sonraki diskografi sayfasının anahtarı. Devam isteği, ilk yanıttaki ziyaretçi kimliği
+/// olmadan boş ileti döndürür; sanatçı adı yalnız ilk sayfada gelir.
+pub(crate) struct ReleaseToken {
+    pub visitor: String,
+    pub continuation: String,
+    pub artist: String,
+}
+
+impl ReleaseToken {
+    pub fn parse(s: &str) -> Option<Self> {
+        let [visitor, continuation, artist]: [String; 3] = serde_json::from_str(s).ok()?;
+        (!continuation.is_empty()).then_some(Self {
+            visitor,
+            continuation,
+            artist,
+        })
+    }
+
+    fn encode(&self) -> String {
+        serde_json::json!([self.visitor, self.continuation, self.artist]).to_string()
+    }
+}
+
+/// `key` adlı ilk düğüm (derinlik öncelikli).
+fn find_node<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    match v {
+        serde_json::Value::Object(o) => o
+            .get(key)
+            .or_else(|| o.values().find_map(|c| find_node(c, key))),
+        serde_json::Value::Array(a) => a.iter().find_map(|c| find_node(c, key)),
+        _ => None,
+    }
+}
+
+fn runs_text(v: &serde_json::Value) -> String {
+    v["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["text"].as_str())
+        .collect()
+}
+
+/// Diskografi yanıtını (İngilizce istenmiş) çözer. Yalnız kaynağın verdiği tür ve yıl
+/// yazılır; tanınmayan alan boş kalır. Izgara yoksa (YouTube hatayı 200 ile ileti olarak
+/// döndürür) sonuç "yayın yok" değil hatadır.
+pub fn parse_release_page(
+    raw: &str,
+    artist_id: &str,
+    visitor: &str,
+    artist_name: Option<&str>,
+) -> Result<ReleasePage, ProviderError> {
+    let bad = |m: &str| ProviderError::new(ErrorKind::Other, m.to_string());
+    let v: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|e| bad(&format!("diskografi yanıtı çözülemedi: {e}")))?;
+    let grid = find_node(&v, "gridRenderer")
+        .or_else(|| find_node(&v, "gridContinuation"))
+        .ok_or_else(|| bad("diskografi yanıtında yayın listesi yok"))?;
+    let name = artist_name
+        .map(str::to_string)
+        .unwrap_or_else(|| runs_text(&v["header"]["musicHeaderRenderer"]["title"]));
+    let artists = if name.is_empty() {
+        vec![]
+    } else {
+        vec![ArtistRef {
+            id: Some(artist_id.to_string()),
+            name: name.clone(),
+        }]
+    };
+    let releases: Vec<AlbumSummary> = grid["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| release_item(&i["musicTwoRowItemRenderer"], &artists))
+        .collect();
+    if releases.is_empty() && artist_name.is_some() {
+        return Err(bad("diskografinin sonraki sayfası boş geldi"));
+    }
+    let next = find_node(&grid["continuations"], "nextContinuationData")
+        .and_then(|c| c["continuation"].as_str())
+        .map(|c| {
+            ReleaseToken {
+                visitor: v["responseContext"]["visitorData"]
+                    .as_str()
+                    .unwrap_or(visitor)
+                    .to_string(),
+                continuation: c.to_string(),
+                artist: name,
+            }
+            .encode()
+        });
+    Ok(ReleasePage {
+        releases,
+        next,
+        ordered: true,
+    })
+}
+
+fn release_item(i: &serde_json::Value, artists: &[ArtistRef]) -> Option<AlbumSummary> {
+    let id = i["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?;
+    let title = runs_text(&i["title"]);
+    if !id.starts_with("MPREb") || title.is_empty() {
+        return None;
+    }
+    let subtitle = runs_text(&i["subtitle"]);
+    let (mut kind, mut year) = (None, None);
+    for part in subtitle.split('•').map(str::trim) {
+        match part {
+            "Album" => kind = Some(AlbumKind::Album),
+            "EP" => kind = Some(AlbumKind::Ep),
+            "Single" => kind = Some(AlbumKind::Single),
+            p if p.len() == 4 => year = p.parse().ok().or(year),
+            _ => {}
+        }
+    }
+    let px = |n: &serde_json::Value| n.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+    let thumbnails = find_node(&i["thumbnailRenderer"], "thumbnails")
+        .and_then(|t| t.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            Some(Thumbnail {
+                url: t["url"].as_str()?.to_string(),
+                width: px(&t["width"]),
+                height: px(&t["height"]),
+            })
+        })
+        .collect();
+    Some(AlbumSummary {
+        provider: PROVIDER_ID.into(),
+        id: id.to_string(),
+        title,
+        artists: artists.to_vec(),
+        year,
+        thumbnails,
+        kind,
+    })
 }
 
 pub fn map_artist_item(a: &ArtistItem) -> ArtistSummary {

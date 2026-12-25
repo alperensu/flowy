@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use flowy_plugin_api::{
-    AlbumRef, ArtistRef, ErrorKind, Thumbnail, Track, best_thumbnail, with_timeout,
+    Album, AlbumRef, AlbumSummary, Artist, ArtistRef, ArtistSummary, ErrorKind, HomeShelf,
+    Playlist, ProviderResult, ReleasePage, SearchResults, Thumbnail, Track, best_thumbnail,
+    with_timeout,
 };
 
 fn thumb(px: u32) -> Thumbnail {
@@ -94,4 +96,75 @@ fn no_rewrite_is_identity() {
     assert_eq!(n.rewrite("https://x/y"), "https://x/y");
     assert_eq!(n.failover("https://x/y"), None);
     n.remember("a", "b");
+}
+
+/// Diskografi yöntemini uygulamayan (eski) sağlayıcı.
+struct OldProvider;
+
+#[async_trait::async_trait]
+impl flowy_plugin_api::MetadataProvider for OldProvider {
+    fn id(&self) -> &str {
+        "old"
+    }
+    async fn search(&self, _: &str) -> ProviderResult<SearchResults> {
+        unimplemented!()
+    }
+    async fn search_suggestions(&self, _: &str) -> ProviderResult<Vec<String>> {
+        unimplemented!()
+    }
+    async fn album(&self, _: &str) -> ProviderResult<Album> {
+        unimplemented!()
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        let release = |id: &str| AlbumSummary {
+            provider: "old".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: vec![],
+            year: Some(2020),
+            thumbnails: vec![],
+            kind: None,
+        };
+        Ok(Artist {
+            subscriber_count: None,
+            summary: ArtistSummary {
+                provider: "old".into(),
+                id: id.into(),
+                name: "A".into(),
+                thumbnails: vec![],
+            },
+            top_tracks: vec![],
+            albums: vec![release("albüm")],
+            singles: vec![release("single")],
+            related: vec![],
+            radio_seed: None,
+            playlists: vec![],
+        })
+    }
+    async fn playlist(&self, _: &str) -> ProviderResult<Playlist> {
+        unimplemented!()
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        unimplemented!()
+    }
+    async fn radio(&self, _: &str) -> ProviderResult<Vec<Track>> {
+        unimplemented!()
+    }
+}
+
+#[tokio::test]
+async fn providers_without_a_discography_return_the_artist_page_releases() {
+    use flowy_plugin_api::MetadataProvider;
+    let page = OldProvider.artist_releases("x", None).await.unwrap();
+    let ids: Vec<&str> = page.releases.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["albüm", "single"]);
+    assert!(!page.ordered && page.next.is_none(), "sıra iddiası yok");
+    let rest = OldProvider.artist_releases("x", Some("2")).await.unwrap();
+    assert!(rest.releases.is_empty() && rest.next.is_none());
+}
+
+#[test]
+fn release_page_reads_json_without_the_optional_fields() {
+    let page: ReleasePage = serde_json::from_str(r#"{"releases":[]}"#).unwrap();
+    assert_eq!(page, ReleasePage::default());
 }
