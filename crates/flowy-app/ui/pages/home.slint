@@ -107,10 +107,14 @@ component Onboarding inherits VerticalLayout {
             font-size: Theme.fs-13;
             color: Theme.text-3;
         }
-        if HomeState.seed-status == 2: Rectangle {
+        // Sığmayan çipler sütunu genişletmez, yana kayar.
+        if HomeState.seed-status == 2: Flickable {
             height: 32px;
-            clip: true;
-            HorizontalLayout {
+            min-width: 0px;
+            preferred-width: 0px;
+            content-width: max(self.width, results.preferred-width);
+            content-height: self.height;
+            results := HorizontalLayout {
                 spacing: Theme.sp-8;
                 alignment: start;
                 for a[i] in HomeState.seed-results: Chip {
@@ -119,10 +123,14 @@ component Onboarding inherits VerticalLayout {
                 }
             }
         }
-        if HomeState.seed-picked.length > 0: Rectangle {
+        // Sığmayan çipler sütunu genişletmez, yana kayar.
+        if HomeState.seed-picked.length > 0: Flickable {
             height: 32px;
-            clip: true;
-            HorizontalLayout {
+            min-width: 0px;
+            preferred-width: 0px;
+            content-width: max(self.width, picked.preferred-width);
+            content-height: self.height;
+            picked := HorizontalLayout {
                 spacing: Theme.sp-8;
                 alignment: start;
                 for a[i] in HomeState.seed-picked: Chip {
