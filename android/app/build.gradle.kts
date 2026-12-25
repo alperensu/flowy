@@ -25,8 +25,8 @@ android {
         targetSdk = 35
         // Surum kurali: versionName "<surum>-android.<N>" ve versionCode HER Android surumunde tam 1
         // artar (N ile birlikte). Uygulama ici guncelleyici (flowy-update/android.rs) ikisine de baglidir.
-        versionCode = 13
-        versionName = "0.5.8-android.1"
+        versionCode = 14
+        versionName = "0.5.9-android.1"
         // Hata ayiklama: yalniz emulator ABI'si. Surumde ABI bolmeleri (asagida) kullanilir.
         if (!isReleaseBuild) ndk { abiFilters += listOf("x86_64") }
     }

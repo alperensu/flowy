@@ -115,7 +115,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **One shared account.** Library changes on the computer (likes, playlists, shared folders) reach the phone within a couple of seconds. On the phone you can like and unlike songs, create, rename, delete and reorder playlists and add or remove songs; edits made while the computer is out of reach wait in a queue and are sent in order. Each device can be allowed to edit or not, and to control playback or not.
 - **Play the computer's music on the phone.** Stream it from the computer or download it for offline listening. Often-played songs can also be downloaded automatically, within a size limit you set.
 - **Remote control and handoff.** The phone can play, pause, skip, seek and set the volume on the computer. "Continue on this device" (Bu cihazda devam et) hands the current queue and position to a paired device in either direction.
-- **Made for the phone.** Bottom-sheet menus, swipe to change songs, speed, pitch and loop controls, lock-screen and notification controls, a home-screen widget, a sleep timer, lyrics cards you can save or share as an image, and Android Auto browsing (open Flowy once on the phone first).
+- **Made for the phone.** Bottom-sheet menus, playlists you can pull down to search and edit in place, swipe to change songs, speed, pitch and loop controls, lock-screen and notification controls, a home-screen widget, a sleep timer, lyrics cards you can save or share as an image, and Android Auto browsing (open Flowy once on the phone first).
 - **Private.** Connections use pinned TLS, per-device tokens and private network addresses only. A private session shares nothing with the other device.
 
 <sub>The interface follows the language of your phone. See the [FAQ](#faq) for known limits.</sub>
@@ -135,7 +135,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **Smart playlists:** favourites of the last 30 days, forgotten liked songs and new discoveries, all computed on your computer.
 - **Share a list with a friend:** an optional setting adds "Send to a friend", which saves a small `.flowy-share` file with song names and YouTube Music links, no audio or account data.
 - **Skip non-music parts:** an optional SponsorBlock setting skips talking and intro sections in music videos.
-- **Year in review:** the Statistics page can play a "Yılın özeti" story of your listening year, on the computer and on the phone; on the computer you can save it as a PNG card.
+- **Year in review:** the Statistics page can play a "Yılın özeti" story of your listening year, on the computer and on the phone, built from your top song's cover and waveform. Your year, week, month, top songs or a single song can also be turned into a card to save, copy (computer) or share (phone).
 - **Settings and playlist files:** Settings > Advanced exports and imports your preferences (with your ratings, notes and tags) as a JSON file, and a playlist's menu exports it as M3U8 or JSON.
 - **Phone and computer:** QR pairing, one shared library, remote control, handoff and automatic downloads over your home network (see [Phone and computer](#phone-and-computer)).
 - **Interface languages:** Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese, chosen automatically from your system or set in Settings (Language).
