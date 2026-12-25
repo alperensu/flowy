@@ -57,7 +57,7 @@ global PhoneList {
 }
 
 // Yuvarlak simge düğmesi: `plate` verilirse arkasında daire (kapağın üstünde yüzen düğmeler).
-component RoundButton inherits Rectangle {
+export component RoundButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <length> size: 48px;
@@ -110,7 +110,7 @@ component RoundButton inherits Rectangle {
 }
 
 // Simgeli çip: görünen hap 36 px, dokunma alanı satır boyu (44 px).
-component ActionChip inherits Rectangle {
+export component ActionChip inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <bool> active;

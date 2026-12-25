@@ -399,6 +399,8 @@ impl PagesCtl {
         };
         upd(ui.global::<crate::SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+        self.artist_track_models(&ui).into_iter().for_each(upd);
+        self.artist_refresh_downloads();
     }
 
     // --- Başlıktaki İndir düğmesi ---
@@ -457,6 +459,11 @@ impl PagesCtl {
             return;
         };
         let tracks = self.dl_scope(&self.detail_tracks());
+        self.dl_click_on(target, tracks, x, y);
+    }
+
+    /// Bir koleksiyonun İndir düğmesi: boşta indirir, duraklamışta sürdürür, iniyorken menü açar.
+    pub(super) fn dl_click_on(&mut self, target: DlTarget, tracks: Vec<Track>, x: f32, y: f32) {
         let keys: Vec<String> = tracks.iter().map(track_key).collect();
         let vm = self.dl.tracker.button(keys.iter().map(String::as_str));
         match click_action(vm.state) {

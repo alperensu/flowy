@@ -7,6 +7,7 @@ mod chords_ui;
 pub mod controller;
 pub mod detail;
 pub mod devices;
+pub mod discography;
 pub mod downloads;
 pub mod enrich;
 pub mod home;
@@ -430,6 +431,40 @@ fn album_kind_label(kind: AlbumKind) -> &'static str {
         AlbumKind::Ep => t("EP"),
         AlbumKind::Single => t("Single"),
     }
+}
+
+/// "Single · 2026": türü ve yılı, bilinen kadarıyla (sağlayıcı tam tarih vermiyor).
+pub fn release_line(a: &AlbumSummary) -> String {
+    a.kind
+        .map(|k| album_kind_label(k).to_string())
+        .into_iter()
+        .chain(a.year.map(|y| y.to_string()))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Sanatçının kendi sayfasındaki yayın kartı: sanatçı adı yinelenmez.
+pub fn release_card(a: &AlbumSummary) -> CardItem {
+    CardItem {
+        subtitle: release_line(a).into(),
+        ..album_card(a)
+    }
+}
+
+/// Sanatçı başlığının geniş görseli: (adres, istenecek uzun kenar). Kaynak geniş görsel
+/// vermiyorsa `None` (kare kanal resmi enlemesine büyütülmez).
+pub fn artist_hero_art(thumbs: &[Thumbnail], phone: bool) -> Option<(String, u32)> {
+    // Telefonda görsel dikey bir alana kırpılır: yüksekliği yetsin diye daha büyüğü istenir.
+    let want = if phone { 2400 } else { 1920 };
+    let mut wide: Vec<&Thumbnail> = thumbs
+        .iter()
+        .filter(|t| t.width >= 800 && t.width * 2 >= t.height * 3)
+        .collect();
+    wide.sort_by_key(|t| t.width);
+    wide.iter()
+        .find(|t| t.width >= want)
+        .or(wide.last())
+        .map(|t| (t.url.clone(), want))
 }
 
 pub fn album_card(a: &AlbumSummary) -> CardItem {
@@ -874,6 +909,22 @@ pub enum MenuEffect {
     LanOffline(Track, bool),
 }
 
+/// "Sanatçıya git" alt menüsündeki sanatçılar: `GO_ARTIST_BASE + sıra`.
+pub const GO_ARTIST_BASE: i32 = 50_000;
+
+/// Şarkının sayfası açılabilen sanatçıları (kimlik, ad); yinelenenler bir kez.
+pub fn track_artists(t: &Track) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for a in &t.artists {
+        if let Some(id) = a.id.as_ref().filter(|id| !id.is_empty())
+            && !out.iter().any(|(x, _)| x == id)
+        {
+            out.push((id.clone(), a.name.clone()));
+        }
+    }
+    out
+}
+
 fn first_artist_id(t: &Track) -> Option<&str> {
     t.artists.iter().find_map(|a| a.id.as_deref())
 }
@@ -1080,6 +1131,26 @@ pub fn menu_entries_with_share(
         3,
     ));
     let mut subs = vec![Vec::new(); v.len()];
+    // Birden çok sanatçı: hangisine gidileceği alt menüden seçilir.
+    let artists = track_artists(t);
+    if artists.len() > 1
+        && let Some(at) = v
+            .iter()
+            .position(|e| e.action == MenuAction::GoArtist.index())
+    {
+        v[at].submenu = true;
+        subs[at] = artists
+            .iter()
+            .enumerate()
+            .map(|(i, (_, name))| MenuEntry {
+                label: ui_text(name),
+                action: GO_ARTIST_BASE + i as i32,
+                enabled: true,
+                icon: "user-round".into(),
+                ..Default::default()
+            })
+            .collect();
+    }
     if let Some(f) = personal {
         // Kişisel grup gezinmeden sonra, yıkıcı gruptan önce; yıkıcı grup bir basamak kayar.
         let at = v.iter().position(|e| e.group == 3).unwrap_or(v.len());

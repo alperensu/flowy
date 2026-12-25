@@ -1,0 +1,786 @@
+import { AutoFlickable, ListView } from "../components/autoscroll.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
+import { AppState, CardItem, DetailState, MenuState, OptionSheet, Page, Pages, TrackRow } from "../state.slint";
+import { ActionButton, ArtCard, EmptyState, SkeletonBar, SkeletonCard, TextField, TrackTableRow } from "../components/page_parts.slint";
+import { IconButton, PlayButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { RoundButton } from "phone_list.slint";
+
+// Diskografi listesindeki tek yayın. `y` ve `rows` Rust'tan gelir (satır yükseklikleri
+// `DiscoState` ölçüleriyle hesaplanır); modelde yalnız görünür alandakiler vardır.
+export struct ReleaseItem {
+    card: CardItem,
+    // Görünen sıradaki yeri ve yayın listesindeki dizini (eylemler dizini taşır).
+    pos: int,
+    index: int,
+    y: length,
+    // "Single · 2026 · 3 şarkı · 9 dk"
+    line: string,
+    // Şarkılar: 0 yükleniyor, 1 hazır, 2 alınamadı
+    status: int,
+    rows: int,
+    tracks: [TrackRow],
+    first: int,
+    // Dinlenme sayısı bilinen şarkı var (geniş ekranda sütun açılır).
+    plays: bool,
+    // İndir düğmesi: 0 boşta, 1 iniyor, 2 indirildi, 3 duraklatıldı, 4 hata
+    dl-state: int,
+    dl-progress: float,
+}
+
+// Sanatçı sayfasının diskografiye ve beğenilen parçalara ait durumu; Rust:
+// src/pages/controller/artist_ctl.rs
+export global DiscoState {
+    // 0 sanatçı sayfası, 1 diskografi, 2 beğenilen parçalar
+    in-out property <int> view;
+    // Sayfaların kaydırma konumları. Rust değeri yazıp `restore-seq`i artırınca liste oraya gider.
+    in-out property <length> main-y;
+    in-out property <length> disco-y;
+    in-out property <length> liked-y;
+    // Rust'ın istediği diskografi konumu. `disco-y` yalnız bildirimdir: içerik kısalınca liste onu
+    // kendiliğinden kırpabilir, istenen konum bundan etkilenmemeli.
+    in-out property <length> disco-target;
+    in-out property <int> restore-seq;
+
+    // Sanatçı sayfası
+    in-out property <bool> hero;
+    in-out property <string> audience-line;
+    in-out property <string> note;
+    in-out property <CardItem> latest;
+    // 0 yükleniyor, 1 var, 2 alınamadı, 3 belirlenemedi
+    in-out property <int> latest-status;
+    in-out property <bool> latest-certain;
+    in-out property <bool> expanded;
+    in-out property <int> liked-count;
+    in-out property <string> liked-meta;
+    in-out property <[TrackRow]> liked-tracks;
+    in-out property <int> preview-filter;
+    in-out property <[CardItem]> preview;
+    // Önizlemede yeri ayrılan kart sayısı (yüklenirken iskeletle dolar).
+    in-out property <int> preview-reserve;
+
+    // Diskografi: 0 yükleniyor, 1 hazır, 2 alınamadı (eldekiler gösterilir), 3 yayını yok
+    in-out property <int> status;
+    in-out property <int> total;
+    in-out property <int> album-count;
+    in-out property <int> single-count;
+    in-out property <bool> complete;
+    in-out property <bool> capped;
+    in-out property <bool> loading-more;
+    in-out property <bool> page-failed;
+    // 0 tümü, 1 albümler, 2 single ve EP'ler
+    in-out property <int> filter;
+    // 0 en yeni, 1 en eski, 2 ad
+    in-out property <int> sort;
+    in-out property <string> query;
+    in-out property <bool> grid;
+    in-out property <int> shown;
+    in-out property <[ReleaseItem]> items;
+    in-out property <length> content-h;
+
+    // Satır ölçüleri (Rust pencereyi bunlarla hesaplar).
+    out property <length> head-h: Phone.active ? 124px : 136px;
+    out property <length> row-h: Theme.row-h;
+    out property <length> block-gap: Phone.active ? 28px : 32px;
+    in-out property <int> cols: 4;
+    in-out property <length> cell-h: 232px;
+
+    // Görünür aralık (kaydırma, yükseklik).
+    callback viewport(length, length);
+    callback rearrange();
+    callback measured();
+    callback preview-changed();
+    callback show-all();
+    callback show-liked();
+    callback retry();
+    callback retry-tracks(int);
+    callback play(int);
+    callback save(int, length, length);
+    callback download(int, length, length);
+    callback play-liked(bool);
+}
+
+// Süzgeç çipi. Telefonda görünen hap 36 px, dokunma alanı 44 px.
+export component FilterChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: Phone.active ? 44px : 32px;
+    width: label.preferred-width + 28px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        height: Phone.active ? 36px : 32px;
+        border-radius: self.height / 2;
+        background: root.selected ? Theme.text : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
+        animate background { duration: Motion.instant; easing: Motion.ease; }
+        label := Text {
+            text: root.text;
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: root.selected ? Theme.bg : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+// Tümü / Albümler / Single ve EP'ler. İçinde yayın olmayan tür gösterilmez.
+export component ReleaseChips inherits HorizontalLayout {
+    in property <int> selected;
+    callback pick(int);
+    spacing: 8px;
+    alignment: start;
+    FilterChip {
+        text: @tr("Tümü");
+        selected: root.selected == 0;
+        clicked => { root.pick(0); }
+    }
+    if DiscoState.album-count > 0 || root.selected == 1: FilterChip {
+        text: @tr("Albümler");
+        selected: root.selected == 1;
+        clicked => { root.pick(1); }
+    }
+    if DiscoState.single-count > 0 || root.selected == 2: FilterChip {
+        text: @tr("Single ve EP'ler");
+        selected: root.selected == 2;
+        clicked => { root.pick(2); }
+    }
+}
+
+// Kapak: görünür olunca küçük resmini ister, gelene kadar yer tutucu simge.
+export component ReleaseCover inherits Rectangle {
+    in property <CardItem> card;
+    border-radius: Theme.r-cover-s;
+    clip: true;
+    background: Theme.text.with-alpha(0.051);
+    function ask() {
+        if root.card.art-url != "" && root.card.art.width == 0 {
+            Pages.want-art(root.card.art-url, Phone.enabled ? 512 : 160);
+        }
+    }
+    init => { root.ask(); }
+    changed card => { root.ask(); }
+    if root.card.art.width == 0: Image {
+        source: @image-url("../icons/disc-3.svg");
+        width: 32%;
+        height: 32%;
+        colorize: Theme.text-3;
+    }
+    Image {
+        source: root.card.art;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+        opacity: self.source.width > 0 ? 1 : 0;
+        animate opacity { duration: Motion.base; easing: Motion.ease; }
+    }
+}
+
+// Yayın bloğu: başlık (kapak, ad, düğmeler) ve altında şarkıları.
+component ReleaseBlock inherits Rectangle {
+    in property <ReleaseItem> item;
+    property <bool> phone: Phone.active;
+    property <length> cover: root.phone ? 100px : 112px;
+    property <bool> playing: Pages.playing-card-kind == "album" && Pages.playing-card-id == root.item.card.id;
+    property <string> dl-label: root.item.dl-state == 1 ? @tr("İndiriliyor")
+        : root.item.dl-state == 2 ? @tr("İndirildi")
+        : root.item.dl-state == 3 ? @tr("Sürdür")
+        : root.item.dl-state == 4 ? @tr("Yeniden dene")
+        : @tr("İndir");
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.item.card.title + ", " + root.item.line;
+
+    function menu(x: length, y: length) {
+        MenuState.keyboard = false;
+        Pages.card-menu(root.item.card, x, y);
+    }
+
+    head := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: DiscoState.head-h;
+        head-ta := TouchArea {
+            clicked => { Pages.open-card(root.item.card); }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        cover := ReleaseCover {
+            x: 0px;
+            y: 0px;
+            width: root.cover;
+            height: root.cover;
+            card: root.item.card;
+        }
+        VerticalLayout {
+            x: root.cover + 16px;
+            y: 0px;
+            width: parent.width - self.x;
+            height: root.cover;
+            alignment: space-between;
+            VerticalLayout {
+                spacing: 4px;
+                padding-top: 2px;
+                title := Text {
+                    text: root.item.card.title;
+                    font-family: Theme.font-display;
+                    font-size: root.phone ? Theme.fs-17 : Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                    accessible-role: button;
+                    accessible-label: root.item.card.title;
+                    accessible-action-default => { Pages.open-card(root.item.card); }
+                    KeyFocus {
+                        radius: 4px;
+                        activate => { Pages.open-card(root.item.card); }
+                    }
+                }
+                Text {
+                    text: root.item.line;
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: root.phone ? 0px : 8px;
+                PlayButton {
+                    y: root.phone ? 2px : 0px;
+                    playing: root.playing && AppState.now.playing;
+                    clicked => { DiscoState.play(root.item.index); }
+                }
+                if root.phone: Rectangle { width: 8px; }
+                RoundButton {
+                    size: root.phone ? 44px : 40px;
+                    icon-size: 20px;
+                    icon: @image-url("../icons/circle-plus.svg");
+                    label: @tr("Çalma listesine ekle");
+                    clicked => { DiscoState.save(root.item.index, self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
+                RoundButton {
+                    size: root.phone ? 44px : 40px;
+                    icon-size: 20px;
+                    icon: root.item.dl-state == 2 ? @image-url("../icons/circle-check.svg")
+                        : root.item.dl-state == 3 ? @image-url("../icons/pause.svg")
+                        : root.item.dl-state == 4 ? @image-url("../icons/circle-alert.svg")
+                        : @image-url("../icons/download.svg");
+                    active: root.item.dl-state == 2;
+                    ring: root.item.dl-state == 1 ? root.item.dl-progress : -1;
+                    label: root.dl-label;
+                    clicked => { DiscoState.download(root.item.index, self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
+                RoundButton {
+                    size: root.phone ? 44px : 40px;
+                    icon-size: 20px;
+                    icon: @image-url("../icons/ellipsis.svg");
+                    label: @tr("Diğer seçenekler");
+                    clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
+            }
+        }
+    }
+
+    if root.item.status == 0: Rectangle {
+        y: DiscoState.head-h;
+        height: root.item.rows * DiscoState.row-h;
+        for i in min(root.item.rows, 8): Rectangle {
+            x: 0px;
+            y: i * DiscoState.row-h;
+            width: 100%;
+            height: DiscoState.row-h;
+            SkeletonBar { x: root.phone ? 0px : 48px; y: parent.height / 2 - 11px; width: 180px - mod(i, 3) * 30px; height: 10px; }
+            SkeletonBar { x: root.phone ? 0px : 48px; y: parent.height / 2 + 5px; width: 96px; height: 8px; }
+        }
+    }
+    if root.item.status == 1: VerticalLayout {
+        // Telefonda satırın kendi iç boşluğu sayfa kenarıyla çakıştırılır.
+        x: root.phone ? -20px : 0px;
+        width: parent.width + (root.phone ? 40px : 0px);
+        y: DiscoState.head-h;
+        height: root.item.rows * DiscoState.row-h;
+        alignment: start;
+        for t[i] in root.item.tracks: TrackTableRow {
+            track: t;
+            list: "disco";
+            index: root.item.first + i;
+            count: root.item.first + root.item.tracks.length;
+            show-album: false;
+            show-art: false;
+            show-plays: !root.phone && root.width >= 760px && root.item.plays;
+        }
+    }
+    if root.item.status == 2: Rectangle {
+        y: DiscoState.head-h;
+        height: DiscoState.row-h;
+        HorizontalLayout {
+            spacing: 16px;
+            Text {
+                text: @tr("Şarkılar yüklenemedi");
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            ActionButton {
+                y: (parent.height - self.height) / 2;
+                text: @tr("Yeniden dene");
+                icon: @image-url("../icons/repeat.svg");
+                clicked => { DiscoState.retry-tracks(root.item.index); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+// Tam diskografi: üstte sabit başlık (arama, süzgeç, sıra, görünüm), altında liste ya da ızgara.
+export component DiscographyPage inherits Rectangle {
+    property <bool> phone: Phone.active;
+    property <length> edge: root.phone ? 20px : Theme.sp-32;
+    property <length> inner: root.width - 2 * root.edge;
+    property <[string]> sorts: [@tr("En yeni"), @tr("En eski"), @tr("Ad")];
+    property <bool> searching: DiscoState.query != "" || root.search-open;
+    property <bool> search-open;
+    property <bool> stacked: !root.phone && root.width < 900px;
+    property <length> top-h: root.phone ? (root.searching ? 164px : 112px) : root.stacked ? 224px : 180px;
+
+    // Izgara ölçüleri; Rust pencereyi bunlarla hesaplar.
+    property <int> cols: root.phone ? max(2, floor((root.inner + 16px) / 180px)) : clamp(floor((root.inner + 8px) / 188px), 2, 9);
+    property <length> cell-w: (root.inner + 16px) / root.cols;
+    property <length> cell-h: root.cell-w + 60px;
+    function measure() {
+        DiscoState.cols = root.cols;
+        DiscoState.cell-h = root.cell-h;
+        DiscoState.measured();
+    }
+    changed cell-w => { root.measure(); }
+    property <length> row-h: DiscoState.row-h;
+    changed row-h => { root.measure(); }
+
+    function pick-sort(i: int) {
+        DiscoState.sort = i;
+        DiscoState.rearrange();
+        list.to-top();
+    }
+    function pick-filter(i: int) {
+        DiscoState.filter = i;
+        DiscoState.rearrange();
+        list.to-top();
+    }
+    function toggle-grid() {
+        DiscoState.grid = !DiscoState.grid;
+        DiscoState.rearrange();
+        list.to-top();
+    }
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "disco-sort" {
+            root.pick-sort(OptionSheet.pick-index);
+        }
+    }
+
+    init => {
+        if root.phone { DetailState.edge-color = transparent; }
+        root.measure();
+    }
+
+    list := AutoFlickable {
+        x: 0px;
+        y: root.top-h;
+        width: root.width;
+        height: root.height - root.top-h;
+        mouse-drag-pan-enabled: root.phone;
+        content-height: DiscoState.content-h + foot.height + 24px;
+
+        public function to-top() {
+            self.content-y = 0px;
+            DiscoState.disco-target = 0px;
+            DiscoState.disco-y = 0px;
+            self.tell();
+        }
+        function tell() {
+            DiscoState.viewport(-self.content-y, self.height);
+        }
+        function restore() {
+            self.content-y = -DiscoState.disco-target;
+            DiscoState.disco-y = DiscoState.disco-target;
+            self.tell();
+        }
+        // Pencere her karede değil, 80 px'de bir güncellenir (pay zaten kurulu).
+        property <int> step: floor(-self.content-y / 80px);
+        changed step => { self.tell(); }
+        changed content-y => { DiscoState.disco-y = -self.content-y; }
+        changed height => { self.tell(); }
+        property <int> restore-seq: DiscoState.restore-seq;
+        changed restore-seq => { self.restore(); }
+        init => { self.restore(); }
+
+        for r in DiscoState.items: Rectangle {
+            x: DiscoState.grid ? root.edge - 8px + mod(r.pos, root.cols) * root.cell-w : root.edge;
+            y: DiscoState.grid ? floor(r.pos / root.cols) * root.cell-h : r.y;
+            width: DiscoState.grid ? root.cell-w : root.inner;
+            height: DiscoState.grid ? root.cell-h : DiscoState.head-h + r.rows * DiscoState.row-h;
+            if DiscoState.grid: ArtCard {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                item: r.card;
+            }
+            if !DiscoState.grid: ReleaseBlock {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                item: r;
+            }
+        }
+
+        // Alt bilgi: kaç yayın yüklendi, devamı geliyor mu, alınamadı mı.
+        foot := Rectangle {
+            x: root.edge;
+            y: DiscoState.content-h;
+            width: root.inner;
+            height: DiscoState.shown > 0 ? 56px : 0px;
+            visible: DiscoState.shown > 0;
+            HorizontalLayout {
+                spacing: 16px;
+                Text {
+                    text: DiscoState.page-failed ? @tr("Diskografinin devamı alınamadı")
+                        : DiscoState.loading-more ? @tr("{n} yayın yüklendi, devamı geliyor" | "{n} yayın yüklendi, devamı geliyor" % DiscoState.total)
+                        : DiscoState.capped ? @tr("En yeni {n} yayın gösteriliyor" | "En yeni {n} yayın gösteriliyor" % DiscoState.total)
+                        : @tr("{n} yayın" | "{n} yayın" % DiscoState.shown);
+                    font-size: Theme.fs-13;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if DiscoState.page-failed: ActionButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Yeniden dene");
+                    icon: @image-url("../icons/repeat.svg");
+                    clicked => { DiscoState.retry(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+
+    // Yüklenirken ve boşken
+    if DiscoState.shown == 0 && DiscoState.status == 0: Rectangle {
+        x: root.edge;
+        y: root.top-h;
+        width: root.inner;
+        height: root.height - root.top-h;
+        clip: true;
+        accessible-role: AccessibleRole.text;
+        accessible-label: @tr("Yükleniyor");
+        for i in 3: Rectangle {
+            x: 0px;
+            y: i * 220px;
+            width: 100%;
+            height: 200px;
+            SkeletonBar { x: 0px; y: 0px; width: 112px; height: 112px; }
+            SkeletonBar { x: 128px; y: 8px; width: 220px - i * 30px; height: 16px; }
+            SkeletonBar { x: 128px; y: 36px; width: 120px; height: 10px; }
+        }
+    }
+    if DiscoState.shown == 0 && DiscoState.status != 0 && !(DiscoState.loading-more && DiscoState.query != ""): EmptyState {
+        y: root.top-h;
+        height: root.height - root.top-h;
+        icon: DiscoState.status == 2 && DiscoState.total == 0 ? @image-url("../icons/wifi-off.svg") : DiscoState.query != "" ? @image-url("../icons/search-x.svg") : @image-url("../icons/disc-3.svg");
+        title: DiscoState.status == 2 && DiscoState.total == 0 ? @tr("Diskografi yüklenemedi") : DiscoState.query != "" ? @tr("Eşleşen yayın yok") : @tr("Bu türde yayın yok");
+        action: DiscoState.status == 2 ? @tr("Yeniden dene") : "";
+        act => { DiscoState.retry(); }
+    }
+
+    // --- Üst alan ---
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.top-h;
+
+        if root.phone: Rectangle {
+            RoundButton {
+                x: 8px;
+                y: 6px;
+                size: 44px;
+                icon: @image-url("../icons/chevron-left.svg");
+                label: @tr("Geri");
+                clicked => {
+                    if AppState.can-go-back { AppState.go-back(); } else { AppState.navigate(Page.artist, DetailState.artist-id); }
+                }
+            }
+            VerticalLayout {
+                x: 60px;
+                y: 0px;
+                width: root.width - 60px - 104px;
+                height: 56px;
+                alignment: center;
+                Text { text: @tr("Diskografi"); font-size: Theme.fs-17; font-weight: 600; color: Theme.text; overflow: elide; }
+                Text { text: DetailState.title; font-size: Theme.fs-12; color: Theme.text-2; overflow: elide; }
+            }
+            RoundButton {
+                x: root.width - 8px - 88px;
+                y: 6px;
+                size: 44px;
+                icon-size: 22px;
+                icon: root.searching ? @image-url("../icons/x.svg") : @image-url("../icons/search.svg");
+                label: root.searching ? @tr("Aramayı kapat") : @tr("Diskografide ara");
+                clicked => {
+                    if root.searching {
+                        root.search-open = false;
+                        if DiscoState.query != "" {
+                            DiscoState.query = "";
+                            DiscoState.rearrange();
+                            list.to-top();
+                        }
+                        AppState.restore-focus();
+                    } else {
+                        root.search-open = true;
+                    }
+                }
+            }
+            RoundButton {
+                x: root.width - 8px - 44px;
+                y: 6px;
+                size: 44px;
+                icon-size: 22px;
+                icon: DiscoState.grid ? @image-url("../icons/list.svg") : @image-url("../icons/layout-grid.svg");
+                label: DiscoState.grid ? @tr("Liste görünümü") : @tr("Izgara görünümü");
+                clicked => { root.toggle-grid(); }
+            }
+            if root.searching: TextField {
+                x: 16px;
+                y: 58px;
+                width: root.width - 32px;
+                icon: @image-url("../icons/search.svg");
+                placeholder: @tr("Diskografide ara");
+                text <=> DiscoState.query;
+                init => { self.focus-input(); }
+                edited => {
+                    DiscoState.rearrange();
+                    list.to-top();
+                }
+            }
+            // Çip şeridi: dar ekranda yana kayar.
+            Flickable {
+                x: 0px;
+                y: root.top-h - 52px;
+                width: root.width;
+                height: 44px;
+                content-width: strip.preferred-width;
+                content-height: self.height;
+                strip := HorizontalLayout {
+                    padding-left: root.edge;
+                    padding-right: root.edge;
+                    spacing: 8px;
+                    ReleaseChips {
+                        selected: DiscoState.filter;
+                        pick(i) => { root.pick-filter(i); }
+                    }
+                    FilterChip {
+                        text: @tr("Sırala") + ": " + root.sorts[clamp(DiscoState.sort, 0, 2)];
+                        clicked => {
+                            OptionSheet.show("disco-sort", @tr("Sırala"), [@tr("En yeni"), @tr("En eski"), @tr("Ad")], DiscoState.sort);
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.phone: Rectangle {
+            VerticalLayout {
+                x: root.edge;
+                // Üstte gezinme düğmeleri durur.
+                y: 52px;
+                width: root.stacked ? root.inner : root.inner - 296px;
+                height: self.preferred-height;
+                spacing: 2px;
+                Text {
+                    text: DetailState.title;
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: artist-ta.has-hover ? Theme.text : Theme.text-2;
+                    overflow: elide;
+                    accessible-role: button;
+                    accessible-label: DetailState.title;
+                    accessible-action-default => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                    artist-ta := TouchArea {
+                        width: min(parent.width, parent.preferred-width);
+                        x: 0px;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                    }
+                }
+                Text {
+                    text: @tr("Diskografi");
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-28;
+                    font-weight: 600;
+                    letter-spacing: -0.4px;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+            }
+            field := TextField {
+                x: root.stacked ? root.edge : root.width - root.edge - self.width;
+                y: root.stacked ? 120px : 60px;
+                width: root.stacked ? root.inner : 280px;
+                icon: @image-url("../icons/search.svg");
+                placeholder: @tr("Diskografide ara");
+                text <=> DiscoState.query;
+                edited => {
+                    DiscoState.rearrange();
+                    list.to-top();
+                }
+            }
+            HorizontalLayout {
+                x: root.edge;
+                y: root.top-h - 48px;
+                width: root.inner;
+                height: 32px;
+                spacing: 8px;
+                ReleaseChips {
+                    selected: DiscoState.filter;
+                    pick(i) => { root.pick-filter(i); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for s[i] in root.sorts: FilterChip {
+                    text: s;
+                    selected: DiscoState.sort == i;
+                    clicked => { root.pick-sort(i); }
+                }
+                IconButton {
+                    icon: DiscoState.grid ? @image-url("../icons/list.svg") : @image-url("../icons/layout-grid.svg");
+                    label: DiscoState.grid ? @tr("Liste görünümü") : @tr("Izgara görünümü");
+                    clicked => { root.toggle-grid(); }
+                }
+            }
+        }
+    }
+}
+
+// Kullanıcının bu sanatçıdan beğendiği parçalar.
+export component ArtistLikedPage inherits Rectangle {
+    property <bool> phone: Phone.active;
+    property <length> edge: root.phone ? 20px : Theme.sp-32;
+    property <length> top-h: root.phone ? 128px : 188px;
+    init => { if root.phone { DetailState.edge-color = transparent; } }
+
+    if root.phone: RoundButton {
+        x: 8px;
+        y: 6px;
+        size: 44px;
+        icon: @image-url("../icons/chevron-left.svg");
+        label: @tr("Geri");
+        clicked => {
+            if AppState.can-go-back { AppState.go-back(); } else { AppState.navigate(Page.artist, DetailState.artist-id); }
+        }
+    }
+    VerticalLayout {
+        x: root.edge;
+        y: root.phone ? 60px : 52px;
+        width: root.width - 2 * root.edge - (root.phone ? 120px : 0px);
+        height: self.preferred-height;
+        spacing: 2px;
+        Text {
+            text: @tr("Beğendiğin parçalar");
+            font-family: Theme.font-display;
+            font-size: root.phone ? Theme.fs-20 : Theme.fs-28;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: DetailState.title + (DiscoState.liked-meta != "" && DiscoState.liked-count > 0 ? " · " + DiscoState.liked-meta : "");
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+    }
+    if root.phone && DiscoState.liked-count > 0: Rectangle {
+        RoundButton {
+            x: root.width - root.edge - 48px - 56px;
+            y: 60px;
+            icon: @image-url("../icons/shuffle.svg");
+            label: @tr("Karıştırarak çal");
+            enabled: DiscoState.liked-count > 1;
+            clicked => { DiscoState.play-liked(true); }
+        }
+        PlayButton {
+            x: root.width - root.edge - self.width;
+            y: 60px;
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            glyph: 20px;
+            clicked => { DiscoState.play-liked(false); }
+        }
+    }
+    if !root.phone && DiscoState.liked-count > 0: HorizontalLayout {
+        x: root.edge;
+        y: 128px;
+        height: 36px;
+        width: self.preferred-width;
+        spacing: 8px;
+        ActionButton {
+            icon: @image-url("../icons/play-fill.svg");
+            text: @tr("Çal");
+            primary: true;
+            clicked => { DiscoState.play-liked(false); }
+        }
+        ActionButton {
+            icon: @image-url("../icons/shuffle.svg");
+            text: @tr("Karıştır");
+            accessible-label: @tr("Karıştırarak çal");
+            enabled: DiscoState.liked-count > 1;
+            clicked => { DiscoState.play-liked(true); }
+        }
+    }
+
+    lv := ListView {
+        x: 0px;
+        y: root.top-h;
+        width: root.width;
+        height: root.height - root.top-h;
+        mouse-drag-pan-enabled: root.phone;
+        changed content-y => { DiscoState.liked-y = -self.content-y; }
+        property <int> restore-seq: DiscoState.restore-seq;
+        changed restore-seq => { self.content-y = -DiscoState.liked-y; }
+        init => { self.content-y = -DiscoState.liked-y; }
+        for t[i] in DiscoState.liked-tracks: HorizontalLayout {
+            padding-left: root.phone ? 0px : root.edge;
+            padding-right: root.phone ? 0px : root.edge;
+            TrackTableRow {
+                track: t;
+                list: "artistliked";
+                index: i;
+                count: DiscoState.liked-tracks.length;
+                show-album: root.width >= 760px;
+            }
+        }
+    }
+    if DiscoState.liked-count == 0: EmptyState {
+        y: root.top-h;
+        height: root.height - root.top-h;
+        icon: @image-url("../icons/heart.svg");
+        title: @tr("Bu sanatçıdan beğendiğin parça yok");
+    }
+}

@@ -1,10 +1,10 @@
 //! Sanatçı, albüm ve çalma listesi sayfalarının görünüm modelleri.
 
 use crate::i18n::{mark, t, tf, tn};
-use flowy_plugin_api::{Album, Artist, Playlist, Track};
+use flowy_plugin_api::{Album, AlbumSummary, Artist, Playlist, Thumbnail, Track};
 
 use super::home::ShelfVm;
-use super::{album_card, artist_card, large_art_url};
+use super::{artist_card, large_art_url, playlist_card};
 
 /// Sanatçı sayfasında gösterilen popüler şarkı sayısı.
 pub const ARTIST_TOP: usize = 10;
@@ -23,6 +23,11 @@ pub struct DetailVm {
     /// Sanatçı sayfasının ilk sanatçı kimliği (albüm başlığındaki sanatçı bağlantısı).
     pub artist_id: String,
     pub artist_subscribers: Option<u64>,
+    /// Sanatçı sayfasının kendi rafları (diskografi yanıtı gelene kadar gösterilir).
+    pub albums: Vec<AlbumSummary>,
+    pub singles: Vec<AlbumSummary>,
+    /// Sanatçının görselleri (geniş başlık için).
+    pub artist_thumbs: Vec<Thumbnail>,
 }
 
 /// Compact notation for public audience counts in the active interface language.
@@ -117,6 +122,18 @@ pub struct ArtistStatsVm {
 }
 
 impl ArtistStatsVm {
+    /// Sanatçı adının altındaki tek satır: bilinen aylık dinleyici ve abone sayısı.
+    pub fn header_line(&self) -> String {
+        let monthly = self
+            .youtube_monthly
+            .flatten()
+            .map(|n| tf("{n} aylık dinleyici", &[("n", &compact_audience(n))]));
+        let subscribers = self
+            .youtube_subscribers
+            .map(|n| tf("{n} abone", &[("n", &compact_audience(n))]));
+        join_meta(&[monthly.unwrap_or_default(), subscribers.unwrap_or_default()])
+    }
+
     /// Public audience numbers (everyone), then the user's own numbers.
     pub fn chips(&self) -> (Vec<ChipVm>, Vec<ChipVm>) {
         let chip = |label: &str, value: Option<String>| ChipVm {
@@ -226,7 +243,7 @@ pub fn album_vm(a: &Album) -> DetailVm {
             .iter()
             .find_map(|x| x.id.clone())
             .unwrap_or_default(),
-        artist_subscribers: None,
+        ..Default::default()
     }
 }
 
@@ -335,10 +352,9 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
             });
         }
     };
-    push(mark("Albümler"), a.albums.iter().map(album_card).collect());
     push(
-        mark("Single'lar"),
-        a.singles.iter().map(album_card).collect(),
+        mark("Çalma listeleri"),
+        a.playlists.iter().map(playlist_card).collect(),
     );
     push(
         mark("Benzer sanatçılar"),
@@ -354,6 +370,9 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
         shelves,
         artist_id: a.summary.id.clone(),
         artist_subscribers: a.subscriber_count,
+        albums: a.albums.clone(),
+        singles: a.singles.clone(),
+        artist_thumbs: a.summary.thumbnails.clone(),
     }
 }
 
@@ -368,7 +387,7 @@ pub fn playlist_vm(p: &Playlist) -> DetailVm {
         tracks: p.tracks.clone(),
         shelves: vec![],
         artist_id: String::new(),
-        artist_subscribers: None,
+        ..Default::default()
     }
 }
 
@@ -386,7 +405,7 @@ pub fn local_vm(eyebrow: &str, title: &str, tracks: Vec<Track>) -> DetailVm {
         tracks,
         shelves: vec![],
         artist_id: String::new(),
-        artist_subscribers: None,
+        ..Default::default()
     }
 }
 

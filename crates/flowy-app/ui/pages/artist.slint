@@ -1,21 +1,424 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { DetailState } from "../state.slint";
-import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton, StatFlow } from "../components/page_parts.slint";
-import { DetailHeader } from "album.slint";
+import { AppState, DetailState, MenuState, Page, Pages } from "../state.slint";
+import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, SkeletonBar, SkeletonCard, StatFlow, ActionButton, ArtCard, Flow, FlowPos } from "../components/page_parts.slint";
+import { DetailCover } from "../components/detail_cover.slint";
+import { PlayButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { RoundButton } from "phone_list.slint";
+import { DiscoState, DiscographyPage, ArtistLikedPage, ReleaseChips, ReleaseCover } from "discography.slint";
 
-// Sanatçı: kapaktan türetilen renkte başlık, popüler şarkılar, albümler, single'lar, benzer
-// sanatçılar. Sayfa sınırlı uzunlukta (en çok birkaç raf), tek Flickable.
+global ArtistHead {
+    out property <bool> pausable: DetailState.source-active && AppState.now.playing;
+    // Sağ tık ve "⋯": kenar çubuğuyla aynı sanatçı menüsü.
+    public function menu(x: length, y: length, kbd: bool) {
+        MenuState.keyboard = kbd;
+        Pages.card-menu({
+            kind: "artist",
+            id: DetailState.artist-id,
+            title: DetailState.title,
+            subtitle: "",
+            round: true,
+            art-url: "",
+            pinned: DetailState.pinned,
+        }, x, y);
+    }
+}
+
+// Bölüm sonundaki metin düğmesi ("Tümünü göster", "Daha fazla göster").
+component TextButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: label.preferred-width;
+    height: Phone.active ? 44px : 32px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        font-size: Theme.fs-13;
+        font-weight: 600;
+        color: ta.has-hover || ta.pressed ? Theme.text : Theme.text-2;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 6px;
+        activate => { root.clicked(); }
+    }
+}
+
+// Masaüstü eylem satırı: sığmayan düğme alt satıra iner.
+component ArtistActions inherits Rectangle {
+    property <length> gap: Theme.sp-8;
+    property <bool> tight: root.width < 420px;
+    property <FlowPos> p1: Flow.place(0px, 0, play.width, root.width, root.gap);
+    property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, shuf.width, root.width, root.gap);
+    property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, radio.width, root.width, root.gap);
+    property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, pin.width, root.width, root.gap);
+    property <FlowPos> p5: Flow.place(root.p4.end, root.p4.row, more.width, root.width, root.gap);
+    height: (root.p5.row + 1) * 36px + root.p5.row * root.gap;
+
+    play := ActionButton {
+        x: root.p1.x;
+        y: root.p1.row * (36px + root.gap);
+        width: max(self.natural, 112px);
+        icon: ArtistHead.pausable ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+        text: ArtistHead.pausable ? @tr("Duraklat") : DetailState.source-active ? @tr("Devam et") : @tr("Çal");
+        primary: true;
+        enabled: DetailState.tracks.length > 0 || DetailState.source-active;
+        clicked => { DetailState.play-all(); }
+    }
+    shuf := ActionButton {
+        x: root.p2.x;
+        y: root.p2.row * (36px + root.gap);
+        width: self.natural;
+        icon: @image-url("../icons/shuffle.svg");
+        text: root.tight ? "" : @tr("Karıştır");
+        accessible-label: @tr("Karıştırarak çal");
+        enabled: DetailState.tracks.length > 1;
+        clicked => { DetailState.shuffle-all(); }
+    }
+    radio := ActionButton {
+        visible: DetailState.can-radio;
+        x: root.p3.x;
+        y: root.p3.row * (36px + root.gap);
+        width: DetailState.can-radio ? self.natural : 0px;
+        enabled: DetailState.can-radio;
+        icon: @image-url("../icons/radio.svg");
+        text: root.tight ? "" : @tr("Sanatçı radyosu");
+        accessible-label: DetailState.can-radio ? @tr("Sanatçı radyosu") : "";
+        clicked => { DetailState.radio(); }
+    }
+    pin := ActionButton {
+        visible: DetailState.can-pin;
+        x: root.p4.x;
+        y: root.p4.row * (36px + root.gap);
+        width: DetailState.can-pin ? self.natural : 0px;
+        enabled: DetailState.can-pin;
+        icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
+        active: DetailState.pinned;
+        accessible-label: DetailState.can-pin ? (DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Kenar çubuğuna sabitle")) : "";
+        clicked => { DetailState.toggle-pin(); }
+    }
+    more := ActionButton {
+        x: root.p5.x;
+        y: root.p5.row * (36px + root.gap);
+        width: self.natural;
+        icon: @image-url("../icons/ellipsis.svg");
+        accessible-label: @tr("Diğer seçenekler");
+        clicked => { ArtistHead.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.via-key); }
+    }
+}
+
+// Telefon eylem satırı: solda ikincil düğmeler, sağda karıştır ve çal.
+component PhoneActions inherits Rectangle {
+    height: 56px;
+    HorizontalLayout {
+        x: -12px;
+        y: 4px;
+        height: 48px;
+        width: self.preferred-width;
+        spacing: 4px;
+        if DetailState.can-pin: RoundButton {
+            icon: DetailState.pinned ? @image-url("../icons/pin-fill.svg") : @image-url("../icons/pin.svg");
+            active: DetailState.pinned;
+            label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Sabitle");
+            clicked => { DetailState.toggle-pin(); }
+        }
+        if DetailState.can-radio: RoundButton {
+            icon: @image-url("../icons/radio.svg");
+            label: @tr("Sanatçı radyosu");
+            clicked => { DetailState.radio(); }
+        }
+    }
+    RoundButton {
+        x: parent.width - 56px - 12px - self.width;
+        y: 4px;
+        icon: @image-url("../icons/shuffle.svg");
+        label: @tr("Karıştırarak çal");
+        enabled: DetailState.tracks.length > 1;
+        clicked => { DetailState.shuffle-all(); }
+    }
+    PlayButton {
+        x: parent.width - self.width;
+        y: 0px;
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        glyph: 22px;
+        playing: ArtistHead.pausable;
+        enabled: DetailState.tracks.length > 0 || DetailState.source-active;
+        clicked => { DetailState.play-all(); }
+    }
+}
+
+// "En son çıkan": kapak, ad, tür ve yıl, çal düğmesi. Yüklenirken aynı yükseklikte iskelet.
+component LatestRelease inherits Rectangle {
+    height: Phone.active ? 96px : 104px;
+    if DiscoState.latest-status == 0: Rectangle {
+        accessible-role: AccessibleRole.text;
+        accessible-label: @tr("Yükleniyor");
+        SkeletonBar { x: 0px; y: 0px; width: root.height; height: root.height; border-radius: Theme.r-cover-s; }
+        SkeletonBar { x: root.height + 16px; y: 28px; width: 180px; height: 16px; }
+        SkeletonBar { x: root.height + 16px; y: 56px; width: 110px; height: 10px; }
+    }
+    if DiscoState.latest-status == 2: HorizontalLayout {
+        spacing: 16px;
+        Text {
+            text: @tr("Son yayın alınamadı");
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        ActionButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("../icons/repeat.svg");
+            text: @tr("Yeniden dene");
+            clicked => { DiscoState.retry(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if DiscoState.latest-status == 1: Rectangle {
+        width: Phone.active ? parent.width : min(parent.width, 560px);
+        x: 0px;
+        border-radius: Theme.r-cover-s;
+        background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.04);
+        animate background { duration: Motion.instant; easing: Motion.ease; }
+        accessible-role: button;
+        accessible-label: DiscoState.latest.title + ", " + DiscoState.latest.subtitle;
+        accessible-action-default => { Pages.open-card(DiscoState.latest); }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { Pages.open-card(DiscoState.latest); }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    MenuState.keyboard = false;
+                    Pages.card-menu(DiscoState.latest, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        KeyFocus {
+            radius: Theme.r-cover-s;
+            activate => { Pages.open-card(DiscoState.latest); }
+        }
+        ReleaseCover {
+            x: 0px;
+            y: 0px;
+            width: root.height;
+            height: root.height;
+            card: DiscoState.latest;
+        }
+        VerticalLayout {
+            x: root.height + 16px;
+            y: 0px;
+            width: parent.width - self.x - 72px;
+            height: 100%;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: DiscoState.latest.title;
+                font-family: Theme.font-display;
+                font-size: Theme.fs-17;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 2.6 * self.font-size;
+            }
+            Text {
+                text: DiscoState.latest.subtitle;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        PlayButton {
+            x: parent.width - self.width - 16px;
+            width: 44px;
+            height: 44px;
+            border-radius: 22px;
+            playing: AppState.now.playing && Pages.playing-card-kind == "album" && Pages.playing-card-id == DiscoState.latest.id;
+            clicked => { Pages.play-card(DiscoState.latest); }
+        }
+    }
+}
+
+// "Beğendiğin parçalar": kaç parça, dokununca liste.
+component LikedEntry inherits Rectangle {
+    height: 64px;
+    border-radius: Theme.r-cover-s;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: @tr("Beğendiğin parçalar") + ", " + DiscoState.liked-meta;
+    accessible-action-default => { DiscoState.show-liked(); }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { DiscoState.show-liked(); }
+    }
+    KeyFocus {
+        radius: Theme.r-cover-s;
+        activate => { DiscoState.show-liked(); }
+    }
+    Rectangle {
+        x: 0px;
+        width: 56px;
+        height: 56px;
+        border-radius: Theme.r-cover-s;
+        background: Theme.accent.with-alpha(0.18);
+        Image {
+            width: 24px;
+            height: 24px;
+            source: @image-url("../icons/heart-fill.svg");
+            colorize: Theme.accent;
+        }
+    }
+    VerticalLayout {
+        x: 72px;
+        width: parent.width - self.x - 32px;
+        alignment: center;
+        spacing: 2px;
+        Text { text: @tr("Beğendiğin parçalar"); font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+        Text { text: DiscoState.liked-meta; font-size: Theme.fs-13; color: Theme.text-2; overflow: elide; }
+    }
+    Image {
+        x: parent.width - self.width - 4px;
+        width: 18px;
+        height: 18px;
+        source: @image-url("../icons/chevron-right.svg");
+        colorize: Theme.text-3;
+    }
+}
+
+// Telefonda diskografi önizlemesinin satırı.
+component ReleaseRow inherits Rectangle {
+    in property <int> index;
+    property <bool> ready: root.index < DiscoState.preview.length;
+    height: 80px;
+    if !root.ready: Rectangle {
+        SkeletonBar { x: 0px; y: 4px; width: 72px; height: 72px; border-radius: Theme.r-cover-s; }
+        SkeletonBar { x: 88px; y: 22px; width: 160px; height: 12px; }
+        SkeletonBar { x: 88px; y: 46px; width: 96px; height: 10px; }
+    }
+    if root.ready: Rectangle {
+        property <bool> held;
+        border-radius: Theme.r-cover-s;
+        background: ta.pressed ? Theme.pressed : transparent;
+        accessible-role: button;
+        accessible-label: DiscoState.preview[root.index].title + ", " + DiscoState.preview[root.index].subtitle;
+        accessible-action-default => { Pages.open-card(DiscoState.preview[root.index]); }
+        Timer {
+            interval: 500ms;
+            running: ta.pressed && !parent.held;
+            triggered => {
+                parent.held = true;
+                MenuState.keyboard = false;
+                Pages.card-menu(DiscoState.preview[root.index], ta.absolute-position.x + ta.mouse-x, ta.absolute-position.y + ta.mouse-y);
+            }
+        }
+        ta := TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down { parent.held = false; }
+            }
+            clicked => {
+                if !parent.held { Pages.open-card(DiscoState.preview[root.index]); }
+            }
+        }
+        ReleaseCover {
+            x: 0px;
+            y: 4px;
+            width: 72px;
+            height: 72px;
+            card: DiscoState.preview[root.index];
+        }
+        VerticalLayout {
+            x: 88px;
+            width: parent.width - self.x;
+            alignment: center;
+            spacing: 4px;
+            Text { text: DiscoState.preview[root.index].title; font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+            Text { text: DiscoState.preview[root.index].subtitle; font-size: Theme.fs-13; color: Theme.text-2; overflow: elide; }
+        }
+    }
+}
+
+// Sayfa yüklenirken: gelecek düzenle aynı ölçülerde iskelet.
+component ArtistSkeleton inherits Rectangle {
+    in property <length> edge;
+    in property <length> hero-h;
+    clip: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: @tr("Yükleniyor");
+    // Telefonda durum çubuğunun altında çizgi bırakacağı için yalnız masaüstünde.
+    if !Phone.active: Rectangle {
+        x: 0px;
+        y: 0px;
+        height: root.hero-h;
+        background: @linear-gradient(180deg, Theme.text.with-alpha(0.07) 0%, Theme.text.with-alpha(0) 100%);
+    }
+    SkeletonBar { x: root.edge; y: root.hero-h - 64px; width: min(320px, root.width * 0.6); height: 36px; }
+    SkeletonBar { x: root.edge; y: root.hero-h - 12px; width: 180px; height: 12px; }
+    SkeletonBar { x: root.edge; y: root.hero-h + 24px; width: 112px; height: 36px; border-radius: 18px; }
+    SkeletonBar { x: root.edge; y: root.hero-h + 100px; width: 140px; height: 18px; }
+    SkeletonBar { x: root.edge; y: root.hero-h + 134px; width: 96px; height: 96px; }
+    SkeletonBar { x: root.edge + 112px; y: root.hero-h + 162px; width: 180px; height: 14px; }
+    SkeletonBar { x: root.edge + 112px; y: root.hero-h + 188px; width: 110px; height: 10px; }
+    for i in 5: Rectangle {
+        x: root.edge;
+        y: root.hero-h + 264px + i * 56px;
+        width: root.width - 2 * root.edge;
+        height: 56px;
+        SkeletonBar { x: 0px; y: 8px; width: 40px; height: 40px; border-radius: 6px; }
+        SkeletonBar { x: 56px; y: 14px; width: 200px - mod(i, 3) * 34px; height: 11px; }
+        SkeletonBar { x: 56px; y: 34px; width: 110px - mod(i, 2) * 26px; height: 9px; }
+    }
+}
+
+// Sanatçı: geniş görselli başlık, en son çıkan, popüler şarkılar, beğenilen parçalar,
+// diskografi, listeler ve benzer sanatçılar. Masaüstü ve telefon aynı içeriği taşır.
 export component ArtistPage inherits Rectangle {
+    property <bool> phone: Phone.active;
+    property <bool> wide: root.width > root.height;
     property <bool> narrow: root.width < 760px;
-    property <bool> compact: root.height < 600px || root.width < 700px;
+    property <length> edge: root.phone ? 20px : Theme.sp-32;
+    property <length> inner: root.width - 2 * root.edge;
+    property <length> hero-h: root.phone
+        ? (root.wide ? root.height * 0.72 : min(root.width * 1.02, root.height * 0.52))
+        : clamp(root.height * 0.48, 240px, 460px);
+    property <length> scrolled;
+    property <bool> bar-solid: root.phone && DetailState.status == 1 && root.scrolled > root.hero-h - 96px;
 
-    if DetailState.status == 0: DetailSkeleton {
-        round: true;
-        compact: root.compact;
+    // Durum çubuğunun arkası sayfanın üst kenarıyla aynı renktedir.
+    property <color> tint: DetailState.tint.alpha == 0 ? Theme.bg.mix(Theme.text, 0.88) : Theme.light ? DetailState.tint.mix(Theme.bg, 0.55) : DetailState.tint.darker(0.6);
+    // Geniş görselin üstünde renk şeridi durmasın: görsel sayfa zeminine doğru erir.
+    property <color> hue: DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
+    property <color> edge-color: DiscoState.view != 0 || DetailState.status != 1 ? transparent
+        : root.bar-solid ? Theme.bg.mix(root.hue, 0.7)
+        : root.hue.with-alpha(max(0, 1 - root.scrolled / root.hero-h));
+    changed edge-color => { root.paint-edge(); }
+    function paint-edge() {
+        if root.phone { DetailState.edge-color = root.edge-color; }
+    }
+    init => { root.paint-edge(); }
+
+    if DiscoState.view == 1: DiscographyPage {
+        width: 100%;
+        height: 100%;
+    }
+    if DiscoState.view == 2: ArtistLikedPage {
+        width: 100%;
+        height: 100%;
     }
 
-    if DetailState.status == 2: EmptyState {
+    if DiscoState.view == 0 && DetailState.status == 0: ArtistSkeleton {
+        edge: root.edge;
+        hero-h: root.hero-h;
+    }
+
+    if DiscoState.view == 0 && DetailState.status == 2: EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Sanatçı yüklenemedi");
         body: DetailState.message;
@@ -23,74 +426,331 @@ export component ArtistPage inherits Rectangle {
         act => { DetailState.retry(); }
     }
 
-    if DetailState.status == 1: AutoFlickable {
-        property <int> open-seq: DetailState.open-seq;
-        changed open-seq => { self.content-y = 0px; }
+    if DiscoState.view == 0 && DetailState.status == 1: AutoFlickable {
+        width: 100%;
+        height: 100%;
         content-height: body.preferred-height;
         // Fareyle basılı kaydırma kapalı: şarkılar ve kartlar sürüklenir.
-        mouse-drag-pan-enabled: false;
+        mouse-drag-pan-enabled: root.phone;
+        property <int> restore-seq: DiscoState.restore-seq;
+        changed restore-seq => { self.restore(); }
+        changed content-y => {
+            DiscoState.main-y = -self.content-y;
+            root.scrolled = max(0px, -self.content-y);
+        }
+        function restore() {
+            self.content-y = -DiscoState.main-y;
+            root.scrolled = DiscoState.main-y;
+        }
+        init => { self.restore(); }
 
-        // Kapak renginde başlık zemini: başlığı ve iki çip grubunu (dinleyici + senin dinlemen)
-        // birlikte sarar; çipler dar pencerede alt satıra insede alt kenar onların altında kalır.
-        tint := Rectangle {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: body.y + head.y + head.height + Theme.sp-24;
-            border-radius: Theme.r-panel;
-            background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, DetailState.tint.with-alpha(0.32) 0%, DetailState.tint.with-alpha(0.14) 60%, DetailState.tint.with-alpha(0.07) 100%);
-            animate background { duration: Motion.slow; easing: Motion.ease; }
+        // --- Başlık görseli ---
+        backdrop := Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.hero-h;
+            border-top-left-radius: root.phone ? 0px : Theme.r-panel;
+            border-top-right-radius: root.phone ? 0px : Theme.r-panel;
+            clip: true;
+            background: @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
+            if DiscoState.hero: Image {
+                width: 100%;
+                height: 100%;
+                source: DetailState.art;
+                image-fit: ImageFit.cover;
+                opacity: DetailState.has-art ? 1 : 0;
+                animate opacity { duration: Motion.slow; easing: Motion.ease; }
+            }
+            // Telefonda görselin üst kenarı durum çubuğunun rengine karışır.
+            if DiscoState.hero && root.phone: Rectangle {
+                y: 0px;
+                height: 72px;
+                background: @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
+            }
+            if DiscoState.hero: Rectangle {
+                background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 30%, Theme.bg.with-alpha(0.55) 62%, Theme.bg.with-alpha(0.88) 84%, Theme.bg 100%);
+            }
+            TouchArea {
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        ArtistHead.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                    }
+                }
+            }
+        }
+        // Görselin alt kenarı pencerenin ışıklı zeminine çizgi bırakmadan geçer.
+        if DiscoState.hero: Rectangle {
+            x: 0px;
+            y: root.hero-h;
+            width: root.width;
+            height: 160px;
+            background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.with-alpha(0) 100%);
+        }
+        // Geniş görseli olmayan sanatçı: yuvarlak resim ya da yer tutucu.
+        if !DiscoState.hero: DetailCover {
+            x: root.phone && !root.wide ? (root.width - self.width) / 2 : root.edge;
+            y: root.phone && !root.wide ? 56px : root.hero-h - self.height - 8px;
+            size: root.phone && !root.wide ? clamp(root.hero-h - 56px - head.height - 24px, 96px, 200px) : min(180px, root.hero-h * 0.6);
+        }
+
+        head := VerticalLayout {
+            property <length> shift: !DiscoState.hero && !(root.phone && !root.wide) ? min(180px, root.hero-h * 0.6) + 24px : 0px;
+            x: root.edge + self.shift;
+            y: root.hero-h - self.height - 8px;
+            width: root.inner - self.shift;
+            height: self.preferred-height;
+            spacing: 4px;
+            // Uzun ad küçülür ve en çok iki satıra iner; kırpılmadan önce yer açılır.
+            Text {
+                text: DetailState.title;
+                property <length> size: root.phone || root.narrow ? Theme.fs-40 : 1.4 * Theme.fs-40;
+                property <float> fit: probe.preferred-width > 0px ? parent.width / probe.preferred-width : 1;
+                font-family: Theme.font-display;
+                font-size: self.fit >= 1 ? self.size : max(Theme.fs-28, self.size * max(self.fit, 0.6));
+                font-weight: 700;
+                letter-spacing: -0.8px;
+                color: Theme.text;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 2.5 * self.font-size;
+            }
+            Text {
+                // Sayılar sonradan gelir: satırın yeri baştan ayrılır.
+                text: DiscoState.audience-line != "" ? DiscoState.audience-line : @tr("Sanatçı");
+                font-size: Theme.fs-15;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        probe := Text {
+            visible: false;
+            accessible-role: none;
+            text: DetailState.title;
+            font-family: Theme.font-display;
+            font-size: root.phone || root.narrow ? Theme.fs-40 : 1.4 * Theme.fs-40;
+            font-weight: 700;
+            letter-spacing: -0.8px;
         }
 
         body := VerticalLayout {
-            padding-left: Theme.sp-32;
-            padding-right: Theme.sp-32;
-            padding-top: Theme.sp-16;
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            padding-left: root.edge;
+            padding-right: root.edge;
+            padding-top: root.hero-h + 16px;
             padding-bottom: Theme.sp-32;
-            spacing: Theme.sp-16;
+            spacing: 32px;
 
-            head := VerticalLayout {
-                spacing: Theme.sp-8;
-                DetailHeader {
-                    compact: root.compact;
+            VerticalLayout {
+                spacing: 16px;
+                if root.phone: PhoneActions { }
+                if !root.phone: ArtistActions { }
+                // Güncellenemeyen sayfa: bilginin ne zamandan kaldığı.
+                if DiscoState.note != "": Rectangle {
+                    height: root.phone ? 64px : 44px;
+                    border-radius: Theme.r-cover-s;
+                    background: Theme.text.with-alpha(0.06);
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: DiscoState.note;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Image {
+                            y: (parent.height - self.height) / 2;
+                            width: 16px;
+                            height: 16px;
+                            source: @image-url("../icons/wifi-off.svg");
+                            colorize: Theme.text-2;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: DiscoState.note;
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                        TextButton {
+                            y: (parent.height - self.height) / 2;
+                            text: @tr("Yeniden dene");
+                            clicked => { DetailState.retry(); }
+                        }
+                    }
                 }
-                if DetailState.audience.length > 0: StatFlow { chips: DetailState.audience; }
-                if DetailState.personal.length > 0: StatFlow { chips: DetailState.personal; }
             }
 
-            // Başlık zemininin alt dolgusu (zeminin dışında, şarkı listesinden önce).
-            Rectangle { height: Theme.sp-8; }
-
-            if DetailState.tracks.length > 0: SectionTitle {
-                text: @tr("Popüler şarkılar");
+            if DiscoState.latest-status != 3: VerticalLayout {
+                spacing: 12px;
+                SectionTitle {
+                    text: DiscoState.latest-status == 1 && !DiscoState.latest-certain ? @tr("Son yayınlardan") : @tr("En son çıkan");
+                }
+                LatestRelease { }
             }
+
             if DetailState.tracks.length > 0: VerticalLayout {
-                TableHeader {
-                    show-plays: !root.narrow && DetailState.has-plays;
-                    show-album: !root.narrow && DetailState.has-album;
+                spacing: 8px;
+                SectionTitle { text: @tr("Popüler şarkılar"); }
+                VerticalLayout {
+                    TableHeader {
+                        show-plays: !root.narrow && DetailState.has-plays;
+                        show-album: !root.narrow && DetailState.has-album;
+                    }
+                    if !root.phone: Rectangle { height: 8px; }
+                    for t[i] in DetailState.tracks: Rectangle {
+                        height: i < 5 || DiscoState.expanded ? (root.phone ? 68px : Theme.row-h) : 0px;
+                        // Telefonda satırın kendi iç boşluğu sayfa kenarıyla çakıştırılır.
+                        if i < 5 || DiscoState.expanded: TrackTableRow {
+                            x: root.phone ? -root.edge : 0px;
+                            width: parent.width + (root.phone ? 2 * root.edge : 0px);
+                            track: t;
+                            list: "detail";
+                            index: i;
+                            count: DiscoState.expanded ? DetailState.tracks.length : min(5, DetailState.tracks.length);
+                            show-plays: !root.narrow && DetailState.has-plays;
+                            show-album: !root.narrow && DetailState.has-album;
+                        }
+                    }
                 }
-                Rectangle { height: Theme.sp-8; }
-                for t[i] in DetailState.tracks: TrackTableRow {
-                    track: t;
-                    list: "detail";
-                    index: i;
-                    count: DetailState.tracks.length;
-                    show-plays: !root.narrow && DetailState.has-plays;
-                    show-album: !root.narrow && DetailState.has-album;
+                if DetailState.tracks.length > 5: HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: DiscoState.expanded ? @tr("Daha az göster") : @tr("Daha fazla göster");
+                        clicked => { DiscoState.expanded = !DiscoState.expanded; }
+                    }
                 }
             }
-            for shelf in DetailState.shelves: VerticalLayout {
-                padding-top: Theme.sp-8;
-                ShelfView {
-                    title: shelf.title;
-                    items: shelf.items;
+
+            if DiscoState.liked-count > 0: LikedEntry { }
+
+            if DiscoState.status != 3 && (DiscoState.total > 0 || DiscoState.status == 0): disco := VerticalLayout {
+                property <int> cols: clamp(floor((root.inner + 8px) / 188px), 2, 9);
+                property <length> cell-w: (root.inner + 16px) / self.cols;
+                // Masaüstünde iki sıra, telefonda beş satır.
+                property <int> cells: min(DiscoState.preview-reserve, root.phone ? 5 : 2 * self.cols);
+                spacing: 12px;
+                HorizontalLayout {
+                    SectionTitle { text: @tr("Diskografi"); vertical-alignment: center; horizontal-stretch: 1; }
+                    if DiscoState.total > 0: TextButton {
+                        text: @tr("Tümünü göster");
+                        clicked => { DiscoState.show-all(); }
+                    }
+                }
+                ReleaseChips {
+                    selected: DiscoState.preview-filter;
+                    pick(i) => {
+                        DiscoState.preview-filter = i;
+                        DiscoState.preview-changed();
+                    }
+                }
+                if DiscoState.status == 2: HorizontalLayout {
+                    spacing: 12px;
+                    height: 36px;
+                    Text {
+                        text: @tr("Diskografinin tamamı alınamadı");
+                        font-size: Theme.fs-13;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/repeat.svg");
+                        text: @tr("Yeniden dene");
+                        clicked => { DiscoState.retry(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.phone: VerticalLayout {
+                    for i in disco.cells: ReleaseRow { index: i; }
+                }
+                if !root.phone: Rectangle {
+                    height: ceil(disco.cells / disco.cols) * (disco.cell-w + 60px);
+                    for i in disco.cells: Rectangle {
+                        x: mod(i, disco.cols) * disco.cell-w - 8px;
+                        y: floor(i / disco.cols) * (disco.cell-w + 60px);
+                        width: disco.cell-w;
+                        height: disco.cell-w + 52px;
+                        if i < DiscoState.preview.length: ArtCard {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            item: DiscoState.preview[i];
+                        }
+                        if i >= DiscoState.preview.length: SkeletonCard {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                        }
+                    }
                 }
             }
-            if DetailState.tracks.length == 0 && DetailState.shelves.length == 0: Text {
+
+            for shelf in DetailState.shelves: ShelfView {
+                title: shelf.title;
+                items: shelf.items;
+            }
+
+            // Senin dinlemen ve herkesin sayıları.
+            if DetailState.personal.length > 0 || DetailState.audience.length > 0: VerticalLayout {
+                spacing: 12px;
+                SectionTitle { text: @tr("Dinlenme"); }
+                if DetailState.personal.length > 0: StatFlow { chips: DetailState.personal; }
+                if DetailState.audience.length > 0: StatFlow { chips: DetailState.audience; }
+            }
+
+            if DetailState.tracks.length == 0 && DetailState.shelves.length == 0 && DiscoState.status == 3: Text {
                 text: @tr("Bu sanatçı için gösterilecek içerik yok.");
                 font-size: Theme.fs-13;
                 color: Theme.text-2;
             }
+        }
+    }
+
+    // --- Telefon üst çubuğu ---
+    if root.phone && DiscoState.view == 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: 56px;
+        property <color> plate: root.bar-solid || DetailState.status != 1 ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : #00000052;
+        Rectangle {
+            opacity: root.bar-solid ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            background: Theme.bg.mix(root.hue.with-alpha(1), 0.7);
+            TouchArea { }
+            Text {
+                x: 60px;
+                width: parent.width - 120px;
+                text: DetailState.title;
+                font-size: Theme.fs-17;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+        }
+        RoundButton {
+            x: 8px;
+            y: 6px;
+            size: 44px;
+            icon: @image-url("../icons/chevron-left.svg");
+            label: @tr("Geri");
+            plate: parent.plate;
+            clicked => {
+                if AppState.can-go-back { AppState.go-back(); } else { AppState.navigate(Page.home, ""); }
+            }
+        }
+        if DetailState.status == 1: RoundButton {
+            x: parent.width - self.width - 8px;
+            y: 6px;
+            size: 44px;
+            icon: @image-url("../icons/ellipsis.svg");
+            label: @tr("Diğer seçenekler");
+            plate: parent.plate;
+            clicked => { ArtistHead.menu(self.absolute-position.x, self.absolute-position.y + self.height, false); }
         }
     }
 }

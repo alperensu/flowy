@@ -1,0 +1,500 @@
+//! Sanatçı sayfası gerçek pencerede: ağ ve depo yanıtları elle verilir.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use flowy_plugin_api::{AlbumKind, ArtistRef, ArtistSummary};
+use i_slint_backend_testing::{ElementHandle, ElementQuery, mock_elapsed_time};
+use slint::platform::WindowEvent;
+use slint::{LogicalPosition, LogicalSize};
+
+use super::*;
+
+const ID: &str = "UCsanatci";
+
+struct Rig {
+    ui: AppWindow,
+    p: PagesCtl,
+    _jobs: crossbeam_channel::Receiver<crate::StoreJob>,
+}
+
+fn release(i: usize, year: u16, kind: AlbumKind) -> AlbumSummary {
+    AlbumSummary {
+        provider: "ytmusic".into(),
+        id: format!("MPREb{i}"),
+        title: format!("Yayın {i:03}"),
+        artists: vec![],
+        year: Some(year),
+        thumbnails: vec![],
+        kind: Some(kind),
+    }
+}
+
+/// `n` yayın, yeniden eskiye; her üçüncüsü albüm.
+fn page(from: usize, n: usize, next: Option<&str>) -> ReleasePage {
+    ReleasePage {
+        releases: (from..from + n)
+            .map(|i| {
+                let kind = if i % 3 == 0 {
+                    AlbumKind::Album
+                } else {
+                    AlbumKind::Single
+                };
+                release(i, 2026 - (i / 12) as u16, kind)
+            })
+            .collect(),
+        next: next.map(Into::into),
+        ordered: true,
+    }
+}
+
+fn song(id: &str) -> Track {
+    Track {
+        provider: "yt".into(),
+        id: id.into(),
+        title: format!("Şarkı {id}"),
+        artists: vec![ArtistRef {
+            id: Some(ID.into()),
+            name: "Umay Karan".into(),
+        }],
+        album: None,
+        duration_ms: Some(200_000),
+        thumbnails: vec![],
+        explicit: false,
+        view_count: None,
+    }
+}
+
+fn artist(name: &str) -> Artist {
+    Artist {
+        subscriber_count: Some(1_200_000),
+        summary: ArtistSummary {
+            provider: "ytmusic".into(),
+            id: ID.into(),
+            name: name.into(),
+            thumbnails: vec![],
+        },
+        top_tracks: (0..10).map(|i| song(&format!("p{i}"))).collect(),
+        albums: (0..10)
+            .map(|i| release(900 + i, 2015, AlbumKind::Album))
+            .collect(),
+        singles: vec![],
+        related: vec![],
+        radio_seed: None,
+        playlists: vec![],
+    }
+}
+
+impl Rig {
+    fn open(phone: bool) -> Rig {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        if phone {
+            ui.window().set_size(LogicalSize::new(390.0, 844.0));
+            ui.global::<crate::Phone>().set_enabled(true);
+        } else {
+            ui.window().set_size(LogicalSize::new(1280.0, 831.0));
+        }
+        ui.show().unwrap();
+        let (tx, jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
+        let p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let mut r = Rig { ui, p, _jobs: jobs };
+        r.go(ID, false);
+        r
+    }
+
+    fn d(&self) -> DiscoState<'_> {
+        self.ui.global::<DiscoState>()
+    }
+
+    fn go(&mut self, id: &str, back: bool) {
+        let s = self.ui.global::<AppState>();
+        s.set_page(Page::Artist);
+        s.set_route_id(id.into());
+        s.set_nav_back(back);
+        self.p.route_changed();
+        self.settle();
+    }
+
+    fn view(&mut self, v: ArtistView, back: bool) {
+        self.go(&v.route(ID), back);
+    }
+
+    fn shelves(&mut self) {
+        let vm = artist_vm(&artist("Umay Karan"));
+        self.p.detail_loaded(self.p.route_gen, Page::Artist, vm);
+        self.settle();
+    }
+
+    fn releases(&mut self, first: bool, res: Result<ReleasePage, String>) {
+        self.p.artist_page_loaded(self.p.artist.seq, first, res);
+        self.settle();
+    }
+
+    fn settle(&self) {
+        for _ in 0..4 {
+            mock_elapsed_time(Duration::from_millis(120));
+        }
+    }
+
+    fn scroll(&mut self, down: f32) {
+        let s = self.ui.window().size();
+        self.ui
+            .window()
+            .dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(s.width as f32 / 2.0, s.height as f32 * 0.6),
+                delta_x: 0.0,
+                delta_y: -down,
+            });
+        self.settle();
+        // Uygulamada `viewport` geri çağrısı bunu yapar.
+        self.p.artist_viewport(self.d().get_disco_y(), 600.0);
+        self.settle();
+    }
+
+    /// Popüler şarkıların altındaki bölümleri görünür alana getirir (görünmeyen öğe sorguda çıkmaz).
+    fn show_below(&self) {
+        self.d().set_main_y(620.0);
+        self.d().set_restore_seq(self.d().get_restore_seq() + 1);
+        self.settle();
+    }
+
+    fn label(&self, text: &str) -> Option<ElementHandle> {
+        ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label(text)
+            .find_first()
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.d()
+            .get_items()
+            .iter()
+            .map(|r| r.card.title.to_string())
+            .collect()
+    }
+
+    fn songs(&mut self, id: &str, n: usize) {
+        let g = self.p.artist.queue.generation();
+        let tracks = (0..n).map(|i| song(&format!("{id}-{i}"))).collect();
+        self.p.release_tracks_loaded(g, id.into(), Some(tracks));
+        self.settle();
+    }
+}
+
+#[test]
+fn the_page_opens_with_the_shelves_and_the_discography_fills_in() {
+    let mut r = Rig::open(false);
+    assert_eq!(r.d().get_status(), 0);
+    r.shelves();
+    // Raflar geldi: sayfa kullanılabilir, en yeni yayın daha söylenmez.
+    assert_eq!(r.ui.global::<DetailState>().get_status(), 1);
+    assert_eq!(r.d().get_total(), 10);
+    assert_eq!(r.d().get_latest_status(), 0);
+    r.show_below();
+    let before = r.label("Tümünü göster").unwrap().absolute_position();
+    r.releases(true, Ok(page(0, 36, None)));
+    assert_eq!(r.d().get_status(), 1);
+    assert_eq!(r.d().get_latest_status(), 1);
+    assert!(r.d().get_latest_certain());
+    assert_eq!(r.d().get_latest().title, "Yayın 000");
+    assert_eq!(r.d().get_latest().subtitle, "Albüm · 2026");
+    assert_eq!(
+        (
+            r.d().get_total(),
+            r.d().get_album_count(),
+            r.d().get_single_count()
+        ),
+        (36, 12, 24)
+    );
+    let after = r.label("Tümünü göster").unwrap().absolute_position();
+    assert_eq!(before.y, after.y, "diskografi gelince sayfa kaydı");
+}
+
+#[test]
+fn a_failed_discography_leaves_the_page_usable_and_can_be_retried() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Err("ağ yok".into()));
+    assert_eq!(r.ui.global::<DetailState>().get_status(), 1);
+    assert_eq!((r.d().get_status(), r.d().get_latest_status()), (2, 2));
+    assert_eq!(r.d().get_preview().row_count(), 10, "raflar duruyor");
+    assert!(r.label("Yeniden dene").is_some());
+    r.releases(true, Ok(page(0, 5, None)));
+    assert_eq!((r.d().get_status(), r.d().get_latest_status()), (1, 1));
+    assert_eq!(r.d().get_total(), 5);
+}
+
+#[test]
+fn an_answer_for_another_artist_is_ignored() {
+    let mut r = Rig::open(false);
+    let old = r.p.artist.seq;
+    r.go("UCbaska", false);
+    r.p.artist_page_loaded(old, true, Ok(page(0, 5, None)));
+    assert_eq!(r.d().get_total(), 0);
+}
+
+#[test]
+fn filter_sort_and_search_change_the_list() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 40, None)));
+    r.view(ArtistView::Discography, false);
+    assert_eq!(r.d().get_shown(), 40);
+    assert_eq!(r.names()[0], "Yayın 000");
+    r.d().set_filter(1);
+    r.p.artist_rearrange(false);
+    assert_eq!(r.d().get_shown(), 14);
+    assert_eq!(r.names()[1], "Yayın 003");
+    r.d().set_filter(0);
+    r.d().set_sort(1);
+    r.p.artist_rearrange(false);
+    assert_eq!(r.names()[0], "Yayın 039");
+    r.d().set_sort(0);
+    r.d().set_query("yayın 017".into());
+    r.p.artist_rearrange(false);
+    assert_eq!(r.names(), ["Yayın 017"]);
+    r.d().set_query("yok".into());
+    r.p.artist_rearrange(false);
+    r.settle();
+    assert_eq!(r.d().get_shown(), 0);
+    assert!(r.label("Eşleşen yayın yok").is_some());
+}
+
+#[test]
+fn the_preview_filter_is_carried_into_the_full_list() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 40, None)));
+    r.d().set_preview_filter(2);
+    r.p.artist_publish();
+    assert_eq!(r.d().get_preview().row_data(0).unwrap().title, "Yayın 001");
+    r.view(ArtistView::Discography, false);
+    assert_eq!((r.d().get_filter(), r.d().get_shown()), (2, 26));
+}
+
+#[test]
+fn three_hundred_releases_keep_only_the_visible_ones_and_load_songs_lazily() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 300, None)));
+    r.view(ArtistView::Discography, false);
+    assert!(r.names().len() < 12, "{}", r.names().len());
+    // Yalnız iki istek; ekrandakiler önce.
+    assert_eq!(r.p.artist.queue.start(), Vec::<String>::new());
+    r.songs("MPREb0", 11);
+    let first = r.d().get_items().row_data(0).unwrap();
+    assert_eq!((first.status, first.rows, first.first), (1, 11, 0));
+    assert!(first.line.contains("11 şarkı"), "{}", first.line);
+
+    let mut seen = 0;
+    for _ in 0..30 {
+        r.scroll(900.0);
+        seen = seen.max(r.names().len());
+    }
+    assert!(seen < 16, "pencere büyüdü: {seen}");
+    assert!(r.names()[0].as_str() > "Yayın 020", "{:?}", r.names());
+}
+
+#[test]
+fn songs_arriving_above_do_not_move_what_is_on_screen() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 60, None)));
+    r.view(ArtistView::Discography, false);
+    r.scroll(4000.0);
+    let at = |r: &Rig, name: &str| {
+        r.d()
+            .get_items()
+            .iter()
+            .find(|i| i.card.title == name)
+            .map(|i| i.y - r.d().get_disco_y())
+            .unwrap()
+    };
+    let y = r.d().get_disco_y();
+    let name = r
+        .d()
+        .get_items()
+        .iter()
+        .find(|i| i.y > y)
+        .unwrap()
+        .card
+        .title
+        .to_string();
+    let before = at(&r, &name);
+    r.songs("MPREb0", 2);
+    assert_ne!(r.d().get_disco_y(), y, "üstteki yayın kısaldı");
+    assert!((at(&r, &name) - before).abs() < 1.0);
+}
+
+#[test]
+fn leaving_drops_the_song_requests_and_a_failed_one_can_be_retried() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 30, None)));
+    r.view(ArtistView::Discography, false);
+    let g = r.p.artist.queue.generation();
+    r.p.release_tracks_loaded(g, "MPREb0".into(), None);
+    r.settle();
+    let it = r.d().get_items().row_data(0).unwrap();
+    assert_eq!((it.status, it.rows), (2, 1));
+    r.p.release_retry(it.index);
+    assert_eq!(r.d().get_items().row_data(0).unwrap().status, 0);
+    // Geri: süren isteğin yanıtı artık sayılmaz.
+    r.view(ArtistView::Main, true);
+    r.p.release_tracks_loaded(g, "MPREb1".into(), Some(vec![song("x")]));
+    assert!(r.p.artist.book.span("MPREb1").is_none());
+}
+
+#[test]
+fn the_next_page_is_asked_near_the_end_or_when_the_whole_list_is_needed() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 100, Some("2"))));
+    assert!(!r.d().get_latest_certain(), "gelmemiş sayfa var");
+    r.view(ArtistView::Discography, false);
+    // Test ağsızdır: istek denemesi durumu değiştirmez.
+    r.p.artist.page_failed = false;
+    r.p.artist.y = 0.0;
+    assert!(!r.p.artist.wants_more(false));
+    assert!(
+        r.p.artist.wants_more(true),
+        "ada göre sıralama hepsini ister"
+    );
+    r.p.artist.y = *r.p.artist.tops.last().unwrap() - 1000.0;
+    assert!(r.p.artist.wants_more(false));
+    r.releases(false, Ok(page(100, 20, None)));
+    assert_eq!(r.d().get_shown(), 120);
+    assert!(r.d().get_complete() && r.d().get_latest_certain());
+    assert!(!r.p.artist.wants_more(true));
+}
+
+#[test]
+fn a_failed_next_page_keeps_the_loaded_ones() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 100, Some("2"))));
+    r.view(ArtistView::Discography, false);
+    r.releases(false, Err("ağ yok".into()));
+    assert_eq!((r.d().get_status(), r.d().get_shown()), (1, 100));
+    assert!(r.d().get_page_failed());
+    assert!(
+        !r.p.artist.wants_more(true),
+        "kendiliğinden yeniden denemez"
+    );
+}
+
+#[test]
+fn back_returns_to_the_same_scroll_position_on_the_desktop() {
+    back_returns(false);
+}
+
+#[test]
+fn back_returns_to_the_same_scroll_position_on_the_phone() {
+    back_returns(true);
+}
+
+fn back_returns(phone: bool) {
+    let mut r = Rig::open(phone);
+    r.shelves();
+    r.releases(true, Ok(page(0, 60, None)));
+    r.scroll(420.0);
+    let main = r.d().get_main_y();
+    assert!(main > 200.0, "sayfa kaymadı: {main}");
+    r.view(ArtistView::Discography, false);
+    assert_eq!(r.d().get_disco_y(), 0.0);
+    r.scroll(2500.0);
+    let disco = r.d().get_disco_y();
+    assert!(disco > 1000.0, "liste kaymadı: {disco}");
+    let top = r.names()[0].clone();
+
+    // Albüme girip geri dönmek listeyi bıraktığı yerde açar.
+    let s = r.ui.global::<AppState>();
+    s.set_page(Page::Album);
+    s.set_route_id("MPREb9".into());
+    s.set_nav_back(false);
+    r.p.route_changed();
+    r.settle();
+    r.view(ArtistView::Discography, true);
+    r.shelves();
+    assert!((r.d().get_disco_y() - disco).abs() < 1.0);
+    assert_eq!(r.names()[0], top);
+
+    r.view(ArtistView::Main, true);
+    assert!((r.d().get_main_y() - main).abs() < 1.0);
+
+    // Başka yerden yeniden açılış baştan başlar.
+    r.go("UCbaska", false);
+    r.go(ID, false);
+    r.shelves();
+    assert_eq!(r.d().get_main_y(), 0.0);
+}
+
+#[test]
+fn liked_songs_are_counted_and_listed() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.p.artist_liked_loaded(vec![song("a"), song("b")]);
+    r.settle();
+    assert_eq!(r.d().get_liked_count(), 2);
+    r.show_below();
+    let entry = format!("Beğendiğin parçalar, {}", r.d().get_liked_meta());
+    assert!(r.label(&entry).is_some(), "{entry}");
+    r.view(ArtistView::Liked, false);
+    r.p.artist_liked_loaded(vec![song("a"), song("b")]);
+    r.settle();
+    assert_eq!(r.d().get_view(), 2);
+    assert!(r.label("Karıştırarak çal").is_some());
+    assert_eq!(r.p.lists[LIKED_LIST].len(), 2);
+}
+
+#[test]
+fn old_information_is_labelled_and_never_called_the_newest_for_sure() {
+    let mut r = Rig::open(true);
+    // Kayıttan açılış: yayınlar sıralı ama bu oturumda alınmadı.
+    let mut d = Discography::default();
+    d.append(page(0, 24, None));
+    r.p.artist.disc = d;
+    r.p.artist.saved_at = Some(now_ms() / 1000 - 3 * 86_400 - 60);
+    r.shelves();
+    r.p.artist_note(true);
+    r.settle();
+    assert!(r.d().get_note().contains("3 gün"), "{}", r.d().get_note());
+    assert_eq!(r.d().get_latest_status(), 1);
+    assert!(!r.d().get_latest_certain());
+    // Ağ yanıtı gelince not kalkar.
+    r.p.artist_save(&artist("Umay Karan"));
+    r.releases(true, Ok(page(0, 24, None)));
+    assert!(r.d().get_note().is_empty() && r.d().get_latest_certain());
+}
+
+#[test]
+fn a_song_with_several_artists_offers_a_choice() {
+    let mut t = song("x");
+    t.artists.push(ArtistRef {
+        id: Some("UC2".into()),
+        name: "Kerem Aytun".into(),
+    });
+    t.artists.push(ArtistRef {
+        id: None,
+        name: "Kimliksiz".into(),
+    });
+    let ids: Vec<String> = crate::pages::track_artists(&t)
+        .into_iter()
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(ids, [ID, "UC2"]);
+    let (entries, subs) = crate::pages::menu_entries_with(&t, false, false, 0, None);
+    let go = |e: &[crate::MenuEntry]| {
+        e.iter()
+            .position(|e| e.action == MenuAction::GoArtist.index())
+            .unwrap()
+    };
+    let at = go(&entries);
+    assert!(entries[at].submenu);
+    let labels: Vec<&str> = subs[at].iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Umay Karan", "Kerem Aytun"]);
+    // Tek sanatçıda doğrudan gidilir.
+    let (entries, _) = crate::pages::menu_entries_with(&song("y"), false, false, 0, None);
+    assert!(!entries[go(&entries)].submenu);
+}

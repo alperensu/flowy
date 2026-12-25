@@ -120,6 +120,7 @@ impl PagesCtl {
         };
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+        self.artist_track_models(&ui).into_iter().for_each(upd);
         upd(ui.global::<LibraryState>().get_tag_tracks());
         upd(ui.global::<LibraryState>().get_offline_tracks());
         self.stamp_now_rating();

@@ -43,6 +43,14 @@ impl Meta {
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         self.handle.spawn(fut);
     }
+
+    /// `spawn` ile aynı; dönen tutamaçla iş yarıda bırakılabilir (sayfa kapandı).
+    pub fn spawn_abortable(
+        &self,
+        fut: impl Future<Output = ()> + Send + 'static,
+    ) -> tokio::task::AbortHandle {
+        self.handle.spawn(fut).abort_handle()
+    }
 }
 
 /// Sağlayıcı çağrısını ayrı görevde çalıştırır. Çağrı içinde bir panik olursa (ör.
@@ -52,7 +60,16 @@ impl Meta {
 pub async fn guarded<T: Send + 'static>(
     fut: impl Future<Output = ProviderResult<T>> + Send + 'static,
 ) -> ProviderResult<T> {
-    match tokio::spawn(fut).await {
+    // Bekleyen iş bırakılırsa (iptal, zaman aşımı) alttaki istek de durur.
+    struct StopOnDrop(tokio::task::AbortHandle);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = tokio::spawn(fut);
+    let _stop = StopOnDrop(task.abort_handle());
+    match task.await {
         Ok(r) => r,
         Err(e) => Err(ProviderError::new(
             ErrorKind::Network,

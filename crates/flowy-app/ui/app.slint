@@ -17,6 +17,7 @@ import { HomePage } from "pages/home.slint";
 import { SearchPage } from "pages/search.slint";
 import { LibraryPage } from "pages/library.slint";
 import { ArtistPage } from "pages/artist.slint";
+import { DiscoState, ReleaseItem } from "pages/discography.slint";
 import { AlbumPage } from "pages/album.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { NowPlayingPage } from "pages/now_playing.slint";
@@ -58,6 +59,7 @@ export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 export { LocalFilesState, LocalRootRow }
+export { DiscoState, ReleaseItem }
 export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 export { HandoffState, HandoffTarget }
 export { EnrichState, EnrichRow }
@@ -563,7 +565,7 @@ export component AppWindow inherits Window {
             width: root.width - self.x;
             height: root.safe-top;
             background: DetailState.edge-color;
-            opacity: AppState.page == Page.playlist || AppState.page == Page.album ? 1 : 0;
+            opacity: AppState.page == Page.playlist || AppState.page == Page.album || AppState.page == Page.artist ? 1 : 0;
             animate opacity { duration: Motion.pages; easing: Motion.ease; }
         }
 

@@ -5,6 +5,7 @@
 //! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
 //! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
 
+mod artist_ctl;
 mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
@@ -88,10 +89,12 @@ use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{EntryRef, PinKind, PlaylistEntry, Store, TopKind};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
+use self::artist_ctl::{LIKED_LIST, RELEASE_LIST};
 use self::dl_ctl::{DlState, DlTarget};
 use self::search_ctl::personalized;
 use super::chords_ui::{ChordsPanel, Phase};
 use super::detail::{ArtistStatsVm, ChipVm, DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
+use super::discography::{ArtistView, Discography};
 use super::home::{
     ArtistSet, GENRES, HomeRaw, MAX_GENRE_SEARCHES, SeedArtist, ShelfVm, TOP_ARTIST_DAYS,
     TOP_ARTIST_LIMIT, compose_remote, dedup_recent, fetch_artist_pages, fetch_ids,
@@ -594,6 +597,8 @@ pub struct PagesCtl {
     chords_strip_page: usize,
     /// Sürükle-bırak: başlarken alınan yük (bırakınca uygulanır).
     drag: Option<drag_ctl::DragPayload>,
+    /// Sanatçı sayfası: diskografi, yayınların şarkıları, görünüm konumları.
+    artist: artist_ctl::ArtistCtl,
 }
 
 thread_local! {
@@ -1154,6 +1159,7 @@ impl PagesCtl {
             chords_published_index: -2,
             chords_strip_page: 0,
             drag: None,
+            artist: Default::default(),
         }
     }
 
@@ -1620,7 +1626,8 @@ impl PagesCtl {
     pub fn on_thumb(&mut self, res: crate::images::ThumbResult) {
         let k = (res.url, res.px);
         self.pending.remove(&k);
-        if k.1 == NOW_ART_PX {
+        // 800 px ve üstü (Şimdi Çalıyor, detay başlığı) tek görseldir.
+        if k.1 >= NOW_ART_PX {
             // Tek büyük görsel: ArtCache'e girmez (küçük resimleri taşırmasın).
             if k == self.detail_art_req {
                 match &res.buffer {
@@ -1698,6 +1705,7 @@ impl PagesCtl {
         // Aynı adres hem satırda (72) hem kartta (160) olabilir; sonuç yalnız kendi boyutunu
         // isteyen modellere gider (hafif modda satır sonucu kare kırpılmış ve küçüktür).
         if px == card_art_px() {
+            self.artist_card_art(&ui, url, img);
             let s = ui.global::<SearchState>();
             cards(s.get_artists());
             cards(s.get_albums());
@@ -1710,6 +1718,7 @@ impl PagesCtl {
         tr(ui.global::<SearchState>().get_tracks());
         tr(ui.global::<AppState>().get_queue_recent());
         tr(ui.global::<DetailState>().get_tracks());
+        tr(ui.global::<crate::DiscoState>().get_liked_tracks());
         tr(ui.global::<LibraryState>().get_offline_tracks());
         fill(
             &ui.global::<crate::SaveSheet>().get_rows(),
@@ -1781,6 +1790,7 @@ impl PagesCtl {
                 let d = ui.global::<DetailState>();
                 strip_tracks(&d.get_tracks());
                 strip_shelves(&d.get_shelves());
+                self.artist_strip_art(&ui);
                 d.set_art(Image::default());
                 d.set_has_art(false);
             }
@@ -1838,8 +1848,18 @@ impl PagesCtl {
         crate::diag::note_action("sayfa değişti");
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<AppState>();
-        let route = (s.get_page(), s.get_route_id().to_string());
+        let mut route = (s.get_page(), s.get_route_id().to_string());
+        // Sanatçı sayfasının alt görünümleri (diskografi, beğenilenler) aynı sayfadır: `route`
+        // hep yalın sanatçı kimliğini taşır, aralarında geçiş sayfayı yeniden yüklemez.
+        let mut view = ArtistView::Main;
+        if route.0 == Page::Artist {
+            let (id, v) = ArtistView::parse(&route.1);
+            (route.1, view) = (id.to_string(), v);
+        }
         let same = route == self.route;
+        if self.route.0 == Page::Artist {
+            self.artist_leave(same);
+        }
         let prev = std::mem::replace(&mut self.route, route.clone());
         if !same {
             // Yeni sayfanın kaynağı yüklenene kadar düğme "Çal" gösterir.
@@ -1859,6 +1879,9 @@ impl PagesCtl {
             }
             self.pending.clear();
             self.close_menu();
+        }
+        if route.0 == Page::Artist {
+            self.artist_enter(&route.1, view, !same, s.get_nav_back());
         }
         match route.0 {
             Page::Home => self.load_home(false),
@@ -3514,6 +3537,9 @@ impl PagesCtl {
         if !self.detail_is_shown(page, id) {
             self.reset_detail(page, id);
         }
+        if page == Page::Artist {
+            self.artist_load();
+        }
         let key = (page, id.to_string());
         let seq = self.route_gen;
         if !matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_)))
@@ -3578,6 +3604,10 @@ impl PagesCtl {
     }
 
     fn fetch_detail(&mut self, seq: u64, page: Page, id: &str) {
+        if page == Page::Artist {
+            self.artist_fetch(seq, id);
+            return;
+        }
         if page == Page::Playlist {
             match PlaylistRoute::parse(id) {
                 Some(PlaylistRoute::Liked) => {
@@ -3759,6 +3789,9 @@ impl PagesCtl {
                 Ok(raw) => {
                     p.detail_net_done = seq;
                     p.detail_net_down = false;
+                    if let RawDetail::Artist(a) = &raw {
+                        p.artist_save(a);
+                    }
                     let vm = match &raw {
                         RawDetail::Album(a) => album_vm(a),
                         RawDetail::Artist(a) => artist_vm(a),
@@ -3796,6 +3829,9 @@ impl PagesCtl {
                             p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
                         }
                         None => p.detail_failed(seq, &e),
+                    }
+                    if page == Page::Artist {
+                        p.artist_note(true);
                     }
                 }
             });
@@ -3973,6 +4009,13 @@ impl PagesCtl {
         d.set_artist_id(vm.artist_id.into());
         d.set_has_album(vm.tracks.iter().any(|t| t.album.is_some()));
         d.set_has_plays(vm.tracks.iter().any(|t| t.view_count.is_some()));
+        if page == Page::Artist {
+            self.artist_shown(
+                &vm.title,
+                Discography::from_shelves(&vm.albums, &vm.singles),
+                refresh.then_some(vm.artist_subscribers),
+            );
+        }
         let tracks = d.get_tracks();
         if !refresh || super::row_sync::sync_tracks(&tracks, rows.clone()).is_none() {
             d.set_tracks(vec_model(rows));
@@ -3996,12 +4039,17 @@ impl PagesCtl {
         }
         // Tazelemede kapak değiştiyse yenisi gelene kadar eskisi kalır.
         self.detail_art_url = vm.art_url.clone();
+        ui.global::<crate::DiscoState>()
+            .set_hero(super::artist_hero_art(&vm.artist_thumbs, self.phone_art).is_some());
         if vm.art_url.is_empty() {
             d.set_has_art(false);
             self.detail_art_req = Default::default();
             return;
         }
-        self.detail_art_req = if self.phone_art && page != Page::Artist {
+        let hero = super::artist_hero_art(&vm.artist_thumbs, self.phone_art);
+        self.detail_art_req = if let Some(hero) = hero {
+            hero
+        } else if self.phone_art && page != Page::Artist {
             super::phone_detail_art(&vm.art_url)
         } else {
             (vm.art_url, LARGE_ART_PX)
@@ -4029,6 +4077,8 @@ impl PagesCtl {
         let d = ui.global::<DetailState>();
         d.set_audience(model(audience));
         d.set_personal(model(personal));
+        ui.global::<crate::DiscoState>()
+            .set_audience_line(self.artist_stats.header_line().into());
     }
 
     fn artist_stats_current(&self, seq: u64) -> bool {
@@ -4269,6 +4319,10 @@ impl PagesCtl {
     }
 
     fn play_list(&mut self, list: &str, index: usize, shuffle: Option<bool>) {
+        if list == RELEASE_LIST {
+            self.play_release_row(index);
+            return;
+        }
         let Some(mut tracks) = self.lists.get(list).cloned() else {
             return;
         };
@@ -4290,6 +4344,7 @@ impl PagesCtl {
             index = kept_before.min(tracks.len() - 1);
         }
         let source = match list {
+            LIKED_LIST => QueueSource::Artist(self.route.1.clone()),
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
             _ => QueueSource::Search,
         };
@@ -5070,6 +5125,13 @@ impl PagesCtl {
                     return;
                 }
                 if self.personal_menu_action(&track, &tags, action) {
+                    return;
+                }
+                if let Some((id, _)) = usize::try_from(action - super::GO_ARTIST_BASE)
+                    .ok()
+                    .and_then(|i| super::track_artists(&track).into_iter().nth(i))
+                {
+                    self.navigate(Page::Artist, &id);
                     return;
                 }
                 let Some(a) = MenuAction::from_index(action) else {
@@ -6217,6 +6279,7 @@ impl PagesCtl {
         };
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+        self.artist_track_models(&ui).into_iter().for_each(upd);
         upd(ui.global::<LibraryState>().get_offline_tracks());
     }
 
@@ -6321,6 +6384,7 @@ impl PagesCtl {
         };
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+        self.artist_track_models(&ui).into_iter().for_each(upd);
         upd(ui.global::<LibraryState>().get_offline_tracks());
     }
 
@@ -7396,6 +7460,7 @@ fn wire(ui: &AppWindow) {
         });
     drag_ctl::wire(ui);
     enrich_ctl::wire(ui);
+    artist_ctl::wire(ui);
     ui.global::<crate::Phone>()
         .on_now_visibility(|open| with_pages(|p| p.phone_now_visibility(open)));
     let pg = ui.global::<crate::Pages>();
