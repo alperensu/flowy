@@ -476,13 +476,16 @@ fn the_year_opens_from_statistics_and_every_card_is_shared() {
     settings.set_light_mode(true);
     settings.set_motion_level(1);
     rig.ui.global::<SettingsState>().set_motion_level(2);
+    // Testin koştuğu Windows'ta sistem animasyonları kapalı olabilir (GitHub makinesi).
+    rig.ui.global::<SettingsState>().set_motion_system(false);
     stats.invoke_range_selected(2);
     rig.resize(1080, 2400, 2.75, true);
     rig.until("telefonda istatistik", |_| stats.get_message().is_empty());
     rig.shot("telefon-istatistik");
     rig.press("Yılın özeti");
     rig.until("telefonda hikâye", |r| r.on(0));
-    assert!(!story.get_wide() && story.get_auto_play());
+    assert!(!story.get_wide(), "telefon hikâyesi dar olmalı");
+    assert!(story.get_auto_play(), "telefonda kendiliğinden ilerlemeli");
     let full = story.get_card_w() * story.get_k();
     assert!((full - 1080.0 / 2.75).abs() < 1.0, "tam genişlik: {full}");
     // Basılı tutmak durdurur, bırakınca slayt geçmez; dokunmak geçirir.
