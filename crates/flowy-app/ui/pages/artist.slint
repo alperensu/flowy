@@ -174,7 +174,8 @@ component LatestRelease inherits Rectangle {
             color: Theme.text-2;
             vertical-alignment: center;
         }
-        ActionButton {
+        // Üstteki çevrimdışı notunun düğmesi bunu da yeniler; ikinci düğme gösterilmez.
+        if DiscoState.note == "": ActionButton {
             y: (parent.height - self.height) / 2;
             icon: @image-url("../icons/repeat.svg");
             text: @tr("Yeniden dene");
@@ -397,6 +398,7 @@ export component ArtistPage inherits Rectangle {
     property <color> hue: DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
     property <color> edge-color: DiscoState.view != 0 || DetailState.status != 1 ? transparent
         : root.bar-solid ? Theme.bg.mix(root.hue, 0.7)
+        : Theme.lite && !DiscoState.hero ? DetailState.tint.with-alpha(0.14 * max(0, 1 - root.scrolled / root.hero-h))
         : root.hue.with-alpha(max(0, 1 - root.scrolled / root.hero-h));
     changed edge-color => { root.paint-edge(); }
     function paint-edge() {
@@ -453,7 +455,8 @@ export component ArtistPage inherits Rectangle {
             border-top-left-radius: root.phone ? 0px : Theme.r-panel;
             border-top-right-radius: root.phone ? 0px : Theme.r-panel;
             clip: true;
-            background: @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
+            // Hafif modda geçiş yerine düz, soluk zemin.
+            background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
             if DiscoState.hero: Image {
                 width: 100%;
                 height: 100%;
@@ -577,7 +580,8 @@ export component ArtistPage inherits Rectangle {
                         TextButton {
                             y: (parent.height - self.height) / 2;
                             text: @tr("Yeniden dene");
-                            clicked => { DetailState.retry(); }
+                            // Sayfayı ve alınamayan diskografiyi birlikte yeniler.
+                            clicked => { DiscoState.retry(); }
                         }
                     }
                 }
@@ -656,7 +660,7 @@ export component ArtistPage inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    ActionButton {
+                    if DiscoState.note == "": ActionButton {
                         icon: @image-url("../icons/repeat.svg");
                         text: @tr("Yeniden dene");
                         clicked => { DiscoState.retry(); }

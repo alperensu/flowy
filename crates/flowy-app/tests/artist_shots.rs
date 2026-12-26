@@ -285,7 +285,6 @@ impl Rig {
                         .map(|i| card("playlist", false, i, lists[i], "Çalma listesi"))
                         .collect(),
                 ),
-                ..Default::default()
             },
             Shelf {
                 title: "Benzer sanatçılar".into(),
@@ -294,7 +293,6 @@ impl Rig {
                         .map(|i| card("artist", true, i, near[i], "Sanatçı"))
                         .collect(),
                 ),
-                ..Default::default()
             },
         ]));
         let chip = |label: &str, value: &str| StatChip {

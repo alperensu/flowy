@@ -511,7 +511,7 @@ fn visual_pack_screens() {
         }
     }
 
-    // --- 1: sanatçı başlığı (zemin bütün çipleri sarar, dar genişlikte çipler alt satıra iner) ---
+    // --- 1: sanatçı sayfası (çipler alttaki "Dinlenme" bölümünde; sayfaya sığar, üst üste binmez) ---
     d.set_kind("artist".into());
     d.set_local(false);
     d.set_selectable(false);
@@ -537,17 +537,22 @@ fn visual_pack_screens() {
         render(&window, width, 900, "");
         render(&window, width, 900, &format!("gorsel-sanatci-{width}"));
         let ctx = format!("sanatçı {width}px");
-        let tint = by_id_suffix(&ui, "::tint");
-        assert_eq!(tint.len(), 1, "{ctx}: başlık zemini");
-        let t = rect(&tint[0]);
-        let pills = by_type(&ui, "StatPill");
+        // Bölüm sayfanın altında: bütün sayfa görünsün.
+        window.set_size(PhysicalSize::new(width, 3000));
+        render(&window, width, 3000, "");
+        let pills: Vec<_> = by_type(&ui, "StatPill").iter().map(rect).collect();
         assert_eq!(pills.len(), 5, "{ctx}: beş çip");
-        for p in &pills {
-            let p = rect(p);
+        for (i, p) in pills.iter().enumerate() {
             assert!(
-                p.3 + 12.0 <= t.3 && p.0 >= t.0 && p.2 <= t.2 + 0.5,
-                "{ctx}: çip ({p:?}) zeminin ({t:?}) dışında"
+                p.0 >= 0.0 && p.2 <= width as f32 + 0.5 && p.3 <= 3000.0,
+                "{ctx}: çip ({p:?}) sayfanın dışında"
             );
+            for q in &pills[..i] {
+                assert!(
+                    p.0 >= q.2 || q.0 >= p.2 || p.1 >= q.3 || q.1 >= p.3,
+                    "{ctx}: çipler üst üste ({p:?}, {q:?})"
+                );
+            }
         }
     }
 

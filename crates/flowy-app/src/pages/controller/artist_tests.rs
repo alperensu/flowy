@@ -234,6 +234,21 @@ fn a_failed_discography_leaves_the_page_usable_and_can_be_retried() {
 }
 
 #[test]
+fn an_offline_page_offers_a_single_retry() {
+    let mut r = Rig::open(true);
+    r.shelves();
+    r.releases(true, Err("ağ yok".into()));
+    r.p.artist.saved_at = Some(now_ms() / 1000);
+    r.p.artist_note(true);
+    r.settle();
+    assert!(r.label("Son yayın alınamadı").is_some());
+    let buttons = ElementHandle::find_by_accessible_label(&r.ui, "Yeniden dene")
+        .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+        .count();
+    assert_eq!(buttons, 1);
+}
+
+#[test]
 fn an_answer_for_another_artist_is_ignored() {
     let mut r = Rig::open(false);
     let old = r.p.artist.seq;
