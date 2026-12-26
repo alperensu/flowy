@@ -194,6 +194,10 @@ export component MiniPlayer inherits Window {
     // Metin sütunu.
     property <length> tx: root.strip ? 66px : root.large ? 16px : 116px;
     property <length> tw: root.strip ? 246px : root.large ? 248px : 216px;
+    // Pencere düğmeleri sağdadır ve kapağa hiç binmez; görünürken ad ve sanatçı onlara yer açar.
+    property <length> tool-x: root.strip ? 228px : root.large ? 182px : 252px;
+    property <length> tool-y: root.strip ? 1px : root.large ? 249px : 5px;
+    property <length> name-w: !root.strip && root.active ? root.tool-x - root.tx - 6px : root.tw;
     // Denetim sırası.
     property <length> by: root.strip ? 1px : root.large ? 295px : 47px;
     property <length> vol-x: root.strip ? 62px : root.large ? 14px : 112px;
@@ -487,7 +491,7 @@ export component MiniPlayer inherits Window {
                         colorize: root.colors.secondary;
                     }
                     title-box := Rectangle {
-                        property <length> room: !root.strip ? root.tw
+                        property <length> room: !root.strip ? root.name-w
                             : 246px - strip-time.width - (root.slot-icon > 0 ? 18px : 0px) - (strip-time.width > 0px ? 14px : 0px);
                         property <length> full: ceil(title-measure.preferred-width / 1px) * 1px + 2px;
                         property <length> hidden-part: max(0px, self.full - self.width);
@@ -535,7 +539,7 @@ export component MiniPlayer inherits Window {
                         property <bool> hinted: !root.strip && root.hint != "";
                         x: root.strip ? root.tx + title-box.width + 6px : root.tx;
                         y: root.strip ? 5px : root.large ? 266px : 29px;
-                        width: root.strip ? max(0px, self.strip-room) : root.tw;
+                        width: root.strip ? max(0px, self.strip-room) : root.name-w;
                         height: root.strip ? 21px : root.large ? 18px : 16px;
                         visible: !root.strip || (root.has-track && self.strip-room > 36px);
                         // Düğmenin adı ayrı pencere açmadan bu satırda görünür.
@@ -592,7 +596,7 @@ export component MiniPlayer inherits Window {
                     duration: !root.lively ? 0ms : root.controls-on ? 80ms : 90ms;
                 }
                 b-like := MiniButton {
-                    x: root.strip ? 92px : root.large ? 14px : 112px;
+                    x: root.strip ? 64px : root.large ? 14px : 112px;
                     y: root.by;
                     colors: root.colors;
                     reachable: root.controls-on;
@@ -606,7 +610,7 @@ export component MiniPlayer inherits Window {
                     menu => { root.menu(); }
                 }
                 b-prev := MiniButton {
-                    x: root.strip ? 122px : root.large ? 86px : 178px;
+                    x: root.strip ? 94px : root.large ? 86px : 178px;
                     y: root.by;
                     colors: root.colors;
                     reachable: root.controls-on;
@@ -617,7 +621,7 @@ export component MiniPlayer inherits Window {
                     menu => { root.menu(); }
                 }
                 b-play := MiniButton {
-                    x: root.strip ? 152px : root.large ? 122px : 210px;
+                    x: root.strip ? 124px : root.large ? 122px : 210px;
                     y: root.large ? 291px : root.by;
                     width: root.large ? 36px : 28px;
                     height: self.width;
@@ -632,7 +636,7 @@ export component MiniPlayer inherits Window {
                     menu => { root.menu(); }
                 }
                 b-next := MiniButton {
-                    x: root.strip ? 182px : root.large ? 166px : 242px;
+                    x: root.strip ? 154px : root.large ? 166px : 242px;
                     y: root.by;
                     colors: root.colors;
                     reachable: root.controls-on;
@@ -643,7 +647,7 @@ export component MiniPlayer inherits Window {
                     menu => { root.menu(); }
                 }
                 b-vol := MiniButton {
-                    x: root.strip ? 212px : root.large ? 238px : 308px;
+                    x: root.strip ? 184px : root.large ? 238px : 308px;
                     y: root.by;
                     colors: root.colors;
                     reachable: root.controls-on;
@@ -776,62 +780,46 @@ export component MiniPlayer inherits Window {
                 }
             }
 
-            // --- Pencere düğmeleri: kapağın üstünde opak plaka ---
+            // --- Pencere düğmeleri: kapağın dışında, sağda ---
             tools := Rectangle {
-                property <length> px: root.strip ? 12px : root.large ? 184px : 8px;
-                property <length> py: root.strip ? 12px : 8px;
-                // Şeritte boyut ve kapat denetim sırasındadır.
+                // Şeritte denetim sırasındadır.
                 property <bool> row-on: root.strip ? root.controls-on : root.active;
                 width: root.w;
                 height: root.h;
-                opacity: root.active ? 1 : 0;
+                opacity: tools.row-on ? 1 : 0;
                 animate opacity {
-                    delay: root.lively && root.active ? 40ms : 0ms;
-                    duration: !root.lively ? 0ms : root.active ? 80ms : 90ms;
-                }
-                Rectangle {
-                    x: tools.px;
-                    y: tools.py;
-                    width: root.strip ? 32px : 88px;
-                    height: 32px;
-                    border-radius: 6px;
-                    background: root.background;
+                    delay: root.lively && tools.row-on ? 40ms : 0ms;
+                    duration: !root.lively ? 0ms : tools.row-on ? 80ms : 90ms;
                 }
                 b-home := MiniButton {
-                    x: tools.px + 2px;
-                    y: tools.py + 2px;
+                    x: root.tool-x;
+                    y: root.tool-y;
                     colors: root.colors;
-                    reachable: root.active;
+                    reachable: tools.row-on;
                     icon: @image-url("../icons/house.svg");
                     label: @tr("Flowy'yi aç");
                     clicked => { root.open-main(); }
                     menu => { root.menu(); }
                 }
-                Rectangle {
-                    width: root.w;
-                    height: root.h;
-                    opacity: tools.row-on ? 1 : 0;
-                    animate opacity { duration: root.lively ? 80ms : 0ms; }
-                    b-size := MiniButton {
-                        x: root.strip ? 258px : tools.px + 30px;
-                        y: root.strip ? 1px : tools.py + 2px;
-                        colors: root.colors;
-                        reachable: tools.row-on;
-                        icon: @image-url("../icons/mini-size.svg");
-                        label: root.strip ? @tr("Normal boya geç") : root.large ? @tr("Şeride geç") : @tr("Büyük boya geç");
-                        clicked => { root.next-size(); }
-                        menu => { root.menu(); }
-                    }
-                    b-close := MiniButton {
-                        x: root.strip ? 288px : tools.px + 58px;
-                        y: root.strip ? 1px : tools.py + 2px;
-                        colors: root.colors;
-                        reachable: tools.row-on;
-                        icon: @image-url("../icons/x.svg");
-                        label: @tr("Kapat");
-                        clicked => { root.close-mini(); }
-                        menu => { root.menu(); }
-                    }
+                b-size := MiniButton {
+                    x: root.tool-x + (root.strip ? 30px : 28px);
+                    y: root.tool-y;
+                    colors: root.colors;
+                    reachable: tools.row-on;
+                    icon: @image-url("../icons/mini-size.svg");
+                    label: root.strip ? @tr("Normal boya geç") : root.large ? @tr("Şeride geç") : @tr("Büyük boya geç");
+                    clicked => { root.next-size(); }
+                    menu => { root.menu(); }
+                }
+                b-close := MiniButton {
+                    x: root.tool-x + (root.strip ? 60px : 56px);
+                    y: root.tool-y;
+                    colors: root.colors;
+                    reachable: tools.row-on;
+                    icon: @image-url("../icons/x.svg");
+                    label: @tr("Kapat");
+                    clicked => { root.close-mini(); }
+                    menu => { root.menu(); }
                 }
             }
 

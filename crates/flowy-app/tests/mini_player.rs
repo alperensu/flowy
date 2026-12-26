@@ -379,9 +379,9 @@ fn every_state_is_drawn_in_every_size() {
             img
         };
         // Bir denetim noktası: sonraki düğmesinin ortası.
-        let (nx, ny) = [(196.0, 15.0), (256.0, 61.0), (180.0, 309.0)][i];
-        let (cx, cy) = [(302.0, 15.0), (80.0, 24.0), (256.0, 24.0)][i];
-        let (vx, vy) = [(226.0, 15.0), (322.0, 61.0), (252.0, 309.0)][i];
+        let (nx, ny) = [(168.0, 15.0), (256.0, 61.0), (180.0, 309.0)][i];
+        let (cx, cy) = [(302.0, 15.0), (322.0, 19.0), (252.0, 263.0)][i];
+        let (vx, vy) = [(198.0, 15.0), (322.0, 61.0), (252.0, 309.0)][i];
 
         rig.play("cam");
         rig.lyric(Some(LYRIC));
@@ -389,9 +389,14 @@ fn every_state_is_drawn_in_every_size() {
         // Kapağın boş bir yeri: denetimler görünür, düğme işaretli değildir.
         let (ex, ey) = [(6.0, 50.0), (50.0, 80.0), (100.0, 120.0)][i];
         rig.pointer(ex, ey);
+        let over = shot("ustunde");
+        assert!(differs(&rest, &over), "{size}: denetimler görünmedi");
+        // Hiçbir düğme kapağa binmez (büyük boyda dalganın üstüne kadar bakılır).
+        let (cover_w, cover_h) = [(56, 56), (104, 104), (280, 204)][i];
         assert!(
-            differs(&rest, &shot("ustunde")),
-            "{size}: denetimler görünmedi"
+            (0..cover_h)
+                .all(|y| (0..cover_w).all(|x| rest.get_pixel(x, y) == over.get_pixel(x, y))),
+            "{size}: denetimler kapağı örttü"
         );
         rig.pointer(nx, ny);
         wait(320);
