@@ -289,7 +289,7 @@ pub fn account_pick(store: &Store, tracks: &[Track]) -> AccountPick {
 
 /// Bilgisayarın yetenek listesi biliniyorsa liste düzenlemeyi içermeli; bilinmiyorsa (henüz
 /// hello alınmadı) engellenmez.
-fn host_may_edit_lists(store: &Store, host: &str) -> bool {
+pub fn host_may_edit_lists(store: &Store, host: &str) -> bool {
     store.lan_host_caps(host).is_empty() || playlists_supported(store, host)
 }
 
@@ -477,6 +477,26 @@ pub fn add_to_playlist(
             Err(t("Değişiklik kaydedilemedi").to_string())
         }
     }
+}
+
+/// Her şarkı hesabın `playlist_id` listesinde mi (bekleyen değişiklikler dahil). `None`: şarkı
+/// bu bilgisayarın listesine yazılamaz (telefonun kendi dosyası).
+pub fn songs_in_list(
+    store: &Store,
+    host: &str,
+    playlist_id: &str,
+    tracks: &[Track],
+) -> Vec<Option<bool>> {
+    let have: Vec<OpTrackKey> = store
+        .lan_effective_entries(host, playlist_id, usize::MAX)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| entry_key(&e.json))
+        .collect();
+    tracks
+        .iter()
+        .map(|t| op_key(host, t).map(|k| have.contains(&k)))
+        .collect()
 }
 
 /// Satır bulunamadı ya da değişti: işlem yazılmaz, çağıran listeyi yeniler.
@@ -1730,6 +1750,26 @@ mod tests {
         // Tanınmayan bilgisayar yine reddedilir.
         let store = Store::open_in_memory().unwrap();
         assert!(remove_song(&store, HOST, LIST, &yt("ytvideo0001")).is_err());
+    }
+
+    /// The add sheet marks what the list holds with the queued edits applied, and offers no
+    /// song the computer's list cannot take.
+    #[test]
+    fn the_add_sheet_sees_queued_edits_of_a_computer_list() {
+        let store = account();
+        let (a, b) = (yt("aaaaaaaaaaa"), yt("bbbbbbbbbbb"));
+        let file = Track {
+            provider: "local".into(),
+            ..yt("dosya")
+        };
+        mirror(&store, LIST, &[("aaaaaaaaaaa", &uid())]);
+        let ask = |s: &Store| songs_in_list(s, HOST, LIST, &[a.clone(), b.clone(), file.clone()]);
+        assert_eq!(ask(&store), [Some(true), Some(false), None]);
+        add_to_playlist(&store, HOST, LIST, std::slice::from_ref(&b)).unwrap();
+        remove_song(&store, HOST, LIST, &a).unwrap();
+        assert_eq!(ask(&store), [Some(false), Some(true), None]);
+        remove_song(&store, HOST, LIST, &b).unwrap();
+        assert_eq!(ask(&store), [Some(false), Some(false), None]);
     }
 
     fn pick_row(host: &str, label: &str, name: &str) -> AccountPickRow {

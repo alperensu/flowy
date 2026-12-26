@@ -1,0 +1,250 @@
+import { Theme, Motion } from "../theme.slint";
+import { AppState, Pages } from "../state.slint";
+import { BottomSheet } from "sheet.slint";
+import { IconButton } from "buttons.slint";
+import { SaveButton } from "save_button.slint";
+import { TextField, EmptyState, SkeletonBar } from "page_parts.slint";
+import { ListView } from "autoscroll.slint";
+
+// "Bu listeye ekle" (telefon): açık listeye arayarak ya da önerilerden şarkı ekler. Satırdaki
+// düğme doğrudan bu listeye ekler, işaretliyken çıkarır. Mantık: controller/add_ctl.rs.
+
+export struct AddRow {
+    key: string,
+    title: string,
+    artist: string,
+    art: image,
+    art-url: string,
+    added: bool,
+    // Bu satırdan önce bölüm başlığı: 0 yok, 1 son çalınanlar, 2 beğenilenler.
+    section: int,
+}
+
+export global AddSheet {
+    in-out property <bool> open;
+    in-out property <string> list-name;
+    in-out property <string> query;
+    in-out property <[AddRow]> rows;
+    // 0 satırlar, 1 aranıyor, 3 sonuç yok, 4 aranamadı.
+    in-out property <int> status;
+    // Her yeni sorguda artar: sonuçlar baştan gösterilir (üyelik tazelenince artmaz).
+    in-out property <int> top-seq;
+    callback show();
+    callback edited(string);
+    callback toggle(int, string);
+    callback retry();
+    callback closed();
+
+    public function close() {
+        self.open = false;
+        self.closed();
+        AppState.restore-focus();
+    }
+}
+
+// Yazı düğmesi ("Bitti"), 48 dp dokunma alanı.
+export component TextAction inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: label.preferred-width + 24px;
+    height: 48px;
+    border-radius: 24px;
+    background: ta.pressed ? Theme.pressed : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        font-size: Theme.fs-15;
+        font-weight: 600;
+        color: Theme.accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component AddRowView inherits Rectangle {
+    in property <AddRow> item;
+    callback clicked;
+    height: 68px;
+    background: ta.pressed ? Theme.pressed : transparent;
+    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    accessible-role: checkbox;
+    accessible-label: root.item.title + ", " + root.item.artist;
+    accessible-checkable: true;
+    accessible-checked: root.item.added;
+    accessible-action-default => { root.clicked(); }
+    function want() {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 72);
+        }
+    }
+    init => { root.want(); }
+    changed item => { root.want(); }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 8px;
+        spacing: 12px;
+        Rectangle {
+            width: 50px;
+            height: 50px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 6px;
+            clip: true;
+            background: Theme.text.with-alpha(0.08);
+            if root.item.art.width == 0: Image {
+                width: 20px;
+                height: 20px;
+                source: @image-url("../icons/music-2.svg");
+                colorize: Theme.text-3;
+            }
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.art;
+                image-fit: cover;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-size: Theme.fs-15;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.artist;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        // Yalnız gösterge: dokunma satırın tamamındadır.
+        Rectangle {
+            width: 48px;
+            accessible-role: none;
+            SaveButton {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                saved: root.item.added;
+                enabled: false;
+                size: 44px;
+                icon-size: 26px;
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component AddSheetLayer inherits BottomSheet {
+    label: @tr("Bu listeye ekle");
+    // Tam boy: klavye açılınca da sonuçlar görünür kalır.
+    max-part: 0.96;
+    content-h: root.height;
+    close => { AddSheet.close(); }
+
+    Rectangle {
+        height: 60px;
+        VerticalLayout {
+            x: 20px;
+            width: parent.width - 40px - done.width;
+            alignment: center;
+            Text {
+                text: @tr("Bu listeye ekle");
+                font-size: Theme.fs-17;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: AddSheet.list-name;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        done := TextAction {
+            x: parent.width - self.width - 8px;
+            text: @tr("Bitti");
+            clicked => { root.request-close(); }
+        }
+    }
+    Rectangle {
+        height: 56px;
+        field := TextField {
+            x: 16px;
+            y: 4px;
+            width: parent.width - 32px;
+            icon: @image-url("../icons/search.svg");
+            placeholder: @tr("Şarkı ya da sanatçı ara");
+            text <=> AddSheet.query;
+            edited(q) => { AddSheet.edited(q); }
+            accepted(q) => { AppState.restore-focus(); }
+        }
+        if AddSheet.query != "": IconButton {
+            x: parent.width - self.width - 18px;
+            y: 4px;
+            size: 44px;
+            icon: @image-url("../icons/x.svg");
+            label: @tr("Aramayı temizle");
+            clicked => {
+                AddSheet.query = "";
+                AddSheet.edited("");
+            }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 0px;
+        clip: true;
+        lv := ListView {
+            visible: AddSheet.rows.length > 0;
+            mouse-drag-pan-enabled: true;
+            property <int> top-seq: AddSheet.top-seq;
+            changed top-seq => { self.content-y = 0px; }
+            for r[i] in AddSheet.rows: VerticalLayout {
+                if r.section != 0: Rectangle {
+                    height: 40px;
+                    Text {
+                        x: 20px;
+                        width: parent.width - 40px;
+                        text: r.section == 1 ? @tr("Son çaldıkların") : @tr("Beğenilen şarkılar");
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                AddRowView {
+                    item: r;
+                    clicked => { AddSheet.toggle(i, r.key); }
+                }
+                if i == AddSheet.rows.length - 1: Rectangle { height: 16px; }
+            }
+        }
+        if AddSheet.rows.length == 0 && AddSheet.status == 1: Rectangle {
+            accessible-role: AccessibleRole.text;
+            accessible-label: @tr("Aranıyor…");
+            for i in 5: Rectangle {
+                y: i * 68px;
+                height: 68px;
+                SkeletonBar { x: 20px; y: 9px; width: 50px; height: 50px; border-radius: 6px; }
+                SkeletonBar { x: 82px; y: 18px; width: 180px - mod(i, 3) * 30px; height: 12px; }
+                SkeletonBar { x: 82px; y: 40px; width: 110px - mod(i, 2) * 26px; height: 10px; }
+            }
+        }
+        if AddSheet.rows.length == 0 && AddSheet.status != 1: EmptyState {
+            top: true;
+            padding-top: 32px;
+            icon: AddSheet.status == 4 ? @image-url("../icons/wifi-off.svg") : AddSheet.status == 3 ? @image-url("../icons/search-x.svg") : @image-url("../icons/search.svg");
+            title: AddSheet.status == 4 ? @tr("Arama yapılamadı") : AddSheet.status == 3 ? @tr("Sonuç bulunamadı") : @tr("Eklemek istediğin şarkıyı ara");
+            action: AddSheet.status == 4 ? @tr("Yeniden dene") : "";
+            act => { AddSheet.retry(); }
+        }
+    }
+}

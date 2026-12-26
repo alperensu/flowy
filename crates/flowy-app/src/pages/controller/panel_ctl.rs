@@ -554,6 +554,17 @@ impl PagesCtl {
         self.send_quiet(AppCommand::FinishPeaksFile(true));
     }
 
+    /// Çalmayan bir şarkının kartı dalgasını istiyor: kayıtlıysa ya da sesi bu cihazdaysa gelir,
+    /// kart için ses indirilmez. Oyun modunda hesaplanmaz.
+    pub(super) fn card_wave_for(&mut self, track: flowy_plugin_api::Track) {
+        if flowy_core::is_local(&track) || crate::game::ui_quiet() {
+            return;
+        }
+        self.panel.card_track = Some(track);
+        self.panel.peaks_key.clear();
+        self.request_peaks();
+    }
+
     /// Kart artık dalga beklemiyor (geldi, seçimden çıkıldı ya da sayfa kapandı): hesap yalnız
     /// kart içinse iptal edilir.
     pub(crate) fn card_wave_done(&mut self) {
@@ -607,6 +618,7 @@ impl PagesCtl {
             .is_some_and(|t| track_key(t) == *key)
         {
             crate::lyric_card::on_peaks(&ui, key, peaks);
+            super::cards_ctl::on_peaks(&ui, key, peaks);
             self.card_wave_done();
         }
     }

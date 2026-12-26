@@ -282,7 +282,14 @@ impl PagesCtl {
                 crate::account_edit::playlist_editable(st, &rec.host_id)
                     && crate::account_edit::playlists_supported(st, &rec.host_id)
             });
-        ui.global::<DetailState>().set_account_edit(editable);
+        let d = ui.global::<DetailState>();
+        d.set_account_edit(editable);
+        // Ekleme ve çıkarma, taşıma ve ad değiştirmeden eski bir işlemdir.
+        d.set_songs_edit(self.account_playlist_route().is_some_and(|(host, _)| {
+            super::super::devices::service().is_some_and(|s| {
+                crate::account_edit::host_may_edit_lists(s.receiver().store(), &host)
+            })
+        }));
     }
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.

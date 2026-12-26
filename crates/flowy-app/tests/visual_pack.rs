@@ -1456,16 +1456,6 @@ fn visual_pack_screens() {
     stats.set_longest("7".into());
     stats.set_hours(model(vec![0.4; 24]));
     render(&window, 390, 844, "dalga2-istatistik");
-    stats.set_slides(model(vec![StorySlide {
-        kicker: "2026".into(),
-        title: "Yılın özeti".into(),
-        detail: "Örnek veri".into(),
-        count: 120,
-        count_label: "dakika".into(),
-    }]));
-    stats.set_slide(0);
-    render(&window, 390, 844, "dalga2-yil-ozeti");
-    stats.set_slide(-1);
     window.set_size(PhysicalSize::new(844, 390));
     ui.set_scene(17);
     render(&window, 844, 390, "dalga2-simdi-caliyor-yatay");

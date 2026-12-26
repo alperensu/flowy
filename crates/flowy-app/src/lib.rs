@@ -50,6 +50,7 @@ pub mod titlebar;
 mod transfer;
 pub mod update;
 pub mod window;
+pub mod year_story;
 
 /// Ayar anahtarları (`Store::get`/`set`).
 pub mod keys {

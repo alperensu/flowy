@@ -8,7 +8,7 @@ const PAGE_PARTS: &str = include_str!("../ui/components/page_parts.slint");
 const LIST: &str = include_str!("../ui/components/list.slint");
 const QUEUE: &str = include_str!("../ui/pages/queue_panel.slint");
 const IMPORT: &str = include_str!("../ui/pages/import.slint");
-const ALBUM: &str = include_str!("../ui/pages/album.slint");
+const DETAIL_COVER: &str = include_str!("../ui/components/detail_cover.slint");
 const ARTIST: &str = include_str!("../ui/pages/artist.slint");
 
 #[test]
@@ -47,7 +47,7 @@ fn row_and_card_covers_skip_rounded_clip_in_light_mode() {
 
 #[test]
 fn header_shadow_and_tint_gradient_are_off_in_light_mode() {
-    assert!(ALBUM.contains("drop-shadow-blur: Theme.lite ? 0px : 24px;"));
+    assert!(DETAIL_COVER.contains("drop-shadow-blur: Theme.lite ? 0px : 24px;"));
     assert!(ARTIST.contains("background: Theme.lite ? DetailState.tint.with-alpha(0.14) :"));
 }
 

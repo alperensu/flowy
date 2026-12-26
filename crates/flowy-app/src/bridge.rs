@@ -925,6 +925,10 @@ impl Shell {
         let (page, id) = self.nav.current();
         let back = self.nav.can_go_back();
         let forward = self.nav.can_go_forward();
+        // Yılın özeti açık kaldığı sayfada beklemez (kenar çubuğu, palet ya da Alt+Sol ile çıkış).
+        if let Some(ui) = self.ui.upgrade() {
+            crate::year_story::close(&ui);
+        }
         self.state(|s| {
             // Önce yön: yeni sayfa yuvası buna göre yukarıdan ya da aşağıdan gelir.
             s.set_nav_back(going_back);

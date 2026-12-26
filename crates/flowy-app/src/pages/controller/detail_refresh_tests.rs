@@ -34,7 +34,7 @@ pub(super) fn songs(n: usize) -> Vec<Track> {
 pub(super) struct Rig {
     pub(super) ui: crate::AppWindow,
     pub(super) p: PagesCtl,
-    _jobs: crossbeam_channel::Receiver<crate::StoreJob>,
+    pub(super) jobs: crossbeam_channel::Receiver<crate::StoreJob>,
 }
 
 impl Rig {
@@ -52,7 +52,7 @@ impl Rig {
         ui.global::<AppState>().set_route_id(LIKED.into());
         p.route = (Page::Playlist, LIKED.to_string());
         p.load_detail(Page::Playlist, LIKED);
-        let mut r = Rig { ui, p, _jobs: jobs };
+        let mut r = Rig { ui, p, jobs };
         r.arrive(tracks);
         r
     }

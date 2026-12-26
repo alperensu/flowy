@@ -27,7 +27,10 @@ fn fill_thumbnails(tracks: &mut [Track]) {
 
 /// Arama işini kendi düşük öncelikli iş parçacığında çalıştırır. Depo iş parçacığından yalnız
 /// geçer: önceki yazımlar (beğeni, liste) bitmiş olur, ama o iş parçacığı aramayı beklemez.
-fn on_search_thread(store_tx: &Sender<StoreJob>, job: impl FnOnce(&Store) + Send + 'static) {
+pub(super) fn on_search_thread(
+    store_tx: &Sender<StoreJob>,
+    job: impl FnOnce(&Store) + Send + 'static,
+) {
     let _ = store_tx.send(Box::new(move |st: &Store| {
         flowy_core::on_search_thread(st, job);
     }));
@@ -62,7 +65,7 @@ pub(super) fn personalized(
 }
 
 /// Kullanıcının kendi şarkılarında arar (ağ yok); eşleşme yoksa da `done` çağrılır.
-fn own_results(
+pub(super) fn own_results(
     store_tx: &Sender<StoreJob>,
     query: String,
     done: impl FnOnce(SearchResults) + Send + 'static,

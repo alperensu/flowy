@@ -77,18 +77,27 @@ pub enum Item {
         w: f32,
         h: f32,
         color: Rgb,
+        radius: f32,
     },
-    /// Alanı doldurur (kırpılır); `focus` dikey odaktır (0 üst, 1 alt).
+    /// Yukarıdan aşağı saydamlaşan örtü: %80 → %60 (boyun %60'ında) → %0.
+    Shade {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Rgb,
+    },
+    /// Alanı doldurur (kırpılır); `focus` yatay ve dikey odaktır (0 sol/üst, 1 sağ/alt).
     Image {
         x: f32,
         y: f32,
         w: f32,
         h: f32,
         cover: Arc<Cover>,
-        focus: f32,
+        focus: (f32, f32),
         radius: f32,
     },
-    /// Kart koordinatlarında dolu yol.
+    /// Kart koordinatlarında dolu yol (çift-tek kuralı: içteki kapalı yollar deliktir).
     Fill { path: String, color: Rgb },
     /// Kart koordinatlarında çizgi yolu.
     Stroke {
@@ -96,6 +105,8 @@ pub enum Item {
         color: Rgb,
         alpha: f32,
         width: f32,
+        /// Yuvarlak uç; değilse düz.
+        round: bool,
     },
     Text {
         x: f32,
@@ -108,6 +119,8 @@ pub enum Item {
         color: Rgb,
         /// Başlık yazı tipi ve dar harf aralığı; değilse gövde yazısı.
         display: bool,
+        /// Yazının kutudaki yeri.
+        align: Align,
     },
     /// Flowy işareti.
     Mark {
@@ -118,9 +131,19 @@ pub enum Item {
     },
 }
 
-/// Çizilmeye hazır kart.
+/// Yazının `w` genişlikli kutudaki yeri.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Right,
+    Center,
+}
+
+/// Çizilmeye hazır kart (ya da yıl özeti slaytı).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {
+    pub width: f32,
     pub height: f32,
     pub ground: Rgb,
     pub items: Vec<Item>,
@@ -129,6 +152,7 @@ pub struct Card {
 impl Card {
     pub fn new(format: Format, ground: Rgb) -> Card {
         Card {
+            width: WIDTH,
             height: format.height(),
             ground,
             items: Vec::new(),
@@ -147,6 +171,22 @@ impl Card {
         line: f32,
         color: Rgb,
     ) {
+        self.aligned(text, (x, y), w, px, weight, line, color, Align::Left);
+    }
+
+    /// [`Card::text`]'in yaslaması seçilebilen hâli; `x` kutunun soludur.
+    #[allow(clippy::too_many_arguments)]
+    pub fn aligned(
+        &mut self,
+        text: &str,
+        (x, y): (f32, f32),
+        w: f32,
+        px: f32,
+        weight: i32,
+        line: f32,
+        color: Rgb,
+        align: Align,
+    ) {
         self.items.push(Item::Text {
             x,
             y,
@@ -157,6 +197,7 @@ impl Card {
             weight,
             color,
             display: px >= 20.0,
+            align,
         });
     }
 
@@ -169,13 +210,14 @@ impl Card {
                     x,
                     y: top,
                     // Satır ölçülerek bölündü; yuvarlama yüzünden "…" çıkmasın diye pay bırakılır.
-                    w: WIDTH - x,
+                    w: self.width - x,
                     h: f.line_height,
                     text: row.clone(),
                     px: f.px,
                     weight: f.weight,
                     color,
                     display: true,
+                    align: Align::Left,
                 });
                 top += f.line_height;
             }

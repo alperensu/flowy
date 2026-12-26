@@ -317,6 +317,34 @@ pub fn fit(measure: &dyn Measure, lines: &[String], rules: &Rules) -> Fitted {
     })
 }
 
+/// Merdivende olmayan sabit boyda metin: satırları dengeler, boy seçmez.
+pub fn set(
+    measure: &dyn Measure,
+    text: &str,
+    px: f32,
+    weight: i32,
+    width: f32,
+    line: f32,
+) -> Fitted {
+    let l = Line {
+        measure,
+        px,
+        weight,
+        width,
+    };
+    let mut f = Fitted {
+        px,
+        weight,
+        lines: vec![l.balanced(text).into_iter().map(|r| l.clip(r)).collect()],
+        line_height: third(px * line),
+        gap: 0.0,
+        height: 0.0,
+        fits: true,
+    };
+    f.measure_height();
+    f
+}
+
 /// Son çare: en küçük yazıda da sığmayan metin tam sözcükte biter. En çok satır tutan söz
 /// satırı (eşitlikte sonuncusu) birer satır kısalır, sonuna "…" gelir.
 pub fn truncate(measure: &dyn Measure, mut f: Fitted, lines: &[String], rules: &Rules) -> Fitted {

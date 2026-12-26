@@ -25,14 +25,15 @@ export component Toast inherits Rectangle {
     pill := Rectangle {
         y: root.shown ? 0px : -24px;
         width: root.width;
-        height: 40px;
+        // Telefonda düğme 44 px: kutu onu içine alacak kadar büyür.
+        height: Phone.active && root.can-undo ? 52px : 40px;
         opacity: root.shown ? 1 : 0;
         animate y { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.spring; }
         animate opacity { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.enter; }
         transform-scale: root.shown ? 1 : 0.91;
         animate transform-scale { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.spring; }
         visible: self.opacity > 0.001;
-        border-radius: 20px;
+        border-radius: self.height / 2;
         background: Theme.popup;
         border-width: 1px;
         border-color: Theme.glass-border;
