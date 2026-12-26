@@ -695,6 +695,7 @@ export component ArtistPage inherits Rectangle {
             for shelf in DetailState.shelves: ShelfView {
                 title: shelf.title;
                 items: shelf.items;
+                arrows: !root.phone;
             }
 
             // Senin dinlemen ve herkesin sayıları.

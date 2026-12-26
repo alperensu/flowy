@@ -517,6 +517,8 @@ export component ArtCard inherits Card {
 export component ShelfView inherits VerticalLayout {
     in property <string> title;
     in property <[CardItem]> items;
+    // Kapağın üstünde duran ‹ › düğmeleri; dokunmayla kayan yerde kapatılabilir.
+    in property <bool> arrows: true;
     spacing: Theme.sp-8;
 
     SectionTitle {
@@ -569,7 +571,7 @@ export component ShelfView inherits VerticalLayout {
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
-        Rectangle {
+        if root.arrows: Rectangle {
             x: 4px;
             y: 76px;
             width: 32px;
@@ -599,7 +601,7 @@ export component ShelfView inherits VerticalLayout {
                 }
             }
         }
-        Rectangle {
+        if root.arrows: Rectangle {
             x: parent.width - self.width - 4px;
             y: 76px;
             width: 32px;
