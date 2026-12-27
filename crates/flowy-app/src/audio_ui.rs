@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use flowy_audio::{
     BAND_GAIN_MAX_DB, BAND_GAIN_MIN_DB, CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, CrossfeedLevel,
-    EQ_BANDS, EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams, EqSettings, PREAMP_MAX_DB, PREAMP_MIN_DB,
-    SPECTRUM_BARS, SpectrumShared, USER_PRESET_PREFIX, UserEqPreset,
+    EQ_BANDS, EQ_FREQUENCIES_HZ, EQ_PRESETS, EffectKind, EqParams, EqSettings, PREAMP_MAX_DB,
+    PREAMP_MIN_DB, SPECTRUM_BARS, SpectrumShared, USER_PRESET_PREFIX, UserEqPreset,
 };
-use flowy_core::{AppCommand, AudioSettings};
+use flowy_core::{AppCommand, AudioSettings, TunePreset};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::sync::{Arc, OnceLock};
 
@@ -397,6 +397,10 @@ pub struct AudioView {
     pub pitch: f32,
     pub preserve_pitch: bool,
     pub remember_tune: bool,
+    pub effect: i32,
+    pub effect_amount: f32,
+    /// Etkin kısayol: 0 yok, 1 "Yavaş + reverb", 2 "Hızlı".
+    pub tune_preset: i32,
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
 }
@@ -418,6 +422,11 @@ pub fn view_of(s: &AudioSettings) -> AudioView {
         pitch: s.tune.pitch_semitones,
         preserve_pitch: s.tune.preserve_pitch,
         remember_tune: s.remember_tune,
+        effect: i32::from(s.effect.kind.index()),
+        effect_amount: s.effect.amount,
+        tune_preset: TunePreset::matching(&s.tune, &s.effect)
+            .and_then(|p| TunePreset::ALL.iter().position(|x| *x == p))
+            .map_or(0, |i| i as i32 + 1),
         loop_a_ms: s.loop_a_ms,
         loop_b_ms: s.loop_b_ms,
     }
@@ -554,8 +563,13 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_tuned(
         flowy_audio::snap_speed(v.speed) != 1.0
             || flowy_audio::snap_pitch(v.pitch) != 0.0
-            || !v.preserve_pitch,
+            || !v.preserve_pitch
+            || v.effect != 0,
     );
+    st.set_effect(v.effect);
+    st.set_effect_amount(v.effect_amount);
+    st.set_effect_text(format!("%{:.0}", v.effect_amount * 100.0).into());
+    st.set_tune_preset(v.tune_preset);
     st.set_loop_a_ms(v.loop_a_ms.map_or(-1, |m| m.min(i32::MAX as u64) as i32));
     st.set_loop_b_ms(v.loop_b_ms.map_or(-1, |m| m.min(i32::MAX as u64) as i32));
     st.set_loop_text(loop_label(v.loop_a_ms, v.loop_b_ms).into());
@@ -707,6 +721,18 @@ pub fn install(ui: &AppWindow) {
     st.on_set_speed(|v| with_shell(|sh| sh.send(AppCommand::SetSpeed(v))));
     st.on_set_pitch(|v| with_shell(|sh| sh.send(AppCommand::SetPitch(v))));
     st.on_set_preserve_pitch(|on| with_shell(|sh| sh.send(AppCommand::SetPreservePitch(on))));
+    st.on_set_effect(|i| {
+        with_shell(|sh| sh.send(AppCommand::SetEffect(EffectKind::from_index(i64::from(i)))));
+    });
+    st.on_set_effect_amount(|v| with_shell(|sh| sh.send(AppCommand::SetEffectAmount(v))));
+    st.on_apply_tune_preset(|i| {
+        let preset = usize::try_from(i - 1)
+            .ok()
+            .and_then(|i| TunePreset::ALL.get(i));
+        if let Some(p) = preset {
+            with_shell(|sh| sh.send(AppCommand::ApplyTunePreset(*p)));
+        }
+    });
     st.on_reset_tune(|| with_shell(|sh| sh.send(AppCommand::ResetTune)));
     st.on_set_remember_tune(|on| with_shell(|sh| sh.send(AppCommand::SetRememberTune(on))));
     st.on_set_loop_a(|| with_shell(|sh| sh.send(AppCommand::SetLoopA)));
@@ -1083,9 +1109,21 @@ mod tests {
             loop_a_ms: Some(1000),
             loop_b_ms: Some(9000),
             eq_user_presets: vec![user("u1", "Akşam")],
+            effect: flowy_audio::Effect {
+                kind: EffectKind::Reverb,
+                amount: 0.35,
+            },
             ..AudioSettings::default()
         };
         let v = view_of(&s);
+        assert_eq!((v.effect, v.effect_amount, v.tune_preset), (5, 0.35, 0));
+        let (tune, effect) = TunePreset::Fast.values();
+        let fast = view_of(&AudioSettings {
+            tune,
+            effect,
+            ..AudioSettings::default()
+        });
+        assert_eq!(fast.tune_preset, 2);
         assert!(v.eq_per_device && !v.preserve_pitch && !v.smart_transitions);
         assert_eq!((v.crossfeed, v.speed, v.pitch), (3, 1.25, -2.0));
         assert_eq!((v.loop_a_ms, v.loop_b_ms), (Some(1000), Some(9000)));

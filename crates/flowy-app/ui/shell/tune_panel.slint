@@ -5,6 +5,7 @@ import { JellyPopup, PopupExit } from "../components/jelly_popup.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle } from "../pages/settings_parts.slint";
+import { Chip } from "../components/page_parts.slint";
 
 // Bir ayar satırı: solda ad, sağda değer, altta kaydırıcı.
 component TuneSlider inherits VerticalLayout {
@@ -58,6 +59,18 @@ component TuneToggle inherits HorizontalLayout {
     }
 }
 
+component TuneRule inherits Rectangle {
+    height: 1px;
+    background: Theme.text.with-alpha(0.078);
+}
+
+component EffectChip inherits Chip {
+    in property <int> index;
+    horizontal-stretch: 1;
+    selected: AudioState.effect == root.index;
+    clicked => { AudioState.set-effect(root.index); }
+}
+
 // Ortak ayarlar: masaüstü açılır paneli ve telefon alt sayfası.
 component TuneContent inherits VerticalLayout {
     padding: Theme.sp-16;
@@ -65,7 +78,7 @@ component TuneContent inherits VerticalLayout {
     spacing: Theme.sp-12;
     HorizontalLayout {
         Text {
-            text: @tr("Hız ve ton");
+            text: @tr("Hız ve efektler");
             color: Theme.text;
             font-size: Theme.fs-15;
             font-weight: 600;
@@ -75,6 +88,18 @@ component TuneContent inherits VerticalLayout {
         if AudioState.tuned: PillButton {
             text: @tr("Sıfırla");
             clicked => { AudioState.reset-tune(); }
+        }
+    }
+    // Tek dokunuşla hız + ton + efekt; seçiliyken yeniden dokunmak sıfırlar.
+    HorizontalLayout {
+        spacing: 6px;
+        for t[i] in [@tr("Yavaş + reverb"), @tr("Hızlı")]: Chip {
+            horizontal-stretch: 1;
+            text: t;
+            selected: AudioState.tune-preset == i + 1;
+            clicked => {
+                if self.selected { AudioState.reset-tune(); } else { AudioState.apply-tune-preset(i + 1); }
+            }
         }
     }
     TuneSlider {
@@ -97,14 +122,35 @@ component TuneContent inherits VerticalLayout {
         toggled(v) => { AudioState.set-preserve-pitch(v); }
     }
     TuneToggle {
-        label: @tr("Hızı hatırla");
+        label: @tr("Hızı ve efekti hatırla");
         on: AudioState.remember-tune;
         toggled(v) => { AudioState.set-remember-tune(v); }
     }
-    Rectangle {
-        height: 1px;
-        background: Theme.text.with-alpha(0.078);
+    TuneRule { }
+    Text {
+        text: @tr("Ses efekti");
+        color: Theme.text;
+        font-size: Theme.fs-13;
     }
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            for t[i] in [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi")]: EffectChip { text: t; index: i; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for t[i] in [@tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")]: EffectChip { text: t; index: i + 3; }
+        }
+    }
+    if AudioState.effect != 0: TuneSlider {
+        label: @tr("Efekt gücü");
+        value-text: AudioState.effect-text;
+        value: AudioState.effect-amount;
+        key-step: 0.05;
+        moved(v) => { AudioState.set-effect-amount(v); }
+    }
+    TuneRule { }
     HorizontalLayout {
         Text {
             text: @tr("A-B döngü");
@@ -160,7 +206,7 @@ export component TunePanel inherits Rectangle {
     if root.open && Phone.active: BottomSheet {
         top-inset: root.top-inset;
         bottom-inset: root.bottom-inset;
-        label: @tr("Hız, ton ve döngü");
+        label: @tr("Hız, efekt ve döngü");
         content-h: phone-content.preferred-height;
         close => { AudioState.tune-open = false; }
         Flickable {
@@ -191,8 +237,9 @@ export component TunePanel inherits Rectangle {
             changed y => { self.snapshot(); }
             changed width => { self.snapshot(); }
             changed height => { self.snapshot(); }
-            width: min(340px, root.width - 2 * Theme.sp-16);
-            height: desktop-content.preferred-height;
+            width: min(360px, root.width - 2 * Theme.sp-16);
+            // Kısa pencerede içerik panelin içinde kayar.
+            height: min(desktop-content.preferred-height, max(160px, root.bottom-y - 2 * Theme.sp-8));
             x: root.width - self.width - Theme.sp-16 + self.offset-x;
             y: root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
             border-radius: Theme.r-panel;
@@ -202,9 +249,14 @@ export component TunePanel inherits Rectangle {
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000066;
             accessible-role: groupbox;
-            accessible-label: @tr("Hız, ton ve döngü");
+            accessible-label: @tr("Hız, efekt ve döngü");
             TouchArea { }
-            desktop-content := TuneContent { }
+            Flickable {
+                interactive: self.height < desktop-content.preferred-height;
+                content-width: self.width;
+                content-height: desktop-content.preferred-height;
+                desktop-content := TuneContent { width: parent.width; }
+            }
         }
     }
 }

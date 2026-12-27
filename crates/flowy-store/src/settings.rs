@@ -25,6 +25,8 @@ pub mod keys {
     pub const AUDIO_REMEMBER_TUNE: &str = "audio.remember_tune";
     /// `flowy_audio::Tune`: the remembered speed / pitch (only read when remembering).
     pub const AUDIO_TUNE: &str = "audio.tune";
+    /// `flowy_audio::Effect` (JSON); only stored while [`AUDIO_REMEMBER_TUNE`] is on.
+    pub const AUDIO_EFFECT: &str = "audio.effect";
     /// `u32` seconds (10..=30): sleep-timer fade-out length (default 20).
     pub const SLEEP_FADE_SECS: &str = "sleep.fade_secs";
     /// `u8` 0..=2: the shuffle button's mode (off, shuffle, smart shuffle); restored at launch.

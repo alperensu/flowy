@@ -729,8 +729,8 @@ pub const ENTRIES: &[SettingEntry] = &[
     e(
         "remember-tune",
         3,
-        "Hızı hatırla",
-        "hız ton tempo çalma hızı yarım ton hatırla",
+        "Hızı ve efekti hatırla",
+        "hız ton tempo çalma hızı yarım ton hatırla efekt reverb yankı lo-fi nightcore",
     ),
     e(
         "visualizer",

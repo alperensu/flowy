@@ -2,7 +2,10 @@
 //! akıllı geçişlerin çekirdek durumu. Saf mantık burada; kayıt ve motor komutları
 //! `controller.rs` içindedir.
 
-use flowy_audio::{CrossfeedLevel, DEFAULT_DEVICE_KEY, DeviceEqs, Tune, UserPresets};
+use flowy_audio::{
+    CrossfeedLevel, DEFAULT_DEVICE_KEY, DeviceEqs, EFFECT_AMOUNT_DEFAULT, Effect, EffectKind, Tune,
+    UserPresets,
+};
 
 /// En kısa A-B döngü (motorla aynı).
 pub const MIN_LOOP_MS: u64 = 500;
@@ -55,6 +58,54 @@ impl LoopAb {
     }
 }
 
+/// Tek dokunuşla hız, ton ve efekt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunePreset {
+    /// "Yavaş + reverb".
+    Slowed,
+    /// "Hızlı": ses de incelir (nightcore).
+    Fast,
+}
+
+impl TunePreset {
+    pub const ALL: [TunePreset; 2] = [TunePreset::Slowed, TunePreset::Fast];
+
+    pub fn values(self) -> (Tune, Effect) {
+        let (speed, kind) = match self {
+            TunePreset::Slowed => (0.85, EffectKind::Reverb),
+            TunePreset::Fast => (1.25, EffectKind::Off),
+        };
+        (
+            Tune {
+                speed,
+                pitch_semitones: 0.0,
+                preserve_pitch: false,
+            },
+            Effect {
+                kind,
+                amount: EFFECT_AMOUNT_DEFAULT,
+            },
+        )
+    }
+
+    /// Şu anki değerler bir kısayolunkiyle aynı mı.
+    pub fn matching(tune: &Tune, effect: &Effect) -> Option<TunePreset> {
+        Self::ALL.into_iter().find(|p| {
+            let (t, e) = p.values();
+            t == *tune && e.kind == effect.kind && (e.is_off() || e.amount == effect.amount)
+        })
+    }
+}
+
+/// Efekt gücü yüzde 5'lik adımlara oturur.
+pub fn snap_effect_amount(v: f32) -> f32 {
+    if v.is_finite() {
+        (v.clamp(0.0, 1.0) * 20.0).round() / 20.0
+    } else {
+        EFFECT_AMOUNT_DEFAULT
+    }
+}
+
 /// Çekirdeğin bu özelliklere ait durumu.
 #[derive(Debug, Clone)]
 pub struct AudioExtras {
@@ -64,6 +115,7 @@ pub struct AudioExtras {
     pub crossfeed: CrossfeedLevel,
     pub smart_transitions: bool,
     pub tune: Tune,
+    pub effect: Effect,
     pub remember_tune: bool,
     pub loop_ab: LoopAb,
     /// Seçili çıkış aygıtı (`None`: sistem varsayılanı).
@@ -79,6 +131,7 @@ impl Default for AudioExtras {
             crossfeed: CrossfeedLevel::Off,
             smart_transitions: false,
             tune: Tune::default(),
+            effect: Effect::default(),
             remember_tune: false,
             loop_ab: LoopAb::default(),
             output_device: None,
@@ -138,6 +191,24 @@ mod tests {
         markers.clear();
         assert!(markers.set_b(5000));
         assert_eq!(markers.range(), Some((0, 5000)));
+    }
+
+    #[test]
+    fn shortcuts_are_recognised_by_their_values() {
+        for p in TunePreset::ALL {
+            let (t, e) = p.values();
+            assert_eq!(
+                TunePreset::matching(&t.sanitized(), &e.sanitized()),
+                Some(p)
+            );
+            assert_eq!(snap_effect_amount(e.amount), e.amount);
+        }
+        assert_eq!(
+            TunePreset::matching(&Tune::default(), &Effect::default()),
+            None
+        );
+        assert_eq!(snap_effect_amount(0.33), 0.35);
+        assert_eq!(snap_effect_amount(f32::NAN), EFFECT_AMOUNT_DEFAULT);
     }
 
     #[test]

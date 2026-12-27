@@ -224,9 +224,15 @@ pub enum AppCommand {
     SetPitch(f32),
     /// Keep the pitch when the speed changes (default on).
     SetPreservePitch(bool),
-    /// Speed 1.0, pitch 0, pitch preserved.
+    /// Sound effect (off by default). Per session unless "remember" is on.
+    SetEffect(flowy_audio::EffectKind),
+    /// Effect strength, 0..=1 in steps of 0.05 (snapped).
+    SetEffectAmount(f32),
+    /// One-tap speed + pitch + effect.
+    ApplyTunePreset(crate::audio_extras::TunePreset),
+    /// Speed 1.0, pitch 0, pitch preserved, effect off.
     ResetTune,
-    /// "Hızı hatırla": speed and pitch survive a restart. Persisted.
+    /// "Hızı ve efekti hatırla": speed, pitch and effect survive a restart. Persisted.
     SetRememberTune(bool),
     /// Sets loop point A (B) to the current playback position. Both set: the engine loops
     /// between them. Cleared on a track change.
@@ -547,6 +553,7 @@ pub struct AudioSettings {
     pub crossfeed: flowy_audio::CrossfeedLevel,
     pub smart_transitions: bool,
     pub tune: flowy_audio::Tune,
+    pub effect: flowy_audio::Effect,
     pub remember_tune: bool,
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
@@ -563,6 +570,7 @@ impl Default for AudioSettings {
             crossfeed: flowy_audio::CrossfeedLevel::Off,
             smart_transitions: false,
             tune: flowy_audio::Tune::default(),
+            effect: flowy_audio::Effect::default(),
             remember_tune: false,
             loop_a_ms: None,
             loop_b_ms: None,

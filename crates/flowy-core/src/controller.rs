@@ -1789,7 +1789,34 @@ impl Controller {
                     self.apply_tune();
                 }
             }
+            AppCommand::SetEffect(kind) => {
+                if kind != self.ax.effect.kind {
+                    self.ax.effect.kind = kind;
+                    if self.ax.effect.amount == 0.0 {
+                        self.ax.effect.amount = flowy_audio::EFFECT_AMOUNT_DEFAULT;
+                    }
+                    self.apply_effect();
+                    self.emit_audio_settings();
+                }
+            }
+            AppCommand::SetEffectAmount(v) => {
+                let v = crate::audio_extras::snap_effect_amount(v);
+                if v != self.ax.effect.amount {
+                    self.ax.effect.amount = v;
+                    self.apply_effect();
+                    self.emit_audio_settings();
+                }
+            }
+            AppCommand::ApplyTunePreset(preset) => {
+                (self.ax.tune, self.ax.effect) = preset.values();
+                self.apply_effect();
+                self.apply_tune();
+            }
             AppCommand::ResetTune => {
+                if !self.ax.effect.is_off() {
+                    self.ax.effect = flowy_audio::Effect::default();
+                    self.apply_effect();
+                }
                 self.ax.tune = flowy_audio::Tune::default();
                 self.apply_tune();
             }
@@ -1798,8 +1825,12 @@ impl Controller {
                 self.persist_setting(flowy_store::keys::AUDIO_REMEMBER_TUNE, &on);
                 if on {
                     self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.tune);
+                    self.persist_setting(flowy_store::keys::AUDIO_EFFECT, &self.ax.effect);
                 } else {
-                    let _ = self.store.remove_settings(&[flowy_store::keys::AUDIO_TUNE]);
+                    let _ = self.store.remove_settings(&[
+                        flowy_store::keys::AUDIO_TUNE,
+                        flowy_store::keys::AUDIO_EFFECT,
+                    ]);
                 }
                 self.emit_audio_settings();
             }
@@ -1853,11 +1884,12 @@ impl Controller {
                 self.eq = EqSettings::default();
                 self.sleep_fade_secs = SLEEP_FADE_DEFAULT_SECS;
                 self.skip_silence = false;
-                // The session's device, speed/pitch and loop survive a settings reload.
+                // The session's device, speed/pitch, effect and loop survive a settings reload.
                 let device = self.ax.output_device.take();
                 self.ax = AudioExtras {
                     output_device: device,
                     tune: self.ax.tune,
+                    effect: self.ax.effect,
                     loop_ab: self.ax.loop_ab,
                     ..AudioExtras::default()
                 };
@@ -1869,6 +1901,7 @@ impl Controller {
                     self.ax.smart_transitions,
                 ));
                 self.sink.send(tune_command(&self.ax.tune));
+                self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
                 self.sink
                     .send(PlayerCommand::SetEqualizer(self.eq.params()));
                 self.sink
@@ -2879,6 +2912,11 @@ impl Controller {
         {
             self.ax.tune = tune.sanitized();
         }
+        if self.ax.remember_tune
+            && let Some(effect) = self.store.get::<flowy_audio::Effect>(keys::AUDIO_EFFECT)
+        {
+            self.ax.effect = effect.sanitized();
+        }
         // An imported "per device" switch has no owner yet: the live curve belongs to the
         // current device (otherwise the first device change would wipe it).
         if self.ax.eq_per_device && self.ax.devices.owner.is_none() {
@@ -2895,6 +2933,9 @@ impl Controller {
         }
         if !self.ax.tune.is_identity() {
             self.sink.send(tune_command(&self.ax.tune));
+        }
+        if !self.ax.effect.is_off() {
+            self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
         }
         let params = self.eq.params();
         if !params.is_flat() {
@@ -2917,6 +2958,14 @@ impl Controller {
 
     fn persist_device_eqs(&self) {
         self.persist_setting(flowy_store::keys::AUDIO_EQ_DEVICES, &self.ax.devices);
+    }
+
+    /// Effect changed: tell the engine, remember when asked (the caller tells the UI).
+    fn apply_effect(&mut self) {
+        self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
+        if self.ax.remember_tune {
+            self.persist_setting(flowy_store::keys::AUDIO_EFFECT, &self.ax.effect);
+        }
     }
 
     /// Speed/pitch changed: tell the engine, remember when asked, tell the UI.
@@ -2991,6 +3040,7 @@ impl Controller {
             crossfeed: self.ax.crossfeed,
             smart_transitions: self.ax.smart_transitions,
             tune: self.ax.tune,
+            effect: self.ax.effect,
             remember_tune: self.ax.remember_tune,
             loop_a_ms: self.ax.loop_ab.a_ms,
             loop_b_ms: self.ax.loop_ab.b_ms,

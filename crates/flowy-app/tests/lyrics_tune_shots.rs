@@ -125,6 +125,7 @@ fn lyric_readings_and_tune_panel() {
     ui.show().unwrap();
     let rig = Rig { ui, window };
     readings(&rig);
+    tune_panel(&rig);
 }
 
 fn readings(rig: &Rig) {
@@ -192,4 +193,63 @@ fn readings(rig: &Rig) {
     n.set_reading_available(false);
     rig.ui.set_lyrics_large(false);
     rig.ui.global::<Phone>().set_active(false);
+}
+
+/// Etiketli öğe pencerenin içinde ve tam görünür mü?
+fn inside(rig: &Rig, label: &str) -> bool {
+    let size = rig.window.size();
+    let found = rig.find(label);
+    !found.is_empty()
+        && found.iter().any(|h| {
+            let (p, s) = (h.absolute_position(), h.size());
+            p.x >= 0.0
+                && p.y >= 0.0
+                && s.width > 0.0
+                && p.x + s.width <= size.width as f32 + 0.5
+                && p.y + s.height <= size.height as f32 + 0.5
+        })
+}
+
+fn tune_panel(rig: &Rig) {
+    let a = rig.ui.global::<AudioState>();
+    let effects = [
+        "Kapalı", "Su altı", "Lo-fi", "Telefon", "Yankı", "Reverb", "Koro",
+    ];
+    rig.ui.set_scene(18);
+    a.set_tune_open(true);
+    a.set_speed(1.0);
+    a.set_speed_text("1×".into());
+    a.set_pitch_text("0".into());
+    a.set_preserve_pitch(true);
+    rig.shot(1100, 800, "efekt-masaustu-kapali");
+    for label in effects {
+        assert!(inside(rig, label), "{label} panelde görünür");
+    }
+    assert!(rig.find("Efekt gücü").is_empty(), "kapalıyken güç yok");
+
+    // "Yavaş + reverb" kısayolu.
+    a.set_tune_preset(1);
+    a.set_tuned(true);
+    a.set_speed(0.85);
+    a.set_speed_text("0,85×".into());
+    a.set_preserve_pitch(false);
+    a.set_effect(5);
+    a.set_effect_amount(0.5);
+    a.set_effect_text("%50".into());
+    rig.shot(1100, 800, "efekt-masaustu-yavas-reverb");
+    assert!(inside(rig, "Efekt gücü") && inside(rig, "Sıfırla"));
+    // Kısa pencerede panel taşmaz, içi kayar.
+    rig.shot(900, 480, "efekt-masaustu-kisa-pencere");
+    assert!(inside(rig, "Sıfırla"));
+
+    rig.ui.global::<Phone>().set_active(true);
+    rig.shot(390, 844, "efekt-telefon");
+    for label in effects {
+        assert!(inside(rig, label), "{label} telefonda görünür");
+    }
+    rig.ui.global::<Settings>().set_light_theme(true);
+    rig.shot(360, 780, "efekt-telefon-acik");
+    rig.ui.global::<Settings>().set_light_theme(false);
+    rig.ui.global::<Phone>().set_active(false);
+    a.set_tune_open(false);
 }

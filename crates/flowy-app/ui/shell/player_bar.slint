@@ -384,7 +384,7 @@ export component PlayerBar inherits GlassPanel {
                 active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
                 show-dot: AudioState.tuned || AudioState.loop-active;
                 enabled: root.has;
-                label: @tr("Hız, ton ve döngü");
+                label: @tr("Hız, efekt ve döngü");
                 clicked => { AudioState.tune-open = !AudioState.tune-open; }
             }
             IconButton {

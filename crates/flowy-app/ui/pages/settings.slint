@@ -1836,10 +1836,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("remember-tune", 3): Row {
                         sid: "remember-tune";
                         eyebrow: root.eyebrow(3);
-                        label: @tr("Hızı hatırla");
-                        hint: @tr("Çalma hızı ve ton kayması uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1× ve 0 ile başlar. Hız ve ton, oynatma çubuğundaki “…” düğmesinden ayarlanır.");
+                        label: @tr("Hızı ve efekti hatırla");
+                        hint: @tr("Çalma hızı, ton kayması ve ses efekti uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1×, 0 ve efektsiz başlar. Hepsi oynatma çubuğundaki hız düğmesinden ayarlanır.");
                         Toggle {
-                            label: @tr("Hızı hatırla");
+                            label: @tr("Hızı ve efekti hatırla");
                             on: AudioState.remember-tune;
                             toggled(v) => { AudioState.set-remember-tune(v); }
                         }

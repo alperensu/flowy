@@ -953,7 +953,16 @@ export global AudioState {
     in-out property <string> pitch-text: "0";
     in-out property <bool> preserve-pitch: true;
     in-out property <bool> remember-tune;
-    // Hız ya da ton varsayılandan farklı.
+    // Efekt: 0 Kapalı, 1 Su altı, 2 Lo-fi, 3 Telefon, 4 Yankı, 5 Reverb, 6 Koro; gücü 0..1.
+    in-out property <int> effect;
+    in-out property <float> effect-amount: 0.5;
+    in-out property <string> effect-text: "%50";
+    // Etkin kısayol: 0 yok, 1 "Yavaş + reverb", 2 "Hızlı".
+    in-out property <int> tune-preset;
+    callback set-effect(int);
+    callback set-effect-amount(float);
+    callback apply-tune-preset(int);
+    // Hız, ton ya da efekt varsayılandan farklı.
     in-out property <bool> tuned;
     // Hız ve ton paneli (oynatma çubuğundaki "…").
     in-out property <bool> tune-open;

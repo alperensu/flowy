@@ -11,6 +11,7 @@ use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 use crate::cache::{AudioCache, CacheKey};
 use crate::crossfeed::{Crossfeed, CrossfeedLevel};
 use crate::decoder::{DecodeError, SourceOptions, TrackSource};
+use crate::effects::{Effect, Effects};
 use crate::eq::{EqParams, Equalizer};
 use crate::fade::VolumeFade;
 use crate::mixer::{MixResult, Mixer, SourceFailure};
@@ -117,6 +118,10 @@ pub enum PlayerCommand {
     SetLoop(Option<(u64, u64)>),
     /// Headphone crossfeed strength (default off).
     SetCrossfeed(CrossfeedLevel),
+    /// Sound effect on the mixed output (default off: not in the signal path). It belongs to
+    /// the output, not to a track: at a gapless or crossfaded handover its tail simply carries
+    /// on under the next track; a flush (seek, manual load, stop) empties it.
+    SetEffect(Effect),
     /// Smart transitions: no crossfade between consecutive tracks of one album (see
     /// `PreloadHint`) and a crossfade that starts where the outgoing track's own fade-out starts.
     SetSmartTransitions(bool),
@@ -445,6 +450,7 @@ struct Engine {
     skip_silence: bool,
     eq: Equalizer,
     crossfeed: Crossfeed,
+    effects: Effects,
     tune: Tune,
     stretch: TimeStretch,
     /// The stretcher is in the signal path (set by a non-identity tune, released by a flush
@@ -520,6 +526,7 @@ impl Engine {
         let mixer = Mixer::new(rate, ch);
         let eq = Equalizer::new(rate, ch);
         let crossfeed = Crossfeed::new(rate, ch);
+        let effects = Effects::new(rate, ch);
         let stretch = TimeStretch::new(rate, ch);
         Engine {
             output_device: cfg.output_device.clone(),
@@ -552,6 +559,7 @@ impl Engine {
             skip_silence: false,
             eq,
             crossfeed,
+            effects,
             tune: Tune::default(),
             stretch,
             stretching: false,
@@ -748,6 +756,7 @@ impl Engine {
         }
         self.eq.reset();
         self.crossfeed.reset();
+        self.effects.reset();
         self.stretch.reset();
         // The stretcher leaves the path at a flush when nothing asks for it any more.
         self.stretching = !self.tune.is_identity();
@@ -1097,6 +1106,7 @@ impl Engine {
                 self.set_loop(range.filter(|(a, b)| *b >= a.saturating_add(MIN_LOOP_MS)));
             }
             PlayerCommand::SetCrossfeed(level) => self.crossfeed.set_level(level),
+            PlayerCommand::SetEffect(effect) => self.effects.set(effect),
             PlayerCommand::SetSmartTransitions(on) => {
                 self.smart = on;
                 self.mixer.set_smart(on);
@@ -1362,6 +1372,7 @@ impl Engine {
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
                 self.crossfeed.set_format(rate, ch);
+                self.effects.set_format(rate, ch);
                 self.stretch = TimeStretch::new(rate, ch);
                 self.stretch.set_tune(self.tune);
                 self.stretching = !self.tune.is_identity();
@@ -1534,6 +1545,7 @@ impl Engine {
             &mut self.buf[..samples]
         };
         self.crossfeed.process(data);
+        self.effects.process(data);
         self.eq.process(data);
         out.write(data);
         out.shared.track_ended.store(

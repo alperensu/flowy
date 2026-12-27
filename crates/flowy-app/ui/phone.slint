@@ -365,7 +365,7 @@ component NpLower inherits Rectangle {
                 size: 48px * root.fit;
                 icon-size: 24px * root.fit;
                 icon: @image-url("icons/gauge.svg");
-                label: @tr("Hız, ton ve döngü");
+                label: @tr("Hız, efekt ve döngü");
                 active: AudioState.tuned || AudioState.loop-active;
                 clicked => { AudioState.tune-open = true; }
             }
