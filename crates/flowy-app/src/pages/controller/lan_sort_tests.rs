@@ -380,3 +380,22 @@ fn a_background_refresh_keeps_the_sort_the_search_and_the_selected_copy() {
     let d = pc.r.ui.global::<DetailState>();
     assert!(d.get_filter_open() && d.get_filter_query() == "bo");
 }
+
+/// Sayfa kapanırken geç gelen sıralama seçimi ne yeni sayfaya ne de ayarlara yazılır.
+#[test]
+fn a_late_sort_choice_does_not_reach_the_next_page() {
+    let mut pc = Pc::open(&ROWS);
+    let lan = pc.r.p.route.1.clone();
+    for page in [Page::Library, Page::Home] {
+        pc.r.ui.global::<AppState>().set_page(page);
+        pc.r.ui.global::<AppState>().set_route_id("".into());
+        pc.r.p.route_changed();
+        assert!(pc.r.p.lan_view.is_none() && pc.r.p.account_rows.is_none());
+        pc.sort(SortField::Title, true);
+        assert!(pc.r.p.detail_shown.is_none());
+        for id in ["", lan.as_str()] {
+            let saved: Option<PlaylistSort> = pc.st.get(&lan_sort_setting(id));
+            assert!(saved.is_none(), "{id:?} için sıralama yazıldı");
+        }
+    }
+}

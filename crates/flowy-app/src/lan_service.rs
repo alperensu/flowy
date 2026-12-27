@@ -327,7 +327,8 @@ impl LanService {
     /// - ağ bekleniyorsa kayıtlı adres (ya da aynı ağdaki yenisi) gelince başlatır,
     /// - dinleyici iş parçacığı beklenmedik biçimde bittiyse yeniden başlatır.
     ///
-    /// Başka bir ağda hiçbir zaman başlamaz. Yeni dinlenen adres ya da `None`.
+    /// Başka bir ağda hiçbir zaman başlamaz. Bekleyen ya da dinleyicisi ölmüş paylaşım, etkin
+    /// cihaz kalmadıysa başlamaz ve kapanır. Yeni dinlenen adres ya da `None`.
     pub fn check_network(&self, interfaces: &[LanInterface]) -> Option<SocketAddr> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         if self.boot.lock().unwrap_or_else(|e| e.into_inner()).closed {
@@ -347,21 +348,31 @@ impl LanService {
             self.end_wait_if_alone();
             self.waiting()?;
         }
-        match self.start_saved(interfaces) {
+        match self.start_saved(interfaces, true) {
             Restore::Running(to) | Restore::Moved { to, .. } => Some(to),
             _ => None,
         }
     }
 
-    /// Eşleşmiş son cihaz da kaldırıldıysa ağ bekleme biter ve paylaşım kapanır (cihaz
-    /// yokken başlatılamayan paylaşımın kuralı); çalışan paylaşıma dokunmaz.
-    pub fn end_wait_without_devices(&self) {
+    /// Cihazın erişimini kaldırır. Bu son cihazsa ağ bekleme de biter ve paylaşım kapanır
+    /// (cihaz yokken başlatılamayan paylaşımın kuralı); çalışan paylaşıma dokunmaz. İkisi aynı
+    /// `lifecycle` kilidi altındadır: kendiliğinden başlatma aralarına giremez.
+    pub fn revoke_device(&self, device_id: &str) -> anyhow::Result<bool> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        let done = self.host.revoke_device(device_id);
         self.end_wait_if_alone();
+        done
     }
 
     fn end_wait_if_alone(&self) {
-        if self.waiting().is_some() && self.store.lan_devices().is_ok_and(|d| !has_active(&d)) {
+        // Ölmüş dinleyicinin yeniden başlaması da beklemedir.
+        let dead = self.host.died_at().is_some();
+        if (self.waiting().is_some() || dead)
+            && self.store.lan_devices().is_ok_and(|d| !has_active(&d))
+        {
+            if dead {
+                self.host.shutdown();
+            }
             let _ = self.store.lan_set_host_enabled(false);
             self.set_waiting(None);
         }
@@ -380,13 +391,14 @@ impl LanService {
         if let Some(addr) = self.running_addr() {
             return Restore::Running(addr);
         }
-        self.start_saved(interfaces)
+        self.start_saved(interfaces, false)
     }
 
     /// Kayıtlı ayar açıksa kayıtlı adreste, o yoksa aynı ağdaki yeni adreste başlatır.
     /// `lifecycle` altında ve dinleyici yokken çağrılır; ayar her seferinde depodan okunur,
-    /// yani kullanıcının kapatması her zaman geçerlidir.
-    fn start_saved(&self, interfaces: &[LanInterface]) -> Restore {
+    /// yani kullanıcının kapatması her zaman geçerlidir. `retry`: açılış değil, kendiliğinden
+    /// yeniden deneme; etkin cihaz yoksa kayıtlı adres yerinde olsa da başlatmaz, kapatır.
+    fn start_saved(&self, interfaces: &[LanInterface], retry: bool) -> Restore {
         // Depo şu an okunamıyorsa hiçbir şey yazılmaz; süren bekleme bir sonraki denetime kalır.
         let (Ok(state), Ok(devices)) = (
             self.store.lan_host_state(self.host.host_id()),
@@ -410,6 +422,9 @@ impl LanService {
             return off(Restore::Off);
         };
         let paired = has_active(&devices);
+        if retry && !paired {
+            return off(Restore::Off);
+        }
         let here = interfaces.iter().any(|i| i.address == addr);
         let target = if here {
             Some(addr)
@@ -425,10 +440,15 @@ impl LanService {
         }
     }
 
-    /// Paylaşımı seçilen adreste başlatır ve açık olarak kaydeder.
+    /// Paylaşımı seçilen adreste başlatır ve açık olarak kaydeder. Kapanmış hizmette (yeni bir
+    /// açılış başlayana dek) gecikmiş istek reddedilir ve hiçbir şey yazılmaz.
     pub fn enable(&self, address: Ipv4Addr) -> anyhow::Result<SocketAddr> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        if self.host.is_running() {
+        if self.boot.lock().unwrap_or_else(|e| e.into_inner()).closed {
+            anyhow::bail!("cihaz paylaşımı hizmeti kapandı");
+        }
+        // Ölmüş dinleyici de durdurulur: başlatma başarısızsa ayar açık, hizmet yok kalmasın.
+        if self.host.is_running() || self.host.died_at().is_some() {
             self.host.stop();
         }
         // Başarısızsa süren bekleme (varsa) olduğu gibi kalır: kayıtlı ağ hâlâ beklenir.
@@ -447,13 +467,17 @@ impl LanService {
     /// Paylaşım kapalıyken seçilen ağ adresini kaydeder (bir sonraki açılışta önerilir).
     /// Does nothing while the host runs: the address it actually bound was saved by `start`
     /// and must not be replaced by a choice the host is not using. The same while it waits for
-    /// that network: otherwise the periodic check would start sharing on another one.
+    /// that network, and whenever the saved setting is on (a listener that just died): otherwise
+    /// the periodic check would start sharing on another one.
     pub fn remember_address(&self, address: Ipv4Addr) -> anyhow::Result<()> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         if self.host.is_running() || self.waiting().is_some() {
             return Ok(());
         }
         let state = self.store.lan_host_state(self.host.host_id())?;
+        if state.enabled {
+            return Ok(());
+        }
         self.store
             .lan_set_host_endpoint(&address.to_string(), state.port)
     }
@@ -938,12 +962,11 @@ mod tests {
     #[test]
     fn removing_the_last_device_ends_the_wait() {
         let lo = [iface([127, 0, 0, 1])];
-        let (_d, st, s) = shared_before(LO, true);
+        let (_d, _st, s) = shared_before(LO, true);
         s.restore_on(&[]);
-        s.end_wait_without_devices();
+        assert!(!s.revoke_device("yok").unwrap());
         assert!(s.waiting().is_some(), "cihaz dururken bekleme sürer");
-        st.lan_revoke_device(DEVICE).unwrap();
-        s.end_wait_without_devices();
+        assert!(s.revoke_device(DEVICE).unwrap());
         assert!(s.waiting().is_none() && !enabled(&s));
         assert_eq!(s.check_network(&lo), None);
 
@@ -953,6 +976,62 @@ mod tests {
         st.lan_revoke_device(DEVICE).unwrap();
         assert_eq!(s.check_network(&lo), None);
         assert!(s.waiting().is_none() && !enabled(&s));
+    }
+
+    /// Son cihazın kaldırılması ile kendiliğinden başlatma hangi sırayla gelirse gelsin, cihaz
+    /// kaldırıldıktan sonra başlatma olmaz.
+    #[test]
+    fn revoking_the_last_device_is_ordered_with_the_retry() {
+        let lo = [iface([127, 0, 0, 1])];
+        // Önce iptal: ağ gelmiş olsa da başlamaz.
+        let (_d, _st, s) = shared_before(LO, true);
+        s.restore_on(&[]);
+        assert!(s.revoke_device(DEVICE).unwrap());
+        assert_eq!(s.check_network(&lo), None);
+        assert!(s.running_addr().is_none() && s.waiting().is_none() && !enabled(&s));
+
+        // Önce başlatma: cihaz etkinken başladı; iptal çalışan paylaşıma dokunmaz (kullanıcı
+        // yeni cihaz ekleyebilir), ama dinleyici ölürse bir daha kendiliğinden başlamaz.
+        let (_d, _st, s) = shared_before(LO, true);
+        s.restore_on(&[]);
+        assert!(s.check_network(&lo).is_some());
+        assert!(s.revoke_device(DEVICE).unwrap());
+        assert!(s.running_addr().is_some() && enabled(&s));
+        s.host.end_listener_for_tests();
+        assert_eq!(s.check_network(&lo), None);
+        assert!(s.running_addr().is_none() && s.host.died_at().is_none());
+        assert!(s.waiting().is_none() && !enabled(&s));
+
+        // Denetim cihazı etkin gördükten sonra kayıt iptal edildi: başlatmanın kendi kontrolü
+        // yakalar.
+        let (_d, st, s) = shared_before(LO, true);
+        s.restore_on(&[]);
+        st.lan_revoke_device(DEVICE).unwrap();
+        assert_eq!(s.start_saved(&lo, true), Restore::Off);
+        assert!(s.running_addr().is_none() && s.waiting().is_none() && !enabled(&s));
+
+        // Süren bir başlatma varken iptal sırasını bekler.
+        let (_d, st, s) = shared_before(LO, true);
+        s.restore_on(&[]);
+        std::thread::scope(|t| {
+            let busy = s.lifecycle.lock().unwrap();
+            let revoke = t.spawn(|| s.revoke_device(DEVICE).unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!revoke.is_finished() && has_active(&st.lan_devices().unwrap()));
+            drop(busy);
+            assert!(revoke.join().unwrap());
+        });
+        assert!(s.waiting().is_none() && !enabled(&s));
+    }
+
+    /// Açılış değişmedi: eşleştirmeden önce açılmış paylaşım kayıtlı adreste geri gelir.
+    #[test]
+    fn a_boot_without_devices_still_starts_on_the_saved_address() {
+        let (_d, _st, s) = shared_before(LO, false);
+        let lo = [iface([127, 0, 0, 1])];
+        assert!(matches!(s.restore_on(&lo), Restore::Running(_)));
+        assert!(enabled(&s));
+        s.shutdown();
     }
 
     #[test]
@@ -995,20 +1074,56 @@ mod tests {
         s.shutdown();
     }
 
+    /// Ölmüş dinleyiciden açılamayan bir ağa geçmek, çalışandan geçmek gibidir: paylaşım kapanır
+    /// ve ayar kapalı yazılır.
+    #[test]
+    fn a_failed_switch_from_a_dead_listener_leaves_sharing_off() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.host.end_listener_for_tests();
+        assert!(s.enable(Ipv4Addr::from(HOME)).is_err());
+        assert!(s.host.died_at().is_none() && s.waiting().is_none() && !enabled(&s));
+    }
+
+    /// Uygulama kapanırken geciken açma isteği paylaşımı açmaz; yeni açılışta yeniden çalışır.
+    #[test]
+    fn a_late_enable_after_shutdown_is_refused() {
+        let (_d, st, s) = shared_before(LO, true);
+        st.lan_set_host_enabled(false).unwrap();
+        assert!(s.begin_boot());
+        s.shutdown();
+        assert!(s.enable(LO).is_err());
+        assert!(s.running_addr().is_none() && !enabled(&s));
+        assert!(s.begin_boot());
+        assert!(s.enable(LO).is_ok() && enabled(&s));
+        s.shutdown();
+    }
+
     /// Dinleyici iş parçacığı kendiliğinden bittiyse "çalışıyor" denmez ve yeniden başlatılır.
     #[test]
     fn a_dead_listener_is_noticed_and_restarted() {
         let lo = [iface([127, 0, 0, 1])];
-        let (_d, _st, s) = shared_before(LO, true);
+        let (_d, st, s) = shared_before(LO, true);
         let addr = s.enable(LO).unwrap();
         s.host.end_listener_for_tests();
         assert!(s.running_addr().is_none() && !s.host.is_running());
         assert_eq!(s.check_network(&lo), Some(addr));
         assert!(std::net::TcpStream::connect(addr).is_ok());
+        // Denetim gelmeden seçilen ağ kayıtlı ağın yerine geçemez: paylaşım açık kaydedilmiş.
+        let bound = || st.lan_host_state(s.host.host_id()).unwrap().bind_addr;
+        s.host.end_listener_for_tests();
+        s.remember_address(Ipv4Addr::from(HOME)).unwrap();
+        assert_eq!(bound().as_deref(), Some("127.0.0.1"));
+        assert_eq!(s.check_network(&[iface(HOME)]), None);
+        assert_eq!(s.waiting(), Some(missing(LO)), "başka ağda başlamaz");
+        assert_eq!(s.check_network(&lo), Some(addr));
         // Kullanıcının kapatması ölü dinleyicide de geçerlidir.
         s.host.end_listener_for_tests();
         s.disable();
         assert_eq!(s.check_network(&lo), None);
         assert!(!enabled(&s));
+        // Kapalıyken seçim eskisi gibi hatırlanır.
+        s.remember_address(Ipv4Addr::from(HOME)).unwrap();
+        assert_eq!(bound().as_deref(), Some("192.168.77.20"));
     }
 }

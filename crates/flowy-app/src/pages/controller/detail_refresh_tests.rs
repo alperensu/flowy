@@ -375,3 +375,15 @@ fn a_changed_queue_does_not_move_the_open_panel() {
     show(&all, &next);
     assert_eq!(r.first(), seen);
 }
+
+/// Kapanan beğenilenler ya da albüm sayfasından geç gelen sıralama yeni sayfaya yazılmaz.
+#[test]
+fn a_late_sort_choice_does_not_bring_the_closed_page_back() {
+    let mut r = Rig::open(songs(3));
+    assert!(r.p.unsorted_detail.is_some());
+    r.ui.global::<AppState>().set_page(Page::Library);
+    r.ui.global::<AppState>().set_route_id("".into());
+    r.p.route_changed();
+    r.p.change_playlist_sort(SortField::Title as i32, true);
+    assert!(r.p.detail_shown.is_none() && r.p.unsorted_detail.is_none());
+}
