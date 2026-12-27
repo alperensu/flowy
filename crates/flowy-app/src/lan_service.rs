@@ -365,7 +365,14 @@ impl LanService {
     }
 
     fn end_wait_if_alone(&self) {
-        if self.waiting().is_some() && self.store.lan_devices().is_ok_and(|d| !has_active(&d)) {
+        // Ölmüş dinleyicinin yeniden başlaması da beklemedir.
+        let dead = self.host.died_at().is_some();
+        if (self.waiting().is_some() || dead)
+            && self.store.lan_devices().is_ok_and(|d| !has_active(&d))
+        {
+            if dead {
+                self.host.shutdown();
+            }
             let _ = self.store.lan_set_host_enabled(false);
             self.set_waiting(None);
         }
@@ -433,10 +440,15 @@ impl LanService {
         }
     }
 
-    /// Paylaşımı seçilen adreste başlatır ve açık olarak kaydeder.
+    /// Paylaşımı seçilen adreste başlatır ve açık olarak kaydeder. Kapanmış hizmette (yeni bir
+    /// açılış başlayana dek) gecikmiş istek reddedilir ve hiçbir şey yazılmaz.
     pub fn enable(&self, address: Ipv4Addr) -> anyhow::Result<SocketAddr> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        if self.host.is_running() {
+        if self.boot.lock().unwrap_or_else(|e| e.into_inner()).closed {
+            anyhow::bail!("cihaz paylaşımı hizmeti kapandı");
+        }
+        // Ölmüş dinleyici de durdurulur: başlatma başarısızsa ayar açık, hizmet yok kalmasın.
+        if self.host.is_running() || self.host.died_at().is_some() {
             self.host.stop();
         }
         // Başarısızsa süren bekleme (varsa) olduğu gibi kalır: kayıtlı ağ hâlâ beklenir.
@@ -1059,6 +1071,31 @@ mod tests {
         assert!(s.running_addr().is_none() && enabled(&s));
         assert_eq!(s.waiting(), Some(missing(LO)));
         assert_eq!(s.check_network(&lo), Some(addr));
+        s.shutdown();
+    }
+
+    /// Ölmüş dinleyiciden açılamayan bir ağa geçmek, çalışandan geçmek gibidir: paylaşım kapanır
+    /// ve ayar kapalı yazılır.
+    #[test]
+    fn a_failed_switch_from_a_dead_listener_leaves_sharing_off() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.host.end_listener_for_tests();
+        assert!(s.enable(Ipv4Addr::from(HOME)).is_err());
+        assert!(s.host.died_at().is_none() && s.waiting().is_none() && !enabled(&s));
+    }
+
+    /// Uygulama kapanırken geciken açma isteği paylaşımı açmaz; yeni açılışta yeniden çalışır.
+    #[test]
+    fn a_late_enable_after_shutdown_is_refused() {
+        let (_d, st, s) = shared_before(LO, true);
+        st.lan_set_host_enabled(false).unwrap();
+        assert!(s.begin_boot());
+        s.shutdown();
+        assert!(s.enable(LO).is_err());
+        assert!(s.running_addr().is_none() && !enabled(&s));
+        assert!(s.begin_boot());
+        assert!(s.enable(LO).is_ok() && enabled(&s));
         s.shutdown();
     }
 

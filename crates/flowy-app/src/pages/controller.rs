@@ -1931,6 +1931,7 @@ impl PagesCtl {
             // Kapanan sayfadan geç gelen bir sıralama seçimi yeni sayfaya yazılmasın.
             self.lan_view = None;
             self.account_rows = None;
+            self.unsorted_detail = None;
             self.detail_shown = None;
             // Ağı bekleyen önceki sayfaydı; bu sayfanın yüklemesi aşağıda başlar.
             self.detail_waiting = false;

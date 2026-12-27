@@ -606,6 +606,13 @@ fn network_tick(service: &LanService, interfaces: impl FnOnce() -> Vec<LanInterf
     share() != before
 }
 
+/// Dinleyici yok, bekleme yok, yeniden başlatılacak ölü dinleyici de yok.
+fn share_is_off(service: &LanService) -> bool {
+    service.running_addr().is_none()
+        && service.waiting().is_none()
+        && service.host().died_at().is_none()
+}
+
 /// Paylaşım açık ama ağ beklenirken anahtarın altında yazan.
 fn waiting_text(w: ShareWait) -> String {
     if w.bind_failed {
@@ -1138,6 +1145,17 @@ impl DevCtl {
         if self.running.is_none() {
             self.close_pairing_ui();
             self.approvals_clear();
+        } else if self.pairing.is_some()
+            && self
+                .service
+                .as_ref()
+                .is_some_and(|s| !s.host().pairing_open())
+        {
+            // Dinleyici arada yeniden kuruldu: ekrandaki kod artık geçmiyor.
+            self.close_pairing_ui();
+        }
+        if self.share_address().is_none() {
+            self.fit_selected();
         }
         self.publish_adapters();
         self.publish_share_state();
@@ -1182,16 +1200,23 @@ impl DevCtl {
         if let Some(addr) = self.share_address().filter(|_| !self.busy) {
             // Beklenen ağ listede yoksa hiçbiri seçili görünmez: başkasında başlamayacak.
             self.selected = Some(addr);
-        } else if self
-            .selected
-            .is_none_or(|a| !adapters.iter().any(|x| x.address == a))
-        {
-            // Kayıtlı adres yoksa ilk uygun adres önerilir (yalnız seçili görünür, paylaşım
-            // başlamaz).
-            self.selected = adapters.first().map(|a| a.address);
+            self.adapters = adapters;
+        } else {
+            self.adapters = adapters;
+            self.fit_selected();
         }
-        self.adapters = adapters;
         self.publish_adapters();
+    }
+
+    /// Seçili adres bu bilgisayarda yoksa ilk uygun adres önerilir (yalnız seçili görünür,
+    /// paylaşım başlamaz).
+    fn fit_selected(&mut self) {
+        if self
+            .selected
+            .is_none_or(|a| !self.adapters.iter().any(|x| x.address == a))
+        {
+            self.selected = self.adapters.first().map(|a| a.address);
+        }
     }
 
     fn publish_adapters(&self) {
@@ -2144,14 +2169,20 @@ impl DevCtl {
             if let Err(e) = service.revoke_device(&id) {
                 crate::warn(format!("erişim kaldırılamadı: {e:#}"));
             }
-            post_ctl(|c| {
-                if c.waiting.is_some() {
-                    c.share_moved();
-                }
+            let off = share_is_off(&service);
+            post_ctl(move |c| {
+                c.share_ended_by_revoke(off);
                 c.reload_devices();
                 c.notice(t("Cihazın erişimi kaldırıldı.").to_string(), false);
             });
         });
+    }
+
+    /// Son cihazın kaldırılması beklemeyi ya da ölmüş dinleyiciyi kapattıysa ekran da kapanır.
+    fn share_ended_by_revoke(&mut self, off: bool) {
+        if self.waiting.is_some() || (self.running.is_some() && off) {
+            self.share_moved();
+        }
     }
 
     // --- Başka bir bilgisayara bağlan ---
@@ -3205,6 +3236,58 @@ mod tests {
         assert!(!s.get_share_on() && !s.get_share_waiting());
         assert_eq!(s.get_share_status(), "");
         assert!(!network_tick(&svc, || panic!("kapalıyken ağa bakılmaz")));
+    }
+
+    /// Ölü dinleyici varken son cihaz kaldırıldı: denetim beklenmeden kapanır, ekran da öğrenir.
+    #[test]
+    fn revoking_the_last_device_ends_a_dead_listener_at_once() {
+        const ID: &str = "33333333-3333-4333-8333-333333333333";
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        svc.host().end_listener_for_tests();
+        // Kaldırılan son cihaz değilse yeniden başlatma beklenir, ekran değişmez.
+        svc.revoke_device("yok").unwrap();
+        c.share_ended_by_revoke(share_is_off(&svc));
+        assert!(s.get_share_on() && svc.host().died_at().is_some());
+        assert!(svc.revoke_device(ID).unwrap());
+        let state = svc.store().lan_host_state(svc.host().host_id()).unwrap();
+        assert!(share_is_off(&svc) && !state.enabled);
+        c.share_ended_by_revoke(true);
+        assert!(!s.get_share_on() && !s.get_share_waiting());
+    }
+
+    /// Dinleyici yeniden kurulunca eski kod ekrandan kalkar; geçerli kod yerinde kalır.
+    #[test]
+    fn a_restarted_listener_closes_the_old_pairing_code() {
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        c.pairing_opened(Ok((svc.open_pairing().unwrap(), None)));
+        c.share_moved();
+        assert!(c.pairing.is_some() && s.get_pairing_open());
+        svc.host().end_listener_for_tests();
+        assert!(network_tick(&svc, || vec![net([127, 0, 0, 1])]));
+        c.share_moved();
+        assert!(s.get_share_on(), "paylaşım sürüyor");
+        assert!(c.pairing.is_none() && !s.get_pairing_open());
+        svc.shutdown();
+    }
+
+    /// Beklenen ağ burada yokken paylaşım kapatıldı: var olan ağ seçili gelir.
+    #[test]
+    fn switching_off_while_waiting_selects_a_network_that_is_here() {
+        use slint::Model as _;
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        assert!(network_tick(&svc, Vec::new));
+        c.share_moved();
+        let here = net([10, 0, 0, 5]);
+        c.set_adapters(vec![here.clone()]);
+        assert!(!s.get_adapters().row_data(0).unwrap().selected);
+        svc.disable();
+        c.share_stopped();
+        assert_eq!(c.selected, Some(here.address));
+        assert!(s.get_adapters().row_data(0).unwrap().selected);
+        svc.shutdown();
     }
 
     /// İşlem sürerken gelen ağ değişikliği kaybolmaz: işlem bitince eski sonuç değil hizmetin

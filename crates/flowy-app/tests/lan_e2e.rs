@@ -289,6 +289,9 @@ fn restore_follows_the_saved_state_and_revalidates_the_address() {
     a.service.remember_address(LOCALHOST).unwrap();
     assert_eq!(a.service.restore(&[LOCALHOST]), Restore::Off);
     assert!(a.service.running_addr().is_none());
+    // Kapanmış hizmet açma isteğini reddeder; yeni açılışta çalışır.
+    assert!(a.service.enable(LOCALHOST).is_err());
+    assert!(a.service.begin_boot());
     // Kullanıcı kapatınca ayar da kapanır.
     a.service.enable(LOCALHOST).unwrap();
     a.service.disable();
