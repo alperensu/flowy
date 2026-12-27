@@ -877,7 +877,9 @@ impl PagesCtl {
                     // ya da listesinden başlıyor.
                     let meta = PinMeta {
                         title: card.title.to_string(),
-                        subtitle: card.subtitle.to_string(),
+                        subtitle: self
+                            .release_card_artist(&card)
+                            .unwrap_or_else(|| card.subtitle.to_string()),
                         art_url: card.art_url.to_string(),
                     };
                     self.record_played(&source, Some(&meta));

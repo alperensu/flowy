@@ -320,6 +320,7 @@ component ReleaseBlock inherits Rectangle {
             track: t;
             list: "disco";
             index: root.item.first + i;
+            first-index: root.item.first;
             count: root.item.first + root.item.tracks.length;
             show-album: false;
             show-art: false;
@@ -482,7 +483,8 @@ export component DiscographyPage inherits Rectangle {
     }
 
     // Yüklenirken ve boşken
-    if DiscoState.shown == 0 && DiscoState.status == 0: Rectangle {
+    // Aranan yayın henüz gelmemiş sayfalarda olabilir: devamı gelirken "yok" denmez.
+    if DiscoState.shown == 0 && (DiscoState.status == 0 || DiscoState.loading-more): Rectangle {
         x: root.edge;
         y: root.top-h;
         width: root.inner;
@@ -500,12 +502,13 @@ export component DiscographyPage inherits Rectangle {
             SkeletonBar { x: 128px; y: 36px; width: 120px; height: 10px; }
         }
     }
-    if DiscoState.shown == 0 && DiscoState.status != 0 && !(DiscoState.loading-more && DiscoState.query != ""): EmptyState {
+    if DiscoState.shown == 0 && DiscoState.status != 0 && !DiscoState.loading-more: EmptyState {
+        property <bool> cut: DiscoState.page-failed && DiscoState.total > 0;
         y: root.top-h;
         height: root.height - root.top-h;
-        icon: DiscoState.status == 2 && DiscoState.total == 0 ? @image-url("../icons/wifi-off.svg") : DiscoState.query != "" ? @image-url("../icons/search-x.svg") : @image-url("../icons/disc-3.svg");
-        title: DiscoState.status == 2 && DiscoState.total == 0 ? @tr("Diskografi yüklenemedi") : DiscoState.query != "" ? @tr("Eşleşen yayın yok") : @tr("Bu türde yayın yok");
-        action: DiscoState.status == 2 ? @tr("Yeniden dene") : "";
+        icon: self.cut || (DiscoState.status == 2 && DiscoState.total == 0) ? @image-url("../icons/wifi-off.svg") : DiscoState.query != "" ? @image-url("../icons/search-x.svg") : @image-url("../icons/disc-3.svg");
+        title: self.cut ? @tr("Diskografinin devamı alınamadı") : DiscoState.status == 2 && DiscoState.total == 0 ? @tr("Diskografi yüklenemedi") : DiscoState.query != "" ? @tr("Eşleşen yayın yok") : @tr("Bu türde yayın yok");
+        action: self.cut || DiscoState.status == 2 ? @tr("Yeniden dene") : "";
         act => { DiscoState.retry(); }
     }
 

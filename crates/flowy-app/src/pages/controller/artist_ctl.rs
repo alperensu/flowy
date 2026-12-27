@@ -27,8 +27,6 @@ const PREVIEW_MAX: usize = 14;
 const OVERSCAN: f32 = 600.0;
 /// Listenin sonuna bu kadar kala sonraki sayfa istenir.
 const NEAR_END: f32 = 2400.0;
-/// Bir sanatçı için en çok bu kadar sayfa (100'er yayın) istenir.
-const MAX_PAGES: usize = 20;
 /// Kaç sanatçının yeri ve diskografisi oturum boyunca hatırlanır.
 const REMEMBERED: usize = 12;
 
@@ -52,6 +50,22 @@ enum Pending {
     Download(f32, f32),
 }
 
+/// Listenin dizilmiş hali. Dizinleri yalnız kurulduğu `disc` için geçerlidir; ikisi birlikte
+/// değişir (`ArtistCtl::set_disc`).
+#[derive(Default)]
+struct Layout {
+    order: Vec<usize>,
+    tops: Vec<f32>,
+    range: Range<usize>,
+    items: Option<Rc<VecModel<ReleaseItem>>>,
+}
+
+/// Değişmeden önceki liste: görünen yayın yeni dizilişte de yerinde kalsın.
+struct Before {
+    releases: Vec<AlbumSummary>,
+    layout: Layout,
+}
+
 #[derive(Default)]
 pub(super) struct ArtistCtl {
     id: String,
@@ -64,23 +78,17 @@ pub(super) struct ArtistCtl {
     shown: bool,
     /// Rafların en az biri dolu (10+): devamı var demektir.
     shelf_full: bool,
-    pages: usize,
-    /// Sayfa sınırına gelindi: liste tamam değil, devamı da istenmez.
-    capped: bool,
     page_loading: bool,
     page_failed: bool,
-    /// Yeni sanatçıda artar: eski sayfa yanıtları sayılmaz.
+    /// Yeni sanatçıda ve sayfadan çıkınca artar: eski sayfa yanıtları sayılmaz.
     seq: u64,
     page_task: Option<AbortHandle>,
     /// Ekrandaki sayfa kaydedilmiş bilgiden (alındığı an, sn).
     saved_at: Option<i64>,
     // Diskografi görünümü
-    order: Vec<usize>,
-    tops: Vec<f32>,
-    range: Range<usize>,
+    layout: Layout,
     y: f32,
     h: f32,
-    items: Option<Rc<VecModel<ReleaseItem>>>,
     queue: TrackQueue,
     track_tasks: Vec<AbortHandle>,
     book: TrackBook,
@@ -91,6 +99,24 @@ pub(super) struct ArtistCtl {
 }
 
 impl ArtistCtl {
+    /// Yayın listesini değiştirmenin tek yolu: eski listenin dizilişi yenisine kalmaz.
+    fn set_disc(&mut self, disc: Discography) -> Before {
+        Before {
+            releases: std::mem::replace(&mut self.disc, disc).releases,
+            layout: std::mem::take(&mut self.layout),
+        }
+    }
+
+    /// Ekrandaki sırayla, şarkıları yüklü yayınların düz listedeki satırları.
+    pub(super) fn shown_rows(&self) -> Vec<usize> {
+        self.layout
+            .order
+            .iter()
+            .filter_map(|&i| self.book.span(&self.disc.releases[i].id))
+            .flatten()
+            .collect()
+    }
+
     fn metrics(ui: &AppWindow) -> BlockMetrics {
         let d = ui.global::<DiscoState>();
         BlockMetrics {
@@ -128,7 +154,7 @@ impl ArtistCtl {
         if self.page_loading || self.page_failed || !self.fresh || self.disc.next.is_none() {
             return false;
         }
-        let end = self.tops.last().copied().unwrap_or(0.0);
+        let end = self.layout.tops.last().copied().unwrap_or(0.0);
         all || self.y + self.h + NEAR_END > end
     }
 
@@ -170,6 +196,8 @@ impl PagesCtl {
         }
         if !same_artist {
             self.artist_stop_tracks();
+            // Bırakılan isteğin yanıtı çoktan kuyruğa girmiş olabilir.
+            self.artist.seq += 1;
             if let Some(t) = self.artist.page_task.take() {
                 t.abort();
                 self.artist.page_loading = false;
@@ -199,21 +227,26 @@ impl PagesCtl {
             a.seq += 1;
             let known = a.sessions.iter().find(|(k, _)| k == id);
             a.fresh = known.is_some();
-            a.disc = known.map(|(_, d)| d.clone()).unwrap_or_default();
+            let disc = known.map(|(_, d)| d.clone()).unwrap_or_default();
+            a.set_disc(disc);
             a.shelf_full = false;
-            a.pages = a.disc.releases.len().div_ceil(100);
-            a.capped = a.pages >= MAX_PAGES;
             a.page_loading = false;
             a.page_failed = false;
             a.book.clear();
             a.models.clear();
             self.lists.remove(RELEASE_LIST);
             self.lists.remove(LIKED_LIST);
+            d.set_items(vec_model(Vec::new()));
+            d.set_shown(0);
+            d.set_content_h(0.0);
             d.set_liked_count(0);
             d.set_liked_tracks(vec_model(Vec::new()));
             d.set_hero(false);
             d.set_audience_line(SharedString::new());
         }
+        // Görünüm değişti: öncekinin seçimi görünmeden kalmasın.
+        self.multi_selection.clear();
+        self.publish_multi_selection();
         if opened {
             self.artist.shown = false;
             self.artist.saved_at = None;
@@ -273,6 +306,16 @@ impl PagesCtl {
         }
     }
 
+    /// Ağ istemcisi hazır (ya da kurulamadı): ondan önce açılmış sanatçı sayfasının bekleyen
+    /// istekleri. Sayfanın kendisi depo yanıtından sonra zaten gelmiş olabilir; diskografi onu
+    /// beklemez.
+    pub(super) fn artist_core_settled(&mut self) {
+        if self.route.0 == Page::Artist {
+            self.artist_load();
+            self.artist_start_tracks();
+        }
+    }
+
     /// Kayıtlı sanatçı varsa hemen gösterilir, ardından ağdan tazelenir.
     pub(super) fn artist_fetch(&mut self, seq: u64, id: &str) {
         let id = id.to_string();
@@ -288,7 +331,9 @@ impl PagesCtl {
                     return;
                 }
                 if let Some(d) = disc.filter(|_| !p.artist.fresh) {
-                    p.artist.disc = d;
+                    let before = p.artist.set_disc(d);
+                    p.artist_publish();
+                    p.artist_rearrange_from(Some(before));
                 }
                 if let Some(s) = artist {
                     if !p.detail_is_shown(Page::Artist, &id) {
@@ -383,26 +428,22 @@ impl PagesCtl {
         let a = &mut self.artist;
         a.page_loading = false;
         a.page_task = None;
-        // Eski sıradaki görünen yayın, yeni sırada yerinde kalsın.
-        let before = (a.order.clone(), a.disc.releases.clone());
-        match res {
+        let before = match res {
             Err(e) => {
                 warn(format!("diskografi alınamadı: {e}"));
                 a.page_failed = true;
+                None
             }
             Ok(page) => {
-                if first {
-                    a.disc = Discography::default();
-                    a.pages = 0;
-                }
+                let mut disc = if first {
+                    Discography::default()
+                } else {
+                    a.disc.clone()
+                };
                 a.fresh = true;
-                a.pages += 1;
-                a.disc.append(page);
-                a.disc.fetched_at = now_ms() / 1000;
-                a.capped = a.pages >= MAX_PAGES && a.disc.next.is_some();
-                if a.capped {
-                    a.disc.next = None;
-                }
+                disc.append(page);
+                disc.fetched_at = now_ms() / 1000;
+                let before = a.set_disc(disc);
                 a.remember_session();
                 if first || a.disc.next.is_none() {
                     let (key, saved) = (releases_key(&a.id), a.disc.to_saved());
@@ -414,11 +455,13 @@ impl PagesCtl {
                         }
                     });
                 }
+                Some(before)
             }
-        }
+        };
         self.artist_publish();
-        if self.artist.view == ArtistView::Discography {
-            self.artist_rearrange_from(Some(before));
+        match before {
+            Some(before) => self.artist_rearrange_from(Some(before)),
+            None => self.artist_rearrange(true),
         }
     }
 
@@ -435,7 +478,7 @@ impl PagesCtl {
         let (_, albums, singles) = shelves.counts();
         a.shelf_full = albums >= 10 || singles >= 10;
         if a.disc.releases.is_empty() {
-            a.disc = shelves;
+            a.set_disc(shelves);
         }
         if let Some(n) = refreshed {
             self.artist_stats.youtube_subscribers = n;
@@ -509,8 +552,8 @@ impl PagesCtl {
         d.set_total(all as i32);
         d.set_album_count(albums as i32);
         d.set_single_count(singles as i32);
-        d.set_complete(a.disc.complete() && !a.capped);
-        d.set_capped(a.capped);
+        d.set_complete(a.disc.complete());
+        d.set_capped(a.disc.capped);
         d.set_loading_more(a.page_loading);
         d.set_page_failed(a.page_failed);
         // 0 yükleniyor, 1 hazır, 2 alınamadı (raflar gösterilir), 3 yayını yok.
@@ -529,7 +572,7 @@ impl PagesCtl {
                 let r = &a.disc.releases[n.index];
                 self.keep_art_card(&d.get_latest(), release_card(r), |c| d.set_latest(c));
                 // Kayıtlı bilgi eskimiş olabilir: kesin konuşulmaz.
-                d.set_latest_certain(n.certain && a.fresh && !a.capped);
+                d.set_latest_certain(n.certain && a.fresh);
                 d.set_latest_status(1);
             }
             None => {
@@ -624,11 +667,26 @@ impl PagesCtl {
 
     /// Süzgeç, sıra, arama ya da görünüm değişti. `keep`: görünen yayın yerinde kalsın.
     fn artist_rearrange(&mut self, keep: bool) {
-        let before = keep.then(|| (self.artist.order.clone(), self.artist.disc.releases.clone()));
+        if self.artist.view != ArtistView::Discography {
+            return;
+        }
+        let a = &mut self.artist;
+        let layout = std::mem::take(&mut a.layout);
+        let before = keep.then(|| Before {
+            releases: a.disc.releases.clone(),
+            layout,
+        });
         self.artist_rearrange_from(before);
     }
 
-    fn artist_rearrange_from(&mut self, before: Option<(Vec<usize>, Vec<AlbumSummary>)>) {
+    /// Arayüzden süzgeç, sıra, arama ya da görünüm değişti: liste baştan gösterilir (şarkılar
+    /// da eski yer için değil üsttekiler için istenir).
+    fn artist_reorder(&mut self) {
+        self.artist.y = 0.0;
+        self.artist_rearrange(false);
+    }
+
+    fn artist_rearrange_from(&mut self, before: Option<Before>) {
         let Some(ui) = self.ui() else { return };
         if self.artist.view != ArtistView::Discography {
             return;
@@ -643,8 +701,12 @@ impl PagesCtl {
         );
         let tops = a.make_tops(&ui, &order);
         let mut same = false;
-        if let Some((old_order, old)) = &before {
-            same = *old_order == order
+        if let Some(Before {
+            releases: old,
+            layout,
+        }) = before
+        {
+            same = layout.order == order
                 && order
                     .iter()
                     .all(|&i| old.get(i).is_some_and(|r| *r == a.disc.releases[i]));
@@ -652,8 +714,8 @@ impl PagesCtl {
                 order.iter().map(|&i| rel[i].id.clone()).collect()
             };
             let y = anchor_y(
-                &ids(old_order, old),
-                &a.tops,
+                &ids(&layout.order, &old),
+                &layout.tops,
                 &ids(&order, &a.disc.releases),
                 &tops,
                 a.y,
@@ -664,11 +726,20 @@ impl PagesCtl {
                 d.set_disco_target(y);
                 d.set_restore_seq(d.get_restore_seq().wrapping_add(1));
             }
+            if same {
+                a.layout.items = layout.items;
+                a.layout.range = layout.range;
+            }
         }
         d.set_shown(order.len() as i32);
         d.set_content_h(tops.last().copied().unwrap_or(0.0));
-        a.order = order;
-        a.tops = tops;
+        a.layout.order = order;
+        a.layout.tops = tops;
+        // Süzülüp giden şarkı seçili kalmaz.
+        if self.multi_list == RELEASE_LIST && !self.multi_selection.rows().is_empty() {
+            self.multi_selection.retain(&self.artist.shown_rows());
+            self.publish_multi_selection();
+        }
         self.artist_window(!same);
     }
 
@@ -693,14 +764,14 @@ impl PagesCtl {
         let cols = usize::try_from(d.get_cols()).unwrap_or(1).max(1);
         let range = |over: f32| {
             if grid {
-                grid_window(a.order.len(), cols, d.get_cell_h(), a.y, h, over)
+                grid_window(a.layout.order.len(), cols, d.get_cell_h(), a.y, h, over)
             } else {
-                window(&a.tops, a.y, h, over)
+                window(&a.layout.tops, a.y, h, over)
             }
         };
         let (new, visible) = (range(OVERSCAN), range(0.0));
-        let old = a.range.clone();
-        let model = match &a.items {
+        let old = a.layout.range.clone();
+        let model = match &a.layout.items {
             Some(m) if !reset && new.start < old.end && old.start < new.end => {
                 let m = m.clone();
                 for _ in old.start..new.start {
@@ -737,15 +808,15 @@ impl PagesCtl {
                 m
             }
         };
-        self.artist.items = Some(model);
-        self.artist.range = new.clone();
+        self.artist.layout.items = Some(model);
+        self.artist.layout.range = new.clone();
         if !grid {
             // Önce ekrandakiler, sonra pay.
             let a = &mut self.artist;
             let missing: Vec<String> = visible
                 .clone()
                 .chain(new.filter(|i| !visible.contains(i)))
-                .map(|i| a.disc.releases[a.order[i]].id.clone())
+                .map(|i| a.disc.releases[a.layout.order[i]].id.clone())
                 .filter(|id| a.book.span(id).is_none())
                 .collect();
             a.queue.show(missing);
@@ -756,7 +827,7 @@ impl PagesCtl {
 
     fn release_item(&self, pos: usize) -> ReleaseItem {
         let a = &self.artist;
-        let index = a.order[pos];
+        let index = a.layout.order[pos];
         let r = &a.disc.releases[index];
         let span = a.book.span(&r.id);
         let tracks = self.release_tracks(&r.id);
@@ -770,7 +841,7 @@ impl PagesCtl {
             card: release_card(r),
             pos: pos as i32,
             index: index as i32,
-            y: a.tops[pos],
+            y: a.layout.tops[pos],
             line: crate::pages::detail::join_meta(&line).into(),
             status: match &span {
                 Some(_) => 1,
@@ -804,7 +875,9 @@ impl PagesCtl {
     }
 
     pub(super) fn artist_refresh_downloads(&self) {
-        let Some(m) = &self.artist.items else { return };
+        let Some(m) = &self.artist.layout.items else {
+            return;
+        };
         for i in 0..m.row_count() {
             let Some(mut r) = m.row_data(i) else { continue };
             let (state, progress) = self.release_download(self.release_tracks(&r.card.id));
@@ -830,6 +903,11 @@ impl PagesCtl {
     // --- Yayın şarkıları ---
 
     fn artist_start_tracks(&mut self) {
+        if self.meta.is_none() && !self.meta_failed && !self.dl.offline {
+            // İstemci daha kurulmadı: şarkılar "alınamadı" sayılmaz, `artist_core_settled`
+            // başlatır.
+            return;
+        }
         for id in self.artist.queue.start() {
             let generation = self.artist.queue.generation();
             if let Some(vm) = self.cached_detail(&(Page::Album, id.clone())) {
@@ -913,7 +991,7 @@ impl PagesCtl {
         };
         if self.release_tracks(&id).is_empty() {
             self.artist.pending = Some((id.clone(), action));
-            self.artist.queue.retry(&id);
+            self.artist.queue.want(&id);
             self.artist_start_tracks();
         } else {
             self.release_act(&id, action);
@@ -956,6 +1034,16 @@ impl PagesCtl {
             Some(s) if !playing => self.play_release_row(s.start),
             _ => self.play_desktop_card(card),
         }
+    }
+
+    /// Açık sanatçının yayın kartında sanatçı adı yazmaz; çalma kaydı için adı.
+    pub(super) fn release_card_artist(&self, card: &CardItem) -> Option<String> {
+        let a = &self.artist;
+        (self.route.0 == Page::Artist
+            && card.kind == "album"
+            && !a.name.is_empty()
+            && a.disc.releases.iter().any(|r| r.id == card.id.as_str()))
+        .then(|| a.name.clone())
     }
 
     /// Diskografideki bir şarkı: kuyruk yalnız o yayının şarkılarıdır.
@@ -1014,7 +1102,7 @@ impl PagesCtl {
 pub(super) fn wire(ui: &AppWindow) {
     let d = ui.global::<DiscoState>();
     d.on_viewport(|y, h| with_pages(|p| p.artist_viewport(y, h)));
-    d.on_rearrange(|| with_pages(|p| p.artist_rearrange(false)));
+    d.on_rearrange(|| with_pages(|p| p.artist_reorder()));
     d.on_measured(|| with_pages(|p| p.artist_rearrange(true)));
     d.on_preview_changed(|| with_pages(|p| p.artist_publish()));
     d.on_show_all(|| with_pages(|p| p.artist_open_view(ArtistView::Discography)));
@@ -1025,7 +1113,11 @@ pub(super) fn wire(ui: &AppWindow) {
     d.on_save(|i, x, y| with_pages(|p| p.release_button(i, Pending::Save(x, y))));
     d.on_download(|i, x, y| with_pages(|p| p.release_button(i, Pending::Download(x, y))));
     d.on_play_liked(|shuffle| {
-        with_pages(|p| p.play_list(LIKED_LIST, 0, shuffle.then_some(true)));
+        with_pages(|p| {
+            let n = p.lists.get(LIKED_LIST).map_or(0, Vec::len);
+            let start = if shuffle { random_index(n) } else { 0 };
+            p.play_list(LIKED_LIST, start, shuffle.then_some(true));
+        });
     });
 }
 

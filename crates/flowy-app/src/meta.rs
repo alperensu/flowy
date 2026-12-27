@@ -40,6 +40,13 @@ impl Meta {
         Ok(Meta { handle, yt })
     }
 
+    /// Verilen çalışma zamanıyla. Sürülmeyen bir çalışma zamanında işler sırada bekler, ağa
+    /// çıkılmaz.
+    #[cfg(test)]
+    pub fn on(handle: tokio::runtime::Handle, yt: Arc<YtMusic>) -> Meta {
+        Meta { handle, yt }
+    }
+
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         self.handle.spawn(fut);
     }

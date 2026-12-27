@@ -542,6 +542,12 @@ fn artist_page_and_discography_in_every_state() {
     s.set_query("bulunmayan".into());
     r.discography(0, false, 0.0, &[]);
     r.shot("16-masaustu-arama-yok");
+    s.set_loading_more(true);
+    r.shot("16b-masaustu-arama-suruyor");
+    s.set_loading_more(false);
+    s.set_page_failed(true);
+    r.shot("16c-masaustu-arama-alinamadi");
+    s.set_page_failed(false);
     s.set_query("".into());
     s.set_view(2);
     r.shot("17-masaustu-begenilenler");
@@ -600,6 +606,14 @@ fn artist_page_and_discography_in_every_state() {
     s.set_query("gece".into());
     r.discography(1, false, 0.0, &[]);
     r.shot("41-telefon-arama");
+    r.discography(0, false, 0.0, &[]);
+    s.set_loading_more(true);
+    r.shot("41b-telefon-arama-suruyor");
+    s.set_loading_more(false);
+    s.set_page_failed(true);
+    r.shot("41c-telefon-arama-alinamadi");
+    r.fits("arama hatası", &["Yeniden dene"]);
+    s.set_page_failed(false);
     s.set_query("".into());
     s.set_view(2);
     r.shot("42-telefon-begenilenler");

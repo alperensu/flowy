@@ -828,6 +828,8 @@ component TrackRowBody inherits Rectangle {
     in property <int> index;
     // Listedeki satır sayısı (ok tuşuyla gezinmede sınır).
     in property <int> count;
+    // Gezinmenin alt sınırı: liste birden çok bloğun şarkılarını taşıyorsa bloğun ilk satırı.
+    in property <int> first-index: 0;
     in property <bool> show-album: true;
     in property <bool> show-art: true;
     in property <bool> show-plays: false;
@@ -1404,7 +1406,7 @@ component TrackRowBody inherits Rectangle {
             Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
         }
         step(d) => {
-            if root.index + d >= 0 && root.index + d < root.count {
+            if root.index + d >= root.first-index && root.index + d < root.count {
                 Pages.request-focus(root.list, root.index + d);
             }
         }
@@ -1447,6 +1449,7 @@ export component TrackTableRow inherits Rectangle {
     in property <string> list;
     in property <int> index;
     in property <int> count;
+    in property <int> first-index: 0;
     in property <bool> show-album: true;
     in property <bool> show-art: true;
     in property <bool> show-plays: false;
@@ -1483,6 +1486,7 @@ export component TrackTableRow inherits Rectangle {
             list: root.list;
             index: root.index;
             count: root.count;
+            first-index: root.first-index;
             show-album: root.show-album;
             show-art: root.show-art;
             show-plays: root.show-plays;

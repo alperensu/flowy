@@ -8,16 +8,22 @@ pub(crate) struct Selection {
 
 impl Selection {
     pub fn click(&mut self, index: usize, count: usize, control: bool, shift: bool) {
-        if index >= count {
+        self.click_in(&Vec::from_iter(0..count), index, control, shift);
+    }
+
+    /// `order`: satırların ekrandaki sırası. Aralık bu sırayı izler, dışındaki satır seçilmez.
+    pub fn click_in(&mut self, order: &[usize], index: usize, control: bool, shift: bool) {
+        let at = |row: usize| order.iter().position(|r| *r == row);
+        let Some(end) = at(index) else {
             return;
-        }
+        };
         if shift {
-            let anchor = self.anchor.filter(|a| *a < count).unwrap_or(index);
+            let start = self.anchor.and_then(at).unwrap_or(end);
             if !control {
                 self.rows.clear();
             }
-            self.rows.extend(anchor.min(index)..=anchor.max(index));
-            self.anchor = Some(anchor);
+            self.rows.extend(&order[start.min(end)..=start.max(end)]);
+            self.anchor = Some(order[start]);
         } else {
             self.anchor = Some(index);
             if !control {
@@ -30,8 +36,19 @@ impl Selection {
     }
 
     pub fn select_all(&mut self, count: usize) {
-        self.rows = (0..count).collect();
-        self.anchor = self.anchor.filter(|a| *a < count);
+        self.select_in(&Vec::from_iter(0..count));
+    }
+
+    pub fn select_in(&mut self, order: &[usize]) {
+        self.rows = order.iter().copied().collect();
+        self.anchor = self.anchor.filter(|a| self.rows.contains(a));
+    }
+
+    /// Artık gösterilmeyen satırlar seçimden düşer.
+    pub fn retain(&mut self, order: &[usize]) {
+        let shown: BTreeSet<usize> = order.iter().copied().collect();
+        self.rows.retain(|r| shown.contains(r));
+        self.anchor = self.anchor.filter(|a| shown.contains(a));
     }
 
     pub fn clear(&mut self) {
@@ -91,6 +108,23 @@ mod tests {
             selection.rows().iter().copied().collect::<Vec<_>>(),
             [2, 3, 4, 5, 6]
         );
+    }
+
+    #[test]
+    fn ranges_follow_the_order_on_screen() {
+        // Ekranda 4 5 0 1; 2 ve 3 süzülmüş.
+        let order = [4, 5, 0, 1];
+        let rows = |s: &Selection| s.rows().iter().copied().collect::<Vec<_>>();
+        let mut s = Selection::default();
+        s.click_in(&order, 5, false, false);
+        s.click_in(&order, 1, false, true);
+        assert_eq!(rows(&s), [0, 1, 5]);
+        s.click_in(&order, 3, true, false);
+        assert_eq!(rows(&s), [0, 1, 5], "görünmeyen satır seçilmez");
+        s.select_in(&order);
+        assert_eq!(rows(&s), [0, 1, 4, 5]);
+        s.retain(&[0, 1]);
+        assert_eq!((rows(&s), s.anchor()), (vec![0, 1], None));
     }
 
     #[test]

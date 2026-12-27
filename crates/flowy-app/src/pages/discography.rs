@@ -109,7 +109,16 @@ pub struct Discography {
     /// Ağdan alındığı an (Unix, sn).
     #[serde(default)]
     pub fetched_at: i64,
+    /// Sayfa sınırına gelindi: liste tamam değil, devamı da istenmez.
+    #[serde(default)]
+    pub capped: bool,
+    /// Bu oturumda alınan sayfa sayısı.
+    #[serde(skip)]
+    pages: usize,
 }
+
+/// Bir sanatçı için en çok bu kadar sayfa (100'er yayın) istenir.
+pub const MAX_PAGES: usize = 20;
 
 impl Discography {
     /// Diskografi isteği dönene (ya da başarısız olana) kadar sanatçı sayfasının kendi rafları.
@@ -136,11 +145,15 @@ impl Discography {
         self.ordered = page.ordered && (self.releases.is_empty() || self.ordered);
         let added = self.push(page.releases);
         self.next = page.next.filter(|_| added > 0);
+        self.pages += 1;
+        if self.pages >= MAX_PAGES && self.next.take().is_some() {
+            self.capped = true;
+        }
         added
     }
 
     pub fn complete(&self) -> bool {
-        self.ordered && self.next.is_none()
+        self.ordered && self.next.is_none() && !self.capped
     }
 
     /// (tümü, albümler, single ve EP'ler)
@@ -192,7 +205,8 @@ pub struct Newest {
 /// En yeni yayını seçer. Kaynak önce ana bloğu, sonra (canlı, remiks, derleme gibi) ek blokları
 /// verir; her blok kendi içinde yeniden eskiyedir ve yılın yükseldiği yerde yeni blok başlar.
 /// En büyük yılı taşıyan tek bir blok varsa ilk yayını en yenidir. Birden çok blok aynı yılı
-/// taşıyorsa ya da henüz gelmemiş sayfa varsa hangisinin yeni olduğu yıldan anlaşılamaz.
+/// taşıyorsa ya da henüz gelmemiş sayfa varsa hangisinin yeni olduğu yıldan anlaşılamaz. En
+/// büyük yılı tek bir yayın taşıyorsa nerede durduğu önemli değildir.
 pub fn newest(d: &Discography) -> Option<Newest> {
     if !d.ordered {
         return None;
@@ -209,11 +223,12 @@ pub fn newest(d: &Discography) -> Option<Newest> {
                 runs += 1;
                 first.get_or_insert(i);
             }
-            open_end = i + 1 == years.len() && years.len() > 1;
+            open_end = i + 1 == years.len() && prev == y;
         }
         prev = y;
     }
-    // Yılsız yayın daha yeni olabilir; listenin tamamı aynı yılsa blok sınırı görünmez.
+    // Yılsız yayın daha yeni olabilir; liste aynı yıldan birkaç yayınla biterse blok sınırı
+    // görünmez.
     let unknown = years.iter().any(Option::is_none);
     Some(Newest {
         index: first?,
@@ -254,6 +269,9 @@ pub fn block_tops(rows: impl IntoIterator<Item = usize>, m: BlockMetrics) -> Vec
 /// `[y - over, y + h + over]` aralığına değen bloklar.
 pub fn window(tops: &[f32], y: f32, h: f32, over: f32) -> Range<usize> {
     let n = tops.len().saturating_sub(1);
+    if n == 0 {
+        return 0..0;
+    }
     let (from, to) = (y - over, y + h + over);
     let start = tops[1..].partition_point(|&bottom| bottom <= from).min(n);
     let end = tops[..n].partition_point(|&top| top < to).max(start);
@@ -288,7 +306,8 @@ pub fn anchor_y<T: PartialEq>(
     new_tops: &[f32],
     y: f32,
 ) -> f32 {
-    if y <= 0.0 || old.is_empty() || old_tops.len() != old.len() + 1 {
+    let fits = old_tops.len() == old.len() + 1 && new_tops.len() == new.len() + 1;
+    if y <= 0.0 || old.is_empty() || !fits {
         return y.max(0.0);
     }
     let i = old_tops[1..]
@@ -311,6 +330,8 @@ pub struct TrackQueue {
     waiting: VecDeque<String>,
     running: HashSet<String>,
     failed: HashSet<String>,
+    /// Kullanıcının düğmesine bastığı yayın: ekrandan çıksa da sıranın başında kalır.
+    wanted: Option<String>,
 }
 
 impl TrackQueue {
@@ -324,8 +345,11 @@ impl TrackQueue {
 
     /// Görünen ve şarkısı olmayan yayınlar (ekran sırasıyla) bekleyenlerin yerine geçer.
     pub fn show(&mut self, missing: impl IntoIterator<Item = String>) {
-        self.waiting = missing
-            .into_iter()
+        let wanted = self.wanted.clone();
+        self.waiting = wanted
+            .iter()
+            .cloned()
+            .chain(missing.into_iter().filter(|id| Some(id) != wanted.as_ref()))
             .filter(|id| !self.running.contains(id) && !self.failed.contains(id))
             .collect();
     }
@@ -350,6 +374,7 @@ impl TrackQueue {
             return false;
         }
         self.running.remove(id);
+        self.wanted.take_if(|w| w == id);
         if !ok {
             self.failed.insert(id.to_string());
         }
@@ -363,8 +388,19 @@ impl TrackQueue {
         }
     }
 
+    /// Kaydet / İndir: şarkılar beklemeden, sıradaki ilk istek olarak gelsin.
+    pub fn want(&mut self, id: &str) {
+        self.failed.remove(id);
+        self.wanted = Some(id.to_string());
+        self.waiting.retain(|w| w != id);
+        if !self.running.contains(id) {
+            self.waiting.push_front(id.to_string());
+        }
+    }
+
     pub fn cancel(&mut self) {
         self.generation += 1;
+        self.wanted = None;
         self.waiting.clear();
         self.running.clear();
         self.failed.clear();
@@ -444,10 +480,12 @@ pub fn liked_by(liked: Vec<Track>, id: &str, name: &str) -> Vec<Track> {
     liked
         .into_iter()
         .filter(|t| {
-            t.artists.iter().any(|a| match &a.id {
-                Some(x) => x == id,
-                None => !name.is_empty() && fold(&a.name) == name,
-            })
+            t.artists
+                .iter()
+                .any(|a| match a.id.as_deref().filter(|x| !x.trim().is_empty()) {
+                    Some(x) => x == id,
+                    None => !name.is_empty() && fold(&a.name) == name,
+                })
         })
         .collect()
 }
@@ -544,6 +582,9 @@ mod tests {
         // Hepsi aynı yıl: blok sınırı görünmez.
         assert_eq!(newest(&disc(&[2026, 2026])), at(0, false));
         assert_eq!(newest(&disc(&[2026])), at(0, true));
+        // En büyük yılı tek yayın taşıyor: sonda da olsa en yeni odur.
+        assert_eq!(newest(&disc(&[2024, 2020, 2026])), at(2, true));
+        assert_eq!(newest(&disc(&[2020, 2026, 2026])), at(1, false));
         // Gelmemiş sayfa var.
         let mut more = disc(&[2026, 2020]);
         more.next = Some("x".into());
@@ -592,6 +633,34 @@ mod tests {
     }
 
     #[test]
+    fn a_list_cut_at_the_page_limit_is_never_complete() {
+        let page = |i: usize, next: bool| ReleasePage {
+            releases: vec![rel(
+                &format!("s{i}"),
+                Some(2040 - i as u16),
+                AlbumKind::Album,
+            )],
+            next: next.then(|| "devam".into()),
+            ordered: true,
+        };
+        let mut cut = Discography::default();
+        for i in 0..MAX_PAGES {
+            cut.append(page(i, true));
+        }
+        assert!(cut.capped && cut.next.is_none() && !cut.complete());
+        assert!(!newest(&cut).unwrap().certain);
+        let json = serde_json::to_string(&cut.to_saved()).unwrap();
+        let saved: Discography = serde_json::from_str(&json).unwrap();
+        assert!(saved.capped && !saved.complete(), "kayıt da bunu bilir");
+        // Sınırda biten liste ise tamdır.
+        let mut whole = Discography::default();
+        for i in 0..MAX_PAGES {
+            whole.append(page(i, i + 1 < MAX_PAGES));
+        }
+        assert!(!whole.capped && whole.complete());
+    }
+
+    #[test]
     fn old_saved_json_without_new_fields_still_opens() {
         let d: Discography = serde_json::from_str(
             r#"{"releases":[{"provider":"ytmusic","id":"a","title":"A","artists":[],"year":2020,"thumbnails":[]}]}"#,
@@ -620,6 +689,7 @@ mod tests {
         assert!(mid.contains(&100) && mid.len() < 12, "{mid:?}");
         assert_eq!(window(&tops, 1e9, 800.0, 0.0), 300..300);
         assert_eq!(window(&[0.0], 0.0, 800.0, 0.0), 0..0);
+        assert_eq!(window(&[], 0.0, 800.0, 0.0), 0..0, "daha dizilmedi");
         assert_eq!(grid_window(300, 5, 200.0, 0.0, 800.0, 0.0), 0..20);
         assert_eq!(grid_window(7, 5, 200.0, 0.0, 800.0, 400.0), 0..7);
         assert_eq!(grid_window(0, 5, 200.0, 0.0, 800.0, 0.0), 0..0);
@@ -646,6 +716,8 @@ mod tests {
         let tops = block_tops([8, 8, 8, 8], m);
         assert_eq!(anchor_y(&ids, &old, &more, &tops, 530.0), 1030.0);
         assert_eq!(anchor_y(&ids, &old, &["c"], &old[..2], 530.0), 0.0);
+        // Boyu tutmayan ölçüyle hesap yapılmaz.
+        assert_eq!(anchor_y(&ids, &old, &ids, &[0.0], 530.0), 530.0);
         assert_eq!(grid_tops(5, 2, 10.0), [0.0, 0.0, 10.0, 10.0, 20.0, 30.0]);
     }
 
@@ -672,6 +744,22 @@ mod tests {
         assert!(!q.finish(g, "x", true));
         q.show(ids(&["x"]));
         assert_eq!(q.start(), ["x"]);
+    }
+
+    #[test]
+    fn a_pressed_release_goes_first_and_survives_scrolling() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut q = TrackQueue::default();
+        q.show(ids(&["a", "b", "c", "d"]));
+        q.start();
+        q.want("d");
+        q.show(ids(&["x", "y"]));
+        let g = q.generation();
+        assert!(q.finish(g, "a", true));
+        assert_eq!(q.start(), ["d"]);
+        assert!(q.finish(g, "d", true));
+        q.show(ids(&["y"]));
+        assert_eq!(q.start(), ["y"], "biten iş yeniden istenmez");
     }
 
     fn track(id: &str, artist: Option<&str>, name: &str) -> Track {
@@ -707,11 +795,12 @@ mod tests {
             track("2", Some("UC2"), "Duman"),
             track("3", None, "DUMAN"),
             track("4", None, "Dumanlı"),
+            track("5", Some(""), "Duman"),
         ];
         let got: Vec<String> = liked_by(liked, "UC1", "Duman")
             .into_iter()
             .map(|t| t.id)
             .collect();
-        assert_eq!(got, ["1", "3"]);
+        assert_eq!(got, ["1", "3", "5"]);
     }
 }

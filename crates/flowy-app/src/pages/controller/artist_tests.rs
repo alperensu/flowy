@@ -16,6 +16,8 @@ struct Rig {
     ui: AppWindow,
     p: PagesCtl,
     _jobs: crossbeam_channel::Receiver<crate::StoreJob>,
+    /// `connect` ile kurulan, hiç sürülmeyen çalışma zamanı.
+    _net: Option<(tokio::runtime::Runtime, tempfile::TempDir)>,
 }
 
 fn release(i: usize, year: u16, kind: AlbumKind) -> AlbumSummary {
@@ -89,6 +91,8 @@ impl Rig {
     fn open(phone: bool) -> Rig {
         i_slint_backend_testing::init_no_event_loop();
         let ui = AppWindow::new().unwrap();
+        // Etiketler Türkçe aranır; seçilmezse sistem dili kullanılır.
+        slint::select_bundled_translation("tr").unwrap();
         if phone {
             ui.window().set_size(LogicalSize::new(390.0, 844.0));
             ui.global::<crate::Phone>().set_enabled(true);
@@ -97,10 +101,44 @@ impl Rig {
         }
         ui.show().unwrap();
         let (tx, jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
-        let p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
-        let mut r = Rig { ui, p, _jobs: jobs };
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        // Ağ istemcisi yok; şarkı istekleri depoya düşer ve yanıtları elle verilir.
+        p.dl.offline = true;
+        let mut r = Rig {
+            ui,
+            p,
+            _jobs: jobs,
+            _net: None,
+        };
         r.go(ID, false);
         r
+    }
+
+    /// Ağ istemcisi hazır olur; istekler sıraya girer ama ağa çıkmaz.
+    fn connect(&mut self) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let secret = Box::new(keyring::mock::MockCredential::default());
+        let yt = flowy_ytmusic::YtMusic::with_keyring_entry(
+            dir.path(),
+            keyring::Entry::new_with_credential(secret),
+        )
+        .unwrap();
+        let meta = crate::meta::Meta::on(rt.handle().clone(), yt);
+        self._net = Some((rt, dir));
+        self.p.set_meta(meta);
+        self.settle();
+    }
+
+    fn reorder(&mut self) {
+        self.p.artist_reorder();
+        self.settle();
+    }
+
+    fn selected(&self) -> Vec<usize> {
+        self.p.multi_selection.rows().iter().copied().collect()
     }
 
     fn d(&self) -> DiscoState<'_> {
@@ -384,7 +422,7 @@ fn the_next_page_is_asked_near_the_end_or_when_the_whole_list_is_needed() {
         r.p.artist.wants_more(true),
         "ada göre sıralama hepsini ister"
     );
-    r.p.artist.y = *r.p.artist.tops.last().unwrap() - 1000.0;
+    r.p.artist.y = *r.p.artist.layout.tops.last().unwrap() - 1000.0;
     assert!(r.p.artist.wants_more(false));
     r.releases(false, Ok(page(100, 20, None)));
     assert_eq!(r.d().get_shown(), 120);
@@ -490,7 +528,7 @@ fn old_information_is_labelled_and_never_called_the_newest_for_sure() {
     // Kayıttan açılış: yayınlar sıralı ama bu oturumda alınmadı.
     let mut d = Discography::default();
     d.append(page(0, 24, None));
-    r.p.artist.disc = d;
+    r.p.artist.set_disc(d);
     r.p.artist.saved_at = Some(now_ms() / 1000 - 3 * 86_400 - 60);
     r.shelves();
     r.p.artist_note(true);
@@ -578,4 +616,217 @@ fn a_song_with_several_artists_offers_a_choice() {
     // Tek sanatçıda doğrudan gidilir.
     let (entries, _) = crate::pages::menu_entries_with(&song("y"), false, false, 0, None);
     assert!(!entries[go(&entries)].submenu);
+}
+
+#[test]
+fn a_page_opened_before_the_network_client_still_gets_its_discography() {
+    let mut r = Rig::open(false);
+    r.p.dl.offline = false;
+    assert!(!r.p.artist.page_loading);
+    // İstemci, depo yanıtından önce hazır olur; sayfanın kendisi sonra dolar.
+    r.connect();
+    assert!(r.p.artist.page_loading, "diskografi istenmedi");
+    let first = r.p.artist.page_task.clone().unwrap().id();
+    r.shelves();
+    r.p.artist_core_settled();
+    let now = r.p.artist.page_task.clone().unwrap().id();
+    assert_eq!(first, now, "ikinci istek açıldı");
+    r.releases(true, Ok(page(0, 12, None)));
+    r.p.artist_core_settled();
+    assert!(
+        !r.p.artist.page_loading,
+        "gelen diskografi yeniden istenmez"
+    );
+}
+
+#[test]
+fn songs_wait_for_the_network_client_instead_of_failing() {
+    let mut r = Rig::open(false);
+    r.p.dl.offline = false;
+    let mut d = Discography::default();
+    d.append(page(0, 12, None));
+    r.p.artist.set_disc(d);
+    r.shelves();
+    r.view(ArtistView::Discography, false);
+    assert!(r.p.artist.track_tasks.is_empty());
+    assert_eq!(r.d().get_items().row_data(0).unwrap().status, 0);
+    r.connect();
+    assert_eq!(r.p.artist.track_tasks.len(), 2);
+}
+
+#[test]
+fn a_changed_list_never_keeps_the_old_layout() {
+    // Kayıtlı uzun liste, ardından kısa taze liste; ikisi de diskografi görünümündeyken.
+    let mut r = Rig::open(false);
+    let mut d = Discography::default();
+    d.append(page(0, 60, None));
+    r.p.artist.set_disc(d);
+    r.shelves();
+    r.view(ArtistView::Discography, false);
+    r.scroll(4000.0);
+    r.releases(true, Ok(page(0, 3, None)));
+    assert_eq!(r.d().get_shown(), 3);
+    assert_eq!(r.names(), ["Yayın 000", "Yayın 001", "Yayın 002"]);
+    // Başka sanatçının diskografisi doğrudan açılır: öncekinin yayınları görünmez.
+    r.go(&ArtistView::Discography.route("UCbaska"), false);
+    assert_eq!((r.d().get_shown(), r.names().len()), (0, 0));
+    assert_eq!(r.d().get_content_h(), 0.0);
+    r.p.artist_viewport(0.0, 600.0);
+    // Raflar gelince liste onlarla dolar.
+    let mut other = artist("Başka");
+    other.summary.id = "UCbaska".into();
+    other.albums.truncate(2);
+    let vm = artist_vm(&other);
+    r.p.detail_loaded(r.p.route_gen, Page::Artist, vm);
+    r.settle();
+    assert_eq!((r.d().get_shown(), r.names().len()), (2, 2));
+}
+
+#[test]
+fn an_answer_after_leaving_the_artist_is_ignored() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    let old = r.p.artist.seq;
+    let s = r.ui.global::<AppState>();
+    s.set_page(Page::Album);
+    s.set_route_id("MPREb9".into());
+    r.p.route_changed();
+    r.p.artist_page_loaded(old, true, Err("yarıda kaldı".into()));
+    assert!(!r.p.artist.page_failed);
+    r.p.artist_page_loaded(old, true, Ok(page(0, 5, None)));
+    assert!(!r.p.artist.fresh);
+}
+
+#[test]
+fn selection_covers_only_the_rows_on_screen() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 6, None)));
+    r.view(ArtistView::Discography, false);
+    // Yükleme sırası ekran sırasından farklı: 1 (single), 0 (albüm), 3 (albüm).
+    for id in ["MPREb1", "MPREb0", "MPREb3"] {
+        r.p.artist.queue.retry(id);
+        r.songs(id, 2);
+    }
+    assert_eq!(r.p.artist.shown_rows(), [2, 3, 0, 1, 4, 5]);
+    // Aralık ekrandaki sırayı izler: 0. yayının ilk şarkısından 1. yayının ilkine.
+    r.p.select_multi(RELEASE_LIST, Some(2), false, false);
+    r.p.select_multi(RELEASE_LIST, Some(0), false, true);
+    assert_eq!(r.selected(), [0, 2, 3]);
+    // Albüm süzgeci 1. yayını gizler: seçimden düşer, Ctrl+A da onu almaz.
+    r.d().set_filter(1);
+    r.reorder();
+    assert_eq!(r.selected(), [2, 3]);
+    r.p.select_multi(RELEASE_LIST, None, false, false);
+    assert_eq!(r.selected(), [2, 3, 4, 5]);
+    // Diskografiden çıkınca görünmeyen seçim kalmaz.
+    r.view(ArtistView::Main, true);
+    assert!(r.selected().is_empty());
+}
+
+#[test]
+fn a_new_order_starts_from_the_top() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 60, None)));
+    r.view(ArtistView::Discography, false);
+    r.scroll(4000.0);
+    r.d().set_sort(1);
+    r.reorder();
+    assert_eq!(r.p.artist.y, 0.0);
+    assert_eq!(r.names()[0], "Yayın 059");
+}
+
+#[test]
+fn searching_an_unfinished_list_waits_and_offers_a_retry() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 100, Some("2"))));
+    r.view(ArtistView::Discography, false);
+    r.d().set_query("yayın 150".into());
+    r.p.artist.page_loading = true;
+    r.reorder();
+    r.p.artist_publish();
+    r.settle();
+    assert_eq!(r.d().get_shown(), 0);
+    assert!(r.label("Eşleşen yayın yok").is_none(), "daha aranıyor");
+    r.releases(false, Err("ağ yok".into()));
+    assert!(r.label("Eşleşen yayın yok").is_none());
+    assert!(r.label("Diskografinin devamı alınamadı").is_some());
+    assert!(r.label("Yeniden dene").is_some());
+    r.releases(false, Ok(page(100, 60, None)));
+    assert_eq!(r.names(), ["Yayın 150"]);
+}
+
+#[test]
+fn a_played_release_card_records_its_artist() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 3, None)));
+    let card = r.d().get_latest();
+    assert_eq!(r.p.release_card_artist(&card).unwrap(), "Umay Karan");
+    let other = CardItem {
+        id: "MPREbaska".into(),
+        ..card
+    };
+    assert_eq!(r.p.release_card_artist(&other), None);
+}
+
+fn wide_artist() -> Artist {
+    let mut a = artist("Umay Karan");
+    a.summary.thumbnails = vec![flowy_plugin_api::Thumbnail {
+        url: "https://ornek/genis".into(),
+        width: 1920,
+        height: 800,
+    }];
+    a
+}
+
+fn thumb_result(px: u32, ok: bool) -> crate::images::ThumbResult {
+    crate::images::ThumbResult {
+        url: "https://ornek/genis".into(),
+        px,
+        buffer: ok.then(|| slint::SharedPixelBuffer::new(4, 2)),
+        accent: None,
+    }
+}
+
+#[test]
+fn a_refresh_asks_again_for_the_wide_picture_that_failed() {
+    let mut r = Rig::open(false);
+    let show = |r: &mut Rig| {
+        r.p.detail_loaded(r.p.route_gen, Page::Artist, artist_vm(&wide_artist()));
+        r.settle();
+    };
+    show(&mut r);
+    r.p.on_thumb(thumb_result(1920, false));
+    assert!(!r.d().get_hero());
+    show(&mut r);
+    assert!(r.d().get_hero());
+    assert_eq!(r.p.detail_art_req.1, 1920);
+}
+
+#[test]
+fn a_late_wide_picture_does_not_fill_the_small_picture_cache() {
+    let mut r = Rig::open(true);
+    r.p.on_thumb(thumb_result(1920, true));
+    r.p.art.set_limit(1 << 20);
+    let has = |r: &Rig, px| {
+        r.p.art
+            .map
+            .contains_key(&("https://ornek/genis".to_string(), px))
+    };
+    assert!(!has(&r, 1920));
+    r.p.on_thumb(thumb_result(crate::images::PHONE_CARD_REQUEST_PX, true));
+    assert!(has(&r, 512), "telefon kartı önbelleğe girer");
+}
+
+#[test]
+fn hero_ratio_does_not_overflow() {
+    let huge = [flowy_plugin_api::Thumbnail {
+        url: "https://ornek/x".into(),
+        width: u32::MAX,
+        height: u32::MAX,
+    }];
+    assert!(crate::pages::artist_hero_art(&huge, false).is_none());
 }

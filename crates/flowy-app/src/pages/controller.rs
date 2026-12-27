@@ -1418,6 +1418,7 @@ impl PagesCtl {
         self.sync_followed_lists(dl_ctl::FollowSync::All);
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
+        self.artist_core_settled();
         self.load_song_link();
         self.repeat_waiting_search();
     }
@@ -1426,6 +1427,7 @@ impl PagesCtl {
     pub fn set_meta_failed(&mut self) {
         self.meta_failed = true;
         self.route_changed();
+        self.artist_core_settled();
     }
 
     /// Android: çekirdek (ses motoru ya da iş parçacığı) kurulamadı; ağ istemcisi önceden bağlanmış
@@ -1661,7 +1663,8 @@ impl PagesCtl {
     pub fn on_thumb(&mut self, res: crate::images::ThumbResult) {
         let k = (res.url, res.px);
         self.pending.remove(&k);
-        if k.1 == NOW_ART_PX || (k.1 > LARGE_ART_PX && k == self.detail_art_req) {
+        // Geç gelen eski sayfa görseli de burada biter. Telefon kartı (512) bunun altındadır.
+        if k.1 >= NOW_ART_PX {
             // Tek büyük görsel: ArtCache'e girmez (küçük resimleri taşırmasın).
             if k == self.detail_art_req {
                 match &res.buffer {
@@ -3896,7 +3899,7 @@ impl PagesCtl {
                         }
                         None => p.detail_failed(seq, &e),
                     }
-                    if (page, id.as_str()) == (Page::Artist, p.route.1.as_str()) {
+                    if seq == p.route_gen && page == Page::Artist {
                         p.artist_note(true);
                     }
                 }
@@ -4101,19 +4104,23 @@ impl PagesCtl {
         self.restore_selected(held);
         self.set_dl_target(page, id, &vm.title);
         self.sync_source_active();
+        let hero = super::artist_hero_art(&vm.artist_thumbs, self.phone_art);
         if refresh && self.detail_art_url == vm.art_url {
-            return;
+            // Geniş görsel daha önce alınamadıysa (çevrimdışı) kare resme düşülmüştü: yeniden
+            // istenir. Düşülmediyse görsel ya ekranda ya yoldadır.
+            if hero.as_ref().is_none_or(|h| *h == self.detail_art_req) {
+                return;
+            }
+            d.set_has_art(false);
         }
         // Tazelemede kapak değiştiyse yenisi gelene kadar eskisi kalır.
         self.detail_art_url = vm.art_url.clone();
-        ui.global::<crate::DiscoState>()
-            .set_hero(super::artist_hero_art(&vm.artist_thumbs, self.phone_art).is_some());
+        ui.global::<crate::DiscoState>().set_hero(hero.is_some());
         if vm.art_url.is_empty() {
             d.set_has_art(false);
             self.detail_art_req = Default::default();
             return;
         }
-        let hero = super::artist_hero_art(&vm.artist_thumbs, self.phone_art);
         self.detail_art_req = if let Some(hero) = hero {
             hero
         } else if self.phone_art && page != Page::Artist {
@@ -4594,16 +4601,26 @@ impl PagesCtl {
         }
     }
 
+    /// Listenin seçilebilir satırları, ekrandaki sırayla. Diskografinin düz listesi yükleme
+    /// sırasındadır ve süzülen yayınları da taşır.
+    fn multi_rows(&self, list: &str) -> Vec<usize> {
+        if list == RELEASE_LIST {
+            self.artist.shown_rows()
+        } else {
+            (0..self.lists.get(list).map_or(0, Vec::len)).collect()
+        }
+    }
+
     fn select_multi(&mut self, list: &str, index: Option<usize>, control: bool, shift: bool) {
         if self.multi_list != list {
             self.multi_selection.clear();
             self.multi_list = list.to_owned();
         }
-        let count = self.lists.get(list).map_or(0, Vec::len);
+        let rows = self.multi_rows(list);
         if let Some(index) = index {
-            self.multi_selection.click(index, count, control, shift);
+            self.multi_selection.click_in(&rows, index, control, shift);
         } else {
-            self.multi_selection.select_all(count);
+            self.multi_selection.select_in(&rows);
         }
         self.publish_multi_selection();
     }
@@ -4888,10 +4905,10 @@ impl PagesCtl {
             && self.multi_selection.rows().len() > 1
         {
             let tracks = self
-                .multi_selection
-                .rows()
-                .iter()
-                .filter_map(|&i| self.lists.get(list.as_str())?.get(i).cloned())
+                .multi_rows(list.as_str())
+                .into_iter()
+                .filter(|i| self.multi_selection.rows().contains(i))
+                .filter_map(|i| self.lists.get(list.as_str())?.get(i).cloned())
                 .collect();
             self.bulk_menu(tracks, Vec::new(), None, None, x, y);
             return;
@@ -7807,12 +7824,7 @@ fn wire(ui: &AppWindow) {
             if n > 0 {
                 // Karıştırma açıkken çekirdek başlangıç şarkısından sonrasını karıştırır;
                 // ilk şarkı da rastgele seçilir.
-                let start = (std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.subsec_nanos() as usize)
-                    .unwrap_or(0))
-                    % n;
-                p.play_list("detail", start, Some(true));
+                p.play_list("detail", random_index(n), Some(true));
             }
         })
     });
@@ -8732,6 +8744,15 @@ mod home_refetch_tests {
         p.home_loaded(vec![], vec![], true, started, false, Ok(HomeRaw::default()));
         assert!(!p.home_refetch);
     }
+}
+
+/// `0..n` içinden rastgele bir sıra (karıştırırken ilk şarkı da rastgele olsun); `n` 0 ise 0.
+fn random_index(n: usize) -> usize {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize)
+        .checked_rem(n)
+        .unwrap_or(0)
 }
 
 /// Albümde alt başlık "Tür · Yıl · Sanatçı" ya da "Sanatçı" gelir: kenar çubuğu yalnız sanatçıyı
