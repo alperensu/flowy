@@ -9,6 +9,7 @@ use super::detail_refresh_tests::{LIKED, Rig, songs};
 use super::*;
 
 const SORT: &str = "Sırala: Eklenme tarihi ↑";
+const LAN_SORT: &str = "Sırala: Liste sırası ↑";
 
 fn event(r: &Rig, e: WindowEvent) {
     r.ui.window().dispatch_event(e);
@@ -321,8 +322,14 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
             Some("Sırala: Özel sıra ↑"),
             &[SEARCH],
         ),
-        ("lanhost", false, false, None, &[SEARCH]),
-        ("lanhost", false, true, None, &[ADD, EDIT, SEARCH, RENAME]),
+        ("lanhost", false, false, Some(LAN_SORT), &[SEARCH]),
+        (
+            "lanhost",
+            false,
+            true,
+            Some(LAN_SORT),
+            &[ADD, EDIT, SEARCH, RENAME],
+        ),
         ("smart", false, false, None, &[SEARCH]),
         ("playlist", false, false, None, &[SEARCH]),
         (
@@ -343,7 +350,7 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
         match sort {
             Some(s) => assert!(button(&r, s).is_some(), "{ctx}: {s}"),
             None => assert!(
-                ["Eklenme tarihi", "Özel sıra", "Son eklenen"]
+                ["Eklenme tarihi", "Özel sıra", "Son eklenen", "Liste sırası"]
                     .iter()
                     .all(|n| button(&r, &format!("Sırala: {n} ↑")).is_none()),
                 "{ctx}: sıralama çipi olmamalı"

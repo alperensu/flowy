@@ -434,6 +434,23 @@ fn phone_list_page_in_every_state() {
     r.shot("12-bilgisayar-listesi");
     computer(true);
     r.shot("13-bilgisayar-listesi-duzenlenebilir");
+    r.fits("bilgisayar listesi", "Sırala: Liste sırası ↑");
+    // Ada göre sıralanmış hâli (satırları denetleyici sıralar; burada örnek olarak dizilir).
+    let mut sorted = r.rows(12);
+    sorted.sort_by_key(|t| {
+        let order = "CÇDEGIİKLMOPRSŞUY";
+        let c = t.title.chars().next().unwrap();
+        (order.chars().position(|o| o == c), t.title.to_string())
+    });
+    d.set_tracks(model(sorted));
+    d.set_sort_field(1);
+    r.fits("bilgisayar listesi sıralı", "Sırala: Ad ↑");
+    r.shot("17-bilgisayar-listesi-ada-gore");
+    r.button("Sırala: Ad ↑")
+        .unwrap()
+        .invoke_accessible_default_action();
+    r.shot("18-bilgisayar-listesi-siralama-sayfasi");
+    r.ui.global::<flowy_app::OptionSheet>().set_open(false);
     d.set_has_art(false);
     d.set_tint(Color::from_argb_u8(0, 0, 0, 0));
     r.page("playlist", "Yeni liste", "", "Çalma listen", "0 şarkı", 0);

@@ -8,7 +8,7 @@ use flowy_plugin_api::Track;
 use flowy_store::{LanHostRecord, split_lan_track_id};
 use slint::{ComponentHandle, Model};
 
-use super::{PagesCtl, post_pages, vec_model};
+use super::{PagesCtl, PlaylistSort, lan_sort_setting, post_pages, sorted_order, toast, vec_model};
 use crate::i18n::{t, tf, tn};
 use crate::pages::detail::DetailVm;
 use crate::pages::downloads::{DL_ACTIVE, DL_DONE, DL_NONE};
@@ -22,6 +22,73 @@ type LanCardData = (
     Vec<flowy_store::MirrorPlaylist>,
     std::collections::HashMap<String, String>,
 );
+
+/// Açık bilgisayar sayfası, bilgisayardaki sırasıyla. Ekrandaki satırlar ve satır kimlikleri her
+/// zaman birlikte ve aynı `order`dan kurulur: aynı şarkının kopyaları sıralamada da karışmaz.
+pub(super) struct LanListView {
+    vm: DetailVm,
+    /// Şarkılarla aynı sırada giriş kimlikleri (yalnız çalma listesinde).
+    uids: Option<Vec<Option<String>>>,
+    /// Ekrandaki satır → `vm.tracks` dizini.
+    order: Vec<usize>,
+}
+
+/// Bir sayfanın okunan içeriği.
+pub(super) struct LanPage {
+    name: String,
+    tracks: Vec<Track>,
+    uids: Option<Vec<Option<String>>>,
+    /// Kayıtlı sıralama (yalnız sayfa ilk açılırken geçerlidir).
+    sort: PlaylistSort,
+}
+
+/// Sayfanın aynadaki satırları ve kayıtlı sıralaması (arayüz iş parçacığı dışında).
+pub(super) fn read_lan_page(
+    rx: &flowy_lan::LanReceiver,
+    host: &str,
+    view: &LanView,
+    sort_key: &str,
+) -> anyhow::Result<LanPage> {
+    let mut uids: Option<Vec<Option<String>>> = None;
+    let (name, tracks) = match view {
+        LanView::All => {
+            let mut all = Vec::new();
+            let mut after: Option<String> = None;
+            loop {
+                let page = rx.tracks(host, after.as_deref(), PAGE_ROWS)?;
+                let n = page.len();
+                after = page
+                    .last()
+                    .and_then(|t| split_lan_track_id(&t.id))
+                    .map(|(_, t)| t.to_string());
+                all.extend(page);
+                if n < PAGE_ROWS || all.len() >= MAX_ROWS || after.is_none() {
+                    break;
+                }
+            }
+            (t("Tüm şarkılar").to_string(), all)
+        }
+        LanView::Likes => (t("Beğeniler").to_string(), rx.liked_tracks(host)?),
+        LanView::Playlist(id) => {
+            let name = rx
+                .playlists(host)?
+                .into_iter()
+                .find(|p| &p.playlist_id == id)
+                .map(|p| p.name)
+                .unwrap_or_default();
+            // Satırlar ve giriş kimlikleri tek okumadan gelir.
+            let rows = rx.playlist_rows(host, id)?;
+            uids = Some(rows.iter().map(|(_, u)| u.clone()).collect());
+            (name, rows.into_iter().map(|(t, _)| t).collect())
+        }
+    };
+    Ok(LanPage {
+        name,
+        tracks,
+        uids,
+        sort: rx.store().get(sort_key).unwrap_or_default(),
+    })
+}
 
 /// Kitaplık süzgeci: "Cihazlarımdan".
 pub(super) const LAN_FILTER: i32 = 6;
@@ -92,11 +159,12 @@ impl PagesCtl {
 
     /// Bağlı bir bilgisayarın şarkıları, listesi ya da beğenileri.
     pub(super) fn load_lan_page(&mut self, seq: u64, host: String, view: LanView) {
-        let Some(service) = crate::pages::devices::service() else {
+        let Some(service) = self.lan_service() else {
             self.detail_failed(seq, "Cihaz paylaşımı henüz hazır değil.");
             return;
         };
         crate::pages::devices::refresh_host_if_old(&host);
+        let sort_key = lan_sort_setting(&self.route.1);
         std::thread::spawn(move || {
             let rx = service.receiver();
             // Sayfa açılınca başarısız olanlar bir kez daha denenir ("Tekrar dene").
@@ -117,42 +185,7 @@ impl PagesCtl {
                 post_pages(move |p| p.detail_gone(seq, "Bu bilgisayarla bağlantı artık yok."));
                 return;
             };
-            let mut uids: Option<Vec<Option<String>>> = None;
-            let mut read = || -> anyhow::Result<(String, Vec<Track>)> {
-                Ok(match &view {
-                    LanView::All => {
-                        let mut all = Vec::new();
-                        let mut after: Option<String> = None;
-                        loop {
-                            let page = rx.tracks(&host, after.as_deref(), PAGE_ROWS)?;
-                            let n = page.len();
-                            after = page
-                                .last()
-                                .and_then(|t| split_lan_track_id(&t.id))
-                                .map(|(_, t)| t.to_string());
-                            all.extend(page);
-                            if n < PAGE_ROWS || all.len() >= MAX_ROWS || after.is_none() {
-                                break;
-                            }
-                        }
-                        (t("Tüm şarkılar").to_string(), all)
-                    }
-                    LanView::Likes => (t("Beğeniler").to_string(), rx.liked_tracks(&host)?),
-                    LanView::Playlist(id) => {
-                        let name = rx
-                            .playlists(&host)?
-                            .into_iter()
-                            .find(|p| &p.playlist_id == id)
-                            .map(|p| p.name)
-                            .unwrap_or_default();
-                        // Satırlar ve giriş kimlikleri tek okumadan gelir.
-                        let rows = rx.playlist_rows(&host, id)?;
-                        uids = Some(rows.iter().map(|(_, u)| u.clone()).collect());
-                        (name, rows.into_iter().map(|(t, _)| t).collect())
-                    }
-                })
-            };
-            let res = read();
+            let res = read_lan_page(rx, &host, &view, &sort_key);
             // Çevrimdışı kopyalar: tamamlananlar "indirildi" görünür.
             let done: HashMap<String, (i32, f32)> = rx
                 .offline_rows(Some(&host))
@@ -172,32 +205,37 @@ impl PagesCtl {
                 })
                 .collect();
             post_pages(move |p| match res {
-                Ok((name, tracks)) => p.show_lan_page(seq, rec, view, name, (tracks, uids), done),
+                Ok(page) => p.show_lan_page(seq, rec, view, page, done),
                 Err(e) => p.detail_failed(seq, &format!("{e:#}")),
             });
         });
     }
 
-    fn show_lan_page(
+    pub(super) fn show_lan_page(
         &mut self,
         seq: u64,
         rec: LanHostRecord,
         view: LanView,
-        name: String,
-        (tracks, uids): (Vec<Track>, Option<Vec<Option<String>>>),
+        page: LanPage,
         done: HashMap<String, (i32, f32)>,
     ) {
         if seq != self.route_gen {
             return;
         }
+        let LanPage {
+            name,
+            tracks,
+            uids,
+            sort,
+        } = page;
         // Tamamlanmış kopyaları işaretle; iniyorlar ellerinde kalır.
         for (k, v) in done {
             self.lan_dl.entry(k).or_insert(v);
         }
         let Some(ui) = self.ui() else { return };
-        let held = self.selected_ids();
         let total = tracks.len();
-        let account_status = super::super::devices::service()
+        let account_status = self
+            .lan_service()
             .map(|s| crate::account_edit::status_line(s.receiver().store(), &rec.host_id))
             .unwrap_or_default();
         let status = if !account_status.is_empty() {
@@ -249,35 +287,25 @@ impl PagesCtl {
             tracks,
             ..DetailVm::default()
         };
-        let id = self.route.1.clone();
-        let rows = uids.map(|u| {
-            let keys = vm.tracks.iter().map(super::track_key);
-            keys.zip(u).collect::<Vec<_>>()
-        });
+        // Tazelemede ekrandaki sıralama geçerlidir (kaydı sırada olabilir ya da düzenleme kipi
+        // listenin kendi sırasını gösteriyordur).
+        if self.lan_view.is_none() {
+            self.detail_sort = sort;
+        }
         ui.global::<DetailState>().set_kind("lanhost".into());
-        self.show_detail(Page::Playlist, &id, vm);
-        self.account_rows = match (rows, PlaylistRoute::parse(&id)) {
-            (
-                Some(rows),
-                Some(PlaylistRoute::Lan {
-                    host,
-                    view: LanView::Playlist(playlist),
-                }),
-            ) => Some(super::AccountRows {
-                host,
-                playlist,
-                rows,
-            }),
-            _ => None,
-        };
-        self.restore_selected(held);
+        self.lan_view = Some(LanListView {
+            vm,
+            uids,
+            order: Vec::new(),
+        });
+        self.show_lan_list();
         // Telefondan düzenlenebilen hesap listesi: başlıkta "…" menüsü (ad değiştir, sil).
         let editable = view_is_playlist
             && PlaylistRoute::parse(&self.route.1).is_some_and(|r| {
                 matches!(r, PlaylistRoute::Lan { view: LanView::Playlist(p), .. }
                     if crate::account_edit::list_writable(&p))
             })
-            && super::super::devices::service().is_some_and(|s| {
+            && self.lan_service().is_some_and(|s| {
                 let st = s.receiver().store();
                 crate::account_edit::playlist_editable(st, &rec.host_id)
                     && crate::account_edit::playlists_supported(st, &rec.host_id)
@@ -286,10 +314,124 @@ impl PagesCtl {
         d.set_account_edit(editable);
         // Ekleme ve çıkarma, taşıma ve ad değiştirmeden eski bir işlemdir.
         d.set_songs_edit(self.account_playlist_route().is_some_and(|(host, _)| {
-            super::super::devices::service().is_some_and(|s| {
+            self.lan_service().is_some_and(|s| {
                 crate::account_edit::host_may_edit_lists(s.receiver().store(), &host)
             })
         }));
+    }
+
+    /// Açık bilgisayar sayfasını `detail_sort` sırasında gösterir; satır kimlikleri de aynı
+    /// sırayla yenilenir.
+    fn show_lan_list(&mut self) {
+        let (Some(view), Some(ui)) = (&mut self.lan_view, self.ui.upgrade()) else {
+            return;
+        };
+        let d = ui.global::<DetailState>();
+        d.set_sort_field(self.detail_sort.field as i32);
+        d.set_sort_descending(self.detail_sort.descending);
+        view.order = sorted_order(&view.vm.tracks, self.detail_sort);
+        let listed = std::mem::take(&mut view.vm.tracks);
+        let mut vm = view.vm.clone();
+        vm.tracks = view.order.iter().map(|&i| listed[i].clone()).collect();
+        view.vm.tracks = listed;
+        let id = self.route.1.clone();
+        let rows = match (&view.uids, PlaylistRoute::parse(&id)) {
+            (
+                Some(uids),
+                Some(PlaylistRoute::Lan {
+                    host,
+                    view: LanView::Playlist(playlist),
+                }),
+            ) => Some(super::AccountRows {
+                host,
+                playlist,
+                rows: view
+                    .order
+                    .iter()
+                    .zip(&vm.tracks)
+                    .map(|(&i, t)| (super::track_key(t), uids.get(i).cloned().flatten()))
+                    .collect(),
+            }),
+            _ => None,
+        };
+        // Seçim satır kimlikleriyle taşınır: kimlikler satırlarla birlikte değiştikten sonra
+        // geri verilir.
+        let held = self.selected_ids();
+        self.show_detail(Page::Playlist, &id, vm);
+        self.account_rows = rows;
+        self.restore_selected(held);
+    }
+
+    /// Yalnız bu cihazdaki görünüm: bilgisayardaki sıra değişmez.
+    pub(super) fn change_lan_sort(&mut self, sort: PlaylistSort) {
+        self.detail_sort = sort;
+        self.clear_playlist_selection();
+        self.detail_shown = None;
+        self.show_lan_list();
+        self.save_lan_sort(sort);
+    }
+
+    fn save_lan_sort(&self, sort: PlaylistSort) {
+        let key = lan_sort_setting(&self.route.1);
+        self.store(move |st| {
+            if let Err(err) = st.set(&key, &sort) {
+                crate::warn(format!("liste sıralaması kaydedilemedi: {err:#}"));
+                toast(t("Liste sıralaması kaydedilemedi"));
+            }
+        });
+    }
+
+    /// Düzenleme kipi listenin kendi sırasını gösterir; önceki sıralama döner (kendi
+    /// sırasındaysa `None`). Kayıt değişmez.
+    pub(super) fn lan_edit_begin(&mut self) -> Option<PlaylistSort> {
+        if self.lan_view.is_none() || self.detail_sort.is_own_order() {
+            return None;
+        }
+        let old = std::mem::take(&mut self.detail_sort);
+        self.show_lan_list();
+        Some(old)
+    }
+
+    /// Düzenleme bitti, hiçbir satır taşınmadı: eski görünüm geri gelir.
+    pub(super) fn lan_edit_end(&mut self, sort: PlaylistSort) {
+        self.detail_sort = sort;
+        self.show_lan_list();
+    }
+
+    /// Düzenlerken bir satır taşındı: listenin kendi sırası artık kayıtlı görünümdür.
+    pub(super) fn lan_own_order_saved(&self) {
+        self.save_lan_sort(PlaylistSort::default());
+    }
+
+    /// Ekrandan hemen kalkan satır tutulan listeden de kalkar.
+    pub(super) fn lan_row_removed(&mut self, row: usize) {
+        let Some(view) = &mut self.lan_view else {
+            return;
+        };
+        if row >= view.order.len() {
+            return;
+        }
+        let at = view.order.remove(row);
+        view.vm.tracks.remove(at);
+        if let Some(uids) = &mut view.uids {
+            uids.remove(at);
+        }
+        for i in view.order.iter_mut().filter(|i| **i > at) {
+            *i -= 1;
+        }
+    }
+
+    /// Listenin kendi sırasında bir satır taşındı: `order[yeni] = eski`.
+    pub(super) fn lan_rows_moved(&mut self, order: &[usize]) {
+        fn place<T: Clone>(v: &mut Vec<T>, order: &[usize]) {
+            *v = order.iter().filter_map(|&i| v.get(i).cloned()).collect();
+        }
+        if let Some(view) = &mut self.lan_view {
+            place(&mut view.vm.tracks, order);
+            if let Some(uids) = &mut view.uids {
+                place(uids, order);
+            }
+        }
     }
 
     /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.

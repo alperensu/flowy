@@ -37,8 +37,21 @@ pub(super) struct PlaylistSort {
     pub descending: bool,
 }
 
+impl PlaylistSort {
+    /// Listenin kendi sırası, artan: satırlar yalnız bu görünümde taşınır.
+    pub fn is_own_order(self) -> bool {
+        matches!(self.field, SortField::Added) && !self.descending
+    }
+}
+
 pub(super) fn sort_setting(id: i64) -> String {
     format!("playlist.sort.{id}")
+}
+
+/// Bağlı bilgisayarın bir sayfasının sıralaması. Rota bilgisayarın ve listenin kimliğini taşır:
+/// ne iki bilgisayarın listeleri ne de bu cihazın listeleri aynı anahtara düşer.
+pub(super) fn lan_sort_setting(route: &str) -> String {
+    format!("lan.sort.{route}")
 }
 
 fn turkish_fold(s: &str) -> String {
@@ -97,6 +110,27 @@ pub(super) fn sorted_entries(entries: &[PlaylistEntry], sort: PlaylistSort) -> V
         SortField::Duration => sort_by(&mut rows, desc, |e| e.track.duration_ms),
     }
     rows
+}
+
+/// `tracks` dizinleri `sort` sırasında. Eşitlikte liste sırası korunur.
+pub(super) fn sorted_order(tracks: &[Track], sort: PlaylistSort) -> Vec<usize> {
+    if sort.is_own_order() {
+        return (0..tracks.len()).collect();
+    }
+    let entries: Vec<PlaylistEntry> = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, track)| PlaylistEntry {
+            position: i as i64,
+            track: track.clone(),
+            added_at: None,
+            entry_uid: None,
+        })
+        .collect();
+    sorted_entries(&entries, sort)
+        .into_iter()
+        .map(|e| e.position as usize)
+        .collect()
 }
 
 /// Add-recency ranks of a local playlist for the shuffle (see `flowy_core::recency_ranks`):

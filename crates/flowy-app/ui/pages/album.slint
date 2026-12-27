@@ -321,7 +321,7 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p1.x;
         y: root.p1.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi");
+        text: DetailState.kind == "album" ? @tr("Özel sıra") : DetailState.kind == "lanhost" ? @tr("Liste sırası") : @tr("Eklenme tarihi");
         selected: DetailState.sort-field == 0;
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
     }
@@ -559,7 +559,7 @@ export component TrackListPage inherits Rectangle {
                 compact: root.compact;
                 changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }
-            if i == 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked"): LocalPlaylistActions {}
+            if i == 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "lanhost"): LocalPlaylistActions {}
             if i == 0 && DetailState.kind == "locallib": LocalLibActions {}
             if i == 0 && DetailState.local && EnrichState.status != 0: EnrichPanel {}
             if i == 0 && DetailState.filter-open: TextField {
