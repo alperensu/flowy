@@ -818,11 +818,8 @@ impl PagesCtl {
         // Yer konmadan önce: liste, yüksekliği kadar kayabilir.
         d.set_content_h(tops.last().copied().unwrap_or(0.0));
         // İlk dizilişte liste sıfırda duruyor olabilir; istenen yer değişmese de yeniden konur.
-        let moved = if placed {
-            (to - a.y).abs() > 0.5
-        } else {
-            to > 0.0
-        };
+        // Yer sıfıra döndüyse arayüzde de sıfırlanır.
+        let moved = (to - a.y).abs() > 0.5 || (!placed && to > 0.0);
         a.y = to;
         if moved {
             d.set_disco_y(to);

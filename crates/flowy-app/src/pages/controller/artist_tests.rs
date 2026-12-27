@@ -1296,3 +1296,63 @@ fn back_to_a_remembered_grid_on_the_desktop() {
 fn back_to_a_remembered_list_on_the_phone() {
     back_to_a_remembered_list(true, false);
 }
+
+/// Masaüstü ızgarasında tam bir satır başına inilip çıkılır. Geri dönüş başlar ama sayfa daha
+/// çizilmez: liste ondan önce gelebilir.
+fn come_back_before_the_page_is_drawn() -> (Rig, Vec<(String, f32)>) {
+    let mut r = Rig::open(false);
+    r.saved(page(0, 120, None).releases);
+    r.shelves();
+    r.d().set_grid(true);
+    r.view(ArtistView::Discography, false);
+    r.run();
+    r.wheel(10.0 * r.d().get_cell_h());
+    let seen = r.on_screen();
+    assert_eq!(seen[0].0, "Yayın 040");
+    r.go("UCbaska", false);
+    r.run();
+    let s = r.ui.global::<AppState>();
+    s.set_route_id(ArtistView::Discography.route(ID).into());
+    s.set_nav_back(true);
+    r.p.route_changed();
+    assert!(r.p.artist.returning.is_some());
+    (r, seen)
+}
+
+#[test]
+fn a_place_that_is_now_the_top_is_shown_at_the_top() {
+    let (mut r, seen) = come_back_before_the_page_is_drawn();
+    let first = r.p.artist.returning.clone().unwrap().at.unwrap();
+    assert_eq!((first.id.as_str(), first.down), ("MPREb43", 0.0));
+    r.saved(page(43, 77, None).releases);
+    assert_eq!(r.on_screen()[0], ("Yayın 043".to_string(), seen[0].1));
+}
+
+#[test]
+fn a_short_list_before_the_page_is_drawn_does_not_forget_the_place() {
+    let (mut r, seen) = come_back_before_the_page_is_drawn();
+    // Bir satırlık kayıt: aranan yayın yok, liste kaymıyor.
+    r.saved(page(0, 4, None).releases);
+    assert_eq!(r.on_screen()[0].0, "Yayın 000");
+    assert!(r.p.artist.returning.is_some(), "kimse kaydırmadı");
+    r.p.artist_page_loaded(r.p.artist.seq, true, Ok(page(0, 120, None)));
+    r.run();
+    assert_eq!(r.on_screen(), seen);
+}
+
+#[test]
+fn a_new_column_count_with_the_same_card_size_is_measured() {
+    let mut r = Rig::open(true);
+    r.saved(page(0, 120, None).releases);
+    r.shelves();
+    r.d().set_grid(true);
+    r.view(ArtistView::Discography, false);
+    r.run();
+    let cell = r.d().get_cell_h();
+    assert_eq!((r.d().get_cols(), r.d().get_content_h()), (2, 60.0 * cell));
+    // 390 ve 756 pikselde kart eni aynıdır: (350 + 16) / 2 = (716 + 16) / 4.
+    r.ui.window().set_size(LogicalSize::new(756.0, 844.0));
+    r.run();
+    assert_eq!(r.d().get_cell_h(), cell);
+    assert_eq!((r.d().get_cols(), r.d().get_content_h()), (4, 30.0 * cell));
+}
