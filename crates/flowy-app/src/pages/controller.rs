@@ -1928,6 +1928,9 @@ impl PagesCtl {
             // Yeni sayfanın kaynağı yüklenene kadar düğme "Çal" gösterir.
             self.detail_source = None;
             self.local_view = None;
+            // Kapanan sayfadan geç gelen bir sıralama seçimi yeni sayfaya yazılmasın.
+            self.lan_view = None;
+            self.account_rows = None;
             self.detail_shown = None;
             // Ağı bekleyen önceki sayfaydı; bu sayfanın yüklemesi aşağıda başlar.
             self.detail_waiting = false;
