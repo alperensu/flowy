@@ -455,10 +455,16 @@ pub fn release_card(a: &AlbumSummary) -> CardItem {
 /// vermiyorsa `None` (kare kanal resmi enlemesine büyütülmez).
 pub fn artist_hero_art(thumbs: &[Thumbnail], phone: bool) -> Option<(String, u32)> {
     // Telefonda görsel dikey bir alana kırpılır: yüksekliği yetsin diye daha büyüğü istenir.
-    let want = if phone { 2400 } else { 1920 };
+    let want = if phone {
+        crate::images::HERO_PHONE_PX
+    } else {
+        crate::images::HERO_PX
+    };
     let mut wide: Vec<&Thumbnail> = thumbs
         .iter()
-        .filter(|t| t.width >= 800 && t.width * 2 >= t.height * 3)
+        .filter(|t| {
+            t.width >= 800 && t.height > 0 && u64::from(t.width) * 2 >= u64::from(t.height) * 3
+        })
         .collect();
     wide.sort_by_key(|t| t.width);
     wide.iter()

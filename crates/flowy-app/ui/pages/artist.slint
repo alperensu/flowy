@@ -402,8 +402,12 @@ export component ArtistPage inherits Rectangle {
         : root.hue.with-alpha(max(0, 1 - root.scrolled / root.hero-h));
     changed edge-color => { root.paint-edge(); }
     function paint-edge() {
-        if root.phone { DetailState.edge-color = root.edge-color; }
+        // Aynı renk alanını öteki ayrıntı sayfaları da boyar; bu sayfa arkada kapanırken
+        // onların rengini ezmesin.
+        if root.phone && root.current { DetailState.edge-color = root.edge-color; }
     }
+    property <bool> current: AppState.page == Page.artist;
+    changed current => { root.paint-edge(); }
     init => { root.paint-edge(); }
 
     if DiscoState.view == 1: DiscographyPage {
@@ -457,9 +461,12 @@ export component ArtistPage inherits Rectangle {
             clip: true;
             // Hafif modda geçiş yerine düz, soluk zemin.
             background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
+            // Kesirli yükseklikte kenar satırı yarı saydam çizilir. Görsel, karartmanın tam
+            // opak bittiği yerden önce biter ki altta ince çizgi kalmasın.
             if DiscoState.hero: Image {
+                y: 0px;
                 width: 100%;
-                height: 100%;
+                height: parent.height - 2px;
                 source: DetailState.art;
                 image-fit: ImageFit.cover;
                 opacity: DetailState.has-art ? 1 : 0;
@@ -472,7 +479,7 @@ export component ArtistPage inherits Rectangle {
                 background: @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
             }
             if DiscoState.hero: Rectangle {
-                background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 30%, Theme.bg.with-alpha(0.55) 62%, Theme.bg.with-alpha(0.88) 84%, Theme.bg 100%);
+                background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 30%, Theme.bg.with-alpha(0.55) 62%, Theme.bg.with-alpha(0.88) 84%, Theme.bg 98%);
             }
             TouchArea {
                 pointer-event(e) => {
@@ -485,7 +492,7 @@ export component ArtistPage inherits Rectangle {
         // Görselin alt kenarı pencerenin ışıklı zeminine çizgi bırakmadan geçer.
         if DiscoState.hero: Rectangle {
             x: 0px;
-            y: root.hero-h;
+            y: root.hero-h - 2px;
             width: root.width;
             height: 160px;
             background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.with-alpha(0) 100%);

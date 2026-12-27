@@ -598,6 +598,44 @@ pub struct ThumbResult {
 /// Bu boyuttaki istekler sayfa değişince atlanmaz ve vurgu rengi hesaplanır.
 pub const LARGE_PX: u32 = 480;
 
+/// Sanatçı başlığının geniş görseli (masaüstü, telefon). Gömülü siyah kenarları kırpılır.
+pub const HERO_PX: u32 = 1920;
+pub const HERO_PHONE_PX: u32 = 2400;
+
+/// Fotoğrafa gömülü siyah kenar bantları (dört yandan) atılmış alan: (x, y, en, boy). Yoksa
+/// `None`.
+///
+/// Bant bütün kenar boyunca düz siyaha yakın olmalı ve keskin bir sınırla bitmeli: karanlığa
+/// yavaş yavaş inen konser fotoğrafında sınır yoktur, dokunulmaz. En ya da boy yarının altına
+/// inecekse de kırpılmaz.
+fn photo_area(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    const BLACK: u8 = 16;
+    const LIT: u8 = 40;
+    /// Bant ile fotoğraf arasındaki sıkıştırma geçişi ve ince çerçeve.
+    const EDGE: u32 = 4;
+    let (w, h) = img.dimensions();
+    let peak = |x: u32, y: u32| {
+        let p = img.get_pixel(x, y);
+        p[0].max(p[1]).max(p[2])
+    };
+    let row = |y: u32| (0..w).map(|x| peak(x, y)).max().unwrap_or(0);
+    let col = |x: u32| (0..h).map(|y| peak(x, y)).max().unwrap_or(0);
+    // `line(i)`: kenardan içeri i. sıranın en parlak noktası.
+    let band = |n: u32, line: &dyn Fn(u32) -> u8| {
+        let Some(end) = (0..n / 2).find(|&i| line(i) > BLACK).filter(|&i| i > 0) else {
+            return 0;
+        };
+        let sharp = (end..(end + EDGE).min(n)).any(|i| line(i) > LIT);
+        if sharp { end + EDGE } else { 0 }
+    };
+    let (top, bottom) = (band(h, &row), band(h, &|i| row(h - 1 - i)));
+    let (left, right) = (band(w, &col), band(w, &|i| col(w - 1 - i)));
+    if top + bottom + left + right == 0 || top + bottom > h / 2 || left + right > w / 2 {
+        return None;
+    }
+    Some((left, top, w - left - right, h - top - bottom))
+}
+
 fn card_cover(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
     if url.starts_with(flowy_store::LAN_COVER_URL_PREFIX)
         && let Some(service) = crate::pages::devices::service()
@@ -748,7 +786,12 @@ fn run_thumbs(
                 None => fetch_art(cache, &job.url, fetch),
             };
             match result {
-                Ok(img) => {
+                Ok(mut img) => {
+                    if job.px >= HERO_PX
+                        && let Some((x, y, w, h)) = photo_area(&img)
+                    {
+                        img = Arc::new(image::imageops::crop_imm(&*img, x, y, w, h).to_image());
+                    }
                     let accent = (job.px >= LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
                     let buffer = if plan.corner_px > 0 {
                         // Ortak önbellek görseline dokunmadan kopyada köşeler yuvarlanır.
@@ -838,6 +881,55 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `f(x, y)` parlaklığında gri görsel.
+    fn gray(w: u32, h: u32, f: impl Fn(u32, u32) -> u8) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| {
+            let v = f(x, y);
+            image::Rgba([v, v, v, 255])
+        })
+    }
+
+    #[test]
+    fn embedded_black_bands_are_cut_from_a_wide_photo() {
+        let inside = |x: u32, y: u32| (60..340).contains(&x) && (10..130).contains(&y);
+        let photo = |x: u32, y: u32| 60 + ((x * 7 + y * 13) % 150) as u8;
+        let framed = gray(400, 160, |x, y| if inside(x, y) { photo(x, y) } else { 2 });
+        assert_eq!(photo_area(&framed), Some((64, 14, 272, 112)));
+        assert_eq!(photo_area(&gray(400, 160, photo)), None);
+    }
+
+    #[test]
+    fn dark_photos_and_tiny_pictures_are_left_alone() {
+        // Ortada sahne ışığı, kenarlara doğru karanlık: siyah kenarın sınırı yok.
+        let stage = gray(400, 160, |x, _| {
+            let d = x.abs_diff(200);
+            if d > 150 {
+                0
+            } else {
+                ((150 - d) * 220 / 150) as u8
+            }
+        });
+        assert_eq!(photo_area(&stage), None);
+        // Kenarda bir ışık noktası bandı bozar.
+        let spots = gray(400, 160, |x, y| {
+            if (60..340).contains(&x) || y == 80 {
+                180
+            } else {
+                0
+            }
+        });
+        assert_eq!(photo_area(&spots), None);
+        // Geriye çok az görüntü kalacaksa olduğu gibi kalır.
+        let small = gray(
+            400,
+            160,
+            |x, _| if (150..250).contains(&x) { 180 } else { 0 },
+        );
+        assert_eq!(photo_area(&small), None);
+        assert_eq!(photo_area(&gray(400, 160, |_, _| 0)), None);
+        assert_eq!(photo_area(&gray(1, 1, |_, _| 0)), None);
+    }
 
     #[test]
     fn cover_fetch_covers_16_9_without_exceeding_request() {
