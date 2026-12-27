@@ -4163,13 +4163,17 @@ msgstr ""
 msgid "Liste silinsin mi?"
 msgstr "Удалить плейлист?"
 
-#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Не удалось сохранить порядок плейлистов"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "Не удалось изменить порядок в плейлисте"
+
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+msgid "Liste sırası"
+msgstr "Порядок списка"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste sırası değişti"
@@ -4802,6 +4806,14 @@ msgstr "Треки, которыми поделились"
 msgid "Paylaşılıyor: {addr}"
 msgstr "Общий доступ по адресу {addr}"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık ama {addr} adresinde başlatılamadı. Kendiliğinden yeniden denenecek."
+msgstr "Общий доступ включён, но не удалось запустить его на {addr}. Попытка повторится автоматически."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa ({addr}) bağlanınca kendiliğinden başlar."
+msgstr "Общий доступ включён и ждёт сеть. Он запустится сам, когда снова появится сохранённая сеть ({addr})."
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr "Когда общий доступ включён, передаются только текущий трек и позиция воспроизведения."
@@ -4813,6 +4825,10 @@ msgstr "Не удалось открыть меню «Поделиться»"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene."
 msgstr "Не удалось включить общий доступ. Возможно, выбранный сетевой адрес недоступен. Выберите другую сеть и повторите попытку."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Paylaşım başlayınca buradan cihaz ekleyebilirsin."
+msgstr "Когда общий доступ запустится, здесь можно будет добавить устройство."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Paylaşım dosyası kaydedildi ({n} şarkı)"

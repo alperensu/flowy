@@ -112,7 +112,9 @@ use super::library::{
 use super::lyrics::{
     MAX_OFFSET_MS, adjusted_active_line, lyric_seek_position, offset_label, step_offset,
 };
-use super::playlist::{PlaylistSort, SortField, sort_setting, sorted_entries};
+use super::playlist::{
+    PlaylistSort, SortField, lan_sort_setting, sort_setting, sorted_entries, sorted_order,
+};
 use super::search::{DEBOUNCE, debounce_key, search_tabs};
 use super::settings::{
     CROSSFADE_KEY, NORMALIZE_KEY, apply_motion, apply_ui_prefs, backdrop_value, clear_dir,
@@ -547,6 +549,10 @@ pub struct PagesCtl {
     multi_list: String,
     detail_sort: PlaylistSort,
     unsorted_detail: Option<DetailVm>,
+    /// Bağlı bilgisayarın açık sayfası, bilgisayardaki sırasıyla (sıralama yalnız görünümdür).
+    lan_view: Option<lan_ctl::LanListView>,
+    #[cfg(test)]
+    test_lan: Option<std::sync::Arc<crate::lan_service::LanService>>,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
     /// Son ağ detay isteği hata verdi (çevrimdışı olası): indirilmiş koleksiyonlar ağı
@@ -1155,6 +1161,9 @@ impl PagesCtl {
             multi_list: String::new(),
             detail_sort: PlaylistSort::default(),
             unsorted_detail: None,
+            lan_view: None,
+            #[cfg(test)]
+            test_lan: None,
             detail_waiting: false,
             detail_net_down: false,
             detail_net_done: 0,
@@ -3423,7 +3432,7 @@ impl PagesCtl {
         if !self.account_row_valid(acct, track) {
             return false;
         }
-        let Some(service) = super::devices::service() else {
+        let Some(service) = self.lan_service() else {
             return false;
         };
         match crate::account_edit::remove_entry(
@@ -3493,7 +3502,12 @@ impl PagesCtl {
         current: &Track,
         after: Option<usize>,
     ) -> bool {
-        let Some(service) = super::devices::service() else {
+        // Sıralanmış görünümde komşu satır, bilgisayardaki listenin komşusu değildir.
+        if !self.detail_sort.is_own_order() {
+            toast_owned(crate::account_edit::row_changed());
+            return false;
+        }
+        let Some(service) = self.lan_service() else {
             return false;
         };
         // Komşu satır, aynı kimlik listesinden ve aynı dizinden alınır.
@@ -3652,6 +3666,7 @@ impl PagesCtl {
         d.set_filter_query(SharedString::new());
         self.detail_sort = PlaylistSort::default();
         self.unsorted_detail = None;
+        self.lan_view = None;
         d.set_sort_field(0);
         d.set_sort_descending(false);
         d.set_has_art(false);
@@ -4548,6 +4563,15 @@ impl PagesCtl {
         });
     }
 
+    /// Bağlı bilgisayarların hizmeti (testler kendi hizmetini verir; süreçtekine dokunmaz).
+    fn lan_service(&self) -> Option<std::sync::Arc<crate::lan_service::LanService>> {
+        #[cfg(test)]
+        if self.test_lan.is_some() {
+            return self.test_lan.clone();
+        }
+        super::devices::service()
+    }
+
     /// Açık sayfa ortak hesap bilgisayarının bir listesiyse (bilgisayar kimliği, liste kimliği).
     fn account_playlist_route(&self) -> Option<(String, String)> {
         if self.route.0 != Page::Playlist {
@@ -4560,7 +4584,7 @@ impl PagesCtl {
         else {
             return None;
         };
-        let service = super::devices::service()?;
+        let service = self.lan_service()?;
         (crate::account_edit::playlist_editable(service.receiver().store(), &host)
             && crate::account_edit::list_writable(&id))
         .then_some((host, id))
@@ -4737,6 +4761,12 @@ impl PagesCtl {
     }
 
     fn change_playlist_sort(&mut self, index: i32, descending: bool) {
+        if self.lan_view.is_some() {
+            if let Some(field) = SortField::from_index(index) {
+                self.change_lan_sort(PlaylistSort { field, descending });
+            }
+            return;
+        }
         if matches!(
             PlaylistRoute::parse(&self.route.1),
             Some(PlaylistRoute::LocalLibrary)
@@ -4949,10 +4979,9 @@ impl PagesCtl {
         // The move entries make sense only in the list's own order (a sorted view would put the
         // song next to the wrong neighbour on the computer).
         if list.as_str() == "detail"
-            && matches!(self.detail_sort.field, SortField::Added)
-            && !self.detail_sort.descending
+            && self.detail_sort.is_own_order()
             && let Some((host, _)) = self.account_playlist_route()
-            && super::devices::service().is_some_and(|s| {
+            && self.lan_service().is_some_and(|s| {
                 crate::account_edit::playlists_supported(s.receiver().store(), &host)
             })
         {
@@ -8586,6 +8615,9 @@ mod detail_refresh_tests;
 
 #[cfg(all(test, not(target_os = "android")))]
 mod phone_list_tests;
+
+#[cfg(test)]
+mod lan_sort_tests;
 
 #[cfg(test)]
 mod linked_song_tests {

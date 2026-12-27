@@ -23,7 +23,7 @@ global PhoneList {
     out property <length> chips-h: 44px;
 
     out property <bool> can-sort: DetailState.tracks.length > 0
-        && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib");
+        && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib" || DetailState.kind == "lanhost");
     out property <bool> has-menu: DetailState.status == 1 && DetailState.kind != "locallib"
         && (DetailState.kind != "lanhost" || DetailState.account-edit);
     out property <bool> has-chips: DetailState.tracks.length > 0 || DetailState.local || DetailState.account-edit || DetailState.songs-edit;
@@ -38,16 +38,18 @@ global PhoneList {
     // Yerel müzik varsayılan olarak en yeniyi üstte gösterir, diğer listeler artan sıradadır.
     out property <bool> sorted: DetailState.sort-field != 0
         || DetailState.sort-descending != (DetailState.kind == "locallib");
+    // Listenin kendi sırasının adı. Bilgisayardaki satırlar eklenme tarihi taşımaz.
+    property <string> own-order: DetailState.kind == "album" ? @tr("Özel sıra") : DetailState.kind == "lanhost" ? @tr("Liste sırası") : @tr("Eklenme tarihi");
     out property <[string]> sort-names: DetailState.kind == "locallib"
         ? [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm")]
-        : [DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")];
+        : [root.own-order, @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")];
 
     public function sort-sheet() {
         let way = DetailState.sort-descending ? 1 : 0;
         if DetailState.kind == "locallib" {
             OptionSheet.show-split("detail-sort", @tr("Sırala"), [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 4, way);
         } else {
-            OptionSheet.show-split("detail-sort", @tr("Sırala"), [DetailState.kind == "album" ? @tr("Özel sıra") : @tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 5, way);
+            OptionSheet.show-split("detail-sort", @tr("Sırala"), [root.own-order, @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre"), @tr("Artan"), @tr("Azalan")], DetailState.sort-field, 5, way);
         }
     }
     public function sort-pick(i: int) {

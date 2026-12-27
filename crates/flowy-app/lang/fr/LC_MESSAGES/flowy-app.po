@@ -4149,13 +4149,17 @@ msgstr ""
 msgid "Liste silinsin mi?"
 msgstr "Supprimer la playlist ?"
 
-#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "Impossible d’enregistrer l’ordre de la playlist"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "Impossible de réorganiser la playlist"
+
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+msgid "Liste sırası"
+msgstr "Ordre de la liste"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste sırası değişti"
@@ -4787,6 +4791,14 @@ msgstr "Titres partagés"
 msgid "Paylaşılıyor: {addr}"
 msgstr "Partage actif sur {addr}"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık ama {addr} adresinde başlatılamadı. Kendiliğinden yeniden denenecek."
+msgstr "Le partage est activé mais n’a pas pu démarrer sur {addr}. Une nouvelle tentative aura lieu automatiquement."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa ({addr}) bağlanınca kendiliğinden başlar."
+msgstr "Le partage est activé et attend le réseau. Il démarrera tout seul au retour sur le réseau enregistré ({addr})."
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr "Lorsque le partage est activé, seuls le titre en cours et la position de lecture sont partagés."
@@ -4798,6 +4810,10 @@ msgstr "Impossible d’ouvrir le partage"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene."
 msgstr "Impossible de démarrer le partage. L’adresse réseau choisie est peut-être indisponible. Choisissez un autre réseau et réessayez."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Paylaşım başlayınca buradan cihaz ekleyebilirsin."
+msgstr "Vous pourrez ajouter un appareil ici dès que le partage aura démarré."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Paylaşım dosyası kaydedildi ({n} şarkı)"

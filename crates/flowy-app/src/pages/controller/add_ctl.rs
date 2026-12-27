@@ -59,6 +59,8 @@ pub(super) struct AddState {
 pub(super) struct EditState {
     /// Kipe girmeden önceki sıralama (geçici olarak listenin kendi sırası gösteriliyorsa).
     sort: Option<PlaylistSort>,
+    /// Aynısı, bağlı bilgisayarın listesinde.
+    lan_sort: Option<PlaylistSort>,
     grab: Option<Grab>,
 }
 
@@ -484,6 +486,8 @@ impl PagesCtl {
             if let (Some(sort), Some(view)) = (self.edit.sort.take(), &mut self.local_view) {
                 view.sort = sort;
                 self.show_local_playlist();
+            } else if let Some(sort) = self.edit.lan_sort.take() {
+                self.lan_edit_end(sort);
             }
             return;
         }
@@ -502,6 +506,9 @@ impl PagesCtl {
         {
             self.edit.sort = Some(std::mem::take(&mut view.sort));
             self.show_local_playlist();
+            toast(t("Düzenlerken listenin kendi sırası gösterilir"));
+        } else if let Some(sort) = self.lan_edit_begin() {
+            self.edit.lan_sort = Some(sort);
             toast(t("Düzenlerken listenin kendi sırası gösterilir"));
         }
     }
@@ -549,6 +556,7 @@ impl PagesCtl {
             if let Some(rows) = &mut self.account_rows {
                 rows.rows.remove(i);
             }
+            self.lan_row_removed(i);
             self.edit_drop_row(i);
         }
     }
@@ -642,7 +650,11 @@ impl PagesCtl {
         if !self.account_move_after(&row, &track, gap.checked_sub(1)) {
             return;
         }
+        if self.edit.lan_sort.take().is_some() {
+            self.lan_own_order_saved();
+        }
         let order = crate::drag::moved_order(len, &[from], gap);
+        self.lan_rows_moved(&order);
         if let Some(rows) = &mut self.account_rows {
             let old = std::mem::take(&mut rows.rows);
             rows.rows = order.iter().filter_map(|&i| old.get(i).cloned()).collect();

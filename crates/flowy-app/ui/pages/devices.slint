@@ -91,6 +91,8 @@ export struct HostRow {
 export global DevicesState {
     // --- Bu bilgisayarı paylaş ---
     in-out property <bool> share-on;
+    // Ayar açık ama ağ bekleniyor: henüz kimse bağlanamaz (`share-status` nedenini yazar).
+    in-out property <bool> share-waiting;
     // Başlatılıyor / kapatılıyor.
     in-out property <bool> share-busy;
     // "Paylaşılıyor: 192.168.1.20:53211" ya da boş.
@@ -827,7 +829,7 @@ export component DevicesSection inherits VerticalLayout {
         hint: DevicesState.share-status != "" ? DevicesState.share-status : @tr("Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır.");
         Toggle {
             label: @tr("Bu bilgisayarı paylaş");
-            on: DevicesState.share-on;
+            on: DevicesState.share-on || DevicesState.share-waiting;
             toggled(v) => {
                 if !DevicesState.share-busy {
                     DevicesState.set-share(v);
@@ -943,7 +945,7 @@ export component DevicesSection inherits VerticalLayout {
     if SettingsState.shown("lan-pair", 14): Card {
         sid: "lan-pair";
         title: @tr("Cihaz ekle");
-        hint: DevicesState.share-on ? @tr("Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapıştır. Cihazı onaylayana kadar hiçbir şey paylaşılmaz.") : @tr("Cihaz eklemek için önce paylaşımı aç.");
+        hint: DevicesState.share-on ? @tr("Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapıştır. Cihazı onaylayana kadar hiçbir şey paylaşılmaz.") : DevicesState.share-waiting ? @tr("Paylaşım başlayınca buradan cihaz ekleyebilirsin.") : @tr("Cihaz eklemek için önce paylaşımı aç.");
         eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
         VerticalLayout {
             spacing: 10px;
