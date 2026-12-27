@@ -4147,12 +4147,16 @@ msgstr ""
 msgid "Liste silinsin mi?"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralaması kaydedilemedi"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+msgid "Liste sırası"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
@@ -4785,6 +4789,14 @@ msgstr ""
 msgid "Paylaşılıyor: {addr}"
 msgstr ""
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık ama {addr} adresinde başlatılamadı. Kendiliğinden yeniden denenecek."
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa ({addr}) bağlanınca kendiliğinden başlar."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr ""
@@ -4795,6 +4807,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Paylaşım başlayınca buradan cihaz ekleyebilirsin."
 msgstr ""
 
 #: crates/flowy-app/src/pages/share_file.rs

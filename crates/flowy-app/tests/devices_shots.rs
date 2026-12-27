@@ -158,6 +158,17 @@ fn devices_settings_render() {
         render(&window, w, 900, &format!("cihazlar-kapali-{w}"));
     }
 
+    // Paylaşım açık ama ağ henüz gelmedi.
+    d.set_share_waiting(true);
+    d.set_share_status(
+        "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa (192.168.1.184) bağlanınca kendiliğinden başlar."
+            .into(),
+    );
+    for w in [1280, 640] {
+        render(&window, w, 900, &format!("cihazlar-ag-bekleniyor-{w}"));
+    }
+    d.set_share_waiting(false);
+
     // Açık + eşleşme paneli (karekod, metin, geri sayım) + eşleşmiş cihazlar + bağlı bilgisayar.
     d.set_share_on(true);
     d.set_share_status("Paylaşılıyor: 192.168.1.184:53211".into());

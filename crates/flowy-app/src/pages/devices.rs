@@ -28,7 +28,7 @@ use slint::{
 };
 
 use crate::i18n::{t, tf, tn};
-use crate::lan_service::{BootAttach, LanService, PairingView, Restore, ServiceConfig};
+use crate::lan_service::{BootAttach, LanService, PairingView, Restore, ServiceConfig, ShareWait};
 use crate::{
     AdapterRow, AppWindow, DeviceRow, DevicesState, EditHistoryRow, HostRow, PublishRow, StoreJob,
 };
@@ -59,6 +59,8 @@ struct DevCtl {
     adapters: Vec<LanInterface>,
     selected: Option<Ipv4Addr>,
     running: Option<SocketAddr>,
+    /// Paylaşım açık ama ağ bekleniyor (`running` boşken).
+    waiting: Option<ShareWait>,
     busy: bool,
     root_ids: Vec<String>,
     playlist_ids: Vec<i64>,
@@ -304,6 +306,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             adapters: Vec::new(),
             selected: None,
             running: None,
+            waiting: None,
             busy: false,
             root_ids: Vec::new(),
             playlist_ids: Vec::new(),
@@ -564,8 +567,12 @@ fn drop_off_thread(old: Option<Arc<LanService>>) {
     }
 }
 
-/// Paylaşım açıkken ağ adresi değişirse (DHCP, Wi-Fi değişimi) aynı ağdaki yeni adrese geçer;
-/// eşleşmiş cihaz yoksa dokunmaz. Birkaç saniyede bir bakar, yalnız bellek ve sistem çağrısı.
+/// Ağ denetiminin aralığı.
+const NET_CHECK: Duration = Duration::from_secs(10);
+
+/// Paylaşım açıkken ağı izler ([`LanService::check_network`]): adres değişince taşınır, ağ geç
+/// gelince ya da geri dönünce başlatır. 10 saniyede bir bakar; paylaşım kapalıyken yalnız
+/// bellekteki durumu okur.
 fn watch_network(service: Arc<LanService>) {
     static ONCE: AtomicBool = AtomicBool::new(false);
     if ONCE.swap(true, Ordering::SeqCst) {
@@ -575,23 +582,34 @@ fn watch_network(service: Arc<LanService>) {
         .name("flowy-lan-net-watch".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(Duration::from_secs(10));
-                if service.running_addr().is_none() {
+                std::thread::sleep(NET_CHECK);
+                let share = || (service.running_addr(), service.waiting());
+                let before = share();
+                if before == (None, None) && service.host().died_at().is_none() {
                     continue;
                 }
-                if let Some(to) = service.check_network(&private_interfaces()) {
-                    post_ctl(move |c| {
-                        c.running = Some(to);
-                        if let SocketAddr::V4(v4) = to {
-                            c.selected = Some(*v4.ip());
-                        }
-                        c.refresh_adapters();
-                        c.publish_share_state();
-                    });
+                service.check_network(&private_interfaces());
+                if share() != before {
+                    post_ctl(|c| c.share_moved());
                 }
             }
         })
         .ok();
+}
+
+/// Paylaşım açık ama ağ beklenirken anahtarın altında yazan.
+fn waiting_text(w: ShareWait) -> String {
+    if w.bind_failed {
+        tf(
+            "Paylaşım açık ama {addr} adresinde başlatılamadı. Kendiliğinden yeniden denenecek.",
+            &[("addr", &w.addr)],
+        )
+    } else {
+        tf(
+            "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa ({addr}) bağlanınca kendiliğinden başlar.",
+            &[("addr", &w.addr)],
+        )
+    }
 }
 
 /// "<cihaz> üzerinde çalıyor: Şarkı — Sanatçı" satırı ve çalıyor mu. Özel oturumda şarkı
@@ -899,10 +917,7 @@ impl DevCtl {
                 self.service = Some(service.clone());
                 self.boot_gen = None;
                 self.busy = false;
-                self.running = service.running_addr();
-                if let Some(SocketAddr::V4(v4)) = self.running {
-                    self.selected = Some(*v4.ip());
-                }
+                self.read_share();
                 self.publish_accept();
                 self.publish_share_state();
                 std::thread::spawn(move || {
@@ -985,7 +1000,7 @@ impl DevCtl {
         }
         self.boot_gen = None;
         self.busy = false;
-        self.running = self.service.as_ref().and_then(|s| s.running_addr());
+        self.read_share();
         self.publish_share_state();
     }
 
@@ -1003,8 +1018,14 @@ impl DevCtl {
         }
         self.boot_gen = None;
         self.busy = false;
+        self.waiting = match outcome {
+            Restore::Waiting(w) => Some(w),
+            _ => None,
+        };
         self.set_adapters(adapters);
         match outcome {
+            // Durum satırı söyler; uyarı değildir ve paylaşım başlayınca kendiliğinden kalkar.
+            Restore::Waiting(_) => self.running = None,
             Restore::Off => {
                 self.running = None;
             }
@@ -1100,10 +1121,37 @@ impl DevCtl {
             });
     }
 
+    /// Hizmetin o anki gerçek durumu.
+    fn read_share(&mut self) {
+        let Some(s) = &self.service else { return };
+        self.running = s.running_addr();
+        self.waiting = s.waiting().filter(|_| self.running.is_none());
+        if let Some(SocketAddr::V4(v4)) = self.running {
+            self.selected = Some(*v4.ip());
+        }
+    }
+
+    /// Ağ denetimi paylaşımı başlattı, taşıdı ya da beklemeye aldı. Durum hizmetten okunur: arada
+    /// kullanıcının kapatması araya girdiyse eski sonuç ekrana yazılmaz.
+    fn share_moved(&mut self) {
+        if self.busy {
+            // Süren açma/kapama bitince kendi sonucunu yazar.
+            return;
+        }
+        self.read_share();
+        if self.running.is_none() {
+            self.close_pairing_ui();
+            self.approvals_clear();
+        }
+        self.refresh_adapters();
+        self.publish_share_state();
+    }
+
     fn publish_share_state(&mut self) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<DevicesState>();
         s.set_share_on(self.running.is_some());
+        s.set_share_waiting(self.waiting.is_some());
         s.set_share_busy(self.busy);
         match self.running {
             Some(addr) => {
@@ -1115,7 +1163,8 @@ impl DevCtl {
                 s.set_share_level(2);
             }
             None => {
-                s.set_share_status(SharedString::new());
+                let text = self.waiting.map(waiting_text).unwrap_or_default();
+                s.set_share_status(text.as_str().into());
                 s.set_share_level(0);
             }
         }
@@ -1123,7 +1172,10 @@ impl DevCtl {
     }
 
     fn set_adapters(&mut self, adapters: Vec<LanInterface>) {
-        if self
+        if let Some(w) = self.waiting {
+            // Beklenen ağ listede yoksa hiçbiri seçili görünmez: başkasında başlamayacak.
+            self.selected = Some(w.addr);
+        } else if self
             .selected
             .is_none_or(|a| !adapters.iter().any(|x| x.address == a))
         {
@@ -1194,10 +1246,13 @@ impl DevCtl {
         match res {
             Ok(addr) => {
                 self.running = Some(addr);
+                self.waiting = None;
                 self.notice(String::new(), false);
             }
             Err(e) => {
                 self.running = None;
+                // Ağ beklenirken başka bir ağ denendiyse kayıtlı ağ beklenmeye devam eder.
+                self.read_share();
                 crate::warn(format!("paylaşım başlatılamadı: {e}"));
                 self.notice(
                     t("Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene.")
@@ -1212,6 +1267,7 @@ impl DevCtl {
     fn share_stopped(&mut self) {
         self.busy = false;
         self.running = None;
+        self.waiting = None;
         self.approvals_clear();
         self.publish_share_state();
         self.reload_devices();
@@ -1232,8 +1288,8 @@ impl DevCtl {
         self.selected = Some(addr);
         self.publish_adapters();
         if let Some(service) = self.service.clone() {
-            if self.running.is_some() && !self.busy {
-                // Açıkken ağ değişirse yeni adreste yeniden başlar.
+            if self.running.is_some() || self.waiting.is_some() {
+                // Açıkken (ya da ağ beklerken) kullanıcı başka ağ seçerse orada başlar.
                 self.busy = true;
                 self.close_pairing_ui();
                 self.publish_share_state();
@@ -2090,7 +2146,12 @@ impl DevCtl {
             if let Err(e) = service.host().revoke_device(&id) {
                 crate::warn(format!("erişim kaldırılamadı: {e:#}"));
             }
+            // Ağ beklenirken son cihaz da kaldırıldıysa beklenecek kimse kalmaz.
+            service.end_wait_without_devices();
             post_ctl(|c| {
+                if c.waiting.is_some() {
+                    c.share_moved();
+                }
                 c.reload_devices();
                 c.notice(t("Cihazın erişimi kaldırıldı.").to_string(), false);
             });
@@ -2966,6 +3027,7 @@ mod tests {
             adapters: Vec::new(),
             selected: None,
             running: None,
+            waiting: None,
             busy: false,
             root_ids: Vec::new(),
             playlist_ids: Vec::new(),
@@ -3047,6 +3109,60 @@ mod tests {
         assert!(!ctl2.busy);
         assert_eq!(ctl2.running, Some(addr));
         assert_eq!(ctl2.selected, Some(Ipv4Addr::new(192, 168, 1, 20)));
+        svc.shutdown();
+    }
+
+    /// Ağ bekleme ekranda söylenir, anahtar açık görünür; paylaşım başlayınca satır kendiliğinden
+    /// yerini gerçek adrese bırakır. Kullanıcı arada kapattıysa geç gelen haber açık göstermez.
+    #[test]
+    fn the_page_says_it_waits_and_clears_when_sharing_starts() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        slint::select_bundled_translation("tr").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(&dir.path().join("flowy.db")).unwrap();
+        let svc = service_with_loopback(&st, dir.path());
+        st.lan_set_host_endpoint("127.0.0.1", 0).unwrap();
+        st.lan_set_host_enabled(true).unwrap();
+        st.lan_add_device("33333333-3333-4333-8333-333333333333", "Telefon", &[7; 32])
+            .unwrap();
+        let lo = LanInterface {
+            name: "lo".into(),
+            address: Ipv4Addr::LOCALHOST,
+            netmask: Ipv4Addr::new(255, 0, 0, 0),
+            broadcast: Ipv4Addr::new(127, 255, 255, 255),
+        };
+        let other = LanInterface {
+            address: Ipv4Addr::new(10, 1, 1, 1),
+            ..lo.clone()
+        };
+        let mut c = test_ctl(1);
+        c.ui = ui.as_weak();
+        let BootAttach::Start(boot) = svc.attach_boot() else {
+            panic!("ilk açılış")
+        };
+        c.attach_while_booting(svc.clone(), boot);
+        let net = [other];
+        c.restored(boot, svc.restore_on_for(boot, &net), net.to_vec());
+        let s = ui.global::<DevicesState>();
+        assert!(s.get_share_waiting() && !s.get_share_on());
+        assert_eq!(
+            s.get_share_status(),
+            "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa (127.0.0.1) bağlanınca kendiliğinden başlar."
+        );
+        assert_eq!(s.get_share_notice(), "", "sakin durum, hata satırı değil");
+        use slint::Model as _;
+        assert!(s.get_adapters().iter().all(|a| !a.selected));
+
+        let addr = svc.check_network(&[lo]).unwrap();
+        c.share_moved();
+        assert!(!s.get_share_waiting() && s.get_share_on());
+        assert_eq!(s.get_share_status(), format!("Paylaşılıyor: {addr}"));
+
+        svc.disable();
+        c.share_moved();
+        assert!(!s.get_share_waiting() && !s.get_share_on());
+        assert_eq!(s.get_share_status(), "");
         svc.shutdown();
     }
 

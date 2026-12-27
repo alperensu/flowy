@@ -4135,13 +4135,17 @@ msgstr ""
 msgid "Liste silinsin mi?"
 msgstr "プレイリストを削除しますか？"
 
-#: crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/save_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralaması kaydedilemedi"
 msgstr "プレイリストの並び順を保存できませんでした"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste sıralanamadı"
 msgstr "プレイリストを並べ替えられませんでした"
+
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+msgid "Liste sırası"
+msgstr "リスト順"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste sırası değişti"
@@ -4772,6 +4776,14 @@ msgstr "共有された曲"
 msgid "Paylaşılıyor: {addr}"
 msgstr "{addr} で共有中"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık ama {addr} adresinde başlatılamadı. Kendiliğinden yeniden denenecek."
+msgstr "共有はオンですが、{addr} で開始できませんでした。自動的に再試行します。"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım açık, ağ bekleniyor. Kayıtlı ağa ({addr}) bağlanınca kendiliğinden başlar."
+msgstr "共有はオンで、ネットワークを待っています。保存済みのネットワーク ({addr}) に接続すると自動的に始まります。"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr "共有がオンのときは、再生中の曲と再生位置のみが共有されます。"
@@ -4783,6 +4795,10 @@ msgstr "共有を開けませんでした"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene."
 msgstr "共有を開始できませんでした。選択したネットワークアドレスを利用できない可能性があります。別のネットワークを選んで再試行してください。"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Paylaşım başlayınca buradan cihaz ekleyebilirsin."
+msgstr "共有が始まると、ここからデバイスを追加できます。"
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Paylaşım dosyası kaydedildi ({n} şarkı)"

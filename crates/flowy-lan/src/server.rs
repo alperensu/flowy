@@ -266,13 +266,37 @@ impl LanHost {
         self.run.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The listener thread is alive (a thread that ended on its own is not "running").
     pub fn is_running(&self) -> bool {
-        self.run().is_some()
+        self.local_addr().is_some()
     }
 
     /// The bound address while running.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.run().as_ref().map(|r| r.addr)
+        self.run()
+            .as_ref()
+            .filter(|r| !r.thread.is_finished())
+            .map(|r| r.addr)
+    }
+
+    /// The address the listener was serving when its thread ended without [`LanHost::stop`] or
+    /// [`LanHost::shutdown`] (a panic, or a runtime that could not start). `None` otherwise.
+    pub fn died_at(&self) -> Option<SocketAddr> {
+        self.run()
+            .as_ref()
+            .filter(|r| r.thread.is_finished())
+            .map(|r| r.addr)
+    }
+
+    /// Test aid: ends the listener thread the way a crash would, without telling the host.
+    #[doc(hidden)]
+    pub fn end_listener_for_tests(&self) {
+        if let Some(r) = self.run().as_ref() {
+            let _ = r.shutdown.send(true);
+            while !r.thread.is_finished() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     /// Fingerprint of the host certificate (creates the identity files on first use).
@@ -290,6 +314,10 @@ impl LanHost {
             is_private_lan_ipv4(bind) || (self.shared.cfg.allow_loopback && bind.is_loopback());
         if !allowed {
             bail!("yalnız yerel ağ (özel) IPv4 adresleri kullanılabilir");
+        }
+        if self.died_at().is_some() {
+            // Clears what the dead listener left behind (its announcer, the pairing window).
+            self.shutdown();
         }
         let mut run = self.run();
         if run.is_some() {
