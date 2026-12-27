@@ -21,6 +21,7 @@ pub mod silence;
 pub mod spectrum;
 pub mod stretch;
 pub mod transition;
+pub mod tuned;
 
 pub use cache::{AudioCache, CacheEntry, CacheKey, CacheListener, format_of};
 pub use crossfeed::CrossfeedLevel;

@@ -1547,6 +1547,10 @@ msgstr ""
 msgid "Bu şarkı diğer cihazda çalınamaz"
 msgstr "この曲は別のデバイスで再生できません"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur."
+msgstr "この曲は常にこの速度とピッチで再生されます。オフにすると忘れます。"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu şarkı indirilemez"
 msgstr "この曲はダウンロードできません"
@@ -1575,9 +1579,21 @@ msgstr "この曲は再生ブロックリストに入っているため、次の
 msgid "Bu şarkı çalınamadı, sıradakine geçiliyor"
 msgstr "この曲を再生できませんでした。次の曲に進みます"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkıda hatırla"
+msgstr "この曲で記憶"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "この曲のコードを解析できませんでした"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı kaydedilemedi"
+msgstr "この曲の速度を保存できませんでした"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı unutulamadı"
+msgstr "この曲の速度を消去できませんでした"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu şarkının sözleri bulunamadı"
@@ -3292,6 +3308,10 @@ msgstr "切ない"
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve efektler"
 msgstr "速度とエフェクト"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve ton yalnız bu şarkı için saklanır."
+msgstr "速度とピッチはこの曲だけに保存されます。"
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız, efekt ve döngü"

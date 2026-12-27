@@ -18,7 +18,8 @@ use crate::mixer::{MixResult, Mixer, SourceFailure};
 use crate::output::{Output, Taps};
 use crate::range_reader::{RangeReader, shared_client};
 use crate::spectrum::SpectrumShared;
-use crate::stretch::{TimeStretch, Tune};
+use crate::stretch::Tune;
+use crate::tuned::Tuned;
 
 const MIX_FRAMES: usize = 1024;
 const MIN_MIX_FRAMES: usize = 128;
@@ -107,10 +108,18 @@ pub enum PlayerCommand {
     /// Playback speed (0.5-2.0) and pitch shift (±6 semitones). With `preserve_pitch` the speed
     /// does not change the pitch (time stretch); without it speed and pitch move together.
     /// Speed 1.0 with no shift costs nothing until the next flush (seek, load).
+    /// It is the current track's; the next track gets the same values unless `SetNextTune`
+    /// named its own.
     SetTune {
         speed: f32,
         pitch_semitones: f32,
         preserve_pitch: bool,
+    },
+    /// Speed and pitch of preload `id`: it plays with them from its first sample, also while it
+    /// fades in over the current track.
+    SetNextTune {
+        id: u64,
+        tune: Tune,
     },
     /// A-B loop between `a_ms` and `b_ms` of the current track (`None` clears it). The decoder
     /// jumps back to A when it reaches B while the already queued audio keeps playing, so the
@@ -442,7 +451,7 @@ struct Engine {
     /// missing, so it is adopted as soon as it shows up.
     opened_device: Option<String>,
     level: Arc<AtomicU32>,
-    mixer: Mixer<TrackSource>,
+    mixer: Mixer<Tuned<TrackSource>>,
     buf: Vec<f32>,
     state: PlaybackState,
     volume: f32,
@@ -451,13 +460,10 @@ struct Engine {
     eq: Equalizer,
     crossfeed: Crossfeed,
     effects: Effects,
+    /// Speed and pitch of the current track (each source stretches for itself, see [`Tuned`]).
     tune: Tune,
-    stretch: TimeStretch,
-    /// The stretcher is in the signal path (set by a non-identity tune, released by a flush
-    /// while the tune is the identity: leaving it mid-stream would cut the audio).
-    stretching: bool,
-    /// Stretched block waiting for the ring (reused, never reallocated in the steady state).
-    sbuf: Vec<f32>,
+    /// `(preload id, tune)` from the last `SetNextTune`.
+    next_tune: (u64, Tune),
     smart: bool,
     /// A loop wrap re-seeks the decoder; a short starve right after it is not "Buffering".
     loop_wrap_at: Option<Instant>,
@@ -527,7 +533,6 @@ impl Engine {
         let eq = Equalizer::new(rate, ch);
         let crossfeed = Crossfeed::new(rate, ch);
         let effects = Effects::new(rate, ch);
-        let stretch = TimeStretch::new(rate, ch);
         Engine {
             output_device: cfg.output_device.clone(),
             opened_device: out.as_ref().and_then(|o| o.device_id.clone()),
@@ -561,9 +566,7 @@ impl Engine {
             crossfeed,
             effects,
             tune: Tune::default(),
-            stretch,
-            stretching: false,
-            sbuf: Vec::new(),
+            next_tune: (0, Tune::default()),
             smart: false,
             loop_wrap_at: None,
             hint: (0, false),
@@ -628,20 +631,16 @@ impl Engine {
     fn apply_lookahead(&mut self) {
         let ms = self.lookahead_ms();
         if let Some(s) = self.mixer.current_mut() {
-            s.set_lookahead_ms(ms);
+            set_lookahead(s, ms);
         }
         if let Some(s) = self.mixer.next_mut() {
-            s.set_lookahead_ms(ms);
+            set_lookahead(s, ms);
         }
     }
 
     /// Source milliseconds that `frames` output frames stand for at the current speed.
     fn source_ms(&self, frames: u64, rate: u32) -> u64 {
-        let speed = if self.stretching {
-            f64::from(self.tune.speed)
-        } else {
-            1.0
-        };
+        let speed = self.mixer.current().map_or(1.0, |c| c.speed());
         (frames as f64 * 1000.0 * speed / f64::from(rate.max(1))) as u64
     }
 
@@ -757,9 +756,10 @@ impl Engine {
         self.eq.reset();
         self.crossfeed.reset();
         self.effects.reset();
-        self.stretch.reset();
         // The stretcher leaves the path at a flush when nothing asks for it any more.
-        self.stretching = !self.tune.is_identity();
+        if let Some(s) = self.mixer.current_mut() {
+            s.reset();
+        }
         self.produced = 0;
         self.ends.clear();
         self.loop_wraps.clear();
@@ -908,9 +908,10 @@ impl Engine {
         let transition_ms = u64::from(self.crossfade_ms) + 2000;
         if self.state == PlaybackState::Playing
             && self.primes[0].as_ref().is_some_and(|p| p.ready)
-            && current
-                .duration_ms()
-                .is_none_or(|d| d.saturating_sub(current.position_ms()) <= transition_ms)
+            && current.source().duration_ms().is_none_or(|d| {
+                let left = d.saturating_sub(current.source().position_ms());
+                left as f64 / current.speed() <= transition_ms as f64
+            })
             && let Some(prime) = self.primes[0].take()
         {
             self.next_token = self.spawn_load(
@@ -1096,11 +1097,16 @@ impl Engine {
                 }
                 .sanitized();
                 self.tune = tune;
-                self.stretch.set_tune(tune);
-                if !tune.is_identity() && !self.stretching {
-                    self.stretch.reset();
-                    self.stretching = true;
+                if let Some(s) = self.mixer.current_mut() {
+                    s.set_tune(tune);
                 }
+                self.tune_next();
+                self.apply_lookahead();
+            }
+            PlayerCommand::SetNextTune { id, tune } => {
+                self.next_tune = (id, tune.sanitized());
+                self.tune_next();
+                self.apply_lookahead();
             }
             PlayerCommand::SetLoop(range) => {
                 self.set_loop(range.filter(|(a, b)| *b >= a.saturating_add(MIN_LOOP_MS)));
@@ -1117,10 +1123,10 @@ impl Engine {
             PlayerCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
                 if let Some(s) = self.mixer.current_mut() {
-                    s.set_skip_silence(on);
+                    s.source().set_skip_silence(on);
                 }
                 if let Some(s) = self.mixer.next_mut() {
-                    s.set_skip_silence(on);
+                    s.source().set_skip_silence(on);
                 }
             }
             PlayerCommand::FadeOut {
@@ -1152,10 +1158,10 @@ impl Engine {
             PlayerCommand::SetNormalize(on) => {
                 self.normalize = on;
                 if let Some(s) = self.mixer.current_mut() {
-                    s.set_normalize(on);
+                    s.source_mut().set_normalize(on);
                 }
                 if let Some(s) = self.mixer.next_mut() {
-                    s.set_normalize(on);
+                    s.source_mut().set_normalize(on);
                 }
             }
             PlayerCommand::Stop => {
@@ -1231,7 +1237,7 @@ impl Engine {
         let dropped = self.mixer.cancel_crossfade();
         self.pending_seek = id;
         if let Some(s) = self.mixer.current_mut() {
-            s.seek_ms(ms); // asynchronous: failures arrive through the source's failure path
+            s.source_mut().seek_ms(ms); // asynchronous: failures arrive through the source's failure path
         }
         // Ends still queued (the mixer already moved on) come before the new position.
         self.report_pending_ends();
@@ -1251,6 +1257,21 @@ impl Engine {
         if self.mixer.cancel_crossfade() {
             let id = std::mem::take(&mut self.next_id);
             self.emit(PlayerEvent::PreloadDropped { id });
+        }
+    }
+
+    /// What the next track plays with: its own values or, without any, the current ones.
+    fn wanted_next_tune(&self) -> Tune {
+        match self.next_tune {
+            (id, tune) if id != 0 && id == self.next_id => tune,
+            _ => self.tune,
+        }
+    }
+
+    fn tune_next(&mut self) {
+        let tune = self.wanted_next_tune();
+        if let Some(s) = self.mixer.next_mut() {
+            s.set_tune(tune);
         }
     }
 
@@ -1283,12 +1304,13 @@ impl Engine {
                     let p = src.position_ms();
                     src.reconfigure(rate, ch, p);
                 }
-                // After `reconfigure`, which resets the decode-ahead cap.
-                src.set_lookahead_ms(self.lookahead_ms());
                 if is_current {
                     if self.load_start_ms != src.position_ms() {
                         src.seek_ms(self.load_start_ms);
                     }
+                    let mut src = Tuned::new(src, rate, ch, self.tune);
+                    // After `reconfigure`, which resets the decode-ahead cap.
+                    set_lookahead(&mut src, self.lookahead_ms());
                     self.mixer.set_current(Some(src));
                     self.emit(PlayerEvent::Loaded { id: l.id });
                     self.near_end_sent = false;
@@ -1299,6 +1321,8 @@ impl Engine {
                     });
                     self.emit_position();
                 } else {
+                    let mut src = Tuned::new(src, rate, ch, self.wanted_next_tune());
+                    set_lookahead(&mut src, self.lookahead_ms());
                     self.mixer.set_next(Some(src));
                 }
             }
@@ -1346,6 +1370,7 @@ impl Engine {
 
     fn reopen_device(&mut self, failed: bool) {
         let heard = self.heard_position().map(|h| h.0).or(self.device_resume_ms);
+        let old_rate = self.dev_format().0.max(1);
         if failed {
             self.emit(PlayerEvent::DeviceChanged);
             self.out = None;
@@ -1373,18 +1398,19 @@ impl Engine {
                 self.eq.set_format(rate, ch);
                 self.crossfeed.set_format(rate, ch);
                 self.effects.set_format(rate, ch);
-                self.stretch = TimeStretch::new(rate, ch);
-                self.stretch.set_tune(self.tune);
-                self.stretching = !self.tune.is_identity();
                 self.loop_wraps.clear();
                 self.spectrum.set_rate(rate);
                 if let Some(s) = self.mixer.current_mut() {
-                    let p = heard.unwrap_or_else(|| s.position_ms());
-                    s.reconfigure(rate, ch, p);
+                    let p = heard.unwrap_or_else(|| s.source().position_ms());
+                    s.source_mut().reconfigure(rate, ch, p);
+                    s.set_format(rate, ch);
                 }
                 if let Some(s) = self.mixer.next_mut() {
-                    let p = s.position_ms();
-                    s.reconfigure(rate, ch, p);
+                    // What was stretched ahead is decoded again.
+                    let held = (s.held_source_frames() * 1000.0 / f64::from(old_rate)) as u64;
+                    let p = s.source().position_ms().saturating_sub(held);
+                    s.source_mut().reconfigure(rate, ch, p);
+                    s.set_format(rate, ch);
                 }
                 // `reconfigure` resets the decode-ahead cap: restore the smart-transition one.
                 self.apply_lookahead();
@@ -1409,7 +1435,7 @@ impl Engine {
             None if self.headless => (0, 48_000),
             None => return None,
         };
-        let duration = cur.duration_ms();
+        let duration = cur.source().duration_ms();
         // A loop wrap still in the queue: audio before it is the end of the previous lap.
         if let Some(&(boundary, b)) = self.loop_wraps.front() {
             let post = self.produced.saturating_sub(boundary);
@@ -1420,13 +1446,10 @@ impl Engine {
                 ));
             }
         }
-        let lag_ms = if self.stretching {
-            (self.stretch.lag_source_frames() * 1000.0 / f64::from(rate.max(1))) as u64
-        } else {
-            0
-        };
+        let lag_ms = (cur.held_source_frames() * 1000.0 / f64::from(rate.max(1))) as u64;
         Some((
-            cur.position_ms()
+            cur.source()
+                .position_ms()
                 .saturating_sub(self.source_ms(queued, rate))
                 .saturating_sub(lag_ms),
             duration,
@@ -1450,54 +1473,43 @@ impl Engine {
         self.mixer
             .set_next_gapless(self.smart && self.next_id != 0 && self.hint == (self.next_id, true));
 
-        // Speed / pitch: what the stretcher already holds goes first; the mixer is asked only
-        // for the source frames still missing.
-        let stretching = self.stretching;
-        let mut stretched = 0;
-        let mut want_in = frames;
-        if stretching {
-            self.sbuf.resize(frames * ch, 0.0);
-            stretched = self.stretch.pull(&mut self.sbuf[..frames * ch]);
-            want_in = if stretched >= frames {
-                0
-            } else {
-                let speed = f64::from(self.tune.speed);
-                (((frames - stretched) as f64 * speed).ceil() as usize + 8)
-                    .min(self.stretch.input_space())
-                    .min(MIX_FRAMES * 2)
-            };
-        }
-
-        // A-B loop: stop mixing exactly at B, then jump the decoder back to A. Audio already
-        // queued keeps playing, so the loop has no gap (when the decoder is quick enough).
-        if want_in > 0
-            && let Some((a, b)) = self.loop_ab
-            && !self.mixer.is_fading()
-            && let Some(cur) = self.mixer.current_mut()
-        {
-            match loop_step(cur.position_ms(), b, out.rate) {
-                LoopStep::Wrap => {
-                    cur.seek_ms(a);
-                    self.loop_wrap_at = Some(Instant::now());
-                    let pending = if stretching {
-                        (self.stretch.lag_source_frames() / f64::from(self.tune.speed)) as u64
-                    } else {
-                        0
-                    };
-                    self.loop_wraps.push_back((self.produced + pending, b));
+        // A-B loop: stop reading exactly at B, then jump the decoder back to A. Audio already
+        // queued (also inside the stretcher) keeps playing, so the loop has no gap (when the
+        // decoder is quick enough).
+        let mut want = frames;
+        let fading = self.mixer.is_fading();
+        if let Some(cur) = self.mixer.current_mut() {
+            let mut limit = None;
+            if let Some((a, b)) = self.loop_ab
+                && !fading
+            {
+                match loop_step(cur.source().position_ms(), b, out.rate) {
+                    LoopStep::Wrap => {
+                        cur.source_mut().seek_ms(a);
+                        self.loop_wrap_at = Some(Instant::now());
+                        self.loop_wraps
+                            .push_back((self.produced + cur.held_output_frames(), b));
+                    }
+                    LoopStep::Limit(frames) => limit = Some(frames),
+                    LoopStep::Free => {}
                 }
-                LoopStep::Limit(frames) => want_in = want_in.min(frames),
-                LoopStep::Free => {}
             }
+            if cur.is_stretching() {
+                cur.set_limit(limit);
+                cur.pump();
+            } else if let Some(frames) = limit {
+                want = want.min(frames);
+            }
+        }
+        if let Some(next) = self.mixer.next_mut() {
+            next.pump();
         }
 
         let had_next = self.mixer.has_next();
-        let res = if want_in > 0 {
-            self.buf.resize(want_in * ch, 0.0);
-            self.mixer.mix(&mut self.buf)
-        } else {
-            MixResult::default()
-        };
+        self.buf.resize(want * ch, 0.0);
+        let mut res = self.mixer.mix(&mut self.buf);
+        // Short only because the loop end was reached: the next round jumps back to A.
+        res.starved &= !self.mixer.current().is_some_and(|c| c.at_limit());
         if self.mixer.take_crossfade_started() && self.next_id != 0 {
             let _ = self
                 .ev_tx
@@ -1526,24 +1538,13 @@ impl Engine {
         };
         if took_over != 0 {
             self.stream_id = took_over;
-        }
-        let samples = if stretching {
-            if res.samples > 0 {
-                self.stretch.push(&self.buf[..res.samples]);
+            self.next_tune = (0, Tune::default());
+            if let Some(cur) = self.mixer.current() {
+                self.tune = cur.tune();
             }
-            let more = self
-                .stretch
-                .pull(&mut self.sbuf[stretched * ch..frames * ch]);
-            (stretched + more) * ch
-        } else {
-            res.samples
-        };
-        let written = samples / ch;
-        let data = if stretching {
-            &mut self.sbuf[..samples]
-        } else {
-            &mut self.buf[..samples]
-        };
+        }
+        let written = res.samples / ch;
+        let data = &mut self.buf[..res.samples];
         self.crossfeed.process(data);
         self.effects.process(data);
         self.eq.process(data);
@@ -1743,6 +1744,12 @@ fn loop_step(pos_ms: u64, b_ms: u64, rate: u32) -> LoopStep {
     }
 }
 
+/// Decode-ahead is source time: a faster track needs proportionally more of it.
+fn set_lookahead(s: &mut Tuned<TrackSource>, ms: u32) {
+    let ms = (f64::from(ms) * s.speed().max(1.0)) as u32;
+    s.source_mut().set_lookahead_ms(ms);
+}
+
 /// The handover found no playable next track: it was still opening (`next_pending`) or it was
 /// open but had no PCM yet (dropped by the mixer). The core then loads the next track normally.
 fn preload_missed(res: &MixResult, has_current: bool, next_pending: bool) -> bool {
@@ -1844,27 +1851,24 @@ mod tests {
 
     #[test]
     fn tune_engages_the_stretcher_and_a_flush_releases_it_at_the_identity() {
-        let (_cmd_tx, cmd_rx) = unbounded();
-        let (ev_tx, _ev_rx) = unbounded();
-        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
-        e.headless = true;
-        assert!(!e.stretching);
-        e.handle(PlayerCommand::SetTune {
-            speed: 1.25,
-            pitch_semitones: 0.0,
-            preserve_pitch: true,
-        });
-        assert!(e.stretching);
+        let (mut e, _rx, _srv) = headless_with_current();
+        let set = |e: &mut Engine, speed: f32| {
+            e.handle(PlayerCommand::SetTune {
+                speed,
+                pitch_semitones: 0.0,
+                preserve_pitch: true,
+            });
+        };
+        let stretching = |e: &Engine| e.mixer.current().unwrap().is_stretching();
+        assert!(!stretching(&e));
+        set(&mut e, 1.25);
+        assert!(stretching(&e));
         // Back to normal: the stretcher stays in the path (cutting it mid-stream would click)…
-        e.handle(PlayerCommand::SetTune {
-            speed: 1.0,
-            pitch_semitones: 0.0,
-            preserve_pitch: true,
-        });
-        assert!(e.stretching);
+        set(&mut e, 1.0);
+        assert!(stretching(&e));
         // …until a flush (seek, load) restarts the stream.
         e.flush_output();
-        assert!(!e.stretching);
+        assert!(!stretching(&e));
         // Out-of-range values are clamped.
         e.handle(PlayerCommand::SetTune {
             speed: 9.0,
@@ -1873,6 +1877,45 @@ mod tests {
         });
         assert_eq!(e.tune.speed, 2.0);
         assert_eq!(e.tune.pitch_semitones, -6.0);
+    }
+
+    #[test]
+    fn the_next_track_gets_its_own_speed_or_the_current_one() {
+        let (mut e, _rx, _srv) = headless_with_current();
+        let (mut next, _rx2, _srv2) = headless_with_current();
+        let speed = |v: f32| Tune {
+            speed: v,
+            ..Tune::default()
+        };
+        let set = |e: &mut Engine, v: f32| {
+            e.handle(PlayerCommand::SetTune {
+                speed: v,
+                pitch_semitones: 0.0,
+                preserve_pitch: true,
+            });
+        };
+        e.next_id = 7;
+        set(&mut e, 1.5);
+        assert_eq!(e.wanted_next_tune(), speed(1.5), "no values of its own");
+        // Values for a preload that is not the next one are ignored.
+        e.handle(PlayerCommand::SetNextTune {
+            id: 6,
+            tune: speed(0.5),
+        });
+        assert_eq!(e.wanted_next_tune(), speed(1.5));
+        // The preloaded source is open and waits for the handover.
+        e.mixer.set_next(next.mixer.take_current());
+        e.handle(PlayerCommand::SetNextTune {
+            id: 7,
+            tune: speed(0.75),
+        });
+        assert_eq!(e.mixer.next_mut().unwrap().tune(), speed(0.75));
+        // The current track's slider does not touch it any more.
+        set(&mut e, 2.0);
+        assert_eq!(e.mixer.next_mut().unwrap().tune(), speed(0.75));
+        assert_eq!(e.mixer.current().unwrap().tune(), speed(2.0));
+        // A loaded track starts with the last `SetTune`.
+        assert_eq!(e.tune, speed(2.0));
     }
 
     #[test]
@@ -1925,7 +1968,8 @@ mod tests {
             },
         )
         .expect("open fixture");
-        e.mixer.set_current(Some(src));
+        e.mixer
+            .set_current(Some(Tuned::new(src, 48_000, 2, Tune::default())));
         e.state = PlaybackState::Playing;
         (e, ev_rx, srv)
     }
@@ -2120,12 +2164,12 @@ mod tests {
         wait_loaded(&mut e);
         assert!(e.mixer.current().is_some());
         assert_eq!(e.state, PlaybackState::Playing);
-        let dur = e.mixer.current().unwrap().duration_ms().unwrap();
+        let dur = e.mixer.current().unwrap().source().duration_ms().unwrap();
         assert!((1450..=1550).contains(&dur), "duration {dur}");
 
         // Seek.
         e.handle(PlayerCommand::Seek(900));
-        assert_eq!(e.mixer.current().unwrap().position_ms(), 900);
+        assert_eq!(e.mixer.current().unwrap().source().position_ms(), 900);
 
         // Preload: ready at once (nothing to warm), opened at the handover.
         e.handle(PlayerCommand::Preload {
@@ -2231,14 +2275,14 @@ mod tests {
                 wait_loaded(&mut e);
             }
         }
-        assert_eq!(e.mixer.current().unwrap().position_ms(), 0);
+        assert_eq!(e.mixer.current().unwrap().source().position_ms(), 0);
         // A seek for the load that is current is applied and acknowledged with its own id.
         e.handle(PlayerCommand::SeekTracked {
             ms: 900,
             id: 78,
             load: 11,
         });
-        assert_eq!(e.mixer.current().unwrap().position_ms(), 900);
+        assert_eq!(e.mixer.current().unwrap().source().position_ms(), 900);
         let evs: Vec<PlayerEvent> = ev_rx.try_iter().collect();
         assert!(evs.contains(&PlayerEvent::Loaded { id: 11 }), "{evs:?}");
         assert!(

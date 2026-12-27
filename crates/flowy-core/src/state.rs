@@ -232,6 +232,9 @@ pub enum AppCommand {
     ApplyTunePreset(crate::audio_extras::TunePreset),
     /// Speed 1.0, pitch 0, pitch preserved, effect off.
     ResetTune,
+    /// "Bu şarkıda hatırla": the current speed, pitch and pitch-follow become this song's own
+    /// (on), or are forgotten and the general values return (off). Persisted per song.
+    SetSongTune(bool),
     /// "Hızı ve efekti hatırla": speed, pitch and effect survive a restart. Persisted.
     SetRememberTune(bool),
     /// Sets loop point A (B) to the current playback position. Both set: the engine loops
@@ -553,6 +556,8 @@ pub struct AudioSettings {
     pub crossfeed: flowy_audio::CrossfeedLevel,
     pub smart_transitions: bool,
     pub tune: flowy_audio::Tune,
+    /// The playing song has its own remembered speed and pitch.
+    pub song_tune: bool,
     pub effect: flowy_audio::Effect,
     pub remember_tune: bool,
     pub loop_a_ms: Option<u64>,
@@ -570,6 +575,7 @@ impl Default for AudioSettings {
             crossfeed: flowy_audio::CrossfeedLevel::Off,
             smart_transitions: false,
             tune: flowy_audio::Tune::default(),
+            song_tune: false,
             effect: flowy_audio::Effect::default(),
             remember_tune: false,
             loop_a_ms: None,

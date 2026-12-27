@@ -397,6 +397,8 @@ pub struct AudioView {
     pub pitch: f32,
     pub preserve_pitch: bool,
     pub remember_tune: bool,
+    /// Çalan şarkının kendi hızı/tonu var.
+    pub song_tune: bool,
     pub effect: i32,
     pub effect_amount: f32,
     /// Etkin kısayol: 0 yok, 1 "Yavaş + reverb", 2 "Hızlı".
@@ -422,6 +424,7 @@ pub fn view_of(s: &AudioSettings) -> AudioView {
         pitch: s.tune.pitch_semitones,
         preserve_pitch: s.tune.preserve_pitch,
         remember_tune: s.remember_tune,
+        song_tune: s.song_tune,
         effect: i32::from(s.effect.kind.index()),
         effect_amount: s.effect.amount,
         tune_preset: TunePreset::matching(&s.tune, &s.effect)
@@ -560,12 +563,12 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_pitch_text(format_pitch(v.pitch).into());
     st.set_preserve_pitch(v.preserve_pitch);
     st.set_remember_tune(v.remember_tune);
-    st.set_tuned(
-        flowy_audio::snap_speed(v.speed) != 1.0
-            || flowy_audio::snap_pitch(v.pitch) != 0.0
-            || !v.preserve_pitch
-            || v.effect != 0,
-    );
+    let speed_tuned = flowy_audio::snap_speed(v.speed) != 1.0
+        || flowy_audio::snap_pitch(v.pitch) != 0.0
+        || !v.preserve_pitch;
+    st.set_tuned(speed_tuned || v.effect != 0 || v.song_tune);
+    st.set_song_tune(v.song_tune);
+    st.set_song_tune_offered(speed_tuned || v.song_tune);
     st.set_effect(v.effect);
     st.set_effect_amount(v.effect_amount);
     st.set_effect_text(format!("%{:.0}", v.effect_amount * 100.0).into());
@@ -721,6 +724,7 @@ pub fn install(ui: &AppWindow) {
     st.on_set_speed(|v| with_shell(|sh| sh.send(AppCommand::SetSpeed(v))));
     st.on_set_pitch(|v| with_shell(|sh| sh.send(AppCommand::SetPitch(v))));
     st.on_set_preserve_pitch(|on| with_shell(|sh| sh.send(AppCommand::SetPreservePitch(on))));
+    st.on_set_song_tune(|on| with_shell(|sh| sh.send(AppCommand::SetSongTune(on))));
     st.on_set_effect(|i| {
         with_shell(|sh| sh.send(AppCommand::SetEffect(EffectKind::from_index(i64::from(i)))));
     });

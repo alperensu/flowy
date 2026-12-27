@@ -1567,6 +1567,10 @@ msgstr ""
 msgid "Bu şarkı diğer cihazda çalınamaz"
 msgstr "Эту песню нельзя воспроизвести на другом устройстве"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur."
+msgstr "Эта песня всегда играет с этой скоростью и тоном; выключите, чтобы забыть."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu şarkı indirilemez"
 msgstr "Этот трек нельзя скачать"
@@ -1595,9 +1599,21 @@ msgstr "Трек в списке заблокированных; переход 
 msgid "Bu şarkı çalınamadı, sıradakine geçiliyor"
 msgstr "Не удалось воспроизвести трек, переход к следующему"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkıda hatırla"
+msgstr "Запомнить для этой песни"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "Не удалось определить аккорды для этого трека"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı kaydedilemedi"
+msgstr "Не удалось сохранить скорость этой песни"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı unutulamadı"
+msgstr "Не удалось забыть скорость этой песни"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu şarkının sözleri bulunamadı"
@@ -3316,6 +3332,10 @@ msgstr "Грустное"
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve efektler"
 msgstr "Скорость и эффекты"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve ton yalnız bu şarkı için saklanır."
+msgstr "Скорость и тон сохраняются только для этой песни."
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız, efekt ve döngü"

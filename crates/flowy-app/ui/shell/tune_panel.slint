@@ -121,6 +121,22 @@ component TuneContent inherits VerticalLayout {
         on: AudioState.preserve-pitch;
         toggled(v) => { AudioState.set-preserve-pitch(v); }
     }
+    if AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
+        spacing: 2px;
+        TuneToggle {
+            label: @tr("Bu şarkıda hatırla");
+            on: AudioState.song-tune;
+            toggled(v) => { AudioState.set-song-tune(v); }
+        }
+        Text {
+            text: AudioState.song-tune
+                ? @tr("Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur.")
+                : @tr("Hız ve ton yalnız bu şarkı için saklanır.");
+            color: Theme.text-3;
+            font-size: Theme.fs-12;
+            wrap: word-wrap;
+        }
+    }
     TuneToggle {
         label: @tr("Hızı ve efekti hatırla");
         on: AudioState.remember-tune;

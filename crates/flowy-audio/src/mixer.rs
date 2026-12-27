@@ -175,6 +175,12 @@ impl<S: FrameSource> Mixer<S> {
         self.cur.as_mut()
     }
 
+    /// Removes the current source.
+    pub fn take_current(&mut self) -> Option<S> {
+        self.fade = None;
+        self.cur.take()
+    }
+
     pub fn next_mut(&mut self) -> Option<&mut S> {
         self.next.as_mut()
     }

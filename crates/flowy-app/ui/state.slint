@@ -953,6 +953,10 @@ export global AudioState {
     in-out property <string> pitch-text: "0";
     in-out property <bool> preserve-pitch: true;
     in-out property <bool> remember-tune;
+    // Çalan şarkının kendi hızı/tonu var; seçenek hız/ton normalden farklıyken ya da kayıt varken sunulur.
+    in-out property <bool> song-tune;
+    in-out property <bool> song-tune-offered;
+    callback set-song-tune(bool);
     // Efekt: 0 Kapalı, 1 Su altı, 2 Lo-fi, 3 Telefon, 4 Yankı, 5 Reverb, 6 Koro; gücü 0..1.
     in-out property <int> effect;
     in-out property <float> effect-amount: 0.5;

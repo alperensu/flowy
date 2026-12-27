@@ -251,5 +251,25 @@ fn tune_panel(rig: &Rig) {
     rig.shot(360, 780, "efekt-telefon-acik");
     rig.ui.global::<Settings>().set_light_theme(false);
     rig.ui.global::<Phone>().set_active(false);
+
+    // Şarkıya özel hız: seçenek yalnız çalan parça varken ve sunulduğunda.
+    let app = rig.ui.global::<AppState>();
+    let mut now = app.get_now();
+    now.has_track = true;
+    app.set_now(now);
+    a.set_effect(0);
+    a.set_tune_preset(0);
+    a.set_song_tune_offered(false);
+    rig.settle();
+    assert!(rig.find("Bu şarkıda hatırla").is_empty());
+    a.set_song_tune_offered(true);
+    rig.shot(1100, 800, "sarki-hizi-masaustu-kapali");
+    assert!(inside(rig, "Bu şarkıda hatırla"));
+    a.set_song_tune(true);
+    rig.shot(1100, 800, "sarki-hizi-masaustu-acik");
+    rig.ui.global::<Phone>().set_active(true);
+    rig.shot(390, 844, "sarki-hizi-telefon");
+    assert!(inside(rig, "Bu şarkıda hatırla"));
+    rig.ui.global::<Phone>().set_active(false);
     a.set_tune_open(false);
 }

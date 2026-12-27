@@ -1557,6 +1557,10 @@ msgstr ""
 msgid "Bu şarkı diğer cihazda çalınamaz"
 msgstr "Esta canción no se puede reproducir en el otro dispositivo"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur."
+msgstr "Esta canción siempre suena con esta velocidad y tono; al desactivarlo se olvida."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu şarkı indirilemez"
 msgstr "Esta canción no se puede descargar"
@@ -1585,9 +1589,21 @@ msgstr "Esta canción está en la lista de bloqueos; se pasó a la siguiente"
 msgid "Bu şarkı çalınamadı, sıradakine geçiliyor"
 msgstr "No se pudo reproducir esta canción. Pasando a la siguiente."
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkıda hatırla"
+msgstr "Recordar en esta canción"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "No se pudieron obtener los acordes de esta canción"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı kaydedilemedi"
+msgstr "No se pudo guardar la velocidad de esta canción"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı unutulamadı"
+msgstr "No se pudo olvidar la velocidad de esta canción"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu şarkının sözleri bulunamadı"
@@ -3304,6 +3320,10 @@ msgstr "Melancólico"
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve efektler"
 msgstr "Velocidad y efectos"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve ton yalnız bu şarkı için saklanır."
+msgstr "La velocidad y el tono se guardan solo para esta canción."
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız, efekt ve döngü"

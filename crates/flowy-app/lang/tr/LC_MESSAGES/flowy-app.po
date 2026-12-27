@@ -1547,6 +1547,10 @@ msgstr "Bu şarkı bilgisayardaki listeye eklenemez"
 msgid "Bu şarkı diğer cihazda çalınamaz"
 msgstr "Bu şarkı diğer cihazda çalınamaz"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur."
+msgstr "Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu şarkı indirilemez"
 msgstr "Bu şarkı indirilemez"
@@ -1575,9 +1579,21 @@ msgstr "Bu şarkı çalma engeli listesinde; sıradakine geçildi"
 msgid "Bu şarkı çalınamadı, sıradakine geçiliyor"
 msgstr "Bu şarkı çalınamadı, sıradakine geçiliyor"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkıda hatırla"
+msgstr "Bu şarkıda hatırla"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "Bu şarkının akorları çıkarılamadı"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı kaydedilemedi"
+msgstr "Bu şarkının hızı kaydedilemedi"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı unutulamadı"
+msgstr "Bu şarkının hızı unutulamadı"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu şarkının sözleri bulunamadı"
@@ -3292,6 +3308,10 @@ msgstr "Hüzünlü"
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve efektler"
 msgstr "Hız ve efektler"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve ton yalnız bu şarkı için saklanır."
+msgstr "Hız ve ton yalnız bu şarkı için saklanır."
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız, efekt ve döngü"
