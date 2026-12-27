@@ -467,9 +467,25 @@ fn runs_text(v: &serde_json::Value) -> String {
         .collect()
 }
 
+// Bozuk ya da aşırı büyük bir yanıt arayüzü ve kaydı şişirmesin. Gerçek sayfa 100 yayın ve
+// yarım MB dolayındadır.
+const MAX_RELEASE_BODY: usize = 8 << 20;
+const MAX_RELEASE_ITEMS: usize = 500;
+const MAX_RELEASE_TEXT: usize = 300;
+const MAX_RELEASE_ID: usize = 128;
+const MAX_RELEASE_URL: usize = 2048;
+const MAX_RELEASE_THUMBS: usize = 16;
+const MAX_RELEASE_TOKEN: usize = 16 << 10;
+
+/// En çok `MAX_RELEASE_TEXT` karakter (bayt değil: harf ortadan bölünmez).
+fn short_text(v: &serde_json::Value) -> String {
+    runs_text(v).chars().take(MAX_RELEASE_TEXT).collect()
+}
+
 /// Diskografi yanıtını (İngilizce istenmiş) çözer. Yalnız kaynağın verdiği tür ve yıl
 /// yazılır; tanınmayan alan boş kalır. Izgara yoksa (YouTube hatayı 200 ile ileti olarak
-/// döndürür) sonuç "yayın yok" değil hatadır.
+/// döndürür) ya da öğeler tanınmıyorsa sonuç "yayın yok" değil hatadır; boş ve devamsız
+/// ızgara ise listenin bittiğini söyler.
 pub fn parse_release_page(
     raw: &str,
     artist_id: &str,
@@ -477,14 +493,23 @@ pub fn parse_release_page(
     artist_name: Option<&str>,
 ) -> Result<ReleasePage, ProviderError> {
     let bad = |m: &str| ProviderError::new(ErrorKind::Other, m.to_string());
+    if raw.len() > MAX_RELEASE_BODY {
+        return Err(bad("diskografi yanıtı çok büyük"));
+    }
     let v: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| bad(&format!("diskografi yanıtı çözülemedi: {e}")))?;
     let grid = find_node(&v, "gridRenderer")
         .or_else(|| find_node(&v, "gridContinuation"))
         .ok_or_else(|| bad("diskografi yanıtında yayın listesi yok"))?;
+    let items = grid["items"]
+        .as_array()
+        .ok_or_else(|| bad("diskografi listesinin yapısı tanınmadı"))?;
+    if items.len() > MAX_RELEASE_ITEMS {
+        return Err(bad("diskografi sayfasında çok fazla yayın var"));
+    }
     let name = artist_name
         .map(str::to_string)
-        .unwrap_or_else(|| runs_text(&v["header"]["musicHeaderRenderer"]["title"]));
+        .unwrap_or_else(|| short_text(&v["header"]["musicHeaderRenderer"]["title"]));
     let artists = if name.is_empty() {
         vec![]
     } else {
@@ -493,28 +518,34 @@ pub fn parse_release_page(
             name: name.clone(),
         }]
     };
-    let releases: Vec<AlbumSummary> = grid["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let releases: Vec<AlbumSummary> = items
+        .iter()
         .filter_map(|i| release_item(&i["musicTwoRowItemRenderer"], &artists))
         .collect();
-    if releases.is_empty() && artist_name.is_some() {
-        return Err(bad("diskografinin sonraki sayfası boş geldi"));
-    }
     let next = find_node(&grid["continuations"], "nextContinuationData")
         .and_then(|c| c["continuation"].as_str())
-        .map(|c| {
-            ReleaseToken {
-                visitor: v["responseContext"]["visitorData"]
-                    .as_str()
-                    .unwrap_or(visitor)
-                    .to_string(),
-                continuation: c.to_string(),
-                artist: name,
-            }
-            .encode()
-        });
+        .filter(|c| !c.is_empty());
+    if next.is_some_and(|c| c.len() > MAX_RELEASE_TOKEN) {
+        return Err(bad("diskografinin devam belirteci çok uzun"));
+    }
+    if releases.is_empty() {
+        let known = |i: &serde_json::Value| release_id(&i["musicTwoRowItemRenderer"]).is_some();
+        if next.is_some() || !items.iter().all(known) {
+            return Err(bad("diskografi sayfasında tanınan yayın yok"));
+        }
+    }
+    let next = next.map(|c| {
+        ReleaseToken {
+            visitor: v["responseContext"]["visitorData"]
+                .as_str()
+                .filter(|s| s.len() <= MAX_RELEASE_TOKEN)
+                .unwrap_or(visitor)
+                .to_string(),
+            continuation: c.to_string(),
+            artist: name,
+        }
+        .encode()
+    });
     Ok(ReleasePage {
         releases,
         next,
@@ -522,10 +553,14 @@ pub fn parse_release_page(
     })
 }
 
+fn release_id(i: &serde_json::Value) -> Option<&str> {
+    i["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()
+}
+
 fn release_item(i: &serde_json::Value, artists: &[ArtistRef]) -> Option<AlbumSummary> {
-    let id = i["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?;
-    let title = runs_text(&i["title"]);
-    if !id.starts_with("MPREb") || title.is_empty() {
+    let id = release_id(i)?;
+    let title = short_text(&i["title"]);
+    if !id.starts_with("MPREb") || id.len() > MAX_RELEASE_ID || title.is_empty() {
         return None;
     }
     let subtitle = runs_text(&i["subtitle"]);
@@ -535,7 +570,13 @@ fn release_item(i: &serde_json::Value, artists: &[ArtistRef]) -> Option<AlbumSum
             "Album" => kind = Some(AlbumKind::Album),
             "EP" => kind = Some(AlbumKind::Ep),
             "Single" => kind = Some(AlbumKind::Single),
-            p if p.len() == 4 => year = p.parse().ok().or(year),
+            p if p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()) => {
+                year = p
+                    .parse()
+                    .ok()
+                    .filter(|y| (1900..=2100).contains(y))
+                    .or(year);
+            }
             _ => {}
         }
     }
@@ -546,11 +587,15 @@ fn release_item(i: &serde_json::Value, artists: &[ArtistRef]) -> Option<AlbumSum
         .flatten()
         .filter_map(|t| {
             Some(Thumbnail {
-                url: t["url"].as_str()?.to_string(),
+                url: t["url"]
+                    .as_str()
+                    .filter(|u| u.len() <= MAX_RELEASE_URL)?
+                    .to_string(),
                 width: px(&t["width"]),
                 height: px(&t["height"]),
             })
         })
+        .take(MAX_RELEASE_THUMBS)
         .collect();
     Some(AlbumSummary {
         provider: PROVIDER_ID.into(),

@@ -673,6 +673,8 @@ pub fn parse_audience_text(text: &str) -> Option<u64> {
         "k" => 1e3,
         "m" => 1e6,
         "b" => 1e9,
+        // "100M+", "250K.": bilinmeyen bitişik ek; sayı tek başına okunursa çok yanlış olur.
+        _ if !glued.is_empty() => return None,
         _ => {
             // Plain integer, optionally grouped with commas ("1,234,567").
             let groups: Vec<&str> = num.split(',').collect();
@@ -705,6 +707,8 @@ mod audience_tests {
             ("Monthly audience: 845", Some(845)),
             ("Monthly audience: 27.2 M", Some(27_200_000)),
             ("27.2M", None),
+            ("Monthly audience: 100M+", None),
+            ("Monthly audience: 250K.", None),
             ("Aylık kitle: 27,2 Mn", None),
             ("Monthly audience: 12,34", None),
             ("Monthly audience: lots", None),

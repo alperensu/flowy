@@ -572,9 +572,84 @@ fn release_error_message_is_not_an_empty_discography() {
     // YouTube hatayı 200 yanıtında ileti olarak döndürür.
     let raw = json!({"contents": {"messageRenderer": {"subtext": "Something went wrong"}}});
     assert!(parse_release_page(&raw.to_string(), "UCa", "v", None).is_err());
-    let empty = json!({"continuationContents": {"gridContinuation": {"items": []}}});
-    assert!(parse_release_page(&empty.to_string(), "UCa", "v", Some("A")).is_err());
     assert!(parse_release_page("{", "UCa", "v", None).is_err());
+}
+
+#[test]
+fn an_empty_last_page_ends_the_list_but_an_unknown_shape_is_an_error() {
+    let page = |grid: serde_json::Value| {
+        let raw = json!({"continuationContents": {"gridContinuation": grid}});
+        parse_release_page(&raw.to_string(), "UCa", "v", Some("A"))
+    };
+    let more = json!([{"nextContinuationData": {"continuation": "D"}}]);
+    let end = page(json!({"items": []})).unwrap();
+    assert!(end.releases.is_empty() && end.next.is_none() && end.ordered);
+    let blank = json!([{"nextContinuationData": {"continuation": ""}}]);
+    let end = page(json!({"items": [], "continuations": blank})).unwrap();
+    assert_eq!(end.next, None);
+    // Boş ama devamı var, öğe listesi yok ya da öğeler tanınmıyor: yarım liste tam sayılmaz.
+    assert!(page(json!({"items": [], "continuations": more})).is_err());
+    assert!(page(json!({})).is_err());
+    assert!(page(json!({"items": [{"yeniTur": {}}]})).is_err());
+}
+
+fn release_json(id: &str, title: &str, year: &str, thumbs: serde_json::Value) -> serde_json::Value {
+    json!({"musicTwoRowItemRenderer": {
+        "title": {"runs": [{"text": title}]},
+        "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": year}]},
+        "thumbnailRenderer": {"x": {"thumbnails": thumbs}},
+        "navigationEndpoint": {"browseEndpoint": {"browseId": id}}}})
+}
+
+#[test]
+fn release_year_is_four_digits_in_a_sane_range() {
+    for (text, want) in [
+        ("2026", Some(2026)),
+        ("1959", Some(1959)),
+        ("+202", None),
+        ("0000", None),
+        ("9999", None),
+        ("٢٠", None),
+    ] {
+        let raw =
+            json!({"gridRenderer": {"items": [release_json("MPREb_1", "A", text, json!([]))]}});
+        let p = parse_release_page(&raw.to_string(), "UCa", "v", None).unwrap();
+        assert_eq!(p.releases[0].year, want, "{text}");
+    }
+}
+
+#[test]
+fn an_oversized_release_page_is_limited() {
+    let thumb = |url: String| json!({"url": url, "width": 1, "height": 1});
+    let page = |items: Vec<serde_json::Value>, token: &str| {
+        let raw = json!({"gridRenderer": {"items": items,
+            "continuations": [{"nextContinuationData": {"continuation": token}}]}});
+        parse_release_page(&raw.to_string(), "UCa", "v", Some("A"))
+    };
+    let mut thumbs = vec![thumb("u".repeat(3000))];
+    thumbs.extend((0..40).map(|i| thumb(format!("https://x/{i}"))));
+    let one = || release_json("MPREb_1", &"ğ".repeat(1000), "2026", json!(thumbs));
+    let long_id = release_json(
+        &format!("MPREb_{}", "x".repeat(200)),
+        "B",
+        "2026",
+        json!([]),
+    );
+    let p = page(vec![one(), long_id], "D").unwrap();
+    assert_eq!(p.releases.len(), 1, "aşırı uzun kimlik atlanır");
+    // Harf ortadan bölünmez.
+    assert_eq!(p.releases[0].title, "ğ".repeat(300));
+    assert_eq!(p.releases[0].thumbnails.len(), 16);
+    assert_eq!(p.releases[0].thumbnails[0].url, "https://x/0");
+    // Kırpılmış liste tam sanılmasın diye bunlar hatadır.
+    assert!(page(vec![one(); 501], "D").is_err());
+    assert!(page(vec![one()], &"d".repeat(20_000)).is_err());
+    let padded = format!(
+        "{}{}",
+        json!({"gridRenderer": {"items": []}}),
+        " ".repeat(9 << 20)
+    );
+    assert!(parse_release_page(&padded, "UCa", "v", None).is_err());
 }
 
 #[test]
