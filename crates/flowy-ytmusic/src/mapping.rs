@@ -529,8 +529,12 @@ pub fn parse_release_page(
         return Err(bad("diskografinin devam belirteci çok uzun"));
     }
     if releases.is_empty() {
-        let known = |i: &serde_json::Value| release_id(&i["musicTwoRowItemRenderer"]).is_some();
-        if next.is_some() || !items.iter().all(known) {
+        // Yalnız yayın olmayan öğe (çalma listesi gibi) bilerek atlanmıştır; okunamayan yayın
+        // "yayını yok" sayılıp kayıtlı listenin üstüne yazılmasın.
+        let skipped = |i: &serde_json::Value| {
+            release_id(&i["musicTwoRowItemRenderer"]).is_some_and(|id| !id.starts_with("MPREb"))
+        };
+        if next.is_some() || !items.iter().all(skipped) {
             return Err(bad("diskografi sayfasında tanınan yayın yok"));
         }
     }
@@ -538,7 +542,7 @@ pub fn parse_release_page(
         ReleaseToken {
             visitor: v["responseContext"]["visitorData"]
                 .as_str()
-                .filter(|s| s.len() <= MAX_RELEASE_TOKEN)
+                .filter(|s| !s.is_empty() && s.len() <= MAX_RELEASE_TOKEN)
                 .unwrap_or(visitor)
                 .to_string(),
             continuation: c.to_string(),

@@ -602,6 +602,33 @@ fn release_json(id: &str, title: &str, year: &str, thumbs: serde_json::Value) ->
 }
 
 #[test]
+fn unreadable_releases_are_an_error_not_an_empty_discography() {
+    let page = |items: Vec<serde_json::Value>| {
+        let raw = json!({"gridRenderer": {"items": items}});
+        parse_release_page(&raw.to_string(), "UCa", "v", None)
+    };
+    let broken = || release_json("MPREb_1", "", "2026", json!([]));
+    let list = || release_json("VLPL1", "Liste", "", json!([]));
+    assert!(page(vec![broken(), broken()]).is_err());
+    assert!(page(vec![broken(), list()]).is_err());
+    // Yalnız çalma listesi: gerçekten yayın yok.
+    assert!(page(vec![list()]).unwrap().releases.is_empty());
+    // Bir bozuk öğe sayfayı düşürmez.
+    let good = release_json("MPREb_2", "A", "2026", json!([]));
+    assert_eq!(page(vec![broken(), good]).unwrap().releases.len(), 1);
+}
+
+#[test]
+fn an_empty_visitor_does_not_replace_the_known_one() {
+    let raw = json!({"responseContext": {"visitorData": ""}, "gridRenderer": {
+        "items": [release_json("MPREb_1", "A", "2026", json!([]))],
+        "continuations": [{"nextContinuationData": {"continuation": "D"}}]}});
+    let p = parse_release_page(&raw.to_string(), "UCa", "bilinen", Some("A")).unwrap();
+    let token: Vec<String> = serde_json::from_str(p.next.as_deref().unwrap()).unwrap();
+    assert_eq!(token[0], "bilinen");
+}
+
+#[test]
 fn release_year_is_four_digits_in_a_sane_range() {
     for (text, want) in [
         ("2026", Some(2026)),
