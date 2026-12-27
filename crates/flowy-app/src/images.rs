@@ -605,35 +605,81 @@ pub const HERO_PHONE_PX: u32 = 2400;
 /// Fotoğrafa gömülü siyah kenar bantları (dört yandan) atılmış alan: (x, y, en, boy). Yoksa
 /// `None`.
 ///
-/// Bant bütün kenar boyunca düz siyaha yakın olmalı ve keskin bir sınırla bitmeli: karanlığa
-/// yavaş yavaş inen konser fotoğrafında sınır yoktur, dokunulmaz. En ya da boy yarının altına
-/// inecekse de kırpılmaz.
+/// Kırpmak için gerçek bir çerçeve dikişi aranır: bant bütün kenar boyunca düz siyahtır, en az
+/// `MIN_BAND` kalındır ve fotoğrafın kenarı boyunca pikseller hep birlikte aydınlanır. Siyah
+/// fonda duran kişide, karanlığa inen konser fotoğrafında ya da kuşkulu durumda dokunulmaz;
+/// karşısında bandı olmayan kenardan daha belirgin bir dikiş beklenir. En ya da boy yarının
+/// altına inecekse de kırpılmaz.
 fn photo_area(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     const BLACK: u8 = 16;
     const LIT: u8 = 40;
-    /// Bant ile fotoğraf arasındaki sıkıştırma geçişi ve ince çerçeve.
-    const EDGE: u32 = 4;
-    let (w, h) = img.dimensions();
-    let peak = |x: u32, y: u32| {
-        let p = img.get_pixel(x, y);
+    const MIN_BAND: usize = 8;
+    /// Dikişin arandığı ve kırpılan pay: sıkıştırma geçişi ve ince çerçeve.
+    const EDGE: usize = 4;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let peak = |x: usize, y: usize| {
+        let p = img.get_pixel(x as u32, y as u32);
         p[0].max(p[1]).max(p[2])
     };
-    let row = |y: u32| (0..w).map(|x| peak(x, y)).max().unwrap_or(0);
-    let col = |x: u32| (0..h).map(|y| peak(x, y)).max().unwrap_or(0);
-    // `line(i)`: kenardan içeri i. sıranın en parlak noktası.
-    let band = |n: u32, line: &dyn Fn(u32) -> u8| {
-        let Some(end) = (0..n / 2).find(|&i| line(i) > BLACK).filter(|&i| i > 0) else {
-            return 0;
-        };
-        let sharp = (end..(end + EDGE).min(n)).any(|i| line(i) > LIT);
-        if sharp { end + EDGE } else { 0 }
-    };
-    let (top, bottom) = (band(h, &row), band(h, &|i| row(h - 1 - i)));
-    let (left, right) = (band(w, &col), band(w, &|i| col(w - 1 - i)));
-    if top + bottom + left + right == 0 || top + bottom > h / 2 || left + right > w / 2 {
+    if w < 4 * MIN_BAND || h < 4 * MIN_BAND {
         return None;
     }
-    Some((left, top, w - left - right, h - top - bottom))
+    // Fotoğrafların çoğunda bant yoktur: dört kenarın kendisi siyah değilse tarama yapılmaz.
+    let dark_row = |y: usize| (0..w).all(|x| peak(x, y) <= BLACK);
+    let dark_col = |x: usize| (0..h).all(|y| peak(x, y) <= BLACK);
+    if !(dark_row(0) || dark_row(h - 1) || dark_col(0) || dark_col(w - 1)) {
+        return None;
+    }
+    // Tek geçişte her satır ve sütunun siyah olmayan ve aydınlık piksel sayısı.
+    let (mut rows, mut cols) = (vec![(0usize, 0usize); h], vec![(0usize, 0usize); w]);
+    for (y, line) in img.as_raw().chunks_exact(4 * w).enumerate() {
+        for (x, p) in line.as_chunks::<4>().0.iter().enumerate() {
+            let v = p[0].max(p[1]).max(p[2]);
+            if v > BLACK {
+                let lit = usize::from(v > LIT);
+                rows[y].0 += 1;
+                rows[y].1 += lit;
+                cols[x].0 += 1;
+                cols[x].1 += lit;
+            }
+        }
+    }
+    let ends = |lines: &[(usize, usize)]| {
+        let from = lines.iter().position(|l| l.0 > 0)?;
+        let to = lines.iter().rposition(|l| l.0 > 0)?;
+        Some((from, lines.len() - 1 - to))
+    };
+    let ((top, bottom), (left, right)) = (ends(&rows)?, ends(&cols)?);
+    // `span`: dikişin boyu (öteki iki bant arası).
+    let cut = |lines: &[(usize, usize)], (a, b): (usize, usize), span: usize| {
+        let (seen, lit) = if a >= MIN_BAND && b >= MIN_BAND {
+            (60, 25)
+        } else {
+            (85, 50)
+        };
+        let share = |n: usize, percent: usize| n * 100 >= span * percent;
+        let seam = |near: &[(usize, usize)]| {
+            near.iter().any(|l| share(l.0, seen)) && near.iter().any(|l| share(l.1, lit))
+        };
+        let n = lines.len();
+        let from = a >= MIN_BAND && seam(&lines[a..(a + EDGE).min(n)]);
+        let to = b >= MIN_BAND && seam(&lines[(n - b).saturating_sub(EDGE)..n - b]);
+        (
+            if from { a + EDGE } else { 0 },
+            if to { b + EDGE } else { 0 },
+        )
+    };
+    let (up, down) = cut(&rows, (top, bottom), w - left - right);
+    let (west, east) = cut(&cols, (left, right), h - top - bottom);
+    if up + down + west + east == 0 || up + down > h / 2 || west + east > w / 2 {
+        return None;
+    }
+    Some((
+        west as u32,
+        up as u32,
+        (w - west - east) as u32,
+        (h - up - down) as u32,
+    ))
 }
 
 fn card_cover(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
@@ -900,7 +946,60 @@ mod tests {
     }
 
     #[test]
+    fn the_real_frame_shape_is_cut() {
+        // Gerçek örneğin ölçüleri (1920x800): yanlarda 308 ve 307, üstte 37, altta 174 px bant;
+        // fotoğrafın sol kenarı alacakaranlık (yarısı seçilir, dörtte biri aydınlık).
+        let framed = gray(1920, 800, |x, y| {
+            if !(308..1613).contains(&x) || !(37..626).contains(&y) {
+                0
+            } else if x < 700 {
+                match (y - 37) * 100 / 589 {
+                    0..35 => 60,
+                    35..72 => 25,
+                    _ => 10,
+                }
+            } else {
+                90
+            }
+        });
+        assert_eq!(photo_area(&framed), Some((312, 41, 1297, 581)));
+    }
+
+    #[test]
     fn dark_photos_and_tiny_pictures_are_left_alone() {
+        // Siyah stüdyo fonu, sağda duran kişi: baş, omuz, gövde.
+        let person = |cx: i64| {
+            move |x: u32, y: u32| {
+                let (dx, y) = ((i64::from(x) - cx).abs(), i64::from(y));
+                let half = match y {
+                    0..40 => 0,
+                    40..200 => 120,
+                    200..300 => 120 + (y - 200) * 5,
+                    _ => 620 + (y - 300) / 2,
+                };
+                if dx < half { 150 } else { 3 }
+            }
+        };
+        assert_eq!(photo_area(&gray(1920, 800, person(1500))), None);
+        assert_eq!(photo_area(&gray(1920, 800, person(960))), None);
+        // Tek parlak piksel sınır değildir.
+        let dot = gray(400, 160, |x, y| if (x, y) == (120, 80) { 255 } else { 0 });
+        assert_eq!(photo_area(&dot), None);
+        // İnce koyu kenar bant değildir.
+        let thin = gray(400, 160, |_, y| if y < 3 { 0 } else { 180 });
+        assert_eq!(photo_area(&thin), None);
+        // Tek yanda bant: yalnız kenarın tamamına yakını aydınlanıyorsa kırpılır.
+        let one = |edge: u32| {
+            gray(400, 160, move |x, y| {
+                if x < 60 || (x < 200 && y >= edge) {
+                    0
+                } else {
+                    180
+                }
+            })
+        };
+        assert_eq!(photo_area(&one(160)), Some((64, 0, 336, 160)));
+        assert_eq!(photo_area(&one(110)), None);
         // Ortada sahne ışığı, kenarlara doğru karanlık: siyah kenarın sınırı yok.
         let stage = gray(400, 160, |x, _| {
             let d = x.abs_diff(200);
