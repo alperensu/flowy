@@ -98,6 +98,11 @@ pub const ALLOWED: &[SettingSpec] = &[
         kind: Kind::Bool,
         description: "Open the lyrics panel automatically when a track starts.",
     },
+    SettingSpec {
+        key: "lyrics_reading",
+        kind: Kind::Bool,
+        description: "Show Japanese, Korean and Chinese lyrics in Latin letters under each line.",
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -226,6 +231,7 @@ mod tests {
             ("language", json!("pt-BR")),
             ("show_smart_playlists", json!(true)),
             ("lyrics_auto_open", json!(false)),
+            ("lyrics_reading", json!(true)),
         ] {
             assert!(validate(k, &v).is_ok(), "{k} {v}");
         }

@@ -1,0 +1,9 @@
+[package]
+name = "flowy-readings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2 = "1.1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }

@@ -135,6 +135,8 @@ pub mod keys {
     pub const CHORDS_PANEL: &str = "lyrics.chords_panel";
     /// `u8` 0..=2: varsayılan enstrüman (gitar, ukulele, piyano).
     pub const CHORDS_INSTRUMENT: &str = "lyrics.chords_instrument";
+    /// `bool`, varsayılan kapalı: Japonca, Korece ve Çince sözlerin altında Latin harfli okunuş.
+    pub const LYRIC_READING: &str = "lyrics.reading";
     /// `"ask" | "always" | "never"`, varsayılan `"ask"`: çökme/donma raporlarını gönderme.
     pub const CRASH_REPORTS: &str = "privacy.crash_reports";
 
@@ -186,6 +188,7 @@ pub mod keys {
         VOLUME_STEP,
         CHORDS_PANEL,
         CHORDS_INSTRUMENT,
+        LYRIC_READING,
         HOME_SHOW_GENERIC,
         HOME_PERSONALIZE,
         CRASH_REPORTS,

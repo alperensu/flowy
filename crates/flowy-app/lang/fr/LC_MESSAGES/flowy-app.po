@@ -3330,6 +3330,10 @@ msgid "Izgara görünümü"
 msgstr "Affichage en grille"
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
+msgstr "Écrit les paroles japonaises, coréennes et chinoises en lettres latines sous chaque ligne. Calculé sur cet appareil, hors ligne ; peut être approximatif."
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Jöle (varsayılan)"
 msgstr "Gelée (par défaut)"
 
@@ -4550,6 +4554,14 @@ msgstr "Ouvrir le menu de l’élément sélectionné"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Okunuyor: {done} / {total}"
 msgstr "Lecture : {done} / {total}"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "Okunuş"
+msgstr "Prononciation"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Okunuşu göster"
+msgstr "Afficher la prononciation"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Oluştur"

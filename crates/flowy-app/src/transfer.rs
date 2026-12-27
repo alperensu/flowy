@@ -122,6 +122,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::VOLUME_STEP, Rule::OneOfInt(&[2, 5, 10])),
     (keys::CHORDS_PANEL, Rule::Bool),
     (keys::CHORDS_INSTRUMENT, Rule::Int(0, 2)),
+    (keys::LYRIC_READING, Rule::Bool),
     (keys::HOME_SHOW_GENERIC, Rule::Bool),
     (keys::HOME_PERSONALIZE, Rule::Bool),
     (keys::SHARE_FILE_EXPORT, Rule::Bool),

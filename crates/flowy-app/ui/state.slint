@@ -640,6 +640,12 @@ export global NowState {
     in-out property <string> plain;
     // Düz sözler satır satır (Rust 64 KiB / 2000 satırla sınırlar; tek dev metin yerine).
     in-out property <[string]> plain-lines;
+    // Okunuş (Japonca, Korece, Çince → Latin); Rust: src/pages/controller/reading_ctl.rs.
+    // `readings` gösterilen satırlarla aynı sıradadır; okunuşu olmayan satır boştur.
+    in-out property <bool> reading-available;
+    in-out property <bool> reading-on;
+    in-out property <[string]> readings;
+    callback set-reading(bool);
     in-out property <image> art;
     in-out property <bool> has-art;
     in-out property <string> album;
@@ -1140,6 +1146,7 @@ export global SettingsState {
     callback set-waveform(bool);
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
+    callback set-lyric-reading(bool);
     callback set-pause-on-mute(bool);
     callback set-volume-step(int);
     callback set-stats(bool);

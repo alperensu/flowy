@@ -178,6 +178,7 @@ pub struct UiPrefs {
     pub library_density: u32,
     pub chords_panel: bool,
     pub chords_instrument: i32,
+    pub lyric_reading: bool,
 }
 
 /// Pencere zemini ayarı; hiç seçilmediyse "Dengeli" hazır ayarının Mica'sı.
@@ -235,6 +236,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         library_density: library_density(st.get(LIBRARY_DENSITY).unwrap_or(3)),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
         chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
+        lyric_reading: st.get(keys::LYRIC_READING).unwrap_or(false),
     }
 }
 
@@ -295,6 +297,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     let n = ui.global::<crate::NowState>();
     n.set_chords_enabled(p.chords_panel);
     n.set_chord_instrument(p.chords_instrument);
+    n.set_reading_on(p.lyric_reading);
     s.set_preset(Preset::detect(&p.perf).index());
 }
 

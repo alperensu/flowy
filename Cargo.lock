@@ -1736,6 +1736,7 @@ dependencies = [
  "flowy-lrclib",
  "flowy-mcp",
  "flowy-plugin-api",
+ "flowy-readings",
  "flowy-store",
  "flowy-update",
  "flowy-ytmusic",
@@ -1946,6 +1947,14 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "flowy-readings"
+version = "0.5.10"
+dependencies = [
+ "flate2",
+ "icu_normalizer",
 ]
 
 [[package]]

@@ -1009,6 +1009,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "akor gitar ukulele piyano diyagram",
     ),
     e(
+        "lyric-reading",
+        12,
+        "Okunuşu göster",
+        "okunuş telaffuz japonca korece çince romaji pinyin latin harf söz",
+    ),
+    e(
         "track-ratings",
         13,
         "Şarkı puanlarını göster",
