@@ -683,6 +683,25 @@ fn a_changed_list_never_keeps_the_old_layout() {
 }
 
 #[test]
+fn a_replaced_list_is_safe_before_it_is_laid_out() {
+    let mut r = Rig::open(false);
+    r.shelves();
+    r.releases(true, Ok(page(0, 60, None)));
+    r.view(ArtistView::Discography, false);
+    r.scroll(4000.0);
+    let mut d = Discography::default();
+    d.append(page(0, 3, None));
+    r.p.artist.set_disc(d);
+    // Kaydırma ve seçim, yeni diziliş kurulmadan gelebilir.
+    r.p.artist_viewport(4000.0, 600.0);
+    assert!(r.p.artist.shown_rows().is_empty());
+    // Başka sanatçının ana sayfası: öncekinin dizilişi kalmaz.
+    r.p.artist_rearrange(false);
+    r.go("UCbaska", false);
+    assert!(r.p.artist.layout.order.is_empty() && r.p.artist.layout.items.is_none());
+}
+
+#[test]
 fn an_answer_after_leaving_the_artist_is_ignored() {
     let mut r = Rig::open(false);
     r.shelves();
@@ -809,8 +828,8 @@ fn a_refresh_asks_again_for_the_wide_picture_that_failed() {
 #[test]
 fn a_late_wide_picture_does_not_fill_the_small_picture_cache() {
     let mut r = Rig::open(true);
-    r.p.on_thumb(thumb_result(1920, true));
     r.p.art.set_limit(1 << 20);
+    r.p.on_thumb(thumb_result(1920, true));
     let has = |r: &Rig, px| {
         r.p.art
             .map
