@@ -258,9 +258,10 @@ mod tz {
 #[cfg(all(
     unix,
     target_pointer_width = "64",
-    any(target_os = "linux", target_os = "macos")
+    any(target_os = "linux", target_os = "macos", target_os = "android")
 ))]
 mod tz {
+    // glibc, macOS and bionic (64-bit) share this layout and a 64-bit `time_t`.
     use std::ffi::{c_char, c_int, c_long};
 
     #[repr(C)]
@@ -278,7 +279,11 @@ mod tz {
         tm_zone: *const c_char,
     }
 
+    const _: () = assert!(size_of::<Tm>() == 56 && std::mem::offset_of!(Tm, tm_gmtoff) == 40);
+
     unsafe extern "C" {
+        #[cfg(target_os = "android")]
+        fn tzset();
         fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
     }
 
@@ -297,6 +302,13 @@ mod tz {
             tm_gmtoff: 0,
             tm_zone: std::ptr::null(),
         };
+        // `localtime_r` need not look at the zone again: without this a zone changed while the
+        // app runs (travel) could stay unseen. bionic re-reads the system property here.
+        // SAFETY: no arguments; bionic guards its zone state with its own lock.
+        #[cfg(target_os = "android")]
+        unsafe {
+            tzset()
+        };
         // SAFETY: both pointers are valid for the duration of the call.
         let r = unsafe { localtime_r(&now, &mut tm) };
         if r.is_null() {
@@ -306,19 +318,16 @@ mod tz {
     }
 }
 
+// A target without a real branch must not build: a silent 0 once made every phone show UTC.
 #[cfg(not(any(
     windows,
     all(
         unix,
         target_pointer_width = "64",
-        any(target_os = "linux", target_os = "macos")
+        any(target_os = "linux", target_os = "macos", target_os = "android")
     )
 )))]
-mod tz {
-    pub(super) fn offset_min() -> i32 {
-        0
-    }
-}
+compile_error!("flowy-store: this target has no UTC offset implementation (see `mod tz`)");
 
 /// CSV cell: quote-prefixes formula-like text (CSV injection) and applies
 /// RFC 4180 quoting.
