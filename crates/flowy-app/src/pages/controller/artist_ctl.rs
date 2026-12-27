@@ -41,6 +41,22 @@ struct Place {
     filter: i32,
     sort: i32,
     query: SharedString,
+    disco_at: Option<Spot>,
+}
+
+/// Listede ekranın üstündeki yayın ve onun içinde ne kadar inildiği. Liste yeniden kurulurken
+/// (şarkılar daha gelmemiş, yükseklikler başka) aynı yayına dönülür.
+#[derive(Debug, Clone, PartialEq)]
+struct Spot {
+    id: String,
+    down: f32,
+}
+
+/// Geri dönüşte yeri konacak kaydırma: liste daha gelmemiş olabilir.
+#[derive(Debug, Clone)]
+struct Return {
+    y: f32,
+    at: Option<Spot>,
 }
 
 /// Şarkıları gelince yapılacak iş (düğmeye basıldığında daha yüklenmemişti).
@@ -89,6 +105,9 @@ pub(super) struct ArtistCtl {
     layout: Layout,
     y: f32,
     h: f32,
+    /// Geri dönüldü ama liste kalınan yeri daha göstermiyor. Kaydırınca ya da sıra değişince
+    /// düşer.
+    returning: Option<Return>,
     queue: TrackQueue,
     track_tasks: Vec<AbortHandle>,
     book: TrackBook,
@@ -105,6 +124,32 @@ impl ArtistCtl {
             releases: std::mem::replace(&mut self.disc, disc).releases,
             layout: std::mem::take(&mut self.layout),
         }
+    }
+
+    /// Görünen ilk yayın.
+    fn spot(&self) -> Option<Spot> {
+        let Layout { order, tops, .. } = &self.layout;
+        let i = tops.partition_point(|&t| t <= self.y).checked_sub(1)?;
+        let release = &self.disc.releases[*order.get(i)?];
+        Some(Spot {
+            id: release.id.clone(),
+            down: self.y - tops[i],
+        })
+    }
+
+    /// Dönülecek yer şimdiki dizilişte nerede; `true`: yerine konabildi.
+    fn return_to(&self, back: &Return, order: &[usize], tops: &[f32]) -> (f32, bool) {
+        let found = back.at.as_ref().and_then(|s| {
+            let i = order
+                .iter()
+                .position(|&i| self.disc.releases[i].id == s.id)?;
+            Some(tops[i] + s.down.min(tops[i + 1] - tops[i]))
+        });
+        if let Some(y) = found {
+            return (y, true);
+        }
+        let end = (tops.last().copied().unwrap_or(0.0) - self.h).max(0.0);
+        (back.y.min(end), back.at.is_none() && back.y <= end)
     }
 
     /// Ekrandaki sırayla, şarkıları yüklü yayınların düz listedeki satırları.
@@ -177,9 +222,15 @@ impl PagesCtl {
     pub(super) fn artist_leave(&mut self, same_artist: bool) {
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DiscoState>();
+        // Liste gelmeden yeniden çıkılırsa dönülecek yer kaybolmaz.
+        let back = self.artist.returning.take().unwrap_or_else(|| Return {
+            y: d.get_disco_y(),
+            at: self.artist.spot(),
+        });
         let place = Place {
             main_y: d.get_main_y(),
-            disco_y: d.get_disco_y(),
+            disco_y: back.y,
+            disco_at: back.at,
             liked_y: d.get_liked_y(),
             expanded: d.get_expanded(),
             preview: d.get_preview_filter(),
@@ -270,6 +321,7 @@ impl PagesCtl {
                     place.sort = 0;
                     place.query = SharedString::new();
                     place.disco_y = 0.0;
+                    place.disco_at = None;
                 }
                 ArtistView::Liked => place.liked_y = 0.0,
             }
@@ -290,6 +342,11 @@ impl PagesCtl {
         d.set_restore_seq(d.get_restore_seq().wrapping_add(1));
         self.artist.view = view;
         self.artist.y = place.disco_y;
+        self.artist.returning =
+            (view == ArtistView::Discography && place.disco_y > 0.0).then_some(Return {
+                y: place.disco_y,
+                at: place.disco_at,
+            });
         self.artist_publish();
         self.artist_rearrange(false);
         if !opened {
@@ -313,6 +370,14 @@ impl PagesCtl {
         if self.route.0 == Page::Artist {
             self.artist_load();
             self.artist_start_tracks();
+        }
+    }
+
+    /// "Yeniden dene" ağ istemcisini yeniden kuruyor: diskografi de hatada değil, bekliyor.
+    pub(super) fn artist_core_retry(&mut self) {
+        if self.route.0 == Page::Artist {
+            self.artist.page_failed = false;
+            self.artist_publish();
         }
     }
 
@@ -347,9 +412,10 @@ impl PagesCtl {
         });
     }
 
-    pub(super) fn artist_save(&mut self, a: &Artist) {
-        // Geç gelen yanıt başka bir sanatçının notunu silmesin.
-        if self.artist.id == a.summary.id {
+    pub(super) fn artist_save(&mut self, a: &Artist, seq: u64) {
+        // Başka sanatçının ya da önceki ziyaretin geç yanıtı ekrana gelmez; notu da silmez.
+        let current = seq == self.route_gen && self.route.0 == Page::Artist;
+        if current && self.artist.id == a.summary.id {
             self.artist.saved_at = None;
             self.artist_note(false);
         }
@@ -683,6 +749,7 @@ impl PagesCtl {
     /// da eski yer için değil üsttekiler için istenir).
     fn artist_reorder(&mut self) {
         self.artist.y = 0.0;
+        self.artist.returning = None;
         self.artist_rearrange(false);
     }
 
@@ -700,7 +767,7 @@ impl PagesCtl {
             &d.get_query(),
         );
         let tops = a.make_tops(&ui, &order);
-        let mut same = false;
+        let (mut same, mut to) = (false, a.y);
         if let Some(Before {
             releases: old,
             layout,
@@ -720,16 +787,24 @@ impl PagesCtl {
                 &tops,
                 a.y,
             );
-            if (y - a.y).abs() > 0.5 {
-                a.y = y;
-                d.set_disco_y(y);
-                d.set_disco_target(y);
-                d.set_restore_seq(d.get_restore_seq().wrapping_add(1));
-            }
+            to = y;
             if same {
                 a.layout.items = layout.items;
                 a.layout.range = layout.range;
             }
+        }
+        if !order.is_empty()
+            && let Some(back) = a.returning.take()
+        {
+            let (y, done) = a.return_to(&back, &order, &tops);
+            to = y;
+            a.returning = (!done).then_some(back);
+        }
+        if (to - a.y).abs() > 0.5 {
+            a.y = to;
+            d.set_disco_y(to);
+            d.set_disco_target(to);
+            d.set_restore_seq(d.get_restore_seq().wrapping_add(1));
         }
         d.set_shown(order.len() as i32);
         d.set_content_h(tops.last().copied().unwrap_or(0.0));
@@ -745,8 +820,16 @@ impl PagesCtl {
 
     /// Görünür aralık: `y` kaydırma, `h` görünür yükseklik.
     fn artist_viewport(&mut self, y: f32, h: f32) {
-        self.artist.y = y.max(0.0);
-        self.artist.h = h;
+        let a = &mut self.artist;
+        a.h = h;
+        // Liste daha gelmedi: boş sayfanın sıfırı kalınan yerin yerine geçmez.
+        if !a.layout.order.is_empty() {
+            let y = y.max(0.0);
+            if (y - a.y).abs() > 1.0 {
+                a.returning = None;
+            }
+            a.y = y;
+        }
         self.artist_window(false);
     }
 

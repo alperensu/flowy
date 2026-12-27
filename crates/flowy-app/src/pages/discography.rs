@@ -283,8 +283,12 @@ pub fn grid_window(n: usize, cols: usize, cell: f32, y: f32, h: f32, over: f32) 
     if n == 0 || cols == 0 || cell <= 0.0 {
         return 0..0;
     }
-    let first = (((y - over) / cell).floor().max(0.0) as usize * cols).min(n);
-    let last = (((y + h + over) / cell).ceil().max(0.0) as usize * cols).min(n);
+    let first = (((y - over) / cell).floor().max(0.0) as usize)
+        .saturating_mul(cols)
+        .min(n);
+    let last = (((y + h + over) / cell).ceil().max(0.0) as usize)
+        .saturating_mul(cols)
+        .min(n);
     first..last.max(first)
 }
 
@@ -689,6 +693,7 @@ mod tests {
         assert!(mid.contains(&100) && mid.len() < 12, "{mid:?}");
         assert_eq!(window(&tops, 1e9, 800.0, 0.0), 300..300);
         assert_eq!(window(&[0.0], 0.0, 800.0, 0.0), 0..0);
+        assert_eq!(grid_window(10, 3, 0.001, f32::MAX, 800.0, 0.0), 10..10);
         assert_eq!(window(&[], 0.0, 800.0, 0.0), 0..0, "daha dizilmedi");
         assert_eq!(grid_window(300, 5, 200.0, 0.0, 800.0, 0.0), 0..20);
         assert_eq!(grid_window(7, 5, 200.0, 0.0, 800.0, 400.0), 0..7);

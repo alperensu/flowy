@@ -657,7 +657,8 @@ export component ArtistPage inherits Rectangle {
                         DiscoState.preview-changed();
                     }
                 }
-                if DiscoState.status == 2: HorizontalLayout {
+                // Kayıtlı liste dururken yenileme alınamadıysa da söylenir.
+                if DiscoState.status == 2 || DiscoState.page-failed: HorizontalLayout {
                     spacing: 12px;
                     height: 36px;
                     Text {

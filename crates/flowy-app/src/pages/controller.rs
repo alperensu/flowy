@@ -1457,6 +1457,7 @@ impl PagesCtl {
             ui.global::<DetailState>().set_status(0);
         }
         self.detail_waiting = true;
+        self.artist_core_retry();
         f();
         true
     }
@@ -1673,7 +1674,12 @@ impl PagesCtl {
                         // Büyüğü alınamadı (çevrimdışı): her zamanki boy denenir. Kare resim geniş
                         // sanatçı başlığına gerilmez, yuvarlak resme düşülür.
                         if let Some(ui) = self.ui() {
-                            ui.global::<crate::DiscoState>().set_hero(false);
+                            let disco = ui.global::<crate::DiscoState>();
+                            if disco.get_hero() {
+                                // Önceki geniş görsel de yuvarlak resim yerine konmaz.
+                                ui.global::<DetailState>().set_has_art(false);
+                            }
+                            disco.set_hero(false);
                         }
                         self.detail_art_req = (self.detail_art_url.clone(), LARGE_ART_PX);
                         self.request_detail_art();
@@ -1914,6 +1920,8 @@ impl PagesCtl {
             self.detail_source = None;
             self.local_view = None;
             self.detail_shown = None;
+            // Ağı bekleyen önceki sayfaydı; bu sayfanın yüklemesi aşağıda başlar.
+            self.detail_waiting = false;
             self.clear_playlist_selection();
             self.sync_source_active();
         }
@@ -1945,6 +1953,8 @@ impl PagesCtl {
             Page::Library => self.load_library(route.1.as_str()),
             Page::Album | Page::Artist | Page::Playlist => {
                 if !same || self.detail_waiting || ui.global::<DetailState>().get_status() == 2 {
+                    // Bu yükleme karşılar; ağ yine yoksa `load_detail_net` yeniden işaretler.
+                    self.detail_waiting = false;
                     self.load_detail(route.0, &route.1);
                 }
             }
@@ -3855,44 +3865,9 @@ impl PagesCtl {
             .await
             .map_err(|e| e.to_string());
             post_pages(move |p| match res {
-                Ok(raw) => {
-                    p.detail_net_done = seq;
-                    p.detail_net_down = false;
-                    if let RawDetail::Artist(a) = &raw {
-                        p.artist_save(a);
-                    }
-                    let vm = match &raw {
-                        RawDetail::Album(a) => album_vm(a),
-                        RawDetail::Artist(a) => artist_vm(a),
-                        RawDetail::Playlist(x) => playlist_vm(x),
-                    };
-                    p.detail_cache.retain(|(k, _)| *k != (page, id.clone()));
-                    p.detail_cache.push_back(((page, id.clone()), vm.clone()));
-                    if p.detail_cache.len() > DETAIL_CACHE {
-                        p.detail_cache.pop_front();
-                    }
-                    // A downloaded album / list follows its list: what it gained since is
-                    // downloaded too (the core ignores lists that were never downloaded).
-                    if matches!(page, Page::Album | Page::Playlist) {
-                        let kind = if page == Page::Album {
-                            CollectionKind::Album
-                        } else {
-                            CollectionKind::Playlist
-                        };
-                        // An album page holds the whole album; a list page may stop at a
-                        // page limit, so it can only add songs.
-                        p.send_quiet(AppCommand::SyncCollectionDownload {
-                            kind,
-                            id: id.clone(),
-                            tracks: vm.tracks.clone(),
-                            complete: page == Page::Album,
-                        });
-                    }
-                    p.detail_loaded(seq, page, vm);
-                }
+                Ok(raw) => p.detail_arrived(seq, page, id, raw),
                 Err(e) => {
-                    p.detail_net_done = seq;
-                    p.detail_net_down = true;
+                    p.detail_net_settled(seq, true);
                     match fallback.filter(|_| !refresh) {
                         Some((title, t)) => {
                             p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
@@ -3905,6 +3880,50 @@ impl PagesCtl {
                 }
             });
         });
+    }
+
+    /// Ağ yanıt verdi ya da vermedi. Önceki ziyaretin geç yanıtı sayılmaz.
+    fn detail_net_settled(&mut self, seq: u64, down: bool) {
+        if seq == self.route_gen {
+            self.detail_net_done = seq;
+            self.detail_net_down = down;
+        }
+    }
+
+    fn detail_arrived(&mut self, seq: u64, page: Page, id: String, raw: RawDetail) {
+        self.detail_net_settled(seq, false);
+        if let RawDetail::Artist(a) = &raw {
+            self.artist_save(a, seq);
+        }
+        let vm = match &raw {
+            RawDetail::Album(a) => album_vm(a),
+            RawDetail::Artist(a) => artist_vm(a),
+            RawDetail::Playlist(x) => playlist_vm(x),
+        };
+        self.detail_cache.retain(|(k, _)| *k != (page, id.clone()));
+        self.detail_cache
+            .push_back(((page, id.clone()), vm.clone()));
+        if self.detail_cache.len() > DETAIL_CACHE {
+            self.detail_cache.pop_front();
+        }
+        // A downloaded album / list follows its list: what it gained since is
+        // downloaded too (the core ignores lists that were never downloaded).
+        if matches!(page, Page::Album | Page::Playlist) {
+            let kind = if page == Page::Album {
+                CollectionKind::Album
+            } else {
+                CollectionKind::Playlist
+            };
+            // An album page holds the whole album; a list page may stop at a
+            // page limit, so it can only add songs.
+            self.send_quiet(AppCommand::SyncCollectionDownload {
+                kind,
+                id,
+                tracks: vm.tracks.clone(),
+                complete: page == Page::Album,
+            });
+        }
+        self.detail_loaded(seq, page, vm);
     }
 
     fn detail_failed(&mut self, seq: u64, err: &str) {
@@ -4105,29 +4124,36 @@ impl PagesCtl {
         self.set_dl_target(page, id, &vm.title);
         self.sync_source_active();
         let hero = super::artist_hero_art(&vm.artist_thumbs, self.phone_art);
-        if refresh && self.detail_art_url == vm.art_url {
-            // Geniş görsel daha önce alınamadıysa (çevrimdışı) kare resme düşülmüştü: yeniden
-            // istenir. Düşülmediyse görsel ya ekranda ya yoldadır.
-            if hero.as_ref().is_none_or(|h| *h == self.detail_art_req) {
-                return;
-            }
+        let disco = ui.global::<crate::DiscoState>();
+        let (was_wide, wide) = (disco.get_hero(), hero.is_some());
+        let want = if let Some(hero) = hero {
+            hero
+        } else if self.phone_art && page != Page::Artist {
+            super::phone_detail_art(&vm.art_url)
+        } else {
+            (vm.art_url.clone(), LARGE_ART_PX)
+        };
+        // Sanatçıda geniş görsel daha önce alınamamış (kare resme düşülmüş) ya da yeni bilgide
+        // eklenmiş, kaldırılmış olabilir; aynıysa görsel ya ekranda ya yoldadır.
+        if refresh
+            && self.detail_art_url == vm.art_url
+            && (page != Page::Artist || (wide == was_wide && want == self.detail_art_req))
+        {
+            return;
+        }
+        // Tazelemede kapak değiştiyse yenisi gelene kadar eskisi kalır; kare resim geniş
+        // başlığa, geniş görsel yuvarlak resme konmaz.
+        if wide != was_wide {
             d.set_has_art(false);
         }
-        // Tazelemede kapak değiştiyse yenisi gelene kadar eskisi kalır.
         self.detail_art_url = vm.art_url.clone();
-        ui.global::<crate::DiscoState>().set_hero(hero.is_some());
+        disco.set_hero(wide);
         if vm.art_url.is_empty() {
             d.set_has_art(false);
             self.detail_art_req = Default::default();
             return;
         }
-        self.detail_art_req = if let Some(hero) = hero {
-            hero
-        } else if self.phone_art && page != Page::Artist {
-            super::phone_detail_art(&vm.art_url)
-        } else {
-            (vm.art_url, LARGE_ART_PX)
-        };
+        self.detail_art_req = want;
         self.request_detail_art();
     }
 

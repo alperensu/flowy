@@ -537,7 +537,7 @@ fn old_information_is_labelled_and_never_called_the_newest_for_sure() {
     assert_eq!(r.d().get_latest_status(), 1);
     assert!(!r.d().get_latest_certain());
     // Ağ yanıtı gelince not kalkar.
-    r.p.artist_save(&artist("Umay Karan"));
+    r.p.artist_save(&artist("Umay Karan"), r.p.route_gen);
     r.releases(true, Ok(page(0, 24, None)));
     assert!(r.d().get_note().is_empty() && r.d().get_latest_certain());
 }
@@ -583,7 +583,7 @@ fn a_late_answer_for_another_artist_keeps_the_note() {
     r.p.artist_note(true);
     let mut other = artist("Başka");
     other.summary.id = "UCbaska".into();
-    r.p.artist_save(&other);
+    r.p.artist_save(&other, r.p.route_gen);
     assert!(!r.d().get_note().is_empty());
 }
 
@@ -848,4 +848,233 @@ fn hero_ratio_does_not_overflow() {
         height: u32::MAX,
     }];
     assert!(crate::pages::artist_hero_art(&huge, false).is_none());
+}
+
+#[test]
+fn the_square_picture_and_the_wide_one_never_swap_places() {
+    let mut r = Rig::open(false);
+    let show = |r: &mut Rig, wide: bool, square: &str| {
+        let mut a = if wide {
+            wide_artist()
+        } else {
+            artist("Umay Karan")
+        };
+        a.summary.thumbnails.push(flowy_plugin_api::Thumbnail {
+            url: square.into(),
+            width: 540,
+            height: 540,
+        });
+        r.p.detail_loaded(r.p.route_gen, Page::Artist, artist_vm(&a));
+        r.settle();
+    };
+    let has = |r: &Rig| (r.d().get_hero(), r.ui.global::<DetailState>().get_has_art());
+    // Kare resim ekranda; tazelemede hem kare hem geniş görsel yeni geliyor.
+    show(&mut r, false, "https://ornek/kare1");
+    r.p.show_detail_art(Image::default(), None);
+    assert_eq!(has(&r), (false, true));
+    show(&mut r, true, "https://ornek/kare2");
+    assert_eq!(has(&r), (true, false), "kare resim geniş başlığa gerildi");
+    // Geniş görsel geldi; sonraki tazelemede kaldırılmış.
+    r.p.on_thumb(thumb_result(1920, true));
+    assert_eq!(has(&r), (true, true));
+    show(&mut r, true, "https://ornek/kare2");
+    assert_eq!(has(&r), (true, true), "aynı bilgi görseli söndürmez");
+    show(&mut r, false, "https://ornek/kare2");
+    assert_eq!(has(&r), (false, false), "eski geniş görsel kaldı");
+    assert_eq!(r.p.detail_art_req.1, LARGE_ART_PX);
+}
+
+#[test]
+fn a_late_answer_of_an_earlier_visit_keeps_the_note() {
+    let mut r = Rig::open(false);
+    let old = r.p.route_gen;
+    r.go("UCbaska", false);
+    r.go(ID, true);
+    r.shelves();
+    r.p.artist.saved_at = Some(now_ms() / 1000);
+    r.p.artist_note(true);
+    r.p.detail_net_settled(r.p.route_gen, true);
+    let done = r.p.detail_net_done;
+    let jobs = r._jobs.len();
+    let late = || RawDetail::Artist(artist("Umay Karan"));
+    r.p.detail_arrived(old, Page::Artist, ID.into(), late());
+    assert!(!r.d().get_note().is_empty(), "not silindi");
+    assert!(r.p.artist.saved_at.is_some());
+    assert_eq!((r.p.detail_net_done, r.p.detail_net_down), (done, true));
+    assert!(r._jobs.len() > jobs, "yeni bilgi yine kaydedilir");
+    // Bu ziyaretin yanıtı notu kaldırır.
+    r.p.detail_arrived(r.p.route_gen, Page::Artist, ID.into(), late());
+    assert!(r.d().get_note().is_empty() && !r.p.detail_net_down);
+}
+
+/// Ağ istemcisi gelince açık sayfanın depo işleri (yeniden yükleme) sayılır.
+fn jobs_after_connect(r: &mut Rig) -> usize {
+    while r._jobs.try_recv().is_ok() {}
+    r.connect();
+    r._jobs.len()
+}
+
+#[test]
+fn a_page_that_waited_for_the_network_does_not_reload_the_next_one() {
+    fn open(page: Page, id: &str) -> Rig {
+        let mut r = Rig::open(false);
+        r.p.dl.offline = false;
+        // Albüm, ağ istemcisi olmadan açıldı ve onu bekliyor.
+        let go = |r: &mut Rig, page, id: &str| {
+            let s = r.ui.global::<AppState>();
+            s.set_page(page);
+            s.set_route_id(id.into());
+            s.set_nav_back(false);
+            r.p.route_changed();
+            r.settle();
+        };
+        go(&mut r, Page::Album, "MPREbekleyen");
+        let seq = r.p.route_gen;
+        r.p.load_detail_net(seq, Page::Album, "MPREbekleyen".into(), None);
+        assert!(r.p.detail_waiting);
+        go(&mut r, page, id);
+        r
+    }
+    // Test penceresi iş parçacığı başına bir kez kurulabilir.
+    let alone = |f: fn(Page, &str), page, id: &'static str| {
+        std::thread::spawn(move || f(page, id)).join().unwrap();
+    };
+    for (page, id) in [
+        (Page::Artist, "UCbaska"),
+        (Page::Album, "MPREb7"),
+        (Page::Playlist, "PLuzak"),
+        (Page::Playlist, "local:1"),
+        (Page::Playlist, crate::pages::LIKED_ROUTE),
+    ] {
+        // Depo yanıtı yolda: istemci gelince sayfa ikinci kez yüklenmez.
+        let check = |page, id: &str| {
+            let mut r = open(page, id);
+            assert!(!r.p.detail_waiting, "{id}");
+            assert_eq!(jobs_after_connect(&mut r), 0, "{id} iki kez yüklendi");
+        };
+        alone(check, page, id);
+    }
+    for (page, id) in [
+        (Page::Artist, "UCbaska"),
+        (Page::Album, "MPREb7"),
+        (Page::Playlist, "PLuzak"),
+    ] {
+        // Depo yanıtı istemciden önce geldi: sayfa bekler ve bir kez yüklenir.
+        let check = |page, id: &str| {
+            let mut r = open(page, id);
+            r.p.load_detail_net(r.p.route_gen, page, id.into(), None);
+            assert!(r.p.detail_waiting, "{id}");
+            assert_eq!(jobs_after_connect(&mut r), 1, "{id}");
+            r.p.route_changed();
+            assert_eq!(r._jobs.len(), 1, "{id} yeniden yüklendi");
+        };
+        alone(check, page, id);
+    }
+}
+
+#[test]
+fn back_to_a_discography_that_loads_again_keeps_the_place_on_the_desktop() {
+    back_to_a_reloaded_discography(false);
+}
+
+#[test]
+fn back_to_a_discography_that_loads_again_keeps_the_place_on_the_phone() {
+    back_to_a_reloaded_discography(true);
+}
+
+fn back_to_a_reloaded_discography(phone: bool) {
+    let saved = || {
+        let mut d = Discography::default();
+        d.append(page(0, 60, None));
+        d
+    };
+    // `artist_fetch` yanıtı: kayıtlı diskografi yerleşir.
+    let arrive = |r: &mut Rig, d: Discography| {
+        let before = r.p.artist.set_disc(d);
+        r.p.artist_publish();
+        r.p.artist_rearrange_from(Some(before));
+        r.settle();
+    };
+    // Çevrimdışı: diskografi yalnız kayıttan, oturumda tutulmaz.
+    let mut r = Rig::open(phone);
+    arrive(&mut r, saved());
+    r.shelves();
+    r.view(ArtistView::Discography, false);
+    // Üstteki bir yayının şarkıları yüklü: dönüşte yükseklikler başka olacak.
+    r.songs("MPREb0", 1);
+    r.scroll(3000.0);
+    let y = r.d().get_disco_y();
+    assert!(y > 1500.0, "kaymadı: {y}");
+    let name = r
+        .d()
+        .get_items()
+        .iter()
+        .find(|i| i.y > y + 10.0)
+        .unwrap()
+        .card
+        .title
+        .to_string();
+    let seen = r.top_of(&name);
+
+    r.go("UCbaska", false);
+    r.view(ArtistView::Discography, true);
+    assert_eq!(r.d().get_shown(), 0, "liste daha gelmedi");
+    // Gelmeden yeniden çıkıp dönmek de yeri unutturmaz.
+    r.go("UCbaska", false);
+    r.view(ArtistView::Discography, true);
+    arrive(&mut r, saved());
+    r.shelves();
+    let now = r.top_of(&name);
+    assert!((now - seen).abs() < 2.0, "{name}: {seen} yerine {now}");
+    assert!(r.p.artist.returning.is_none());
+
+    // Döndükten sonra kaydırılan yer, gelen taze listeyle geri çekilmez.
+    r.scroll(600.0);
+    let y = r.d().get_disco_y();
+    r.releases(true, Ok(page(0, 60, None)));
+    assert!((r.d().get_disco_y() - y).abs() < 1.0);
+}
+
+#[test]
+fn retrying_the_client_takes_the_discography_out_of_the_error() {
+    let mut r = Rig::open(false);
+    r.p.dl.offline = false;
+    r.p.set_meta_failed();
+    r.view(ArtistView::Discography, false);
+    assert!(r.d().get_page_failed());
+    assert_eq!(r.d().get_status(), 2);
+    r.p.set_core_retry(std::rc::Rc::new(|| {}));
+    r.p.artist_retry();
+    assert_eq!((r.d().get_page_failed(), r.d().get_status()), (false, 0));
+    // Yine kurulamazsa hata geri gelir.
+    r.p.set_meta_failed();
+    assert!(r.d().get_page_failed());
+}
+
+#[test]
+fn a_failed_refresh_of_a_saved_discography_offers_one_retry() {
+    let mut r = Rig::open(false);
+    let mut d = Discography::default();
+    d.append(page(0, 24, None));
+    r.p.artist.set_disc(d);
+    r.shelves();
+    let buttons = |r: &Rig, y: f32| {
+        r.d().set_main_y(y);
+        r.d().set_restore_seq(r.d().get_restore_seq() + 1);
+        r.settle();
+        ElementHandle::find_by_accessible_label(&r.ui, "Yeniden dene")
+            .filter(|e| {
+                e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+            })
+            .count()
+    };
+    assert_eq!(buttons(&r, 900.0), 0);
+    r.releases(true, Err("ağ yok".into()));
+    assert_eq!(r.d().get_status(), 1, "kayıtlı liste duruyor");
+    assert_eq!(buttons(&r, 900.0), 1);
+    // Çevrimdışı notu varken yalnız onun düğmesi kalır.
+    r.p.artist.saved_at = Some(now_ms() / 1000);
+    r.p.artist_note(true);
+    r.settle();
+    assert_eq!((buttons(&r, 0.0), buttons(&r, 900.0)), (1, 0));
 }
