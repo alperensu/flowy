@@ -18,6 +18,10 @@ struct Rig {
     _jobs: crossbeam_channel::Receiver<crate::StoreJob>,
     /// `connect` ile kurulan, hiç sürülmeyen çalışma zamanı.
     _net: Option<(tokio::runtime::Runtime, tempfile::TempDir)>,
+    /// Listenin bildirdiği kaydırmalar; `run` uygulamadaki gibi işler.
+    told: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
+    /// Sayfa ızgara ölçülerini bildirdi (`measured`).
+    measured: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 fn release(i: usize, year: u16, kind: AlbumKind) -> AlbumSummary {
@@ -104,11 +108,21 @@ impl Rig {
         let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
         // Ağ istemcisi yok; şarkı istekleri depoya düşer ve yanıtları elle verilir.
         p.dl.offline = true;
+        let told = std::rc::Rc::<std::cell::RefCell<Vec<(f32, f32)>>>::default();
+        let tell = told.clone();
+        ui.global::<DiscoState>()
+            .on_viewport(move |y, h| tell.borrow_mut().push((y, h)));
+        let measured = std::rc::Rc::new(std::cell::Cell::new(false));
+        let tell = measured.clone();
+        ui.global::<DiscoState>()
+            .on_measured(move || tell.set(true));
         let mut r = Rig {
             ui,
             p,
             _jobs: jobs,
             _net: None,
+            told,
+            measured,
         };
         r.go(ID, false);
         r
@@ -188,6 +202,59 @@ impl Rig {
         // Uygulamada `viewport` geri çağrısı bunu yapar.
         self.p.artist_viewport(self.d().get_disco_y(), 600.0);
         self.settle();
+    }
+
+    /// Uygulamadaki gibi: listenin her bildirimi, gerçek yüksekliğiyle, hemen işlenir.
+    fn run(&mut self) {
+        for _ in 0..8 {
+            mock_elapsed_time(Duration::from_millis(60));
+            if self.measured.take() {
+                self.p.artist_rearrange(true);
+            }
+            let told: Vec<_> = self.told.borrow_mut().drain(..).collect();
+            for (y, h) in told {
+                self.p.artist_viewport(y, h);
+            }
+        }
+    }
+
+    /// Yalnız fare tekerleği; konumu Rust'a listenin kendisi bildirir.
+    fn wheel(&mut self, down: f32) {
+        let s = self.ui.window().size();
+        self.ui
+            .window()
+            .dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(s.width as f32 / 2.0, s.height as f32 * 0.6),
+                delta_x: 0.0,
+                delta_y: -down,
+            });
+        self.run();
+    }
+
+    /// Kayıtlı diskografi yerleşir (`artist_fetch` yanıtı).
+    fn saved(&mut self, releases: Vec<AlbumSummary>) {
+        let mut d = Discography::default();
+        d.append(ReleasePage {
+            releases,
+            next: None,
+            ordered: true,
+        });
+        let before = self.p.artist.set_disc(d);
+        self.p.artist_publish();
+        self.p.artist_rearrange_from(Some(before));
+        self.run();
+    }
+
+    /// Pencerede gerçekten görünen yayınlar ve üst kenarları.
+    fn on_screen(&self) -> Vec<(String, f32)> {
+        let h = self.ui.window().size().height as f32;
+        self.names()
+            .into_iter()
+            .filter_map(|n| {
+                let y = self.label(&n)?.absolute_position().y;
+                (y > 0.0 && y < h).then_some((n, y))
+            })
+            .collect()
     }
 
     /// Popüler şarkıların altındaki bölümleri görünür alana getirir (görünmeyen öğe sorguda çıkmaz).
@@ -1077,4 +1144,155 @@ fn a_failed_refresh_of_a_saved_discography_offers_one_retry() {
     r.p.artist_note(true);
     r.settle();
     assert_eq!((buttons(&r, 0.0), buttons(&r, 900.0)), (1, 0));
+}
+
+/// Diskografide aşağı inilir, başka sanatçıya gidilip geri dönülür; liste daha gelmemiştir.
+/// Çıkmadan önce ekranda görünenler de döndürülür.
+fn leave_and_come_back(phone: bool, grid: bool) -> (Rig, Vec<(String, f32)>) {
+    let mut r = Rig::open(phone);
+    r.saved(page(0, 120, None).releases);
+    r.shelves();
+    r.d().set_grid(grid);
+    r.view(ArtistView::Discography, false);
+    r.run();
+    r.wheel(3030.0);
+    let seen = r.on_screen();
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|(n, _)| n != "Yayın 000"), "kaymadı");
+    r.go("UCbaska", false);
+    r.run();
+    r.view(ArtistView::Discography, true);
+    r.run();
+    assert_eq!(r.d().get_shown(), 0, "liste daha gelmedi");
+    (r, seen)
+}
+
+/// Yükseklikler hiç değişmese de (şarkı yüklenmemiş) liste gerçekten eski yerine iner.
+fn back_shows_the_same_screen(phone: bool, grid: bool) {
+    let (mut r, seen) = leave_and_come_back(phone, grid);
+    r.saved(page(0, 120, None).releases);
+    assert_eq!(r.on_screen(), seen);
+    assert!(r.p.artist.returning.is_none());
+}
+
+#[test]
+fn back_shows_the_same_screen_in_the_list_on_the_desktop() {
+    back_shows_the_same_screen(false, false);
+}
+
+#[test]
+fn back_shows_the_same_screen_in_the_grid_on_the_desktop() {
+    back_shows_the_same_screen(false, true);
+}
+
+#[test]
+fn back_shows_the_same_screen_in_the_list_on_the_phone() {
+    back_shows_the_same_screen(true, false);
+}
+
+#[test]
+fn back_shows_the_same_screen_in_the_grid_on_the_phone() {
+    back_shows_the_same_screen(true, true);
+}
+
+#[test]
+fn back_to_a_grid_with_a_new_release_keeps_the_offset_inside_the_row() {
+    let (mut r, seen) = leave_and_come_back(false, true);
+    let place = r.p.artist.returning.clone().unwrap().at.unwrap();
+    assert!(place.down > 5.0, "{place:?}");
+    // Bir yeni yayın her kartı bir ileri iter: satırın son kartı sonraki satırın başına geçer.
+    let mut now = vec![release(500, 2027, AlbumKind::Single)];
+    now.extend(page(0, 120, None).releases);
+    r.saved(now);
+    // Kartlar bir kaydı ama satırlar ekranda aynı yükseklikte duruyor.
+    let tops = |v: &[(String, f32)]| {
+        let mut t: Vec<f32> = v.iter().map(|x| x.1).collect();
+        t.dedup();
+        t
+    };
+    assert_eq!(tops(&r.on_screen()), tops(&seen));
+}
+
+#[test]
+fn a_release_that_is_gone_does_not_hold_the_scroll_position() {
+    let (mut r, _) = leave_and_come_back(false, false);
+    let gone = r.p.artist.returning.clone().unwrap().at.unwrap().id;
+    let mut left = page(0, 120, None).releases;
+    left.retain(|x| x.id != gone);
+    // Kayıtlı listede yok ama ağ yanıtı bekleniyor: daha gelebilir.
+    r.saved(left.clone());
+    assert!(r.p.artist.returning.is_some());
+    let last = ReleasePage {
+        releases: left,
+        next: None,
+        ordered: true,
+    };
+    r.p.artist_page_loaded(r.p.artist.seq, true, Ok(last));
+    r.run();
+    assert!(r.p.artist.returning.is_none(), "başka sayfa gelmeyecek");
+    stays_while_songs_arrive(&mut r);
+}
+
+#[test]
+fn a_failed_page_ends_the_search_for_the_old_place() {
+    let (mut r, _) = leave_and_come_back(false, false);
+    // Kısa liste: aranan yayın yok.
+    r.saved(page(0, 6, None).releases);
+    assert!(r.p.artist.returning.is_some());
+    r.p.artist_page_loaded(r.p.artist.seq, true, Err("ağ yok".into()));
+    r.run();
+    assert!(r.p.artist.returning.is_none());
+    stays_while_songs_arrive(&mut r);
+}
+
+/// Biraz (bildirim adımından az) yukarı kaydırılır; üstteki yayının şarkıları gelip yüksekliği
+/// değiştirince ekrandakiler yerinden oynamaz.
+fn stays_while_songs_arrive(r: &mut Rig) {
+    r.wheel(-30.0);
+    let seen = r.on_screen();
+    assert!(!seen.is_empty());
+    let g = r.p.artist.queue.generation();
+    r.p.release_tracks_loaded(g, "MPREb0".into(), Some(vec![song("tek")]));
+    r.run();
+    assert_eq!(r.on_screen(), seen);
+}
+
+#[test]
+fn a_place_on_a_later_page_is_looked_for() {
+    let (mut r, _) = leave_and_come_back(false, false);
+    // İlk sayfada yok, devamı var: ekran sona yakın olmasa da istenir.
+    let mut first = page(0, 120, Some("D"));
+    let gone = r.p.artist.returning.clone().unwrap().at.unwrap().id;
+    first.releases.retain(|x| x.id != gone);
+    r.p.artist_page_loaded(r.p.artist.seq, true, Ok(first));
+    assert!(r.p.artist.returning.is_some());
+    assert!(r.p.artist.wants_more(false));
+}
+
+/// Oturumda hatırlanan listeye dönüş: sayfa kurulurken ölçü bildirimi yeri bozmaz.
+fn back_to_a_remembered_list(phone: bool, grid: bool) {
+    let mut r = Rig::open(phone);
+    r.releases(true, Ok(page(0, 120, None)));
+    r.shelves();
+    r.d().set_grid(grid);
+    r.view(ArtistView::Discography, false);
+    r.run();
+    r.wheel(3030.0);
+    let seen = r.on_screen();
+    assert!(!seen.is_empty());
+    r.go("UCbaska", false);
+    r.run();
+    r.view(ArtistView::Discography, true);
+    r.run();
+    assert_eq!(r.on_screen(), seen);
+}
+
+#[test]
+fn back_to_a_remembered_grid_on_the_desktop() {
+    back_to_a_remembered_list(false, true);
+}
+
+#[test]
+fn back_to_a_remembered_list_on_the_phone() {
+    back_to_a_remembered_list(true, false);
 }

@@ -607,15 +607,18 @@ pub const HERO_PHONE_PX: u32 = 2400;
 ///
 /// Kırpmak için gerçek bir çerçeve dikişi aranır: bant bütün kenar boyunca düz siyahtır, en az
 /// `MIN_BAND` kalındır ve fotoğrafın kenarı boyunca pikseller hep birlikte aydınlanır. Siyah
-/// fonda duran kişide, karanlığa inen konser fotoğrafında ya da kuşkulu durumda dokunulmaz;
-/// karşısında bandı olmayan kenardan daha belirgin bir dikiş beklenir. En ya da boy yarının
-/// altına inecekse de kırpılmaz.
+/// fonda duran kişide, karanlığa inen konser fotoğrafında ya da kuşkulu durumda dokunulmaz.
+/// Aydınlanan pay bütün kenara oranlanır; düşük oran yalnız karşılıklı iki kenarda da dikiş
+/// varsa yeter. En ya da boy yarının altına inecekse de kırpılmaz.
 fn photo_area(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     const BLACK: u8 = 16;
     const LIT: u8 = 40;
     const MIN_BAND: usize = 8;
     /// Dikişin arandığı ve kırpılan pay: sıkıştırma geçişi ve ince çerçeve.
     const EDGE: usize = 4;
+    /// Kenarın yüzde kaçı seçilmeli ve aydınlık olmalı: karşılıklı iki dikişte, tek dikişte.
+    const PAIR: (usize, usize) = (50, 25);
+    const SINGLE: (usize, usize) = (85, 50);
     let (w, h) = (img.width() as usize, img.height() as usize);
     let peak = |x: usize, y: usize| {
         let p = img.get_pixel(x as u32, y as u32);
@@ -650,27 +653,26 @@ fn photo_area(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
         Some((from, lines.len() - 1 - to))
     };
     let ((top, bottom), (left, right)) = (ends(&rows)?, ends(&cols)?);
-    // `span`: dikişin boyu (öteki iki bant arası).
-    let cut = |lines: &[(usize, usize)], (a, b): (usize, usize), span: usize| {
-        let (seen, lit) = if a >= MIN_BAND && b >= MIN_BAND {
-            (60, 25)
-        } else {
-            (85, 50)
-        };
-        let share = |n: usize, percent: usize| n * 100 >= span * percent;
-        let seam = |near: &[(usize, usize)]| {
-            near.iter().any(|l| share(l.0, seen)) && near.iter().any(|l| share(l.1, lit))
-        };
+    // `edge`: kenarın tam boyu.
+    let cut = |lines: &[(usize, usize)], (a, b): (usize, usize), edge: usize| {
         let n = lines.len();
-        let from = a >= MIN_BAND && seam(&lines[a..(a + EDGE).min(n)]);
-        let to = b >= MIN_BAND && seam(&lines[(n - b).saturating_sub(EDGE)..n - b]);
+        let first = &lines[a..(a + EDGE).min(n)];
+        let last = &lines[(n - b).saturating_sub(EDGE)..n - b];
+        let seam = |band: usize, near: &[(usize, usize)], (seen, lit): (usize, usize)| {
+            band >= MIN_BAND
+                && near.iter().any(|l| l.0 * 100 >= edge * seen)
+                && near.iter().any(|l| l.1 * 100 >= edge * lit)
+        };
+        let pair = seam(a, first, PAIR) && seam(b, last, PAIR);
+        let from = pair || seam(a, first, SINGLE);
+        let to = pair || seam(b, last, SINGLE);
         (
             if from { a + EDGE } else { 0 },
             if to { b + EDGE } else { 0 },
         )
     };
-    let (up, down) = cut(&rows, (top, bottom), w - left - right);
-    let (west, east) = cut(&cols, (left, right), h - top - bottom);
+    let (up, down) = cut(&rows, (top, bottom), w);
+    let (west, east) = cut(&cols, (left, right), h);
     if up + down + west + east == 0 || up + down > h / 2 || west + east > w / 2 {
         return None;
     }
@@ -948,14 +950,14 @@ mod tests {
     #[test]
     fn the_real_frame_shape_is_cut() {
         // Gerçek örneğin ölçüleri (1920x800): yanlarda 308 ve 307, üstte 37, altta 174 px bant;
-        // fotoğrafın sol kenarı alacakaranlık (yarısı seçilir, dörtte biri aydınlık).
+        // fotoğrafın sol kenarı alacakaranlık (kenarın %53'ü seçilir, %28'i aydınlık).
         let framed = gray(1920, 800, |x, y| {
             if !(308..1613).contains(&x) || !(37..626).contains(&y) {
                 0
-            } else if x < 700 {
+            } else if x < 340 {
                 match (y - 37) * 100 / 589 {
-                    0..35 => 60,
-                    35..72 => 25,
+                    0..37 => 60,
+                    37..72 => 25,
                     _ => 10,
                 }
             } else {
@@ -963,6 +965,30 @@ mod tests {
             }
         });
         assert_eq!(photo_area(&framed), Some((312, 41, 1297, 581)));
+    }
+
+    #[test]
+    fn a_seam_is_measured_against_the_whole_edge() {
+        // Siyah fonda dar kişi: başın üstü düz ve parlak, yanlar kıvrımlı. Yan boşluklar
+        // kırpılmadığı için üst kenarın %9'u dikiş sayılmaz.
+        let hat = gray(1920, 800, |x, y| {
+            let half = if y < 260 { 85 } else { 85 + (y % 16) };
+            if y >= 200 && x.abs_diff(960) < half {
+                180
+            } else {
+                0
+            }
+        });
+        assert_eq!(photo_area(&hat), None);
+        // Üstte %60'lık ışık çubuğu, altta yumuşak karanlık: karşıda dikiş yok, gevşek eşik yok.
+        let bar = gray(1920, 800, |x, y| match y {
+            0..50 => 0,
+            50..80 if (384..1536).contains(&x) => 200,
+            50..80 => 0,
+            80..700 => ((700 - y) * 120 / 620) as u8,
+            _ => 0,
+        });
+        assert_eq!(photo_area(&bar), None);
     }
 
     #[test]

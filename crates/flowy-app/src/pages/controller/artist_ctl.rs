@@ -105,8 +105,8 @@ pub(super) struct ArtistCtl {
     layout: Layout,
     y: f32,
     h: f32,
-    /// Geri dönüldü ama liste kalınan yeri daha göstermiyor. Kaydırınca ya da sıra değişince
-    /// düşer.
+    /// Geri dönüldü ama liste kalınan yeri daha göstermiyor. Kaydırınca, sıra değişince ya da
+    /// başka sayfa gelmeyecekse düşer.
     returning: Option<Return>,
     queue: TrackQueue,
     track_tasks: Vec<AbortHandle>,
@@ -143,7 +143,9 @@ impl ArtistCtl {
             let i = order
                 .iter()
                 .position(|&i| self.disc.releases[i].id == s.id)?;
-            Some(tops[i] + s.down.min(tops[i + 1] - tops[i]))
+            // Izgarada aynı satırdaki kartların üst kenarı aynıdır; satırın altı aranır.
+            let bottom = tops[i..].iter().find(|&&t| t > tops[i]);
+            Some(bottom.map_or(tops[i], |&b| (tops[i] + s.down).min(b)))
         });
         if let Some(y) = found {
             return (y, true);
@@ -200,7 +202,8 @@ impl ArtistCtl {
             return false;
         }
         let end = self.layout.tops.last().copied().unwrap_or(0.0);
-        all || self.y + self.h + NEAR_END > end
+        // Dönülecek yayın daha gelmemiş bir sayfada olabilir.
+        all || self.returning.is_some() || self.y + self.h + NEAR_END > end
     }
 
     fn remember_session(&mut self) {
@@ -767,12 +770,22 @@ impl PagesCtl {
             &d.get_query(),
         );
         let tops = a.make_tops(&ui, &order);
-        let (mut same, mut to) = (false, a.y);
+        let (mut same, mut to, mut placed) = (false, a.y, false);
         if let Some(Before {
             releases: old,
             layout,
         }) = before
         {
+            // Liste yerini yalnız 80 pikselde bir bildirir: aradaki kaydırma geri alınmasın.
+            // (Liste boşken konum sıfıra kırpılır, o sayılmaz.)
+            if !layout.order.is_empty() {
+                placed = true;
+                let y = d.get_disco_y().max(0.0);
+                if (y - a.y).abs() > 1.0 {
+                    a.returning = None;
+                }
+                a.y = y;
+            }
             same = layout.order == order
                 && order
                     .iter()
@@ -798,16 +811,24 @@ impl PagesCtl {
         {
             let (y, done) = a.return_to(&back, &order, &tops);
             to = y;
-            a.returning = (!done).then_some(back);
+            let last = a.page_failed || (a.fresh && a.disc.next.is_none());
+            a.returning = (!done && !last).then_some(back);
         }
-        if (to - a.y).abs() > 0.5 {
-            a.y = to;
+        d.set_shown(order.len() as i32);
+        // Yer konmadan önce: liste, yüksekliği kadar kayabilir.
+        d.set_content_h(tops.last().copied().unwrap_or(0.0));
+        // İlk dizilişte liste sıfırda duruyor olabilir; istenen yer değişmese de yeniden konur.
+        let moved = if placed {
+            (to - a.y).abs() > 0.5
+        } else {
+            to > 0.0
+        };
+        a.y = to;
+        if moved {
             d.set_disco_y(to);
             d.set_disco_target(to);
             d.set_restore_seq(d.get_restore_seq().wrapping_add(1));
         }
-        d.set_shown(order.len() as i32);
-        d.set_content_h(tops.last().copied().unwrap_or(0.0));
         a.layout.order = order;
         a.layout.tops = tops;
         // Süzülüp giden şarkı seçili kalmaz.

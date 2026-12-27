@@ -611,6 +611,10 @@ fn unreadable_releases_are_an_error_not_an_empty_discography() {
     let list = || release_json("VLPL1", "Liste", "", json!([]));
     assert!(page(vec![broken(), broken()]).is_err());
     assert!(page(vec![broken(), list()]).is_err());
+    // Boş kimlik "yayın değil" demek değildir.
+    let blank = || release_json("", "A", "2026", json!([]));
+    assert!(page(vec![blank(), blank()]).is_err());
+    assert!(page(vec![blank(), list()]).is_err());
     // Yalnız çalma listesi: gerçekten yayın yok.
     assert!(page(vec![list()]).unwrap().releases.is_empty());
     // Bir bozuk öğe sayfayı düşürmez.

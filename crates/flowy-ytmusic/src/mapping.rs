@@ -532,7 +532,8 @@ pub fn parse_release_page(
         // Yalnız yayın olmayan öğe (çalma listesi gibi) bilerek atlanmıştır; okunamayan yayın
         // "yayını yok" sayılıp kayıtlı listenin üstüne yazılmasın.
         let skipped = |i: &serde_json::Value| {
-            release_id(&i["musicTwoRowItemRenderer"]).is_some_and(|id| !id.starts_with("MPREb"))
+            release_id(&i["musicTwoRowItemRenderer"])
+                .is_some_and(|id| !id.is_empty() && !id.starts_with("MPREb"))
         };
         if next.is_some() || !items.iter().all(skipped) {
             return Err(bad("diskografi sayfasında tanınan yayın yok"));
