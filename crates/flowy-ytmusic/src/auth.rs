@@ -228,6 +228,8 @@ pub(crate) struct Core {
     base: keyring::Entry,
     #[cfg(test)]
     fail_base_writes: bool,
+    #[cfg(test)]
+    fail_base_deletes: bool,
     extras: Vec<keyring::Entry>,
     /// Çıkış silinemediyse süreç boyunca gizli veri yüklenmez/yazılmaz.
     suppressed: bool,
@@ -427,10 +429,18 @@ impl Core {
         }
     }
 
+    fn delete_base(&self) -> bool {
+        #[cfg(test)]
+        if self.fail_base_deletes {
+            return false;
+        }
+        no_entry_ok(self.base.delete_credential())
+    }
+
     /// Tüm parçaları ve ana girdiyi siler; zaten yoksa başarılı.
     fn delete(&mut self) -> bool {
         self.orphans = None;
-        let mut ok = no_entry_ok(self.base.delete_credential());
+        let mut ok = self.delete_base();
         if !ok {
             self.suppressed = !matches!(secret_or(self.base.get_secret()), Ok(None));
         }
@@ -461,6 +471,8 @@ impl SecretStore {
                 base: entry,
                 #[cfg(test)]
                 fail_base_writes: false,
+                #[cfg(test)]
+                fail_base_deletes: false,
                 extras: Vec::new(),
                 suppressed: false,
                 had_secrets: false,
@@ -785,9 +797,8 @@ impl CacheStorage for KeyringStorage {
             st.last_save.store(code, Ordering::SeqCst);
         } else if g.had_secrets && !g.suppressed && !g.read_failed {
             // Sunucu belirteci iptal etti / rustypipe attı: kayıt ve yetenekler de gitsin.
-            if g.delete() {
-                st.set_caps(&Map::new());
-            }
+            g.delete();
+            st.set_caps(&Map::new());
         }
         drop(g);
         self.write_file(&disk);
@@ -946,10 +957,12 @@ impl YtMusic {
         let rp = self.rp_handle();
         let gen_at_start = self.auth_gen.load(Ordering::SeqCst);
         {
-            let _core = self.secrets.lock();
-            if self.secrets.last_save() != SAVE_SESSION_LOST {
-                self.secrets.reset_last_save();
+            let core = self.secrets.lock();
+            if self.secrets.last_save() == SAVE_SESSION_LOST {
+                drop(core);
+                return self.rollback_login();
             }
+            self.secrets.reset_last_save();
         }
         drop(auth);
         let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
@@ -1039,8 +1052,8 @@ impl YtMusic {
         // Başarılı bir yazımı izleyen hatalı yazım da belirteci depoda bırakmış olabilir.
         if save != SAVE_NONE && remaining.remove(OAUTH_KEY).is_some() {
             let has_cookie = remaining.contains_key(COOKIE_KEY);
+            // Geçici okuma hatasında da önce belirteçsiz kaydı yazmayı dene.
             let verified = has_cookie
-                && !core.read_failed
                 && core.save(&remaining).is_ok()
                 && core.load() == remaining
                 && !core.read_failed;
@@ -1784,7 +1797,7 @@ mod tests {
     fn failed_token_only_base_delete_reports_session_loss() {
         let (_dir, yt) = yt_with("{}");
         yt.storage.lock().unwrap().write(TOKEN);
-        fail_next_base_read(&yt);
+        yt.secrets.lock().fail_base_deletes = true;
         let err = yt.finish_login_result(None).unwrap_err();
         assert_eq!(err.message, SESSION_LOST);
         assert!(yt.secrets.lock().suppressed);
@@ -1826,6 +1839,26 @@ mod tests {
         assert_eq!(err, login_cancelled());
         assert_eq!(stored_cookie(&yt), "SAPISID=eski");
         assert!(!yt.secrets.refresh().contains_key(OAUTH_KEY));
+    }
+
+    #[test]
+    fn read_error_after_a_write_removes_token_and_keeps_cookie() {
+        let (_dir, yt) = yt_with(BOTH);
+        yt.storage.lock().unwrap().clone().write(BOTH);
+        fail_next_base_read(&yt);
+        assert_eq!(yt.finish_login_result(None).unwrap_err(), login_cancelled());
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+        assert!(!yt.secrets.refresh().contains_key(OAUTH_KEY));
+    }
+
+    #[test]
+    fn a_dropped_token_signs_out_even_if_the_entry_cannot_be_deleted() {
+        let (_dir, yt) = yt_with(BOTH);
+        assert!(yt.capabilities().library);
+        yt.secrets.lock().fail_base_deletes = true;
+        yt.storage.lock().unwrap().clone().write("{}");
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+        assert!(yt.secrets.refresh().is_empty());
     }
 
     #[test]
