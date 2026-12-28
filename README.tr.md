@@ -125,7 +125,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 
 - **Arama ve gezinme:** YouTube Music'te şarkı ve video arama; sanatçı, albüm ve çalma listesi sayfaları. Sanatçı sayfası son çıkanı ve içinde arama, süzme ve sıralama yapılan tam diskografiyi gösterir. Sonuçlar dinlediklerinize göre sıralanır; kitaplığınızdaki şarkılar bağlantı yokken de hemen görünür. Sıralama cihazınızda yapılır, Ayarlar'dan kapatılabilir.
 - **Kişiselleştirilmiş ana sayfa:** ana sayfa dinleme geçmişinize göre şekillenebilir. Geçmiş bilgisayarınızdan çıkmaz. İsterseniz genel listelere geçebilir ya da görmek istemediğiniz sanatçıları gizleyebilirsiniz.
-- **Oynatma:** şimdi çalıyor ekranı, LRCLIB'den şarkı sözleri, yeniden sıralanabilir çalma sırası, şarkılar arası geçiş (crossfade), ses düzeyini eşitleme, sessizliği atlama ve uyku zamanlayıcısı.
+- **Oynatma:** şimdi çalıyor ekranı, LRCLIB'den şarkı sözleri ve Japonca, Korece, Çince satırların Latin harfli okunuşu, yeniden sıralanabilir çalma sırası, şarkılar arası geçiş (crossfade), ses düzeyini eşitleme, sessizliği atlama, ses efektleri (lo-fi, eko, yankı gibi), şarkıya özel hız ve perde, uyku zamanlayıcısı.
 - **10 bantlı ekolayzır:** hazır ayarlar ve ön yükselticiyle.
 - **Akıllı karıştırma:** önerilen şarkıları sıraya katar; normal karıştırma da yakın zamanda çalınanları ve art arda aynı sanatçıyı geriye iter.
 - **İndirme ve çevrimdışı dinleme:** şarkıları isteyerek indirin, kaliteyi seçin, bağlantı olmadan dinleyin.

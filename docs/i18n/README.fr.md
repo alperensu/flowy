@@ -10,7 +10,7 @@ Flowy est un lecteur de musique sans publicité, léger et open source pour Wind
 
 - **Recherche et navigation :** titres et vidéos de YouTube Music, ainsi que les pages d'artistes, d'albums et de playlists. La page d'artiste affiche la dernière sortie et la discographie complète, avec recherche, filtres et tri. Les résultats sont classés selon ce que vous écoutez, et les titres de votre bibliothèque apparaissent aussitôt, même hors ligne. Tout se passe sur votre appareil et se désactive dans les paramètres.
 - **Accueil personnalisé :** la page d'accueil peut suivre votre historique d'écoute. Cet historique ne quitte jamais votre ordinateur. Si vous préférez, passez à des listes génériques ou masquez les artistes que vous ne voulez pas voir.
-- **Lecture :** écran de lecture en cours, paroles via LRCLIB, file d'attente réorganisable, fondu enchaîné (crossfade), normalisation du volume, saut des silences et minuteur de mise en veille.
+- **Lecture :** écran de lecture en cours, paroles via LRCLIB avec lecture en lettres latines pour le japonais, le coréen et le chinois, file d'attente réorganisable, fondu enchaîné (crossfade), normalisation du volume, saut des silences, effets sonores (lo-fi, écho, réverbération…), vitesse et hauteur enregistrées par titre et minuteur de mise en veille.
 - **Égaliseur 10 bandes** avec préréglages et préampli.
 - **Lecture aléatoire intelligente :** glisse des titres recommandés dans la file ; le mode aléatoire classique repousse aussi les titres joués récemment et évite de répéter le même artiste à la suite.
 - **Téléchargements et écoute hors ligne :** téléchargez des titres à la demande, choisissez la qualité et écoutez sans connexion.

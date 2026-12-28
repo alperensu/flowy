@@ -125,7 +125,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 
 - **Search and browse:** songs and videos on YouTube Music, plus artist, album and playlist pages. Artist pages show the latest release and a full discography you can search, filter and sort. Results are ordered with your own listening in mind, and songs from your library show up right away, also offline. This happens on your device and can be turned off in Settings.
 - **Personalised home:** the home page can follow your listening history. The history never leaves your computer. You can switch to generic lists or hide artists you do not want to see.
-- **Playback:** now-playing view, lyrics from LRCLIB, a play queue you can reorder, crossfade, loudness normalisation, skip silence and a sleep timer.
+- **Playback:** now-playing view, lyrics from LRCLIB with Latin-letter readings for Japanese, Korean and Chinese, a play queue you can reorder, crossfade, loudness normalisation, skip silence, sound effects (such as lo-fi, echo and reverb), speed and pitch saved per song, and a sleep timer.
 - **10-band equalizer** with presets and a preamp.
 - **Smart shuffle:** mixes recommended tracks into the queue, and the normal shuffle avoids recently played tracks and repeated artists.
 - **Downloads and offline play:** download tracks explicitly, choose the quality and listen without a connection.

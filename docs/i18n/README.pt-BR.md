@@ -10,7 +10,7 @@ O Flowy é um player de música sem anúncios, leve e de código aberto para Win
 
 - **Busca e navegação:** músicas e vídeos do YouTube Music, além de páginas de artistas, álbuns e playlists. A página do artista mostra o último lançamento e a discografia completa, com busca, filtros e ordenação. Os resultados são ordenados pelo que você ouve, e as músicas da sua biblioteca aparecem na hora, mesmo sem conexão. Isso acontece no seu dispositivo e pode ser desativado nas configurações.
 - **Início personalizado:** a página inicial pode acompanhar o seu histórico de reprodução. O histórico nunca sai do seu computador. Se preferir, você pode trocar por listas genéricas ou ocultar os artistas que não quer ver.
-- **Reprodução:** tela de reprodução atual, letras do LRCLIB, fila que você pode reordenar, transição entre músicas (crossfade), normalização de volume, pular silêncio e timer para dormir.
+- **Reprodução:** tela de reprodução atual, letras do LRCLIB com leitura em letras latinas para japonês, coreano e chinês, fila que você pode reordenar, transição entre músicas (crossfade), normalização de volume, pular silêncio, efeitos sonoros (como lo-fi, eco e reverberação), velocidade e tom salvos por música e timer para dormir.
 - **Equalizador de 10 bandas** com predefinições e pré-amplificador.
 - **Aleatório inteligente:** mistura músicas recomendadas na fila; o aleatório comum também empurra para o fim o que tocou há pouco e artistas repetidos em sequência.
 - **Downloads e modo offline:** baixe músicas de propósito, escolha a qualidade e ouça sem conexão.

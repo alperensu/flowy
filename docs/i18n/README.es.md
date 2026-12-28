@@ -10,7 +10,7 @@ Flowy es un reproductor de música sin anuncios, ligero y de código abierto par
 
 - **Búsqueda y exploración:** canciones y vídeos de YouTube Music, además de páginas de artistas, álbumes y listas de reproducción. La página de artista muestra el último lanzamiento y la discografía completa, que se puede buscar, filtrar y ordenar. Los resultados se ordenan según lo que escuchas, y las canciones de tu biblioteca aparecen enseguida, también sin conexión. Todo ocurre en tu dispositivo y se puede desactivar en los ajustes.
 - **Inicio personalizado:** la página de inicio puede seguir tu historial de escucha. El historial nunca sale de tu ordenador. Si prefieres, puedes pasar a listas genéricas u ocultar a los artistas que no quieras ver.
-- **Reproducción:** pantalla de reproducción actual, letras de LRCLIB, una cola que puedes reordenar, fundido entre canciones (crossfade), normalización del volumen, salto de silencios y temporizador de apagado.
+- **Reproducción:** pantalla de reproducción actual, letras de LRCLIB con lectura en letras latinas para japonés, coreano y chino, una cola que puedes reordenar, fundido entre canciones (crossfade), normalización del volumen, salto de silencios, efectos de sonido (como lo-fi, eco y reverberación), velocidad y tono guardados por canción y temporizador de apagado.
 - **Ecualizador de 10 bandas** con ajustes predefinidos y preamplificador.
 - **Reproducción aleatoria inteligente:** añade canciones recomendadas a la cola; el modo aleatorio normal también evita lo que sonó hace poco y los artistas repetidos seguidos.
 - **Descargas y modo sin conexión:** descarga canciones a propósito, elige la calidad y escúchalas sin conexión.
