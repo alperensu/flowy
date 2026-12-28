@@ -16,6 +16,9 @@ const JAPANESE_MAX: usize = 8 << 20;
 const CHINESE_MAX: usize = 1 << 20;
 /// Letters after which a Japanese line is read in parts, so that no line takes long.
 const LONGEST: usize = 300;
+/// Count repeated timed lines separately. Leave the remaining rows empty to keep them aligned.
+const SONG_LIMIT: usize = 100_000;
+const LINE_LIMIT: usize = 4_096;
 
 fn unpack(packed: &[u8], max: usize) -> Option<Vec<u8>> {
     let mut data = Vec::new();
@@ -52,39 +55,72 @@ pub fn has_reading(line: &str) -> bool {
 /// Reads every line; a line that is already written in other letters, and one that cannot be
 /// read, gives an empty string. This takes a moment, so it belongs on a thread of its own.
 pub fn read(lines: &[String]) -> Vec<String> {
-    read_with(lines, japanese::Dictionary::open, latin::Pinyin::open)
+    read_cancellable(lines, || false).expect("reading without cancellation")
+}
+
+/// Stop without returning partial results when the caller supersedes this song.
+pub fn read_cancellable(lines: &[String], cancelled: impl Fn() -> bool) -> Option<Vec<String>> {
+    read_with(
+        lines,
+        japanese::Dictionary::open,
+        latin::Pinyin::open,
+        cancelled,
+    )
 }
 
 fn read_with(
     lines: &[String],
     japanese: impl FnOnce() -> Option<japanese::Dictionary>,
     pinyin: impl FnOnce() -> Option<latin::Pinyin>,
-) -> Vec<String> {
+    cancelled: impl Fn() -> bool,
+) -> Option<Vec<String>> {
     let nfkc = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
-    let lines: Vec<_> = lines
-        .iter()
-        .map(|l| has_reading(l).then(|| nfkc.normalize(l)))
-        .collect();
-    let any = |of: fn(char) -> bool| lines.iter().flatten().any(|l| l.contains(of));
+    let mut remaining = SONG_LIMIT;
+    let mut normalized = Vec::with_capacity(lines.len());
+    let mut has_kana = false;
+    let mut has_kanji = false;
+    for line in lines {
+        if cancelled() {
+            return None;
+        }
+        let count = line.chars().take(remaining.min(LINE_LIMIT) + 1).count();
+        if count > remaining {
+            break;
+        }
+        remaining -= count;
+        let line = (count <= LINE_LIMIT && has_reading(line)).then(|| nfkc.normalize(line));
+        if let Some(text) = &line {
+            has_kana |= text.contains(kana);
+            has_kanji |= text.contains(kanji);
+        }
+        normalized.push(line);
+    }
     // Kanji alone may be Chinese, the lines around them tell. Between Korean lines they are
     // hanja, which are not read the Chinese way: they stay.
-    let has_kana = any(kana);
+    if cancelled() {
+        return None;
+    }
     let japanese = has_kana.then(japanese).flatten();
-    let pinyin = (!has_kana && any(kanji)).then(pinyin).flatten();
-    let line = |line: &Option<std::borrow::Cow<'_, str>>| {
+    let pinyin = (!has_kana && has_kanji).then(pinyin).flatten();
+    let mut result = Vec::with_capacity(lines.len());
+    for line in normalized {
+        if cancelled() {
+            return None;
+        }
         let Some(line) = line else {
-            return String::new();
+            result.push(String::new());
+            continue;
         };
         let korean = line.contains(hangul);
         let mut out = if korean {
-            latin::korean(line)
+            latin::korean(&line)
         } else {
             line.to_string()
         };
         if let Some(d) = &japanese
             && out.contains(|c| kana(c) || kanji(c))
         {
-            out = japanese_line(d, &out);
+            out = japanese_line(d, &out, &cancelled)?;
         } else if let Some(p) = &pinyin
             && !korean
             && out.contains(kanji)
@@ -92,24 +128,32 @@ fn read_with(
             out = p.read(&out);
         }
         let out = out.trim();
-        if out == line.trim() {
+        result.push(if out == line.trim() {
             String::new()
         } else {
             out.to_string()
-        }
-    };
-    lines.iter().map(line).collect()
+        });
+    }
+    result.resize_with(lines.len(), String::new);
+    (!cancelled()).then_some(result)
 }
 
-fn japanese_line(d: &japanese::Dictionary, mut line: &str) -> String {
+fn japanese_line(
+    d: &japanese::Dictionary,
+    mut line: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Option<String> {
     let mut out = String::new();
     while !line.is_empty() {
+        if cancelled() {
+            return None;
+        }
         let end = line.char_indices().nth(LONGEST).map_or(line.len(), |c| c.0);
         let (part, rest) = line.split_at(end);
         out.push_str(&japanese::romaji(part, &d.split(part)));
         line = rest;
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]

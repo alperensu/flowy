@@ -41,12 +41,10 @@ const NOTES_MAX_LINES: usize = 3;
 /// İşçinin kendiliğinden uyanma aralığı (24 saat dolduysa yeniden denetler).
 const TICK: Duration = Duration::from_secs(60 * 60);
 
-/// İndirilen APK'nın platformdaki denetim sonucu.
+/// İndirilen APK'nın denetiminde ret nedenleri.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApkCheck {
-    /// Paket adı, imza ve sürüm kodu uygun.
-    Ok,
-    /// APK okunamadı.
+    /// APK veya beklenen sürüm bilgisi doğrulanamadı.
     Unreadable,
     /// Paket adı `app.flowy` değil.
     WrongPackage,
@@ -68,8 +66,8 @@ pub trait Platform: Send + Sync {
     fn can_install(&self) -> bool;
     /// `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` ekranını `app.flowy` için açar.
     fn open_install_settings(&self) -> bool;
-    /// Paket adı, imza ve `versionCode` denetimi.
-    fn verify_apk(&self, path: &Path) -> ApkCheck;
+    /// Paket adı, imza ve `versionCode` denetimi geçerse arşivin `versionName` değeri.
+    fn verify_apk(&self, path: &Path) -> Result<String, ApkCheck>;
     /// PackageInstaller oturumu açıp kurulumu başlatır; sonuç [`on_install_status`] ile gelir.
     /// `title`/`text`: onay arka plandayken gösterilen bildirimin (çevrilmiş) metni.
     /// Başarıda açılan oturumun kimliği; sonuç bildirimleri bu kimliği taşır.
@@ -274,7 +272,6 @@ pub fn up_to_date_status(current: &str) -> String {
 /// Platform denetiminin kullanıcı metni.
 pub fn apk_check_text(c: ApkCheck) -> &'static str {
     match c {
-        ApkCheck::Ok => "",
         ApkCheck::Unreadable => t("İndirilen APK okunamadı; güncelleme reddedildi."),
         ApkCheck::WrongPackage => t("İndirilen dosya Flowy'ye ait değil; güncelleme reddedildi."),
         ApkCheck::WrongSignature => {
@@ -912,8 +909,7 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool, reserved: bool) 
         &ver,
         tf("{v} doğrulanıyor…", &[("v", &ver)]),
     ));
-    let check = cx.platform.verify_apk(&path);
-    if check != ApkCheck::Ok {
+    if let Err(check) = check_archive_version(&update.version, cx.platform.verify_apk(&path)) {
         warn(format!("android APK denetimi reddetti: {check:?}"));
         return fail(cx, &ver, apk_check_text(check).into());
     }
@@ -940,6 +936,18 @@ fn run_update(cx: &mut Ctx, rx: &Receiver<Cmd>, open_now: bool, reserved: bool) 
             warn(format!("android kurulum başlatılamadı: {e}"));
             fail(cx, &ver, t("Kurulum başlatılamadı.").into());
         }
+    }
+}
+
+fn check_archive_version(
+    offered: &AndroidVersion,
+    archive: Result<String, ApkCheck>,
+) -> Result<(), ApkCheck> {
+    let name = archive?;
+    if AndroidVersion::parse(&name).as_ref() == Some(offered) {
+        Ok(())
+    } else {
+        Err(ApkCheck::Unreadable)
     }
 }
 
@@ -1168,6 +1176,35 @@ mod tests {
         drop(g);
         // Bırakıldıktan sonra yeni giriş alabilir.
         assert!(try_reserve(&flag));
+    }
+
+    #[test]
+    fn archive_version_must_match_the_offer() {
+        let offered = AndroidVersion::parse("0.6.0").unwrap();
+        for name in ["0.6.0", "0.6.0-android.1"] {
+            assert_eq!(check_archive_version(&offered, Ok(name.into())), Ok(()));
+        }
+        for name in [
+            "0.5.11",
+            "0.6.0-android.2",
+            "",
+            "0.6.0-android.0",
+            "garbage",
+        ] {
+            assert_eq!(
+                check_archive_version(&offered, Ok(name.into())),
+                Err(ApkCheck::Unreadable)
+            );
+        }
+        for error in [
+            ApkCheck::Unreadable,
+            ApkCheck::WrongPackage,
+            ApkCheck::WrongSignature,
+            ApkCheck::NotNewer,
+            ApkCheck::SignatureUnreadable,
+        ] {
+            assert_eq!(check_archive_version(&offered, Err(error)), Err(error));
+        }
     }
 
     #[test]

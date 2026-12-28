@@ -174,7 +174,7 @@ object UpdateBridge {
      */
     @JvmStatic
     @Suppress("DEPRECATION")
-    fun verify(path: String): Int {
+    fun verify(path: String, version: Array<String?>): Int {
         val c = ctx() ?: return V_UNREADABLE
         val pm = c.packageManager
         val (archive, ac) = archiveCerts(pm, path) ?: return V_UNREADABLE
@@ -196,6 +196,7 @@ object UpdateBridge {
         if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) {
             return V_NOT_NEWER
         }
+        version[0] = archive.versionName
         return V_OK
     }
 

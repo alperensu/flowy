@@ -2,6 +2,10 @@
 //! açıksa çalışır; hesap ayrı iş parçacığında yapılır, sonuç çalan şarkı için bellekte tutulur.
 //! Ağ isteği yoktur.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crossbeam_channel::{Receiver, Sender, bounded};
 use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 use super::{PagesCtl, post_pages, vec_model, with_pages};
@@ -16,20 +20,62 @@ enum Work {
     Ready(ModelRc<SharedString>),
 }
 
+struct Request {
+    generation: u64,
+    lines: Vec<String>,
+}
+
+/// Panel başına tek işçi. Bekleyen isteği, işçi meşgulken de geri çekebiliriz.
+struct Worker {
+    tx: Sender<Request>,
+    pending: Receiver<Request>,
+}
+
+impl Worker {
+    fn spawn(mut run: impl FnMut(Request) + Send + 'static) -> std::io::Result<Self> {
+        let (tx, pending) = bounded(1);
+        let rx = pending.clone();
+        std::thread::Builder::new()
+            .name("flowy-readings".into())
+            .spawn(move || {
+                for request in rx {
+                    run(request);
+                }
+            })?;
+        Ok(Self { tx, pending })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ReadingState {
-    /// Sözler her değiştiğinde artar; eski işin sonucu atılır.
-    r#gen: u64,
+    /// Sözler her değiştiğinde artar; işçi ve arayüz eski işi aynı sayaçla tanır.
+    generation: Arc<AtomicU64>,
+    worker: Option<Worker>,
     /// Gösterilen satırlar; okunuşu verilebilecek yazı yoksa boş.
     lines: Vec<SharedString>,
     work: Work,
 }
 
+impl ReadingState {
+    fn invalidate(&mut self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        if let Some(worker) = &self.worker {
+            let _ = worker.pending.try_recv();
+        }
+        self.work = Work::None;
+    }
+}
+
+impl Drop for ReadingState {
+    fn drop(&mut self) {
+        self.invalidate();
+    }
+}
+
 impl PagesCtl {
     /// Panelde gösterilen satırlar değişti. Latin harfli sözlerde yalnız yazı denetimi yapılır.
     pub(super) fn reading_lines_changed(&mut self, lines: &[SharedString]) {
-        self.reading.r#gen += 1;
-        self.reading.work = Work::None;
+        self.reading.invalidate();
         self.reading.lines = if lines.iter().any(|l| flowy_readings::has_reading(l)) {
             lines.to_vec()
         } else {
@@ -50,6 +96,8 @@ impl PagesCtl {
                 Work::Running => {}
                 Work::None => self.start_readings(),
             }
+        } else if matches!(self.reading.work, Work::Running) {
+            self.reading.invalidate();
         }
         if n.get_readings().row_count() > 0 {
             n.set_readings(ModelRc::default());
@@ -57,22 +105,41 @@ impl PagesCtl {
     }
 
     fn start_readings(&mut self) {
-        let r#gen = self.reading.r#gen;
-        let lines: Vec<String> = self.reading.lines.iter().map(|l| l.to_string()).collect();
-        let started = std::thread::Builder::new()
-            .name("flowy-readings".into())
-            .spawn(move || {
-                let out = flowy_readings::read(&lines);
-                post_pages(move |p| p.readings_ready(r#gen, out));
-            });
-        match started {
-            Ok(_) => self.reading.work = Work::Running,
-            Err(e) => warn(format!("okunuş hesabı başlatılamadı: {e}")),
+        let state = &mut self.reading;
+        if state.worker.is_none() {
+            let generation = Arc::clone(&state.generation);
+            match Worker::spawn(move |request| {
+                let id = request.generation;
+                let cancelled = || generation.load(Ordering::Relaxed) != id;
+                if let Some(out) = flowy_readings::read_cancellable(&request.lines, cancelled) {
+                    let owner = Arc::clone(&generation);
+                    post_pages(move |p| {
+                        if Arc::ptr_eq(&p.reading.generation, &owner) {
+                            p.readings_ready(id, out);
+                        }
+                    });
+                }
+            }) {
+                Ok(worker) => state.worker = Some(worker),
+                Err(e) => {
+                    warn(format!("okunuş hesabı başlatılamadı: {e}"));
+                    return;
+                }
+            }
+        }
+        let request = Request {
+            generation: state.generation.load(Ordering::Relaxed),
+            lines: state.lines.iter().map(|l| l.to_string()).collect(),
+        };
+        if let Some(worker) = &state.worker
+            && worker.tx.try_send(request).is_ok()
+        {
+            state.work = Work::Running;
         }
     }
 
-    fn readings_ready(&mut self, r#gen: u64, out: Vec<String>) {
-        if r#gen != self.reading.r#gen {
+    fn readings_ready(&mut self, generation: u64, out: Vec<String>) {
+        if generation != self.reading.generation.load(Ordering::Relaxed) {
             return;
         }
         self.reading.work = Work::Ready(vec_model(out.into_iter().map(Into::into).collect()));
@@ -109,6 +176,55 @@ mod tests {
     }
 
     #[test]
+    fn rapid_changes_keep_one_worker_and_only_the_latest_result() {
+        use std::time::Duration;
+
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let (tx, _jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let (started, requests) = crossbeam_channel::unbounded();
+        let (resume, paused) = bounded(1);
+        let (done, results) = crossbeam_channel::unbounded();
+        let generation = Arc::clone(&p.reading.generation);
+        p.reading.worker = Some(
+            Worker::spawn(move |request| {
+                let id = request.generation;
+                started.send((std::thread::current().id(), id)).unwrap();
+                if paused.recv().is_err() {
+                    return;
+                }
+                let out = flowy_readings::read_cancellable(&request.lines, || {
+                    generation.load(Ordering::Relaxed) != id
+                });
+                done.send(out).unwrap();
+            })
+            .unwrap(),
+        );
+
+        let timeout = Duration::from_secs(5);
+        p.set_reading_on(true);
+        p.reading_lines_changed(&["가".into()]);
+        let (worker, first) = requests.recv_timeout(timeout).unwrap();
+        for _ in 0..100 {
+            p.reading_lines_changed(&["나".into()]);
+        }
+        p.reading_lines_changed(&["다".into()]);
+        assert!(requests.is_empty());
+        assert_eq!(p.reading.worker.as_ref().unwrap().pending.len(), 1);
+        resume.send(()).unwrap();
+        assert!(results.recv_timeout(timeout).unwrap().is_none());
+        let (last_worker, last) = requests.recv_timeout(timeout).unwrap();
+        assert_eq!(worker, last_worker);
+        assert_eq!(last, p.reading.generation.load(Ordering::Relaxed));
+        resume.send(()).unwrap();
+        p.readings_ready(last, results.recv_timeout(timeout).unwrap().unwrap());
+        p.readings_ready(first, vec!["ga".into()]);
+        assert_eq!(shown(&ui), ["da"]);
+        assert!(requests.is_empty());
+    }
+
+    #[test]
     fn readings_follow_the_song_the_switch_and_ignore_stale_work() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = AppWindow::new().unwrap();
@@ -131,7 +247,7 @@ mod tests {
         }
         assert_eq!(store.get::<bool>(keys::LYRIC_READING), Some(true));
         assert!(matches!(p.reading.work, Work::Running));
-        let first = p.reading.r#gen;
+        let first = p.reading.generation.load(Ordering::Relaxed);
         p.readings_ready(first, vec!["saranghae".into(), String::new()]);
         assert_eq!(shown(&ui), ["saranghae", ""]);
         // Kapatıp açmak yeniden hesaplamaz.
