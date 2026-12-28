@@ -1,4 +1,4 @@
-//! Android uygulama içi güncelleyici: GitHub'daki `v<sürüm>-android.<N>` sürümlerini denetler,
+//! Android uygulama içi güncelleyici: GitHub'daki `v<sürüm>` ve eski `v<sürüm>-android.<N>` sürümlerini denetler,
 //! cihazın ABI'sine uygun APK'yı indirir, doğrular ve sistem paket kurucusuna (PackageInstaller)
 //! verir. Seçim, indirme ve özet doğrulaması `flowy_update::android`'dedir (ana makinede test
 //! edilir); bu modül zamanlama, kullanıcı akışı ve arayüz durumudur. Platforma özgü işler
@@ -1173,6 +1173,7 @@ mod tests {
     #[test]
     fn version_names() {
         assert!(is_android_version("0.4.1-android.2"));
-        assert!(!is_android_version("0.4.1"));
+        assert!(is_android_version("0.4.1"));
+        assert!(!is_android_version("0.4.1-beta.1"));
     }
 }

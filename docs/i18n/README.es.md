@@ -44,7 +44,7 @@ Flowy para Android es el mismo reproductor en el teléfono. El ordenador es el h
 
 ## Descarga
 
-Consigue la última versión en la [página de Releases de GitHub](https://github.com/alperensu/flowy/releases/latest). Hay dos archivos:
+Consigue la última versión en la [página de Releases de GitHub](https://github.com/alperensu/flowy/releases/latest). Los archivos para Windows y Android están en la misma página de la versión. Para Windows, elige uno de estos dos archivos:
 
 - **`Flowy_<versión>_x64-setup.exe` (recomendado):** el instalador. No pide permisos de administrador y se instala solo para tu usuario, en `%LOCALAPPDATA%\Flowy`. Añade accesos directos en el menú Inicio y en el escritorio, y se puede desinstalar desde «Aplicaciones y características».
 - **`Flowy_<versión>_x64-portable.zip`:** la versión portátil. Descomprime el zip en una carpeta y ejecuta `Flowy.exe`. No se actualiza sola; cuando salga una versión nueva tendrás que descargar el zip a mano.
@@ -63,7 +63,7 @@ Get-FileHash .\Flowy_<versión>_x64-setup.exe -Algorithm SHA256
 
 ### Android
 
-La app de Android no está en Google Play; se instala desde GitHub: abre la [página de versiones](https://github.com/alperensu/flowy/releases), elige la versión más reciente cuyo nombre empiece por «Flowy for Android» (su etiqueta es como `v0.5.3-android.1`) y descarga el APK firmado. Para casi todos los teléfonos sirve `arm64-v8a`; `x86_64` es para emuladores y dispositivos x86. Hace falta Android 8.0 o superior, y Android te pedirá permitir instalar apps desde el navegador o el gestor de archivos que uses. Los hashes SHA-256 de los APK están en las notas de la versión.
+La app de Android no está en Google Play. Descarga el APK firmado desde la misma página de GitHub que los archivos de Windows. Para casi todos los teléfonos sirve `arm64-v8a`; `x86_64` es para emuladores y dispositivos x86. Hace falta Android 8.0 o superior, y Android te pedirá permitir instalar apps desde el navegador o el gestor de archivos que uses. En esa misma página encontrarás los hashes SHA-256 en `SHA256SUMS.txt`.
 
 ## Privacidad
 

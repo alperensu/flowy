@@ -44,7 +44,7 @@ Flowy for Android は、スマートフォン版の同じプレーヤーです�
 
 ## ダウンロード
 
-最新版は [GitHub の Releases ページ](https://github.com/alperensu/flowy/releases/latest)から入手できます。ファイルは 2 つあります。
+最新版は [GitHub の Releases ページ](https://github.com/alperensu/flowy/releases/latest)から入手できます。Windows 版と Android 版は同じリリースページからダウンロードできます。Windows 版は次の 2 つのファイルから選んでください。
 
 - **`Flowy_<バージョン>_x64-setup.exe`(おすすめ):** インストーラーです。管理者権限は不要で、お使いのユーザーだけに `%LOCALAPPDATA%\Flowy` へインストールします。スタートメニューとデスクトップにショートカットを作成し、「アプリと機能」から削除できます。
 - **`Flowy_<バージョン>_x64-portable.zip`:** ポータブル版です。zip を任意のフォルダーに展開し、`Flowy.exe` を実行してください。自動更新はされないので、新しいバージョンが出たら zip を手動でダウンロードしてください。
@@ -63,7 +63,7 @@ Get-FileHash .\Flowy_<バージョン>_x64-setup.exe -Algorithm SHA256
 
 ### Android
 
-Android アプリは Google Play にはなく、GitHub からインストールします。[リリースページ](https://github.com/alperensu/flowy/releases)を開き、名前が「Flowy for Android」で始まる最新のリリース(タグは `v0.5.3-android.1` のような形式)を選んで、署名済みの APK をダウンロードしてください。ほとんどのスマートフォンには `arm64-v8a` が合います。`x86_64` はエミュレーターや x86 デバイス向けです。Android 8.0 以降が必要で、使用したブラウザーやファイルマネージャーからのインストールを許可するよう求められます。APK の SHA-256 は各リリースのノートに載っています。
+Android アプリは Google Play にはありません。Windows 版と同じ GitHub のリリースページから署名済みの APK をダウンロードしてください。ほとんどのスマートフォンには `arm64-v8a` が合います。`x86_64` はエミュレーターや x86 デバイス向けです。Android 8.0 以降が必要で、使用したブラウザーやファイルマネージャーからのインストールを許可するよう求められます。SHA-256 ハッシュは同じページの `SHA256SUMS.txt` で確認できます。
 
 ## プライバシー
 
