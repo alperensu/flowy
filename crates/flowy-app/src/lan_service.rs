@@ -7,13 +7,12 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context as _;
 use flowy_lan::{
-    FileTokenStore, HostConfig, LanAudio, LanGateway, LanHost, LanInterface, LanReceiver,
+    FileTokenStore, HostConfig, LanAudio, LanGateway, LanHost, LanInterface, LanReceiver, Listener,
     PairApprover, ReceiverConfig,
 };
 use flowy_local::LocalLibrary;
@@ -26,10 +25,6 @@ pub enum Restore {
     Off,
     /// Kayıtlı adreste yeniden başladı.
     Running(SocketAddr),
-    /// Paylaşım açıktı ama kayıtlı ağ adresi artık bu bilgisayarda yok: kapalı kalır.
-    AddressGone(Ipv4Addr),
-    /// Adres duruyor ama dinleyici başlatılamadı (örn. bağlantı noktası açılamadı).
-    Failed(Ipv4Addr),
     /// Kayıtlı adres gitmişti; eşleşmiş bir cihaz olduğu için aynı özel ağdaki yeni adreste
     /// yeniden başladı (`from` → dinlenen adres). TLS kimliği değişmedi.
     Moved { from: Ipv4Addr, to: SocketAddr },
@@ -133,11 +128,21 @@ pub struct LanService {
     /// `install_audio`, `restore`, `enable`, `disable`, `shutdown`, `check_network`,
     /// `revoke_device`, `open_pairing` ve `remember_address` çağrılarını sıraya sokar.
     lifecycle: Mutex<()>,
-    /// Kullanıcının aç/kapat niyetinin nesli ([`LanService::claim`]): her yeni niyet ve her
-    /// `shutdown` artırır. Ağ denetimi artırmaz; bekleyen bir seçimi geçersiz kılamaz.
-    intent: AtomicU64,
-    /// Son uygulanan açmanın nesli. Yalnız `lifecycle` altında yazılır ve okunur.
-    opened: AtomicU64,
+    /// Aç, kapat, eşleşme ve `shutdown` isteklerinin ortak nesli (yaprak kilit).
+    intent: Mutex<Intent>,
+}
+
+/// Kullanıcı isteklerinin nesli. Ağ denetimi artırmaz; bekleyen bir seçimi geçersiz kılamaz.
+#[derive(Default)]
+struct Intent {
+    /// Son aç/kapat niyeti ya da kapanış.
+    seq: u64,
+    /// Son eşleşme isteği ya da onu geçersiz kılan olay (aç/kapat, kapanış, panel kapandı).
+    pairing: u64,
+    /// Bundan eski bir kapatma artık uygulanmaz: daha yeni bir açma uygulandı ya da kapanış oldu.
+    settled: u64,
+    /// Son niyet "kapat" ve henüz kaydedilemedi.
+    off_pending: bool,
 }
 
 /// Uygulama veri klasörü altındaki LAN klasörleri.
@@ -184,8 +189,7 @@ impl LanService {
             }),
             wait: Mutex::new(None),
             lifecycle: Mutex::new(()),
-            intent: AtomicU64::new(0),
-            opened: AtomicU64::new(0),
+            intent: Mutex::default(),
         }))
     }
 
@@ -281,9 +285,9 @@ impl LanService {
         Ok(())
     }
 
-    /// Paylaşım açıksa kayıtlı adreste yeniden başlatır. `available`: bu bilgisayarın şu anki
-    /// özel IPv4 adresleri; kayıtlı adres bunların içinde değilse eşleşmiş cihaz yokken paylaşım
-    /// kapanır, cihaz varken ayar açık kalır ve ağ beklenir ([`Restore::Waiting`]).
+    /// Paylaşım açıksa ve eşleşmiş etkin cihaz varsa kayıtlı adreste yeniden başlatır.
+    /// `available`: bu bilgisayarın şu anki özel IPv4 adresleri; kayıtlı adres bunların içinde
+    /// değilse ayar açık kalır ve ağ beklenir ([`Restore::Waiting`]). Cihaz yoksa kapanır.
     pub fn restore(&self, available: &[Ipv4Addr]) -> Restore {
         // Yalnız adresin kendisi: /32 maskeyle başka bir adres "aynı ağ" sayılmaz.
         let only: Vec<LanInterface> = available
@@ -298,8 +302,8 @@ impl LanService {
         self.restore_inner(&only, None)
     }
 
-    /// Gibi [`LanService::restore`]; ayrıca kayıtlı adres gitmişse ve eşleşmiş aktif bir cihaz
-    /// varsa aynı ağdaki yeni adrese geçer ([`Restore::Moved`]).
+    /// Gibi [`LanService::restore`]; ayrıca kayıtlı adres gitmişse aynı ağdaki yeni adrese
+    /// geçer ([`Restore::Moved`]).
     pub fn restore_on(&self, interfaces: &[LanInterface]) -> Restore {
         self.restore_inner(interfaces, None)
     }
@@ -329,18 +333,26 @@ impl LanService {
         wait
     }
 
-    /// Dinlenen adres ve beklenen ağ, birlikte. `lifecycle` almaz (arayüz iş parçacığı çağırır);
-    /// bekleme ↔ çalışma geçişinin ortasında ikisi birden boş görünmesin diye dinleyiciye
-    /// beklemeden sonra bir daha bakılır: yeni durum her zaman eskisi silinmeden yazılır.
-    pub fn share_state(&self) -> (Option<SocketAddr>, Option<ShareWait>) {
-        if let Some(addr) = self.running_addr() {
-            return (Some(addr), None);
+    /// Dinleyicinin durumu ve (dinlemiyorsa) beklenen ağ. `lifecycle` almaz (arayüz iş
+    /// parçacığı çağırır); bekleme ↔ çalışma geçişinin ortasında ikisi birden boş görünmesin
+    /// diye dinleyiciye beklemeden sonra bir daha bakılır: yeni durum her zaman eskisi
+    /// silinmeden yazılır.
+    pub fn share_state(&self) -> (Listener, Option<ShareWait>) {
+        match self.host.listener() {
+            now @ Listener::Running(_) => (now, None),
+            now @ Listener::Died(_) => (now, self.waiting()),
+            Listener::Stopped => match self.waiting() {
+                Some(wait) => (Listener::Stopped, Some(wait)),
+                None => (self.host.listener(), None),
+            },
         }
-        let wait = self.waiting();
-        match self.running_addr() {
-            Some(addr) => (Some(addr), None),
-            None => (None, wait),
-        }
+    }
+
+    /// Dinleyici yok, bekleme yok, yeniden başlatılacak ölü dinleyici de yok. `lifecycle`
+    /// bekler (süren bir geçişin ortası görülmez); arayüz iş parçacığından çağrılmaz.
+    pub fn is_off(&self) -> bool {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        self.share_state() == (Listener::Stopped, None)
     }
 
     /// Ağın düzenli denetimi (`pages/devices.rs`, 10 saniyede bir). Eşleşmiş cihaz varken:
@@ -371,7 +383,7 @@ impl LanService {
             self.end_wait_if_alone();
             self.waiting()?;
         }
-        match self.start_saved(interfaces, true) {
+        match self.start_saved(interfaces) {
             Restore::Running(to) | Restore::Moved { to, .. } => Some(to),
             _ => None,
         }
@@ -414,14 +426,14 @@ impl LanService {
         if let Some(addr) = self.running_addr() {
             return Restore::Running(addr);
         }
-        self.start_saved(interfaces, false)
+        self.start_saved(interfaces)
     }
 
     /// Kayıtlı ayar açıksa kayıtlı adreste, o yoksa aynı ağdaki yeni adreste başlatır.
     /// `lifecycle` altında ve dinleyici yokken çağrılır; ayar her seferinde depodan okunur,
-    /// yani kullanıcının kapatması her zaman geçerlidir. `retry`: açılış değil, kendiliğinden
-    /// yeniden deneme; etkin cihaz yoksa kayıtlı adres yerinde olsa da başlatmaz, kapatır.
-    fn start_saved(&self, interfaces: &[LanInterface], retry: bool) -> Restore {
+    /// yani kullanıcının kapatması her zaman geçerlidir. Etkin eşleşmiş cihaz yoksa
+    /// kendiliğinden hiçbir zaman başlamaz, ayarı kapatır (ilk eşleşme için [`Self::enable`]).
+    fn start_saved(&self, interfaces: &[LanInterface]) -> Restore {
         // Depo şu an okunamıyorsa hiçbir şey yazılmaz; süren bekleme bir sonraki denetime kalır.
         let (Ok(state), Ok(devices)) = (
             self.store.lan_host_state(self.host.host_id()),
@@ -434,55 +446,77 @@ impl LanService {
             self.set_waiting(None);
             return Restore::Off;
         }
-        // Eşleşmiş cihaz yokken başarısız her geri yükleme "kapalı"yı KALICI yazar: sonradan
-        // başka bir ağ seçmek paylaşımı kullanıcının açık isteği olmadan bir sonraki açılışta
-        // başlatmasın. Cihaz varken ayar açık kalır; o zaman da yalnız kayıtlı ağ beklenir ve
-        // `remember_address` beklenen adresi değiştiremez.
-        let off = |r: Restore| {
+        // Eşleşmiş cihaz yokken "kapalı" KALICI yazılır: paylaşım kullanıcının açık isteği
+        // olmadan sonraki bir açılışta başlamaz. Cihaz varken ayar açık kalır; o zaman da
+        // yalnız kayıtlı ağ beklenir ve `remember_address` beklenen adresi değiştiremez.
+        let off = || {
             let _ = self.store.lan_set_host_enabled(false);
             self.set_waiting(None);
-            r
+            Restore::Off
         };
         let Some(addr) = state.bind_addr.and_then(|a| a.parse::<Ipv4Addr>().ok()) else {
-            return off(Restore::Off);
+            return off();
         };
-        let paired = has_active(&devices);
-        if retry && !paired {
-            return off(Restore::Off);
+        if !has_active(&devices) {
+            return off();
         }
         let here = interfaces.iter().any(|i| i.address == addr);
         let target = if here {
             Some(addr)
         } else {
-            replacement_address(addr, interfaces).filter(|_| paired)
+            replacement_address(addr, interfaces)
         };
-        let started = target.map(|to| self.host.start(to, None));
-        if matches!(started, Some(Ok(_))) {
-            self.set_waiting(None);
-        }
-        match started {
-            Some(Ok(sock)) if here => Restore::Running(sock),
-            Some(Ok(to)) => Restore::Moved { from: addr, to },
-            failed if paired => Restore::Waiting(self.wait_for(addr, failed.is_some())),
-            None => off(Restore::AddressGone(addr)),
-            Some(Err(_)) => off(Restore::Failed(addr)),
+        match target.map(|to| self.host.start(to, None)) {
+            Some(Ok(sock)) => {
+                self.set_waiting(None);
+                if here {
+                    Restore::Running(sock)
+                } else {
+                    Restore::Moved {
+                        from: addr,
+                        to: sock,
+                    }
+                }
+            }
+            failed => Restore::Waiting(self.wait_for(addr, failed.is_some())),
         }
     }
 
-    /// Kullanıcının yeni aç/kapat niyetinin nesil numarası. Niyet anında (iş parçacığı
-    /// açılmadan) alınır; hiçbir kilit beklemez.
-    pub fn claim(&self) -> u64 {
-        self.intent.fetch_add(1, Ordering::SeqCst) + 1
+    fn intent(&self) -> std::sync::MutexGuard<'_, Intent> {
+        self.intent.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `ticket`tan sonra yeni bir niyet (ya da kapanış) gelmedi.
+    fn closed(&self) -> bool {
+        self.boot.lock().unwrap_or_else(|e| e.into_inner()).closed
+    }
+
+    fn claim(&self, off: bool) -> u64 {
+        let mut i = self.intent();
+        i.seq += 1;
+        i.pairing += 1;
+        i.off_pending = off;
+        i.seq
+    }
+
+    /// Yeni "aç" (ya da ağ değiştir) niyeti. Niyet anında (iş parçacığı açılmadan) alınır;
+    /// hiçbir ağ ya da disk işi beklemez.
+    pub fn claim_on(&self) -> u64 {
+        self.claim(false)
+    }
+
+    /// Yeni "kapat" niyeti. Uygulanamadan çıkılırsa [`LanService::shutdown`] kaydeder.
+    pub fn claim_off(&self) -> u64 {
+        self.claim(true)
+    }
+
+    /// `ticket`tan sonra yeni bir aç/kapat niyeti (ya da kapanış) gelmedi.
     pub fn is_current(&self, ticket: u64) -> bool {
-        self.intent.load(Ordering::SeqCst) == ticket
+        self.intent().seq == ticket
     }
 
     /// [`LanService::enable_at`], niyet şimdi alınarak.
     pub fn enable(&self, address: Ipv4Addr) -> anyhow::Result<SocketAddr> {
-        self.enable_at(address, self.claim())
+        self.enable_at(address, self.claim_on())
     }
 
     /// Paylaşımı seçilen adreste başlatır ve açık olarak kaydeder. Kapanmış hizmette (yeni bir
@@ -490,38 +524,47 @@ impl LanService {
     /// reddedilir ve hiçbir şey yazılmaz.
     pub fn enable_at(&self, address: Ipv4Addr, ticket: u64) -> anyhow::Result<SocketAddr> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        if self.boot.lock().unwrap_or_else(|e| e.into_inner()).closed {
+        if self.closed() {
             anyhow::bail!("cihaz paylaşımı hizmeti kapandı");
         }
         if !self.is_current(ticket) {
             anyhow::bail!("paylaşım için daha yeni bir istek var");
         }
         // Ölmüş dinleyici de durdurulur: başlatma başarısızsa ayar açık, hizmet yok kalmasın.
-        if self.host.is_running() || self.host.died_at().is_some() {
-            self.host.stop();
+        // Kayıt hatası burada önemsiz: başlatma ayarı zaten "açık" yazar.
+        if self.host.listener() != Listener::Stopped
+            && let Err(e) = self.host.stop()
+        {
+            crate::warn(format!("paylaşım ayarı kaydedilemedi: {e:#}"));
         }
         // Başarısızsa süren bekleme (varsa) olduğu gibi kalır: kayıtlı ağ hâlâ beklenir.
         let addr = self.host.start(address, None)?;
         self.set_waiting(None);
-        self.opened.store(ticket, Ordering::SeqCst);
+        self.intent().settled = ticket;
         Ok(addr)
     }
 
     /// Kullanıcı kapattı: dinleyici kapanır, canlı akışlar kesilir, ayar kapalı kaydedilir.
-    pub fn disable(&self) {
-        self.disable_at(self.claim());
+    /// Hata: dinleyici kapandı ama seçim kaydedilemedi.
+    pub fn disable(&self) -> anyhow::Result<()> {
+        self.disable_at(self.claim_off())
     }
 
-    /// [`LanService::disable`], niyet numarası çağıranca alınmış. Yalnız daha yeni bir açma
-    /// gerçekten uygulandıysa yok sayılır: yarım kalan ya da başarısız bir açma kapatmayı
-    /// yutamaz.
-    pub fn disable_at(&self, ticket: u64) {
+    /// [`LanService::disable`], niyet numarası çağıranca alınmış. Kapanmış hizmette, kapanıştan
+    /// önceki ya da daha yeni bir açma uygulandıktan sonra gelen istek hiçbir şey yapmaz;
+    /// başarısız bir açma kapatmayı yutamaz.
+    pub fn disable_at(&self, ticket: u64) -> anyhow::Result<()> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        if self.opened.load(Ordering::SeqCst) > ticket {
-            return;
+        if self.closed() || self.intent().settled > ticket {
+            return Ok(());
         }
         self.set_waiting(None);
-        self.host.stop();
+        self.host.stop()?;
+        let mut i = self.intent();
+        if i.seq == ticket {
+            i.off_pending = false;
+        }
+        Ok(())
     }
 
     /// Paylaşım kapalıyken seçilen ağ adresini kaydeder (bir sonraki açılışta önerilir).
@@ -531,7 +574,7 @@ impl LanService {
     /// the periodic check would start sharing on another one.
     pub fn remember_address(&self, address: Ipv4Addr) -> anyhow::Result<()> {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        if self.host.is_running() || self.waiting().is_some() {
+        if self.closed() || self.host.is_running() || self.waiting().is_some() {
             return Ok(());
         }
         let state = self.store.lan_host_state(self.host.host_id())?;
@@ -550,11 +593,45 @@ impl LanService {
         self.host.local_addr()
     }
 
+    /// Yeni eşleşme isteğinin numarası; önceki istekler geçersiz kalır.
+    pub fn claim_pairing(&self) -> u64 {
+        let mut i = self.intent();
+        i.pairing += 1;
+        i.pairing
+    }
+
+    /// `ticket`tan sonra eşleşmeyi geçersiz kılan bir şey olmadı.
+    pub fn pairing_is_current(&self, ticket: u64) -> bool {
+        self.intent().pairing == ticket
+    }
+
+    /// Eşleşme paneli kapandı ya da arayüz gitti: açık pencere kapanır, bekleyen istek de
+    /// pencere açamaz.
+    pub fn cancel_pairing(&self) {
+        // Sıra önemli: önce numara, sonra pencere ([`LanService::open_pairing_at`]).
+        self.claim_pairing();
+        self.host.close_pairing();
+    }
+
     /// Eşleşme penceresini açar (2 dk, tek kullanımlık kod).
     pub fn open_pairing(&self) -> anyhow::Result<PairingView> {
+        self.open_pairing_at(self.claim_pairing())
+    }
+
+    /// [`LanService::open_pairing`], numarası çağıranca alınmış. Bayat istek ya da kapanmış
+    /// hizmet pencere açmaz.
+    pub fn open_pairing_at(&self, ticket: u64) -> anyhow::Result<PairingView> {
         // Durdurma ya da taşıma, adres okunup pencere açılana dek araya giremez.
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if self.closed() || !self.pairing_is_current(ticket) {
+            anyhow::bail!("eşleşme isteği artık geçerli değil");
+        }
         let (offer, text) = self.host.open_pairing()?;
+        // `cancel_pairing` kilit beklemez: pencere açılırken geldiyse kendi kodumuzu kapatırız.
+        if !self.pairing_is_current(ticket) {
+            self.host.close_pairing_if(&offer.code);
+            anyhow::bail!("eşleşme isteği artık geçerli değil");
+        }
         Ok(PairingView {
             text,
             valid_for: offer.valid_for,
@@ -564,8 +641,6 @@ impl LanService {
 
     /// Uygulama çıkışı: dinleyici ve geçit kapanır, ayar (açık/kapalı) korunur.
     pub fn shutdown(&self) {
-        // Bekleyen açma istekleri, yeni bir açılış `closed`ı temizlese de geçersiz kalır.
-        self.claim();
         // Kilit sırası: önce `lifecycle`, sonra (ayrı ayrı) `boot` ve `gateway`.
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         {
@@ -575,8 +650,25 @@ impl LanService {
             b.closed = true;
             b.booted = false;
         }
+        // Bekleyen bütün istekler, yeni bir açılış `closed`ı temizlese de geçersiz kalır.
+        let off = {
+            let mut i = self.intent();
+            i.seq += 1;
+            i.pairing += 1;
+            i.settled = i.seq;
+            std::mem::take(&mut i.off_pending)
+        };
         self.set_waiting(None);
-        self.host.shutdown();
+        if off {
+            // "Kapat" uygulanamadan çıkılıyor: seçim burada kaydedilir.
+            if let Err(e) = self.host.stop() {
+                crate::warn(format!("paylaşımın kapatılması kaydedilemedi: {e:#}"));
+                // Sonraki kapanış (ya da `Drop`) yeniden dener.
+                self.intent().off_pending = true;
+            }
+        } else {
+            self.host.shutdown();
+        }
         let pair = self
             .gateway
             .lock()
@@ -799,7 +891,8 @@ mod tests {
         );
         flowy_core::clear_lan_audio();
 
-        // Depoda "paylaşım açık + 127.0.0.1" kaydı hazırla, sonra kapat.
+        // Depoda "paylaşım açık + 127.0.0.1 + eşleşmiş cihaz" kaydı hazırla, sonra kapat.
+        store.lan_add_device(DEVICE, "Telefon", &[7; 32]).unwrap();
         s.enable(Ipv4Addr::LOCALHOST).unwrap();
         s.shutdown();
         assert!(s.running_addr().is_none());
@@ -981,22 +1074,20 @@ mod tests {
         assert!(enabled(&s) && s.waiting() == Some(wait));
     }
 
-    /// Eşleşmiş cihaz yokken eski davranış: kapanır, "kapalı" kalıcı yazılır, kendiliğinden
-    /// başlamaz.
+    /// Güvenlik: eşleşmiş cihaz yokken paylaşım açılışta başlamaz, "kapalı" kalıcı yazılır.
     #[test]
-    fn without_a_paired_device_sharing_still_turns_off() {
+    fn without_a_paired_device_sharing_never_starts_by_itself() {
         let home = Ipv4Addr::from(HOME);
-        for (net, want) in [
-            (vec![], Restore::AddressGone(home)),
-            (vec![iface(HOME)], Restore::Failed(home)),
+        for (saved, net) in [
+            (LO, vec![iface([127, 0, 0, 1])]),
+            (home, vec![]),
+            (home, vec![iface(HOME)]),
         ] {
-            let (_d, _st, s) = shared_before(home, false);
-            assert_eq!(s.restore_on(&net), want);
-            assert!(!enabled(&s) && s.waiting().is_none());
+            let (_d, _st, s) = shared_before(saved, false);
+            assert_eq!(s.restore_on(&net), Restore::Off);
+            assert!(s.running_addr().is_none() && s.waiting().is_none() && !enabled(&s));
+            assert_eq!(s.check_network(&[iface([127, 0, 0, 1])]), None);
         }
-        let (_d, _st, s) = shared_before(LO, false);
-        s.restore_on(&[]);
-        assert_eq!(s.check_network(&[iface([127, 0, 0, 1])]), None);
     }
 
     #[test]
@@ -1004,7 +1095,7 @@ mod tests {
         let lo = [iface([127, 0, 0, 1])];
         let (_d, st, s) = shared_before(LO, true);
         s.restore_on(&[]);
-        s.disable();
+        s.disable().unwrap();
         assert_eq!(s.check_network(&lo), None);
         assert!(!enabled(&s) && s.waiting().is_none());
         for _ in 0..20 {
@@ -1012,7 +1103,7 @@ mod tests {
             assert!(matches!(s.restore_on(&[]), Restore::Waiting(_)));
             std::thread::scope(|t| {
                 t.spawn(|| s.check_network(&lo));
-                t.spawn(|| s.disable());
+                t.spawn(|| s.disable().unwrap());
             });
             assert!(s.running_addr().is_none() && !enabled(&s));
             assert_eq!(s.check_network(&lo), None);
@@ -1067,7 +1158,7 @@ mod tests {
         let (_d, st, s) = shared_before(LO, true);
         s.restore_on(&[]);
         st.lan_revoke_device(DEVICE).unwrap();
-        assert_eq!(s.start_saved(&lo, true), Restore::Off);
+        assert_eq!(s.start_saved(&lo), Restore::Off);
         assert!(s.running_addr().is_none() && s.waiting().is_none() && !enabled(&s));
 
         // Süren bir başlatma varken iptal sırasını bekler.
@@ -1082,16 +1173,6 @@ mod tests {
             assert!(revoke.join().unwrap());
         });
         assert!(s.waiting().is_none() && !enabled(&s));
-    }
-
-    /// Açılış değişmedi: eşleştirmeden önce açılmış paylaşım kayıtlı adreste geri gelir.
-    #[test]
-    fn a_boot_without_devices_still_starts_on_the_saved_address() {
-        let (_d, _st, s) = shared_before(LO, false);
-        let lo = [iface([127, 0, 0, 1])];
-        assert!(matches!(s.restore_on(&lo), Restore::Running(_)));
-        assert!(enabled(&s));
-        s.shutdown();
     }
 
     #[test]
@@ -1186,12 +1267,12 @@ mod tests {
         std::thread::spawn(move || answer.send(reader.share_state()));
         assert_eq!(
             got.recv_timeout(Duration::from_secs(5)),
-            Ok((None, Some(missing(LO)))),
+            Ok((Listener::Stopped, Some(missing(LO)))),
             "arayüz okuması takıldı ya da \"kapalı\" gördü"
         );
         release.send(()).unwrap();
         let addr = retry.join().unwrap().unwrap();
-        assert_eq!(s.share_state(), (Some(addr), None));
+        assert_eq!(s.share_state(), (Listener::Running(addr), None));
         s.shutdown();
     }
 
@@ -1200,32 +1281,109 @@ mod tests {
     #[test]
     fn a_late_request_never_undoes_a_newer_one() {
         let (_d, _st, s) = shared_before(LO, true);
-        let old = s.claim();
-        s.disable();
+        let old = s.claim_on();
+        s.disable().unwrap();
         assert!(s.enable_at(LO, old).is_err());
         assert!(s.running_addr().is_none() && !enabled(&s));
 
         // Kapanış ve yeniden açılış `closed`'ı temizler; eski istek yine geçmez.
         assert!(s.begin_boot());
-        let old = s.claim();
+        let old = s.claim_on();
         s.shutdown();
         assert!(s.begin_boot());
         assert!(s.enable_at(LO, old).is_err());
         assert!(s.running_addr().is_none() && !enabled(&s));
 
-        let off = s.claim();
+        let off = s.claim_off();
         let addr = s.enable(LO).unwrap();
-        s.disable_at(off);
+        s.disable_at(off).unwrap();
         assert_eq!(s.running_addr(), Some(addr));
         assert!(enabled(&s));
 
         // Arkasından gelen açma başarısız olduysa kapatma yine uygulanır.
-        let off = s.claim();
+        let off = s.claim_off();
         assert!(s.enable(Ipv4Addr::from(HOME)).is_err());
         s.store.lan_set_host_enabled(true).unwrap();
-        s.disable_at(off);
+        s.disable_at(off).unwrap();
         assert!(!enabled(&s));
         s.shutdown();
+    }
+
+    /// "Kapat"tan hemen sonra çıkış: seçim kapanışta kaydedilir. Geciken işçi kapanıştan
+    /// sonra hiçbir şey yapmaz, sonraki açılışın dinleyicisini de durdurmaz.
+    #[test]
+    fn quitting_right_after_off_keeps_off_and_the_late_worker_does_nothing() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        let off = s.claim_off();
+        s.shutdown();
+        assert!(!enabled(&s), "kapatma kayboldu");
+        s.disable_at(off).unwrap();
+
+        // Yeni açılışta kullanıcı yine açtı; eski işçi şimdi geliyor.
+        assert!(s.begin_boot());
+        let addr = s.enable(LO).unwrap();
+        s.disable_at(off).unwrap();
+        assert_eq!(s.running_addr(), Some(addr));
+        assert!(enabled(&s));
+
+        // Kapatma niyeti yoksa çıkış ayarı korur; kapanıştan önceki kapatma yine geçmez.
+        let off = s.claim_off();
+        s.claim_on();
+        s.shutdown();
+        assert!(enabled(&s));
+        s.disable_at(off).unwrap();
+        assert!(enabled(&s));
+    }
+
+    /// Yazılamayan "kapalı" yutulmaz; kapanış bir kez daha dener.
+    #[test]
+    fn a_failed_off_save_is_reported_and_retried_on_exit() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.host.fail_next_off_save_for_tests();
+        assert!(s.disable().is_err());
+        assert!(s.running_addr().is_none() && enabled(&s));
+        s.shutdown();
+        assert!(!enabled(&s));
+    }
+
+    /// Bayat eşleşme isteği pencere açmaz: panel kapandı, aç/kapat geldi ya da hizmet kapandı.
+    #[test]
+    fn a_stale_pairing_request_opens_no_window() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        let stale: [fn(&LanService); 3] = [
+            LanService::cancel_pairing,
+            |s| {
+                s.enable(LO).unwrap();
+            },
+            |s| {
+                s.shutdown();
+                assert!(s.begin_boot());
+                s.enable(LO).unwrap();
+            },
+        ];
+        for make_stale in stale {
+            let ticket = s.claim_pairing();
+            make_stale(&s);
+            assert!(s.open_pairing_at(ticket).is_err());
+            assert!(!s.host.pairing_open());
+        }
+        assert!(s.open_pairing().is_ok());
+        s.shutdown();
+    }
+
+    /// Ölü dinleyici "kapalı" değildir ve tek okumada görülür.
+    #[test]
+    fn a_dead_listener_is_not_off() {
+        let (_d, _st, s) = shared_before(LO, true);
+        let addr = s.enable(LO).unwrap();
+        s.host.end_listener_for_tests();
+        assert_eq!(s.share_state(), (Listener::Died(addr), None));
+        assert!(!s.is_off());
+        s.disable().unwrap();
+        assert!(s.is_off());
     }
 
     /// Kapanış sürerken bağlanan arayüz "hazır" sanmaz: sıradaki açılışı üstlenir ve adımları
@@ -1277,7 +1435,7 @@ mod tests {
         assert_eq!(s.check_network(&lo), Some(addr));
         // Kullanıcının kapatması ölü dinleyicide de geçerlidir.
         s.host.end_listener_for_tests();
-        s.disable();
+        s.disable().unwrap();
         assert_eq!(s.check_network(&lo), None);
         assert!(!enabled(&s));
         // Kapalıyken seçim eskisi gibi hatırlanır.

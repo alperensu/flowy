@@ -2518,6 +2518,14 @@ msgid "Eşleşme penceresi açılamadı."
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
 msgstr ""
 
@@ -4923,14 +4931,6 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
-msgstr ""
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
-msgstr ""
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs

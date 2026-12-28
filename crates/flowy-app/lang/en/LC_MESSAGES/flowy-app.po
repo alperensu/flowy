@@ -2520,6 +2520,14 @@ msgid "Eşleşme penceresi açılamadı."
 msgstr "Could not open the pairing window."
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "The pairing code was closed after 5 wrong codes. Create a new code to try again."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "Sharing is off, but the choice could not be saved: it may start again when Flowy is reopened. Try turning the switch on and off once more."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
 msgstr "The pairing window is closed or expired. Press “Add device” on the other computer and paste the new text."
 
@@ -4926,14 +4934,6 @@ msgstr "Couldn’t save the share file."
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
 msgstr "Choose a share file"
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
-msgstr "Sharing is off: the saved network address ({addr}) no longer exists on this computer. Pick a network to turn it on again."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
-msgstr "Sharing could not start on {addr}. Try turning it on again."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"
