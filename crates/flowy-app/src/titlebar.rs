@@ -205,12 +205,12 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetClientRect, GetWindowPlacement,
         GetWindowRect, HTCAPTION, HTCLIENT, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed,
-        NCCALCSIZE_PARAMS, SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
-        SW_MAXIMIZE, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-        WINDOWPLACEMENT, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-        WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-        WM_SIZE, WNDPROC,
+        NCCALCSIZE_PARAMS, SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SM_CXPADDEDBORDER,
+        SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+        SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_DPICHANGED, WM_MOUSEMOVE,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+        WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE, WNDPROC,
     };
 
     static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
@@ -240,6 +240,20 @@ mod imp {
             size == Some(self.nudged)
         }
 
+        /// Tazeleme sürerken gelen `WM_SIZE` normal boyun düzeltilmesini gerektiriyor mu?
+        /// `Some(komut)`: evet; küçültülmüş pencere etkinleştirilmeden kalır. Boy hâlâ
+        /// geçiciyse (zaten büyütülmüş pencerenin tazelemesi) zamanlayıcı geri alacaktır.
+        fn on_size(self, kind: u32, size: Option<(i32, i32)>) -> Option<Option<u32>> {
+            if self.active(size) {
+                return None;
+            }
+            match kind {
+                SIZE_MAXIMIZED => Some(None),
+                SIZE_MINIMIZED => Some(Some(SW_SHOWMINNOACTIVE as u32)),
+                _ => None,
+            }
+        }
+
         /// Windows büyütürken geçici boyu normal boy olarak saklamışsa
         /// konumu koruyup yalnız bu boyu düzelt.
         fn correct_normal_size(self, rect: &mut RECT) -> bool {
@@ -254,21 +268,22 @@ mod imp {
 
     /// Geçici boy, ilk boyut iletisinden zamanlayıcıya kadar kaydedilmemeli.
     pub fn is_nudging() -> bool {
-        NUDGING.with(Cell::get)
-            || NUDGE
-                .with(Cell::get)
-                .is_some_and(|n| n.active(outer_size(n.hwnd)))
+        NUDGING.with(Cell::get) || pending(NUDGE.with(Cell::get), |n| outer_size(n.hwnd))
     }
 
-    fn restore_normal_size(hwnd: HWND) {
-        // Zaten büyütülmüş pencerenin tazelemesi sürüyorsa boy hâlâ geçicidir:
-        // zamanlayıcı onu geri alacak, burada iptal edilmez.
-        if !NUDGE
+    /// Bekleyen tazelemede pencere hâlâ geçici boyda mı?
+    fn pending(nudge: Option<Nudge>, size: impl FnOnce(Nudge) -> Option<(i32, i32)>) -> bool {
+        nudge.is_some_and(|n| n.active(size(n)))
+    }
+
+    fn restore_normal_size(hwnd: HWND, kind: u32) {
+        let Some(show) = NUDGE
             .with(Cell::get)
-            .is_some_and(|n| n.hwnd == hwnd && !n.active(outer_size(hwnd)))
-        {
+            .filter(|n| n.hwnd == hwnd)
+            .and_then(|n| n.on_size(kind, outer_size(hwnd)))
+        else {
             return;
-        }
+        };
         // Önce zamanlayıcıyı durdur: SetWindowPlacement yeniden WM_SIZE gönderebilir.
         let Some(n) = cancel_nudge() else { return };
         let mut placement = WINDOWPLACEMENT {
@@ -279,9 +294,13 @@ mod imp {
         unsafe {
             if GetWindowPlacement(hwnd, &mut placement) != 0
                 && n.correct_normal_size(&mut placement.rcNormalPosition)
-                && SetWindowPlacement(hwnd, &placement) == 0
             {
-                crate::warn("pencerenin normal boyu geri alınamadı");
+                if let Some(show) = show {
+                    placement.showCmd = show;
+                }
+                if SetWindowPlacement(hwnd, &placement) == 0 {
+                    crate::warn("pencerenin normal boyu geri alınamadı");
+                }
             }
         }
     }
@@ -294,9 +313,18 @@ mod imp {
             original: (800, 600),
             nudged: (800, 601),
         };
-        assert!(n.active(Some((800, 601))));
-        assert!(!n.active(None));
-        assert!(!n.active(Some((800, 602))));
+        assert!(pending(Some(n), |_| Some((800, 601))));
+        assert!(!pending(Some(n), |_| None));
+        assert!(!pending(Some(n), |_| Some((800, 602))));
+        assert!(!pending(None, |_| Some((800, 601))));
+        let other = Some((1920, 1040));
+        assert_eq!(n.on_size(SIZE_MAXIMIZED, other), Some(None));
+        assert_eq!(
+            n.on_size(SIZE_MINIMIZED, other),
+            Some(Some(SW_SHOWMINNOACTIVE as u32))
+        );
+        assert_eq!(n.on_size(SIZE_MAXIMIZED, Some((800, 601))), None);
+        assert_eq!(n.on_size(0, other), None);
         let mut rect = RECT {
             left: -100,
             top: 30,
@@ -399,8 +427,12 @@ mod imp {
         if msg == WM_NCDESTROY && NUDGE.with(Cell::get).is_some_and(|n| n.hwnd == hwnd) {
             cancel_nudge();
         }
-        if msg == WM_SIZE && wparam == SIZE_MAXIMIZED as WPARAM {
-            restore_normal_size(hwnd);
+        if msg == WM_SIZE {
+            restore_normal_size(hwnd, wparam as u32);
+        }
+        // Ölçek değişmeden asıl boya dön: yeni boy geçici boydan hesaplanmasın.
+        if msg == WM_DPICHANGED && NUDGE.with(Cell::get).is_some_and(|n| n.hwnd == hwnd) {
+            finish_nudge();
         }
         let Some(layout) = LAYOUT.with(Cell::get) else {
             return call_old(hwnd, msg, wparam, lparam);
