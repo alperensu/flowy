@@ -37,7 +37,7 @@ impl Worker {
         mut run: impl FnMut(Request) + Send + 'static,
         failed: impl Fn(u64) + Send + 'static,
     ) -> std::io::Result<Self> {
-        let (tx, rx) = bounded(1);
+        let (tx, rx) = bounded::<Request>(1);
         let rx = Arc::new(rx);
         let pending = Arc::downgrade(&rx);
         std::thread::Builder::new()
