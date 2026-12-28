@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 use super::{PagesCtl, post_pages, vec_model, with_pages};
@@ -40,15 +40,13 @@ impl Worker {
         std::thread::Builder::new()
             .name("flowy-readings".into())
             .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    for request in rx.iter() {
-                        run(request);
+                for request in rx.iter() {
+                    // Hata yalnız o isteği bitirir. Sıradaki şarkı aynı kanalda kalır.
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(request)))
+                        .is_err()
+                    {
+                        warn("okunuş hesabı beklenmedik biçimde durdu");
                     }
-                }));
-                drop(rx);
-                if result.is_err() {
-                    warn("okunuş işçisi beklenmedik biçimde durdu");
-                    post_pages(|p| p.reading.clear_dead_worker());
                 }
             })?;
         Ok(Self { tx, pending })
@@ -66,14 +64,48 @@ pub(super) struct ReadingState {
 }
 
 impl ReadingState {
-    fn clear_dead_worker(&mut self) {
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.pending.upgrade().is_none())
-        {
-            self.worker = None;
-            self.invalidate();
+    fn send(&mut self, mut request: Request) {
+        for _ in 0..2 {
+            if self.worker.is_none() {
+                let generation = Arc::clone(&self.generation);
+                match Worker::spawn(move |request| {
+                    let id = request.generation;
+                    let cancelled = || generation.load(Ordering::Relaxed) != id;
+                    let out = std::panic::catch_unwind(|| {
+                        flowy_readings::read_cancellable(&request.lines, cancelled)
+                    })
+                    .unwrap_or_else(|_| {
+                        // Aynı şarkıyı otomatik olarak yeniden deneme.
+                        warn("okunuş hesabı beklenmedik biçimde durdu");
+                        Some(Vec::new())
+                    });
+                    if let Some(out) = out {
+                        let owner = Arc::clone(&generation);
+                        post_pages(move |p| {
+                            if Arc::ptr_eq(&p.reading.generation, &owner) {
+                                p.readings_ready(id, out);
+                            }
+                        });
+                    }
+                }) {
+                    Ok(worker) => self.worker = Some(worker),
+                    Err(e) => {
+                        warn(format!("okunuş hesabı başlatılamadı: {e}"));
+                        return;
+                    }
+                }
+            }
+            match self.worker.as_ref().unwrap().tx.try_send(request) {
+                Ok(()) => {
+                    self.work = Work::Running;
+                    return;
+                }
+                Err(TrySendError::Disconnected(req)) => {
+                    self.worker = None;
+                    request = req;
+                }
+                Err(TrySendError::Full(_)) => return,
+            }
         }
     }
 
@@ -111,7 +143,15 @@ impl PagesCtl {
         let available = !self.reading.lines.is_empty();
         n.set_reading_available(available);
         if available && n.get_reading_on() {
-            self.reading.clear_dead_worker();
+            if self
+                .reading
+                .worker
+                .as_ref()
+                .is_some_and(|w| w.pending.upgrade().is_none())
+            {
+                self.reading.worker = None;
+                self.reading.invalidate();
+            }
             match &self.reading.work {
                 Work::Ready(model) => return n.set_readings(model.clone()),
                 Work::Running => {}
@@ -127,36 +167,11 @@ impl PagesCtl {
 
     fn start_readings(&mut self) {
         let state = &mut self.reading;
-        if state.worker.is_none() {
-            let generation = Arc::clone(&state.generation);
-            match Worker::spawn(move |request| {
-                let id = request.generation;
-                let cancelled = || generation.load(Ordering::Relaxed) != id;
-                if let Some(out) = flowy_readings::read_cancellable(&request.lines, cancelled) {
-                    let owner = Arc::clone(&generation);
-                    post_pages(move |p| {
-                        if Arc::ptr_eq(&p.reading.generation, &owner) {
-                            p.readings_ready(id, out);
-                        }
-                    });
-                }
-            }) {
-                Ok(worker) => state.worker = Some(worker),
-                Err(e) => {
-                    warn(format!("okunuş hesabı başlatılamadı: {e}"));
-                    return;
-                }
-            }
-        }
         let request = Request {
             generation: state.generation.load(Ordering::Relaxed),
             lines: state.lines.iter().map(|l| l.to_string()).collect(),
         };
-        if let Some(worker) = &state.worker
-            && worker.tx.try_send(request).is_ok()
-        {
-            state.work = Work::Running;
-        }
+        state.send(request);
     }
 
     fn readings_ready(&mut self, generation: u64, out: Vec<String>) {
@@ -247,44 +262,47 @@ mod tests {
     }
 
     #[test]
-    fn dead_worker_cannot_accept_work_and_next_request_restarts_it() {
-        use std::time::{Duration, Instant};
-
-        i_slint_backend_testing::init_no_event_loop();
-        let ui = AppWindow::new().unwrap();
-        let (tx, _jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
-        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
-        p.reading.worker = Some(Worker::spawn(|_| panic!("işçi hatası")).unwrap());
-        p.set_reading_on(true);
-        p.reading_lines_changed(&["가".into()]);
-        let worker = p.reading.worker.as_ref().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !matches!(
-            worker.tx.try_send(Request {
-                generation: 0,
-                lines: vec![]
-            }),
-            Err(crossbeam_channel::TrySendError::Disconnected(_))
-        ) {
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
-        let first = p.reading.generation.load(Ordering::Relaxed);
-        p.sync_readings();
-        assert!(matches!(p.reading.work, Work::Running));
-        assert!(
-            p.reading
-                .worker
-                .as_ref()
+    fn queued_song_survives_a_panic_without_retrying_the_bad_song() {
+        let (started, requests) = bounded(2);
+        let (resume, paused) = bounded(1);
+        let worker = Worker::spawn(move |request| {
+            started.send(request.generation).unwrap();
+            if request.generation == 1 {
+                paused.recv().unwrap();
+                panic!("işçi hatası");
+            }
+        })
+        .unwrap();
+        let timeout = std::time::Duration::from_secs(5);
+        let send = |generation| {
+            worker
+                .tx
+                .try_send(Request {
+                    generation,
+                    lines: vec![],
+                })
                 .unwrap()
-                .pending
-                .upgrade()
-                .is_some()
-        );
-        p.readings_ready(first, vec!["eski".into()]);
-        assert!(shown(&ui).is_empty());
-        p.reading.clear_dead_worker();
-        assert!(matches!(p.reading.work, Work::Running));
+        };
+        send(1);
+        assert_eq!(requests.recv_timeout(timeout).unwrap(), 1);
+        send(2);
+        resume.send(()).unwrap();
+        assert_eq!(requests.recv_timeout(timeout).unwrap(), 2);
+        assert!(requests.is_empty());
+    }
+
+    #[test]
+    fn disconnected_send_restarts_once_and_retries_the_request() {
+        let (tx, rx) = bounded(1);
+        let pending = Arc::downgrade(&Arc::new(rx));
+        let mut state = ReadingState::default();
+        state.worker = Some(Worker { tx, pending });
+        state.send(Request {
+            generation: 0,
+            lines: vec!["가".into()],
+        });
+        assert!(matches!(state.work, Work::Running));
+        assert!(state.worker.as_ref().unwrap().pending.upgrade().is_some());
     }
 
     #[test]
