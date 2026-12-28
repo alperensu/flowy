@@ -1057,11 +1057,16 @@ impl YtMusic {
                 .take();
             self.auth_gen.fetch_add(1, Ordering::SeqCst);
         }
-        let (client, storage) = self
-            .prepare_rustypipe(&remaining)
-            .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş durdurulamadı"))?;
-        storage.activate();
+        // İstemci kurulamasa da arayüz silinen oturumu açık göstermez.
         self.secrets.set_caps(&remaining);
+        let (client, storage) = self.prepare_rustypipe(&remaining).map_err(|_| {
+            if lost {
+                cookie_save_err(&SaveError::SessionLost)
+            } else {
+                ProviderError::new(ErrorKind::Internal, "giriş durdurulamadı")
+            }
+        })?;
+        storage.activate();
         self.secrets.reset_last_save();
         drop(core);
         self.install_rustypipe(client, storage);
