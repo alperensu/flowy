@@ -645,6 +645,29 @@ fn unconfirmed_session(state: &AccountState) {
     with_shell(|sh| sh.show_toast(message));
 }
 
+fn show_sign_out_result(state: &AccountState, error: Option<&ProviderError>, cache_cleared: bool) {
+    let message = match error {
+        Some(e) if e.message == flowy_ytmusic::auth::SESSION_UNCONFIRMED => {
+            unconfirmed_session(state);
+            state.get_message().to_string()
+        }
+        Some(e) if e.kind == ErrorKind::Internal => {
+            t("Oturum kapatılamadı. Tekrar dene.").to_string()
+        }
+        Some(_) => t("Güvenli depodaki oturum silinemedi.").to_string(),
+        None if !cache_cleared => t("Oturum kapandı. Önbellek temizlenemedi.").to_string(),
+        None => String::new(),
+    };
+    // Oturum hatası önbellek hatasını gizlemesin.
+    let message = if error.is_some() && !cache_cleared {
+        format!("{message} {}", t("Önbellek temizlenemedi."))
+    } else {
+        message
+    };
+    state.set_message(message.into());
+    with_pages(|p| p.home_account_changed());
+}
+
 fn session_lost(state: &AccountState) {
     with_pages(|p| p.home_account_changed());
     show_session_lost(state);
@@ -785,23 +808,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
             set_caps(&ui, caps);
             let state = ui.global::<AccountState>();
             state.set_signing_out(false);
-            let message = if let Err(e) = logout {
-                if e.message == flowy_ytmusic::auth::SESSION_UNCONFIRMED {
-                    unconfirmed_session(&state);
-                    return;
-                }
-                if e.kind == ErrorKind::Internal {
-                    t("Oturum kapatılamadı. Tekrar dene.")
-                } else {
-                    t("Güvenli depodaki oturum silinemedi.")
-                }
-            } else if !cache_cleared {
-                t("Oturum kapandı. Önbellek temizlenemedi.")
-            } else {
-                ""
-            };
-            state.set_message(message.into());
-            with_pages(|p| p.home_account_changed());
+            show_sign_out_result(&state, logout.as_ref().err(), cache_cleared);
         });
     });
 }
@@ -1309,6 +1316,13 @@ mod tests {
         let state = ui.global::<AccountState>();
         unconfirmed_session(&state);
         assert!(state.get_message().contains("geri gelebilir"));
+        let error = ProviderError::new(ErrorKind::Other, flowy_ytmusic::auth::SESSION_UNCONFIRMED);
+        show_sign_out_result(&state, Some(&error), false);
+        let message = state.get_message();
+        assert!(message.contains("geri gelebilir"));
+        assert!(message.ends_with("Önbellek temizlenemedi."));
+        show_sign_out_result(&state, None, true);
+        assert!(state.get_message().is_empty());
     }
 
     #[test]

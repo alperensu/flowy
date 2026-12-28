@@ -4775,6 +4775,10 @@ msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Выход выполнен. Не удалось очистить кэш."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Не удалось очистить кэш."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "Не удалось выйти из аккаунта. Попробуйте ещё раз."
 

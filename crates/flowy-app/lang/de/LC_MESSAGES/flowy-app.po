@@ -4760,6 +4760,10 @@ msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Sitzung beendet. Cache konnte nicht geleert werden."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Der Cache konnte nicht geleert werden."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "Abmeldung fehlgeschlagen. Versuche es erneut."
 

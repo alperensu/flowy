@@ -4760,6 +4760,10 @@ msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Sesión cerrada. No se pudo borrar la caché."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "No se pudo borrar la caché."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "No se pudo cerrar la sesión. Inténtalo de nuevo."
 

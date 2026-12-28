@@ -4745,6 +4745,10 @@ msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Oturum kapandı. Önbellek temizlenemedi."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Önbellek temizlenemedi."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "Oturum kapatılamadı. Tekrar dene."
 

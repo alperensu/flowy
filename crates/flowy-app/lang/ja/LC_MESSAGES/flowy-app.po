@@ -4745,6 +4745,10 @@ msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "ログアウトしました。キャッシュを削除できませんでした。"
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "キャッシュを削除できませんでした。"
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "ログアウトできませんでした。もう一度お試しください。"
 
