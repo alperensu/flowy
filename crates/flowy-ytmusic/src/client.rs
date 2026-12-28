@@ -60,6 +60,8 @@ pub struct YtMusic {
     /// Oturum işlemleri (giriş, çerez, çıkış) ve istemci yenilemesi bu kilitle sıralanır;
     /// yenileme kilidi alamazsa atlanır (sonraki panikte yeniden denenir).
     pub(crate) auth_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    pub(crate) fail_prepare: AtomicBool,
     /// Ziyaretçi kimliği, düğüm hafızası ve verilen akış adresleri.
     pub(crate) source: Arc<StreamSource>,
     locale: (Country, Language),
@@ -148,6 +150,8 @@ impl YtMusic {
             login_deadline: Mutex::new(None),
             auth_gen: AtomicU64::new(0),
             auth_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            fail_prepare: AtomicBool::new(false),
             source: Arc::new(StreamSource::new()),
             locale,
             region,
@@ -193,13 +197,6 @@ impl YtMusic {
         self.rp.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Çıkıştan sonra: eski örneği bırakıp belirteçsiz yenisini kurar.
-    pub(crate) fn replace_rustypipe(&self) -> anyhow::Result<()> {
-        let (rp, storage) = self.build_replacement()?;
-        self.install_rustypipe(rp, storage);
-        Ok(())
-    }
-
     /// Aynı depo, bölge ve anahtar deposuyla yeni bir örnek kurar (henüz kullanılmaz).
     pub(crate) fn build_replacement(&self) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
         build_rustypipe(&self.cache_dir, &self.secrets, self.locale)
@@ -209,6 +206,10 @@ impl YtMusic {
         &self,
         snapshot: &serde_json::Map<String, serde_json::Value>,
     ) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
+        #[cfg(test)]
+        if self.fail_prepare.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("istemci hazırlığı başarısız");
+        }
         let storage = KeyringStorage::staged(
             &self.cache_dir.join(CACHE_FILE),
             self.secrets.clone(),

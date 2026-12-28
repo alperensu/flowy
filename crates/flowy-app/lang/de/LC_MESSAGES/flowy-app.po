@@ -3333,6 +3333,10 @@ msgstr "Kein Konto verbunden"
 msgid "Hesaplanıyor…"
 msgstr "Wird berechnet…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
+msgstr "Die Konten sind unterschiedlich. Deine bisherige Sitzung bleibt erhalten. Melde dich mit demselben Konto an."
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr "Ohne Konto liefert ein Spotify-Link höchstens 100 Titel. Für die gesamte Playlist: in Spotify öffnen → Strg+A → Strg+C."
@@ -3904,6 +3908,10 @@ msgstr "Codec"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
 msgstr "Mit Code anmelden"
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
+msgstr "Melde dich mit demselben Konto an, das du für die Anmeldung per Code verwendet hast."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
@@ -4751,6 +4759,10 @@ msgstr "Flowy beim Anmelden starten."
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Sitzung beendet. Cache konnte nicht geleert werden."
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
+msgstr "Abmeldung fehlgeschlagen. Versuche es erneut."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum kapatılıyor…"
 msgstr "Wird abgemeldet…"
@@ -4778,6 +4790,10 @@ msgstr "Keine Sitzung oder abgelehnt. Verbinde dich erneut; ausstehende Wiederga
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
 msgstr "Sitzung verlassen"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
+msgstr "Das Löschen der Sitzung konnte nicht bestätigt werden. Beim erneuten Öffnen von Flowy kann die Sitzung wiederhergestellt werden."
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Oynat"

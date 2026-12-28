@@ -3331,6 +3331,10 @@ msgstr ""
 msgid "Hesaplanıyor…"
 msgstr ""
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
+msgstr ""
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr ""
@@ -3901,6 +3905,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
@@ -4749,6 +4757,10 @@ msgstr ""
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr ""
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum kapatılıyor…"
 msgstr ""
@@ -4775,6 +4787,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
 msgstr ""
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs

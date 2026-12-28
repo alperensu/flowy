@@ -3345,6 +3345,10 @@ msgstr "Аккаунт не подключён"
 msgid "Hesaplanıyor…"
 msgstr "Вычисление…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
+msgstr "Аккаунты разные. Предыдущий сеанс сохранён. Войдите с тем же аккаунтом."
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr "Без аккаунта ссылка Spotify отдаёт до 100 треков. Для всего плейлиста откройте его в Spotify → Ctrl+A → Ctrl+C."
@@ -3918,6 +3922,10 @@ msgstr "Кодек"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
 msgstr "Вход по коду"
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
+msgstr "Войдите с тем же аккаунтом, который использовали для входа по коду."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
@@ -4766,6 +4774,10 @@ msgstr "Запускать Flowy при входе в систему."
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Выход выполнен. Не удалось очистить кэш."
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
+msgstr "Не удалось выйти из аккаунта. Попробуйте ещё раз."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum kapatılıyor…"
 msgstr "Выход из аккаунта…"
@@ -4793,6 +4805,10 @@ msgstr "Сессия отсутствует или отклонена. Подк�
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
 msgstr "Выйти из сеанса"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
+msgstr "Не удалось подтвердить удаление сеанса. Он может восстановиться при повторном открытии Flowy."
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Oynat"

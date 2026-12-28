@@ -50,6 +50,8 @@ const MAX_CHUNKS: usize = 16;
 const MANIFESTS: [&str; 2] = ["FS1:", "FS2:"];
 const EXTRA_COUNT: usize = MAX_CHUNKS - 1;
 pub const SESSION_LOST: &str = "önceki oturum geri yüklenemedi";
+pub const SESSION_UNCONFIRMED: &str = "oturumun silindiği doğrulanamadı";
+pub const ACCOUNT_MISMATCH: &str = "giriş hesapları farklı";
 
 const SAVE_NONE: u8 = 255;
 const SAVE_OK: u8 = 0;
@@ -230,6 +232,8 @@ pub(crate) struct Core {
     fail_base_writes: bool,
     #[cfg(test)]
     fail_base_deletes: bool,
+    #[cfg(test)]
+    fail_invalidation: bool,
     extras: Vec<keyring::Entry>,
     /// Çıkış silinemediyse süreç boyunca gizli veri yüklenmez/yazılmaz.
     suppressed: bool,
@@ -437,12 +441,28 @@ impl Core {
         no_entry_ok(self.base.delete_credential())
     }
 
+    /// Silme reddedilirse eski parçaları erişilemez kıl. Boş JSON, yeniden
+    /// açılışta da oturum olarak yüklenmez. Sadece yazım sonucuna güvenme.
+    fn invalidate_base(&self) -> bool {
+        #[cfg(test)]
+        if self.fail_invalidation {
+            return false;
+        }
+        let _ = self.base.set_secret(b"{}");
+        match secret_or(self.base.get_secret()) {
+            Ok(None) => true,
+            Ok(Some(bytes)) => bytes == b"{}",
+            Err(()) => false,
+        }
+    }
+
     /// Tüm parçaları ve ana girdiyi siler; zaten yoksa başarılı.
     fn delete(&mut self) -> bool {
         self.orphans = None;
         let mut ok = self.delete_base();
         if !ok {
-            self.suppressed = !matches!(secret_or(self.base.get_secret()), Ok(None));
+            self.suppressed =
+                !matches!(secret_or(self.base.get_secret()), Ok(None)) && !self.invalidate_base();
         }
         for i in 1..=2 * EXTRA_COUNT {
             match self.extra(i) {
@@ -473,6 +493,8 @@ impl SecretStore {
                 fail_base_writes: false,
                 #[cfg(test)]
                 fail_base_deletes: false,
+                #[cfg(test)]
+                fail_invalidation: false,
                 extras: Vec::new(),
                 suppressed: false,
                 had_secrets: false,
@@ -637,6 +659,41 @@ impl CacheStorage for Capture {
     fn read(&self) -> Option<String> {
         None
     }
+}
+
+/// Yalnız iki tarafın da verdiği kullanıcı kimliğini karşılaştır. Kanal,
+/// ziyaretçi ve oturum sıra numaraları aynı hesabı kanıtlamaz.
+fn user_id(id: &str) -> Option<&str> {
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+fn tv_user_id(response: &Value) -> Option<&str> {
+    let context = response.pointer("/responseContext/mainAppWebResponseContext")?;
+    if context["loggedOut"].as_bool() != Some(false) {
+        return None;
+    }
+    let sync = context
+        .get("datasyncId")
+        .or_else(|| context.get("dataSyncId"))?
+        .as_str()?;
+    let (first, second) = sync.split_once("||")?;
+    // Ana kanal: kullanıcı||, ikincil kanal: kanal||kullanıcı.
+    let first = user_id(first)?;
+    if second.is_empty() {
+        Some(first)
+    } else {
+        user_id(second)
+    }
+}
+
+fn check_account(cookie: &Value, tv: Option<&str>) -> ProviderResult<()> {
+    let web = cookie["user_syncid"].as_str().and_then(user_id);
+    if let (Some(web), Some(tv)) = (web, tv)
+        && web != tv
+    {
+        return Err(ProviderError::new(ErrorKind::Auth, ACCOUNT_MISMATCH));
+    }
+    Ok(())
 }
 
 fn login_cancelled() -> ProviderError {
@@ -899,6 +956,41 @@ impl YtMusic {
         c.authenticated_playback || c.library
     }
 
+    /// TV yanıtında açık bir kullanıcı kimliği varsa al. Yalıtılmış istemci
+    /// belirteci yenilese de doğrulama mevcut oturuma yazamaz.
+    async fn compare_accounts(&self, cookie: &Value) -> ProviderResult<()> {
+        if cookie["user_syncid"].as_str().and_then(user_id).is_none() {
+            return Ok(());
+        }
+        let snapshot = self.secrets.lock().cache.clone();
+        if !snapshot.contains_key(OAUTH_KEY) {
+            return Ok(());
+        }
+        let Ok((rp, _)) = self.prepare_rustypipe(&snapshot) else {
+            return Ok(());
+        };
+        let probe = crate::guard::catch_panic(async {
+            let text = rp
+                .query()
+                .authenticated()
+                .raw(
+                    rustypipe::client::ClientType::Tv,
+                    "browse",
+                    &serde_json::json!({"browseId":"FEmy_youtube"}),
+                )
+                .await
+                .ok()?;
+            let response = serde_json::from_str(&text).ok()?;
+            tv_user_id(&response).map(str::to_owned)
+        });
+        let tv = tokio::time::timeout(CODE_TIMEOUT, probe)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten();
+        check_account(cookie, tv.as_deref())
+    }
+
     /// Aygıt kodu akışını başlatır. Dönen bağlantı
     /// doğrulanmıştır; arayüz tarayıcıda açıp `user_code`'u gösterir, ardından
     /// [`YtMusic::finish_login`] çağrılır. Zaten OAuth oturumu varsa hata verir.
@@ -939,14 +1031,22 @@ impl YtMusic {
         self.finish_login_cancellable(std::future::pending()).await
     }
 
+    fn prepare_signed_out(&self) -> ProviderResult<(rustypipe::client::RustyPipe, KeyringStorage)> {
+        self.prepare_rustypipe(&Map::new())
+            .map_err(|_| ProviderError::new(ErrorKind::Internal, "oturumsuz istemci hazırlanamadı"))
+    }
+
     /// Aygıt kodu yoklamasını kullanıcı vazgeçtiğinde durdurur.
     pub async fn finish_login_cancellable(
         &self,
         cancel: impl std::future::Future<Output = ()>,
     ) -> ProviderResult<()> {
         let auth = self.auth_lock.lock().await;
+        // Yoklama belirteci doğrudan depoya yazabilir. İptal için istemciyi
+        // bu yazımdan da önce hazırla.
+        let fallback = self.prepare_signed_out()?;
         if self.secrets.last_save() == SAVE_SESSION_LOST {
-            return self.rollback_login();
+            return self.rollback_login(fallback);
         }
         let code = self
             .pending_login
@@ -960,7 +1060,7 @@ impl YtMusic {
             let core = self.secrets.lock();
             if self.secrets.last_save() == SAVE_SESSION_LOST {
                 drop(core);
-                return self.rollback_login();
+                return self.rollback_login(fallback);
             }
             self.secrets.reset_last_save();
         }
@@ -974,9 +1074,10 @@ impl YtMusic {
                     .map_err(|e| login_err(&e))
             }),
         );
-        let res = tokio::select! {
+        tokio::pin!(cancel);
+        let mut res = tokio::select! {
             biased;
-            _ = cancel => None,
+            _ = &mut cancel => None,
             res = poll => Some(res),
         };
         // Bekleme boyunca yenilemeyi `pending_login` engeller (kullanıcı dakikalarca
@@ -987,7 +1088,17 @@ impl YtMusic {
             return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
         }
         let completed = matches!(res, Some(Ok(())));
-        let result = self.finish_login_result(res);
+        if completed {
+            let cookie = self.secrets.lock().cache.get(COOKIE_KEY).cloned();
+            if let Some(cookie) = cookie {
+                res = tokio::select! {
+                    biased;
+                    _ = &mut cancel => None,
+                    result = self.compare_accounts(&cookie) => Some(result),
+                };
+            }
+        }
+        let result = self.finish_login_result(res, fallback);
         if completed && result.is_err() {
             // Yerel geri alma tamamlandı. Eski depo kapalıyken sunucuda da iptali dene.
             let _ = tokio::time::timeout(
@@ -999,7 +1110,11 @@ impl YtMusic {
         result
     }
 
-    fn finish_login_result(&self, res: Option<ProviderResult<()>>) -> ProviderResult<()> {
+    fn finish_login_result(
+        &self,
+        res: Option<ProviderResult<()>>,
+        fallback: (rustypipe::client::RustyPipe, KeyringStorage),
+    ) -> ProviderResult<()> {
         let result = res.unwrap_or_else(|| Err(login_cancelled()));
         // Geçici ağ ve iç hatalarda kod tekrar kullanılabilir.
         let retry = result
@@ -1020,7 +1135,7 @@ impl YtMusic {
                 return Ok(());
             }
         }
-        self.rollback_login()?;
+        self.rollback_login(fallback)?;
         result.and(Err(ProviderError::new(
             ErrorKind::Other,
             "oturum güvenli depoya kaydedilemedi",
@@ -1038,14 +1153,16 @@ impl YtMusic {
     /// | Yazma hatası | Önceki kaydı koru. Çerez geri yüklenemezse kaydı sil. |
     ///
     /// Çerez kaybı veya ana girdinin silinememesi oturum kaybıdır.
-    fn rollback_login(&self) -> ProviderResult<()> {
+    fn rollback_login(
+        &self,
+        fallback: (rustypipe::client::RustyPipe, KeyringStorage),
+    ) -> ProviderResult<()> {
         let old = self
             .storage
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let mut core = self.secrets.lock();
-        old.0.closed.store(true, Ordering::SeqCst);
         let save = self.secrets.last_save();
         let mut lost = save == SAVE_SESSION_LOST;
         let mut remaining = if lost { Map::new() } else { core.load() };
@@ -1063,6 +1180,19 @@ impl YtMusic {
                 remaining.clear();
             }
         }
+        let replacement = if remaining.is_empty() {
+            fallback
+        } else if let Ok(client) = self.prepare_rustypipe(&remaining) {
+            client
+        } else {
+            // Çerezli istemci kurulamadıysa eski belirteci bellekte bırakma.
+            core.delete();
+            remaining.clear();
+            lost = true;
+            fallback
+        };
+        let unconfirmed = core.suppressed;
+        old.0.closed.store(true, Ordering::SeqCst);
         if lost {
             self.pending_login
                 .lock()
@@ -1070,20 +1200,16 @@ impl YtMusic {
                 .take();
             self.auth_gen.fetch_add(1, Ordering::SeqCst);
         }
-        // İstemci kurulamasa da arayüz silinen oturumu açık göstermez.
         self.secrets.set_caps(&remaining);
-        let (client, storage) = self.prepare_rustypipe(&remaining).map_err(|_| {
-            if lost {
-                cookie_save_err(&SaveError::SessionLost)
-            } else {
-                ProviderError::new(ErrorKind::Internal, "giriş durdurulamadı")
-            }
-        })?;
+        let (client, storage) = replacement;
         storage.activate();
         self.secrets.reset_last_save();
         drop(core);
         self.install_rustypipe(client, storage);
         self.clear_session_state();
+        if unconfirmed {
+            return Err(ProviderError::new(ErrorKind::Other, SESSION_UNCONFIRMED));
+        }
         if lost {
             return Err(cookie_save_err(&SaveError::SessionLost));
         }
@@ -1144,6 +1270,11 @@ impl YtMusic {
         if generation != self.auth_gen.load(Ordering::SeqCst) {
             return Err(login_cancelled());
         }
+        tokio::select! {
+            biased;
+            _ = gate.1.notified() => return Err(login_cancelled()),
+            result = self.compare_accounts(&cookie) => result?,
+        }
         self.persist_cookie(cookie, gate)?;
         self.session_expired.store(false, Ordering::SeqCst);
         Ok(())
@@ -1160,7 +1291,7 @@ impl YtMusic {
         let mut core = self.secrets.lock();
         if self.secrets.last_save() == SAVE_SESSION_LOST {
             drop(core);
-            return self.rollback_login();
+            return self.rollback_login(self.prepare_signed_out()?);
         }
         let mut next = core.load();
         if core.read_failed {
@@ -1213,6 +1344,7 @@ impl YtMusic {
     /// ayrıca `Store::cache_clear()` çağırmalıdır.
     pub async fn logout(&self) -> ProviderResult<()> {
         let _auth = self.auth_lock.lock().await;
+        let (client, storage) = self.prepare_signed_out()?;
         self.auth_gen.fetch_add(1, Ordering::SeqCst);
         self.pending_login
             .lock()
@@ -1231,10 +1363,13 @@ impl YtMusic {
             .unwrap_or_else(|e| e.into_inner())
             .close_and_delete();
         self.secrets.reset_last_save();
-        let _ = self.replace_rustypipe();
+        storage.activate();
+        self.install_rustypipe(client, storage);
         self.session_expired.store(false, Ordering::SeqCst);
         self.clear_session_state();
-        if deleted {
+        if self.secrets.lock().suppressed {
+            Err(ProviderError::new(ErrorKind::Other, SESSION_UNCONFIRMED))
+        } else if deleted {
             Ok(())
         } else {
             Err(ProviderError::new(
@@ -1364,6 +1499,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preparation_failure_preserves_live_session_before_poll_or_logout() {
+        let (_dir, yt) = yt_with(BOTH);
+        let old = yt.storage.lock().unwrap().clone();
+        let before = yt.secrets.refresh();
+        set_pending_code(&yt);
+        yt.fail_prepare.store(true, Ordering::SeqCst);
+        assert!(
+            yt.finish_login_cancellable(std::future::ready(()))
+                .await
+                .is_err()
+        );
+        assert!(yt.logout().await.is_err());
+        assert_eq!(yt.secrets.refresh(), before);
+        assert!(yt.pending_login.lock().unwrap().is_some());
+        assert!(!old.0.closed.load(Ordering::SeqCst));
+        assert_eq!(
+            crate::guard::auth_caps(&yt.rp_handle()),
+            crate::guard::AuthCaps(true, true)
+        );
+    }
+
+    #[test]
+    fn failed_cookie_rebuild_after_cancel_installs_prepared_signed_out_client() {
+        let (_dir, yt) = yt_with(BOTH);
+        let fallback = yt.prepare_signed_out().unwrap();
+        yt.storage.lock().unwrap().write(BOTH);
+        yt.fail_prepare.store(true, Ordering::SeqCst);
+        let err = yt.finish_login_result(None, fallback).unwrap_err();
+        assert_eq!(err.message, SESSION_LOST);
+        assert!(yt.secrets.refresh().is_empty());
+        assert_eq!(
+            crate::guard::auth_caps(&yt.rp_handle()),
+            crate::guard::AuthCaps(false, false)
+        );
+    }
+
+    #[tokio::test]
     async fn logout_deletes_keyring_entry() {
         mock();
         let dir = tempfile::tempdir().unwrap();
@@ -1387,7 +1559,8 @@ mod tests {
         let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
         // Silme hatası simülasyonu: ana girdiye sahte hata yükle.
         {
-            let g = yt.secrets.lock();
+            let mut g = yt.secrets.lock();
+            g.fail_invalidation = true;
             g.base
                 .get_credential()
                 .downcast_ref::<keyring::mock::MockCredential>()
@@ -1744,7 +1917,9 @@ mod tests {
     fn no_write_keeps_existing_tv_token() {
         let (_dir, yt) = yt_with("{}");
         yt.secrets.lock().base.set_password(TOKEN).unwrap();
-        let err = yt.finish_login_result(None).unwrap_err();
+        let err = yt
+            .finish_login_result(None, yt.prepare_signed_out().unwrap())
+            .unwrap_err();
         assert_eq!(err, login_cancelled());
         assert_eq!(yt.secrets.lock().base.get_password().unwrap(), TOKEN);
         assert_eq!(yt.secrets.caps(), (true, false));
@@ -1760,10 +1935,10 @@ mod tests {
         let yt = YtMusic::with_keyring_entry(dir.path(), entry()).unwrap();
         set_pending_code(&yt);
         let err = yt
-            .finish_login_result(Some(Err(ProviderError::new(
-                ErrorKind::Network,
-                "ağ hatası",
-            ))))
+            .finish_login_result(
+                Some(Err(ProviderError::new(ErrorKind::Network, "ağ hatası"))),
+                yt.prepare_signed_out().unwrap(),
+            )
             .unwrap_err();
         assert_eq!(err.kind, ErrorKind::Network);
         assert!(yt.pending_login.lock().unwrap().is_some());
@@ -1782,7 +1957,9 @@ mod tests {
             .downcast_ref::<keyring::mock::MockCredential>()
             .unwrap()
             .set_error(keyring::Error::NoStorageAccess("hata".into()));
-        let err = yt.finish_login_result(None).unwrap_err();
+        let err = yt
+            .finish_login_result(None, yt.prepare_signed_out().unwrap())
+            .unwrap_err();
         assert_eq!(err, login_cancelled());
         let core = yt.secrets.lock();
         assert!(matches!(
@@ -1794,12 +1971,73 @@ mod tests {
     }
 
     #[test]
-    fn failed_token_only_base_delete_reports_session_loss() {
+    fn only_explicit_user_ids_can_reject_a_second_account() {
+        let response = |sync: &str, logged_out: bool| {
+            serde_json::json!({
+                "responseContext": {"mainAppWebResponseContext": {
+                    "loggedOut": logged_out, "datasyncId": sync
+                }}
+            })
+        };
+        let cookie = serde_json::json!({"user_syncid":"123", "channel_syncid":"800"});
+        for sync in ["123||", "600||123"] {
+            assert_eq!(tv_user_id(&response(sync, false)), Some("123"));
+            assert!(check_account(&cookie, tv_user_id(&response(sync, false))).is_ok());
+        }
+        for sync in ["", "123", "||456", "123||456||", "a||456"] {
+            assert_eq!(tv_user_id(&response(sync, false)), None);
+        }
+        assert_eq!(tv_user_id(&response("456||", true)), None);
+        assert!(check_account(&cookie, None).is_ok());
+        assert!(check_account(&Value::Null, Some("456")).is_ok());
+        let error = check_account(&cookie, tv_user_id(&response("456||", false))).unwrap_err();
+        assert_eq!(error.message, ACCOUNT_MISMATCH);
+    }
+
+    #[test]
+    fn mismatch_rolls_back_only_the_new_code_login() {
+        let (_dir, yt) = yt_with(BOTH);
+        yt.storage.lock().unwrap().write(BOTH);
+        let mismatch = check_account(&serde_json::json!({"user_syncid":"123"}), Some("456"));
+        let error = yt
+            .finish_login_result(Some(mismatch), yt.prepare_signed_out().unwrap())
+            .unwrap_err();
+        assert_eq!(error.message, ACCOUNT_MISMATCH);
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+        assert!(!yt.secrets.refresh().contains_key(OAUTH_KEY));
+        assert_eq!(
+            crate::guard::auth_caps(&yt.rp_handle()),
+            crate::guard::AuthCaps(false, true)
+        );
+    }
+
+    #[test]
+    fn failed_token_only_base_delete_is_invalidated_across_restart() {
         let (_dir, yt) = yt_with("{}");
         yt.storage.lock().unwrap().write(TOKEN);
         yt.secrets.lock().fail_base_deletes = true;
-        let err = yt.finish_login_result(None).unwrap_err();
-        assert_eq!(err.message, SESSION_LOST);
+        let err = yt
+            .finish_login_result(None, yt.prepare_signed_out().unwrap())
+            .unwrap_err();
+        assert_eq!(err, login_cancelled());
+        let mut core = yt.secrets.lock();
+        assert_eq!(core.base.get_secret().unwrap(), b"{}");
+        assert!(!core.suppressed);
+        core.cache.clear();
+        assert!(core.load().is_empty());
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+    }
+
+    #[test]
+    fn failed_delete_and_invalidation_warn_about_restart() {
+        let (_dir, yt) = yt_with("{}");
+        yt.storage.lock().unwrap().write(TOKEN);
+        yt.secrets.lock().fail_base_deletes = true;
+        yt.secrets.lock().fail_invalidation = true;
+        let err = yt
+            .finish_login_result(None, yt.prepare_signed_out().unwrap())
+            .unwrap_err();
+        assert_eq!(err.message, SESSION_UNCONFIRMED);
         assert!(yt.secrets.lock().suppressed);
         assert_eq!(yt.capabilities(), AccountCaps::default());
     }
@@ -1846,7 +2084,11 @@ mod tests {
         let (_dir, yt) = yt_with(BOTH);
         yt.storage.lock().unwrap().clone().write(BOTH);
         fail_next_base_read(&yt);
-        assert_eq!(yt.finish_login_result(None).unwrap_err(), login_cancelled());
+        assert_eq!(
+            yt.finish_login_result(None, yt.prepare_signed_out().unwrap())
+                .unwrap_err(),
+            login_cancelled()
+        );
         assert_eq!(stored_cookie(&yt), "SAPISID=eski");
         assert!(!yt.secrets.refresh().contains_key(OAUTH_KEY));
     }
@@ -1867,7 +2109,10 @@ mod tests {
         let old = yt.storage.lock().unwrap().clone();
         old.write(BOTH);
         fail_next_base_read(&yt);
-        assert!(yt.finish_login_result(Some(Ok(()))).is_err());
+        assert!(
+            yt.finish_login_result(Some(Ok(())), yt.prepare_signed_out().unwrap())
+                .is_err()
+        );
         old.write(BOTH);
         assert_eq!(stored_cookie(&yt), "SAPISID=eski");
         assert!(!yt.secrets.refresh().contains_key(OAUTH_KEY));
@@ -1890,7 +2135,10 @@ mod tests {
                 old.write(BOTH);
             }
             let err = yt
-                .finish_login_result(fail_login.then_some(Ok(())))
+                .finish_login_result(
+                    fail_login.then_some(Ok(())),
+                    yt.prepare_signed_out().unwrap(),
+                )
                 .unwrap_err();
             assert_eq!(err.message, SESSION_LOST);
             old.write(BOTH);

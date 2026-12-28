@@ -280,6 +280,13 @@ export component AccountLibraryDialog inherits Rectangle {
                     wrap: word-wrap;
                 }
 
+                if AccountState.tv-signed-in && (AccountLibraryState.offer-web || AccountState.web-signing-in): Text {
+                    text: @tr("Kodla giriş yaptığın hesapla giriş yap.");
+                    color: Theme.text-2;
+                    font-size: Theme.fs-13;
+                    wrap: word-wrap;
+                }
+
                 if root.idle && (root.has-diagnostics || AccountLibraryState.offer-web): HorizontalLayout {
                     alignment: start;
                     spacing: Theme.sp-8;

@@ -522,6 +522,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             state.set_cancelling(false);
             match result {
                 Some(WebResult::SessionLost) => session_lost(&state),
+                Some(WebResult::Unconfirmed) => unconfirmed_session(&state),
                 Some(WebResult::Failed(message)) if !cancelled => state.set_message(message.into()),
                 None if state.get_tv_signed_in() => announce_sign_in(&state, cancelled),
                 _ => {}
@@ -530,9 +531,20 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
     });
 }
 
+fn login_issue(e: &ProviderError) -> Option<WebResult> {
+    match e.message.as_str() {
+        flowy_ytmusic::auth::SESSION_LOST => Some(WebResult::SessionLost),
+        flowy_ytmusic::auth::SESSION_UNCONFIRMED => Some(WebResult::Unconfirmed),
+        flowy_ytmusic::auth::ACCOUNT_MISMATCH => Some(WebResult::Failed(t(
+            "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap.",
+        ))),
+        _ => None,
+    }
+}
+
 fn tv_login_error(e: ProviderError) -> WebResult {
-    if e.message == flowy_ytmusic::auth::SESSION_LOST {
-        return WebResult::SessionLost;
+    if let Some(issue) = login_issue(&e) {
+        return issue;
     }
     WebResult::Failed(match e.kind {
         ErrorKind::Auth | ErrorKind::Timeout => {
@@ -579,11 +591,10 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
             // İptal doğrulama sırasında da kazanabilir: o zaman hiçbir şey saklanmaz.
             Outcome::Cookies(cookies) => match yt.import_cookie(cookies.as_text(), &gate).await {
                 Ok(()) => WebResult::SignedIn,
-                Err(e) if e.message == flowy_ytmusic::auth::SESSION_LOST => WebResult::SessionLost,
-                Err(e) => WebResult::Failed(account_error(
+                Err(e) => login_issue(&e).unwrap_or_else(|| WebResult::Failed(account_error(
                     e.kind,
                     t("Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."),
-                )),
+                ))),
             },
             Outcome::Cancelled => WebResult::Cancelled,
             Outcome::Failed(Failure::Runtime) => WebResult::NoRuntime,
@@ -600,6 +611,7 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
             match result {
                 WebResult::SignedIn => announce_sign_in(&state, cancelled),
                 WebResult::SessionLost => session_lost(&state),
+                WebResult::Unconfirmed => unconfirmed_session(&state),
                 WebResult::Cancelled => {}
                 _ if cancelled => {}
                 WebResult::Failed(message) => {
@@ -625,6 +637,14 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
     });
 }
 
+fn unconfirmed_session(state: &AccountState) {
+    with_pages(|p| p.home_account_changed());
+    let message =
+        t("Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir.");
+    state.set_message(message.into());
+    with_shell(|sh| sh.show_toast(message));
+}
+
 fn session_lost(state: &AccountState) {
     with_pages(|p| p.home_account_changed());
     show_session_lost(state);
@@ -639,6 +659,7 @@ pub(super) fn show_session_lost(state: &AccountState) {
 enum WebResult {
     SignedIn,
     SessionLost,
+    Unconfirmed,
     Cancelled,
     NoRuntime,
     Failed(&'static str),
@@ -748,19 +769,32 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
     let weak = ui.as_weak();
     let yt = meta.yt.clone();
     meta.spawn(async move {
-        let signed_out = yt.logout().await.is_ok();
+        let logout = yt.logout().await;
         let caps = yt.capabilities();
-        let (done, wait) = oneshot::channel();
-        let _ = store.send(Box::new(move |st| {
-            let _ = done.send(st.cache_clear().is_ok());
-        }));
-        let cache_cleared = wait.await.unwrap_or(false);
+        let cache_cleared = if caps.authenticated_playback || caps.library {
+            // İstemci hazırlığı başarısız oldu; oturum hâlâ açık.
+            true
+        } else {
+            let (done, wait) = oneshot::channel();
+            let _ = store.send(Box::new(move |st| {
+                let _ = done.send(st.cache_clear().is_ok());
+            }));
+            wait.await.unwrap_or(false)
+        };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             set_caps(&ui, caps);
             let state = ui.global::<AccountState>();
             state.set_signing_out(false);
-            let message = if !signed_out {
-                t("Güvenli depodaki oturum silinemedi.")
+            let message = if let Err(e) = logout {
+                if e.message == flowy_ytmusic::auth::SESSION_UNCONFIRMED {
+                    unconfirmed_session(&state);
+                    return;
+                }
+                if e.kind == ErrorKind::Internal {
+                    t("Oturum kapatılamadı. Tekrar dene.")
+                } else {
+                    t("Güvenli depodaki oturum silinemedi.")
+                }
             } else if !cache_cleared {
                 t("Oturum kapandı. Önbellek temizlenemedi.")
             } else {
@@ -1257,7 +1291,22 @@ mod tests {
 
     fn window() -> AppWindow {
         i_slint_backend_testing::init_no_event_loop();
+        slint::select_bundled_translation("tr").unwrap();
         AppWindow::new().unwrap()
+    }
+
+    #[test]
+    fn cancellation_warning_and_account_mismatch_have_distinct_messages() {
+        let error = ProviderError::new(ErrorKind::Other, flowy_ytmusic::auth::SESSION_UNCONFIRMED);
+        assert!(matches!(tv_login_error(error), WebResult::Unconfirmed));
+        let error = ProviderError::new(ErrorKind::Auth, flowy_ytmusic::auth::ACCOUNT_MISMATCH);
+        assert!(
+            matches!(tv_login_error(error), WebResult::Failed(message) if message.contains("Hesaplar farklı"))
+        );
+        let ui = window();
+        let state = ui.global::<AccountState>();
+        unconfirmed_session(&state);
+        assert!(state.get_message().contains("geri gelebilir"));
     }
 
     #[test]
