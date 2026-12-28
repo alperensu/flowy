@@ -44,7 +44,7 @@ mod windows {
 
     type Step = (&'static str, fn(&Deneme));
 
-    const STEPS: [Step; 9] = [
+    const STEPS: [Step; 11] = [
         ("açılış", |_| {}),
         ("Windows çubuğu", |ui| {
             titlebar::uninstall(ui.window()).unwrap()
@@ -58,6 +58,17 @@ mod windows {
         }),
         ("büyükken Flowy çubuğu", bar),
         ("geri al (2)", |ui| titlebar::toggle_maximize(ui.window())),
+        ("art arda dört değişim", |ui| {
+            for _ in 0..2 {
+                titlebar::uninstall(ui.window()).unwrap();
+                bar(ui);
+            }
+        }),
+        ("değişirken büyüt", |ui| {
+            titlebar::uninstall(ui.window()).unwrap();
+            titlebar::toggle_maximize(ui.window());
+            bar(ui);
+        }),
     ];
 
     fn bar(ui: &Deneme) {

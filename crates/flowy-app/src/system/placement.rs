@@ -81,6 +81,9 @@ pub(super) fn restore(window: &slint::Window, store: &Store) {
 
 /// Pencere konum/boyut/durum değişince çağrılır.
 pub(super) fn track(hwnd: HWND) {
+    if flowy_app::titlebar::is_nudging() {
+        return;
+    }
     // SAFETY: pencere iş parçacığında geçerli HWND; yalnız sorgular.
     unsafe {
         if IsIconic(hwnd).as_bool() {

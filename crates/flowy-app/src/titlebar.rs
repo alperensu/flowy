@@ -207,9 +207,9 @@ mod imp {
         HTCLIENT, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS,
         SET_WINDOW_POS_FLAGS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST,
-        WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-        WM_SIZE, WNDPROC,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
+        WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+        WM_NCMOUSEMOVE, WM_SIZE, WNDPROC,
     };
 
     static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
@@ -221,8 +221,22 @@ mod imp {
     thread_local! {
         static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
         static NOTIFY: RefCell<Option<std::rc::Rc<Notify>>> = const { RefCell::new(None) };
-        /// Süren yüzey tazelemesi: (asıl dış boy, geçici dış boy).
-        static NUDGE: Cell<Option<((i32, i32), (i32, i32))>> = const { Cell::new(None) };
+        static NUDGE: Cell<Option<Nudge>> = const { Cell::new(None) };
+        static NUDGE_TIMER: slint::Timer = slint::Timer::default();
+        static NUDGING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Süren yüzey tazelemesi (bkz. `nudge_surface`).
+    #[derive(Clone, Copy)]
+    struct Nudge {
+        hwnd: HWND,
+        original: (i32, i32),
+        nudged: (i32, i32),
+    }
+
+    /// Şu anki boyut iletisi yüzey tazelemesinin geçici boyudur; kaydedilmemeli.
+    pub fn is_nudging() -> bool {
+        NUDGING.with(Cell::get)
     }
 
     fn notify(hwnd: HWND) {
@@ -309,6 +323,10 @@ mod imp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        // Kapanan pencerenin tutamacı zamanlayıcıda kalmasın.
+        if msg == WM_NCDESTROY && NUDGE.with(Cell::get).is_some_and(|n| n.hwnd == hwnd) {
+            cancel_nudge();
+        }
         let Some(layout) = LAYOUT.with(Cell::get) else {
             return call_old(hwnd, msg, wparam, lparam);
         };
@@ -466,36 +484,64 @@ mod imp {
     /// başlık çubuğu kadar yukarıda çizilir, tıklama alanı yerinde kalır. Dış boy bir piksel
     /// değiştirilip birkaç kare sonra geri alınır; ikisi de gerçek boyut değişimidir.
     fn nudge_surface(hwnd: HWND) {
-        if NUDGE.with(Cell::get).is_some() {
-            return finish_nudge(hwnd);
+        // Önceki tazeleme sürüyorsa onu geri almak da gerçek bir boyut değişimidir.
+        if finish_nudge() {
+            return;
         }
         let Some((w, h)) = outer_size(hwnd) else {
             return;
         };
         // Büyütülmüş ya da sınır boydaki pencere bir yönde değişmeyebilir.
         for dh in [1, -1] {
-            if set_window_pos(hwnd, Some((w, h + dh)), 0).is_err() {
+            NUDGING.with(|n| n.set(true));
+            let resized = set_window_pos(hwnd, Some((w, h + dh)), 0);
+            NUDGING.with(|n| n.set(false));
+            if resized.is_err() {
                 return;
             }
-            let Some(now) = outer_size(hwnd).filter(|now| *now != (w, h)) else {
+            let Some(nudged) = outer_size(hwnd).filter(|now| *now != (w, h)) else {
                 continue;
             };
-            NUDGE.with(|n| n.set(Some(((w, h), now))));
-            slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
-                finish_nudge(hwnd);
+            NUDGE.with(|n| {
+                n.set(Some(Nudge {
+                    hwnd,
+                    original: (w, h),
+                    nudged,
+                }))
+            });
+            NUDGE_TIMER.with(|t| {
+                t.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(100),
+                    || {
+                        finish_nudge();
+                    },
+                )
             });
             return;
         }
     }
 
-    /// Arada pencereyi kullanıcı boyutlandırdıysa onun boyu kalır.
-    fn finish_nudge(hwnd: HWND) {
-        if let Some((original, nudged)) = NUDGE.with(Cell::take)
-            && outer_size(hwnd) == Some(nudged)
-            && let Err(e) = set_window_pos(hwnd, Some(original), 0)
-        {
-            crate::warn(format!("pencere boyu geri alınamadı: {e}"));
+    /// Asıl boya döner. Arada pencere yeniden boyutlandırıldıysa o boy kalır (`false`).
+    fn finish_nudge() -> bool {
+        let Some(n) = cancel_nudge() else {
+            return false;
+        };
+        if outer_size(n.hwnd) != Some(n.nudged) {
+            return false;
         }
+        match set_window_pos(n.hwnd, Some(n.original), 0) {
+            Ok(()) => true,
+            Err(e) => {
+                crate::warn(format!("pencere boyu geri alınamadı: {e}"));
+                false
+            }
+        }
+    }
+
+    fn cancel_nudge() -> Option<Nudge> {
+        NUDGE_TIMER.with(slint::Timer::stop);
+        NUDGE.with(Cell::take)
     }
 
     fn replace_proc(hwnd: HWND, proc: isize) -> std::io::Result<isize> {
@@ -532,18 +578,16 @@ mod imp {
         };
         // Çalışırken kapatılıp yeniden açılabilir: yordam bir kez takılır, `uninstall` yalnız
         // düzeni kaldırır (yordam sistem işlevine iletir).
-        let old = if OLD_PROC.load(Ordering::Relaxed) != 0 {
-            OLD_PROC.load(Ordering::Relaxed)
-        } else {
+        if OLD_PROC.load(Ordering::Relaxed) == 0 {
             let old = replace_proc(hwnd, wndproc as *const () as isize)?;
             OLD_PROC.store(old, Ordering::Relaxed);
-            old
-        };
+        }
         LAYOUT.with(|l| l.set(Some(layout)));
         if let Err(e) = refresh_frame(hwnd) {
-            // Kurulum geri alınamasa bile yordam sistem işlevine doğrudan iletir.
+            // Yordam yerinde kalır (üstüne başka alt sınıflar takılmış olabilir); düzen yokken
+            // her iletiyi önceki işleve iletir.
             LAYOUT.with(|l| l.set(None));
-            if let Err(rollback) = replace_proc(hwnd, old).and_then(|_| refresh_frame(hwnd)) {
+            if let Err(rollback) = refresh_frame(hwnd) {
                 crate::warn(format!(
                     "Windows başlık çubuğu geri yüklenemedi: {rollback}"
                 ));
@@ -662,7 +706,7 @@ pub struct BarState {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{install, toggle_maximize, uninstall};
+pub use imp::{install, is_nudging, toggle_maximize, uninstall};
 
 #[cfg(not(target_os = "windows"))]
 pub fn install(
