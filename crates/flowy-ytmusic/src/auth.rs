@@ -1443,8 +1443,10 @@ impl YtMusic {
         }
     }
 
-    pub(crate) fn mark_library_err(&self, e: &ProviderError) {
-        if e.kind == ErrorKind::Auth {
+    /// `session`: işin başladığı oturum nesli. Çıkıştan önce başlamış bir işin hatası,
+    /// sonradan açılan oturumu süresi dolmuş saymaz.
+    pub(crate) fn mark_library_err(&self, session: u64, e: &ProviderError) {
+        if e.kind == ErrorKind::Auth && self.check_session(session).is_ok() {
             self.session_expired.store(true, Ordering::SeqCst);
         }
     }
@@ -1474,7 +1476,7 @@ impl YtMusic {
         .await;
         self.check_session(session)?;
         if let Err(e) = &r {
-            self.mark_library_err(e);
+            self.mark_library_err(session, e);
         }
         r
     }
@@ -1505,7 +1507,7 @@ impl YtMusic {
         .await;
         self.check_session(session)?;
         if let Err(e) = &r {
-            self.mark_library_err(e);
+            self.mark_library_err(session, e);
         }
         r
     }
@@ -1776,6 +1778,21 @@ mod tests {
         yt.logout().await.unwrap();
         assert!(!replaced.query().auth_enabled(web) && !current.query().auth_enabled(web));
         assert!(yt.check_session(session).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_job_from_before_sign_out_cannot_expire_the_next_session() {
+        let (_dir, yt) = yt_with(WEB);
+        let stale = yt.session_generation();
+        yt.logout().await.unwrap();
+        yt.store_cookie(&CommitGate::default(), async { Ok(validated("yeni")) })
+            .await
+            .unwrap();
+        let error = ProviderError::new(ErrorKind::Auth, "oturum geçersiz");
+        yt.mark_library_err(stale, &error);
+        assert!(!yt.session_expired.load(Ordering::SeqCst));
+        yt.mark_library_err(yt.session_generation(), &error);
+        assert!(yt.session_expired.load(Ordering::SeqCst));
     }
 
     #[tokio::test]

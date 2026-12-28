@@ -92,11 +92,12 @@ impl YtMusic {
                 Err(no_library())
             };
         }
+        let session = self.session_generation();
         let result = self
             .playlist_pages(self.query().authenticated(), id, max_items, true, progress)
             .await;
         if let Err(e) = &result {
-            self.mark_library_err(e);
+            self.mark_library_err(session, e);
         }
         result
     }
@@ -115,6 +116,7 @@ impl YtMusic {
                 "çalma listesi kimliği boş",
             ));
         }
+        let session = self.session_generation();
         let started = Instant::now();
         let q = query;
         let map = if account { library_err } else { map_error };
@@ -129,6 +131,9 @@ impl YtMusic {
         let mut complete = p.tracks.items.len() <= max_items;
         let mut limited = 0u32;
         while !p.tracks.is_exhausted() {
+            if account {
+                self.check_session(session)?;
+            }
             if p.tracks.items.len() >= max_items
                 || pages >= max_pages
                 || started.elapsed() >= PLAYLIST_DEADLINE
