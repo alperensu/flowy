@@ -877,6 +877,25 @@ async fn playlists_behind_the_landing_page_are_found_and_merged_once() {
     assert!(!library.diagnostics.contains("PLone"));
 }
 
+#[test]
+fn playlist_containers_accept_text_but_check_nested_renderers() {
+    let page = |items: Value| {
+        let shelf = json!({"shelfRenderer":{
+            "title":{"content":"Playlists"}, "content":{"gridRenderer":{"items":items}}
+        }});
+        let grid =
+            json!({"richGridRenderer":{"contents":[{"richSectionRenderer":{"content":shelf}}]}});
+        let nav = json!({"tvSecondaryNavRenderer":{"contents":[
+            {"tvSecondaryNavSectionRenderer":{"content":grid}}
+        ]}});
+        json!({"contents":{"tvBrowseRenderer":{"content":{"twoColumnRenderer":{"content":nav}}}}})
+    };
+    assert!(parser::playlists_page_understood(&page(json!([]))));
+    assert!(!parser::playlists_page_understood(&page(
+        json!([{"playlistCardRenderer":{}}])
+    )));
+}
+
 #[tokio::test]
 async fn no_playlists_needs_positive_evidence() {
     let none = read_pages([
