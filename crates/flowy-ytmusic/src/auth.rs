@@ -1036,7 +1036,8 @@ impl YtMusic {
         let save = self.secrets.last_save();
         let mut lost = save == SAVE_SESSION_LOST;
         let mut remaining = if lost { Map::new() } else { core.load() };
-        if save == SAVE_OK && remaining.remove(OAUTH_KEY).is_some() {
+        // Başarılı bir yazımı izleyen hatalı yazım da belirteci depoda bırakmış olabilir.
+        if save != SAVE_NONE && remaining.remove(OAUTH_KEY).is_some() {
             let has_cookie = remaining.contains_key(COOKIE_KEY);
             let verified = has_cookie
                 && !core.read_failed
@@ -1803,6 +1804,23 @@ mod tests {
             crate::guard::AuthCaps(false, true)
         );
         assert_eq!(yt.secrets.caps(), (false, true));
+    }
+
+    #[tokio::test]
+    async fn cancelled_code_login_removes_token_when_a_later_write_failed() {
+        let (_dir, yt) = yt_with(BOTH);
+        let old = yt.storage.lock().unwrap().clone();
+        set_pending_code(&yt);
+        let err = yt
+            .finish_login_cancellable(async {
+                old.write(BOTH);
+                yt.secrets.last_save.store(SAVE_FAILED, Ordering::SeqCst);
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, login_cancelled());
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+        assert!(!yt.secrets.refresh().contains_key(OAUTH_KEY));
     }
 
     #[test]
