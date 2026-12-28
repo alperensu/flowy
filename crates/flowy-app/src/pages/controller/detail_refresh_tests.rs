@@ -388,6 +388,21 @@ fn a_late_sort_choice_does_not_bring_a_gone_list_back() {
     assert!(r.p.detail_shown.is_none() && r.p.unsorted_detail.is_none());
 }
 
+/// Gösterilemeyen yerel müzik sayfasına geç gelen sıralama eski satırları geri getirmez.
+#[test]
+fn a_late_sort_choice_does_not_bring_a_failed_local_library_back() {
+    let mut r = Rig::open(songs(3));
+    let route = crate::pages::LOCAL_LIBRARY_ROUTE;
+    r.ui.global::<AppState>().set_route_id(route.into());
+    r.p.route = (Page::Playlist, route.to_string());
+    r.p.local_lib = Some(Default::default());
+    r.p.detail_gone(r.p.route_gen, "Bu liste artık yok.");
+    r.p.change_playlist_sort(1, false);
+    r.settle();
+    assert_eq!(r.ui.global::<DetailState>().get_status(), 2);
+    assert!(r.p.detail_shown.is_none());
+}
+
 /// Kapanan beğenilenler ya da albüm sayfasından geç gelen sıralama yeni sayfaya yazılmaz.
 #[test]
 fn a_late_sort_choice_does_not_bring_the_closed_page_back() {
