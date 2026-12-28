@@ -883,7 +883,8 @@ fn playlist_containers_accept_text_but_check_nested_renderers() {
         let shelf = json!({"shelfRenderer":{
             "title":{"content":"Playlists"}, "content":{"gridRenderer":{"items":items}}
         }});
-        let grid = json!({"richGridRenderer":{"contents":[{"richSectionRenderer":{"content":shelf}}]}});
+        let grid =
+            json!({"richGridRenderer":{"contents":[{"richSectionRenderer":{"content":shelf}}]}});
         let nav = json!({"tvSecondaryNavRenderer":{"contents":[
             {"tvSecondaryNavSectionRenderer":{"content":grid}}
         ]}});

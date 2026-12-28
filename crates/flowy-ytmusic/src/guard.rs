@@ -93,7 +93,14 @@ impl YtMusic {
         &self,
         fut: impl Future<Output = ProviderResult<T>>,
     ) -> ProviderResult<T> {
-        match catch_panic(fut).await {
+        let result = catch_panic(fut).await;
+        if self.check_session_loss() {
+            return Err(ProviderError::new(
+                ErrorKind::Other,
+                crate::auth::SESSION_LOST,
+            ));
+        }
+        match result {
             Ok(r) => r,
             Err(()) => {
                 self.on_panic(Instant::now());
@@ -126,6 +133,9 @@ impl YtMusic {
         let Ok(_auth) = self.auth_lock.try_lock() else {
             return;
         };
+        if self.reconcile_session_loss() {
+            return;
+        }
         *last = Some(now);
         drop(last);
         // Kurulum anahtar deposunu okur ve paylaşılan yetenekleri günceller; iptalde geri alınır.

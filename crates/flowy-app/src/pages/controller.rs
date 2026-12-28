@@ -1456,6 +1456,20 @@ impl PagesCtl {
     }
 
     pub fn set_meta(&mut self, meta: Meta) {
+        meta.yt.on_session_lost(|| {
+            post_pages(|p| {
+                let Some(meta) = p.meta.as_ref() else { return };
+                let caps = meta.yt.capabilities();
+                if caps.authenticated_playback || caps.library {
+                    return;
+                }
+                p.home_account_changed();
+                if let Some(ui) = p.ui() {
+                    super::account_library::set_caps(&ui, caps);
+                    super::account_library::show_session_lost(&ui.global::<crate::AccountState>());
+                }
+            });
+        });
         if let Some(ui) = self.ui() {
             super::account_library::set_caps(&ui, meta.yt.capabilities());
         }

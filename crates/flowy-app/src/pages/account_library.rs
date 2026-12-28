@@ -486,9 +486,12 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             _ = &mut stop => None,
             result = yt.begin_login() => Some(result),
         };
-        let error = match started {
+        let result = match started {
             None => None,
-            Some(Err(e)) => Some(account_error(e.kind, t("Giriş kodu alınamadı."))),
+            Some(Err(e)) => Some(WebResult::Failed(account_error(
+                e.kind,
+                t("Giriş kodu alınamadı."),
+            ))),
             Some(Ok(code)) => {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let state = ui.global::<AccountState>();
@@ -503,16 +506,10 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
                 })
                 .await
                 .err()
-                .map(|e| match e.kind {
-                    ErrorKind::Auth | ErrorKind::Timeout => {
-                        t("Kod onaylanamadı veya süresi doldu. Tekrar dene.")
-                    }
-                    kind => account_error(kind, t("Giriş tamamlanamadı.")),
-                })
+                .map(tv_login_error)
             }
         };
         let caps = yt.capabilities();
-        let failed = error;
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let state = ui.global::<AccountState>();
             let cancelled = state.get_cancelling();
@@ -520,14 +517,29 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             state.set_code_copied(false);
             state.set_verification_url("".into());
             set_caps(&ui, caps);
-            state.set_message(if cancelled { "" } else { failed.unwrap_or("") }.into());
+            state.set_message("".into());
             state.set_signing_in(false);
             state.set_cancelling(false);
-            if failed.is_none() && state.get_tv_signed_in() {
-                announce_sign_in(&state, cancelled);
+            match result {
+                Some(WebResult::SessionLost) => session_lost(&state),
+                Some(WebResult::Failed(message)) if !cancelled => state.set_message(message.into()),
+                None if state.get_tv_signed_in() => announce_sign_in(&state, cancelled),
+                _ => {}
             }
         });
     });
+}
+
+fn tv_login_error(e: ProviderError) -> WebResult {
+    if e.message == flowy_ytmusic::auth::SESSION_LOST {
+        return WebResult::SessionLost;
+    }
+    WebResult::Failed(match e.kind {
+        ErrorKind::Auth | ErrorKind::Timeout => {
+            t("Kod onaylanamadı veya süresi doldu. Tekrar dene.")
+        }
+        kind => account_error(kind, t("Giriş tamamlanamadı.")),
+    })
 }
 
 fn announce_sign_in(state: &AccountState, cancelled: bool) {
@@ -615,6 +627,10 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
 
 fn session_lost(state: &AccountState) {
     with_pages(|p| p.home_account_changed());
+    show_session_lost(state);
+}
+
+pub(super) fn show_session_lost(state: &AccountState) {
     let message = t("Önceki oturum geri yüklenemedi. Tekrar giriş yap.");
     state.set_message(message.into());
     with_shell(|sh| sh.show_toast(message));
@@ -1246,6 +1262,8 @@ mod tests {
 
     #[test]
     fn lost_session_requires_a_new_login() {
+        let error = ProviderError::new(ErrorKind::Other, flowy_ytmusic::auth::SESSION_LOST);
+        assert!(matches!(tv_login_error(error), WebResult::SessionLost));
         let ui = window();
         let state = ui.global::<AccountState>();
         session_lost(&state);
