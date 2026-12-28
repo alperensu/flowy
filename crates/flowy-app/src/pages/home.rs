@@ -379,11 +379,17 @@ pub struct ArtistSet {
 }
 
 impl ArtistSet {
+    /// Kitaplıktaki adla eşleştirirken otomatik kanal ekini iki tarafta da çıkar.
+    fn match_name(name: &str) -> String {
+        let name = name.trim();
+        normalize_name(name.strip_suffix(" - Topic").unwrap_or(name))
+    }
+
     pub fn insert(&mut self, id: Option<&str>, name: &str) {
         if let Some(i) = id.map(str::trim).filter(|i| !i.is_empty()) {
             self.ids.insert(i.to_string());
         }
-        let n = normalize_name(name);
+        let n = Self::match_name(name);
         if !n.is_empty() {
             self.names.insert(n);
         }
@@ -395,7 +401,7 @@ impl ArtistSet {
         {
             return true;
         }
-        let n = normalize_name(name);
+        let n = Self::match_name(name);
         !n.is_empty() && self.names.contains(&n)
     }
 
@@ -1208,6 +1214,26 @@ mod tests {
             taste_artists(&history, &account, &[], &seeds, &none)
         );
         assert!(library_lookups(&library, &none, HISTORY_FULL_WEIGHT).is_empty());
+    }
+
+    #[test]
+    fn hidden_topic_artist_stays_out_of_library_taste_and_lookups() {
+        let hidden = ArtistSet::from_hidden(&[HiddenArtist {
+            key: "name:ceza topic".into(),
+            id: None,
+            name: "Ceza - Topic".into(),
+            hidden_at: 1,
+        }]);
+        let library = imported(&[(None, "Ceza"), (None, "Başka")]);
+        assert_eq!(library_lookups(&library, &hidden, 0.0), ["Başka"]);
+        let (taste, _) = taste_artists(&[], &[], &library, &[], &hidden);
+        assert_eq!(taste.len(), 1);
+        assert_eq!(taste[0].name, "Başka");
+        assert!(!hidden.contains(None, "Ceza - Topic Canlı"));
+
+        let mut reverse = ArtistSet::default();
+        reverse.insert(None, "Ceza");
+        assert!(reverse.contains(None, "Ceza - Topic"));
     }
 
     #[test]

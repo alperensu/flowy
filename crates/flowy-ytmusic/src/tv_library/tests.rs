@@ -206,6 +206,45 @@ fn library_page_with(id: &str, token: Option<&str>) -> Value {
 }
 
 #[tokio::test]
+async fn likes_alone_do_not_mask_continuation_failures() {
+    for id in LIKED_IDS {
+        for kind in [
+            ErrorKind::Network,
+            ErrorKind::Timeout,
+            ErrorKind::RateLimited,
+        ] {
+            let result = read_library(
+                deadline(),
+                |page| async move {
+                    match page {
+                        Page::Browse(name) if name == "FEplaylist_aggregation" => {
+                            Ok(library_page_with(id, Some("t1")))
+                        }
+                        Page::Browse(_) => Err(synthetic_error(ErrorKind::NotFound)),
+                        Page::Continuation(_) => Err(synthetic_error(kind)),
+                    }
+                },
+                String::new,
+            )
+            .await;
+            assert_eq!(result.unwrap_err().kind, kind);
+        }
+        let timeout = collect_library(&library_page_with(id, Some("t1")), Instant::now(), |_| {
+            std::future::pending()
+        })
+        .await;
+        assert_eq!(timeout.unwrap_err().kind, ErrorKind::Timeout);
+    }
+    let limited = read_pages([
+        Ok(library_page_with("LL", None)),
+        Err(synthetic_error(ErrorKind::RateLimited)),
+        Ok(empty_page()),
+    ])
+    .await;
+    assert_eq!(limited.unwrap_err().kind, ErrorKind::RateLimited);
+}
+
+#[tokio::test]
 async fn library_keeps_lists_after_a_later_error_and_names_the_reason() {
     let (lists, reason) = collect_library(
         &library_page_with("PLone", Some("t1")),
@@ -861,6 +900,13 @@ async fn no_playlists_needs_positive_evidence() {
 
     for unreadable in [
         landing_page(),
+        json!({"contents":{"sectionListRenderer":{"contents":[
+            {"itemSectionRenderer":{"contents":[]}},
+            {"itemSectionRenderer":{"contents":[{"playlistCardRenderer":{}}]}}
+        ]}}}),
+        json!({"contents":{"gridRenderer":{"items":[
+            {"messageRenderer":{}}, {"gridShowRenderer":{}}
+        ]}}}),
         json!({"contents":{"brandNewRenderer":{}}}),
         json!({"contents":{"gridRenderer":{"items":[{"brandNewItemRenderer":{}}]}}}),
         json!({"alerts":[{"alertRenderer":{}}], "contents":{"gridRenderer":{"items":[]}}}),

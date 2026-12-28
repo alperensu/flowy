@@ -379,7 +379,7 @@ where
             }
             Err(e) if e.kind == ErrorKind::Auth && !accepted => return Err(e),
             Err(e) if e.kind == ErrorKind::RateLimited => {
-                if playlists.is_empty() {
+                if !has_user_playlists(&playlists) {
                     return Err(e);
                 }
                 note = note.or(Some(LIBRARY_ERROR_MESSAGE));
@@ -392,10 +392,7 @@ where
             break;
         }
     }
-    let found = playlists
-        .iter()
-        .any(|list| !LIKED_IDS.contains(&list.id.as_str()));
-    let state = if found {
+    let state = if has_user_playlists(&playlists) {
         if transient.is_some() {
             note = note.or(Some(LIBRARY_ERROR_MESSAGE));
         }
@@ -414,6 +411,12 @@ where
         state,
         diagnostics,
     })
+}
+
+fn has_user_playlists(playlists: &[PlaylistSummary]) -> bool {
+    playlists
+        .iter()
+        .any(|list| !LIKED_IDS.contains(&list.id.as_str()))
 }
 
 async fn collect_library<F>(
@@ -469,8 +472,8 @@ where
         current = match timeout_at(deadline, fetch(token)).await {
             Ok(Ok(value)) => value,
             Ok(Err(e)) if e.kind == ErrorKind::Auth => return Err(e),
-            Ok(Err(e)) if playlists.is_empty() => return Err(e),
-            Err(_) if playlists.is_empty() => {
+            Ok(Err(e)) if !has_user_playlists(&playlists) => return Err(e),
+            Err(_) if !has_user_playlists(&playlists) => {
                 return Err(ProviderError::new(
                     ErrorKind::Timeout,
                     "YouTube TV zaman aşımına uğradı",

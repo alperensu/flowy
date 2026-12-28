@@ -19,6 +19,9 @@ use crate::{PROVIDER_ID, YtMusic};
 const HOME_TIMEOUT: Duration = Duration::from_secs(12);
 /// İlk sayfa ve en çok iki devamı (her sayfa birkaç raftır).
 const MAX_PAGES: usize = 3;
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TOKEN_BYTES: usize = 16 * 1024;
+const MAX_TEXT_BYTES: usize = 4096;
 const MAX_SHELVES: usize = 10;
 const MAX_ITEMS: usize = 20;
 
@@ -44,13 +47,9 @@ impl YtMusic {
                 Err(e) if page == 0 => return Err(e),
                 Err(_) => break,
             };
-            let Ok(root) = serde_json::from_str::<Value>(&text) else {
+            let Some((more, next)) = parse_response(&text, MAX_SHELVES - shelves.len()) else {
                 break;
             };
-            if page == 0 && signed_out(&root) {
-                return Ok(Vec::new());
-            }
-            let (more, next) = parse_page(&root);
             shelves.extend(more);
             match next {
                 Some(token) if shelves.len() < MAX_SHELVES => {
@@ -59,7 +58,6 @@ impl YtMusic {
                 _ => break,
             }
         }
-        shelves.truncate(MAX_SHELVES);
         Ok(shelves)
     }
 }
@@ -71,8 +69,20 @@ fn signed_out(root: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Ham yanıtı rustypipe bütünüyle okur. Büyük ya da oturumsuz sayfada devam etme.
+fn parse_response(text: &str, remaining: usize) -> Option<(Vec<HomeShelf>, Option<String>)> {
+    if text.len() > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let root = serde_json::from_str::<Value>(text).ok()?;
+    if signed_out(&root) {
+        return None;
+    }
+    Some(parse_page(&root, remaining))
+}
+
 /// Bir sayfanın rafları ve sonraki sayfanın belirteci.
-fn parse_page(root: &Value) -> (Vec<HomeShelf>, Option<String>) {
+fn parse_page(root: &Value, remaining: usize) -> (Vec<HomeShelf>, Option<String>) {
     let Some(list) = root
         .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer")
         .or_else(|| root.pointer("/continuationContents/sectionListContinuation"))
@@ -82,11 +92,12 @@ fn parse_page(root: &Value) -> (Vec<HomeShelf>, Option<String>) {
     let shelves = array(list, "/contents")
         .iter()
         .filter_map(|row| shelf(row.get("musicCarouselShelfRenderer")?))
+        .take(remaining)
         .collect();
     let next = list
         .pointer("/continuations/0/nextContinuationData/continuation")
         .and_then(Value::as_str)
-        .filter(|token| !token.is_empty())
+        .filter(|token| !token.is_empty() && token.len() <= MAX_TOKEN_BYTES)
         .map(str::to_string);
     (shelves, next)
 }
@@ -176,7 +187,12 @@ fn row_track(row: &Value) -> Option<Track> {
             "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId",
         )
     })?;
-    let credits: Vec<Value> = runs(1).iter().chain(runs(2)).cloned().collect();
+    let credits: Vec<Value> = runs(1)
+        .iter()
+        .chain(runs(2))
+        .take(MAX_ITEMS)
+        .cloned()
+        .collect();
     track(
         id,
         run_text(name)?,
@@ -257,6 +273,7 @@ fn artists(runs: &[Value]) -> Vec<ArtistRef> {
                 name: run_text(run)?,
             })
         })
+        .take(MAX_ITEMS)
         .collect()
 }
 
@@ -264,7 +281,7 @@ fn artists(runs: &[Value]) -> Vec<ArtistRef> {
 fn browse_target(endpoint: &Value) -> Option<(&str, &str)> {
     let browse = endpoint.get("browseEndpoint")?;
     Some((
-        str_at(browse, "/browseId").filter(|id| !id.is_empty())?,
+        str_at(browse, "/browseId").filter(|id| !id.is_empty() && id.len() <= 128)?,
         str_at(
             browse,
             "/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType",
@@ -288,28 +305,36 @@ fn thumbnails(item: &Value, at: &str) -> Vec<Thumbnail> {
     array(item, &path)
         .iter()
         .filter_map(|t| {
-            let url = str_at(t, "/url").filter(|url| url.starts_with("https://"))?;
+            let url = str_at(t, "/url")
+                .filter(|url| url.starts_with("https://") && url.len() <= MAX_TEXT_BYTES)?;
             Some(Thumbnail {
                 url: url.to_string(),
                 width: size(t, "width"),
                 height: size(t, "height"),
             })
         })
+        .take(MAX_ITEMS)
         .collect()
 }
 
 fn text(value: &Value) -> Option<String> {
-    let joined: String = array(value, "/runs")
+    let mut joined = String::new();
+    for part in array(value, "/runs")
         .iter()
         .filter_map(|run| run.get("text")?.as_str())
-        .collect();
+    {
+        if part.len() > MAX_TEXT_BYTES - joined.len() {
+            return None;
+        }
+        joined.push_str(part);
+    }
     let joined = joined.trim();
     (!joined.is_empty()).then(|| joined.to_string())
 }
 
 fn run_text(run: &Value) -> Option<String> {
     let text = run.get("text")?.as_str()?.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    (!text.is_empty() && text.len() <= MAX_TEXT_BYTES).then(|| text.to_string())
 }
 
 fn str_at<'a>(value: &'a Value, at: &str) -> Option<&'a str> {
@@ -394,7 +419,7 @@ mod tests {
             ],
             "continuations": [{"nextContinuationData": {"continuation": "ORNEK"}}]
         }}}}]}}});
-        let (shelves, next) = parse_page(&root);
+        let (shelves, next) = parse_page(&root, MAX_SHELVES);
         assert_eq!(next.as_deref(), Some("ORNEK"));
         let titles: Vec<&str> = shelves.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Yeniden dinle", "Hızlı seçimler"]);
@@ -417,11 +442,54 @@ mod tests {
     fn continuation_pages_and_signed_out_answers() {
         let root = json!({"continuationContents": {"sectionListContinuation": {
             "contents": [carousel("Karışımların", vec![row("abcdefghij4")])]}}});
-        let (shelves, next) = parse_page(&root);
+        let (shelves, next) = parse_page(&root, MAX_SHELVES);
         assert_eq!((shelves.len(), next), (1, None));
         assert!(!signed_out(&root));
         assert!(signed_out(&json!({"responseContext": {
             "mainAppWebResponseContext": {"loggedOut": true}}})));
-        assert!(parse_page(&json!({"beklenmeyen": []})).0.is_empty());
+        assert!(
+            parse_page(&json!({"beklenmeyen": []}), MAX_SHELVES)
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn signed_out_continuation_stops_before_public_shelves() {
+        let mut root = json!({"continuationContents": {"sectionListContinuation": {
+            "contents": [carousel("Öneriler", vec![row("abcdefghij4")])],
+            "continuations": [{"nextContinuationData": {"continuation": "sonraki"}}]
+        }}});
+        assert_eq!(parse_response(&root.to_string(), 1).unwrap().0.len(), 1);
+        root["responseContext"] = json!({"mainAppWebResponseContext": {"loggedOut": true}});
+        assert!(parse_response(&root.to_string(), 1).is_none());
+    }
+
+    #[test]
+    fn home_response_limits_apply_before_collecting() {
+        let mut body = "{}".to_string();
+        body.push_str(&" ".repeat(MAX_RESPONSE_BYTES - body.len()));
+        assert!(parse_response(&body, MAX_SHELVES).is_some());
+        body.push(' ');
+        assert!(parse_response(&body, MAX_SHELVES).is_none());
+
+        let items = (0..=MAX_ITEMS).map(|i| row(&format!("{i:011}"))).collect();
+        let shelf = carousel("Örnek", items);
+        let mut root = json!({"continuationContents": {"sectionListContinuation": {
+            "contents": vec![shelf; MAX_SHELVES + 1],
+            "continuations": [{"nextContinuationData": {"continuation": "x".repeat(MAX_TOKEN_BYTES)}}]
+        }}});
+        let (shelves, next) = parse_page(&root, MAX_SHELVES);
+        assert_eq!(shelves.len(), MAX_SHELVES);
+        assert_eq!(shelves[0].items.len(), MAX_ITEMS);
+        assert_eq!(next.unwrap().len(), MAX_TOKEN_BYTES);
+        root["continuationContents"]["sectionListContinuation"]["continuations"][0]["nextContinuationData"]
+            ["continuation"] = json!("x".repeat(MAX_TOKEN_BYTES + 1));
+        let (shelves, next) = parse_page(&root, 1);
+        assert_eq!(shelves.len(), 1);
+        assert!(next.is_none());
+        assert!(
+            text(&json!({"runs": [{"text": "a".repeat(MAX_TEXT_BYTES)}, {"text": "b"}]})).is_none()
+        );
     }
 }
