@@ -160,7 +160,7 @@ fn use_japanese(packed: &[u8]) -> bool {
         return false;
     };
     for line in ["春が来た、東京の空", "見てるのはコーヒー 12"] {
-        japanese_line(&d, line);
+        japanese_line(&d, line, &|| false);
     }
     true
 }
