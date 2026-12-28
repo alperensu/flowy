@@ -37,6 +37,43 @@ const LIBRARY_LIMIT_MESSAGE: &str =
 const LIBRARY_ERROR_MESSAGE: &str =
     "YouTube kitaplığı okunurken bir hata oluştu; yalnızca alınabilen kısmı gösteriliyor.";
 
+/// Pages that can hold the user's playlists, in the order they are asked. The flag marks a
+/// page that lists nothing but playlists; only those can prove that there are none.
+///
+/// * `FEmy_youtube`: the TV library landing page; may hold only buttons to other pages.
+/// * `FEplaylist_aggregation`: the playlists page behind that button (SmartTube and the Kodi
+///   add-on read it with the TV client).
+/// * `FEmusic_liked_playlists`: YouTube Music's own library. Weakly sourced for the TV
+///   client (one small open-source client), so a refusal is never treated as an error.
+const LIBRARY_PAGES: [(&str, bool); 3] = [
+    ("FEmy_youtube", false),
+    ("FEplaylist_aggregation", true),
+    ("FEmusic_liked_playlists", true),
+];
+/// The account's own likes: imported separately, never counted as a playlist of the user.
+const LIKED_IDS: [&str; 2] = ["LM", "LL"];
+
+/// What a playlist lookup on the TV session found out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TvLibraryState {
+    Found,
+    /// A playlists page was fully understood and holds none.
+    Empty,
+    /// YouTube answered, but no page could be understood.
+    Unrecognized,
+}
+
+/// Playlists of the TV session together with how reliable an empty answer is.
+#[derive(Debug, Clone)]
+pub struct TvLibrary {
+    pub playlists: Vec<PlaylistSummary>,
+    /// Turkish reason for a partial library, shown as is.
+    pub note: Option<&'static str>,
+    pub state: TvLibraryState,
+    /// Page ids, known shape names, counts and error kinds only; safe to share.
+    pub diagnostics: String,
+}
+
 enum Page {
     Browse(String),
     Continuation(String),
@@ -47,8 +84,8 @@ struct TvBrowse<'a> {
     http: Client,
     context: Value,
     auth_gen: u64,
-    #[cfg(debug_assertions)]
-    shapes: Option<std::sync::Mutex<std::collections::BTreeSet<&'static str>>>,
+    /// Counts of known shape names in the responses; collected only when asked for.
+    shapes: Option<std::sync::Mutex<parser::Shapes>>,
 }
 
 impl<'a> TvBrowse<'a> {
@@ -85,9 +122,28 @@ impl<'a> TvBrowse<'a> {
                 "gl": yt.country().to_string(),
             }}),
             auth_gen: yt.auth_gen.load(Ordering::SeqCst),
-            #[cfg(debug_assertions)]
             shapes: None,
         })
+    }
+
+    fn with_shapes(yt: &'a YtMusic) -> ProviderResult<Self> {
+        let mut tv = Self::new(yt)?;
+        tv.shapes = Some(Default::default());
+        Ok(tv)
+    }
+
+    /// The shapes seen since the last call, as `name×count` separated by spaces.
+    fn take_shapes(&self) -> String {
+        self.shapes
+            .as_ref()
+            .map(|shapes| {
+                std::mem::take(&mut *shapes.lock().unwrap_or_else(|e| e.into_inner()))
+                    .into_iter()
+                    .map(|(name, n)| format!("{name}×{n}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default()
     }
 
     fn check_session(&self) -> ProviderResult<()> {
@@ -166,7 +222,6 @@ impl<'a> TvBrowse<'a> {
             self.check_session()?;
             let value: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| ProviderError::new(ErrorKind::Other, "YouTube TV yanıtı okunamadı"))?;
-            #[cfg(debug_assertions)]
             if let Some(shapes) = &self.shapes {
                 parser::collect_shapes(
                     &value,
@@ -186,21 +241,9 @@ impl<'a> TvBrowse<'a> {
         .await
     }
 
-    async fn library(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        self.library_with_status()
-            .await
-            .map(|(playlists, _)| playlists)
-    }
-
-    async fn library_with_status(
-        &self,
-    ) -> ProviderResult<(Vec<PlaylistSummary>, Option<&'static str>)> {
+    async fn library(&self) -> ProviderResult<TvLibrary> {
         let deadline = Instant::now() + LIBRARY_DEADLINE;
-        let first = self.request(Page::Browse("FEmy_youtube".into())).await?;
-        let result = collect_library(&first, deadline, |token| {
-            self.request(Page::Continuation(token))
-        })
-        .await;
+        let result = read_library(deadline, |page| self.request(page), || self.take_shapes()).await;
         self.check_session()?;
         result
     }
@@ -268,6 +311,111 @@ fn http_error(error: reqwest::Error) -> ProviderError {
     ProviderError::new(kind, "YouTube TV bağlantısı kurulamadı")
 }
 
+/// Asks every candidate page within one deadline and merges what they hold.
+///
+/// Errors keep their meaning: a rejected session on the first page, or a rate limit before
+/// anything was found, is returned as is. Once a page was accepted, a later page that
+/// refuses the session only means that the TV client may not open that page.
+async fn read_library<F>(
+    deadline: Instant,
+    mut fetch: impl FnMut(Page) -> F,
+    mut take_shapes: impl FnMut() -> String,
+) -> ProviderResult<TvLibrary>
+where
+    F: std::future::Future<Output = ProviderResult<Value>>,
+{
+    let mut playlists: Vec<PlaylistSummary> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut note = None;
+    let mut accepted = false;
+    let mut understood = false;
+    let mut puzzling = false;
+    let mut transient: Option<ProviderError> = None;
+    let mut diagnostics = format!("TVHTML5 {TV_CLIENT_VERSION}");
+    for (id, only_playlists) in LIBRARY_PAGES {
+        let first = match timeout_at(deadline, fetch(Page::Browse(id.into()))).await {
+            Ok(first) => first,
+            Err(_) => Err(ProviderError::new(
+                ErrorKind::Timeout,
+                "YouTube TV zaman aşımına uğradı",
+            )),
+        };
+        let result = match first {
+            Ok(first) => {
+                let result =
+                    collect_library(&first, deadline, |token| fetch(Page::Continuation(token)))
+                        .await;
+                if !matches!(&result, Err(e) if e.kind == ErrorKind::Auth) {
+                    accepted = true;
+                }
+                if only_playlists {
+                    if parser::playlists_page_understood(&first) {
+                        understood = true;
+                    } else if result.is_err() {
+                        puzzling = true;
+                    }
+                }
+                result
+            }
+            Err(e) => Err(e),
+        };
+        let outcome = match &result {
+            Ok((lists, reason)) => format!(
+                "{} list(s){}",
+                lists.len(),
+                if reason.is_some() { ", partial" } else { "" }
+            ),
+            Err(e) => format!("{:?}", e.kind),
+        };
+        diagnostics.push_str(&format!("\n{id}: {outcome} [{}]", take_shapes()));
+        match result {
+            Ok((lists, reason)) => {
+                note = note.or(reason);
+                for list in lists {
+                    if playlists.len() < MAX_ITEMS && seen.insert(list.id.clone()) {
+                        playlists.push(list);
+                    }
+                }
+            }
+            Err(e) if e.kind == ErrorKind::Auth && !accepted => return Err(e),
+            Err(e) if e.kind == ErrorKind::RateLimited => {
+                if playlists.is_empty() {
+                    return Err(e);
+                }
+                note = note.or(Some(LIBRARY_ERROR_MESSAGE));
+                break;
+            }
+            Err(e) if matches!(e.kind, ErrorKind::Auth | ErrorKind::NotFound) => {}
+            Err(e) => transient = transient.or(Some(e)),
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+    }
+    let found = playlists
+        .iter()
+        .any(|list| !LIKED_IDS.contains(&list.id.as_str()));
+    let state = if found {
+        if transient.is_some() {
+            note = note.or(Some(LIBRARY_ERROR_MESSAGE));
+        }
+        TvLibraryState::Found
+    } else if let Some(e) = transient {
+        // A page could not be fetched: trying again may still find the playlists.
+        return Err(e);
+    } else if understood && !puzzling {
+        TvLibraryState::Empty
+    } else {
+        TvLibraryState::Unrecognized
+    };
+    Ok(TvLibrary {
+        playlists,
+        note,
+        state,
+        diagnostics,
+    })
+}
+
 async fn collect_library<F>(
     first: &Value,
     deadline: Instant,
@@ -285,6 +433,7 @@ where
     for page_number in 0..MAX_LIBRARY_PAGES {
         let mut page = parser::library_page(&current);
         let before = playlists.len();
+        let had_playlists = !page.playlists.is_empty();
         for playlist in page.playlists.drain(..) {
             if seen_ids.insert(playlist.id.clone()) {
                 if playlists.len() == MAX_ITEMS {
@@ -295,6 +444,10 @@ where
             }
         }
         if truncated.is_some() {
+            break;
+        }
+        // The playlists page keeps answering with the same lists and a new token at its end.
+        if page_number > 0 && had_playlists && playlists.len() == before {
             break;
         }
         let Some(token) = page.continuation else {
@@ -427,14 +580,16 @@ where
 
 impl YtMusic {
     pub(crate) async fn tv_library_playlists(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        self.guard(async { TvBrowse::new(self)?.library().await })
-            .await
+        let library = self.tv_account_library().await?;
+        match library.state {
+            TvLibraryState::Unrecognized => Err(empty_error()),
+            TvLibraryState::Found | TvLibraryState::Empty => Ok(library.playlists),
+        }
     }
 
-    pub async fn tv_account_library_playlists(
-        &self,
-    ) -> ProviderResult<(Vec<PlaylistSummary>, Option<&'static str>)> {
-        self.guard(async { TvBrowse::new(self)?.library_with_status().await })
+    /// The TV session's playlists, telling an empty library from an unreadable one.
+    pub async fn tv_account_library(&self) -> ProviderResult<TvLibrary> {
+        self.guard(async { TvBrowse::with_shapes(self)?.library().await })
             .await
     }
 
@@ -462,15 +617,14 @@ impl YtMusic {
     /// Prints only counts, known JSON shape names and typed errors from TV browse.
     #[cfg(debug_assertions)]
     pub async fn probe_tv_library(&self) -> ProviderResult<()> {
-        let mut tv = TvBrowse::new(self)?;
-        tv.shapes = Some(Default::default());
-        let lists = self.guard(tv.library()).await;
-        tv.print_probe(
-            "playlists",
-            lists.as_ref().map(Vec::len).map_err(|e| e.kind),
-        );
-        if let Ok(lists) = &lists
-            && let Some(first) = lists.first()
+        let tv = TvBrowse::with_shapes(self)?;
+        let library = self.guard(tv.library()).await;
+        match &library {
+            Ok(library) => eprintln!("state={:?}\n{}", library.state, library.diagnostics),
+            Err(e) => eprintln!("playlists error={:?}", e.kind),
+        }
+        if let Ok(library) = &library
+            && let Some(first) = library.playlists.first()
         {
             tv.probe_playlist("first_playlist_items", &first.id).await;
         } else {
@@ -500,16 +654,7 @@ impl TvBrowse<'_> {
     }
 
     fn print_probe(&self, label: &str, result: Result<usize, ErrorKind>) {
-        let shapes = self
-            .shapes
-            .as_ref()
-            .map(|shapes| {
-                std::mem::take(&mut *shapes.lock().unwrap_or_else(|e| e.into_inner()))
-                    .into_iter()
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-            .unwrap_or_default();
+        let shapes = self.take_shapes();
         match result {
             Ok(count) => eprintln!("{label} count={count} shapes=[{shapes}]"),
             Err(kind) => eprintln!("{label} error={kind:?} shapes=[{shapes}]"),

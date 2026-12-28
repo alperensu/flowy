@@ -673,6 +673,10 @@ msgstr "Если включено, краткий хеш идентификат�
 msgid "Açıkken şarkı satırlarında ve çalan şarkıda 5 yıldızlı kişisel puanın görünür. Puan vermek için bir şarkıya sağ tıkla, “Puan ver”. Puanlar, notlar ve etiketler yalnız bu bilgisayarda kalır."
 msgstr "Когда включено, ваша личная оценка в 5 звёзд показывается в строках треков и у играющего трека. Чтобы оценить, нажмите правой кнопкой на трек и выберите «Оценить». Оценки, заметки и теги хранятся только на этом компьютере."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Açılan pencerede YouTube Music hesabına giriş yap."
+msgstr "Войдите в аккаунт YouTube Music в открывшемся окне."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr "Восстанавливать очередь при запуске"
@@ -950,6 +954,10 @@ msgstr "Понравились, но давно не слушал"
 #: crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint
 msgid "Beğendiğin parçalar"
 msgstr "Понравившиеся песни"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Beğendiğin şarkılar"
+msgstr "Понравившиеся треки"
 
 #: crates/flowy-app/src/pages/library.rs
 msgid "Beğendiğin şarkılardan"
@@ -1383,6 +1391,14 @@ msgstr "У трека уже есть этот тег"
 msgid "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
 msgstr ""
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Bu giriş için gereken Microsoft Edge WebView2 bu bilgisayarda yok. Microsoft'un sitesinden kurup tekrar deneyebilirsin."
+msgstr "Для этого входа нужен Microsoft Edge WebView2, которого нет на этом компьютере. Его можно установить с сайта Microsoft и попробовать снова."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Bu giriş için gereken Microsoft Edge WebView2 bu bilgisayarda yok; kodla giriş açıldı."
+msgstr "Для этого входа нужен Microsoft Edge WebView2, которого нет на этом компьютере; вместо него запущен вход по коду."
+
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu güncelleme cihazınla uyumlu değil."
 msgstr "Это обновление несовместимо с вашим устройством."
@@ -1398,6 +1414,10 @@ msgstr "Моё за эту неделю"
 #: crates/flowy-app/src/pages/controller/cards_ctl.rs
 msgid "Bu hafta en çok dinlediklerim"
 msgstr "Мои самые прослушиваемые за неделю"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Bu hesabın girişi Flowy'nin izin vermediği bir sayfaya yönlendi. Kodla giriş yapabilirsin."
+msgstr "Вход в этот аккаунт привёл на страницу, которую Flowy не разрешает. Можно войти по коду."
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu kayıt artık bu şarkı için çalacak"
@@ -2795,8 +2815,20 @@ msgid "Giriş kodunu panoya kopyala"
 msgstr "Скопировать код входа"
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş penceresi açılamadı. Tekrar dene ya da kodla giriş yap."
+msgstr "Не удалось открыть окно входа. Попробуйте ещё раз или войдите по коду."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş penceresi çok uzun süre açık kaldı. Tekrar dene."
+msgstr "Окно входа было открыто слишком долго. Попробуйте ещё раз."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Giriş tamamlanamadı."
 msgstr "Не удалось завершить вход."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."
+msgstr "Не удалось завершить вход. Попробуйте ещё раз или войдите по коду."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş yapıldı"
@@ -3296,6 +3328,10 @@ msgstr "Перезагрузить плейлисты аккаунта"
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Hesabında aktarılabilecek bir şey bulunamadı."
 msgstr "В вашем аккаунте нечего импортировать."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesabında çalma listesi bulunamadı."
+msgstr "В вашем аккаунте не найдено плейлистов."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hesap"
@@ -3879,6 +3915,10 @@ msgstr "Не удалось подтвердить код или его срок
 msgid "Kodek"
 msgstr "Кодек"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş"
+msgstr "Вход по коду"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
 msgstr "Коллекция слишком большая; можно скачать не более 5000 треков"
@@ -4026,6 +4066,10 @@ msgstr "Исследователь"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
 msgstr "Медиатека"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Kütüphanendeki listeler"
+msgstr "Плейлисты из вашей библиотеки"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Kütüphaneye dön"
@@ -4278,6 +4322,10 @@ msgstr "Плейлисты"
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Listelerde ara"
 msgstr "Поиск в списках"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Listelerin eksik mi?"
+msgstr "Не хватает плейлистов?"
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Listelerini görmek için YouTube hesabına giriş yap."
@@ -4818,7 +4866,7 @@ msgstr "Отслеживание буфера обмена. Откройте п�
 msgid "Pano dinleniyor. Spotify’daki şarkı bağlantılarını kopyalayabilirsin."
 msgstr "Отслеживание буфера обмена. Можете копировать ссылки на треки из Spotify."
 
-#: crates/flowy-app/src/mcp/mod.rs
+#: crates/flowy-app/src/mcp/mod.rs crates/flowy-app/src/pages/account_library.rs
 msgid "Panoya kopyalanamadı"
 msgstr "Не удалось скопировать в буфер обмена"
 
@@ -5969,6 +6017,18 @@ msgstr "Открыть на всю страницу"
 msgid "Tamam"
 msgstr "ОК"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Tanı bilgisi kopyalandı"
+msgstr "Диагностика скопирована"
+
+#: crates/flowy-app/ui/pages/account_library.slint
+msgid "Tanı bilgisini kopyala"
+msgstr "Скопировать диагностику"
+
+#: crates/flowy-app/ui/pages/account_library.slint
+msgid "Tanı bilgisini kopyala: liste adı ya da hesap bilgisi içermez"
+msgstr "Скопировать диагностику: без названий плейлистов и данных аккаунта"
+
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Tarama tamamlanamadı: {why}"
 msgstr "Не удалось завершить сканирование: {why}"
@@ -6082,6 +6142,10 @@ msgstr ""
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Telefon düzenlemesi öncesi"
 msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda ya da tarayıcıda kod girerek giriş yap"
+msgstr "Войти, введя код на телефоне или в браузере"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -6703,6 +6767,14 @@ msgstr "YouTube Music"
 msgid "YouTube Music başlatılamadı"
 msgstr "Не удалось запустить YouTube Music"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "YouTube Music girişi çalma listelerini ve hesabına göre önerileri de okur."
+msgstr "Вход через YouTube Music также читает ваши плейлисты и рекомендации по вашему аккаунту."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "YouTube Music girişinde Google'ın kendi sayfası ayrı bir pencerede açılır; Flowy parolanı görmez. Yalnız YouTube oturum çerezlerin bu bilgisayarın Windows Kimlik Bilgisi Yöneticisi'nde saklanır ve çıkış yapınca silinir."
+msgstr "При входе через YouTube Music страница самого Google открывается в отдельном окне; Flowy не видит ваш пароль. Сохраняются только cookie сеанса YouTube — в диспетчере учётных данных Windows на этом компьютере — и удаляются при выходе."
+
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "YouTube Music henüz hazır değil. Biraz sonra tekrar dene."
 msgstr "YouTube Music ещё не готов. Попробуйте чуть позже."
@@ -6710,6 +6782,10 @@ msgstr "YouTube Music ещё не готов. Попробуйте чуть по
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "YouTube Music hesabın ve kitaplık aktarımı."
 msgstr "Аккаунт YouTube Music и импорт библиотеки."
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "YouTube Music ile giriş"
+msgstr "Войти через YouTube Music"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "YouTube Music listelerini Flowy’ye kopyala."
@@ -6750,6 +6826,14 @@ msgstr "Не удалось проверить сеанс YouTube. Войдит�
 #: crates/flowy-app/ui/pages/import.slint
 msgid "YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al."
 msgstr "YouTube или YouTube Music: откройте плейлист, Поделиться → Копировать или скопируйте ссылку из адресной строки."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "YouTube yanıt verdi ama çalma listeleri okunamadı; bu, hesabında liste olmadığı anlamına gelmez."
+msgstr "YouTube ответил, но плейлисты прочитать не удалось; это не значит, что в аккаунте их нет."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "YouTube yanıt verdi ama çalma listeleri okunamadı; bu, hesabında liste olmadığı anlamına gelmez. “YouTube Music ile giriş” listelerini doğrudan YouTube Music'ten okur."
+msgstr "YouTube ответил, но плейлисты прочитать не удалось; это не значит, что в аккаунте их нет. «Войти через YouTube Music» читает их прямо из YouTube Music."
 
 #: crates/flowy-app/src/pages/detail.rs
 msgid "YouTube · abone"

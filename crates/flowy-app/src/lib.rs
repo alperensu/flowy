@@ -49,6 +49,7 @@ pub mod session_cover;
 pub mod titlebar;
 mod transfer;
 pub mod update;
+pub mod web_login;
 pub mod window;
 pub mod year_story;
 
@@ -151,6 +152,9 @@ pub mod keys {
     pub const HOME_SEED_GENRES: &str = "home.seed_genres";
     /// `bool`: ilk açılış seçicisi tamamlandı ya da geçildi.
     pub const HOME_ONBOARDING_DONE: &str = "home.onboarding_done";
+    /// `bool`: YouTube girişinden sonra aktarma penceresi henüz gösterilmedi ya da
+    /// yanıtlanmadı. Bu cihazdaki oturuma aittir; taşınmaz ve sıfırlanmaz.
+    pub const ACCOUNT_IMPORT_OFFER: &str = "account.import_offer";
 
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).

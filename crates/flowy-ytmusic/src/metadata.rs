@@ -76,7 +76,8 @@ impl YtMusic {
         })
     }
 
-    /// Kütüphane çerezi varsa kişisel raflar (beğenilenler, kütüphane listeleri). Oturum
+    /// Kütüphane çerezi varsa kişisel raflar: beğenilenler, kütüphane listeleri ve hesabın
+    /// kendi YouTube Music rafları (alınamazsa sessizce atlanır). Oturum
     /// hatasını (çerez süresi doldu) `Err(Auth)` olarak döndürür; `capabilities().library`
     /// de buna göre düşer. Başka hatalarda diğer raf yine döner.
     pub async fn personal_home(&self) -> ProviderResult<Vec<HomeShelf>> {
@@ -86,7 +87,11 @@ impl YtMusic {
                 "kütüphane için YouTube çerezi içe aktarılmalı",
             ));
         }
-        let (liked, lists) = tokio::join!(self.liked_tracks(), self.library_playlists());
+        let (liked, lists, home) = tokio::join!(
+            Box::pin(self.liked_tracks()),
+            Box::pin(self.library_playlists()),
+            Box::pin(self.account_home())
+        );
         let mut shelves = vec![];
         let mut first_err = None;
         match liked {
@@ -110,6 +115,7 @@ impl YtMusic {
             Ok(_) => {}
             Err(e) => first_err = first_err.or(Some(e)),
         }
+        shelves.extend(home.unwrap_or_default());
         match first_err {
             Some(e) if e.kind == ErrorKind::Auth => Err(e),
             Some(e) if shelves.is_empty() => Err(e),
@@ -419,8 +425,16 @@ impl MetadataProvider for YtMusic {
         if id.trim().is_empty() {
             return Err(empty_id("çalma listesi"));
         }
-        let q = self.query();
-        let mut p = self.run(q.music_playlist(id)).await?;
+        let mut q = self.query();
+        let mut first = self.run(q.music_playlist(id)).await;
+        // Hesabın gizli listeleri ve kişisel karışımları oturumsuz açılmaz.
+        if matches!(&first, Err(e) if !matches!(e.kind, ErrorKind::Network | ErrorKind::Timeout | ErrorKind::RateLimited))
+            && self.capabilities().library
+        {
+            q = self.query().authenticated();
+            first = self.run(q.music_playlist(id)).await;
+        }
+        let mut p = first?;
         // Sonraki sayfalar en iyi çabayla; hata ilk sayfayı bozmaz.
         let _ = with_timeout(
             TIMEOUT,

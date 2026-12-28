@@ -495,6 +495,10 @@ pub struct PagesCtl {
     /// Gizleme kaldırıldı ya da eklendi, kişiselleştirme ayarı değişti: zevk profili ve
     /// benzerler sonraki girişte yeniden alınır (önbellek taze olsa da).
     home_refetch: bool,
+    /// Hesap oturumu değişince (giriş, çıkış) artar: önceki oturumla başlayan yükleme atılır.
+    home_account_gen: u64,
+    /// Yükleme sürerken kitaplık aktarıldı: biter bitmez yeniden yüklenir.
+    home_reload_after: bool,
     /// Son başarısız ağ yüklemesi: kısa süre içinde sayfaya dönüşte yeniden istenmez.
     home_failed_at: Option<std::time::Instant>,
     /// İlk açılış seçicisi gösteriliyor: sayfaya dönüş onu yeniden kurmaz (yalnız "Devam
@@ -942,12 +946,21 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Hesaptan aktarılan kitaplığın sanatçıları (okunamazsa boş; ana sayfa yine kurulur).
+fn imported_artists(st: &flowy_store::Store, limit: usize) -> Vec<flowy_store::TopArtist> {
+    st.home_library_artists(limit).unwrap_or_else(|e| {
+        warn(format!("aktarılan kitaplığın sanatçıları okunamadı: {e:#}"));
+        Vec::new()
+    })
+}
+
 /// Ana sayfanın ham verisini alır: bağlı hesabın rafları ve genel raflar paralel, sonra zevk
 /// profilindeki sanatçıların sayfaları (en çok `FETCH_ARTISTS`, `FETCH_CONCURRENCY`
 /// eşzamanlı). Yalnız hiçbir şey alınamazsa hata döner.
 pub async fn build_home_raw(
     yt: std::sync::Arc<flowy_ytmusic::YtMusic>,
     top: Vec<flowy_store::TopArtist>,
+    mut library: Vec<flowy_store::TopArtist>,
     seeds: Vec<SeedArtist>,
     hidden: ArtistSet,
     has_account: bool,
@@ -963,8 +976,24 @@ pub async fn build_home_raw(
     };
     // Kutulanır: iç içe istek gelecekleri büyük, meta iş parçacığının yığını küçük.
     let (account, generic) = tokio::join!(Box::pin(account), Box::pin(yt.generic_home_parts()));
-    let (taste, _) = taste_artists(&top, &account, &seeds, &hidden);
     let weight = history_weight(&top, &hidden);
+    let lookups = super::home::library_lookups(&library, &hidden, weight);
+    for names in lookups.chunks(super::home::FETCH_CONCURRENCY) {
+        let mut set = tokio::task::JoinSet::new();
+        for name in names.iter().cloned() {
+            let yt = yt.clone();
+            set.spawn(async move {
+                let found = yt.search_artists(&name).await.unwrap_or_default();
+                (name, found)
+            });
+        }
+        while let Some(done) = set.join_next().await {
+            if let Ok((name, found)) = done {
+                super::home::resolve_library_id(&mut library, &name, &found);
+            }
+        }
+    }
+    let (taste, _) = taste_artists(&top, &account, &library, &seeds, &hidden);
     let history_artists: Vec<super::home::TasteArtist> = top
         .iter()
         .filter(|t| !hidden.contains(t.id.as_deref(), &t.name))
@@ -998,6 +1027,7 @@ pub async fn build_home_raw(
         popular_title: generic.popular_title,
         history_weight: weight,
         history_artists,
+        has_library: !library.is_empty(),
     })
 }
 
@@ -1036,15 +1066,15 @@ impl PagesCtl {
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
         super::import::install(ui);
-        if let Some(data) = images_dir_parent {
-            super::local_music::install(ui, &store_tx, &data);
-            super::devices::install(ui, &store_tx, &data);
+        if let Some(data) = &images_dir_parent {
+            super::local_music::install(ui, &store_tx, data);
+            super::devices::install(ui, &store_tx, data);
         }
         crate::connections::install(ui, &store_tx);
         crate::handoff::install(ui);
         crate::lyric_card::install(ui);
         crate::card_sheet::install(ui, &store_tx);
-        super::account_library::install(ui, store_tx);
+        super::account_library::install(ui, store_tx, images_dir_parent.as_deref());
         statistics::install(ui);
         crate::year_story::install(ui);
         with_pages(|p| {
@@ -1125,6 +1155,8 @@ impl PagesCtl {
             home_loaded: None,
             home_loading: false,
             home_raw: None,
+            home_account_gen: 0,
+            home_reload_after: false,
             home_recent: Vec::new(),
             home_hidden: Vec::new(),
             home_show_generic: false,
@@ -2006,6 +2038,62 @@ impl PagesCtl {
         self.home_refetch = true;
     }
 
+    /// Hesaptan kitaplık aktarıldı: zevk profili yeniden kurulur, ana sayfa açıksa hemen
+    /// yenilenir. Kullanıcı ilk açılış seçicisinde bir şey seçtiyse seçimi bozulmaz.
+    fn home_library_changed(&mut self) {
+        self.invalidate_home_taste();
+        self.home_failed_at = None;
+        if self.route.0 != Page::Home || (self.home_picker && !self.picker_untouched()) {
+            return;
+        }
+        if self.home_loading {
+            self.home_reload_after = true;
+        } else {
+            self.load_home(true);
+        }
+    }
+
+    /// YouTube oturumu açıldı ya da kapandı. Çıkışta hesaptan gelen her şey ekrandan ve
+    /// bellekten düşer; kullanıcının Flowy'ye aktardığı şarkı ve listeler kalır.
+    pub(super) fn home_account_changed(&mut self, signed_out: bool) {
+        self.home_account_gen += 1;
+        self.invalidate_home_taste();
+        self.home_failed_at = None;
+        if signed_out {
+            self.home_raw = None;
+            self.home_loaded = None;
+            self.home_card_artists.clear();
+            if !self.home_picker
+                && let Some(ui) = self.ui()
+            {
+                let h = ui.global::<HomeState>();
+                h.set_shelves(vec_model(Vec::new()));
+                h.set_status(0);
+            }
+        }
+        if self.route.0 == Page::Home && !self.home_loading {
+            self.load_home(!self.home_picker);
+        }
+    }
+
+    /// Önceki oturumla başlamış yüklemenin sonucu kullanılmaz.
+    fn home_stale_load(&mut self) {
+        self.home_loading = false;
+        self.home_reload_after = false;
+        if self.route.0 == Page::Home {
+            self.load_home(true);
+        }
+    }
+
+    /// Hesap aktarma penceresi kendiliğinden açılabilir mi: ana sayfa yüklenirken ya da ilk
+    /// açılış seçicisi ekrandayken hayır.
+    pub(super) fn home_allows_offer(&self) -> bool {
+        self.ui().is_some_and(|ui| {
+            let h = ui.global::<HomeState>();
+            !h.get_finishing() && (self.route.0 != Page::Home || matches!(h.get_status(), 1..=3))
+        })
+    }
+
     fn load_home(&mut self, force: bool) {
         // Oyun modu: yüklü ana sayfa yeniden çekilmez (kullanıcı "Yeniden dene" demedikçe).
         let held = !force && crate::game::background_held() && self.home_loaded.is_some();
@@ -2062,6 +2150,7 @@ impl PagesCtl {
         }
         let has_account = meta.yt.capabilities().library;
         let gen_at_start = self.home_pref_gen;
+        let account_gen = self.home_account_gen;
         self.store(move |st| {
             let recent = dedup_recent(
                 st.recent_plays(60)
@@ -2082,11 +2171,17 @@ impl PagesCtl {
             } else {
                 Vec::new()
             };
+            let library = if use_history {
+                imported_artists(st, TOP_ARTIST_LIMIT)
+            } else {
+                Vec::new()
+            };
             let hidden = st.hidden_artists().unwrap_or_default();
             let seeds: Vec<SeedArtist> = st.get(keys::HOME_SEED_ARTISTS).unwrap_or_default();
             let done: bool = st.get(keys::HOME_ONBOARDING_DONE).unwrap_or(false);
             let show_generic: bool = st.get(keys::HOME_SHOW_GENERIC).unwrap_or(false);
-            let has_history = !top.is_empty() || !recent.is_empty();
+            // Aktarılmış kitaplık da bir zevk sinyalidir: seçici sorulmaz.
+            let has_history = !top.is_empty() || !recent.is_empty() || !library.is_empty();
             if needs_onboarding(has_history, has_account, &seeds, done) {
                 post_pages(move |p| p.home_onboarding(hidden, show_generic));
                 return;
@@ -2099,13 +2194,21 @@ impl PagesCtl {
                 let raw = guarded(Box::pin(build_home_raw(
                     yt,
                     top,
+                    library,
                     seeds,
                     hidden_set,
                     has_account,
                 )))
                 .await;
                 post_pages(move |p| {
-                    p.home_loaded(recent, hidden, show_generic, gen_at_start, fallback, raw)
+                    if p.home_account_gen != account_gen {
+                        p.home_stale_load();
+                        return;
+                    }
+                    p.home_loaded(recent, hidden, show_generic, gen_at_start, fallback, raw);
+                    if std::mem::take(&mut p.home_reload_after) && p.route.0 == Page::Home {
+                        p.load_home(true);
+                    }
                 });
             });
         });
@@ -2324,7 +2427,8 @@ impl PagesCtl {
                 || (use_history
                     && st
                         .home_top_artists(now_ms(), TOP_ARTIST_DAYS, 1)
-                        .is_ok_and(|v| !v.is_empty()));
+                        .is_ok_and(|v| !v.is_empty()))
+                || (use_history && !imported_artists(st, 1).is_empty());
             if has_history {
                 post_pages(|p| {
                     if p.picker_untouched() {
@@ -3247,6 +3351,7 @@ impl PagesCtl {
             self.reload_detail();
         }
         self.reload_library_and_sidebar();
+        self.home_library_changed();
     }
 
     fn is_smart_playlist_route(&self) -> bool {
@@ -8807,6 +8912,32 @@ mod home_refetch_tests {
         p.invalidate_home_taste();
         p.home_loaded(vec![], vec![], true, started, false, Ok(HomeRaw::default()));
         assert!(p.home_refetch, "bayat zevk profili taze sayılmamalı");
+    }
+
+    #[test]
+    fn signing_out_drops_account_data_from_the_home_page() {
+        let mut p = ctl();
+        p.home_raw = Some(HomeRaw::default());
+        p.home_loaded = Some(std::time::Instant::now());
+        p.home_failed_at = Some(std::time::Instant::now());
+        p.home_loading = true;
+        let started = p.home_account_gen;
+        p.home_account_changed(true);
+        assert!(p.home_raw.is_none() && p.home_loaded.is_none() && p.home_failed_at.is_none());
+        assert!(p.home_refetch);
+        assert_ne!(
+            started, p.home_account_gen,
+            "eski oturumun yüklemesi atılmalı"
+        );
+    }
+
+    #[test]
+    fn an_import_during_a_load_is_not_lost() {
+        let mut p = ctl();
+        p.route.0 = Page::Home;
+        p.home_loading = true;
+        p.home_library_changed();
+        assert!(p.home_refetch && p.home_reload_after);
     }
 
     #[test]

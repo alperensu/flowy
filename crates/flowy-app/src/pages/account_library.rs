@@ -1,24 +1,27 @@
 //! Ayarlardaki YouTube oturumu ve hesaptan yerel listeye aktarma.
 
 use crate::i18n::{mark, t, tf, tn};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use flowy_plugin_api::{ErrorKind, PlaylistSummary};
-use flowy_ytmusic::AccountCaps;
 use flowy_ytmusic::auth::validate_verification_url;
+use flowy_ytmusic::{AccountCaps, TvLibraryState};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::oneshot;
 
 use crate::bridge::with_shell;
 use crate::meta::Meta;
+use crate::web_login::{self, Failure, Outcome};
 use crate::{
     AccountLibraryPhase, AccountLibraryRow, AccountLibraryState, AccountState, AppWindow,
-    DialogState, ImportState, MenuState, PaletteState, StoreJob,
+    ModalState, StoreJob, keys, warn,
 };
 
 use super::controller::with_pages;
@@ -34,6 +37,18 @@ const READY_ERROR: &str = "YouTube Music henüz hazır değil. Biraz sonra tekra
 const LIBRARY_REQUIRED: &str = "Listelerini görmek için YouTube hesabına giriş yap.";
 const LIBRARY_SESSION_ERROR: &str =
     mark("YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene.");
+const WEB_WINDOW_ERROR: &str =
+    mark("Giriş penceresi açılamadı. Tekrar dene ya da kodla giriş yap.");
+const NO_WEB_LISTS: &str = mark("Hesabında çalma listesi bulunamadı.");
+const NO_TV_LISTS: &str = mark("YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı.");
+const UNREAD_LISTS: &str = mark(
+    "YouTube yanıt verdi ama çalma listeleri okunamadı; bu, hesabında liste olmadığı anlamına gelmez.",
+);
+const UNREAD_LISTS_WEB: &str = mark(
+    "YouTube yanıt verdi ama çalma listeleri okunamadı; bu, hesabında liste olmadığı anlamına gelmez. “YouTube Music ile giriş” listelerini doğrudan YouTube Music'ten okur.",
+);
+/// Aktarma önerisi bekliyorken uygun anın denetlenme aralığı.
+const OFFER_CHECK: Duration = Duration::from_secs(1);
 /// Beğenilen şarkılar YouTube'da `LM` (TV oturumunda `LL`) kimliğiyle gelir; Flowy'da ayrı
 /// liste değil, yerel Beğenilenler'e eklenir.
 const LIKED_IDS: [&str; 2] = ["LM", "LL"];
@@ -53,6 +68,140 @@ impl Cancel {
     fn request(&self) {
         if let Some(tx) = self.0.take() {
             let _ = tx.send(());
+        }
+    }
+}
+
+/// Okunan çalma listeleri ve pencerede gösterilecek açıklama.
+struct Lists {
+    playlists: Vec<PlaylistSummary>,
+    note: Option<&'static str>,
+    /// Sayfa anlaşılamadıysa paylaşılabilir tanı metni (yalnız biçim adları ve sayılar).
+    diagnostics: Option<String>,
+}
+
+/// TV oturumunun üç sonucu: listeler bulundu, hesapta gerçekten yok, sayfa anlaşılamadı.
+fn tv_lists(library: flowy_ytmusic::TvLibrary, web_offer: bool) -> Lists {
+    let (note, diagnostics) = match library.state {
+        TvLibraryState::Found => (library.note, None),
+        TvLibraryState::Empty => (Some(t(NO_TV_LISTS)), None),
+        TvLibraryState::Unrecognized => (
+            Some(t(if web_offer {
+                UNREAD_LISTS_WEB
+            } else {
+                UNREAD_LISTS
+            })),
+            Some(diagnostics_text(&library.diagnostics)),
+        ),
+    };
+    Lists {
+        playlists: library.playlists,
+        note,
+        diagnostics,
+    }
+}
+
+fn diagnostics_text(shapes: &str) -> String {
+    format!("Flowy {}\n{shapes}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Girişten sonra aktarma penceresini bir kez kendiliğinden açar. Uygun an (açık pencere,
+/// ilk açılış seçicisi ya da süren giriş yokken) gelene kadar bekler; pencere kapanınca
+/// yanıtlanmış sayılır. Uygulama yanıt alınmadan kapanırsa sonraki açılışta sürer.
+struct Offer {
+    timer: slint::Timer,
+    pending: Cell<bool>,
+    store: Sender<StoreJob>,
+}
+
+impl Offer {
+    fn new(store: Sender<StoreJob>) -> Rc<Offer> {
+        Rc::new(Offer {
+            timer: slint::Timer::default(),
+            pending: Cell::new(false),
+            store,
+        })
+    }
+
+    /// Yeni giriş: öneri kaydedilir ve beklemeye başlar.
+    fn ask(self: &Rc<Self>, ui: &AppWindow) {
+        self.save(true);
+        self.wait(ui);
+    }
+
+    fn wait(self: &Rc<Self>, ui: &AppWindow) {
+        self.pending.set(true);
+        self.check(ui);
+        if !self.pending.get() || ui.global::<AccountLibraryState>().get_open() {
+            return;
+        }
+        let weak = ui.as_weak();
+        let offer = Rc::downgrade(self);
+        self.timer
+            .start(slint::TimerMode::Repeated, OFFER_CHECK, move || {
+                if let (Some(ui), Some(offer)) = (weak.upgrade(), offer.upgrade()) {
+                    offer.check(&ui);
+                }
+            });
+    }
+
+    fn check(&self, ui: &AppWindow) {
+        if !self.pending.get() {
+            self.timer.stop();
+            return;
+        }
+        let account = ui.global::<AccountState>();
+        // Oturum yok (ör. yanıttan önce kapatıldı): önerilecek bir şey de yok.
+        if meta().is_some() && !account.get_signed_in() && !account.get_signing_in() {
+            self.answered();
+            return;
+        }
+        let mut home_ready = false;
+        with_pages(|p| home_ready = p.home_allows_offer());
+        if home_ready && !account.get_signing_in() && !account.get_signing_out() {
+            account.invoke_show_library();
+        }
+        if ui.global::<AccountLibraryState>().get_open() {
+            self.timer.stop();
+        }
+    }
+
+    /// Kullanıcı pencereyi kapattı ya da oturumu kapattı.
+    fn answered(&self) {
+        self.timer.stop();
+        if self.pending.replace(false) {
+            self.save(false);
+        }
+    }
+
+    fn save(&self, pending: bool) {
+        let _ = self.store.send(Box::new(move |st| {
+            let saved = if pending {
+                st.set(keys::ACCOUNT_IMPORT_OFFER, &true)
+            } else {
+                st.remove_settings(&[keys::ACCOUNT_IMPORT_OFFER])
+            };
+            if let Err(e) = saved {
+                warn(format!("aktarma önerisi kaydedilemedi: {e:#}"));
+            }
+        }));
+    }
+}
+
+/// Web girişinin iptal bayrağı; her giriş kendi bayrağını alır.
+#[derive(Default)]
+struct WebStop(RefCell<Option<Arc<AtomicBool>>>);
+
+impl WebStop {
+    fn start(&self) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.0.replace(Some(flag.clone()));
+        flag
+    }
+
+    fn request(&self) {
+        if let Some(flag) = self.0.take() {
+            flag.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -88,8 +237,10 @@ async fn store_call<T: Send + 'static>(
 }
 
 pub(super) fn set_caps(ui: &AppWindow, caps: AccountCaps) {
-    ui.global::<AccountState>()
-        .set_signed_in(caps.authenticated_playback || caps.library);
+    let state = ui.global::<AccountState>();
+    state.set_tv_signed_in(caps.authenticated_playback);
+    state.set_web_signed_in(caps.library);
+    state.set_signed_in(caps.authenticated_playback || caps.library);
 }
 
 fn meta() -> Option<Meta> {
@@ -98,11 +249,24 @@ fn meta() -> Option<Meta> {
     meta
 }
 
-pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
+/// `cache`: uygulamanın önbellek klasörü (web girişinin geçici profilleri altında açılır).
+pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>, cache: Option<&Path>) {
     let login_cancel = Rc::new(Cancel::default());
+    let web_stop = Rc::new(WebStop::default());
+    let offer = Offer::new(store.clone());
+    let profiles = cache
+        .filter(|_| web_login::available())
+        .map(web_login::profiles_root);
+    if let Some(root) = profiles.clone() {
+        // Önceki oturumdan kalan geçici tarayıcı profili varsa siler.
+        std::thread::spawn(move || web_login::sweep(&root));
+    }
+    ui.global::<AccountState>()
+        .set_web_available(profiles.is_some());
     let library_cancel = Rc::new(Cancel::default());
     let liked_cache = LikedCache::default();
     let likes = Rc::new(Likes::default());
+    let (resumed, store_for_offer) = (offer.clone(), store.clone());
     let close_cache = liked_cache.clone();
     let account = ui.global::<AccountState>();
     let library = ui.global::<AccountLibraryState>();
@@ -115,6 +279,22 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
         }
     });
     let weak = ui.as_weak();
+    let stop = web_stop.clone();
+    let root = profiles.clone();
+    account.on_web_sign_in(move || {
+        if let (Some(ui), Some(root)) = (weak.upgrade(), root.clone()) {
+            web_sign_in(&ui, &stop, root);
+        }
+    });
+    let weak = ui.as_weak();
+    let signed_offer = offer.clone();
+    account.on_signed_in_now(move || {
+        if let Some(ui) = weak.upgrade() {
+            with_pages(|p| p.home_account_changed(false));
+            signed_offer.ask(&ui);
+        }
+    });
+    let weak = ui.as_weak();
     account.on_cancel_login(move || {
         let Some(ui) = weak.upgrade() else { return };
         let state = ui.global::<AccountState>();
@@ -123,6 +303,7 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
             state.set_code("".into());
             state.set_verification_url("".into());
             login_cancel.request();
+            web_stop.request();
         }
     });
     let weak = ui.as_weak();
@@ -133,8 +314,10 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
     });
     let weak = ui.as_weak();
     let logout_store = store.clone();
+    let left_offer = offer.clone();
     account.on_sign_out(move || {
         if let Some(ui) = weak.upgrade() {
+            left_offer.answered();
             sign_out(&ui, logout_store.clone());
         }
     });
@@ -145,11 +328,8 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
     account.on_show_library(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dialog = ui.global::<AccountLibraryState>();
-        // Başka bir modal açıkken (palet, menü, iletişim, liste aktarma) üstüne açılmaz.
-        let other_modal = ui.global::<PaletteState>().get_open()
-            || ui.global::<DialogState>().get_open()
-            || ui.global::<MenuState>().get_open()
-            || ui.global::<ImportState>().get_open();
+        // Başka bir modal açıkken (app.slint `any-modal`) üstüne açılmaz.
+        let other_modal = ui.global::<ModalState>().get_open();
         if !may_open_library(
             ui.global::<AccountState>().get_signed_in(),
             dialog.get_open(),
@@ -212,7 +392,51 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
             likes_job.stop();
             *close_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
             clear_dialog(&dialog);
+            dialog.set_message("".into());
             dialog.set_open(false);
+            offer.answered();
+        }
+    });
+    library.on_copy_diagnostics({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.global::<AccountLibraryState>().get_diagnostics();
+            let message = if super::share::copy_text(&text) {
+                t("Tanı bilgisi kopyalandı")
+            } else {
+                t("Panoya kopyalanamadı")
+            };
+            with_shell(|sh| sh.show_toast(message));
+        }
+    });
+    library.on_web_sign_in({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let dialog = ui.global::<AccountLibraryState>();
+            if dialog.get_phase() == AccountLibraryPhase::Idle {
+                dialog.invoke_close();
+                ui.global::<AccountState>().invoke_web_sign_in();
+            }
+        }
+    });
+    resume_offer(ui, &resumed, store_for_offer);
+}
+
+/// Yanıtlanmamış öneri varsa bu açılışta sürdürür.
+fn resume_offer(ui: &AppWindow, offer: &Rc<Offer>, store: Sender<StoreJob>) {
+    let (done, wait) = oneshot::channel::<bool>();
+    let _ = store.send(Box::new(move |st| {
+        let _ = done.send(st.get(keys::ACCOUNT_IMPORT_OFFER).unwrap_or(false));
+    }));
+    let weak = ui.as_weak();
+    let offer = offer.clone();
+    let _ = slint::spawn_local(async move {
+        if wait.await == Ok(true)
+            && let Some(ui) = weak.upgrade()
+        {
+            offer.wait(&ui);
         }
     });
 }
@@ -222,11 +446,13 @@ fn clear_dialog(dialog: &AccountLibraryState) {
     dialog.set_liked_count(-1);
     dialog.set_liked_checked(false);
     dialog.set_selected_lists(0);
+    dialog.set_diagnostics("".into());
+    dialog.set_offer_web(false);
 }
 
 fn sign_in(ui: &AppWindow, cancel: &Cancel) {
     let state = ui.global::<AccountState>();
-    if state.get_signing_in() || state.get_signing_out() || state.get_signed_in() {
+    if state.get_signing_in() || state.get_signing_out() || state.get_tv_signed_in() {
         return;
     }
     let Some(meta) = meta() else {
@@ -282,12 +508,100 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             state.set_message(if cancelled { "" } else { failed.unwrap_or("") }.into());
             state.set_signing_in(false);
             state.set_cancelling(false);
-            // Giriş az önce başarıyla bittiyse aktarma penceresini kendiliğinden aç.
-            if !cancelled && failed.is_none() && state.get_signed_in() {
-                state.invoke_show_library();
+            if !cancelled && failed.is_none() && state.get_tv_signed_in() {
+                state.invoke_signed_in_now();
             }
         });
     });
+}
+
+/// Google'ın giriş sayfasını ayrı süreçte açar ve dönen oturumu güvenli depoya yazar.
+fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
+    let state = ui.global::<AccountState>();
+    if state.get_signing_in() || state.get_signing_out() || state.get_web_signed_in() {
+        return;
+    }
+    let Some(meta) = meta() else {
+        state.set_message(t(READY_ERROR).into());
+        return;
+    };
+    state.set_message("".into());
+    state.set_web_signing_in(true);
+    state.set_signing_in(true);
+    let flag = stop.start();
+    let language = crate::i18n::active();
+    let (done, wait) = oneshot::channel();
+    // Kendi iş parçacığı: uygulama kapanırken beklenmez, süreç bitince pencere de kapanır.
+    std::thread::spawn(move || {
+        let _ = done.send(web_login::run(&root, language, || {
+            flag.load(Ordering::SeqCst)
+        }));
+    });
+    let weak = ui.as_weak();
+    let yt = meta.yt.clone();
+    meta.spawn(async move {
+        let result = match wait.await.unwrap_or(Outcome::Failed(Failure::Window)) {
+            Outcome::Cookies(cookies) => match yt.import_cookie(cookies.as_text()).await {
+                Ok(()) => WebResult::SignedIn,
+                Err(e) => WebResult::Failed(account_error(
+                    e.kind,
+                    t("Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."),
+                )),
+            },
+            Outcome::Cancelled => WebResult::Cancelled,
+            Outcome::Failed(Failure::Runtime) => WebResult::NoRuntime,
+            Outcome::Failed(why) => WebResult::Failed(web_failure(why)),
+        };
+        let caps = yt.capabilities();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let state = ui.global::<AccountState>();
+            set_caps(&ui, caps);
+            state.set_signing_in(false);
+            state.set_web_signing_in(false);
+            let cancelled = state.get_cancelling();
+            state.set_cancelling(false);
+            match result {
+                WebResult::SignedIn => state.invoke_signed_in_now(),
+                WebResult::Cancelled => {}
+                _ if cancelled => {}
+                WebResult::Failed(message) => {
+                    state.set_message(message.into());
+                    with_shell(|sh| sh.show_toast(message));
+                }
+                WebResult::NoRuntime => {
+                    let message = if state.get_tv_signed_in() {
+                        t(
+                            "Bu giriş için gereken Microsoft Edge WebView2 bu bilgisayarda yok. Microsoft'un sitesinden kurup tekrar deneyebilirsin.",
+                        )
+                    } else {
+                        state.invoke_sign_in();
+                        t(
+                            "Bu giriş için gereken Microsoft Edge WebView2 bu bilgisayarda yok; kodla giriş açıldı.",
+                        )
+                    };
+                    state.set_message(message.into());
+                    with_shell(|sh| sh.show_toast(message));
+                }
+            }
+        });
+    });
+}
+
+enum WebResult {
+    SignedIn,
+    Cancelled,
+    NoRuntime,
+    Failed(&'static str),
+}
+
+fn web_failure(why: Failure) -> &'static str {
+    match why {
+        Failure::Blocked => t(
+            "Bu hesabın girişi Flowy'nin izin vermediği bir sayfaya yönlendi. Kodla giriş yapabilirsin.",
+        ),
+        Failure::TimedOut => t("Giriş penceresi çok uzun süre açık kaldı. Tekrar dene."),
+        Failure::Window | Failure::Runtime => t(WEB_WINDOW_ERROR),
+    }
 }
 
 fn open_verification(ui: &AppWindow) {
@@ -370,6 +684,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
     let state = ui.global::<AccountState>();
     if !state.get_signed_in()
         || state.get_signing_out()
+        || state.get_signing_in()
         || ui.global::<AccountLibraryState>().get_open()
     {
         return;
@@ -402,6 +717,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
                 ""
             };
             state.set_message(message.into());
+            with_pages(|p| p.home_account_changed(true));
         });
     });
 }
@@ -426,6 +742,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
         return;
     }
     let cookie_library = caps.library;
+    let web_offer = !cookie_library && ui.global::<AccountState>().get_web_available();
     dialog.set_message(t("Kitaplık okunuyor…").into());
     dialog.set_phase(AccountLibraryPhase::Loading);
     let stop = cancel.start();
@@ -435,26 +752,19 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
     let yt = meta.yt.clone();
     let cache = cache.clone();
     meta.spawn(async move {
-        let work = async {
-            match profile_sync::with_backoff(profile_sync::RATE_BACKOFF, || async {
-                if cookie_library {
-                    yt.library_playlists().await.map(|lists| (lists, None))
-                } else {
-                    yt.tv_account_library_playlists().await
-                }
-            })
-            .await
-            {
-                Ok(found) => Ok(found),
-                Err(e) if !cookie_library && e.kind == ErrorKind::NotFound => Ok((
-                    vec![],
-                    Some(t(
-                        "YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı.",
-                    )),
-                )),
-                Err(e) => Err(e),
+        let work = profile_sync::with_backoff(profile_sync::RATE_BACKOFF, || async {
+            if cookie_library {
+                yt.library_playlists().await.map(|playlists| Lists {
+                    note: playlists.is_empty().then(|| t(NO_WEB_LISTS)),
+                    playlists,
+                    diagnostics: None,
+                })
+            } else {
+                yt.tv_account_library()
+                    .await
+                    .map(|library| tv_lists(library, web_offer))
             }
-        };
+        });
         let result = tokio::select! {
             biased;
             _ = stop => None,
@@ -463,9 +773,20 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
         let caps = yt.capabilities();
         let lists_ok = matches!(result, Some(Ok(_)));
         let note = match &result {
-            Some(Ok((_, note))) => *note,
+            Some(Ok(lists)) => lists.note,
             _ => None,
         };
+        let unread = matches!(&result, Some(Ok(lists)) if lists.diagnostics.is_some());
+        // Kodla girişte liste çıkmadıysa ya da okunamadıysa YouTube Music girişi önerilir.
+        let suggest_web = web_offer
+            && match &result {
+                Some(Ok(lists)) => lists.playlists.is_empty() || unread,
+                Some(Err(e)) => !matches!(
+                    e.kind,
+                    ErrorKind::Network | ErrorKind::Timeout | ErrorKind::RateLimited
+                ),
+                None => false,
+            };
         let shown = weak.clone();
         let _ = shown.upgrade_in_event_loop(move |ui| {
             let dialog = ui.global::<AccountLibraryState>();
@@ -474,11 +795,14 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
                 (vec![], t("Kitaplık okuma iptal edildi."), true)
             } else {
                 match result {
-                    Some(Ok((lists, note))) => (
-                        library_rows(lists),
-                        note.unwrap_or(t("Beğenilenler okunuyor…")),
-                        false,
-                    ),
+                    Some(Ok(lists)) => {
+                        dialog.set_diagnostics(lists.diagnostics.unwrap_or_default().into());
+                        (
+                            library_rows(lists.playlists),
+                            lists.note.unwrap_or(t("Beğenilenler okunuyor…")),
+                            false,
+                        )
+                    }
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {
                         (vec![], t(LIBRARY_SESSION_ERROR), false)
                     }
@@ -492,6 +816,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
             };
             dialog.set_rows(ModelRc::new(VecModel::from(rows)));
             refresh_selected(&dialog);
+            dialog.set_offer_web(suggest_web);
             dialog.set_retry(retry);
             dialog.set_message(message.into());
             dialog.set_phase(AccountLibraryPhase::Idle);
@@ -523,7 +848,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
                 return;
             }
             set_caps(&ui, caps);
-            apply_liked(&ui, liked, note, &cache);
+            apply_liked(&ui, liked, note, unread, &cache);
         });
     });
 }
@@ -533,6 +858,7 @@ fn apply_liked(
     ui: &AppWindow,
     liked: Result<Fetched, flowy_plugin_api::ProviderError>,
     note: Option<&'static str>,
+    unread: bool,
     cache: &LikedCache,
 ) {
     let dialog = ui.global::<AccountLibraryState>();
@@ -552,7 +878,8 @@ fn apply_liked(
             dialog.set_liked_count(i32::try_from(liked.tracks.len()).unwrap_or(i32::MAX));
             dialog.set_liked_checked(!empty);
             *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(liked);
-            if empty && dialog.get_rows().row_count() == 0 {
+            // Okunamayan listeler "hesabın boş" diye gösterilmez.
+            if empty && !unread && dialog.get_rows().row_count() == 0 {
                 say(t("Hesabında aktarılabilecek bir şey bulunamadı."), false);
             } else {
                 say(note.unwrap_or(""), false);
@@ -810,6 +1137,44 @@ mod tests {
         assert!(!may_open_library(false, false, false));
         assert!(!may_open_library(true, true, false));
         assert!(!may_open_library(true, false, true));
+    }
+
+    #[test]
+    fn unreadable_lists_are_not_reported_as_an_empty_account() {
+        let library = |state| flowy_ytmusic::TvLibrary {
+            playlists: vec![],
+            note: None,
+            state,
+            diagnostics: "FEornek: 0 list(s) [tileRenderer×2]".into(),
+        };
+        let empty = tv_lists(library(TvLibraryState::Empty), true);
+        assert_eq!(empty.note, Some(NO_TV_LISTS));
+        assert!(empty.diagnostics.is_none());
+        // Web girişi yoksa (telefon) metin olmayan bir düğmeden söz etmez.
+        let unread = tv_lists(library(TvLibraryState::Unrecognized), false);
+        assert_eq!(unread.note, Some(UNREAD_LISTS));
+        let text = unread.diagnostics.unwrap();
+        assert!(text.starts_with("Flowy ") && text.ends_with("[tileRenderer×2]"));
+        assert_eq!(
+            tv_lists(library(TvLibraryState::Unrecognized), true).note,
+            Some(UNREAD_LISTS_WEB)
+        );
+    }
+
+    #[test]
+    fn an_unanswered_offer_is_saved_and_cleared_once() {
+        let (tx, rx) = crossbeam_channel::unbounded::<StoreJob>();
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        let offer = Offer::new(tx);
+        offer.save(true);
+        offer.pending.set(true);
+        rx.try_iter().for_each(|job| job(&st));
+        assert_eq!(st.get(keys::ACCOUNT_IMPORT_OFFER), Some(true));
+        offer.answered();
+        offer.answered();
+        assert_eq!(rx.len(), 1);
+        rx.try_iter().for_each(|job| job(&st));
+        assert_eq!(st.get::<bool>(keys::ACCOUNT_IMPORT_OFFER), None);
     }
 
     #[test]
