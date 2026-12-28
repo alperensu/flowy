@@ -218,6 +218,15 @@ impl Pairing {
         w.is_some()
     }
 
+    /// The open window shows exactly `code`.
+    pub fn is_current(&self, code: &str) -> bool {
+        self.window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|w| w.expires > Instant::now() && w.code == code)
+    }
+
     fn rate_limited(&self, ip: IpAddr) -> bool {
         let now = Instant::now();
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());

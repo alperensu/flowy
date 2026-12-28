@@ -210,8 +210,16 @@ struct Running {
 pub struct LanHost {
     shared: Arc<Shared>,
     data_dir: PathBuf,
+    /// Only held for a look or a swap, never across disk, SQLite or thread work: the interface
+    /// thread reads the listener's state through it.
     run: Mutex<Option<Running>>,
+    /// Serializes `start`, `stop` and `shutdown` (lock order: `start_lock` → `run`).
+    start_lock: Mutex<()>,
+    /// Test aid: runs inside `start`, after the socket is bound and before it is published.
+    start_pause: Mutex<Option<StartPause>>,
 }
+
+type StartPause = Arc<dyn Fn() + Send + Sync>;
 
 impl LanHost {
     /// Creates the host object. Nothing is bound and no certificate is made until `start`.
@@ -255,6 +263,8 @@ impl LanHost {
             }),
             data_dir: data_dir.into(),
             run: Mutex::new(None),
+            start_lock: Mutex::new(()),
+            start_pause: Mutex::new(None),
         })
     }
 
@@ -264,6 +274,16 @@ impl LanHost {
 
     fn run(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
         self.run.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn start_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.start_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Test aid: `pause` runs in the middle of every later `start` (slow disk or database).
+    #[doc(hidden)]
+    pub fn pause_start_for_tests(&self, pause: impl Fn() + Send + Sync + 'static) {
+        *self.start_pause.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(pause));
     }
 
     /// The listener thread is alive (a thread that ended on its own is not "running").
@@ -315,12 +335,12 @@ impl LanHost {
         if !allowed {
             bail!("yalnız yerel ağ (özel) IPv4 adresleri kullanılabilir");
         }
+        let _one = self.start_lock();
         if self.died_at().is_some() {
             // Clears what the dead listener left behind (its announcer, the pairing window).
-            self.shutdown();
+            self.shutdown_locked();
         }
-        let mut run = self.run();
-        if run.is_some() {
+        if self.run().is_some() {
             bail!("LAN sunucusu zaten çalışıyor");
         }
         let identity = HostIdentity::load_or_create(&self.data_dir)?;
@@ -370,7 +390,15 @@ impl LanHost {
             addr.port(),
             stop.clone(),
         );
-        *run = Some(Running {
+        let pause = self
+            .start_pause
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(pause) = pause {
+            pause();
+        }
+        *self.run() = Some(Running {
             addr,
             stop,
             shutdown,
@@ -384,12 +412,18 @@ impl LanHost {
     /// flag in the store is cleared too (a deliberate stop). Use [`LanHost::shutdown`] to stop
     /// on app exit while keeping the setting.
     pub fn stop(&self) {
-        self.shutdown();
+        let _one = self.start_lock();
+        self.shutdown_locked();
         let _ = self.shared.store.lan_set_host_enabled(false);
     }
 
     /// Like [`LanHost::stop`] but leaves the persisted enabled flag (app exit).
     pub fn shutdown(&self) {
+        let _one = self.start_lock();
+        self.shutdown_locked();
+    }
+
+    fn shutdown_locked(&self) {
         let running = self.run().take();
         self.shared.pairing.close();
         if let Some(r) = running {
@@ -437,6 +471,11 @@ impl LanHost {
 
     pub fn pairing_open(&self) -> bool {
         self.shared.pairing.is_open()
+    }
+
+    /// `code` belongs to the window that is open now (not an earlier, closed or replaced one).
+    pub fn pairing_current(&self, code: &str) -> bool {
+        self.shared.pairing.is_current(code)
     }
 
     pub fn devices(&self) -> anyhow::Result<Vec<LanDevice>> {
