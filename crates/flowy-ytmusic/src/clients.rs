@@ -125,7 +125,10 @@ mod tests {
         let client = super::http_client().unwrap();
         let response = client.get(&url).send().await.unwrap();
         assert_eq!(response.content_length(), None);
-        assert_eq!(rustypipe::read_text(response).await.unwrap().len() as u64, LIMIT);
+        assert_eq!(
+            rustypipe::read_text(response).await.unwrap().len() as u64,
+            LIMIT
+        );
         let response = client.get(&url).send().await.unwrap();
         let error = rustypipe::read_text(response).await.unwrap_err();
         assert!(error.to_string().contains("8 MiB"));
