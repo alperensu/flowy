@@ -4145,6 +4145,11 @@ impl PagesCtl {
         }
         warn(format!("sayfa yüklenemedi: {err}"));
         self.detail_shown = None;
+        // Geç gelen bir sıralama seçimi giden listeyi ekrana geri getiremesin.
+        self.local_view = None;
+        self.lan_view = None;
+        self.account_rows = None;
+        self.unsorted_detail = None;
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
         d.set_status(2);

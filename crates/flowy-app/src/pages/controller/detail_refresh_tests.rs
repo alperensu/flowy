@@ -376,6 +376,18 @@ fn a_changed_queue_does_not_move_the_open_panel() {
     assert_eq!(r.first(), seen);
 }
 
+/// Listesi artık olmayan sayfaya geç gelen sıralama, gideni ekrana geri getirmez.
+#[test]
+fn a_late_sort_choice_does_not_bring_a_gone_list_back() {
+    let mut r = Rig::open(songs(3));
+    assert!(r.p.unsorted_detail.is_some());
+    r.p.detail_gone(r.p.route_gen, "Bu liste artık yok.");
+    r.p.change_playlist_sort(SortField::Title as i32, true);
+    r.settle();
+    assert_eq!(r.ui.global::<DetailState>().get_status(), 2);
+    assert!(r.p.detail_shown.is_none() && r.p.unsorted_detail.is_none());
+}
+
 /// Kapanan beğenilenler ya da albüm sayfasından geç gelen sıralama yeni sayfaya yazılmaz.
 #[test]
 fn a_late_sort_choice_does_not_bring_the_closed_page_back() {
