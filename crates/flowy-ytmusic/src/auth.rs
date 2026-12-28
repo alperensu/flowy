@@ -503,6 +503,80 @@ fn keyring_err() -> ProviderError {
 }
 
 // ---------------------------------------------------------------------------
+// İptal ile kalıcılaştırma yarışı
+// ---------------------------------------------------------------------------
+
+const GATE_OPEN: u8 = 0;
+const GATE_CANCELLED: u8 = 1;
+const GATE_COMMITTED: u8 = 2;
+
+/// Girişte "İptal" ile oturumun güvenli depoya yazılması arasındaki yarış: ikisinden yalnız
+/// biri kazanır. Her giriş kendi kapısını alır.
+#[derive(Debug, Default)]
+pub struct CommitGate(AtomicU8);
+
+impl CommitGate {
+    /// Vazgeçer. `false`: oturum yazılmaya çoktan başladı, iptal geç kaldı.
+    pub fn cancel(&self) -> bool {
+        self.0
+            .compare_exchange(
+                GATE_OPEN,
+                GATE_CANCELLED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .map_or_else(|state| state == GATE_CANCELLED, |_| true)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == GATE_CANCELLED
+    }
+
+    fn commit(&self) -> bool {
+        self.0
+            .compare_exchange(
+                GATE_OPEN,
+                GATE_COMMITTED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+    }
+}
+
+/// Doğrulama istemcisinin deposu: hiçbir yere yazmaz, yalnız oturum kaydını bellekte tutar.
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<Option<Value>>>);
+
+impl CacheStorage for Capture {
+    fn write(&self, data: &str) {
+        if let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(data)
+            && let Some(cookie) = map.remove(COOKIE_KEY).filter(|v| !v.is_null())
+        {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(cookie);
+        }
+    }
+
+    fn read(&self) -> Option<String> {
+        None
+    }
+}
+
+fn login_cancelled() -> ProviderError {
+    ProviderError::new(ErrorKind::Auth, "giriş iptal edildi")
+}
+
+fn cookie_save_err(e: &SaveError) -> ProviderError {
+    ProviderError::new(
+        ErrorKind::Other,
+        match e {
+            SaveError::TooLarge => "çerezler anahtar deposuna sığmadı",
+            SaveError::Failed => "çerez güvenli depoya kaydedilemedi",
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
 // CacheStorage
 // ---------------------------------------------------------------------------
 
@@ -844,13 +918,25 @@ impl YtMusic {
 
     /// Kütüphane için çerez içe aktarır: Netscape `cookies.txt` ya da ham `Cookie`
     /// başlığı. Yalnızca youtube.com'un gereken çerezleri saklanır (gerisi
-    /// atılır) ve yalnızca işletim sistemi anahtar deposuna yazılır.
-    pub async fn import_cookie(&self, text: &str) -> ProviderResult<()> {
+    /// atılır) ve yalnızca işletim sistemi anahtar deposuna yazılır. `gate` üzerinden yazma
+    /// başlamadan vazgeçilirse hiçbir şey saklanmaz; var olan oturumlar olduğu gibi kalır.
+    pub async fn import_cookie(&self, text: &str, gate: &CommitGate) -> ProviderResult<()> {
         let header = filter_cookies(text)?;
-        // Kilit tutulurken istemci yenilenmez: çerez canlı istemciye ve onun deposuna yazılır.
-        let _auth = self.auth_lock.lock().await;
-        let rp = self.rp_handle();
-        self.secrets.reset_last_save();
+        self.store_cookie(gate, self.validate_cookie(header)).await
+    }
+
+    /// Çerezi, hiçbir şey saklamayan geçici bir istemciyle doğrular; dönen değer rustypipe'ın
+    /// oturum başlıklarını da eklediği `auth_cookie` kaydıdır.
+    async fn validate_cookie(&self, header: String) -> ProviderResult<Value> {
+        let capture = Capture::default();
+        let rp = rustypipe::client::RustyPipe::builder()
+            .storage(Box::new(capture.clone()))
+            .country(self.country())
+            .lang(self.language())
+            .no_botguard()
+            .no_reporter()
+            .build()
+            .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş doğrulanamadı"))?;
         with_timeout(
             COOKIE_TIMEOUT,
             self.guard(async {
@@ -860,29 +946,60 @@ impl YtMusic {
             }),
         )
         .await?;
-        let last = self.secrets.last_save();
-        let stored = if last == SAVE_OK && !self.secrets.refresh().contains_key(COOKIE_KEY) {
-            SAVE_FAILED
-        } else {
-            last
-        };
-        if stored != SAVE_OK {
-            let _ = self
-                .guard(async {
-                    rp.user_auth_remove_cookie()
-                        .await
-                        .map_err(|e| login_err(&e))
-                })
-                .await;
-            self.secrets.refresh();
-            return Err(if stored == SAVE_TOO_LARGE {
-                ProviderError::new(ErrorKind::Other, "çerezler anahtar deposuna sığmadı")
-            } else {
-                ProviderError::new(ErrorKind::Other, "çerez güvenli depoya kaydedilemedi")
-            });
+        let cookie = capture.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        cookie.ok_or_else(|| cookie_save_err(&SaveError::Failed))
+    }
+
+    async fn store_cookie(
+        &self,
+        gate: &CommitGate,
+        validate: impl std::future::Future<Output = ProviderResult<Value>>,
+    ) -> ProviderResult<()> {
+        // Kilit tutulurken çıkış ve istemci yenilemesi araya girmez.
+        let _auth = self.auth_lock.lock().await;
+        if gate.is_cancelled() {
+            return Err(login_cancelled());
         }
+        let cookie = validate.await?;
+        self.persist_cookie(cookie, gate)?;
         self.session_expired.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Doğrulanmış çerezi güvenli depoya yazar ve istemciyi oradan yeniden kurar (`auth_lock`
+    /// tutulurken). İptal denetimi ile yazma arasında boşluk yoktur: `gate.commit` tek adımdır.
+    fn persist_cookie(&self, cookie: Value, gate: &CommitGate) -> ProviderResult<()> {
+        let old = self
+            .storage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        {
+            let mut core = self.secrets.lock();
+            let previous = core.load();
+            // Okunamayan depoya yazmak var olan oturumu ezebilir.
+            if core.read_failed {
+                return Err(cookie_save_err(&SaveError::Failed));
+            }
+            if !gate.commit() {
+                return Err(login_cancelled());
+            }
+            let mut next = previous.clone();
+            next.insert(COOKIE_KEY.to_string(), cookie);
+            if let Err(e) = core.save(&next) {
+                // Başarısız yazma her şeyi siler: önceki oturum geri yazılır.
+                if !previous.is_empty() {
+                    let _ = core.save(&previous);
+                }
+                drop(core);
+                self.secrets.refresh();
+                return Err(cookie_save_err(&e));
+            }
+            // Eski istemci bu çerezi bilmiyor; aynı kilit altında kapatılır ki üstüne yazmasın.
+            old.0.closed.store(true, Ordering::SeqCst);
+        }
+        self.replace_rustypipe()
+            .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı"))
     }
 
     /// Oturumu kapatır: OAuth belirteci VE çerez anahtar deposundan silinir, bellekteki
@@ -1090,6 +1207,92 @@ mod tests {
             yt.secrets.lock().save(&big_secrets(10)),
             Err(SaveError::Failed)
         ));
+    }
+
+    /// TV oturumu + eski web çerezi (uydurma değerler).
+    const BOTH: &str = r#"{"oauth_token":{"access_token":"a","refresh_token":"r","expires_at":"2030-01-01T00:00:00Z"},"auth_cookie":{"cookie":"SAPISID=eski","session_index":"0"}}"#;
+
+    fn yt_with(secrets: &str) -> (tempfile::TempDir, std::sync::Arc<YtMusic>) {
+        mock();
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(secrets).unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        (dir, yt)
+    }
+
+    fn validated(value: &str) -> Value {
+        serde_json::json!({ "cookie": format!("SAPISID={value}"), "session_index": "0" })
+    }
+
+    fn stored_cookie(yt: &YtMusic) -> String {
+        yt.secrets.refresh()[COOKIE_KEY]["cookie"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_cookie_validation_persists_nothing() {
+        for secrets in [TOKEN, BOTH] {
+            let (_dir, yt) = yt_with(secrets);
+            let before = yt.secrets.lock().base.get_secret().unwrap();
+            let caps = yt.capabilities();
+            let gate = CommitGate::default();
+            let result = yt
+                .store_cookie(&gate, async {
+                    assert!(gate.cancel(), "doğrulama sürerken iptal kazanır");
+                    Ok(validated("yeni"))
+                })
+                .await;
+            assert!(result.is_err());
+            assert_eq!(yt.secrets.lock().base.get_secret().unwrap(), before);
+            assert_eq!(yt.capabilities(), caps);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_validated_cookie_is_persisted_and_a_later_cancel_loses() {
+        let (_dir, yt) = yt_with(TOKEN);
+        let old = yt.storage.lock().unwrap().clone();
+        let gate = CommitGate::default();
+        yt.store_cookie(&gate, async { Ok(validated("yeni")) })
+            .await
+            .unwrap();
+        assert!(!gate.cancel());
+        assert!(!gate.is_cancelled());
+        assert_eq!(stored_cookie(&yt), "SAPISID=yeni");
+        let caps = yt.capabilities();
+        assert!(caps.library && caps.authenticated_playback);
+        assert!(
+            yt.query()
+                .auth_enabled(rustypipe::client::ClientType::Desktop)
+        );
+        // Eski istemcinin gecikmiş yazımı yeni çerezi ezemez.
+        old.write(TOKEN);
+        assert_eq!(stored_cookie(&yt), "SAPISID=yeni");
+    }
+
+    #[tokio::test]
+    async fn a_failed_cookie_write_keeps_the_previous_sessions() {
+        let (_dir, yt) = yt_with(BOTH);
+        yt.secrets
+            .lock()
+            .extra(1)
+            .unwrap()
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        let result = yt
+            .store_cookie(&CommitGate::default(), async {
+                Ok(validated(&"x".repeat(5000)))
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+        let caps = yt.capabilities();
+        assert!(caps.library && caps.authenticated_playback);
     }
 
     #[test]
