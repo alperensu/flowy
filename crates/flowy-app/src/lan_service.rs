@@ -92,7 +92,7 @@ type AudioPair = (Arc<LanGateway>, Arc<dyn flowy_plugin_api::AudioProvider>);
 
 /// Açılış ve kapanışın paylaştığı bellek içi durum (ağ/dosya işi sürerken hiç tutulmaz).
 struct BootState {
-    /// Hizmet ayağa kaldırıldı (ya da kaldırılıyor); `shutdown` en sonda sıfırlar.
+    /// Bir açılış üstlenildi; `shutdown` başında sıfırlar.
     booted: bool,
     /// İlk açılış (`load_accept`, `install_audio`, `restore_on`) hâlâ sürüyor.
     booting: bool,
@@ -130,8 +130,8 @@ pub struct LanService {
     /// Paylaşım açık ve ağ bekleniyor. Yalnız `lifecycle` altında yazılır; `check_network`
     /// yalnız bu doluyken başlatmayı yeniden dener.
     wait: Mutex<Option<ShareWait>>,
-    /// `install_audio`, `restore`, `enable`, `disable`, `shutdown`, `check_network` ve
-    /// `remember_address` çağrılarını sıraya sokar.
+    /// `install_audio`, `restore`, `enable`, `disable`, `shutdown`, `check_network`,
+    /// `revoke_device`, `open_pairing` ve `remember_address` çağrılarını sıraya sokar.
     lifecycle: Mutex<()>,
     /// Kullanıcının aç/kapat niyetinin nesli ([`LanService::claim`]): her yeni niyet ve her
     /// `shutdown` artırır. Ağ denetimi artırmaz; bekleyen bir seçimi geçersiz kılamaz.

@@ -1489,7 +1489,7 @@ impl DevCtl {
         let Some(service) = self.service.clone() else {
             return;
         };
-        if self.running.is_none() {
+        if self.busy || self.running.is_none() {
             return;
         }
         std::thread::spawn(move || {
@@ -1506,7 +1506,15 @@ impl DevCtl {
         &mut self,
         res: Result<(PairingView, Option<SharedPixelBuffer<Rgba8Pixel>>), String>,
     ) {
-        let Some(ui) = self.ui() else { return };
+        let Some(ui) = self.ui() else {
+            // Arayüz yok: kimsenin göremeyeceği kodun penceresi açık kalmaz.
+            if let (Ok((view, _)), Some(s)) = (&res, &self.service)
+                && s.host().pairing_current(&view.code)
+            {
+                s.host().close_pairing();
+            }
+            return;
+        };
         match res {
             Ok((view, qr)) => {
                 // Arada paylaşım kapandı, taşındı ya da kapanıp açılıyorsa kod gösterilmez.
@@ -3338,6 +3346,13 @@ mod tests {
         c.pairing_opened(Ok((view, None)));
         assert!(!s.get_pairing_open() && c.pairing.is_none());
         assert!(s.get_pair_text().is_empty());
+        // Sonuç arayüz ayrıldıktan sonra geldi: pencere açık kalmaz.
+        svc.enable(Ipv4Addr::LOCALHOST).unwrap();
+        c.settle();
+        let view = svc.open_pairing().unwrap();
+        c.ui = Weak::default();
+        c.pairing_opened(Ok((view, None)));
+        assert!(!svc.host().pairing_open());
         svc.shutdown();
     }
 
