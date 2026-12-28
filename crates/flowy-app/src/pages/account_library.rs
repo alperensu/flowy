@@ -5,13 +5,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use flowy_plugin_api::{ErrorKind, PlaylistSummary};
-use flowy_ytmusic::auth::validate_verification_url;
+use flowy_plugin_api::{ErrorKind, PlaylistSummary, ProviderError};
+use flowy_ytmusic::auth::{CommitGate, validate_verification_url};
 use flowy_ytmusic::{AccountCaps, TvLibraryState};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::oneshot;
@@ -188,20 +188,20 @@ impl Offer {
     }
 }
 
-/// Web girişinin iptal bayrağı; her giriş kendi bayrağını alır.
+/// Web girişinin iptali; her giriş kendi kapısını alır (bkz. [`CommitGate`]).
 #[derive(Default)]
-struct WebStop(RefCell<Option<Arc<AtomicBool>>>);
+struct WebStop(RefCell<Option<Arc<CommitGate>>>);
 
 impl WebStop {
-    fn start(&self) -> Arc<AtomicBool> {
-        let flag = Arc::new(AtomicBool::new(false));
-        self.0.replace(Some(flag.clone()));
-        flag
+    fn start(&self) -> Arc<CommitGate> {
+        let gate = Arc::new(CommitGate::default());
+        self.0.replace(Some(gate.clone()));
+        gate
     }
 
     fn request(&self) {
-        if let Some(flag) = self.0.take() {
-            flag.store(true, Ordering::SeqCst);
+        if let Some(gate) = self.0.take() {
+            gate.cancel();
         }
     }
 }
@@ -372,17 +372,14 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>, cache: Option<&Pa
         }
     });
     let weak = ui.as_weak();
+    let likes_job = likes.clone();
     library.on_cancel(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let dialog = ui.global::<AccountLibraryState>();
-        if matches!(
-            dialog.get_phase(),
-            AccountLibraryPhase::Loading | AccountLibraryPhase::Fetching
-        ) {
-            dialog.set_phase(AccountLibraryPhase::Cancelling);
-            library_cancel.request();
+        if let Some(ui) = weak.upgrade() {
+            cancel_library(&ui, &library_cancel, &likes_job);
         }
     });
+    let imported = offer.clone();
+    library.on_imported(move || imported.answered());
     let weak = ui.as_weak();
     let likes_job = likes.clone();
     library.on_close(move || {
@@ -439,6 +436,24 @@ fn resume_offer(ui: &AppWindow, offer: &Rc<Offer>, store: Sender<StoreJob>) {
             offer.wait(&ui);
         }
     });
+}
+
+/// "İptal": süren okuma ya da aktarma durdurulur. Okuma iptalinde beğenilenleri okuyacak
+/// arka plan işi de durur (liste yanıtı o sırada gelmiş olabilir).
+fn cancel_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes) {
+    let dialog = ui.global::<AccountLibraryState>();
+    let phase = dialog.get_phase();
+    if !matches!(
+        phase,
+        AccountLibraryPhase::Loading | AccountLibraryPhase::Fetching
+    ) {
+        return;
+    }
+    dialog.set_phase(AccountLibraryPhase::Cancelling);
+    cancel.request();
+    if phase == AccountLibraryPhase::Loading {
+        likes.stop();
+    }
 }
 
 fn clear_dialog(dialog: &AccountLibraryState) {
@@ -508,8 +523,13 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             state.set_message(if cancelled { "" } else { failed.unwrap_or("") }.into());
             state.set_signing_in(false);
             state.set_cancelling(false);
-            if !cancelled && failed.is_none() && state.get_tv_signed_in() {
-                state.invoke_signed_in_now();
+            if failed.is_none() && state.get_tv_signed_in() {
+                if cancelled {
+                    // İptal geç kaldı, oturum saklandı: aktarma önerilmez ama hesap değişti.
+                    with_pages(|p| p.home_account_changed(false));
+                } else {
+                    state.invoke_signed_in_now();
+                }
             }
         });
     });
@@ -528,20 +548,20 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
     state.set_message("".into());
     state.set_web_signing_in(true);
     state.set_signing_in(true);
-    let flag = stop.start();
+    let gate = stop.start();
     let language = crate::i18n::active();
     let (done, wait) = oneshot::channel();
     // Kendi iş parçacığı: uygulama kapanırken beklenmez, süreç bitince pencere de kapanır.
+    let window = gate.clone();
     std::thread::spawn(move || {
-        let _ = done.send(web_login::run(&root, language, || {
-            flag.load(Ordering::SeqCst)
-        }));
+        let _ = done.send(web_login::run(&root, language, || window.is_cancelled()));
     });
     let weak = ui.as_weak();
     let yt = meta.yt.clone();
     meta.spawn(async move {
         let result = match wait.await.unwrap_or(Outcome::Failed(Failure::Window)) {
-            Outcome::Cookies(cookies) => match yt.import_cookie(cookies.as_text()).await {
+            // İptal doğrulama sırasında da kazanabilir: o zaman hiçbir şey saklanmaz.
+            Outcome::Cookies(cookies) => match yt.import_cookie(cookies.as_text(), &gate).await {
                 Ok(()) => WebResult::SignedIn,
                 Err(e) => WebResult::Failed(account_error(
                     e.kind,
@@ -777,49 +797,9 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
             _ => None,
         };
         let unread = matches!(&result, Some(Ok(lists)) if lists.diagnostics.is_some());
-        // Kodla girişte liste çıkmadıysa ya da okunamadıysa YouTube Music girişi önerilir.
-        let suggest_web = web_offer
-            && match &result {
-                Some(Ok(lists)) => lists.playlists.is_empty() || unread,
-                Some(Err(e)) => !matches!(
-                    e.kind,
-                    ErrorKind::Network | ErrorKind::Timeout | ErrorKind::RateLimited
-                ),
-                None => false,
-            };
         let shown = weak.clone();
         let _ = shown.upgrade_in_event_loop(move |ui| {
-            let dialog = ui.global::<AccountLibraryState>();
-            set_caps(&ui, caps);
-            let (rows, message, retry) = if dialog.get_phase() == AccountLibraryPhase::Cancelling {
-                (vec![], t("Kitaplık okuma iptal edildi."), true)
-            } else {
-                match result {
-                    Some(Ok(lists)) => {
-                        dialog.set_diagnostics(lists.diagnostics.unwrap_or_default().into());
-                        (
-                            library_rows(lists.playlists),
-                            lists.note.unwrap_or(t("Beğenilenler okunuyor…")),
-                            false,
-                        )
-                    }
-                    Some(Err(e)) if e.kind == ErrorKind::Auth => {
-                        (vec![], t(LIBRARY_SESSION_ERROR), false)
-                    }
-                    Some(Err(e)) => (
-                        vec![],
-                        account_error(e.kind, t("Çalma listeleri alınamadı.")),
-                        true,
-                    ),
-                    None => (vec![], t("Kitaplık okuma iptal edildi."), true),
-                }
-            };
-            dialog.set_rows(ModelRc::new(VecModel::from(rows)));
-            refresh_selected(&dialog);
-            dialog.set_offer_web(suggest_web);
-            dialog.set_retry(retry);
-            dialog.set_message(message.into());
-            dialog.set_phase(AccountLibraryPhase::Idle);
+            show_lists(&ui, result, caps, cookie_library);
         });
         if !lists_ok {
             return;
@@ -851,6 +831,61 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
             apply_liked(&ui, liked, note, unread, &cache);
         });
     });
+}
+
+/// Liste okumasının sonucunu pencereye yansıtır. `caps`: okumadan sonraki yetenekler.
+fn show_lists(
+    ui: &AppWindow,
+    result: Option<Result<Lists, ProviderError>>,
+    caps: AccountCaps,
+    cookie_library: bool,
+) {
+    let dialog = ui.global::<AccountLibraryState>();
+    set_caps(ui, caps);
+    let cancelled = dialog.get_phase() == AccountLibraryPhase::Cancelling;
+    // Web oturumu yoksa (hiç olmadı ya da süresi doldu) liste çıkmadığında, okunamadığında
+    // ya da oturum reddedildiğinde YouTube Music girişi önerilir.
+    let suggest_web = !cancelled
+        && !caps.library
+        && ui.global::<AccountState>().get_web_available()
+        && match &result {
+            Some(Ok(lists)) => lists.playlists.is_empty() || lists.diagnostics.is_some(),
+            Some(Err(e)) => !matches!(
+                e.kind,
+                ErrorKind::Network | ErrorKind::Timeout | ErrorKind::RateLimited
+            ),
+            None => false,
+        };
+    let cancelled_message = || (vec![], t("Kitaplık okuma iptal edildi."), true);
+    let (rows, message, retry) = match result {
+        _ if cancelled => cancelled_message(),
+        None => cancelled_message(),
+        Some(Ok(lists)) => {
+            dialog.set_diagnostics(lists.diagnostics.unwrap_or_default().into());
+            (
+                library_rows(lists.playlists),
+                lists.note.unwrap_or(t("Beğenilenler okunuyor…")),
+                false,
+            )
+        }
+        Some(Err(e)) if e.kind == ErrorKind::Auth => (
+            vec![],
+            t(LIBRARY_SESSION_ERROR),
+            // Web oturumu düştüyse tekrar deneme kodla girişten okur.
+            cookie_library && caps.authenticated_playback,
+        ),
+        Some(Err(e)) => (
+            vec![],
+            account_error(e.kind, t("Çalma listeleri alınamadı.")),
+            true,
+        ),
+    };
+    dialog.set_rows(ModelRc::new(VecModel::from(rows)));
+    refresh_selected(&dialog);
+    dialog.set_offer_web(suggest_web);
+    dialog.set_retry(retry);
+    dialog.set_message(message.into());
+    dialog.set_phase(AccountLibraryPhase::Idle);
 }
 
 /// Arka planda okunan beğenilerin sonucunu penceresine yansıtır.
@@ -890,6 +925,13 @@ fn apply_liked(
                 clear_dialog(&dialog);
                 say(t(LIBRARY_SESSION_ERROR), false);
             }
+        }
+        // Okunamayan listelerin açıklaması (ve tanı düğmesinin nedeni) ekranda kalır.
+        Err(e) if unread && dialog.get_rows().row_count() == 0 => {
+            say(
+                note.unwrap_or(""),
+                e.message != profile_sync::LIKED_VIDEOS_ONLY,
+            );
         }
         Err(e) if e.message == profile_sync::LIKED_VIDEOS_ONLY => {
             say(t(profile_sync::LIKED_VIDEOS_ONLY), false);
@@ -1057,7 +1099,7 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
                 Some(Ok(())) => {
                     let message = summary.message(want_liked, want_lists);
                     with_shell(|sh| sh.show_toast(&message));
-                    finish_import(&ui, &message);
+                    import_succeeded(&ui, &message);
                 }
                 Some(Err(Some(ErrorKind::Auth))) => {
                     clear_dialog(&dialog);
@@ -1078,6 +1120,12 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
             }
         });
     });
+}
+
+/// Hatasız biten aktarım öneriyi de yanıtlar: "Kapat"a basılmadan çıkılsa da yeniden açılmaz.
+fn import_succeeded(ui: &AppWindow, message: &str) {
+    ui.global::<AccountLibraryState>().invoke_imported();
+    finish_import(ui, message);
 }
 
 fn finish_import(ui: &AppWindow, message: &str) {
@@ -1175,6 +1223,126 @@ mod tests {
         assert_eq!(rx.len(), 1);
         rx.try_iter().for_each(|job| job(&st));
         assert_eq!(st.get::<bool>(keys::ACCOUNT_IMPORT_OFFER), None);
+    }
+
+    fn window() -> AppWindow {
+        i_slint_backend_testing::init_no_event_loop();
+        AppWindow::new().unwrap()
+    }
+
+    fn lists() -> Lists {
+        Lists {
+            playlists: vec![],
+            note: Some(NO_WEB_LISTS),
+            diagnostics: None,
+        }
+    }
+
+    const TV_ONLY: AccountCaps = AccountCaps {
+        authenticated_playback: true,
+        library: false,
+    };
+
+    #[test]
+    fn a_cancelled_read_offers_nothing_and_stops_the_liked_job() {
+        let ui = window();
+        let dialog = ui.global::<AccountLibraryState>();
+        ui.global::<AccountState>().set_web_available(true);
+        dialog.set_open(true);
+        dialog.set_phase(AccountLibraryPhase::Loading);
+        let (cancel, likes) = (Cancel::default(), Likes::default());
+        let mut liked_stop = likes.cancel.start();
+        let generation = likes.generation.load(Ordering::SeqCst);
+        cancel_library(&ui, &cancel, &likes);
+        assert!(
+            liked_stop.try_recv().is_ok(),
+            "beğenilen okuması durdurulmalı"
+        );
+        assert_ne!(likes.generation.load(Ordering::SeqCst), generation);
+        // Liste yanıtı tam iptal anında geldi.
+        show_lists(&ui, Some(Ok(lists())), TV_ONLY, false);
+        assert!(!dialog.get_offer_web());
+        assert!(dialog.get_retry());
+        assert_eq!(dialog.get_message(), "Kitaplık okuma iptal edildi.");
+        // Aynı yanıt iptal edilmeden gelseydi YouTube Music girişi önerilirdi.
+        show_lists(&ui, Some(Ok(lists())), TV_ONLY, false);
+        assert!(dialog.get_offer_web());
+    }
+
+    #[test]
+    fn an_expired_web_session_offers_web_sign_in_and_a_tv_retry() {
+        let ui = window();
+        let dialog = ui.global::<AccountLibraryState>();
+        ui.global::<AccountState>().set_web_available(true);
+        let rejected = || Some(Err(ProviderError::new(ErrorKind::Auth, "reddedildi")));
+        // İki oturum da vardı; web çerezinin süresi okuma sırasında doldu.
+        show_lists(&ui, rejected(), TV_ONLY, true);
+        assert!(dialog.get_offer_web() && dialog.get_retry());
+        // Yalnız web oturumu: tekrar denemenin okuyacağı bir şey yok.
+        show_lists(&ui, rejected(), AccountCaps::default(), true);
+        assert!(dialog.get_offer_web() && !dialog.get_retry());
+        // Kodla oturum reddedildiyse tekrar denemek aynı sonucu verir.
+        show_lists(&ui, rejected(), TV_ONLY, false);
+        assert!(dialog.get_offer_web() && !dialog.get_retry());
+    }
+
+    #[test]
+    fn a_failed_liked_read_keeps_the_unreadable_lists_explanation() {
+        let ui = window();
+        let dialog = ui.global::<AccountLibraryState>();
+        dialog.set_open(true);
+        for (error, retry) in [
+            (profile_sync::LIKED_VIDEOS_ONLY, false),
+            ("ağ hatası", true),
+        ] {
+            dialog.set_message(UNREAD_LISTS.into());
+            apply_liked(
+                &ui,
+                Err(ProviderError::new(ErrorKind::Other, error)),
+                Some(UNREAD_LISTS),
+                true,
+                &LikedCache::default(),
+            );
+            assert_eq!(dialog.get_message(), UNREAD_LISTS);
+            assert_eq!(dialog.get_retry(), retry);
+        }
+    }
+
+    #[test]
+    fn a_successful_import_answers_the_offer() {
+        let ui = window();
+        let (tx, rx) = crossbeam_channel::unbounded::<StoreJob>();
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        install(&ui, tx, None);
+        ui.global::<AccountState>().invoke_signed_in_now();
+        rx.try_iter().for_each(|job| job(&st));
+        assert_eq!(st.get(keys::ACCOUNT_IMPORT_OFFER), Some(true));
+        // "Kapat"a basılmadan çıkılır.
+        import_succeeded(&ui, "bitti");
+        rx.try_iter().for_each(|job| job(&st));
+        assert_eq!(st.get::<bool>(keys::ACCOUNT_IMPORT_OFFER), None);
+    }
+
+    #[test]
+    fn device_and_year_overlays_count_as_modals() {
+        let ui = window();
+        let devices = ui.global::<crate::DevicesState>();
+        let story = ui.global::<crate::StoryState>();
+        let modal = || {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+            ui.global::<ModalState>().get_open()
+        };
+        assert!(!modal());
+        devices.set_approval_open(true);
+        assert!(modal());
+        devices.set_approval_open(false);
+        assert!(!modal());
+        devices.set_mig_open(true);
+        assert!(modal());
+        devices.set_mig_open(false);
+        assert!(!modal());
+        story.set_slide(0);
+        assert!(modal());
     }
 
     #[test]

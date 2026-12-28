@@ -1,6 +1,8 @@
 //! Oturum depolama testleri (çevrimdışı; sahte keyring arka ucu).
 
-use flowy_ytmusic::auth::{KEYRING_ACCOUNT, KEYRING_SERVICE, validate_verification_url};
+use flowy_ytmusic::auth::{
+    CommitGate, KEYRING_ACCOUNT, KEYRING_SERVICE, validate_verification_url,
+};
 use flowy_ytmusic::{AccountCaps, KeyringStorage, YtMusic, filter_cookies};
 use rustypipe::cache::CacheStorage;
 use serde_json::{Value, json};
@@ -278,7 +280,10 @@ async fn import_cookie_rejects_unusable_input_before_any_network_or_storage() {
         "SID=only",
         ".google.com\tTRUE\t/\tTRUE\t0\tSAPISID\tg\n",
     ] {
-        let e = yt.import_cookie(bad).await.unwrap_err();
+        let e = yt
+            .import_cookie(bad, &CommitGate::default())
+            .await
+            .unwrap_err();
         assert_eq!(e.kind, flowy_plugin_api::ErrorKind::Auth);
     }
     assert_eq!(yt.capabilities(), AccountCaps::default());

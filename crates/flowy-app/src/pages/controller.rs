@@ -2053,10 +2053,13 @@ impl PagesCtl {
         }
     }
 
-    /// YouTube oturumu açıldı ya da kapandı. Çıkışta hesaptan gelen her şey ekrandan ve
-    /// bellekten düşer; kullanıcının Flowy'ye aktardığı şarkı ve listeler kalır.
+    /// YouTube oturumu açıldı ya da kapandı (ya da hesap değişti). Çıkışta hesaptan gelen her
+    /// şey ekrandan ve bellekten düşer; kullanıcının Flowy'ye aktardığı şarkı ve listeler kalır.
     pub(super) fn home_account_changed(&mut self, signed_out: bool) {
         self.home_account_gen += 1;
+        // Seçici bu hesapla açılmadı: yeniden giriş, dokunulmamış seçiciyi kapatır.
+        self.home_picker_account = false;
+        self.drop_account_detail();
         self.invalidate_home_taste();
         self.home_failed_at = None;
         if signed_out {
@@ -2073,6 +2076,52 @@ impl PagesCtl {
         }
         if self.route.0 == Page::Home && !self.home_loading {
             self.load_home(!self.home_picker);
+        }
+    }
+
+    /// Oturumla okunabilen tek ayrıntı sayfası uzak çalma listesidir (gizli liste, kişisel
+    /// karışım): önbellekteki ve ekrandaki kopyası önceki hesabındır. Flowy'nin kendi (yerel,
+    /// aktarılmış, ağdaki) listelerine dokunulmaz.
+    fn drop_account_detail(&mut self) {
+        self.detail_cache
+            .retain(|((page, _), _)| *page != Page::Playlist);
+        let (page, id) = self.route.clone();
+        if page == Page::Playlist
+            && matches!(PlaylistRoute::parse(&id), Some(PlaylistRoute::Remote(_)))
+        {
+            // Tazeleme sayılmasın (eski satırlar kalırdı): önce boşaltılır, sonra yeniden okunur.
+            self.reset_detail(page, &id);
+            self.reload_detail();
+        } else if !matches!(page, Page::Album | Page::Artist | Page::Playlist) {
+            // Başka sayfadayken önceki listenin satırları arayüz durumunda kalmasın.
+            self.reset_detail(page, &id);
+        }
+    }
+
+    /// Ana sayfa isteği döndü. Çerezin süresi istek sırasında dolmuş olabilir: ayarlar güncel
+    /// durumu gösterir. `false`: hesap değişti, sonuç kullanılmaz.
+    fn home_fetch_current(&mut self, account_gen: u64, caps: flowy_ytmusic::AccountCaps) -> bool {
+        if let Some(ui) = self.ui() {
+            super::account_library::set_caps(&ui, caps);
+        }
+        if self.home_account_gen != account_gen {
+            self.home_stale_load();
+            return false;
+        }
+        true
+    }
+
+    /// Depo "seçici sorulmalı" dedi; o sırada hesap değiştiyse karar geçersizdir.
+    fn home_needs_onboarding(
+        &mut self,
+        account_gen: u64,
+        hidden: Vec<flowy_store::HiddenArtist>,
+        show_generic: bool,
+    ) {
+        if self.home_account_gen != account_gen {
+            self.home_stale_load();
+        } else {
+            self.home_onboarding(hidden, show_generic);
         }
     }
 
@@ -2183,7 +2232,7 @@ impl PagesCtl {
             // Aktarılmış kitaplık da bir zevk sinyalidir: seçici sorulmaz.
             let has_history = !top.is_empty() || !recent.is_empty() || !library.is_empty();
             if needs_onboarding(has_history, has_account, &seeds, done) {
-                post_pages(move |p| p.home_onboarding(hidden, show_generic));
+                post_pages(move |p| p.home_needs_onboarding(account_gen, hidden, show_generic));
                 return;
             }
             // Oturum çerezi var ama süresi dolmuş olabilir: hesap rafı gelmezse seçici çıkar.
@@ -2191,6 +2240,7 @@ impl PagesCtl {
             let hidden_set = ArtistSet::from_hidden(&hidden);
             meta.clone().spawn(async move {
                 let yt = meta.yt.clone();
+                let account = yt.clone();
                 let raw = guarded(Box::pin(build_home_raw(
                     yt,
                     top,
@@ -2201,8 +2251,7 @@ impl PagesCtl {
                 )))
                 .await;
                 post_pages(move |p| {
-                    if p.home_account_gen != account_gen {
-                        p.home_stale_load();
+                    if !p.home_fetch_current(account_gen, account.capabilities()) {
                         return;
                     }
                     p.home_loaded(recent, hidden, show_generic, gen_at_start, fallback, raw);
@@ -3979,6 +4028,8 @@ impl PagesCtl {
             return;
         };
         self.detail_waiting = false;
+        let account = self.home_account_gen;
+        let fallback = fallback.filter(|_| !refresh);
         meta.clone().spawn(async move {
             // Görünüm modeli (slint türleri, Send değil) UI iş parçacığında kurulur.
             let (yt, key) = (meta.yt.clone(), id.clone());
@@ -3991,22 +4042,45 @@ impl PagesCtl {
             })
             .await
             .map_err(|e| e.to_string());
-            post_pages(move |p| match res {
-                Ok(raw) => p.detail_arrived(seq, page, id, raw),
-                Err(e) => {
-                    p.detail_net_settled(seq, true);
-                    match fallback.filter(|_| !refresh) {
-                        Some((title, t)) => {
-                            p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
-                        }
-                        None => p.detail_failed(seq, &e),
-                    }
-                    if seq == p.route_gen && page == Page::Artist {
-                        p.artist_note(true);
-                    }
-                }
-            });
+            post_pages(move |p| p.detail_response(account, seq, page, id, res, fallback));
         });
+    }
+
+    /// Ayrıntı isteğinin yanıtı. `account`: istek başlarkenki hesap nesli; `local`: ağ
+    /// hatasında açılacak indirilmiş kayıt.
+    fn detail_response(
+        &mut self,
+        account: u64,
+        seq: u64,
+        page: Page,
+        id: String,
+        res: Result<RawDetail, String>,
+        local: Option<(String, Vec<Track>)>,
+    ) {
+        // Önceki hesapla istenen liste önbelleğe de ekrana da girmez (açıksa yeniden istendi).
+        if page == Page::Playlist && account != self.home_account_gen {
+            return;
+        }
+        match res {
+            Ok(raw) => self.detail_arrived(seq, page, id, raw),
+            Err(e) => {
+                self.detail_net_settled(seq, true);
+                match local {
+                    Some((title, tracks)) => {
+                        let eyebrow = if page == Page::Album {
+                            t("Albüm")
+                        } else {
+                            t("Çalma listesi")
+                        };
+                        self.detail_loaded(seq, page, local_vm(eyebrow, &title, tracks));
+                    }
+                    None => self.detail_failed(seq, &e),
+                }
+                if seq == self.route_gen && page == Page::Artist {
+                    self.artist_note(true);
+                }
+            }
+        }
     }
 
     /// Ağ yanıt verdi ya da vermedi. Önceki ziyaretin geç yanıtı sayılmaz.
@@ -8929,6 +9003,110 @@ mod home_refetch_tests {
             started, p.home_account_gen,
             "eski oturumun yüklemesi atılmalı"
         );
+    }
+
+    #[test]
+    fn a_picker_decision_of_the_previous_account_is_dropped() {
+        let mut p = ctl();
+        p.home_loading = true;
+        let started = p.home_account_gen;
+        // Depo yanıtı beklenirken giriş yapıldı.
+        p.home_account_changed(false);
+        p.home_needs_onboarding(started, Vec::new(), false);
+        assert!(!p.home_picker && !p.home_loading);
+        p.home_needs_onboarding(p.home_account_gen, Vec::new(), false);
+        assert!(p.home_picker);
+    }
+
+    #[test]
+    fn signing_in_again_leaves_an_untouched_picker() {
+        let mut p = ctl();
+        p.home_picker = true;
+        p.home_picker_account = true;
+        p.home_account_changed(false);
+        assert!(super::super::home::leave_picker(
+            false,
+            true,
+            p.home_picker_account
+        ));
+    }
+
+    #[test]
+    fn a_session_that_expired_during_the_home_load_reaches_the_settings() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let account = ui.global::<crate::AccountState>();
+        account.set_web_signed_in(true);
+        account.set_signed_in(true);
+        assert!(p.home_fetch_current(p.home_account_gen, Default::default()));
+        assert!(!account.get_web_signed_in() && !account.get_signed_in());
+    }
+
+    fn remote_playlist(account: u64, p: &mut PagesCtl) {
+        let playlist = flowy_plugin_api::Playlist {
+            summary: flowy_plugin_api::PlaylistSummary {
+                provider: "ytmusic".into(),
+                id: "PLgizli".into(),
+                title: "Gizli liste".into(),
+                owner: None,
+                thumbnails: Vec::new(),
+                track_count: None,
+            },
+            tracks: Vec::new(),
+        };
+        p.detail_response(
+            account,
+            p.route_gen,
+            Page::Playlist,
+            "PLgizli".into(),
+            Ok(RawDetail::Playlist(playlist)),
+            None,
+        );
+    }
+
+    #[test]
+    fn a_private_list_never_outlives_its_account() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let d = ui.global::<DetailState>();
+        p.route = (Page::Playlist, "PLgizli".to_string());
+        let first = p.home_account_gen;
+        remote_playlist(first, &mut p);
+        assert_eq!((p.detail_cache.len(), d.get_status()), (1, 1));
+        // Ayarlardan çıkış yapıldı.
+        p.route = (Page::Settings, String::new());
+        p.home_account_changed(true);
+        assert!(p.detail_cache.is_empty());
+        assert!(d.get_title().is_empty() && p.detail_shown.is_none());
+        // Önceki hesabın geç gelen yanıtı.
+        p.route = (Page::Playlist, "PLgizli".to_string());
+        remote_playlist(first, &mut p);
+        assert!(p.detail_cache.is_empty() && d.get_title().is_empty());
+        remote_playlist(p.home_account_gen, &mut p);
+        assert_eq!(d.get_title(), "Gizli liste");
+        // Sayfa açıkken hesap değişti: eski satırlar yeni istek beklenirken kalmaz.
+        p.home_account_changed(false);
+        assert!(p.detail_cache.is_empty() && d.get_title().is_empty());
+        assert_eq!(d.get_status(), 0);
+    }
+
+    #[test]
+    fn flowy_lists_stay_on_screen_when_the_account_changes() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        p.route = (Page::Playlist, crate::pages::LIKED_ROUTE.to_string());
+        let vm = local_vm("Çalma listesi", "Beğenilen şarkılar", Vec::new());
+        p.detail_loaded(p.route_gen, Page::Playlist, vm);
+        let route_gen = p.route_gen;
+        p.home_account_changed(true);
+        assert_eq!(ui.global::<DetailState>().get_title(), "Beğenilen şarkılar");
+        assert_eq!(p.route_gen, route_gen);
     }
 
     #[test]

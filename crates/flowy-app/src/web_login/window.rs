@@ -34,6 +34,7 @@ use windows::core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
 use super::{
     Cookies, Failure, Outcome, cookie_line, encode, is_landing, remove_profile, url_allowed,
+    wait_for_go,
 };
 
 /// Google'ın YouTube için giriş sayfası; bitince YouTube Music'e döner.
@@ -73,6 +74,11 @@ fn finish(slot: &Slot, outcome: Outcome) {
 /// Çocuk sürecin tamamı: pencereyi çalıştırır, sonucu boruya yazar, profili siler.
 pub(super) fn child_main(profile: &Path, language: &str) {
     detach_pipes();
+    // Ana süreç bu süreci işe bağlamadan hiçbir tarayıcı süreci açılmaz.
+    if !wait_for_go(&mut std::io::stdin()) {
+        remove_profile(profile, 1, || {});
+        return;
+    }
     let (outcome, hwnd) = match open(profile, language) {
         Ok(done) => done,
         Err(why) => (Outcome::Failed(why), None),

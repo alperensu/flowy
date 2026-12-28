@@ -11,10 +11,14 @@
 //! - Çerezler yalnız çocuğun standart çıktısına bağlı adsız borudan geçer; argümana, ortam
 //!   değişkenine, dosyaya ya da günlüğe yazılmaz. Yalnız `youtube.com`'un izin listesindeki
 //!   çerezleri taşınır ([`flowy_ytmusic::auth::cookie_wanted`]) ve ana süreç yeniden süzer.
+//! - Çocuk, ana süreçten "başla" baytı gelmeden tarayıcı açmaz; o sırada bir Windows işine
+//!   bağlanır ve tarayıcı süreçleri takılmada ya da ana süreç çöktüğünde de sonlanır.
 //! - Tarayıcı profili geçicidir: başarıda, iptalde ve hatada silinir; kalan olursa sonraki
 //!   açılışta [`sweep`] siler.
 
 mod google_domains;
+#[cfg(windows)]
+mod job;
 #[cfg(windows)]
 mod window;
 
@@ -110,9 +114,23 @@ pub const fn available() -> bool {
     cfg!(windows)
 }
 
-/// Geçici profillerin kök klasörü; `cache`: uygulamanın önbellek klasörü.
+/// Geçici profillerin kök klasörü; `cache`: uygulamanın önbellek klasörü. Göreli klasör
+/// (ör. göreli `FLOWY_DATA_DIR`) çalışma klasörüne göre tam yola çevrilir: tarayıcıya yalnız
+/// tam yol verilir.
 pub fn profiles_root(cache: &Path) -> PathBuf {
-    cache.join(PROFILES_DIR)
+    let root = cache.join(PROFILES_DIR);
+    std::path::absolute(&root).unwrap_or(root)
+}
+
+/// Ana sürecin, çocuk işe bağlandıktan sonra yazdığı bayt.
+#[cfg_attr(not(windows), allow(dead_code))]
+const GO: &[u8] = b"\n";
+
+/// Çocuk: "başla" gelene kadar bekler. `false`: ana süreç vazgeçti ya da kapandı.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wait_for_go(input: &mut impl Read) -> bool {
+    let mut byte = [0u8; 1];
+    input.read_exact(&mut byte).is_ok()
 }
 
 /// Yalnız bizim açtığımız bir profil klasörü mü: `<tam yol>/web-giris/<uuid>`. Silme ve
@@ -319,6 +337,7 @@ pub fn run_child_if_requested() -> bool {
 /// `true` dönünce pencere kapatılır.
 #[cfg(windows)]
 pub fn run(root: &Path, language: &str, stop: impl Fn() -> bool) -> Outcome {
+    use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
@@ -341,7 +360,8 @@ pub fn run(root: &Path, language: &str, stop: impl Fn() -> bool) -> Outcome {
         .arg(FLAG)
         .arg(&profile)
         .arg(language)
-        // Çocuk, bu borunun kapanmasından ana sürecin kapandığını ya da vazgeçildiğini anlar.
+        // Çocuk ilk baytla başlar; borunun kapanmasından ana sürecin kapandığını ya da
+        // vazgeçildiğini anlar.
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // Tarayıcı satırları adres ya da çerez içerebilir: hiç okunmaz.
@@ -361,7 +381,16 @@ pub fn run(root: &Path, language: &str, stop: impl Fn() -> bool) -> Outcome {
         remove_profile(&profile, 1, || {});
         return failed();
     };
-    let keep_open = child.stdin.take();
+    // Bağlama çocuk tarayıcı açmadan yapılır. Olmazsa giriş yine çalışır; temizlik alttaki
+    // bekleme ve sonlandırmaya kalır.
+    let job = job::Job::contain(&child)
+        .map_err(|e| crate::warn(format!("giriş penceresi işe bağlanamadı: {e}")))
+        .ok();
+    let mut keep_open = child.stdin.take();
+    if let Some(pipe) = &mut keep_open {
+        // Yazılamadıysa çocuk zaten kapanmıştır; aşağıda sonucu gelmez.
+        let _ = pipe.write_all(GO);
+    }
     let (tx, rx) = mpsc::channel();
     if let Some(out) = child.stdout.take() {
         std::thread::spawn(move || {
@@ -392,6 +421,8 @@ pub fn run(root: &Path, language: &str, stop: impl Fn() -> bool) -> Outcome {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        // Takılan ya da sahipsiz kalan tarayıcı süreçleri profili tutmasın.
+        drop(job);
         if !remove_profile(&profile, 20, || {
             std::thread::sleep(Duration::from_millis(500));
         }) {
@@ -541,6 +572,19 @@ mod tests {
         assert_eq!(child_args(&args(&[&flag, &elsewhere, &tr])), Some(None));
         let odd = OsString::from("tr --remote-debugging-port=1");
         assert_eq!(child_args(&args(&[&flag, &good, &odd])), Some(None));
+    }
+
+    #[test]
+    fn a_relative_cache_folder_still_gives_an_absolute_profile_root() {
+        let root = profiles_root(Path::new("portable-data"));
+        assert!(root.is_absolute());
+        assert!(is_profile_dir(&root.join(uuid::Uuid::new_v4().to_string())));
+    }
+
+    #[test]
+    fn child_waits_for_the_parent_before_starting() {
+        assert!(wait_for_go(&mut &GO[..]));
+        assert!(!wait_for_go(&mut std::io::empty()));
     }
 
     #[test]
