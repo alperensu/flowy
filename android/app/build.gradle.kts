@@ -82,7 +82,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
-    sourceSets["main"].assets.srcDir(copyDistributionNotices)
+    // Gorev saglayicisi dogrudan verilince AGP gorevi calistirmiyor; klasor + preBuild bagi gerekir.
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/assets/distributionNotices").get().asFile)
     sourceSets["main"].jniLibs.srcDir("src/main/jniLibs")
     packaging { jniLibs { useLegacyPackaging = false } }
 }
@@ -115,5 +116,6 @@ val checkReleaseSigning = tasks.register("checkReleaseSigning") {
     }
 }
 tasks.configureEach {
+    if (name == "preBuild") dependsOn(copyDistributionNotices)
     if (name == "preReleaseBuild") dependsOn(checkReleaseSigning)
 }
