@@ -1011,7 +1011,17 @@ impl YtMusic {
             // Beklerken çıkış yapıldı: bu giriş oturumu geri getirmez (eski deposu kapalı).
             return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
         }
-        self.finish_login_result(res)
+        let completed = matches!(res, Some(Ok(())));
+        let result = self.finish_login_result(res);
+        if completed && result.is_err() {
+            // Yerel geri alma tamamlandı. Eski depo kapalıyken sunucuda da iptali dene.
+            let _ = tokio::time::timeout(
+                REVOKE_TIMEOUT,
+                self.guard(async { rp.user_auth_logout().await.map_err(|e| login_err(&e)) }),
+            )
+            .await;
+        }
+        result
     }
 
     fn finish_login_result(&self, res: Option<ProviderResult<()>>) -> ProviderResult<()> {
@@ -1057,15 +1067,22 @@ impl YtMusic {
         if !lost {
             remaining = core.load();
             let had_token = remaining.remove(OAUTH_KEY).is_some();
-            if core.read_failed
-                || (remaining.is_empty() && !had_token)
-                || (had_token
-                    && (core.save(&remaining).is_err()
-                        || core.load() != remaining
-                        || core.read_failed))
-            {
+            let verified = if core.read_failed || (remaining.is_empty() && !had_token) {
+                false
+            } else if had_token {
+                match core.save(&remaining) {
+                    Ok(()) => core.load() == remaining && !core.read_failed,
+                    Err(e) => {
+                        lost = matches!(e, SaveError::SessionLost);
+                        false
+                    }
+                }
+            } else {
+                true
+            };
+            if !verified {
                 let deleted = core.delete();
-                lost = !remaining.is_empty() || !deleted;
+                lost |= !remaining.is_empty() || !deleted;
                 remaining.clear();
             }
         }
