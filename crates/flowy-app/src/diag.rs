@@ -112,17 +112,7 @@ fn info() -> Info {
 
 /// Bir satır kaydeder (maskelenir, zaman damgası eklenir). Hiçbir zaman beklemez.
 pub fn log(tag: &str, msg: impl std::fmt::Display) {
-    let mut text = msg.to_string();
-    if text.len() > LINE_MAX {
-        let cut = floor_char(&text, LINE_MAX);
-        text.truncate(cut);
-        text.push('…');
-    }
-    let line = format!(
-        "{} [{tag}] {}",
-        timestamp(SystemTime::now()),
-        redact(&text, info().profile.as_deref())
-    );
+    let line = log_line(tag, msg, info().profile.as_deref());
     if cfg!(debug_assertions) && !STDERR_CAPTURED.load(Ordering::Relaxed) {
         eprintln!("{line}");
     }
@@ -132,6 +122,34 @@ pub fn log(tag: &str, msg: impl std::fmt::Display) {
     {
         // Atıldı: günlük hiçbir zaman çağıranı bekletmez.
     }
+}
+
+fn log_line(tag: &str, msg: impl std::fmt::Display, profile: Option<&str>) -> String {
+    let mut text = msg.to_string();
+    if text.len() > LINE_MAX {
+        let cut = floor_char(&text, LINE_MAX);
+        text.truncate(cut);
+        text.push('…');
+    }
+    // Maskeleme önce gerçek satır sınırlarını görsün. Halkaya, dosyaya ve
+    // stderr'e giden tek satırda denetim karakterlerini görünür kıl.
+    let line = format!(
+        "{} [{tag}] {}",
+        timestamp(SystemTime::now()),
+        redact(&text, profile)
+    );
+    if !line.chars().any(char::is_control) {
+        return line;
+    }
+    let mut escaped = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch.is_control() {
+            escaped.extend(ch.escape_debug());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
 }
 
 fn push_ring(line: &str) {
@@ -1591,6 +1609,19 @@ pub fn capture_stderr() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_values_cannot_start_a_log_line_or_send_control_codes() {
+        let controls: String = (0..=0x9f)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_control())
+            .collect();
+        let line = log_line("a\r\nb", format!("yayın: {controls} token=GIZLI"), None);
+        assert!(!line.chars().any(char::is_control));
+        assert!(line.contains(r"[a\r\nb] yayın: "));
+        assert!(line.contains(r"\u{1b}") && line.contains(r"\u{9f}"));
+        assert!(!line.contains("GIZLI"));
+    }
 
     #[test]
     fn profile_and_user_paths_are_masked() {
