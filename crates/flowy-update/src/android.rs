@@ -1,18 +1,16 @@
 //! Android in-app updater: release selection, hash verification and the
 //! download. Platform-independent (no JNI), so it is unit-tested on the host.
 //!
-//! Android builds are published as GitHub **pre-releases** tagged
-//! `v<major>.<minor>.<patch>-android.<N>`; the Windows updater ignores them
-//! (it only looks at `releases/latest`). Here the whole releases list is read
-//! and only those tags count. Authenticity is enforced twice: the APK's
+//! The releases list includes shared stable releases (`vX.Y.Z`) and legacy
+//! Android pre-releases (`vX.Y.Z-android.N`). Authenticity is enforced twice: the APK's
 //! SHA-256 must equal both GitHub's asset digest and its line in
 //! `SHA256SUMS.txt`, and the platform layer checks that the APK is signed with
 //! the running app's own certificate before it is handed to the installer.
 //!
-//! Version rule (also in `android/app/build.gradle.kts`): `versionName` is
-//! `<core>-android.<N>` and `versionCode` increases by exactly 1 on every
-//! Android release.
+//! The shared version name is equivalent to `X.Y.Z-android.1` for ordering.
+//! `versionCode` increases on every new Android version.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -31,7 +29,7 @@ use crate::release::{
 };
 use crate::verify::CancelToken;
 
-/// Releases list (Android builds are pre-releases, so `/latest` never sees them).
+/// Releases list, including legacy pre-releases omitted from `/latest`.
 /// Only this first page (100 newest releases) is read: Android releases are newest-first
 /// and the project publishes far fewer than 100 releases between two Android builds.
 pub const RELEASES_API: &str = "https://api.github.com/repos/alperensu/flowy/releases?per_page=100";
@@ -40,7 +38,7 @@ pub const MAX_APK_BYTES: u64 = 200 * 1024 * 1024;
 /// Every asset must be served from exactly this repository path (`<prefix><tag>/<name>`);
 /// the CDN hosts only appear as redirect hops.
 pub const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/alperensu/flowy/releases/download/";
-/// File that lists the SHA-256 of every APK of a release.
+/// File that lists the SHA-256 of release assets, including the APKs.
 pub const SUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
 
 const MAX_SUMS_BYTES: u64 = 64 * 1024;
@@ -77,34 +75,61 @@ impl AndroidAbi {
     }
 }
 
-/// `<major>.<minor>.<patch>-android.<N>`. Ordered by the semver core first,
-/// then by `N`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+/// Ordered by semver core, then by Android counter (1 for a shared release).
+#[derive(Debug, Clone)]
 pub struct AndroidVersion {
     /// `major.minor.patch` without pre-release or build parts.
     pub core: Version,
     /// Android release counter (`android.<N>`), at least 1.
     pub build: u64,
+    // Preserve the spelling for display and asset names, independently of ordering.
+    plain: bool,
 }
 
+impl Ord for AndroidVersion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (&self.core, self.build).cmp(&(&other.core, other.build))
+    }
+}
+
+impl PartialOrd for AndroidVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for AndroidVersion {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for AndroidVersion {}
+
 impl AndroidVersion {
-    /// Parses a `versionName` (`0.4.1-android.2`) or a tag (`v0.4.1-android.2`).
+    /// Parses a plain or legacy `versionName`, optionally prefixed with `v`.
     /// Anything else (other pre-release names, build metadata, `N` = 0 or with
     /// leading zeros, extra segments) is rejected.
     pub fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.trim();
         let raw = raw.strip_prefix('v').unwrap_or(raw);
         let v = Version::parse(raw).ok()?;
         if !v.build.is_empty() {
             return None;
         }
-        let n = v.pre.as_str().strip_prefix("android.")?;
-        if n.is_empty() || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
+        let plain = v.pre.is_empty();
+        let build = if plain {
+            1
+        } else {
+            let n = v.pre.as_str().strip_prefix("android.")?;
+            if n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            n.parse().ok()?
+        };
         Some(Self {
             core: Version::new(v.major, v.minor, v.patch),
-            build: n.parse().ok()?,
+            build,
+            plain,
         })
     }
 
@@ -116,7 +141,11 @@ impl AndroidVersion {
 
 impl fmt::Display for AndroidVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-android.{}", self.core, self.build)
+        if self.plain {
+            write!(f, "{}", self.core)
+        } else {
+            write!(f, "{}-android.{}", self.core, self.build)
+        }
     }
 }
 
@@ -151,8 +180,8 @@ pub enum AndroidCheck {
     NotYetAvailable(AndroidVersion),
 }
 
-/// Picks the update from a releases list: only non-draft releases whose tag is
-/// a valid Android tag count; the highest by (core, N) wins.
+/// A shared tag only counts if it has this device's APK. A legacy tag
+/// explicitly announces Android, so a missing APK can still mean an upload is pending.
 pub(crate) fn evaluate_android(
     releases: &[GithubRelease],
     current: &AndroidVersion,
@@ -163,9 +192,14 @@ pub(crate) fn evaluate_android(
         .filter(|r| !r.draft)
         .filter_map(|r| AndroidVersion::parse(&r.tag_name).map(|v| (v, r)))
         // `v` + display must round-trip, so odd spellings never match an asset name.
-        .filter(|(v, r)| r.tag_name.trim() == format!("v{v}"))
+        .filter(|(v, r)| r.tag_name == format!("v{v}"))
+        .filter(|(v, r)| {
+            let apk_name = v.apk_name(abi);
+            !v.plain || r.assets.iter().any(|a| a.name == apk_name)
+        })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    // Prefer the shared release when both tags describe the same version.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.0.plain.cmp(&a.0.plain)));
     let Some((latest, _)) = found.first() else {
         return Ok(AndroidCheck::UpToDate { latest: None });
     };
@@ -184,11 +218,7 @@ pub(crate) fn evaluate_android(
         // Defence in depth: the API must point into this very repository and tag.
         let pinned = |a: &GithubAsset| {
             a.browser_download_url
-                == format!(
-                    "{RELEASE_DOWNLOAD_PREFIX}{}/{}",
-                    release.tag_name.trim(),
-                    a.name
-                )
+                == format!("{RELEASE_DOWNLOAD_PREFIX}{}/{}", release.tag_name, a.name)
         };
         if !pinned(apk) || !pinned(sums) {
             continue;
@@ -382,7 +412,7 @@ impl AndroidUpdater {
 
     /// Reads the releases list and decides whether `current` (the running
     /// `versionName`) is outdated. A `current` that is not an Android version
-    /// name (for example a desktop build) is an error.
+    /// name is an error.
     pub fn check(&self, current: &str, abi: AndroidAbi) -> Result<AndroidCheck> {
         let current = AndroidVersion::parse(current).ok_or_else(|| {
             UpdateError::InvalidMetadata(short(format!("geçersiz uygulama sürümü: {current}")))
@@ -617,7 +647,7 @@ mod tests {
             name: None,
             body: Some("Notlar https://evil.example/x".to_owned()),
             draft,
-            prerelease: true,
+            prerelease: tag.contains("-android."),
             html_url: Some(format!(
                 "https://github.com/alperensu/flowy/releases/tag/{tag}"
             )),
@@ -651,11 +681,17 @@ mod tests {
     }
 
     #[test]
-    fn tag_parsing_accepts_only_android_tags() {
+    fn tag_parsing_accepts_plain_and_legacy_versions() {
+        assert_eq!(cur("v0.4.1").to_string(), "0.4.1");
         assert_eq!(cur("v0.4.1-android.2").build, 2);
         assert_eq!(cur("0.4.1-android.2").to_string(), "0.4.1-android.2");
         for bad in [
-            "v0.4.1",
+            "v0.4.1+build",
+            "v00.4.1",
+            "v0.4.1 ",
+            " v0.4.1",
+            "V0.4.1",
+            "vv0.4.1",
             "v0.4.1-android",
             "v0.4.1-android.",
             "v0.4.1-android.0",
@@ -674,6 +710,13 @@ mod tests {
 
     #[test]
     fn ordering_is_by_core_then_n() {
+        let plain = cur("0.4.1");
+        let legacy = cur("0.4.1-android.1");
+        assert_eq!(plain, legacy);
+        assert_eq!(plain.cmp(&legacy), Ordering::Equal);
+        assert_eq!(legacy.to_string(), "0.4.1-android.1");
+        assert!(cur("0.4.1-android.2") > plain);
+        assert!(cur("0.4.1-android.2") > legacy);
         assert!(cur("0.4.1-android.10") > cur("0.4.1-android.9"));
         assert!(cur("0.4.2-android.1") > cur("0.4.1-android.9"));
         assert!(cur("0.10.0-android.1") > cur("0.9.9-android.5"));
@@ -683,6 +726,11 @@ mod tests {
     fn highest_android_release_wins_and_noise_is_ignored() {
         let releases = vec![
             release("v0.9.0", false, vec![]),
+            {
+                let mut r = full("v0.8.0");
+                r.draft = true;
+                r
+            },
             full("v0.4.1-android.1"),
             full("v0.4.1-android.10"),
             full("v0.4.1-android.9"),
@@ -722,6 +770,70 @@ mod tests {
         )
         .unwrap();
         assert_eq!(none, AndroidCheck::UpToDate { latest: None });
+    }
+
+    #[test]
+    fn equivalent_versions_never_offer_each_other() {
+        for (current, tag) in [
+            ("0.5.11", "v0.5.11-android.1"),
+            ("0.5.11-android.1", "v0.5.11"),
+        ] {
+            let out = evaluate_android(&[full(tag)], &cur(current), AndroidAbi::Arm64V8a).unwrap();
+            assert!(matches!(out, AndroidCheck::UpToDate { .. }));
+        }
+        let out = evaluate_android(
+            &[full("v0.5.11-android.2")],
+            &cur("0.5.11"),
+            AndroidAbi::Arm64V8a,
+        )
+        .unwrap();
+        assert!(matches!(out, AndroidCheck::Available(_)));
+    }
+
+    #[test]
+    fn shared_release_wins_in_either_order_for_both_abis() {
+        let plain = full("v0.5.11");
+        let legacy = full("v0.5.11-android.1");
+        for releases in [[plain.clone(), legacy.clone()], [legacy, plain]] {
+            for (abi, want) in [
+                (AndroidAbi::Arm64V8a, "flowy-0.5.11-arm64-v8a.apk"),
+                (AndroidAbi::X86_64, "flowy-0.5.11-x86_64.apk"),
+            ] {
+                let out = evaluate_android(&releases, &cur("0.5.10-android.1"), abi).unwrap();
+                let AndroidCheck::Available(u) = out else {
+                    panic!("{out:?}")
+                };
+                assert_eq!(u.tag, "v0.5.11");
+                assert_eq!(u.version.to_string(), "0.5.11");
+                assert_eq!(u.apk.name, want);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_tags_without_the_device_apk_are_skipped() {
+        let mut other_abi = full("v0.5.12");
+        other_abi.assets.retain(|a| !a.name.ends_with("x86_64.apk"));
+        let windows = release(
+            "v0.5.13",
+            false,
+            vec![
+                asset("Flowy_0.5.13_x64-setup.exe", None),
+                asset(SUMS_ASSET_NAME, None),
+            ],
+        );
+        let mut releases = vec![windows, other_abi];
+        let current = cur("0.5.10");
+        let check =
+            |list: &[GithubRelease]| evaluate_android(list, &current, AndroidAbi::X86_64).unwrap();
+        assert_eq!(check(&releases), AndroidCheck::UpToDate { latest: None });
+        releases.push(full("v0.5.11"));
+        assert!(matches!(check(&releases), AndroidCheck::Available(u) if u.tag == "v0.5.11"));
+        releases[2].assets.retain(|a| a.name != SUMS_ASSET_NAME);
+        assert_eq!(
+            check(&releases),
+            AndroidCheck::NotYetAvailable(cur("0.5.11"))
+        );
     }
 
     #[test]
@@ -774,6 +886,18 @@ mod tests {
         ];
         let out = evaluate_android(&mixed, &cur("0.4.1-android.1"), AndroidAbi::X86_64).unwrap();
         assert!(matches!(out, AndroidCheck::Available(u) if u.version == v));
+    }
+
+    #[test]
+    fn shared_release_requires_both_urls_to_match_the_exact_tag() {
+        for index in [0, 2] {
+            let mut r = full("v0.5.11");
+            let a = &mut r.assets[index];
+            a.browser_download_url =
+                format!("{RELEASE_DOWNLOAD_PREFIX}v0.5.11-android.1/{}", a.name);
+            let out = evaluate_android(&[r], &cur("0.5.10"), AndroidAbi::Arm64V8a).unwrap();
+            assert_eq!(out, AndroidCheck::NotYetAvailable(cur("0.5.11")));
+        }
     }
 
     #[test]
@@ -859,6 +983,19 @@ mod tests {
 
     fn rel_asset(name: &str, digest: Option<[u8; 32]>) -> ReleaseAsset {
         to_asset(&asset(name, digest)).unwrap()
+    }
+
+    #[test]
+    fn shared_sums_include_windows_files() {
+        let apk = rel_asset("flowy-0.5.11-arm64-v8a.apk", Some([1; 32]));
+        let sums = format!(
+            "{}  Flowy_0.5.11_x64-setup.exe\r\n{} *{}\r\n{}  Flowy_0.5.11_x64-setup.exe.sig\r\n",
+            hex(&[2; 32]),
+            hex(&[1; 32]),
+            apk.name,
+            hex(&[3; 32]),
+        );
+        assert_eq!(expected_hash(&sums, &apk).unwrap(), [1; 32]);
     }
 
     #[test]

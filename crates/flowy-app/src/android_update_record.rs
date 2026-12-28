@@ -66,6 +66,16 @@ pub struct Record {
     pub updated: u64,
 }
 
+/// `X.Y.Z` ile `X.Y.Z-android.1` aynı sürümdür: geçiş sürümünün etiketi eski, içindeki
+/// uygulamanın adı yeni biçimdedir.
+fn same_version(a: &str, b: &str) -> bool {
+    use flowy_update::android::AndroidVersion;
+    match (AndroidVersion::parse(a), AndroidVersion::parse(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 impl Record {
     /// Bozuk ya da eksik JSON varsayılana döner (kayıt güvenlik sınırı değildir).
     pub fn parse(json: Option<&str>) -> Self {
@@ -169,7 +179,7 @@ impl Record {
     /// Açılış uzlaştırması: kurulu sürüm teklife eşitse kayıt silinir; yarım kalan kurulum
     /// oturumu (sonucu süreçle birlikte kayboldu) teklife döner.
     pub fn restore(&mut self, installed: &str, now: u64) -> Restored {
-        if self.has_offer() && self.version == installed {
+        if self.has_offer() && same_version(&self.version, installed) {
             self.clear(now);
             return Restored::Installed;
         }
@@ -298,6 +308,12 @@ mod tests {
         // Teklifin sürümü zaten kuruluysa kayıt silinir.
         let mut r = offered();
         assert_eq!(r.restore("0.4.1-android.3", 31), Restored::Installed);
+        assert!(!r.has_offer());
+        // Geçiş sürümü eski etiketle sunuldu, kurulan uygulama yeni biçimde ad taşıyor.
+        let mut r = Record::default();
+        r.offer("0.5.11-android.1", "v0.5.11-android.1", 10);
+        r.start_install(9, 20);
+        assert_eq!(r.restore("0.5.11", 31), Restored::Installed);
         assert!(!r.has_offer());
         // İzin beklerken ölen süreçte bayrak korunur.
         let mut r = offered();

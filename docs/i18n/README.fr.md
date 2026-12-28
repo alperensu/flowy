@@ -44,7 +44,7 @@ Flowy pour Android est le même lecteur sur le téléphone. L'ordinateur est le 
 
 ## Téléchargement
 
-Récupérez la dernière version sur la [page des Releases GitHub](https://github.com/alperensu/flowy/releases/latest). Il y a deux fichiers :
+Récupérez la dernière version sur la [page des Releases GitHub](https://github.com/alperensu/flowy/releases/latest). Les fichiers pour Windows et Android sont sur la même page de version. Pour Windows, choisissez l'un de ces deux fichiers :
 
 - **`Flowy_<version>_x64-setup.exe` (recommandé) :** le programme d'installation. Il ne demande pas de droits d'administrateur et s'installe uniquement pour votre utilisateur, dans `%LOCALAPPDATA%\Flowy`. Il ajoute des raccourcis dans le menu Démarrer et sur le bureau, et se désinstalle depuis « Applications et fonctionnalités ».
 - **`Flowy_<version>_x64-portable.zip` :** la version portable. Décompressez le zip dans un dossier et lancez `Flowy.exe`. Elle ne se met pas à jour toute seule ; à la sortie d'une nouvelle version, téléchargez le nouveau zip à la main.
@@ -63,7 +63,7 @@ Get-FileHash .\Flowy_<version>_x64-setup.exe -Algorithm SHA256
 
 ### Android
 
-L'application Android n'est pas sur Google Play ; elle s'installe depuis GitHub : ouvrez la [page des versions](https://github.com/alperensu/flowy/releases), choisissez la version la plus récente dont le nom commence par « Flowy for Android » (son étiquette ressemble à `v0.5.3-android.1`) et téléchargez l'APK signé. `arm64-v8a` convient à presque tous les téléphones ; `x86_64` sert aux émulateurs et aux appareils x86. Android 8.0 ou plus récent est requis, et Android vous demandera d'autoriser l'installation depuis le navigateur ou le gestionnaire de fichiers utilisé. Les empreintes SHA-256 des APK figurent dans les notes de version.
+L'application Android n'est pas sur Google Play. Téléchargez l'APK signé sur la même page GitHub que les fichiers pour Windows. `arm64-v8a` convient à presque tous les téléphones ; `x86_64` sert aux émulateurs et aux appareils x86. Android 8.0 ou plus récent est requis, et Android vous demandera d'autoriser l'installation depuis le navigateur ou le gestionnaire de fichiers utilisé. Les empreintes SHA-256 figurent dans le fichier `SHA256SUMS.txt` sur cette même page.
 
 ## Confidentialité
 

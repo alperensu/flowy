@@ -167,7 +167,7 @@ The other columns describe the providers' public free tiers; blank means this RE
 
 ### Windows
 
-Get the latest version from the [GitHub Releases page](https://github.com/alperensu/flowy/releases/latest). There are two files:
+Get the latest version from the [GitHub Releases page](https://github.com/alperensu/flowy/releases/latest). Windows and Android downloads are on the same release page. For Windows, choose one of these two files:
 
 - **`Flowy_<version>_x64-setup.exe` (recommended):** the installer. It needs no administrator rights and installs for your user only, into `%LOCALAPPDATA%\Flowy`. It adds Start menu and desktop shortcuts and can be removed from "Apps & features".
 - **`Flowy_<version>_x64-portable.zip`:** the portable version. Extract the zip into a folder and run `Flowy.exe`. It does not update itself; download the new zip when a new version comes out.
@@ -176,9 +176,9 @@ Windows 10 or 11 (64-bit) is required.
 
 ### Android
 
-The Android app is not on Google Play. It is installed from GitHub: open the [Releases page](https://github.com/alperensu/flowy/releases), pick the newest release whose name starts with "Flowy for Android" (its tag looks like `v0.5.3-android.1`) and download the signed APK. Use `arm64-v8a` for almost every phone; `x86_64` is for emulators and x86 devices. Android 8.0 or newer is required, and Android will ask you to allow installing apps from the browser or file manager you used. The release notes list SHA-256 hashes of the APKs.
+The Android app is not on Google Play. Download the signed APK from the same GitHub release page as the Windows files. Use `arm64-v8a` for almost every phone; `x86_64` is for emulators and x86 devices. Android 8.0 or newer is required, and Android will ask you to allow installing apps from the browser or file manager you used. You'll find the SHA-256 hashes in `SHA256SUMS.txt` on that page.
 
-Android releases are separate from the Windows ones and use their own `-android.N` numbers. The app can check for updates itself and asks the system installer to confirm them.
+The app can check for updates itself and asks the system installer to confirm them.
 
 <details>
 <summary><b>The "Windows protected your PC" warning</b></summary>

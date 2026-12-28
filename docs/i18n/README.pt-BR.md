@@ -44,7 +44,7 @@ O Flowy para Android é o mesmo player no celular. O computador é o lar da sua 
 
 ## Download
 
-Baixe a versão mais recente na [página de Releases do GitHub](https://github.com/alperensu/flowy/releases/latest). Há dois arquivos:
+Baixe a versão mais recente na [página de Releases do GitHub](https://github.com/alperensu/flowy/releases/latest). Os arquivos para Windows e Android ficam na mesma página da versão. Para Windows, escolha um destes dois arquivos:
 
 - **`Flowy_<versão>_x64-setup.exe` (recomendado):** o instalador. Não pede permissão de administrador e instala só para o seu usuário, em `%LOCALAPPDATA%\Flowy`. Cria atalhos no menu Iniciar e na área de trabalho e pode ser desinstalado em "Aplicativos e recursos".
 - **`Flowy_<versão>_x64-portable.zip`:** a versão portátil. Extraia o zip em uma pasta e execute `Flowy.exe`. Ela não se atualiza sozinha; quando sair uma versão nova, baixe o zip novamente.
@@ -63,7 +63,7 @@ Get-FileHash .\Flowy_<versão>_x64-setup.exe -Algorithm SHA256
 
 ### Android
 
-O app Android não está no Google Play; ele é instalado pelo GitHub: abra a [página de versões](https://github.com/alperensu/flowy/releases), escolha a versão mais recente cujo nome comece com "Flowy for Android" (a tag é parecida com `v0.5.3-android.1`) e baixe o APK assinado. Para quase todos os celulares serve o `arm64-v8a`; o `x86_64` é para emuladores e dispositivos x86. É necessário Android 8.0 ou mais novo, e o Android vai pedir que você permita instalar apps a partir do navegador ou do gerenciador de arquivos usado. Os hashes SHA-256 dos APKs estão nas notas da versão.
+O app Android não está no Google Play. Baixe o APK assinado na mesma página do GitHub que os arquivos para Windows. Para quase todos os celulares serve o `arm64-v8a`; o `x86_64` é para emuladores e dispositivos x86. É necessário Android 8.0 ou mais novo, e o Android vai pedir que você permita instalar apps a partir do navegador ou do gerenciador de arquivos usado. Os hashes SHA-256 estão no arquivo `SHA256SUMS.txt` nessa mesma página.
 
 ## Privacidade
 

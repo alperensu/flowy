@@ -44,7 +44,7 @@ Flowy für Android ist derselbe Player auf dem Smartphone. Der Computer ist das 
 
 ## Download
 
-Die neueste Version findest du auf der [GitHub-Releases-Seite](https://github.com/alperensu/flowy/releases/latest). Es gibt zwei Dateien:
+Die neueste Version findest du auf der [GitHub-Releases-Seite](https://github.com/alperensu/flowy/releases/latest). Die Downloads für Windows und Android findest du auf derselben Release-Seite. Für Windows hast du die Wahl zwischen zwei Dateien:
 
 - **`Flowy_<Version>_x64-setup.exe` (empfohlen):** der Installer. Er braucht keine Administratorrechte und installiert nur für deinen Benutzer nach `%LOCALAPPDATA%\Flowy`. Er legt Verknüpfungen im Startmenü und auf dem Desktop an und lässt sich unter „Apps & Features“ deinstallieren.
 - **`Flowy_<Version>_x64-portable.zip`:** die portable Version. Entpacke das Zip in einen Ordner und starte `Flowy.exe`. Sie aktualisiert sich nicht selbst; bei einer neuen Version lädst du das neue Zip von Hand herunter.
@@ -63,7 +63,7 @@ Get-FileHash .\Flowy_<Version>_x64-setup.exe -Algorithm SHA256
 
 ### Android
 
-Die Android-App gibt es nicht bei Google Play, sondern auf GitHub: Öffne die [Releases-Seite](https://github.com/alperensu/flowy/releases), wähle das neueste Release, dessen Name mit „Flowy for Android“ beginnt (der Tag sieht aus wie `v0.5.3-android.1`), und lade die signierte APK herunter. Für fast alle Smartphones passt `arm64-v8a`; `x86_64` ist für Emulatoren und x86-Geräte. Es wird Android 8.0 oder neuer benötigt, und Android fragt, ob du Installationen aus deinem Browser oder Dateimanager erlauben willst. Die SHA-256-Werte der APKs stehen in den Release-Notizen.
+Die Android-App gibt es nicht bei Google Play. Lade die signierte APK von derselben GitHub-Releases-Seite wie die Windows-Dateien herunter. Für fast alle Smartphones passt `arm64-v8a`; `x86_64` ist für Emulatoren und x86-Geräte. Es wird Android 8.0 oder neuer benötigt, und Android fragt, ob du Installationen aus deinem Browser oder Dateimanager erlauben willst. Die SHA-256-Werte stehen in der Datei `SHA256SUMS.txt` auf derselben Seite.
 
 ## Datenschutz
 

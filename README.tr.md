@@ -167,7 +167,7 @@ Diğer sütunlar sağlayıcıların herkese açık ücretsiz katmanını anlatı
 
 ### Windows
 
-Son sürüm [GitHub Sürümler sayfasında](https://github.com/alperensu/flowy/releases/latest). İki dosya var:
+Son sürüm [GitHub Sürümler sayfasında](https://github.com/alperensu/flowy/releases/latest). Windows ve Android dosyaları aynı sürüm sayfasında. Windows için şu iki dosyadan birini seçin:
 
 - **`Flowy_<sürüm>_x64-setup.exe` (önerilen):** Kurulum dosyası. Yönetici izni istemez, yalnız sizin kullanıcınıza `%LOCALAPPDATA%\Flowy` altına kurar. Başlat menüsüne ve masaüstüne kısayol ekler, "Uygulamalar ve özellikler" bölümünden kaldırılabilir.
 - **`Flowy_<sürüm>_x64-portable.zip`:** Taşınabilir sürüm. Zip'i bir klasöre açıp `Flowy.exe` dosyasını çalıştırın. Yeni sürüm çıktığında kendini güncellemez; yeni zip'i elle indirmeniz gerekir.
@@ -176,9 +176,9 @@ Windows 10 veya 11 (64 bit) gerekir.
 
 ### Android
 
-Android uygulaması Google Play'de değildir; GitHub'dan kurulur: [Sürümler sayfasını](https://github.com/alperensu/flowy/releases) açın, adı "Flowy for Android" ile başlayan en yeni sürümü seçin (etiketi `v0.5.3-android.1` gibidir) ve imzalı APK'yı indirin. Hemen her telefon için `arm64-v8a` dosyasını kullanın; `x86_64` emülatörler ve x86 cihazlar içindir. Android 8.0 ya da daha yenisi gerekir; Android, kullandığınız tarayıcıdan ya da dosya yöneticisinden uygulama kurmaya izin vermenizi isteyecektir. Sürüm notlarında APK'ların SHA-256 özetleri yer alır.
+Android uygulaması Google Play'de değildir. İmzalı APK'yı Windows dosyalarının bulunduğu GitHub sürüm sayfasından indirin. Hemen her telefon için `arm64-v8a` dosyasını kullanın; `x86_64` emülatörler ve x86 cihazlar içindir. Android 8.0 ya da daha yenisi gerekir; Android, kullandığınız tarayıcıdan ya da dosya yöneticisinden uygulama kurmaya izin vermenizi isteyecektir. SHA-256 özetlerini aynı sayfadaki `SHA256SUMS.txt` dosyasında bulabilirsiniz.
 
-Android sürümleri Windows sürümlerinden ayrıdır ve kendi `-android.N` numaralarını taşır. Uygulama güncellemeleri kendisi denetleyebilir ve onayı sistemin yükleyicisine bırakır.
+Uygulama güncellemeleri kendisi denetleyebilir ve onayı sistemin yükleyicisine bırakır.
 
 <details>
 <summary><b>"Windows bilgisayarınızı korudu" uyarısı</b></summary>

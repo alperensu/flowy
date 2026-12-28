@@ -321,6 +321,44 @@ mod tests {
     }
 
     #[test]
+    fn shared_release_selects_only_the_windows_installer_and_signature() {
+        let version = Version::new(0, 5, 11);
+        let installer = installer_asset_name(&version);
+        let signature = format!("{installer}{SIGNATURE_SUFFIX}");
+        let asset = |name: &str| GithubAsset {
+            name: name.to_owned(),
+            browser_download_url: format!(
+                "https://github.com/alperensu/flowy/releases/download/v0.5.11/{name}"
+            ),
+            size: 1024,
+            digest: None,
+        };
+        let release = GithubRelease {
+            tag_name: "v0.5.11".to_owned(),
+            name: None,
+            body: None,
+            draft: false,
+            prerelease: false,
+            html_url: None,
+            published_at: None,
+            assets: vec![
+                asset("flowy-0.5.11-arm64-v8a.apk"),
+                asset("SHA256SUMS.txt"),
+                asset(&installer),
+                asset("flowy-0.5.11-x86_64.apk"),
+                asset(&signature),
+            ],
+        };
+        let outcome = evaluate(&release, &Version::new(0, 5, 10)).unwrap();
+        let CheckOutcome::Available(update) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(update.version, version);
+        assert_eq!(update.installer.name, installer);
+        assert_eq!(update.signature.unwrap().name, signature);
+    }
+
+    #[test]
     fn build_metadata_never_makes_newer() {
         let v = parse_tag("v1.0.0+evil").unwrap();
         assert_eq!(v, Version::new(1, 0, 0));
