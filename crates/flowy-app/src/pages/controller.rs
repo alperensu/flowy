@@ -2053,26 +2053,21 @@ impl PagesCtl {
         }
     }
 
-    /// YouTube oturumu açıldı ya da kapandı (ya da hesap değişti). Çıkışta hesaptan gelen her
-    /// şey ekrandan ve bellekten düşer; kullanıcının Flowy'ye aktardığı şarkı ve listeler kalır.
-    pub(super) fn home_account_changed(&mut self, signed_out: bool) {
+    /// Yalnız hesap değişiminde çalışır. Aynı oturumun tazelenmesi rafları boşaltmaz.
+    pub(super) fn home_account_changed(&mut self) {
         self.home_account_gen += 1;
         // Seçici bu hesapla açılmadı: yeniden giriş, dokunulmamış seçiciyi kapatır.
         self.home_picker_account = false;
         self.drop_account_detail();
         self.invalidate_home_taste();
         self.home_failed_at = None;
-        if signed_out {
-            self.home_raw = None;
-            self.home_loaded = None;
+        self.home_raw = None;
+        self.home_loaded = None;
+        if !self.home_picker {
+            self.card_tracks.clear();
             self.home_card_artists.clear();
-            if !self.home_picker
-                && let Some(ui) = self.ui()
-            {
-                let h = ui.global::<HomeState>();
-                h.set_shelves(vec_model(Vec::new()));
-                h.set_status(0);
-            }
+            // Yerel geçmiş ve akıllı listeler, yeni hesap yanıtı beklenirken de görünür.
+            self.render_home(self.home_recent.clone(), false);
         }
         if self.route.0 == Page::Home && !self.home_loading {
             self.load_home(!self.home_picker);
@@ -2092,7 +2087,10 @@ impl PagesCtl {
             // Tazeleme sayılmasın (eski satırlar kalırdı): önce boşaltılır, sonra yeniden okunur.
             self.reset_detail(page, &id);
             self.reload_detail();
-        } else if !matches!(page, Page::Album | Page::Artist | Page::Playlist) {
+        } else if self.detail_shown.as_ref().is_some_and(|(page, id)| {
+            *page == Page::Playlist
+                && matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Remote(_)))
+        }) {
             // Başka sayfadayken önceki listenin satırları arayüz durumunda kalmasın.
             self.reset_detail(page, &id);
         }
@@ -3806,6 +3804,7 @@ impl PagesCtl {
 
     /// Başka bir sayfa açılıyor: öncekinden kalan her şey temizlenir.
     fn reset_detail(&mut self, page: Page, id: &str) {
+        self.lists.remove("detail");
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
         self.detail_shown = None;
@@ -3851,6 +3850,8 @@ impl PagesCtl {
         self.detail_art_req = Default::default();
         d.set_status(0);
         d.set_title(SharedString::new());
+        d.set_subtitle(SharedString::new());
+        d.set_meta(SharedString::new());
         d.set_tracks(vec_model(Vec::new()));
         d.set_shelves(vec_model(Vec::new()));
         self.artist_stats = ArtistStatsVm::default();
@@ -8996,7 +8997,7 @@ mod home_refetch_tests {
         p.home_failed_at = Some(std::time::Instant::now());
         p.home_loading = true;
         let started = p.home_account_gen;
-        p.home_account_changed(true);
+        p.home_account_changed();
         assert!(p.home_raw.is_none() && p.home_loaded.is_none() && p.home_failed_at.is_none());
         assert!(p.home_refetch);
         assert_ne!(
@@ -9011,7 +9012,7 @@ mod home_refetch_tests {
         p.home_loading = true;
         let started = p.home_account_gen;
         // Depo yanıtı beklenirken giriş yapıldı.
-        p.home_account_changed(false);
+        p.home_account_changed();
         p.home_needs_onboarding(started, Vec::new(), false);
         assert!(!p.home_picker && !p.home_loading);
         p.home_needs_onboarding(p.home_account_gen, Vec::new(), false);
@@ -9023,7 +9024,7 @@ mod home_refetch_tests {
         let mut p = ctl();
         p.home_picker = true;
         p.home_picker_account = true;
-        p.home_account_changed(false);
+        p.home_account_changed();
         assert!(super::super::home::leave_picker(
             false,
             true,
@@ -9044,17 +9045,59 @@ mod home_refetch_tests {
         assert!(!account.get_web_signed_in() && !account.get_signed_in());
     }
 
+    fn private_track() -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: "abcdefghij1".into(),
+            title: "Gizli şarkı".into(),
+            artists: vec![flowy_plugin_api::ArtistRef {
+                id: None,
+                name: "Gizli sanatçı".into(),
+            }],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn signing_in_again_removes_previous_shelves_but_refresh_keeps_them() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let h = ui.global::<HomeState>();
+        p.route.0 = Page::Settings;
+        p.home_raw = Some(HomeRaw {
+            account: vec![flowy_plugin_api::HomeShelf {
+                title: "Gizli raf".into(),
+                items: vec![flowy_plugin_api::MediaItem::Track(private_track())],
+            }],
+            ..Default::default()
+        });
+        p.render_home(vec![], false);
+        assert!(!p.home_card_artists.is_empty());
+        let before = h.get_shelves().row_count();
+        assert!(p.home_fetch_current(p.home_account_gen, Default::default()));
+        assert_eq!(h.get_shelves().row_count(), before);
+        p.home_account_changed();
+        assert!(p.home_raw.is_none() && p.home_card_artists.is_empty() && p.card_tracks.is_empty());
+        assert!(h.get_shelves().row_count() < before);
+    }
+
     fn remote_playlist(account: u64, p: &mut PagesCtl) {
         let playlist = flowy_plugin_api::Playlist {
             summary: flowy_plugin_api::PlaylistSummary {
                 provider: "ytmusic".into(),
                 id: "PLgizli".into(),
                 title: "Gizli liste".into(),
-                owner: None,
+                owner: Some("Gizli sahip".into()),
                 thumbnails: Vec::new(),
                 track_count: None,
             },
-            tracks: Vec::new(),
+            tracks: vec![private_track()],
         };
         p.detail_response(
             account,
@@ -9077,11 +9120,16 @@ mod home_refetch_tests {
         let first = p.home_account_gen;
         remote_playlist(first, &mut p);
         assert_eq!((p.detail_cache.len(), d.get_status()), (1, 1));
+        assert_eq!(p.lists["detail"].len(), 1);
+        assert_eq!(d.get_subtitle(), "Gizli sahip");
+        assert!(!d.get_meta().is_empty());
         // Ayarlardan çıkış yapıldı.
         p.route = (Page::Settings, String::new());
-        p.home_account_changed(true);
+        p.home_account_changed();
         assert!(p.detail_cache.is_empty());
         assert!(d.get_title().is_empty() && p.detail_shown.is_none());
+        assert!(!p.lists.contains_key("detail"));
+        assert!(d.get_subtitle().is_empty() && d.get_meta().is_empty());
         // Önceki hesabın geç gelen yanıtı.
         p.route = (Page::Playlist, "PLgizli".to_string());
         remote_playlist(first, &mut p);
@@ -9089,7 +9137,7 @@ mod home_refetch_tests {
         remote_playlist(p.home_account_gen, &mut p);
         assert_eq!(d.get_title(), "Gizli liste");
         // Sayfa açıkken hesap değişti: eski satırlar yeni istek beklenirken kalmaz.
-        p.home_account_changed(false);
+        p.home_account_changed();
         assert!(p.detail_cache.is_empty() && d.get_title().is_empty());
         assert_eq!(d.get_status(), 0);
     }
@@ -9104,7 +9152,7 @@ mod home_refetch_tests {
         let vm = local_vm("Çalma listesi", "Beğenilen şarkılar", Vec::new());
         p.detail_loaded(p.route_gen, Page::Playlist, vm);
         let route_gen = p.route_gen;
-        p.home_account_changed(true);
+        p.home_account_changed();
         assert_eq!(ui.global::<DetailState>().get_title(), "Beğenilen şarkılar");
         assert_eq!(p.route_gen, route_gen);
     }

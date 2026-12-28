@@ -290,7 +290,7 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>, cache: Option<&Pa
     let signed_offer = offer.clone();
     account.on_signed_in_now(move || {
         if let Some(ui) = weak.upgrade() {
-            with_pages(|p| p.home_account_changed(false));
+            with_pages(|p| p.home_account_changed());
             signed_offer.ask(&ui);
         }
     });
@@ -524,15 +524,19 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             state.set_signing_in(false);
             state.set_cancelling(false);
             if failed.is_none() && state.get_tv_signed_in() {
-                if cancelled {
-                    // İptal geç kaldı, oturum saklandı: aktarma önerilmez ama hesap değişti.
-                    with_pages(|p| p.home_account_changed(false));
-                } else {
-                    state.invoke_signed_in_now();
-                }
+                announce_sign_in(&state, cancelled);
             }
         });
     });
+}
+
+fn announce_sign_in(state: &AccountState, cancelled: bool) {
+    if cancelled {
+        // İptal geç kaldı, oturum saklandı: aktarma önerilmez ama hesap değişti.
+        with_pages(|p| p.home_account_changed());
+    } else {
+        state.invoke_signed_in_now();
+    }
 }
 
 /// Google'ın giriş sayfasını ayrı süreçte açar ve dönen oturumu güvenli depoya yazar.
@@ -581,7 +585,7 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
             let cancelled = state.get_cancelling();
             state.set_cancelling(false);
             match result {
-                WebResult::SignedIn => state.invoke_signed_in_now(),
+                WebResult::SignedIn => announce_sign_in(&state, cancelled),
                 WebResult::Cancelled => {}
                 _ if cancelled => {}
                 WebResult::Failed(message) => {
@@ -737,7 +741,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
                 ""
             };
             state.set_message(message.into());
-            with_pages(|p| p.home_account_changed(true));
+            with_pages(|p| p.home_account_changed());
         });
     });
 }
@@ -1228,6 +1232,19 @@ mod tests {
     fn window() -> AppWindow {
         i_slint_backend_testing::init_no_event_loop();
         AppWindow::new().unwrap()
+    }
+
+    #[test]
+    fn late_cancel_does_not_offer_import() {
+        let ui = window();
+        let state = ui.global::<AccountState>();
+        let offers = Rc::new(std::cell::Cell::new(0));
+        let count = offers.clone();
+        state.on_signed_in_now(move || count.set(count.get() + 1));
+        announce_sign_in(&state, true);
+        assert_eq!(offers.get(), 0);
+        announce_sign_in(&state, false);
+        assert_eq!(offers.get(), 1);
     }
 
     fn lists() -> Lists {

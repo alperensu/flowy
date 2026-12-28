@@ -513,19 +513,24 @@ const GATE_COMMITTED: u8 = 2;
 /// Girişte "İptal" ile oturumun güvenli depoya yazılması arasındaki yarış: ikisinden yalnız
 /// biri kazanır. Her giriş kendi kapısını alır.
 #[derive(Debug, Default)]
-pub struct CommitGate(AtomicU8);
+pub struct CommitGate(AtomicU8, tokio::sync::Notify);
 
 impl CommitGate {
     /// Vazgeçer. `false`: oturum yazılmaya çoktan başladı, iptal geç kaldı.
     pub fn cancel(&self) -> bool {
-        self.0
+        let cancelled = self
+            .0
             .compare_exchange(
                 GATE_OPEN,
                 GATE_CANCELLED,
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             )
-            .map_or_else(|state| state == GATE_CANCELLED, |_| true)
+            .map_or_else(|state| state == GATE_CANCELLED, |_| true);
+        if cancelled {
+            self.1.notify_one();
+        }
+        cancelled
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -955,12 +960,21 @@ impl YtMusic {
         gate: &CommitGate,
         validate: impl std::future::Future<Output = ProviderResult<Value>>,
     ) -> ProviderResult<()> {
-        // Kilit tutulurken çıkış ve istemci yenilemesi araya girmez.
-        let _auth = self.auth_lock.lock().await;
-        if gate.is_cancelled() {
+        // Doğrulama ayrı bir istemcide çalışır. İptal, ağ yanıtını beklemeden onu düşürür.
+        let generation = self.auth_gen.load(Ordering::SeqCst);
+        let cookie = tokio::select! {
+            biased;
+            _ = gate.1.notified() => return Err(login_cancelled()),
+            result = validate => result?,
+        };
+        let _auth = tokio::select! {
+            biased;
+            _ = gate.1.notified() => return Err(login_cancelled()),
+            lock = self.auth_lock.lock() => lock,
+        };
+        if generation != self.auth_gen.load(Ordering::SeqCst) {
             return Err(login_cancelled());
         }
-        let cookie = validate.await?;
         self.persist_cookie(cookie, gate)?;
         self.session_expired.store(false, Ordering::SeqCst);
         Ok(())
@@ -1230,6 +1244,24 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_stalled_validation_releases_the_request_immediately() {
+        let (_dir, yt) = yt_with(BOTH);
+        let gate = CommitGate::default();
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            yt.store_cookie(&gate, async {
+                assert!(yt.auth_lock.try_lock().is_ok());
+                assert!(gate.cancel());
+                std::future::pending().await
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err(), login_cancelled());
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
     }
 
     #[tokio::test]
