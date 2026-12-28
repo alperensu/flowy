@@ -522,7 +522,7 @@ pub(super) fn playlists_page_understood(root: &Value) -> bool {
             true
         }
         "content" => {
-            unknown |= !known_renderer(item);
+            unknown |= !item.is_string() && !known_renderer(item);
             true
         }
         // A page that promises more is not a complete answer.
@@ -561,6 +561,10 @@ fn known_renderer(entry: &Value) -> bool {
                         | "richGridRenderer"
                         | "richItemRenderer"
                         | "shelfRenderer"
+                        | "richSectionRenderer"
+                        | "twoColumnRenderer"
+                        | "tvSecondaryNavRenderer"
+                        | "tvSecondaryNavSectionRenderer"
                         | "header"
                         | "metadata"
                 )

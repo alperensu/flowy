@@ -313,7 +313,7 @@ impl Store {
         let Some(name) = name else {
             return Ok(Vec::new());
         };
-        let target = normalize_name(&name);
+        let target = artist_match_name(&name);
         let mut keys = vec![key.to_string()];
         if !target.is_empty() {
             let mut stmt = tx.prepare("SELECT key, name FROM home_hidden_artists")?;
@@ -321,7 +321,7 @@ impl Store {
                 stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             for row in rows {
                 let (k, n) = row?;
-                if k != key && normalize_name(&n) == target {
+                if k != key && artist_match_name(&n) == target {
                     keys.push(k);
                 }
             }
@@ -570,10 +570,11 @@ mod tests {
         // Önce kimliksiz kartta ada göre, sonra kimlikli kartta gizlendi.
         s.hide_artist(None, "Ceza").unwrap();
         s.hide_artist(Some("UC_C"), "CEZA").unwrap();
+        s.hide_artist(Some("UC_T"), "Ceza - Topic").unwrap();
         s.hide_artist(Some("UC_X"), "Başkası").unwrap();
         let mut gone = s.unhide_artist("id:UC_C").unwrap();
         gone.sort();
-        assert_eq!(gone, ["id:UC_C", "name:ceza"]);
+        assert_eq!(gone, ["id:UC_C", "id:UC_T", "name:ceza"]);
         let left: Vec<String> = s
             .hidden_artists()
             .unwrap()
