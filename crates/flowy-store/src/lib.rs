@@ -50,7 +50,8 @@ pub use downloads::{
     LOCAL_COLLECTION_PREFIX,
 };
 pub use home::{
-    HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
+    HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, artist_match_name,
+    hidden_artist_key,
 };
 pub use images::{CachedFile, ImageCache, cached_files, url_hash};
 pub use lan::{

@@ -189,8 +189,8 @@ fn row_track(row: &Value) -> Option<Track> {
     })?;
     let credits: Vec<Value> = runs(1)
         .iter()
-        .chain(runs(2))
-        .take(MAX_ITEMS)
+        .take(MAX_ITEMS * 2)
+        .chain(runs(2).iter().take(MAX_ITEMS))
         .cloned()
         .collect();
     track(
@@ -393,6 +393,17 @@ mod tests {
             ],
             "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]
         }})
+    }
+
+    #[test]
+    fn many_artists_leave_room_for_the_album_column() {
+        let mut entry = row("abcdefghij1");
+        let row = &mut entry["musicResponsiveListItemRenderer"];
+        let runs =
+            &mut row["flexColumns"][1]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"];
+        *runs = Value::Array(vec![artist_run(); MAX_ITEMS * 3]);
+        let track = row_track(row).unwrap();
+        assert_eq!(track.album.unwrap().id, "MPREb_ORNEK");
     }
 
     #[test]

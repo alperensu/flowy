@@ -379,17 +379,11 @@ pub struct ArtistSet {
 }
 
 impl ArtistSet {
-    /// Kitaplıktaki adla eşleştirirken otomatik kanal ekini iki tarafta da çıkar.
-    fn match_name(name: &str) -> String {
-        let name = name.trim();
-        normalize_name(name.strip_suffix(" - Topic").unwrap_or(name))
-    }
-
     pub fn insert(&mut self, id: Option<&str>, name: &str) {
         if let Some(i) = id.map(str::trim).filter(|i| !i.is_empty()) {
             self.ids.insert(i.to_string());
         }
-        let n = Self::match_name(name);
+        let n = flowy_store::artist_match_name(name);
         if !n.is_empty() {
             self.names.insert(n);
         }
@@ -401,7 +395,7 @@ impl ArtistSet {
         {
             return true;
         }
-        let n = Self::match_name(name);
+        let n = flowy_store::artist_match_name(name);
         !n.is_empty() && self.names.contains(&n)
     }
 

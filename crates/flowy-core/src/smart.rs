@@ -449,6 +449,10 @@ pub fn hidden_artist_set(rows: &[flowy_store::HiddenArtist]) -> HashSet<String> 
     let mut set = HashSet::new();
     for h in rows {
         set.insert(h.key.clone());
+        let name = flowy_store::artist_match_name(&h.name);
+        if !name.is_empty() {
+            set.insert(format!("name:{name}"));
+        }
         if let Some(k) = hidden_artist_key(None, &h.name) {
             set.insert(k);
         }
@@ -463,6 +467,7 @@ pub fn artist_hidden(t: &Track, hidden: &HashSet<String>) -> bool {
         && t.artists.iter().any(|a| {
             hidden_artist_key(a.id.as_deref(), &a.name).is_some_and(|k| hidden.contains(&k))
                 || hidden_artist_key(None, &a.name).is_some_and(|k| hidden.contains(&k))
+                || hidden.contains(&format!("name:{}", flowy_store::artist_match_name(&a.name)))
         })
 }
 
@@ -791,6 +796,28 @@ mod tests {
             );
             let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
             assert_eq!(ids, ["good"]);
+        }
+    }
+
+    #[test]
+    fn hidden_topic_artists_match_in_both_directions() {
+        for (stored, candidate) in [(" X - Topic ", "X"), ("X", "X - Topic")] {
+            let hidden = hidden_artist_set(&[flowy_store::HiddenArtist {
+                key: hidden_artist_key(Some("UC1"), stored).unwrap(),
+                id: Some("UC1".into()),
+                name: stored.into(),
+                hidden_at: 0,
+            }]);
+            let track = tk("blocked", Some("UC2"), candidate);
+            assert!(artist_hidden(&track, &hidden));
+            assert!(!artist_hidden(
+                &tk("other", None, "X - Topic Canlı"),
+                &hidden
+            ));
+            assert!(
+                filter_recommendations(vec![vec![track]], &[], &hidden, &mut HashSet::new())
+                    .is_empty()
+            );
         }
     }
 

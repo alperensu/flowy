@@ -904,6 +904,10 @@ async fn no_playlists_needs_positive_evidence() {
             {"itemSectionRenderer":{"contents":[]}},
             {"itemSectionRenderer":{"contents":[{"playlistCardRenderer":{}}]}}
         ]}}}),
+        json!({"contents":{"sectionListRenderer":{"contents":[
+            {"itemSectionRenderer":{"contents":[]}},
+            {"richItemRenderer":{"content":{"playlistCardRenderer":{}}}}
+        ]}}}),
         json!({"contents":{"gridRenderer":{"items":[
             {"messageRenderer":{}}, {"gridShowRenderer":{}}
         ]}}}),

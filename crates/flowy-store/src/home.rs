@@ -51,6 +51,12 @@ fn cap(s: &str) -> String {
     s.chars().take(MAX_TEXT_CHARS).collect()
 }
 
+/// Otomatik kanal ekini iki tarafta da çıkararak sanatçı adlarını eşleştirir.
+pub fn artist_match_name(name: &str) -> String {
+    let name = name.trim();
+    normalize_name(name.strip_suffix(TOPIC_SUFFIX).unwrap_or(name))
+}
+
 /// Sanatçının ana sayfa kimliği: kimlik varsa `id:`, yoksa normalleştirilmiş ad.
 pub fn hidden_artist_key(id: Option<&str>, name: &str) -> Option<String> {
     match id.map(str::trim).filter(|i| !i.is_empty()) {

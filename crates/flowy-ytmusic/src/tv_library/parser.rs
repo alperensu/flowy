@@ -514,31 +514,15 @@ pub(super) fn playlists_page_understood(root: &Value) -> bool {
         "richItemRenderer" => true,
         // Boş bir bölüm, yanındaki tanınmayan öğenin de boş olduğunu göstermez.
         "contents" | "items" => {
-            unknown |= item.as_array().into_iter().flatten().any(|entry| {
-                !entry.as_object().is_some_and(|fields| {
-                    !fields.is_empty()
-                        && fields.keys().all(|key| {
-                            matches!(
-                                key.as_str(),
-                                "messageRenderer"
-                                    | "tileRenderer"
-                                    | "gridPlaylistRenderer"
-                                    | "playlistRenderer"
-                                    | "compactPlaylistRenderer"
-                                    | "lockupViewModel"
-                                    | "sectionListRenderer"
-                                    | "itemSectionRenderer"
-                                    | "gridRenderer"
-                                    | "horizontalListRenderer"
-                                    | "richGridRenderer"
-                                    | "richItemRenderer"
-                                    | "shelfRenderer"
-                                    | "header"
-                                    | "metadata"
-                            )
-                        })
-                })
-            });
+            unknown |= item
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| !known_renderer(entry));
+            true
+        }
+        "content" => {
+            unknown |= !known_renderer(item);
             true
         }
         // A page that promises more is not a complete answer.
@@ -554,6 +538,32 @@ pub(super) fn playlists_page_understood(root: &Value) -> bool {
         }
     });
     !unknown && (known || empty)
+}
+
+fn known_renderer(entry: &Value) -> bool {
+    entry.as_object().is_some_and(|fields| {
+        !fields.is_empty()
+            && fields.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "messageRenderer"
+                        | "tileRenderer"
+                        | "gridPlaylistRenderer"
+                        | "playlistRenderer"
+                        | "compactPlaylistRenderer"
+                        | "lockupViewModel"
+                        | "sectionListRenderer"
+                        | "itemSectionRenderer"
+                        | "gridRenderer"
+                        | "horizontalListRenderer"
+                        | "richGridRenderer"
+                        | "richItemRenderer"
+                        | "shelfRenderer"
+                        | "header"
+                        | "metadata"
+                )
+            })
+    })
 }
 
 fn has_key(root: &Value, keys: &[&str]) -> bool {
