@@ -861,15 +861,15 @@ fn connections_are_capped() {
     let fx = Fixture::new();
     fx.start();
     let addr = fx.host.local_addr().unwrap();
-    // Tek adres havuzun yarısını alabilir (16'nın 8'i).
-    let held: Vec<TcpStream> = (0..8).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    // Tek adres havuzun tamamını alamaz (16'nın en çok 12'si).
+    let held: Vec<TcpStream> = (0..12).map(|_| TcpStream::connect(addr).unwrap()).collect();
     std::thread::sleep(Duration::from_millis(300));
     let mut extra = TcpStream::connect(addr).unwrap();
     extra
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     let mut b = [0u8; 1];
-    // The 9th connection from this address is closed at once.
+    // The 13th connection from this address is closed at once.
     match extra.read(&mut b) {
         Ok(0) | Err(_) => {}
         Ok(_) => panic!("beklenmeyen veri"),
