@@ -439,10 +439,11 @@ component EqBand inherits Rectangle {
 component AccountBlock inherits VerticalLayout {
     spacing: 6px;
     property <bool> library-open: AccountLibraryState.open;
+    // Aktarma penceresi kapanınca odağı görünür düğmeye döndürür.
+    property <int> focus-tick;
     changed library-open => {
         if !self.library-open {
-            if AccountState.signed-in { library-opener.take-focus(); }
-            else { login-button.take-focus(); }
+            root.focus-tick += 1;
         }
     }
     if !Phone.active: Text {
@@ -460,9 +461,9 @@ component AccountBlock inherits VerticalLayout {
             AccountState.signed-in ? @tr("Giriş yapıldı") :
             AccountState.signing-in ? AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") :
             @tr("YouTube hesabını Flowy’ye bağla.");
-        login-button := AccountButton {
-            visible: !AccountState.signed-in && !AccountState.signing-in;
-            enabled: self.visible;
+        if !AccountState.signed-in && !AccountState.signing-in: AccountButton {
+            property <int> tick: root.focus-tick;
+            changed tick => { self.take-focus(); }
             text: AccountState.web-available ? @tr("YouTube Music ile giriş") : @tr("YouTube ile giriş yap");
             primary: true;
             clicked => {
@@ -550,11 +551,12 @@ component AccountBlock inherits VerticalLayout {
             }
         }
     }
-    Row {
-        visible: AccountState.signed-in && !AccountState.signing-out;
+    if AccountState.signed-in && !AccountState.signing-out: Row {
         label: @tr("Kitaplıktan aktar");
         hint: @tr("YouTube Music listelerini Flowy’ye kopyala.");
-        library-opener := AccountButton {
+        AccountButton {
+            property <int> tick: root.focus-tick;
+            changed tick => { self.take-focus(); }
             text: @tr("Hesabımdaki listeler");
             clicked => { AccountState.show-library(); }
         }
