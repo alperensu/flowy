@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use crate::auth::{CACHE_FILE, KeyringStorage, SecretStore};
 use crate::mapping::map_error;
 use crate::visitors::StreamSource;
+use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult};
 use rustypipe::client::{RustyPipe, RustyPipeQuery};
 use rustypipe::param::{Country, Language};
 
@@ -44,6 +45,9 @@ pub fn normalize_query(q: &str) -> Option<String> {
     Some(q.chars().take(MAX_QUERY_CHARS).collect())
 }
 
+/// Kopyaları hâlâ kullanılıyor olabilecek en çok eski örnek.
+const MAX_REPLACED: usize = 8;
+
 /// rustypipe üzerinde çalışan YouTube Music istemcisi.
 pub struct YtMusic {
     /// Çıkışta yeni (belirteçsiz) bir örnekle değiştirilir.
@@ -62,6 +66,10 @@ pub struct YtMusic {
     pub(crate) auth_lock: tokio::sync::Mutex<()>,
     #[cfg(test)]
     pub(crate) fail_prepare: AtomicBool,
+    #[cfg(test)]
+    pub(crate) tv_reply: Mutex<Option<serde_json::Value>>,
+    /// Yerine yenisi kurulan örnekler; süren görevler kopyalarını tutuyor olabilir.
+    replaced: Mutex<Vec<RustyPipe>>,
     /// Ziyaretçi kimliği, düğüm hafızası ve verilen akış adresleri.
     pub(crate) source: Arc<StreamSource>,
     locale: (Country, Language),
@@ -152,6 +160,9 @@ impl YtMusic {
             auth_lock: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             fail_prepare: AtomicBool::new(false),
+            #[cfg(test)]
+            tv_reply: Mutex::new(None),
+            replaced: Mutex::new(Vec::new()),
             source: Arc::new(StreamSource::new()),
             locale,
             region,
@@ -220,12 +231,43 @@ impl YtMusic {
 
     /// Yeni örneği devreye alır; eski deposu kapatılır (artık yazmaz).
     pub(crate) fn install_rustypipe(&self, rp: RustyPipe, storage: KeyringStorage) {
-        *self.rp.write().unwrap_or_else(|e| e.into_inner()) = rp;
+        let previous =
+            std::mem::replace(&mut *self.rp.write().unwrap_or_else(|e| e.into_inner()), rp);
+        {
+            let mut replaced = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
+            if replaced.len() >= MAX_REPLACED {
+                replaced.remove(0);
+            }
+            replaced.push(previous);
+        }
         let old = std::mem::replace(
             &mut *self.storage.lock().unwrap_or_else(|e| e.into_inner()),
             storage,
         );
         old.close();
+    }
+
+    /// Eski örneklerin belirtecini ve çerezini yerelde düşürür.
+    pub(crate) fn forget_replaced_clients(&self) {
+        let replaced =
+            std::mem::take(&mut *self.replaced.lock().unwrap_or_else(|e| e.into_inner()));
+        for rp in replaced {
+            rp.user_auth_forget();
+        }
+    }
+
+    /// Hesaba bağlı, birden çok istekli iş başlarken alınır.
+    pub(crate) fn session_generation(&self) -> u64 {
+        self.auth_gen.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Arada çıkış yapıldıysa işi bırak.
+    pub(crate) fn check_session(&self, generation: u64) -> ProviderResult<()> {
+        if self.session_generation() == generation {
+            Ok(())
+        } else {
+            Err(ProviderError::new(ErrorKind::Auth, "oturum değişti"))
+        }
     }
 
     /// Çıkışta hesaba bağlı bellek durumunu (ziyaretçi verisi, düğüm hafızası) temizler.

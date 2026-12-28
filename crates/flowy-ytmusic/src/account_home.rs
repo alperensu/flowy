@@ -29,10 +29,12 @@ impl YtMusic {
     /// Hesabın ana sayfa rafları. Devam sayfası alınamazsa eldekiler döner; oturum artık
     /// geçerli değilse (YouTube herkese açık sayfayı verir) boş.
     pub(crate) async fn account_home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        let session = self.session_generation();
         let q = self.query().authenticated();
         let mut shelves: Vec<HomeShelf> = Vec::new();
         let mut body = json!({ "browseId": "FEmusic_home" });
         for page in 0..MAX_PAGES {
+            self.check_session(session)?;
             let fetched = with_timeout(
                 HOME_TIMEOUT,
                 self.guard(async {
@@ -58,6 +60,7 @@ impl YtMusic {
                 _ => break,
             }
         }
+        self.check_session(session)?;
         Ok(shelves)
     }
 }

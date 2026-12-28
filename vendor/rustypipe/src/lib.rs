@@ -39,13 +39,18 @@ pub async fn read_text(mut response: reqwest::Response) -> Result<String, error:
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8(bytes)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Ok(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_string(),
+        None => text,
+    })
 }
 
+#[doc(hidden)]
 /// Flowy: aynı sınırla okunan JSON. Ayrıştırma hatası gövdeden değer (belirteç)
 /// taşımasın diye sabit metin döner.
-pub(crate) async fn read_json<T: serde::de::DeserializeOwned>(
+pub async fn read_json<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T, error::Error> {
     serde_json::from_str(&read_text(response).await?)

@@ -15,5 +15,10 @@ Değerlendirilen yollar:
 - Paketi yamalamak (seçilen, en küçük yol): gövde okuma noktaları `src/lib.rs` içindeki
   `read_text` / `read_json` işlevlerine yönlendirildi.
 
-Açılmış gövde 8 MiB ile sınırlıdır. Değişen dosyalar: `src/lib.rs`, `src/client/mod.rs`,
+Açılmış gövde 8 MiB ile sınırlıdır; baştaki UTF-8 BOM atılır. Değişen dosyalar: `src/lib.rs`, `src/client/mod.rs`,
 `src/deobfuscate.rs`, `src/util/visitor_data.rs`. Sürüm yükseltilirken bu yama taşınmalı.
+
+## Yerel kimlik temizliği
+
+`user_auth_forget`: çıkışta, eski örneğin kopyalarındaki belirteç ve çerez sunucu iptalinden
+bağımsız olarak bellekten düşürülür.

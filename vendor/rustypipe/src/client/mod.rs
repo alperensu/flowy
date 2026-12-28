@@ -1505,6 +1505,13 @@ impl RustyPipe {
         Ok(())
     }
 
+    /// Flowy: çıkışta, bu örneğin kopyalarını tutan görevler de kimliksiz kalsın.
+    /// Yalnız belleği temizler; depoya yazmaz, sunucuya gitmez.
+    pub fn user_auth_forget(&self) {
+        *self.inner.cache.oauth_token.write().unwrap() = None;
+        *self.inner.cache.auth_cookie.write().unwrap() = None;
+    }
+
     /// Remove the stored OAuth token from the cache
     async fn user_auth_remove_token(&self) {
         {
