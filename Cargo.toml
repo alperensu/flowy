@@ -39,3 +39,6 @@ uuid = { version = "1", features = ["v4"] }
 # Bkz. vendor/rquickjs-sys/ANDROID.md
 [patch.crates-io]
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
+# Windows: Skia'nın çok örnekli (MSAA) yol atlası bazı ekran kartı sürücülerinde boş kalıyor; simgeler
+# ve dönen kapaklar çizilmiyor. Bkz. vendor/i-slint-renderer-skia/FLOWY.md
+i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
