@@ -97,11 +97,34 @@ fn latin_lyrics_open_no_dictionary() {
         &lines,
         || panic!("Japanese dictionary opened"),
         || panic!("Chinese dictionary opened"),
-    );
+        || false,
+    )
+    .unwrap();
     assert!(out.iter().all(String::is_empty));
     for line in ["空", "カ", "나", "ｶ", "\u{1100}"] {
         assert!(has_reading(line), "{line}");
     }
+}
+
+#[test]
+fn repeated_lines_stop_at_the_song_limit_and_keep_their_rows() {
+    let lines = vec!["가".repeat(1_000); SONG_LIMIT / 1_000 + 2];
+    let out = read(&lines);
+    assert_eq!(out.len(), lines.len());
+    assert!(!out[SONG_LIMIT / 1_000 - 1].is_empty());
+    assert!(out[SONG_LIMIT / 1_000..].iter().all(String::is_empty));
+}
+
+#[test]
+fn cancellation_interrupts_a_japanese_line_between_chunks() {
+    let dictionary = japanese::Dictionary::open().unwrap();
+    let checks = std::cell::Cell::new(0);
+    let out = japanese_line(&dictionary, &"あ".repeat(LONGEST * 3), &|| {
+        checks.set(checks.get() + 1);
+        checks.get() == 2
+    });
+    assert!(out.is_none());
+    assert_eq!(checks.get(), 2);
 }
 
 #[test]
@@ -199,5 +222,5 @@ fn damaged_chinese_data_is_rejected_without_a_panic() {
     }
     // Without a dictionary the lines simply have no reading.
     let lines = ["春天".to_string()];
-    assert_eq!(read_with(&lines, || None, || None), [""]);
+    assert_eq!(read_with(&lines, || None, || None, || false).unwrap(), [""]);
 }

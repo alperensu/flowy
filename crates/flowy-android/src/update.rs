@@ -74,27 +74,34 @@ impl Platform for Update {
         self.flag("openInstallSettings")
     }
 
-    fn verify_apk(&self, path: &Path) -> ApkCheck {
-        let code = self
-            .call(|env, cls| {
-                let p = env.new_string(path.to_string_lossy())?;
-                env.call_static_method(
+    fn verify_apk(&self, path: &Path) -> Result<String, ApkCheck> {
+        self.call(|env, cls| {
+            let p = env.new_string(path.to_string_lossy())?;
+            let version = env.new_object_array(1, "java/lang/String", JObject::null())?;
+            let code = env
+                .call_static_method(
                     cls,
                     "verify",
-                    "(Ljava/lang/String;)I",
-                    &[JValue::Object(&p)],
+                    "(Ljava/lang/String;[Ljava/lang/String;)I",
+                    &[JValue::Object(&p), JValue::Object(&version)],
                 )?
-                .i()
+                .i()?;
+            Ok(match code {
+                0 => {
+                    let name = env.get_object_array_element(&version, 0)?;
+                    if name.is_null() {
+                        return Ok(Err(ApkCheck::Unreadable));
+                    }
+                    Ok(env.get_string(&JString::from(name))?.into())
+                }
+                2 => Err(ApkCheck::WrongPackage),
+                3 => Err(ApkCheck::WrongSignature),
+                4 => Err(ApkCheck::NotNewer),
+                5 => Err(ApkCheck::SignatureUnreadable),
+                _ => Err(ApkCheck::Unreadable),
             })
-            .unwrap_or(1);
-        match code {
-            0 => ApkCheck::Ok,
-            2 => ApkCheck::WrongPackage,
-            3 => ApkCheck::WrongSignature,
-            4 => ApkCheck::NotNewer,
-            5 => ApkCheck::SignatureUnreadable,
-            _ => ApkCheck::Unreadable,
-        }
+        })
+        .unwrap_or(Err(ApkCheck::Unreadable))
     }
 
     fn install(&self, path: &Path, title: &str, text: &str) -> Result<i32, String> {
