@@ -237,10 +237,9 @@ pub(crate) struct Core {
     /// Son okuma geçici bir anahtar deposu hatasıyla bitti (girdi yok değil). Bu durumda
     /// hiçbir girdi silinmez.
     read_failed: bool,
+    // Yalnız doğrulanmış bir okumadan sonra temizlenebilecek parçalar.
+    orphans: Option<std::ops::RangeInclusive<usize>>,
 }
-
-/// Okuma sonucu: `Ok(None)` girdi gerçekten yok (veya tanınmayan biçim), `Err` geçici hata.
-type RawRead = Result<Option<Vec<u8>>, ()>;
 
 fn secret_or(r: keyring::Result<Vec<u8>>) -> Result<Option<Vec<u8>>, ()> {
     match r {
@@ -264,17 +263,13 @@ impl Core {
         self.extras.get(i - 1)
     }
 
-    /// Ham gizli bayt dizisini (parçalar birleşik) okur. Girdi yoksa veya biçim bozuksa
-    /// `Ok(None)`; anahtar deposu geçici olarak okunamazsa `Err`.
-    fn read_raw(&mut self) -> RawRead {
-        let Some(base) = secret_or(self.base.get_secret())? else {
-            return Ok(None);
-        };
+    /// Parçaları birleştirir. Bozuk manifest veya eksik parça, ana girdinin yokluğu değildir.
+    fn read_raw(&mut self, base: Vec<u8>) -> Result<Option<(Vec<u8>, usize)>, ()> {
         let Some((slot, rest)) = MANIFESTS.iter().enumerate().find_map(|(slot, prefix)| {
             base.strip_prefix(prefix.as_bytes())
                 .map(|rest| (slot, rest))
         }) else {
-            return Ok(Some(base)); // manifestsiz düz JSON
+            return Ok(Some((base, 0))); // manifestsiz düz JSON
         };
         let Some(nl) = rest.iter().position(|b| *b == b'\n') else {
             return Ok(None);
@@ -296,7 +291,7 @@ impl Core {
                 None => return Ok(None),
             }
         }
-        Ok(Some(data))
+        Ok(Some((data, slot)))
     }
 
     /// Ana girdi var, manifestsiz ve JSON olarak da ayrıştırılamıyor mu?
@@ -316,7 +311,16 @@ impl Core {
         if self.suppressed {
             return Map::new();
         }
-        let raw = match self.read_raw() {
+        self.orphans = None;
+        let record = match secret_or(self.base.get_secret()) {
+            Ok(None) => {
+                self.orphans = Some(1..=2 * EXTRA_COUNT);
+                Ok(None)
+            }
+            Ok(Some(base)) => self.read_raw(base),
+            Err(()) => Err(()),
+        };
+        let (raw, slot) = match record {
             Err(()) => {
                 // Geçici hata: bilinen son oturum korunur (yeni istemci kimliksiz kalıp
                 // sonraki önbellek yazımında oturumu kalıcı silmesin).
@@ -328,13 +332,15 @@ impl Core {
                 self.cache.clear();
                 return Map::new();
             }
-            Ok(Some(raw)) => {
+            Ok(Some(record)) => {
                 self.read_failed = false;
-                raw
+                record
             }
         };
         let mut out = Map::new();
         if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&raw) {
+            let offset = (1 - slot) * EXTRA_COUNT;
+            self.orphans = Some(offset + 1..=offset + EXTRA_COUNT);
             for k in SECRET_KEYS {
                 if let Some(v) = m.get(k)
                     && !v.is_null()
@@ -364,6 +370,7 @@ impl Core {
     }
 
     fn save(&mut self, secrets: &Map<String, Value>) -> Result<(), SaveError> {
+        self.orphans = None;
         if self.suppressed {
             return Err(SaveError::Failed);
         }
@@ -399,7 +406,7 @@ impl Core {
                 && matches!(secret_or(self.base.get_secret()), Ok(None))
                 && self.write_base(&previous).is_err()
             {
-                self.suppressed = !self.delete();
+                self.delete();
                 return Err(SaveError::SessionLost);
             }
             return Err(SaveError::Failed);
@@ -421,14 +428,17 @@ impl Core {
 
     /// Tüm parçaları ve ana girdiyi siler; zaten yoksa başarılı.
     fn delete(&mut self) -> bool {
-        let mut ok = true;
+        self.orphans = None;
+        let mut ok = no_entry_ok(self.base.delete_credential());
+        if !ok {
+            self.suppressed = !matches!(secret_or(self.base.get_secret()), Ok(None));
+        }
         for i in 1..=2 * EXTRA_COUNT {
             match self.extra(i) {
                 Some(e) => ok &= no_entry_ok(e.delete_credential()),
                 None => ok = false,
             }
         }
-        ok &= no_entry_ok(self.base.delete_credential());
         self.had_secrets = false;
         self.cache.clear();
         ok
@@ -436,7 +446,8 @@ impl Core {
 }
 
 pub(crate) struct SecretStore {
-    core: Mutex<Core>,
+    core: Arc<Mutex<Core>>,
+    system: bool,
     playback: AtomicBool,
     library: AtomicBool,
     last_save: AtomicU8,
@@ -445,7 +456,7 @@ pub(crate) struct SecretStore {
 impl SecretStore {
     pub(crate) fn new(entry: keyring::Entry) -> Self {
         Self {
-            core: Mutex::new(Core {
+            core: Arc::new(Mutex::new(Core {
                 base: entry,
                 #[cfg(test)]
                 fail_base_writes: false,
@@ -454,7 +465,9 @@ impl SecretStore {
                 had_secrets: false,
                 cache: Map::new(),
                 read_failed: false,
-            }),
+                orphans: None,
+            })),
+            system: false,
             playback: AtomicBool::new(false),
             library: AtomicBool::new(false),
             last_save: AtomicU8::new(SAVE_NONE),
@@ -464,7 +477,10 @@ impl SecretStore {
     /// Varsayılan (işletim sistemi) girdisi; servis "Flowy", hesap "ytmusic".
     pub(crate) fn system() -> ProviderResult<Self> {
         keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-            .map(Self::new)
+            .map(|entry| Self {
+                system: true,
+                ..Self::new(entry)
+            })
             .map_err(|_| keyring_err())
     }
 
@@ -481,9 +497,29 @@ impl SecretStore {
 
     /// Anahtar deposunu okur ve yetenekleri günceller.
     pub(crate) fn refresh(&self) -> Map<String, Value> {
-        let m = self.lock().load();
+        static SWEPT: AtomicBool = AtomicBool::new(false);
+        let mut core = self.lock();
+        let m = core.load();
+        if self.system && let Some(indices) = core.orphans.clone()
+            && !SWEPT.swap(true, Ordering::SeqCst)
+        {
+            // Başlangıçta ve arayüzde anahtar deposunun toplu silmesini bekleme.
+            let shared = self.core.clone();
+            let _ = std::thread::Builder::new().spawn(move || Self::sweep(&shared, indices));
+        }
         self.set_caps(&m);
         m
+    }
+
+    fn sweep(shared: &Mutex<Core>, indices: std::ops::RangeInclusive<usize>) {
+        for i in indices {
+            let mut core = shared.lock().unwrap_or_else(|e| e.into_inner());
+            // Arada yazım veya başka bir okuma olduysa etkin parçaya dokunma.
+            if !core.orphans.as_ref().is_some_and(|range| range.contains(&i)) {
+                break;
+            }
+            core.clear_extras(0, std::iter::once(i));
+        }
     }
 
     #[cfg(test)]
@@ -682,15 +718,11 @@ impl KeyringStorage {
         self.0.closed.store(true, Ordering::SeqCst);
     }
 
-    /// Kilit altında kapatıp anahtar deposunu siler; silinemezse gizli veri süreç boyunca
-    /// bastırılır. Silme başarılıysa `true`.
+    /// Kilit altında kapatıp anahtar deposunu siler. Silme başarılıysa `true`.
     pub(crate) fn close_and_delete(&self) -> bool {
         let mut g = self.0.secrets.lock();
         self.0.closed.store(true, Ordering::SeqCst);
         let ok = g.delete();
-        if !ok {
-            g.suppressed = true;
-        }
         drop(g);
         self.0.secrets.set_caps(&Map::new());
         ok
@@ -1084,7 +1116,7 @@ impl YtMusic {
     /// Oturumu kapatır: OAuth belirteci VE çerez anahtar deposundan silinir, bellekteki
     /// rustypipe örneği belirteçsiz yenisiyle değiştirilir, ziyaretçi verisi ve düğüm
     /// hafızası temizlenir, belirteç sunucuda en iyi çabayla iptal edilir. Anahtar
-    /// deposu silinemezse `Err` döner ve gizli veri süreç boyunca bastırılır. Uygulama
+    /// deposu silinemezse `Err` döner. Ana girdi kaldıysa gizli veri bastırılır. Uygulama
     /// ayrıca `Store::cache_clear()` çağırmalıdır.
     pub async fn logout(&self) -> ProviderResult<()> {
         let _auth = self.auth_lock.lock().await;
@@ -1259,11 +1291,10 @@ mod tests {
         e.set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
             .unwrap();
         let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
-        // Silme hatası simülasyonu: ek parça girdisine sahte hata yükle.
+        // Silme hatası simülasyonu: ana girdiye sahte hata yükle.
         {
-            let mut g = yt.secrets.lock();
-            let extra = g.extra(1).unwrap();
-            extra
+            let g = yt.secrets.lock();
+            g.base
                 .get_credential()
                 .downcast_ref::<keyring::mock::MockCredential>()
                 .unwrap()
@@ -1393,6 +1424,74 @@ mod tests {
         assert_eq!(yt.secrets.refresh(), previous);
         let caps = yt.capabilities();
         assert!(caps.library && caps.authenticated_playback);
+    }
+
+    #[test]
+    fn sweep_only_clears_proven_orphans() {
+        let st = SecretStore::new(entry());
+        let mut g = st.lock();
+        for i in [1, EXTRA_COUNT + 1] {
+            g.extra(i).unwrap().set_secret(b"eski").unwrap();
+        }
+        g.base
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        g.load();
+        assert!(g.orphans.is_none());
+        g.base.set_secret(b"FS1:3\n").unwrap();
+        g.load();
+        assert!(g.orphans.is_none());
+        g.base.delete_credential().unwrap();
+        g.load();
+        let indices = g.orphans.clone().unwrap();
+        drop(g);
+        SecretStore::sweep(&st.core, indices);
+        let mut g = st.lock();
+        for i in [1, EXTRA_COUNT + 1] {
+            assert!(matches!(g.extra(i).unwrap().get_secret(), Err(keyring::Error::NoEntry)));
+        }
+        let active = big_secrets(4500);
+        g.save(&active).unwrap();
+        g.extra(EXTRA_COUNT + 1).unwrap().set_secret(b"eski").unwrap();
+        assert_eq!(g.load(), active);
+        let indices = g.orphans.clone().unwrap();
+        drop(g);
+        SecretStore::sweep(&st.core, indices);
+        let mut g = st.lock();
+        assert_eq!(g.load(), active);
+        assert!(matches!(g.extra(EXTRA_COUNT + 1).unwrap().get_secret(), Err(keyring::Error::NoEntry)));
+        let indices = g.orphans.clone().unwrap();
+        g.save(&active).unwrap();
+        drop(g);
+        SecretStore::sweep(&st.core, indices);
+        assert_eq!(st.refresh(), active);
+    }
+
+    #[test]
+    fn orphan_delete_error_does_not_block_next_login() {
+        let st = SecretStore::new(entry());
+        let mut g = st.lock();
+        g.save(&big_secrets(4500)).unwrap();
+        g.extra(1).unwrap()
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        g.fail_base_writes = true;
+        assert!(matches!(g.save(&big_secrets(10)), Err(SaveError::SessionLost)));
+        assert!(!g.suppressed);
+        g.fail_base_writes = false;
+        g.save(&big_secrets(10)).unwrap();
+        g.extra(1).unwrap()
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        assert!(!g.delete());
+        assert!(matches!(g.base.get_secret(), Err(keyring::Error::NoEntry)));
+        assert!(!g.suppressed);
     }
 
     #[test]
