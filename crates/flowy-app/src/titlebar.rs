@@ -203,12 +203,13 @@ mod imp {
         TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetClientRect, HTCAPTION, HTCLIENT,
-        HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
-        SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-        WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-        WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE, WNDPROC,
+        CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetClientRect, GetWindowRect, HTCAPTION,
+        HTCLIENT, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS,
+        SET_WINDOW_POS_FLAGS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST,
+        WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+        WM_SIZE, WNDPROC,
     };
 
     static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
@@ -220,6 +221,8 @@ mod imp {
     thread_local! {
         static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
         static NOTIFY: RefCell<Option<std::rc::Rc<Notify>>> = const { RefCell::new(None) };
+        /// Süren yüzey tazelemesi: (asıl dış boy, geçici dış boy).
+        static NUDGE: Cell<Option<((i32, i32), (i32, i32))>> = const { Cell::new(None) };
     }
 
     fn notify(hwnd: HWND) {
@@ -414,31 +417,85 @@ mod imp {
             .flatten()
     }
 
+    /// Çerçeveyi yeniden hesaplatır (WM_NCCALCSIZE). Dış boy aynı kalırken istemci alanı
+    /// değiştiyse çizim yüzeyi de yeni boya geçirilir.
     fn refresh_frame(hwnd: HWND) -> std::io::Result<()> {
-        // SAFETY: geçerli tutamaç, bayraklar boyut ve konumu korur.
-        let ok = unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED
-                    | SWP_NOMOVE
-                    | SWP_NOSIZE
-                    | SWP_NOZORDER
-                    | SWP_NOOWNERZORDER
-                    | SWP_NOACTIVATE,
-            )
-        };
-        if ok == 0 {
+        let before = client_size(hwnd);
+        set_window_pos(hwnd, None, SWP_FRAMECHANGED)?;
+        if client_size(hwnd) != before {
+            nudge_surface(hwnd);
+        }
+        Ok(())
+    }
+
+    /// `size` yoksa boy korunur. Konum, sıra ve odak hiç değişmez.
+    fn set_window_pos(
+        hwnd: HWND,
+        size: Option<(i32, i32)>,
+        flags: SET_WINDOW_POS_FLAGS,
+    ) -> std::io::Result<()> {
+        let (w, h) = size.unwrap_or_default();
+        let keep_size = if size.is_none() { SWP_NOSIZE } else { 0 };
+        let flags =
+            flags | keep_size | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+        // SAFETY: tutamaç geçersizse çağrı yalnız hata döndürür.
+        if unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, w, h, flags) } == 0 {
             return Err(std::io::Error::other(format!(
                 "SetWindowPos: {}",
                 std::io::Error::last_os_error()
             )));
         }
         Ok(())
+    }
+
+    fn client_size(hwnd: HWND) -> Option<(i32, i32)> {
+        let mut rc = RECT::default();
+        // SAFETY: geçerli yerel yapı.
+        (unsafe { GetClientRect(hwnd, &mut rc) } != 0).then_some((rc.right, rc.bottom))
+    }
+
+    fn outer_size(hwnd: HWND) -> Option<(i32, i32)> {
+        let mut rc = RECT::default();
+        // SAFETY: geçerli yerel yapı.
+        (unsafe { GetWindowRect(hwnd, &mut rc) } != 0)
+            .then_some((rc.right - rc.left, rc.bottom - rc.top))
+    }
+
+    /// WGL'de yüzeyi yeniden boyutlandıran bir çağrı yoktur; boyu sürücü izler. Bazı sürücüler
+    /// (Mesa) dış boy aynı kaldıysa (`SWP_NOSIZE`) istemci alanının büyüdüğünü görmez: içerik
+    /// başlık çubuğu kadar yukarıda çizilir, tıklama alanı yerinde kalır. Dış boy bir piksel
+    /// değiştirilip birkaç kare sonra geri alınır; ikisi de gerçek boyut değişimidir.
+    fn nudge_surface(hwnd: HWND) {
+        if NUDGE.with(Cell::get).is_some() {
+            return finish_nudge(hwnd);
+        }
+        let Some((w, h)) = outer_size(hwnd) else {
+            return;
+        };
+        // Büyütülmüş ya da sınır boydaki pencere bir yönde değişmeyebilir.
+        for dh in [1, -1] {
+            if set_window_pos(hwnd, Some((w, h + dh)), 0).is_err() {
+                return;
+            }
+            let Some(now) = outer_size(hwnd).filter(|now| *now != (w, h)) else {
+                continue;
+            };
+            NUDGE.with(|n| n.set(Some(((w, h), now))));
+            slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+                finish_nudge(hwnd);
+            });
+            return;
+        }
+    }
+
+    /// Arada pencereyi kullanıcı boyutlandırdıysa onun boyu kalır.
+    fn finish_nudge(hwnd: HWND) {
+        if let Some((original, nudged)) = NUDGE.with(Cell::take)
+            && outer_size(hwnd) == Some(nudged)
+            && let Err(e) = set_window_pos(hwnd, Some(original), 0)
+        {
+            crate::warn(format!("pencere boyu geri alınamadı: {e}"));
+        }
     }
 
     fn replace_proc(hwnd: HWND, proc: isize) -> std::io::Result<isize> {
