@@ -8,7 +8,8 @@ crates.io paketinin kaynak kodu, manifesti, README ve lisansı. Paket SHA-256 de
 `raw` hazır metin döndürür; istemci oluşturucusu yanıt gövdesini araya girip sınırlayamaz.
 Değerlendirilen yollar:
 
-- reqwest istemcisini dışarıdan sarmak: oluşturucu buna izin vermiyor.
+- Dışarıdan istemci ayarı vermek: `build_with_client` yalnız reqwest `ClientBuilder` alır;
+  onda yanıt gövdesini sınırlayan bir ayar ya da ara katman yok.
 - `raw` çağrılarını kendi istemcimizle yapmak: oturum başlıklarını ve istek gövdesini
   yeniden üretmek gerekir; rustypipe'ın kendi içindeki okumalar yine sınırsız kalır.
 - Paketi yamalamak (seçilen, en küçük yol): gövde okuma noktaları `src/lib.rs` içindeki
