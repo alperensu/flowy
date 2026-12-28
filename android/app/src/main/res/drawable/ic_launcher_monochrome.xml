@@ -1,25 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- assets/brand/source/build.py üretir; elle düzenlenmez. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:scaleX="0.14"
-        android:scaleY="0.14"
-        android:translateX="18.3"
-        android:translateY="18.3">
-        <path
-            android:pathData="M219.9 396 V201.2 A85.1 85.1 0 0 1 390.2 201.2 A37.5 37.5 0 0 1 333.9 233.7"
-            android:strokeColor="#FF000000"
-            android:strokeWidth="37.5"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
-        <path
-            android:pathData="M121.8 310.8 H173.8 A46.2 46.2 0 0 0 219.9 264.7 V247.4"
-            android:strokeColor="#FF000000"
-            android:strokeWidth="37.5"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
-    </group>
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M25.56,48.464 C28.118,47.243 30.772,46.252 33.502,45.766 C36.233,45.28 39.03,45.318 41.751,45.867 C44.473,46.417 47.113,47.457 49.66,48.706 C52.206,49.955 54.669,51.406 57.057,52.735 C59.445,54.064 61.756,55.259 63.973,56.079 C66.189,56.899 68.299,57.346 70.389,57.378 A22.88,22.88 0 0 0 47.76,31.12 A22.88,22.88 0 0 0 25.56,48.464Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M37.611,50.622 C39.701,50.654 41.811,51.101 44.027,51.921 C46.244,52.741 48.555,53.936 50.943,55.265 C53.331,56.594 55.794,58.045 58.34,59.294 C60.887,60.543 63.527,61.583 66.249,62.133 C68.97,62.682 71.767,62.72 74.498,62.234 C77.228,61.748 79.882,60.757 82.44,59.536 A22.88,22.88 0 0 1 60.24,76.88 A22.88,22.88 0 0 1 37.611,50.622Z" />
 </vector>

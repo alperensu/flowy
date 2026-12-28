@@ -924,7 +924,7 @@ component FeedbackTextArea inherits FocusScope {
             text <=> root.text;
             font-size: Theme.fs-15;
             color: Theme.text;
-            selection-background-color: #e6b98066;
+            selection-background-color: #ff8a7266;
             selection-foreground-color: Theme.text;
             wrap: word-wrap;
             single-line: false;
@@ -1076,7 +1076,7 @@ export component FeedbackDialog inherits Rectangle {
                         text: FeedbackState.text-points + " / " + FeedbackState.text-max;
                         font-size: Theme.fs-13;
                         color: FeedbackState.text-points >= FeedbackState.text-max
-                            ? #ff8a80
+                            ? Theme.danger
                             : FeedbackState.text-points >= FeedbackState.text-max * 0.9
                                 ? #ffb454
                                 : Theme.text-3;

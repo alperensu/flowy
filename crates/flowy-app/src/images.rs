@@ -10,8 +10,8 @@ use flowy_store::ImageCache;
 use image::RgbaImage;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-/// Kapak yokken kullanılan vurgu (kehribar `#E6B980`).
-pub const DEFAULT_ACCENT: (u8, u8, u8) = (0xE6, 0xB9, 0x80);
+/// Kapak yokken kullanılan vurgu (mercan `#FF8A72`).
+pub const DEFAULT_ACCENT: (u8, u8, u8) = (0xFF, 0x8A, 0x72);
 
 /// Bellek önbelleği sınırı (kapaklar + zeminler, çözülmüş). Arayüz kendi ArtCache'ini
 /// tuttuğu için burada yalnız kısa bir tampon gerekir; disk önbelleği yeniden çözmeyi ucuz tutar.

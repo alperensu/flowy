@@ -110,10 +110,11 @@ export component CanvasLayer inherits Rectangle {
             overflow: elide;
         }
         if it.kind == 5: Image {
-            // İşaretin çizili alanı 512'lik ızgarada 60,48 köşesinden 396×414'tür.
-            property <float> m: it.h * root.k / 414px;
-            x: it.x * root.k + (it.h * root.k - 396px * self.m) / 2 - 60px * self.m;
-            y: it.y * root.k - 48px * self.m;
+            // İşaretin çizili alanı 512'lik ızgarada ortalıdır ve 352 yüksekliktedir; `h`
+            // kenarlı kareye yükseklikten oturur, enden iki yana eşit taşar.
+            property <float> m: it.h * root.k / 352px;
+            x: it.x * root.k + (it.h * root.k - self.width) / 2;
+            y: it.y * root.k + (it.h * root.k - self.height) / 2;
             width: 512px * self.m;
             height: 512px * self.m;
             source: @image-url("../brand/flowy-mark-mono.svg");

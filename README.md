@@ -11,16 +11,16 @@ A music player for Windows and Android that plays YouTube Music without the ads,
 Pair your phone with your computer and they share one library over your home network, with no cloud server in between.<br>
 Open source, written in Rust, and it keeps everything on your own devices.
 
-[![Release](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=e6b980&label=release)](https://github.com/alperensu/flowy/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=e6b980&label=downloads)](https://github.com/alperensu/flowy/releases)
-[![Stars](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=e6b980)](https://github.com/alperensu/flowy/stargazers)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-e6b980?style=flat-square)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%C2%B7%20Android%208%2B-e6b980?style=flat-square)
-![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-e6b980?style=flat-square)
-![Interface](https://img.shields.io/badge/interface-8%20languages-e6b980?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=ff8a72&label=release)](https://github.com/alperensu/flowy/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=ff8a72&label=downloads)](https://github.com/alperensu/flowy/releases)
+[![Stars](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=ff8a72)](https://github.com/alperensu/flowy/stargazers)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-ff8a72?style=flat-square)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%C2%B7%20Android%208%2B-ff8a72?style=flat-square)
+![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-ff8a72?style=flat-square)
+![Interface](https://img.shields.io/badge/interface-8%20languages-ff8a72?style=flat-square)
 
-<a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Download for Windows" height="56" src="https://img.shields.io/badge/Download%20for%20Windows-installer%20or%20portable-e6b980?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
-<a href="#android"><img alt="Get the Android app" height="56" src="https://img.shields.io/badge/Android-APK%20from%20GitHub-e6b980?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
+<a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Download for Windows" height="56" src="https://img.shields.io/badge/Download%20for%20Windows-installer%20or%20portable-ff8a72?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
+<a href="#android"><img alt="Get the Android app" height="56" src="https://img.shields.io/badge/Android-APK%20from%20GitHub-ff8a72?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
 
 [Why Flowy](#why-flowy) · [Features](#features) · [Phone and computer](#phone-and-computer) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy) · [FAQ](#faq) · [Roadmap](#roadmap) · [Build](#build-from-source)
 

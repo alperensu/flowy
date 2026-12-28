@@ -375,9 +375,11 @@ export component Sidebar inherits GlassPanel {
         // böylece docs/design/brand.md'deki oran ve boşluk korunur.
         logo := Rectangle {
             height: 44px;
+            // İşaret kendi renklerindedir (saydam boya görüntüyü değiştirmez); yalnız özel gün
+            // parıltısı onu tek renge boyar.
             property <color> holiday-ink: Animations.holiday-glow && !AppState.window-minimized
                 ? #e34d60.mix(Theme.light ? #7a1020 : #ffffff, 0.35 + 0.30 * sin(AppState.ambient-phase / 0.8 * 1rad))
-                : Theme.accent;
+                : transparent;
             accessible-role: text;
             accessible-label: @tr("Flowy");
             TouchArea {
@@ -392,10 +394,10 @@ export component Sidebar inherits GlassPanel {
                 x: 12px;
                 y: (parent.height - self.height) / 2;
                 height: 30px;
-                width: self.height * 1661 / 523;
+                width: self.height * 1713 / 523;
                 opacity: root.compact ? 0 : 1;
                 animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
-                // Açılışta dalga işareti soldan sağa çizilir (bir kez, Motion.sidebar ≤ 600 ms).
+                // Açılışta işaret soldan sağa çizilir (bir kez, Motion.sidebar ≤ 600 ms).
                 property <bool> drawn: Motion.level == 0;
                 init => { self.drawn = true; }
                 Rectangle {
@@ -405,11 +407,10 @@ export component Sidebar inherits GlassPanel {
                     clip: true;
                     Image {
                         x: 0;
-                        source: @image-url("../brand/flowy-lockup-mark.svg");
+                        source: Theme.light ? @image-url("../brand/flowy-lockup-mark-light.svg") : @image-url("../brand/flowy-lockup-mark.svg");
                         width: lockup.width;
                         height: 100%;
                         colorize: logo.holiday-ink;
-                        animate colorize { duration: Animations.holiday-glow ? 0ms : Motion.sidebar; easing: Motion.ease; }
                     }
                 }
                 Image {
@@ -420,7 +421,7 @@ export component Sidebar inherits GlassPanel {
                 }
             }
             Image {
-                source: @image-url("../brand/flowy-mark-small.svg");
+                source: Theme.light ? @image-url("../brand/flowy-mark-small-color-light.svg") : @image-url("../brand/flowy-mark-small-color.svg");
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 28px;

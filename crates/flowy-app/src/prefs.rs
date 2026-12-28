@@ -236,10 +236,12 @@ pub fn preset_memory_hint(preset: Preset) -> String {
     }
 }
 
-/// Hazır vurgu renkleri (sıra arayüzdeki sırayla aynı). 0 = kapaktan.
-pub const ACCENT_PALETTE: [(u8, u8, u8); 6] = [
+/// Hazır vurgu renkleri (sıra arayüzdeki sırayla aynı). 0 = kapaktan. Ayarda sıra değil renk
+/// saklanır; araya renk eklemek kayıtlı seçimi değiştirmez.
+pub const ACCENT_PALETTE: [(u8, u8, u8); 7] = [
+    (0xFF, 0x8A, 0x72), // mercan (varsayılan vurgu)
     (0xE6, 0xB9, 0x80), // kehribar
-    (0xE8, 0x9A, 0x8C), // mercan
+    (0xE8, 0x9A, 0x8C), // soluk mercan
     (0xD7, 0x9C, 0xC4), // gül
     (0xA8, 0xA6, 0xEE), // lavanta
     (0x86, 0xBF, 0xE0), // gök
@@ -1339,9 +1341,26 @@ mod tests {
     fn accent_values() {
         assert_eq!(accent_index("cover"), 0);
         assert_eq!(accent_setting(0), "cover");
-        assert_eq!(accent_setting(1), "#e6b980");
-        assert_eq!(accent_index("#E6B980"), 1);
-        assert_eq!(accent_fixed("#e6b980"), Some((0xE6, 0xB9, 0x80)));
+        assert_eq!(accent_setting(1), "#ff8a72");
+        assert_eq!(accent_index("#FF8A72"), 1);
+        assert_eq!(accent_fixed("#ff8a72"), Some((0xFF, 0x8A, 0x72)));
+        assert_eq!(ACCENT_PALETTE[0], crate::images::DEFAULT_ACCENT);
+        assert_eq!(
+            <[u8; 3]>::from(crate::images::DEFAULT_ACCENT),
+            crate::cards::color::BRAND
+        );
+        // Mercan eklenmeden önce kaydedilmiş seçimler aynı rengi vermeli.
+        for (s, c) in [
+            ("#e6b980", (0xE6, 0xB9, 0x80)),
+            ("#e89a8c", (0xE8, 0x9A, 0x8C)),
+            ("#d79cc4", (0xD7, 0x9C, 0xC4)),
+            ("#a8a6ee", (0xA8, 0xA6, 0xEE)),
+            ("#86bfe0", (0x86, 0xBF, 0xE0)),
+            ("#8fcba6", (0x8F, 0xCB, 0xA6)),
+        ] {
+            assert_eq!(accent_fixed(s), Some(c));
+            assert_eq!(accent_setting(accent_index(s)), s);
+        }
         assert_eq!(accent_fixed("cover"), None);
         assert_eq!(accent_fixed("#123456"), None);
         assert_eq!(accent_setting(99), "cover");

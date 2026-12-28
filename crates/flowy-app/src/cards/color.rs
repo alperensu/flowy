@@ -9,7 +9,7 @@ pub type Rgb = [u8; 3];
 pub type Lch = [f64; 3];
 
 /// Flowy vurgusu (`Theme.source-accent` varsayılanı).
-pub const BRAND: Rgb = [0xe6, 0xb9, 0x80];
+pub const BRAND: Rgb = [0xff, 0x8a, 0x72];
 /// Tohum çıkarılırken kapağın indirildiği kenar.
 const SEED_SIDE: usize = 40;
 
@@ -25,8 +25,8 @@ pub struct Seed {
 }
 
 /// Kapaksız şarkının tohumu: Flowy vurgusunun tonu.
-pub const DEFAULT_GROUND: Lch = [0.30, 0.045, 72.0];
-pub const DEFAULT_ACCENT: Lch = [0.82, 0.092, 75.0];
+pub const DEFAULT_GROUND: Lch = [0.30, 0.045, 33.0];
+pub const DEFAULT_ACCENT: Lch = [0.78, 0.13, 33.0];
 
 /// Paletin kipi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

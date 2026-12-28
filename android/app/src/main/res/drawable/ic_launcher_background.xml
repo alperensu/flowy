@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/brand/source/build.py üretir; elle düzenlenmez. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="270" android:startColor="#3A1430" android:endColor="#1E0A1C" />
+</shape>

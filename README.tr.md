@@ -11,16 +11,16 @@ YouTube Music'i reklamsız, tarayıcı sekmesi ve hesap olmadan çalan, Windows 
 Telefonunuzu bilgisayarınızla eşleştirin; ev ağınız üzerinden, araya bir bulut sunucusu girmeden tek bir kütüphaneyi paylaşırlar.<br>
 Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
 
-[![Sürüm](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=e6b980&label=s%C3%BCr%C3%BCm)](https://github.com/alperensu/flowy/releases/latest)
-[![İndirme](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=e6b980&label=indirme)](https://github.com/alperensu/flowy/releases)
-[![Yıldız](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=e6b980&label=y%C4%B1ld%C4%B1z)](https://github.com/alperensu/flowy/stargazers)
-[![Lisans](https://img.shields.io/badge/lisans-GPL--3.0--or--later-e6b980?style=flat-square)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%C2%B7%20Android%208%2B-e6b980?style=flat-square)
-![Yapım](https://img.shields.io/badge/yap%C4%B1m-Rust%20%2B%20Slint-e6b980?style=flat-square)
-![Arayüz](https://img.shields.io/badge/aray%C3%BCz-8%20dil-e6b980?style=flat-square)
+[![Sürüm](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=ff8a72&label=s%C3%BCr%C3%BCm)](https://github.com/alperensu/flowy/releases/latest)
+[![İndirme](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=ff8a72&label=indirme)](https://github.com/alperensu/flowy/releases)
+[![Yıldız](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=ff8a72&label=y%C4%B1ld%C4%B1z)](https://github.com/alperensu/flowy/stargazers)
+[![Lisans](https://img.shields.io/badge/lisans-GPL--3.0--or--later-ff8a72?style=flat-square)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%C2%B7%20Android%208%2B-ff8a72?style=flat-square)
+![Yapım](https://img.shields.io/badge/yap%C4%B1m-Rust%20%2B%20Slint-ff8a72?style=flat-square)
+![Arayüz](https://img.shields.io/badge/aray%C3%BCz-8%20dil-ff8a72?style=flat-square)
 
-<a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Windows için indir" height="56" src="https://img.shields.io/badge/Windows%20i%C3%A7in%20%C4%B0ndir-kurulum%20ya%20da%20ta%C5%9F%C4%B1nabilir-e6b980?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
-<a href="#android"><img alt="Android uygulamasını edin" height="56" src="https://img.shields.io/badge/Android-GitHub%27dan%20APK-e6b980?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
+<a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Windows için indir" height="56" src="https://img.shields.io/badge/Windows%20i%C3%A7in%20%C4%B0ndir-kurulum%20ya%20da%20ta%C5%9F%C4%B1nabilir-ff8a72?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
+<a href="#android"><img alt="Android uygulamasını edin" height="56" src="https://img.shields.io/badge/Android-GitHub%27dan%20APK-ff8a72?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
 
 [Neden Flowy](#neden-flowy) · [Özellikler](#özellikler) · [Telefon ve bilgisayar](#telefon-ve-bilgisayar) · [Kurulum](#kurulum) · [Kısayollar](#klavye-kısayolları) · [Gizlilik](#gizlilik) · [SSS](#sık-sorulan-sorular) · [Yol haritası](#yol-haritası) · [Derleme](#kaynaktan-derleme)
 

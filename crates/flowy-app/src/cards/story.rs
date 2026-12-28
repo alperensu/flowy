@@ -9,10 +9,10 @@ use super::draw::{Align, BOLD, Card, Format, Item, SEMIBOLD, WIDTH};
 use super::fit::{Fitted, Measure, Rules, fit, set, truncate};
 use super::motion::{Grow, Motion, Play, Scene, Shape};
 use super::share::{plain, shows_through};
-use super::trace::{Laid, Trace, line, reference};
+use super::trace::{Laid, line};
 use super::wave;
 use super::when::{self, Date};
-use super::year::{self, Look, Picture, Song, Year, lay, month_color, trace_items};
+use super::year::{self, AHEAD, Look, Picture, Song, Year, lay, month_color, trace_items};
 use crate::i18n::{t, tf, tn};
 
 /// Özetin başladığı dinleme (dakika). Sınırı depo uygular (`YearSummary::insufficient_data`);
@@ -605,19 +605,53 @@ fn trace(d: &Story, mut b: Build) -> Scene {
     } else {
         ""
     };
-    let foot = (!s.wide).then(|| b.block(s.text_w(), vec![dim(colors, 15.0, 0.0)]));
-    let (body, area) = match &foot {
-        Some(f) => {
-            let y = s.head() + 4.0;
-            let h = s.foot() - f.height - 24.0 - y;
-            (350.0, (28.0, y, s.w - 56.0, h))
+    let top = d.top_day.filter(|(i, _)| *i < days.minutes.len());
+    let said = top.map(|(day, minutes)| [when::date(days.date(day)), when::length(minutes)]);
+    let words = |note: Option<&[String; 2]>| {
+        let line = if s.wide {
+            t("Her çizgi bir gün; uzadıkça o gün daha çok dinlemişsin. Boş yerler sessiz günler.")
+        } else {
+            t("Her çizgi bir gün. Uzadıkça daha çok dinlemişsin.")
+        };
+        let title = if s.wide { 48.0 } else { 38.0 };
+        let mut rows = vec![row(t("Yılın izi"), title, 0.0), row(line, 17.0, 10.0)];
+        rows.extend(note.map(|[day, length]| {
+            let text = tf(
+                "En uzun günün: {day}, {length}.",
+                &[("day", day), ("length", length)],
+            );
+            row(text, 17.0, 8.0)
+        }));
+        if !colors.is_empty() {
+            rows.push(dim(colors, 15.0, 14.0));
         }
-        None => {
-            let y = s.head() + 16.0;
-            (150.0, (454.0, y, s.w - 440.0 - 60.0, s.h - s.head() - 60.0))
+        rows
+    };
+    let text_w = if s.wide { 320.0 } else { s.text_w() };
+    // İz, telefonda metnin üstünde kalan yerin, geniş düzende sağ sütunun ortasındadır.
+    let place = |text: &Block| {
+        let y = s.foot() - text.height;
+        if s.wide {
+            let area = (454.0, s.head() + 16.0, s.w - 500.0, s.h - s.head() - 60.0);
+            (y, area, (400.0, s.top, s.w - 14.0, s.h - 14.0))
+        } else {
+            let top = s.head() + 20.0;
+            let area = (28.0, top, s.w - 56.0, (y - 40.0 - top).max(60.0));
+            (y, area, (14.0, s.head() - 20.0, s.w - 14.0, y - 10.0))
         }
     };
-    let laid = lay(days, body, area);
+    let mut text = b.block(text_w, words(None));
+    let (mut text_y, mut area, mut room) = place(&text);
+    let mut laid = lay(days, area);
+    let main = top
+        .zip(said.as_ref())
+        .and_then(|((day, _), said)| beside(&b, &laid, day, said, (10.0, 13.0), room, &[]));
+    if let (None, Some(said)) = (&main, &said) {
+        // Günün yanında yazıya yer yok: en uzun gün metinde söylenir.
+        text = b.block(text_w, words(Some(said)));
+        (text_y, area, room) = place(&text);
+        laid = lay(days, area);
+    }
     let on = days.today.max(1) as f32;
     for (i, item) in trace_items(&laid, days, &b.p, &d.year.month_seeds)
         .into_iter()
@@ -646,107 +680,107 @@ fn trace(d: &Story, mut b: Build) -> Scene {
         }
     }
 
-    let top = d.top_day.filter(|(i, _)| *i < laid.days.len());
+    // En uzun günün etiketi kendi ayının adını zaten söyler.
+    let named = main.is_some();
+    let mut taken: Vec<Label> = main.into_iter().collect();
     for (i, month) in [(3, 0), (105, 3), (196, 6), (288, 9)] {
-        if top.is_none_or(|(day, _)| day.abs_diff(i) > 18) {
+        if !named || top.is_none_or(|(day, _)| day.abs_diff(i) > 18) {
             let text = [when::month_short(month)];
-            beside(&mut b, &laid, i, &text, 13.0, 12.0, false);
+            taken.extend(beside(&b, &laid, i, &text, (13.0, 12.0), room, &taken));
         }
     }
-    let mut note = None;
-    if let Some((day, minutes)) = top {
-        let text = [when::date(days.date(day)), when::length(minutes)];
-        if laid.crowded(day) {
-            // En içteki kıvrımda yazıya yer yok: en uzun gün metinde söylenir.
-            note = Some(tf(
-                "En uzun günün: {day}, {length}.",
-                &[("day", &text[0]), ("length", &text[1])],
-            ));
-        } else {
-            beside(&mut b, &laid, day, &text, 10.0, 13.0, true);
+    for l in taken {
+        let main = l.px == 13.0;
+        let line = l.at.3 / l.text.len() as f32;
+        for (i, t) in l.text.into_iter().enumerate() {
+            let item = Item::Text {
+                x: l.at.0,
+                y: l.at.1 + line * i as f32,
+                w: l.at.2,
+                h: line,
+                text: t,
+                px: l.px,
+                weight: SEMIBOLD,
+                color: if main { b.p.ink } else { b.p.secondary },
+                display: false,
+                align: l.align,
+            };
+            if main {
+                b.fading(item, DRAW, 250.0);
+            } else {
+                b.push(item, Play::Still);
+            }
         }
     }
-    let name = t("Yılın izi");
-    if let Some(foot) = foot {
-        let (x, y) = laid.hollow();
-        let mut rows = vec![
-            row(name, 30.0, 0.0),
-            dim(
-                t("Her çizgi bir gün. Uzadıkça daha çok dinlemişsin."),
-                15.0,
-                10.0,
-            ),
-        ];
-        rows.extend(note.map(|n| dim(n, 15.0, 8.0)));
-        let text = b.block((s.w - 24.0 - x).min(200.0), rows);
-        b.write(text, x, y);
-        if !colors.is_empty() {
-            let y = s.foot() - foot.height;
-            b.write(foot, s.margin(), y);
-        }
-    } else {
-        let mut rows = vec![
-            row(name, 48.0, 0.0),
-            row(
-                t(
-                    "Her çizgi bir gün; uzadıkça o gün daha çok dinlemişsin. Boş yerler sessiz günler.",
-                ),
-                17.0,
-                10.0,
-            ),
-        ];
-        rows.extend(note.map(|n| row(n, 17.0, 8.0)));
-        if !colors.is_empty() {
-            rows.push(dim(colors, 15.0, 14.0));
-        }
-        let text = b.block(320.0, rows);
-        let y = s.foot() - text.height;
-        b.write(text, s.margin(), y);
-    }
+    b.write(text, s.margin(), text_y);
     b.finish()
 }
 
-/// Günün dışına yazılan etiket; ekran kenarına yaklaşırsa içeri itilir.
-fn beside(b: &mut Build, l: &Laid, day: usize, text: &[String], away: f32, px: f32, main: bool) {
-    let Some(d) = l.days.get(day) else { return };
-    let line = px * 1.25;
-    // İki satırlık etiket yukarıda ve aşağıda çizgilere binmesin.
-    let extra = line * (text.len() as f32 - 1.0) / 2.0 * d.normal.1.abs();
-    let reach = l.reach() + away + extra;
-    let (x, y) = (d.at.0 + d.normal.0 * reach, d.at.1 + d.normal.1 * reach);
+/// Günün yanındaki etiket: kutusu (x, y, en, boy) ve satırları.
+struct Label {
+    at: (f32, f32, f32, f32),
+    text: Vec<String>,
+    px: f32,
+    align: Align,
+}
+
+/// Günün yanında ize, `taken` etiketlerine ve `room` (sol, üst, sağ, alt) kenarlarına değmeyen
+/// yer: önce izin ucu (gün uçtaysa), sonra kıvrımın dışı, sonra içi. Yer yoksa `None`.
+fn beside(
+    b: &Build,
+    l: &Laid,
+    day: usize,
+    text: &[String],
+    (away, px): (f32, f32),
+    room: (f32, f32, f32, f32),
+    taken: &[Label],
+) -> Option<Label> {
+    let d = l.days.get(day)?;
+    let (n, line) = (d.normal, px * 1.25);
+    let tall = line * text.len() as f32;
     let wide = text
         .iter()
         .map(|t| b.measure.width(t, px, SEMIBOLD) * 1.06 + 2.0)
         .fold(0.0, f32::max);
-    let (left, align) = if d.normal.0 < -0.5 {
-        (x - wide, Align::Right)
-    } else if d.normal.0 > 0.5 {
-        (x, Align::Left)
-    } else {
-        (x - wide / 2.0, Align::Center)
-    };
-    let left = left.min(b.stage.w - 14.0 - wide).max(14.0);
-    let color = if main { b.p.ink } else { b.p.secondary };
-    let from = y - line * text.len() as f32 / 2.0;
-    for (i, t) in text.iter().enumerate() {
-        let item = Item::Text {
-            x: left,
-            y: from + line * i as f32,
-            w: wide,
-            h: line,
-            text: t.clone(),
-            px,
-            weight: SEMIBOLD,
-            color,
-            display: false,
-            align,
-        };
-        if main {
-            b.fading(item, DRAW, 250.0);
-        } else {
-            b.push(item, Play::Still);
+    let tip = l.tip(day).map(|t| (t, away + 4.0));
+    let around = [n, (-n.0, -n.1)].map(|n| (n, l.reach() + away));
+    for (n, from) in tip.into_iter().chain(around) {
+        for more in [0.0, 6.0, 12.0] {
+            // İki satırlık etiket yukarıda ve aşağıda çizgilere binmesin.
+            let reach = from + more + (tall - line) / 2.0 * n.1.abs();
+            let (x, y) = (d.at.0 + n.0 * reach, d.at.1 + n.1 * reach);
+            let (left, align) = if n.0 < -0.5 {
+                (x - wide, Align::Right)
+            } else if n.0 > 0.5 {
+                (x, Align::Left)
+            } else {
+                (x - wide / 2.0, Align::Center)
+            };
+            let left = left.min(room.2 - wide).max(room.0);
+            let at = (left, y - tall / 2.0, wide, tall);
+            let apart = |o: &Label| {
+                let (x, y, w, h) = o.at;
+                at.0 + at.2 + 6.0 <= x
+                    || x + w + 6.0 <= at.0
+                    || at.1 + at.3 + 4.0 <= y
+                    || y + h + 4.0 <= at.1
+            };
+            if at.1 >= room.1
+                && at.1 + tall <= room.3
+                && at.0 + wide <= room.2 + 0.01
+                && l.clear(at, 3.0)
+                && taken.iter().all(apart)
+            {
+                return Some(Label {
+                    at,
+                    text: text.to_vec(),
+                    px,
+                    align,
+                });
+            }
         }
     }
+    None
 }
 
 fn song(d: &Story, mut b: Build) -> Scene {
@@ -1617,30 +1651,25 @@ fn short(d: &Story, mut b: Build) -> Scene {
     let text = b.block(s.text_w(), rows);
     let text_y = s.foot() - text.height - if s.wide { 68.0 } else { 76.0 };
     let days = &d.year.days;
-    let (body, area) = if s.wide {
+    let area = if s.wide {
         let y = s.head() - 10.0;
-        (150.0, (454.0, y, s.w - 500.0, s.h - s.head() - 30.0))
+        (454.0, y, s.w - 500.0, s.h - s.head() - 30.0)
     } else {
         let y = s.head() + 4.0;
-        (180.0, (28.0, y, s.w - 56.0, (text_y - 24.0 - y).min(440.0)))
+        (28.0, y, s.w - 56.0, text_y - 24.0 - y)
     };
-    let laid = Trace::new(body).lay(
-        &days.minutes,
-        &days.months(),
-        reference(&days.minutes),
-        area,
-    );
+    let laid = lay(days, area);
     let (faint, accent) = (b.p.faint, b.p.accent);
     let still = Play::Still;
     b.stroke(
         laid.ahead(days.today),
         faint,
-        1.1 * laid.k,
+        AHEAD * laid.k,
         true,
         still.clone(),
     );
     let spine = laid.spine(Some(days.today));
-    b.stroke(spine, faint, 2.4 * laid.k, true, still.clone());
+    b.stroke(spine, faint, 3.4 * laid.k, true, still.clone());
     let listened: String = (0..12).map(|m| laid.month(m)).collect();
     b.stroke(listened, accent, 1.5 * laid.step, true, still);
     b.write(text, s.margin(), text_y);
@@ -1653,6 +1682,7 @@ mod tests {
 
     use super::super::draw::Cover;
     use super::super::fit::Average;
+    use super::super::trace::struck_text;
     use super::super::year::Days;
     use super::*;
 
@@ -1775,6 +1805,11 @@ mod tests {
             for kind in KINDS {
                 let s = scene(d, kind, stage, &Average);
                 assert_eq!(s.card.items.len(), s.motions.len(), "{label} {kind:?}");
+                if matches!(kind, Kind::Trace | Kind::End | Kind::Short) {
+                    let hit = struck_text(&s.card, &Average);
+                    let at = format!("{label} {kind:?} {:.0}x{:.0}", stage.w, stage.h);
+                    assert_eq!(hit, None, "{at}: metin izin üstünde");
+                }
                 let mut seen: Vec<(f32, f32, f32, f32, String)> = Vec::new();
                 for i in &s.card.items {
                     let Item::Text {
@@ -1856,6 +1891,37 @@ mod tests {
             assert_clean(&d, &label);
         }
         assert_clean(&Story::default(), "boş");
+    }
+
+    /// En uzun gün yılın neresinde olursa olsun ya izin yanında ya metinde söylenir; etiket izin,
+    /// ay adlarının ve metnin üstüne binmez.
+    #[test]
+    fn the_longest_day_is_always_told() {
+        let mut d = story(400, 1, 364, "Ağustos", true);
+        let mut beside = 0;
+        for day in (0..365).step_by(4) {
+            d.top_day = Some((day, 1312));
+            let date = when::date(d.year.days.date(day));
+            for (n, stage) in stages().into_iter().enumerate() {
+                let s = scene(&d, Kind::Trace, stage, &Average);
+                let texts: Vec<&str> = s
+                    .card
+                    .items
+                    .iter()
+                    .filter_map(|i| match i {
+                        Item::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let own = texts.contains(&date.as_str());
+                let told = texts.concat().replace(' ', "");
+                assert!(told.contains(&date.replace(' ', "")), "{date} {n}");
+                assert_eq!(struck_text(&s.card, &Average), None, "{date} {n}");
+                beside += usize::from(own && n == 0);
+            }
+        }
+        // Her günün tam boy olduğu en sıkışık yılda bile telefonda yarıdan çoğu izin yanındadır.
+        assert!(beside > 46, "{beside}/92");
     }
 
     #[test]
