@@ -596,21 +596,39 @@ fn watch_network(service: Arc<LanService>) {
 fn network_tick(service: &LanService, interfaces: impl FnOnce() -> Vec<LanInterface>) -> bool {
     let share = || {
         let died = service.host().died_at();
-        (service.running_addr(), service.waiting(), died)
+        let (running, waiting) = service.share_state();
+        (running, waiting, died)
     };
     let before = share();
     if before == (None, None, None) {
         return false;
     }
-    service.check_network(&interfaces());
-    share() != before
+    // Aynı adreste yeniden başlayan dinleyicide durum aynı görünür ama eski eşleşme kodu
+    // geçmez: başlatma da değişikliktir.
+    let started = service.check_network(&interfaces()).is_some();
+    started || share() != before
+}
+
+/// Paylaşımı arka planda açar. Niyet numarası çağıranın iş parçacığında alınır; arkasından yeni
+/// bir niyet gelmişse açma reddedilir ve sonucu ekrana yazılmaz (hata da değildir).
+fn spawn_enable(service: Arc<LanService>, addr: Ipv4Addr) {
+    let ticket = service.claim();
+    std::thread::spawn(move || {
+        let res = service
+            .enable_at(addr, ticket)
+            .map_err(|e| format!("{e:#}"));
+        post_ctl(move |c| {
+            if service.is_current(ticket) {
+                c.share_started(res);
+            }
+        });
+    });
 }
 
 /// Dinleyici yok, bekleme yok, yeniden başlatılacak ölü dinleyici de yok.
 fn share_is_off(service: &LanService) -> bool {
-    service.running_addr().is_none()
-        && service.waiting().is_none()
-        && service.host().died_at().is_none()
+    // Ölü dinleyici önce okunur: bekleme, o silinmeden yazılır.
+    service.host().died_at().is_none() && service.share_state() == (None, None)
 }
 
 /// Paylaşım açık ama ağ beklenirken anahtarın altında yazan.
@@ -1122,8 +1140,7 @@ impl DevCtl {
     /// Hizmetin o anki gerçek durumu.
     fn read_share(&mut self) {
         let Some(s) = &self.service else { return };
-        self.running = s.running_addr();
-        self.waiting = s.waiting().filter(|_| self.running.is_none());
+        (self.running, self.waiting) = s.share_state();
         if let Some(addr) = self.share_address() {
             self.selected = Some(addr);
         }
@@ -1258,17 +1275,20 @@ impl DevCtl {
             };
             self.busy = true;
             self.publish_share_state();
-            std::thread::spawn(move || {
-                let res = service.enable(addr).map_err(|e| format!("{e:#}"));
-                post_ctl(move |c| c.share_started(res));
-            });
+            spawn_enable(service, addr);
         } else {
             self.busy = true;
             self.close_pairing_ui();
             self.publish_share_state();
+            // Niyet numarası iş parçacığından önce alınır: bekleyen açma artık geçmez.
+            let ticket = service.claim();
             std::thread::spawn(move || {
-                service.disable();
-                post_ctl(|c| c.share_stopped());
+                service.disable_at(ticket);
+                post_ctl(move |c| {
+                    if service.is_current(ticket) {
+                        c.share_stopped();
+                    }
+                });
             });
         }
     }
@@ -1315,10 +1335,7 @@ impl DevCtl {
                 self.busy = true;
                 self.close_pairing_ui();
                 self.publish_share_state();
-                std::thread::spawn(move || {
-                    let res = service.enable(addr).map_err(|e| format!("{e:#}"));
-                    post_ctl(move |c| c.share_started(res));
-                });
+                spawn_enable(service, addr);
             } else {
                 std::thread::spawn(move || {
                     let _ = service.remember_address(addr);
@@ -1492,6 +1509,16 @@ impl DevCtl {
         let Some(ui) = self.ui() else { return };
         match res {
             Ok((view, qr)) => {
+                // Arada paylaşım kapandı, taşındı ya da kapanıp açılıyorsa kod gösterilmez.
+                // Gösterilmeyen kodun penceresi açık da bırakılmaz (yenisine dokunulmaz).
+                let Some(service) = &self.service else { return };
+                if !service.host().pairing_current(&view.code) {
+                    return;
+                }
+                if self.busy || self.running.is_none() || service.running_addr().is_none() {
+                    service.host().close_pairing();
+                    return;
+                }
                 let s = ui.global::<DevicesState>();
                 s.set_pair_qr(qr.map(Image::from_rgba8).unwrap_or_default());
                 s.set_pair_text(view.text.as_str().into());
@@ -3269,6 +3296,48 @@ mod tests {
         c.share_moved();
         assert!(s.get_share_on(), "paylaşım sürüyor");
         assert!(c.pairing.is_none() && !s.get_pairing_open());
+        svc.shutdown();
+    }
+
+    /// Aynı adreste yeniden başlayan dinleyici durumu değiştirmez gibi görünür; denetim yine de
+    /// haber verir ve eski kod kalkar. Dinleyici, ilk okuma ile denetim arasında ölür.
+    #[test]
+    fn a_restart_on_the_same_address_is_reported() {
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        c.pairing_opened(Ok((svc.open_pairing().unwrap(), None)));
+        let addr = svc.running_addr();
+        assert!(network_tick(&svc, || {
+            svc.host().end_listener_for_tests();
+            vec![net([127, 0, 0, 1])]
+        }));
+        assert_eq!(svc.running_addr(), addr);
+        c.share_moved();
+        assert!(c.pairing.is_none() && !s.get_pairing_open());
+        svc.shutdown();
+    }
+
+    /// Geç gelen QR sonucu: paylaşım kapandıysa, kapanıyorsa ya da kod yenilendiyse gösterilmez.
+    #[test]
+    fn a_late_pairing_code_is_not_shown() {
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        // Yerine yenisi açılmış kod: gösterilmez, yeni pencere açık kalır.
+        let old = svc.open_pairing().unwrap();
+        let new = svc.open_pairing().unwrap();
+        c.pairing_opened(Ok((old, None)));
+        assert!(!s.get_pairing_open() && svc.host().pairing_open());
+        // Kapatma sürüyor: gösterilmeyen kodun penceresi de kapanır.
+        c.busy = true;
+        c.pairing_opened(Ok((new, None)));
+        assert!(!s.get_pairing_open() && !svc.host().pairing_open());
+        c.busy = false;
+        let view = svc.open_pairing().unwrap();
+        svc.disable();
+        c.share_stopped();
+        c.pairing_opened(Ok((view, None)));
+        assert!(!s.get_pairing_open() && c.pairing.is_none());
+        assert!(s.get_pair_text().is_empty());
         svc.shutdown();
     }
 
