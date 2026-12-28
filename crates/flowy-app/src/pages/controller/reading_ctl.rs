@@ -33,7 +33,10 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(mut run: impl FnMut(Request) + Send + 'static) -> std::io::Result<Self> {
+    fn spawn(
+        mut run: impl FnMut(Request) + Send + 'static,
+        failed: impl Fn(u64) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let (tx, rx) = bounded(1);
         let rx = Arc::new(rx);
         let pending = Arc::downgrade(&rx);
@@ -42,10 +45,12 @@ impl Worker {
             .spawn(move || {
                 for request in rx.iter() {
                     // Hata yalnız o isteği bitirir. Sıradaki şarkı aynı kanalda kalır.
+                    let id = request.generation;
                     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(request)))
                         .is_err()
                     {
                         warn("okunuş hesabı beklenmedik biçimde durdu");
+                        failed(id);
                     }
                 }
             })?;
@@ -68,26 +73,20 @@ impl ReadingState {
         for _ in 0..2 {
             if self.worker.is_none() {
                 let generation = Arc::clone(&self.generation);
-                match Worker::spawn(move |request| {
-                    let id = request.generation;
-                    let cancelled = || generation.load(Ordering::Relaxed) != id;
-                    let out = std::panic::catch_unwind(|| {
-                        flowy_readings::read_cancellable(&request.lines, cancelled)
-                    })
-                    .unwrap_or_else(|_| {
-                        // Aynı şarkıyı otomatik olarak yeniden deneme.
-                        warn("okunuş hesabı beklenmedik biçimde durdu");
-                        Some(Vec::new())
-                    });
-                    if let Some(out) = out {
-                        let owner = Arc::clone(&generation);
-                        post_pages(move |p| {
-                            if Arc::ptr_eq(&p.reading.generation, &owner) {
-                                p.readings_ready(id, out);
-                            }
-                        });
-                    }
-                }) {
+                let failed_owner = Arc::clone(&generation);
+                match Worker::spawn(
+                    move |request| {
+                        let id = request.generation;
+                        let cancelled = || generation.load(Ordering::Relaxed) != id;
+                        if let Some(out) =
+                            flowy_readings::read_cancellable(&request.lines, cancelled)
+                        {
+                            deliver(&generation, id, out);
+                        }
+                    },
+                    // Aynı şarkıyı otomatik olarak yeniden deneme.
+                    move |id| deliver(&failed_owner, id, Vec::new()),
+                ) {
                     Ok(worker) => self.worker = Some(worker),
                     Err(e) => {
                         warn(format!("okunuş hesabı başlatılamadı: {e}"));
@@ -116,6 +115,15 @@ impl ReadingState {
         }
         self.work = Work::None;
     }
+}
+
+fn deliver(generation: &Arc<AtomicU64>, id: u64, out: Vec<String>) {
+    let owner = Arc::clone(generation);
+    post_pages(move |p| {
+        if Arc::ptr_eq(&p.reading.generation, &owner) {
+            p.readings_ready(id, out);
+        }
+    });
 }
 
 impl Drop for ReadingState {
@@ -224,17 +232,20 @@ mod tests {
         let (done, results) = crossbeam_channel::unbounded();
         let generation = Arc::clone(&p.reading.generation);
         p.reading.worker = Some(
-            Worker::spawn(move |request| {
-                let id = request.generation;
-                started.send((std::thread::current().id(), id)).unwrap();
-                if paused.recv().is_err() {
-                    return;
-                }
-                let out = flowy_readings::read_cancellable(&request.lines, || {
-                    generation.load(Ordering::Relaxed) != id
-                });
-                done.send(out).unwrap();
-            })
+            Worker::spawn(
+                move |request| {
+                    let id = request.generation;
+                    started.send((std::thread::current().id(), id)).unwrap();
+                    if paused.recv().is_err() {
+                        return;
+                    }
+                    let out = flowy_readings::read_cancellable(&request.lines, || {
+                        generation.load(Ordering::Relaxed) != id
+                    });
+                    done.send(out).unwrap();
+                },
+                |_| {},
+            )
             .unwrap(),
         );
 
@@ -265,13 +276,17 @@ mod tests {
     fn queued_song_survives_a_panic_without_retrying_the_bad_song() {
         let (started, requests) = bounded(2);
         let (resume, paused) = bounded(1);
-        let worker = Worker::spawn(move |request| {
-            started.send(request.generation).unwrap();
-            if request.generation == 1 {
-                paused.recv().unwrap();
-                panic!("işçi hatası");
-            }
-        })
+        let (failed, errors) = bounded(1);
+        let worker = Worker::spawn(
+            move |request| {
+                started.send(request.generation).unwrap();
+                if request.generation == 1 {
+                    paused.recv().unwrap();
+                    panic!("işçi hatası");
+                }
+            },
+            move |id| failed.send(id).unwrap(),
+        )
         .unwrap();
         let timeout = std::time::Duration::from_secs(5);
         let send = |generation| {
@@ -287,6 +302,7 @@ mod tests {
         assert_eq!(requests.recv_timeout(timeout).unwrap(), 1);
         send(2);
         resume.send(()).unwrap();
+        assert_eq!(errors.recv_timeout(timeout).unwrap(), 1);
         assert_eq!(requests.recv_timeout(timeout).unwrap(), 2);
         assert!(requests.is_empty());
     }

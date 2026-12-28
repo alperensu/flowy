@@ -447,6 +447,8 @@ pub struct PagesCtl {
     page_gen: u64,
     /// İçeriği ekranda olan detay sayfası: yeniden yüklenmesi tazelemedir, sayfa boşaltılmaz.
     detail_shown: Option<(Page, String)>,
+    /// Sayfa değişince detail_shown sıfırlanır, ancak ham satırlar ve arayüz alanları kalır.
+    account_detail: bool,
     /// Kitaplığın çevrimdışı listesinin gösterildiği sayfa açılışı (`page_gen`).
     offline_shown: Option<u64>,
     search_gen: u64,
@@ -1133,6 +1135,7 @@ impl PagesCtl {
             visit_gen: u64::MAX,
             page_gen: 0,
             detail_shown: None,
+            account_detail: false,
             offline_shown: None,
             search_gen: 0,
             search_more_pages: 0,
@@ -2087,10 +2090,7 @@ impl PagesCtl {
             // Tazeleme sayılmasın (eski satırlar kalırdı): önce boşaltılır, sonra yeniden okunur.
             self.reset_detail(page, &id);
             self.reload_detail();
-        } else if self.detail_shown.as_ref().is_some_and(|(page, id)| {
-            *page == Page::Playlist
-                && matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Remote(_)))
-        }) {
+        } else if self.account_detail {
             // Başka sayfadayken önceki listenin satırları arayüz durumunda kalmasın.
             self.reset_detail(page, &id);
         }
@@ -3804,6 +3804,7 @@ impl PagesCtl {
 
     /// Başka bir sayfa açılıyor: öncekinden kalan her şey temizlenir.
     fn reset_detail(&mut self, page: Page, id: &str) {
+        self.account_detail = false;
         self.lists.remove("detail");
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
@@ -4315,6 +4316,8 @@ impl PagesCtl {
         }
         d.set_status(1);
         self.detail_shown = Some((page, id.to_string()));
+        self.account_detail =
+            page == Page::Playlist && matches!(route, Some(PlaylistRoute::Remote(_)));
         if page == Page::Artist && !refresh {
             self.record_artist_visit(id, &artist_title, &vm.art_url);
             let top_titles: Vec<String> = vm.tracks.iter().map(|t| t.title.clone()).collect();
@@ -9123,8 +9126,9 @@ mod home_refetch_tests {
         assert_eq!(p.lists["detail"].len(), 1);
         assert_eq!(d.get_subtitle(), "Gizli sahip");
         assert!(!d.get_meta().is_empty());
-        // Ayarlardan çıkış yapıldı.
+        // Ayarlara geçişte görünen sayfa işareti silinir, satırlar henüz durur.
         p.route = (Page::Settings, String::new());
+        p.detail_shown = None;
         p.home_account_changed();
         assert!(p.detail_cache.is_empty());
         assert!(d.get_title().is_empty() && p.detail_shown.is_none());
