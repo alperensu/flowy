@@ -949,6 +949,10 @@ msgstr "Curtidas, mas há muito tempo sem tocar"
 msgid "Beğendiğin parçalar"
 msgstr "Músicas que você curtiu"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Beğendiğin şarkılar"
+msgstr "Músicas de que você gosta"
+
 #: crates/flowy-app/src/pages/library.rs
 msgid "Beğendiğin şarkılardan"
 msgstr "Das suas músicas curtidas"
@@ -4008,6 +4012,10 @@ msgstr "Explorador"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
 msgstr "Biblioteca"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Kütüphanendeki listeler"
+msgstr "Playlists da sua biblioteca"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Kütüphaneye dön"

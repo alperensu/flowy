@@ -955,6 +955,10 @@ msgstr "Понравились, но давно не слушал"
 msgid "Beğendiğin parçalar"
 msgstr "Понравившиеся песни"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Beğendiğin şarkılar"
+msgstr "Понравившиеся треки"
+
 #: crates/flowy-app/src/pages/library.rs
 msgid "Beğendiğin şarkılardan"
 msgstr "Из любимых треков"
@@ -4022,6 +4026,10 @@ msgstr "Исследователь"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
 msgstr "Медиатека"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Kütüphanendeki listeler"
+msgstr "Плейлисты из вашей библиотеки"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Kütüphaneye dön"

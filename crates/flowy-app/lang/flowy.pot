@@ -947,6 +947,10 @@ msgstr ""
 msgid "Beğendiğin parçalar"
 msgstr ""
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Beğendiğin şarkılar"
+msgstr ""
+
 #: crates/flowy-app/src/pages/library.rs
 msgid "Beğendiğin şarkılardan"
 msgstr ""
@@ -4005,6 +4009,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Kütüphanendeki listeler"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint

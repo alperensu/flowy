@@ -1,5 +1,6 @@
 //! YouTube Music bilgi sağlayıcısı (rustypipe, oturumsuz).
 
+mod account_home;
 pub mod auth;
 mod client;
 pub mod clients;

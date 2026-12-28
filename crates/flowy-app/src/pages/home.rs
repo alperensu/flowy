@@ -46,6 +46,9 @@ pub const SHELF_NEW: &str = mark("Yeni çıkanlar");
 pub const NEW_RELEASES_MIN: usize = 8;
 pub const SHELF_RELATED: &str = mark("Benzer sanatçılar");
 pub const SHELF_MIXES: &str = mark("Sana özel karışımlar");
+/// Hesap raflarının sağlayıcıdan (`YtMusic::personal_home`) gelen adları; çeviri için burada.
+pub const SHELF_ACCOUNT_LIKED: &str = mark("Beğendiğin şarkılar");
+pub const SHELF_ACCOUNT_LISTS: &str = mark("Kütüphanendeki listeler");
 
 /// İlk açılış seçicisindeki türler (arama sorgusu olarak da kullanılır).
 pub const GENRES: [&str; 12] = [
@@ -878,7 +881,26 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
     } else {
         out.extend(affinity_filter(&charts, &allowed_artists(raw), hidden));
     }
+    if !raw.account.is_empty() {
+        drop_repeats(&mut out);
+    }
     out
+}
+
+/// Hesap rafları yerel raflarla aynı öğeleri getirebilir: her öğe yalnız ilk rafında kalır.
+fn drop_repeats(shelves: &mut Vec<HomeShelf>) {
+    let mut seen = HashSet::new();
+    for s in shelves.iter_mut() {
+        s.items.retain(|m| {
+            seen.insert(match m {
+                MediaItem::Track(t) => ("track", t.id.clone()),
+                MediaItem::Album(a) => ("album", a.id.clone()),
+                MediaItem::Artist(a) => ("artist", a.id.clone()),
+                MediaItem::Playlist(p) => ("playlist", p.id.clone()),
+            })
+        });
+    }
+    shelves.retain(|s| !s.items.is_empty());
 }
 
 /// "Son çalınanlar"dan gizlenen sanatçıların şarkıları çıkar.
@@ -1213,6 +1235,35 @@ mod tests {
         assert_eq!(library[1].id.as_deref(), Some("UC_C"));
         resolve_library_id(&mut library, "Şebnem Ferah", &[summary("UC_Y", "Şebnem")]);
         assert!(library[3].id.is_none());
+    }
+
+    #[test]
+    fn account_shelves_do_not_repeat_items_and_respect_hidden_artists() {
+        let song = |id: &str, artist| MediaItem::Track(track(id, artist));
+        let shelf = |title: &str, items| HomeShelf {
+            title: title.into(),
+            items,
+        };
+        let raw = HomeRaw {
+            account: vec![
+                shelf("Beğendiğin şarkılar", vec![song("1", ("A", "Ana"))]),
+                shelf(
+                    "Yeniden dinle",
+                    vec![
+                        song("1", ("A", "Ana")),
+                        song("2", ("A", "Ana")),
+                        song("3", ("H", "Gizli")),
+                    ],
+                ),
+                shelf("Hızlı seçimler", vec![song("2", ("A", "Ana"))]),
+            ],
+            ..HomeRaw::default()
+        };
+        let mut hidden = ArtistSet::default();
+        hidden.insert(Some("H"), "Gizli");
+        let out = compose_remote(&raw, &hidden, false);
+        assert_eq!(out.len(), 2, "tümü tekrar olan raf düşer");
+        assert_eq!(out[1].items, [song("2", ("A", "Ana"))]);
     }
 
     #[test]

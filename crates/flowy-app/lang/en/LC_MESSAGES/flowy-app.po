@@ -949,6 +949,10 @@ msgstr "Liked, but not played for a long time"
 msgid "Beğendiğin parçalar"
 msgstr "Songs you liked"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Beğendiğin şarkılar"
+msgstr "Songs you like"
+
 #: crates/flowy-app/src/pages/library.rs
 msgid "Beğendiğin şarkılardan"
 msgstr "From your liked songs"
@@ -4008,6 +4012,10 @@ msgstr "Explorer"
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
 msgstr "Library"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Kütüphanendeki listeler"
+msgstr "Playlists in your library"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Kütüphaneye dön"
