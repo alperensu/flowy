@@ -52,7 +52,6 @@ pub struct YtMusic {
     pub(crate) secrets: Arc<SecretStore>,
     pub(crate) storage: Mutex<KeyringStorage>,
     pub(crate) session_expired: AtomicBool,
-    pub(crate) on_session_lost: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     pub(crate) pending_login: Mutex<Option<Arc<rustypipe::client::OauthDeviceCode>>>,
     /// Bekleyen girişin son anı (kod süresi + 5 sn); o ana kadar yenileme yapılmaz.
     pub(crate) login_deadline: Mutex<Option<std::time::Instant>>,
@@ -145,7 +144,6 @@ impl YtMusic {
             secrets,
             storage: Mutex::new(storage),
             session_expired: AtomicBool::new(false),
-            on_session_lost: std::sync::OnceLock::new(),
             pending_login: Mutex::new(None),
             login_deadline: Mutex::new(None),
             auth_gen: AtomicU64::new(0),
@@ -192,7 +190,6 @@ impl YtMusic {
     }
 
     pub(crate) fn rp_handle(&self) -> RustyPipe {
-        self.check_session_loss();
         self.rp.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 

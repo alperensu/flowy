@@ -158,11 +158,12 @@ impl<'a> TvBrowse<'a> {
         with_timeout(REQUEST_TIMEOUT, async {
             let access_token = {
                 let _auth = self.yt.auth_lock.lock().await;
-                self.yt.reconcile_session_loss();
                 self.check_session()?;
-                let token = self.yt.rp_handle().user_auth_access_token().await;
-                self.yt.reconcile_session_loss();
-                token.map_err(|e| login_err(&e))?
+                self.yt
+                    .rp_handle()
+                    .user_auth_access_token()
+                    .await
+                    .map_err(|e| login_err(&e))?
             };
             self.check_session()?;
             let body = match page {
