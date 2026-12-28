@@ -138,18 +138,34 @@ fn log_line(tag: &str, msg: impl std::fmt::Display, profile: Option<&str>) -> St
         timestamp(SystemTime::now()),
         redact(&text, profile)
     );
-    if !line.chars().any(char::is_control) {
+    if !line.chars().any(needs_escape) {
         return line;
     }
     let mut escaped = String::with_capacity(line.len());
     for ch in line.chars() {
         if ch.is_control() {
             escaped.extend(ch.escape_debug());
+        } else if needs_escape(ch) {
+            escaped.extend(ch.escape_unicode());
         } else {
             escaped.push(ch);
         }
     }
     escaped
+}
+
+/// Denetim karakterleri, Unicode satır ayırıcıları ve metin sırasını değiştiren (bidi)
+/// karakterler.
+fn needs_escape(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
 }
 
 fn push_ring(line: &str) {
@@ -1621,6 +1637,12 @@ mod tests {
         assert!(line.contains(r"[a\r\nb] yayın: "));
         assert!(line.contains(r"\u{1b}") && line.contains(r"\u{9f}"));
         assert!(!line.contains("GIZLI"));
+
+        let marks = "\u{61c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}";
+        let line = log_line("t", format!("Türkçe 日本 {marks}"), None);
+        assert!(line.contains("Türkçe 日本 "));
+        assert!(!line.chars().any(|ch| marks.contains(ch)));
+        assert!(line.contains(r"\u{2028}") && line.contains(r"\u{202e}"));
     }
 
     #[test]
