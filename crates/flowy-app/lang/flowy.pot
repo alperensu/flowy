@@ -7955,6 +7955,10 @@ msgstr ""
 msgid "Önceki boyut"
 msgstr ""
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önceki oturum geri yüklenemedi. Tekrar giriş yap."
+msgstr ""
+
 #: crates/flowy-app/ui/app.slint
 msgid "Önceki sayfaya dön (fare geri tuşu da)"
 msgstr ""

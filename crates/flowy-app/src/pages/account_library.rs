@@ -567,6 +567,7 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
             // İptal doğrulama sırasında da kazanabilir: o zaman hiçbir şey saklanmaz.
             Outcome::Cookies(cookies) => match yt.import_cookie(cookies.as_text(), &gate).await {
                 Ok(()) => WebResult::SignedIn,
+                Err(e) if e.message == flowy_ytmusic::auth::SESSION_LOST => WebResult::SessionLost,
                 Err(e) => WebResult::Failed(account_error(
                     e.kind,
                     t("Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."),
@@ -586,6 +587,7 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
             state.set_cancelling(false);
             match result {
                 WebResult::SignedIn => announce_sign_in(&state, cancelled),
+                WebResult::SessionLost => session_lost(&state),
                 WebResult::Cancelled => {}
                 _ if cancelled => {}
                 WebResult::Failed(message) => {
@@ -611,8 +613,16 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
     });
 }
 
+fn session_lost(state: &AccountState) {
+    with_pages(|p| p.home_account_changed());
+    let message = t("Önceki oturum geri yüklenemedi. Tekrar giriş yap.");
+    state.set_message(message.into());
+    with_shell(|sh| sh.show_toast(message));
+}
+
 enum WebResult {
     SignedIn,
+    SessionLost,
     Cancelled,
     NoRuntime,
     Failed(&'static str),
@@ -1232,6 +1242,17 @@ mod tests {
     fn window() -> AppWindow {
         i_slint_backend_testing::init_no_event_loop();
         AppWindow::new().unwrap()
+    }
+
+    #[test]
+    fn lost_session_requires_a_new_login() {
+        let ui = window();
+        let state = ui.global::<AccountState>();
+        session_lost(&state);
+        assert_eq!(
+            state.get_message(),
+            t("Önceki oturum geri yüklenemedi. Tekrar giriş yap.")
+        );
     }
 
     #[test]

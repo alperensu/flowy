@@ -77,6 +77,13 @@ fn build_rustypipe(
     locale: (Country, Language),
 ) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
     let storage = KeyringStorage::with_secrets(&cache_dir.join(CACHE_FILE), secrets.clone());
+    build_client(storage, locale)
+}
+
+fn build_client(
+    storage: KeyringStorage,
+    locale: (Country, Language),
+) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
     let rp = RustyPipe::builder()
         .storage(Box::new(storage.clone()))
         .country(locale.0)
@@ -196,6 +203,18 @@ impl YtMusic {
     /// Aynı depo, bölge ve anahtar deposuyla yeni bir örnek kurar (henüz kullanılmaz).
     pub(crate) fn build_replacement(&self) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
         build_rustypipe(&self.cache_dir, &self.secrets, self.locale)
+    }
+
+    pub(crate) fn prepare_rustypipe(
+        &self,
+        snapshot: &serde_json::Map<String, serde_json::Value>,
+    ) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
+        let storage = KeyringStorage::staged(
+            &self.cache_dir.join(CACHE_FILE),
+            self.secrets.clone(),
+            snapshot,
+        );
+        build_client(storage, self.locale)
     }
 
     /// Yeni örneği devreye alır; eski deposu kapatılır (artık yazmaz).

@@ -546,7 +546,9 @@ fn known_renderer(entry: &Value) -> bool {
             && fields.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "messageRenderer"
+                    "tvBrowseRenderer"
+                        | "tvSurfaceContentRenderer"
+                        | "messageRenderer"
                         | "tileRenderer"
                         | "gridPlaylistRenderer"
                         | "playlistRenderer"

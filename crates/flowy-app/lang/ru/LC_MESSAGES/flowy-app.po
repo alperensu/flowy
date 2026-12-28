@@ -8035,6 +8035,10 @@ msgstr "Предыдущий"
 msgid "Önceki boyut"
 msgstr "Восстановить размер"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önceki oturum geri yüklenemedi. Tekrar giriş yap."
+msgstr "Не удалось восстановить предыдущий сеанс. Войдите снова."
+
 #: crates/flowy-app/ui/app.slint
 msgid "Önceki sayfaya dön (fare geri tuşu da)"
 msgstr "На предыдущую страницу (также кнопка «Назад» на мыши)"

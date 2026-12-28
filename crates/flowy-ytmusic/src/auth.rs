@@ -46,7 +46,10 @@ const DISK_KEYS: [&str; 2] = ["clients", "deobf"];
 /// Windows Kimlik Bilgisi Yöneticisi bir girdide 2560 bayta izin verir; pay bırakılır.
 const CHUNK_BYTES: usize = 2000;
 const MAX_CHUNKS: usize = 16;
-const MANIFEST_PREFIX: &[u8] = b"FS1:";
+// FS1: #1..#15 (0.5.10), FS2: #16..#30. Ana girdi hangi kümenin etkin olduğunu belirtir.
+const MANIFESTS: [&str; 2] = ["FS1:", "FS2:"];
+const EXTRA_COUNT: usize = MAX_CHUNKS - 1;
+pub const SESSION_LOST: &str = "önceki oturum geri yüklenemedi";
 
 const SAVE_NONE: u8 = 255;
 const SAVE_OK: u8 = 0;
@@ -217,10 +220,13 @@ pub fn filter_cookies(text: &str) -> ProviderResult<String> {
 enum SaveError {
     TooLarge,
     Failed,
+    SessionLost,
 }
 
 pub(crate) struct Core {
     base: keyring::Entry,
+    #[cfg(test)]
+    fail_base_writes: bool,
     extras: Vec<keyring::Entry>,
     /// Çıkış silinemediyse süreç boyunca gizli veri yüklenmez/yazılmaz.
     suppressed: bool,
@@ -264,7 +270,10 @@ impl Core {
         let Some(base) = secret_or(self.base.get_secret())? else {
             return Ok(None);
         };
-        let Some(rest) = base.strip_prefix(MANIFEST_PREFIX) else {
+        let Some((slot, rest)) = MANIFESTS.iter().enumerate().find_map(|(slot, prefix)| {
+            base.strip_prefix(prefix.as_bytes())
+                .map(|rest| (slot, rest))
+        }) else {
             return Ok(Some(base)); // manifestsiz düz JSON
         };
         let Some(nl) = rest.iter().position(|b| *b == b'\n') else {
@@ -279,7 +288,7 @@ impl Core {
         };
         let mut data = rest[nl + 1..].to_vec();
         for i in 1..n {
-            let Some(e) = self.extra(i) else {
+            let Some(e) = self.extra(slot * EXTRA_COUNT + i) else {
                 return Err(());
             };
             match secret_or(e.get_secret())? {
@@ -294,23 +303,12 @@ impl Core {
     fn is_unmanifested_junk(&self) -> bool {
         match self.base.get_secret() {
             Ok(b) => {
-                !b.starts_with(MANIFEST_PREFIX)
+                !MANIFESTS
+                    .iter()
+                    .any(|prefix| b.starts_with(prefix.as_bytes()))
                     && !matches!(serde_json::from_slice::<Value>(&b), Ok(Value::Object(_)))
             }
             Err(_) => false,
-        }
-    }
-
-    fn manifest_len(&self) -> usize {
-        match self.base.get_secret() {
-            Ok(b) => b
-                .strip_prefix(MANIFEST_PREFIX)
-                .and_then(|r| {
-                    let nl = r.iter().position(|c| *c == b'\n')?;
-                    std::str::from_utf8(&r[..nl]).ok()?.parse().ok()
-                })
-                .unwrap_or(1),
-            Err(_) => 0,
         }
     }
 
@@ -356,6 +354,15 @@ impl Core {
         out
     }
 
+    fn write_base(&self, data: &[u8]) -> keyring::Result<()> {
+        #[cfg(test)]
+        if self.fail_base_writes {
+            self.base.delete_credential().ok();
+            return Err(keyring::Error::NoStorageAccess("hata".into()));
+        }
+        self.base.set_secret(data)
+    }
+
     fn save(&mut self, secrets: &Map<String, Value>) -> Result<(), SaveError> {
         if self.suppressed {
             return Err(SaveError::Failed);
@@ -366,47 +373,56 @@ impl Core {
         if n > MAX_CHUNKS {
             return Err(SaveError::TooLarge);
         }
-        let old_n = self.manifest_len();
-        let map_err = |e: keyring::Error| match e {
-            keyring::Error::TooLong(..) => SaveError::TooLarge,
-            _ => SaveError::Failed,
-        };
-        // Ek parçalar önce, manifestli ana girdi en son. Herhangi bir yazma başarısız olursa
-        // az önce yazılanlar dahil her şey silinir (artık parça kalmaz, oturum kapalı kalır).
-        let mut res: Result<(), SaveError> = Ok(());
+        let previous = secret_or(self.base.get_secret()).map_err(|_| SaveError::Failed)?;
+        let slot = usize::from(
+            previous
+                .as_ref()
+                .is_some_and(|b| b.starts_with(MANIFESTS[0].as_bytes())),
+        );
+        let offset = slot * EXTRA_COUNT;
+        let mut base = format!("{}{n}\n", MANIFESTS[slot]).into_bytes();
+        base.extend_from_slice(chunks[0]);
+        // Önce etkin olmayan kümeyi doldur. Ana girdi yazılana kadar eski kayıt okunabilir.
         for (i, c) in chunks.iter().enumerate().skip(1) {
-            let r = match self.extra(i) {
-                Some(e) => e.set_secret(c).map_err(map_err),
-                None => Err(SaveError::Failed),
-            };
-            if let Err(e) = r {
-                res = Err(e);
-                break;
+            if self
+                .extra(offset + i)
+                .is_none_or(|e| e.set_secret(c).is_err())
+            {
+                self.clear_extras(offset, 1..=i);
+                return Err(SaveError::Failed);
             }
         }
-        if res.is_ok() {
-            let mut base = format!("FS1:{n}\n").into_bytes();
-            base.extend_from_slice(chunks.first().copied().unwrap_or(&[]));
-            res = self.base.set_secret(&base).map_err(map_err);
-        }
-        if let Err(e) = res {
-            self.delete();
-            return Err(e);
-        }
-        for i in n..old_n.min(MAX_CHUNKS) {
-            if let Some(e) = self.extra(i) {
-                let _ = e.delete_credential();
+        if self.write_base(&base).is_err() {
+            self.clear_extras(offset, 1..n);
+            // Bazı depolar başarısız ana yazımda eski girdiyi de düşürebilir.
+            if let Some(previous) = previous
+                && matches!(secret_or(self.base.get_secret()), Ok(None))
+                && self.write_base(&previous).is_err()
+            {
+                self.suppressed = !self.delete();
+                return Err(SaveError::SessionLost);
             }
+            return Err(SaveError::Failed);
         }
+        self.clear_extras((1 - slot) * EXTRA_COUNT, 1..MAX_CHUNKS);
+        self.clear_extras(offset, n..MAX_CHUNKS);
         self.had_secrets = true;
         self.cache = secrets.clone();
         Ok(())
     }
 
+    fn clear_extras(&mut self, offset: usize, indices: impl Iterator<Item = usize>) {
+        for i in indices {
+            if let Some(e) = self.extra(offset + i) {
+                let _ = e.delete_credential();
+            }
+        }
+    }
+
     /// Tüm parçaları ve ana girdiyi siler; zaten yoksa başarılı.
     fn delete(&mut self) -> bool {
         let mut ok = true;
-        for i in 1..MAX_CHUNKS {
+        for i in 1..=2 * EXTRA_COUNT {
             match self.extra(i) {
                 Some(e) => ok &= no_entry_ok(e.delete_credential()),
                 None => ok = false,
@@ -431,6 +447,8 @@ impl SecretStore {
         Self {
             core: Mutex::new(Core {
                 base: entry,
+                #[cfg(test)]
+                fail_base_writes: false,
                 extras: Vec::new(),
                 suppressed: false,
                 had_secrets: false,
@@ -577,6 +595,7 @@ fn cookie_save_err(e: &SaveError) -> ProviderError {
         match e {
             SaveError::TooLarge => "çerezler anahtar deposuna sığmadı",
             SaveError::Failed => "çerez güvenli depoya kaydedilemedi",
+            SaveError::SessionLost => SESSION_LOST,
         },
     )
 }
@@ -590,6 +609,8 @@ struct Inner {
     secrets: Arc<SecretStore>,
     /// Kapatılmış depolama hiçbir şey yazmaz; `secrets` kilidi altında değişir.
     closed: AtomicBool,
+    // Hazırlanan istemci, yazım tamamlanana dek yalnız bu bellek kopyasını okur.
+    snapshot: Mutex<Option<Map<String, Value>>>,
 }
 
 /// rustypipe önbelleğini böler: gizli alanlar anahtar deposuna, izin listesindeki alanlar
@@ -631,7 +652,28 @@ impl KeyringStorage {
             path: cache_file.to_path_buf(),
             secrets,
             closed: AtomicBool::new(false),
+            snapshot: Mutex::new(None),
         }))
+    }
+
+    pub(crate) fn staged(
+        cache_file: &Path,
+        secrets: Arc<SecretStore>,
+        snapshot: &Map<String, Value>,
+    ) -> Self {
+        let storage = Self::with_secrets(cache_file, secrets);
+        storage.0.closed.store(true, Ordering::SeqCst);
+        *storage.0.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot.clone());
+        storage
+    }
+
+    fn activate(&self) {
+        self.0
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        self.0.closed.store(false, Ordering::SeqCst);
     }
 
     /// Bu depolamanın sonraki yazmalarını durdurur (anahtar deposu kilidi altında).
@@ -686,11 +728,11 @@ impl CacheStorage for KeyringStorage {
                     SAVE_OK
                 }
                 Err(e) => {
-                    // Depo temizlendi (fail closed): yetenekler de düşer.
-                    st.set_caps(&Map::new());
+                    // Başarısız yazımda önceki kayıt hâlâ etkindir.
+                    st.set_caps(&g.cache);
                     match e {
                         SaveError::TooLarge => SAVE_TOO_LARGE,
-                        SaveError::Failed => SAVE_FAILED,
+                        SaveError::Failed | SaveError::SessionLost => SAVE_FAILED,
                     }
                 }
             };
@@ -720,7 +762,13 @@ impl CacheStorage for KeyringStorage {
         if had_file && (before != disk.len() || stripped) {
             self.write_file(&disk);
         }
-        let secrets = self.0.secrets.refresh();
+        let snapshot = self
+            .0
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let secrets = snapshot.unwrap_or_else(|| self.0.secrets.refresh());
         for (k, v) in secrets {
             disk.insert(k, v);
         }
@@ -988,32 +1036,49 @@ impl YtMusic {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        {
-            let mut core = self.secrets.lock();
-            let previous = core.load();
-            // Okunamayan depoya yazmak var olan oturumu ezebilir.
-            if core.read_failed {
-                return Err(cookie_save_err(&SaveError::Failed));
-            }
-            if !gate.commit() {
-                return Err(login_cancelled());
-            }
-            let mut next = previous.clone();
-            next.insert(COOKIE_KEY.to_string(), cookie);
-            if let Err(e) = core.save(&next) {
-                // Başarısız yazma her şeyi siler: önceki oturum geri yazılır.
-                if !previous.is_empty() {
-                    let _ = core.save(&previous);
-                }
-                drop(core);
-                self.secrets.refresh();
-                return Err(cookie_save_err(&e));
-            }
-            // Eski istemci bu çerezi bilmiyor; aynı kilit altında kapatılır ki üstüne yazmasın.
-            old.0.closed.store(true, Ordering::SeqCst);
+        let mut core = self.secrets.lock();
+        let mut next = core.load();
+        if core.read_failed {
+            return Err(cookie_save_err(&SaveError::Failed));
         }
-        self.replace_rustypipe()
-            .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı"))
+        let prepare = |snapshot: &Map<String, Value>| {
+            self.prepare_rustypipe(snapshot)
+                .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı"))
+        };
+        // Ana girdi kaybolup geri yüklenemezse de hatasız geçiş için
+        // çıkış istemcisini önceden hazırla.
+        let fallback = prepare(&Map::new())?;
+        next.insert(COOKIE_KEY.to_string(), cookie);
+        let replacement = prepare(&next)?;
+        let caps = crate::guard::auth_caps(&replacement.0);
+        if !caps.1 || (next.contains_key(OAUTH_KEY) && !caps.0) {
+            return Err(ProviderError::new(
+                ErrorKind::Internal,
+                "giriş tamamlanamadı",
+            ));
+        }
+        if !gate.commit() {
+            return Err(login_cancelled());
+        }
+        let (client, storage, result) = match core.save(&next) {
+            Ok(()) => (replacement.0, replacement.1, Ok(())),
+            Err(SaveError::SessionLost) => {
+                let (client, storage) = fallback;
+                (
+                    client,
+                    storage,
+                    Err(cookie_save_err(&SaveError::SessionLost)),
+                )
+            }
+            Err(e) => return Err(cookie_save_err(&e)),
+        };
+        old.0.closed.store(true, Ordering::SeqCst);
+        storage.activate();
+        self.secrets.set_caps(&core.cache);
+        drop(core);
+        self.install_rustypipe(client, storage);
+        self.clear_session_state();
+        result
     }
 
     /// Oturumu kapatır: OAuth belirteci VE çerez anahtar deposundan silinir, bellekteki
@@ -1308,9 +1373,12 @@ mod tests {
     #[tokio::test]
     async fn a_failed_cookie_write_keeps_the_previous_sessions() {
         let (_dir, yt) = yt_with(BOTH);
+        let mut previous = yt.secrets.refresh();
+        previous.insert(COOKIE_KEY.into(), validated(&"a".repeat(CHUNK_BYTES * 2)));
+        yt.secrets.lock().save(&previous).unwrap();
         yt.secrets
             .lock()
-            .extra(1)
+            .extra(EXTRA_COUNT + 1)
             .unwrap()
             .get_credential()
             .downcast_ref::<keyring::mock::MockCredential>()
@@ -1322,34 +1390,99 @@ mod tests {
             })
             .await;
         assert!(result.is_err());
-        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+        assert_eq!(yt.secrets.refresh(), previous);
         let caps = yt.capabilities();
         assert!(caps.library && caps.authenticated_playback);
     }
 
     #[test]
-    fn failed_chunk_write_cleans_up_everything() {
+    fn failed_chunk_write_keeps_the_active_layout() {
         let st = SecretStore::new(entry());
-        // Eski oturum + ikinci ek parçaya yazma hatası (3 parçalık yeni gizli veri).
-        st.lock().save(&big_secrets(4500)).unwrap();
-        {
-            let mut g = st.lock();
-            g.extra(2)
-                .unwrap()
-                .get_credential()
-                .downcast_ref::<keyring::mock::MockCredential>()
-                .unwrap()
-                .set_error(keyring::Error::NoStorageAccess("hata".into()));
-        }
-        let r = st.lock().save(&big_secrets(6000));
-        assert!(matches!(r, Err(SaveError::Failed)));
-        // Orphan parça yok, ana girdi yok; oturum kapalı (fail closed).
+        let old = big_secrets(4500);
+        st.lock().save(&old).unwrap();
         let mut g = st.lock();
-        assert!(matches!(g.base.get_secret(), Err(keyring::Error::NoEntry)));
-        for e in &g.extras {
-            assert!(matches!(e.get_secret(), Err(keyring::Error::NoEntry)));
-        }
-        assert!(g.load().is_empty());
+        g.extra(EXTRA_COUNT + 2)
+            .unwrap()
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        assert!(matches!(g.save(&big_secrets(6000)), Err(SaveError::Failed)));
+        assert_eq!(g.load(), old);
+        assert!(matches!(
+            g.extra(EXTRA_COUNT + 1).unwrap().get_secret(),
+            Err(keyring::Error::NoEntry)
+        ));
+        let new = big_secrets(5000);
+        g.save(&new).unwrap();
+        assert!(g.base.get_secret().unwrap().starts_with(b"FS2:"));
+        assert_eq!(g.load(), new);
+        g.extra(1).unwrap().set_secret(b"eski").unwrap();
+        assert!(g.delete());
+        assert!(
+            g.extras
+                .iter()
+                .all(|e| matches!(e.get_secret(), Err(keyring::Error::NoEntry)))
+        );
+    }
+
+    #[test]
+    fn reads_a_released_fs1_record() {
+        let st = SecretStore::new(entry());
+        let old = big_secrets(CHUNK_BYTES + 10);
+        let data = serde_json::to_vec(&old).unwrap();
+        let mut g = st.lock();
+        let mut base = b"FS1:2\n".to_vec();
+        base.extend_from_slice(&data[..CHUNK_BYTES]);
+        g.base.set_secret(&base).unwrap();
+        g.extra(1)
+            .unwrap()
+            .set_secret(&data[CHUNK_BYTES..])
+            .unwrap();
+        assert_eq!(g.load(), old);
+    }
+
+    #[tokio::test]
+    async fn oversized_cookie_does_not_write_or_roll_back() {
+        let (_dir, yt) = yt_with(BOTH);
+        yt.secrets.lock().fail_base_writes = true;
+        let err = yt
+            .store_cookie(&CommitGate::default(), async {
+                Ok(validated(&"x".repeat(MAX_CHUNKS * CHUNK_BYTES)))
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, cookie_save_err(&SaveError::TooLarge));
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+    }
+
+    #[tokio::test]
+    async fn invalid_prepared_client_leaves_the_old_session_writable() {
+        let (_dir, yt) = yt_with(BOTH);
+        let old = yt.storage.lock().unwrap().clone();
+        let result = yt
+            .store_cookie(&CommitGate::default(), async { Ok(Value::Bool(false)) })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+        assert!(!old.0.closed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn failed_base_restore_signs_out_the_live_client_and_store() {
+        let (_dir, yt) = yt_with(BOTH);
+        let old = yt.storage.lock().unwrap().clone();
+        yt.secrets.lock().fail_base_writes = true;
+        let err = yt
+            .store_cookie(&CommitGate::default(), async { Ok(validated("yeni")) })
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, SESSION_LOST);
+        old.write(BOTH);
+        assert!(yt.secrets.refresh().is_empty());
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+        let caps = crate::guard::auth_caps(&yt.rp_handle());
+        assert!(!caps.0 && !caps.1);
     }
 
     #[test]

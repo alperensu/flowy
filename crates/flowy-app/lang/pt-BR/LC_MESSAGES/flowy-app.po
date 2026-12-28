@@ -7957,6 +7957,10 @@ msgstr "Anterior"
 msgid "Önceki boyut"
 msgstr "Restaurar tamanho"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önceki oturum geri yüklenemedi. Tekrar giriş yap."
+msgstr "Não foi possível restaurar sua sessão anterior. Entre novamente."
+
 #: crates/flowy-app/ui/app.slint
 msgid "Önceki sayfaya dön (fare geri tuşu da)"
 msgstr "Voltar à página anterior (também botão Voltar do mouse)"
