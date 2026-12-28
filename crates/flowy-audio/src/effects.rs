@@ -413,6 +413,24 @@ impl Effects {
         }
     }
 
+    /// Sonraki şarkı motor dışında yüklenebilir. Bitişi geciktirmeden yankıyı söndür.
+    pub(crate) fn fade_end(&self, buf: &mut [f32], remaining: usize) {
+        if !matches!(self.active, EffectKind::Echo | EffectKind::Reverb) || self.amount == 0.0 {
+            return;
+        }
+        let fade = (self.rate * 0.03).round().max(1.0) as usize;
+        for (i, frame) in buf.chunks_exact_mut(self.ch).rev().enumerate() {
+            let left = remaining + i;
+            if left >= fade {
+                break;
+            }
+            let gain = left as f32 / fade as f32;
+            for sample in frame {
+                *sample *= gain;
+            }
+        }
+    }
+
     /// `buf` aralıklı kareler (tam kare sayısı).
     pub fn process(&mut self, buf: &mut [f32]) {
         if self.is_bypassed() || self.sides.is_empty() {
@@ -679,6 +697,26 @@ mod tests {
                         last = *x;
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_30_ms_fade_without_adding_frames_or_touching_bypassed_audio() {
+        for kind in [EffectKind::Echo, EffectKind::Reverb, EffectKind::Off] {
+            let mut e = Effects::new(48_000, 2);
+            e.set(on(kind, 1.0));
+            e.reset();
+            let mut buf = vec![1.0; 2 * 1_920];
+            let (first, last) = buf.split_at_mut(2 * 960);
+            e.fade_end(first, 960);
+            e.fade_end(last, 0);
+            if kind == EffectKind::Off {
+                assert!(buf.iter().all(|&x| x == 1.0));
+            } else {
+                assert_eq!(buf[2 * 479], 1.0);
+                assert_eq!(buf[2 * 1_199], 0.5);
+                assert_eq!(&buf[buf.len() - 2..], &[0.0, 0.0]);
             }
         }
     }

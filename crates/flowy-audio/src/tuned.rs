@@ -153,6 +153,17 @@ impl<S: FrameSource> Tuned<S> {
         })
     }
 
+    /// Aygıt değişse de bekleyen kareler eski örnekleme hızındadır.
+    pub(crate) fn held_source_ms(&self) -> u64 {
+        (self.held_source_frames() * 1000.0 / f64::from(self.rate.max(1))) as u64
+    }
+
+    /// Kaynak bittiğinde uzatıcıda kalan çıkış kareleri.
+    pub(crate) fn draining_frames(&self) -> Option<usize> {
+        let st = self.st.as_ref()?;
+        Some(st.tail? + st.ready_samples() / self.ch)
+    }
+
     /// Aynı ses, çıkış karesi olarak.
     pub fn held_output_frames(&self) -> u64 {
         (self.held_source_frames() / self.speed()) as u64
@@ -390,6 +401,18 @@ mod tests {
                 let peak = part.iter().fold(0.0f32, |m, x| m.max(x.abs()));
                 assert!(peak > 0.3 && peak < 0.6, "{v}: {peak}");
             }
+        }
+    }
+
+    #[test]
+    fn a_device_retry_rewinds_using_the_rate_of_the_held_audio() {
+        for rate in [44_100, 96_000] {
+            let mut t = Tuned::new(Tone::new(300.0, rate as usize * 4), rate, 1, speed(1.5));
+            t.pump();
+            let held = t.held_source_frames();
+            assert!(held > 0.0);
+            assert_eq!(t.held_source_ms(), (held * 1000.0 / f64::from(rate)) as u64);
+            assert_ne!(t.held_source_ms(), (held * 1000.0 / 48_000.0) as u64);
         }
     }
 

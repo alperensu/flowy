@@ -142,6 +142,8 @@ pub enum AppCommand {
         /// Told whether the queue was really taken (see [`HandoffAck`]).
         accepted: Option<HandoffAck>,
     },
+    /// The host has gained its first listener or lost its last one.
+    SetHosting(bool),
     /// Ends shared playback behavior while keeping the current track and queue.
     EndSharedPlayback,
     /// Adds an allowed, unique guest suggestion to the host's queue.
@@ -414,6 +416,22 @@ pub enum AppCommand {
     /// Send on app quit, then drain the `CoreEvent` receiver until it disconnects (with a
     /// short timeout) so the final write completes.
     Shutdown,
+}
+
+impl AppCommand {
+    /// These controls must not change the speed or its saved values during shared playback.
+    pub fn is_tune_control(&self) -> bool {
+        matches!(
+            self,
+            Self::SetSpeed(_)
+                | Self::SetPitch(_)
+                | Self::SetPreservePitch(_)
+                | Self::ApplyTunePreset(_)
+                | Self::ResetTune
+                | Self::SetSongTune(_)
+                | Self::SetRememberTune(_)
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1207,6 +1207,10 @@ msgstr ""
 msgid "Birlikte dinleme sona erdi"
 msgstr ""
 
+#: crates/flowy-core/src/controller.rs
+msgid "Birlikte dinlerken hız ve ton değiştirilemez"
+msgstr ""
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr ""

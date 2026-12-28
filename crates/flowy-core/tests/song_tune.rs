@@ -111,6 +111,30 @@ impl Rig {
         panic!("yükleme yok: {part}");
     }
 
+    fn start_crossfade(&self) {
+        self.player
+            .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+            .unwrap();
+        self.sink.wait_for("preload", |c| {
+            matches!(c, PlayerCommand::Preload { id: 1, .. })
+        });
+        self.player
+            .send(PlayerEvent::CrossfadeStarted { id: 1 })
+            .unwrap();
+        // Konum olayı, motorun önceki geçiş olayının işlendiğini gösterir.
+        self.player
+            .send(PlayerEvent::Position {
+                ms: 90_000,
+                duration_ms: Some(100_000),
+                seek_gen: 0,
+            })
+            .unwrap();
+        while !matches!(
+            self.ev.recv_timeout(Duration::from_secs(5)).unwrap(),
+            CoreEvent::Position { ms: 90_000, .. }
+        ) {}
+    }
+
     fn next_tunes(&self) -> Vec<(u64, f32)> {
         self.sink
             .snapshot()
@@ -249,6 +273,48 @@ fn a_gapless_or_crossfaded_successor_is_given_its_own_speed() {
 }
 
 #[test]
+fn incoming_tune_is_pinned_before_the_outgoing_song_changes() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_song_tune("fake", "b", stored(1.25)).unwrap();
+    let r = rig(store);
+    r.h.send(AppCommand::SetSpeed(1.25));
+    r.play(&["a", "b"]);
+    r.start_crossfade();
+    assert_eq!(r.next_tunes(), [(1, 1.25)]);
+    let before = r.sink.snapshot().len();
+    r.h.send(AppCommand::SetSpeed(1.5));
+    r.settings();
+    assert!(matches!(
+        &r.sink.snapshot()[before..],
+        [PlayerCommand::SetNextTune { id: 1, tune }, PlayerCommand::SetTune { speed: 1.5, .. }, ..]
+        if tune.speed == 1.25
+    ));
+}
+
+#[test]
+fn remembering_the_outgoing_song_restores_the_incoming_general_speed() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.play(&["a", "b"]);
+    r.start_crossfade();
+    r.h.send(AppCommand::SetSpeed(0.8));
+    r.h.send(AppCommand::SetSongTune(true));
+    assert!(r.settings().song_tune);
+    assert_eq!(r.next_tunes().last(), Some(&(1, 1.0)));
+}
+
+#[test]
+fn reloading_settings_retunes_both_sides_of_a_crossfade() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.play(&["a", "b"]);
+    r.start_crossfade();
+    r.store.set_song_tune("fake", "a", stored(2.0)).unwrap();
+    r.store.set_song_tune("fake", "b", stored(0.75)).unwrap();
+    r.h.send(AppCommand::ReloadAudioSettings);
+    assert_eq!(r.settings().tune, speed(2.0));
+    assert_eq!(r.next_tunes().last(), Some(&(1, 0.75)));
+}
+
+#[test]
 fn normal_speed_never_talks_to_the_engine_about_speed() {
     let r = rig(Store::open_in_memory().unwrap());
     r.play(&["a", "b"]);
@@ -269,6 +335,7 @@ fn listening_together_ignores_the_songs_own_speed() {
     let store = Store::open_in_memory().unwrap();
     store.set_song_tune("fake", "a", stored(0.7)).unwrap();
     let r = rig(store);
+    r.h.send(AppCommand::SetSpeed(1.25));
     r.h.send(AppCommand::PlayTrackAt {
         track: track("a"),
         ms: 0,
@@ -277,4 +344,64 @@ fn listening_together_ignores_the_songs_own_speed() {
     r.wait_load("/a.");
     assert_eq!(r.tune_at_load("/a."), 1.0);
     assert!(!r.settings().song_tune);
+    r.h.send(AppCommand::SetSongTune(true));
+    r.h.send(AppCommand::SetSpeed(1.5));
+    r.h.send(AppCommand::ReloadAudioSettings);
+    assert_eq!(r.settings().tune, Tune::default());
+    assert_eq!(r.store.song_tune("fake", "a").unwrap(), Some(stored(0.7)));
+    r.h.send(AppCommand::EndSharedPlayback);
+    assert_eq!(r.settings().tune, speed(0.7));
+    r.h.send(AppCommand::SetSongTune(false));
+    assert_eq!(r.settings().tune, speed(1.25));
+}
+
+#[test]
+fn the_host_uses_normal_speed_across_track_changes_without_saving_it() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_song_tune("fake", "a", stored(0.7)).unwrap();
+    store.set_song_tune("fake", "b", stored(1.5)).unwrap();
+    let r = rig(store);
+    r.h.send(AppCommand::SetRememberTune(true));
+    r.h.send(AppCommand::SetSpeed(1.25));
+    r.play(&["a", "b"]);
+    r.start_crossfade();
+    r.h.send(AppCommand::SetHosting(true));
+    for cmd in [
+        AppCommand::SetSpeed(0.5),
+        AppCommand::SetPitch(2.0),
+        AppCommand::SetPreservePitch(false),
+        AppCommand::ApplyTunePreset(flowy_core::TunePreset::Slowed),
+        AppCommand::SetSongTune(true),
+        AppCommand::SetRememberTune(false),
+        AppCommand::ResetTune,
+    ] {
+        r.h.send(cmd);
+    }
+    let settings = r.settings();
+    assert_eq!(settings.tune, Tune::default());
+    assert!(settings.remember_tune && !settings.song_tune && settings.effect.is_off());
+    assert_eq!(r.next_tunes().last(), Some(&(1, 1.0)));
+    assert_eq!(r.store.song_tune("fake", "a").unwrap(), Some(stored(0.7)));
+    r.h.send(AppCommand::PlayTrack(track("b")));
+    r.wait_load("/b.");
+    assert_eq!(r.tune_at_load("/b."), 1.0);
+    r.h.send(AppCommand::SetHosting(false));
+    assert_eq!(r.settings().tune, speed(1.5));
+    assert_eq!(rig(r.store.clone()).settings().tune, speed(1.25));
+}
+
+#[test]
+fn preview_uses_the_general_speed_and_cannot_replace_a_saved_song_tune() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_song_tune("fake", "b", stored(0.7)).unwrap();
+    let r = rig(store);
+    r.h.send(AppCommand::SetSpeed(1.25));
+    r.play(&["a"]);
+    r.h.send(AppCommand::Preview(track("b")));
+    r.wait_load("/b.");
+    r.h.send(AppCommand::SetSongTune(true));
+    let settings = r.settings();
+    assert_eq!(settings.tune, speed(1.25));
+    assert!(!settings.song_tune);
+    assert_eq!(r.store.song_tune("fake", "b").unwrap(), Some(stored(0.7)));
 }

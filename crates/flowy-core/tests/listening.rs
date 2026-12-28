@@ -139,6 +139,31 @@ impl Rig {
 }
 
 #[test]
+fn importing_a_song_speed_changes_the_listen_weight_from_that_instant() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(5_000);
+    r.store
+        .set_song_tune(
+            "fake",
+            "a",
+            flowy_store::SongTune {
+                speed: 2.0,
+                pitch_semitones: 0.0,
+                preserve_pitch: true,
+            },
+        )
+        .unwrap();
+    r.handle.send(AppCommand::ReloadAudioSettings);
+    r.settle();
+    r.advance(6_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    assert_eq!(r.stats().total_listened_ms, 17_000);
+}
+
+#[test]
 fn next_records_a_skip_with_the_listened_time() {
     let r = rig();
     r.play(&["a", "b"]);

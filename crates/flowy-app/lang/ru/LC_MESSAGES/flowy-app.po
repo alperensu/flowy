@@ -1219,6 +1219,10 @@ msgstr "Сеанс совместного прослушивания завер�
 msgid "Birlikte dinleme sona erdi"
 msgstr "Совместное прослушивание завершено"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Birlikte dinlerken hız ve ton değiştirilemez"
+msgstr "Во время совместного прослушивания нельзя менять скорость и высоту тона"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "При совместном прослушивании воспроизведением управляет организатор"

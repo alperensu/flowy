@@ -195,7 +195,7 @@ pub(crate) fn evaluate_android(
         .filter(|(v, r)| r.tag_name == format!("v{v}"))
         .filter(|(v, r)| {
             let apk_name = v.apk_name(abi);
-            !v.plain || r.assets.iter().any(|a| a.name == apk_name)
+            !v.plain || (!r.prerelease && r.assets.iter().any(|a| a.name == apk_name))
         })
         .collect();
     // Prefer the shared release when both tags describe the same version.
@@ -678,6 +678,16 @@ mod tests {
 
     fn cur(s: &str) -> AndroidVersion {
         AndroidVersion::parse(s).unwrap()
+    }
+
+    #[test]
+    fn only_legacy_android_prereleases_are_eligible() {
+        let mut staged = full("v0.5.13");
+        staged.prerelease = true;
+        let legacy = full("v0.5.12-android.1");
+        let out =
+            evaluate_android(&[staged, legacy], &cur("0.5.11"), AndroidAbi::Arm64V8a).unwrap();
+        assert!(matches!(out, AndroidCheck::Available(u) if u.tag == "v0.5.12-android.1"));
     }
 
     #[test]
