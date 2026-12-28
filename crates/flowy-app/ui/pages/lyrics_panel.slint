@@ -48,6 +48,13 @@ component FullscreenIconButton inherits Rectangle {
     }
 }
 
+component ReadingChip inherits Chip {
+    text: @tr("Okunuş");
+    width: self.natural;
+    selected: NowState.reading-on;
+    clicked => { NowState.set-reading(!NowState.reading-on); }
+}
+
 export component LyricsPanel inherits Rectangle {
     in property <bool> large;
     property <bool> follow: true;
@@ -57,7 +64,30 @@ export component LyricsPanel inherits Rectangle {
     property <bool> chords-tab: NowState.chords-enabled && NowState.panel-tab == 1;
 
     property <bool> stacked-header: NowState.chords-enabled && root.width < 400px;
-    property <length> header-height: root.stacked-header ? 78px : 42px;
+    // Okunuş anahtarı yalnız Japonca, Korece ya da Çince sözde çıkar; başlığa sığmazsa
+    // altındaki kendi satırındadır.
+    property <bool> reading-switch: !root.chords-tab && NowState.reading-available && !LyricCard.selecting
+        && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2);
+    property <bool> reading-row: root.reading-switch
+        && root.width < (NowState.chords-enabled ? 480px : 340px);
+    property <length> header-height: root.reading-row ? 86px : (root.stacked-header ? 78px : 42px);
+
+    // Okunuşlar gelince ya da kapanınca satır boyları değişir: yerleşim oturunca çalan satır
+    // yeniden ortalanır.
+    property <bool> readings-shown: NowState.reading-on && NowState.readings.length > 0;
+    property <bool> resettle;
+    changed readings-shown => { root.resettle = true; }
+    Timer {
+        interval: 32ms;
+        running: root.resettle;
+        triggered => {
+            root.resettle = false;
+            if root.follow && !root.picking { root.recenter(false); }
+        }
+    }
+    pure function reading(i: int) -> string {
+        return root.readings-shown && i < NowState.readings.length ? NowState.readings[i] : "";
+    }
 
     // Seçim sürerken liste kendiliğinden kaymaz: satır parmağın altından kaçmasın.
     property <bool> picking: LyricCard.selecting;
@@ -150,7 +180,7 @@ export component LyricsPanel inherits Rectangle {
                 spacing: 4px;
                 for l[i] in NowState.plain-lines: plain-row := Rectangle {
                     property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
-                    height: plain-text.preferred-height + (root.picking ? 2 * Theme.sp-6 : 0px);
+                    height: plain-text.preferred-height + (plain-sub.text == "" ? 0px : plain-sub.preferred-height + 2px) + (root.picking ? 2 * Theme.sp-6 : 0px);
                     if plain-row.picked: Rectangle {
                         x: -Theme.sp-12;
                         width: parent.width + 2 * Theme.sp-12;
@@ -158,10 +188,20 @@ export component LyricsPanel inherits Rectangle {
                         background: Theme.accent.with-alpha(0.22);
                     }
                     plain-text := Text {
+                        y: root.picking ? Theme.sp-6 : 0px;
                         width: parent.width;
                         text: l;
                         font-size: (root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
                         color: root.picking && !plain-row.picked ? Theme.text-2 : Theme.text;
+                        wrap: word-wrap;
+                    }
+                    plain-sub := Text {
+                        y: plain-text.y + plain-text.preferred-height + 2px;
+                        width: parent.width;
+                        visible: self.text != "";
+                        text: root.reading(i);
+                        font-size: max(Theme.fs-13, plain-text.font-size * 0.7);
+                        color: Theme.text-2;
                         wrap: word-wrap;
                     }
                     if LyricCard.selecting: TouchArea {
@@ -184,6 +224,8 @@ export component LyricsPanel inherits Rectangle {
                 fill: self.kf;
                 fill-color: self.hi;
                 text: line;
+                sub: root.reading(i);
+                sub-color: self.on && !root.picking ? Theme.text : Theme.text-2;
                 font-family: Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
                 font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
@@ -266,6 +308,8 @@ export component LyricsPanel inherits Rectangle {
         large: root.large;
     }
 
+    if root.reading-row: ReadingChip { y: 48px; x: root.width - self.width; }
+
     // Üst şerit: sekmeler kalan genişliği alır, tam ekran düğmesi kendi genişliğinde kalır;
     // tek yerleşimde oldukları için üst üste binemezler.
     header := HorizontalLayout {
@@ -284,6 +328,7 @@ export component LyricsPanel inherits Rectangle {
             }
         }
         if !NowState.chords-enabled: Rectangle { horizontal-stretch: 1; }
+        if root.reading-switch && !root.reading-row: ReadingChip { horizontal-stretch: 0; }
         // Söz kartı: satır seçimini başlatır (yalnız söz varken).
         if !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2) && !LyricCard.selecting: PillButton {
             horizontal-stretch: 0;

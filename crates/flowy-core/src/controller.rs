@@ -369,6 +369,10 @@ pub struct Controller {
     radio_epoch: u64,
     auto_radio: bool,
     shared_playback: bool,
+    /// A speed or pitch other than normal was sent to the engine: every start says its own.
+    engine_tuned: bool,
+    /// Preload id the engine was given a speed and pitch for.
+    next_tuned: u64,
     /// From `AppCommand::PlayRecency`, used up by the next `PlayContext`.
     pending_recency: HashMap<String, f32>,
     blocked_tracks: std::collections::HashSet<String>,
@@ -828,6 +832,8 @@ impl Controller {
             radio_epoch: 0,
             auto_radio,
             shared_playback: false,
+            engine_tuned: false,
+            next_tuned: 0,
             pending_recency: HashMap::new(),
             blocked_tracks,
             rec_pool: VecDeque::new(),
@@ -1772,34 +1778,77 @@ impl Controller {
                 let v = flowy_audio::snap_speed(v);
                 // A slider drag repeats the same step many times: nothing to do then.
                 if v != self.ax.tune.speed {
-                    self.ax.tune.speed = v;
-                    self.apply_tune();
+                    self.edit_tune(flowy_audio::Tune {
+                        speed: v,
+                        ..self.ax.tune
+                    });
                 }
             }
             AppCommand::SetPitch(v) => {
                 let v = flowy_audio::snap_pitch(v);
                 if v != self.ax.tune.pitch_semitones {
-                    self.ax.tune.pitch_semitones = v;
-                    self.apply_tune();
+                    self.edit_tune(flowy_audio::Tune {
+                        pitch_semitones: v,
+                        ..self.ax.tune
+                    });
                 }
             }
             AppCommand::SetPreservePitch(on) => {
                 if on != self.ax.tune.preserve_pitch {
-                    self.ax.tune.preserve_pitch = on;
-                    self.apply_tune();
+                    self.edit_tune(flowy_audio::Tune {
+                        preserve_pitch: on,
+                        ..self.ax.tune
+                    });
                 }
             }
+            AppCommand::SetEffect(kind) => {
+                if kind != self.ax.effect.kind {
+                    self.ax.effect.kind = kind;
+                    if self.ax.effect.amount == 0.0 {
+                        self.ax.effect.amount = flowy_audio::EFFECT_AMOUNT_DEFAULT;
+                    }
+                    self.apply_effect();
+                    self.emit_audio_settings();
+                }
+            }
+            AppCommand::SetEffectAmount(v) => {
+                let v = crate::audio_extras::snap_effect_amount(v);
+                if v != self.ax.effect.amount {
+                    self.ax.effect.amount = v;
+                    self.apply_effect();
+                    self.emit_audio_settings();
+                }
+            }
+            AppCommand::ApplyTunePreset(preset) => {
+                let (tune, effect) = preset.values();
+                self.ax.effect = effect;
+                self.apply_effect();
+                self.edit_tune(tune);
+            }
             AppCommand::ResetTune => {
-                self.ax.tune = flowy_audio::Tune::default();
+                if !self.ax.effect.is_off() {
+                    self.ax.effect = flowy_audio::Effect::default();
+                    self.apply_effect();
+                }
+                // Everything back to normal: the song's own values go too.
+                self.set_song_tune(false);
+                self.edit_tune(flowy_audio::Tune::default());
+            }
+            AppCommand::SetSongTune(on) => {
+                self.set_song_tune(on);
                 self.apply_tune();
             }
             AppCommand::SetRememberTune(on) => {
                 self.ax.remember_tune = on;
                 self.persist_setting(flowy_store::keys::AUDIO_REMEMBER_TUNE, &on);
                 if on {
-                    self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.tune);
+                    self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.song.general);
+                    self.persist_setting(flowy_store::keys::AUDIO_EFFECT, &self.ax.effect);
                 } else {
-                    let _ = self.store.remove_settings(&[flowy_store::keys::AUDIO_TUNE]);
+                    let _ = self.store.remove_settings(&[
+                        flowy_store::keys::AUDIO_TUNE,
+                        flowy_store::keys::AUDIO_EFFECT,
+                    ]);
                 }
                 self.emit_audio_settings();
             }
@@ -1853,22 +1902,30 @@ impl Controller {
                 self.eq = EqSettings::default();
                 self.sleep_fade_secs = SLEEP_FADE_DEFAULT_SECS;
                 self.skip_silence = false;
-                // The session's device, speed/pitch and loop survive a settings reload.
+                // The session's device, speed/pitch, effect and loop survive a settings reload.
                 let device = self.ax.output_device.take();
                 self.ax = AudioExtras {
                     output_device: device,
                     tune: self.ax.tune,
+                    song: self.ax.song,
+                    effect: self.ax.effect,
                     loop_ab: self.ax.loop_ab,
                     ..AudioExtras::default()
                 };
                 self.restore_audio_settings();
+                // An import may have replaced the songs' own values too.
+                if let Some(track) = self.queue.current().cloned() {
+                    let stored = self.stored_tune(&track);
+                    self.ax.begin_song(stored);
+                }
                 // The engine always gets the full state: a flat curve and "off" are values too.
                 self.sink
                     .send(PlayerCommand::SetCrossfeed(self.ax.crossfeed));
                 self.sink.send(PlayerCommand::SetSmartTransitions(
                     self.ax.smart_transitions,
                 ));
-                self.sink.send(tune_command(&self.ax.tune));
+                self.send_tune();
+                self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
                 self.sink
                     .send(PlayerCommand::SetEqualizer(self.eq.params()));
                 self.sink
@@ -2877,7 +2934,15 @@ impl Controller {
         if self.ax.remember_tune
             && let Some(tune) = self.store.get::<flowy_audio::Tune>(keys::AUDIO_TUNE)
         {
-            self.ax.tune = tune.sanitized();
+            self.ax.song.general = tune.sanitized();
+            if !self.ax.song.remembered {
+                self.ax.tune = self.ax.song.general;
+            }
+        }
+        if self.ax.remember_tune
+            && let Some(effect) = self.store.get::<flowy_audio::Effect>(keys::AUDIO_EFFECT)
+        {
+            self.ax.effect = effect.sanitized();
         }
         // An imported "per device" switch has no owner yet: the live curve belongs to the
         // current device (otherwise the first device change would wipe it).
@@ -2894,7 +2959,10 @@ impl Controller {
             self.sink.send(PlayerCommand::SetSmartTransitions(true));
         }
         if !self.ax.tune.is_identity() {
-            self.sink.send(tune_command(&self.ax.tune));
+            self.send_tune();
+        }
+        if !self.ax.effect.is_off() {
+            self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
         }
         let params = self.eq.params();
         if !params.is_flat() {
@@ -2919,12 +2987,112 @@ impl Controller {
         self.persist_setting(flowy_store::keys::AUDIO_EQ_DEVICES, &self.ax.devices);
     }
 
+    /// Effect changed: tell the engine, remember when asked (the caller tells the UI).
+    fn apply_effect(&mut self) {
+        self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
+        if self.ax.remember_tune {
+            self.persist_setting(flowy_store::keys::AUDIO_EFFECT, &self.ax.effect);
+        }
+    }
+
+    fn send_tune(&mut self) {
+        self.engine_tuned |= !self.ax.tune.is_identity();
+        self.sink.send(tune_command(&self.ax.tune));
+    }
+
+    /// Speed and pitch a track starts with when it has its own; songs played together with
+    /// others or as an import preview use the general values.
+    fn stored_tune(&self, track: &Track) -> Option<flowy_audio::Tune> {
+        if self.shared_playback || self.preview.is_some() {
+            return None;
+        }
+        let t = self.store.song_tune(&track.provider, &track.id).ok()??;
+        Some(
+            flowy_audio::Tune {
+                speed: t.speed,
+                pitch_semitones: t.pitch_semitones,
+                preserve_pitch: t.preserve_pitch,
+            }
+            .sanitized(),
+        )
+    }
+
+    /// Tells the engine what preload `id` plays with, unless it is what the engine would use
+    /// anyway (the current track's values) and nothing else was said before.
+    fn send_next_tune(&mut self, id: u64, track: &Track) {
+        let tune = self.stored_tune(track).unwrap_or(self.ax.song.general);
+        if tune != self.ax.tune || self.next_tuned == id {
+            self.next_tuned = id;
+            self.engine_tuned = true;
+            self.sink.send(PlayerCommand::SetNextTune { id, tune });
+        }
+    }
+
+    /// The user moved speed or pitch: the song's own values change, or the general ones.
+    fn edit_tune(&mut self, tune: flowy_audio::Tune) {
+        if self.queue.current().is_none() {
+            self.ax.song.remembered = false;
+        }
+        self.ax.edit_tune(tune);
+        if self.ax.song.remembered {
+            self.save_song_tune();
+        }
+        self.apply_tune();
+    }
+
+    fn save_song_tune(&self) -> bool {
+        let Some(track) = self.queue.current() else {
+            return false;
+        };
+        let t = self.ax.tune;
+        let saved = self.store.set_song_tune(
+            &track.provider,
+            &track.id,
+            flowy_store::SongTune {
+                speed: t.speed,
+                pitch_semitones: t.pitch_semitones,
+                preserve_pitch: t.preserve_pitch,
+            },
+        );
+        if saved.is_err() {
+            self.toast("Bu şarkının hızı kaydedilemedi");
+        }
+        saved.is_ok()
+    }
+
+    /// Remembers or forgets the playing song's values (the caller applies the result).
+    fn set_song_tune(&mut self, on: bool) {
+        if on == self.ax.song.remembered {
+            return;
+        }
+        if on {
+            if self.save_song_tune() {
+                self.ax.remember_song();
+            }
+        } else if let Some(track) = self.queue.current() {
+            if self
+                .store
+                .forget_song_tune(&track.provider, &track.id)
+                .is_err()
+            {
+                self.toast("Bu şarkının hızı unutulamadı");
+                return;
+            }
+            self.ax.forget_song();
+        }
+    }
+
     /// Speed/pitch changed: tell the engine, remember when asked, tell the UI.
     fn apply_tune(&mut self) {
-        self.ax.tune = self.ax.tune.sanitized();
-        self.sink.send(tune_command(&self.ax.tune));
+        self.send_tune();
         if self.ax.remember_tune {
-            self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.tune);
+            self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.song.general);
+        }
+        // The preloaded track follows the general values, not this song's own.
+        if let Some(id) = self.preload_slot
+            && let Some(track) = self.preload_track(id).cloned()
+        {
+            self.send_next_tune(id, &track);
         }
         // Listened time counts media seconds: the weight changes from now on.
         let now = (self.clock)();
@@ -2991,6 +3159,8 @@ impl Controller {
             crossfeed: self.ax.crossfeed,
             smart_transitions: self.ax.smart_transitions,
             tune: self.ax.tune,
+            song_tune: self.ax.song.remembered,
+            effect: self.ax.effect,
             remember_tune: self.ax.remember_tune,
             loop_a_ms: self.ax.loop_ab.a_ms,
             loop_b_ms: self.ax.loop_ab.b_ms,
@@ -3511,6 +3681,17 @@ impl Controller {
             audible: false,
             taste_off: self.cur_taste_off,
         });
+        let shown = (self.ax.tune, self.ax.song.remembered);
+        let stored = self.stored_tune(&track);
+        self.ax.begin_song(stored);
+        // The engine already plays a track that took over (`load` false) with these values; a
+        // slider moved around the hand-over is settled here. A load sends them itself.
+        if !load && self.engine_tuned {
+            self.send_tune();
+        }
+        if shown != (self.ax.tune, self.ax.song.remembered) {
+            self.emit_audio_settings();
+        }
         if let Some(l) = &mut self.listen {
             l.acc.set_speed(self.ax.tune.speed, 0);
         }
@@ -3625,6 +3806,9 @@ impl Controller {
         self.load_seq -= 1;
         self.stream_pending();
         self.cur_load = load;
+        if self.engine_tuned || !self.ax.tune.is_identity() {
+            self.send_tune();
+        }
         match key {
             Some(key) => self.sink.send(PlayerCommand::LoadCached {
                 stream,
@@ -3823,6 +4007,7 @@ impl Controller {
         }
         self.preload_slot = Some(id);
         self.preloads.push((id, track.clone()));
+        self.send_next_tune(id, track);
     }
 
     fn memo_fresh(stream: &AudioStream, at: Instant) -> bool {

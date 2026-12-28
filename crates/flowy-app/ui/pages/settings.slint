@@ -1,7 +1,7 @@
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet } from "../state.slint";
+import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -1845,10 +1845,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("remember-tune", 3): Row {
                         sid: "remember-tune";
                         eyebrow: root.eyebrow(3);
-                        label: @tr("Hızı hatırla");
-                        hint: @tr("Çalma hızı ve ton kayması uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1× ve 0 ile başlar. Hız ve ton, oynatma çubuğundaki “…” düğmesinden ayarlanır.");
+                        label: @tr("Hızı ve efekti hatırla");
+                        hint: @tr("Çalma hızı, ton kayması ve ses efekti uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1×, 0 ve efektsiz başlar. Hepsi oynatma çubuğundaki hız düğmesinden ayarlanır.");
                         Toggle {
-                            label: @tr("Hızı hatırla");
+                            label: @tr("Hızı ve efekti hatırla");
                             on: AudioState.remember-tune;
                             toggled(v) => { AudioState.set-remember-tune(v); }
                         }
@@ -2481,6 +2481,17 @@ export component SettingsPage inherits Rectangle {
                             label: @tr("Sözler varsayılan açık");
                             on: SettingsState.lyrics-default;
                             toggled(v) => { SettingsState.lyrics-default = v; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("lyric-reading", 12): Row {
+                        sid: "lyric-reading";
+                        eyebrow: root.eyebrow(12);
+                        label: @tr("Okunuşu göster");
+                        hint: @tr("Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir.");
+                        Toggle {
+                            label: @tr("Okunuşu göster");
+                            on: NowState.reading-on;
+                            toggled(v) => { SettingsState.set-lyric-reading(v); }
                         }
                     }
                     if SettingsState.shown("chords-panel", 12): Row {

@@ -4,6 +4,7 @@
 pub mod cache;
 pub mod crossfeed;
 pub mod decoder;
+pub mod effects;
 pub mod engine;
 pub mod eq;
 pub mod eq_book;
@@ -20,9 +21,11 @@ pub mod silence;
 pub mod spectrum;
 pub mod stretch;
 pub mod transition;
+pub mod tuned;
 
 pub use cache::{AudioCache, CacheEntry, CacheKey, CacheListener, format_of};
 pub use crossfeed::CrossfeedLevel;
+pub use effects::{EFFECT_AMOUNT_DEFAULT, Effect, EffectKind};
 pub use engine::{
     AudioEngine, AudioHandle, DEVICE_ERROR_PREFIX, EngineConfig, PlaybackState, PlayerCommand,
     PlayerEvent, is_policy_refusal,

@@ -1547,6 +1547,10 @@ msgstr ""
 msgid "Bu şarkı diğer cihazda çalınamaz"
 msgstr "この曲は別のデバイスで再生できません"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur."
+msgstr "この曲は常にこの速度とピッチで再生されます。オフにすると忘れます。"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu şarkı indirilemez"
 msgstr "この曲はダウンロードできません"
@@ -1575,9 +1579,21 @@ msgstr "この曲は再生ブロックリストに入っているため、次の
 msgid "Bu şarkı çalınamadı, sıradakine geçiliyor"
 msgstr "この曲を再生できませんでした。次の曲に進みます"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bu şarkıda hatırla"
+msgstr "この曲で記憶"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "この曲のコードを解析できませんでした"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı kaydedilemedi"
+msgstr "この曲の速度を保存できませんでした"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkının hızı unutulamadı"
+msgstr "この曲の速度を消去できませんでした"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu şarkının sözleri bulunamadı"
@@ -2150,6 +2166,10 @@ msgstr "エクスポート"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "EP"
 msgstr "EP"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Efekt gücü"
+msgstr "エフェクトの強さ"
 
 #: crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Ekle"
@@ -3286,12 +3306,20 @@ msgid "Hüzünlü"
 msgstr "切ない"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
-msgid "Hız ve ton"
-msgstr "速度とピッチ"
+msgid "Hız ve efektler"
+msgstr "速度とエフェクト"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve ton yalnız bu şarkı için saklanır."
+msgstr "速度とピッチはこの曲だけに保存されます。"
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
-msgid "Hız, ton ve döngü"
-msgstr "速度・ピッチ・ループ"
+msgid "Hız, efekt ve döngü"
+msgstr "速度・エフェクト・ループ"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hızlı"
+msgstr "スピードアップ"
 
 #: crates/flowy-app/ui/pages/quick_search.slint
 msgid "Hızlı ara: şarkı, sanatçı, albüm"
@@ -3306,8 +3334,8 @@ msgid "Hızlı aramayı aç veya kapat"
 msgstr "クイック検索を開く／閉じる"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/src/prefs.rs
-msgid "Hızı hatırla"
-msgstr "速度を記憶"
+msgid "Hızı ve efekti hatırla"
+msgstr "速度とエフェクトを記憶"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Izgara"
@@ -3316,6 +3344,10 @@ msgstr "グリッド"
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Izgara görünümü"
 msgstr "グリッド表示"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
+msgstr "日本語・韓国語・中国語の歌詞の読み方を各行の下にローマ字で表示します。この端末でオフラインで計算され、正確でない場合があります。"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Jöle (varsayılan)"
@@ -3851,6 +3883,10 @@ msgstr "コピーされたテキストにはポッドキャストのみで曲リ
 msgid "Kopyalandı"
 msgstr "コピーしました"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Koro"
+msgstr "コーラス"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Koyu"
 msgstr "ダーク"
@@ -4324,7 +4360,7 @@ msgstr "プレイリスト名を変更"
 msgid "Listeyi zenginleştir"
 msgstr "プレイリストを充実させる"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Lo-fi"
 msgstr "Lo-fi"
 
@@ -4535,6 +4571,14 @@ msgstr "フォーカス中の項目のメニューを開く"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Okunuyor: {done} / {total}"
 msgstr "読み取り中: {done} / {total}"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "Okunuş"
+msgstr "読み方"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Okunuşu göster"
+msgstr "読み方を表示"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Oluştur"
@@ -4980,6 +5024,10 @@ msgstr "色、透明効果、文字サイズ、表示密度。"
 msgid "Renkler aylardan geliyor."
 msgstr "色は月ごとです。"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Reverb"
+msgstr "リバーブ"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ritim nabzı"
 msgstr "リズムのパルス"
@@ -5184,6 +5232,10 @@ msgstr "音量を正規化"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ses düğmesiyle sessize alınca çalma durur, ses açılınca kaldığı yerden sürer."
 msgstr "ミュートにすると再生が一時停止し、ミュート解除で続きから再生されます。"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ses efekti"
+msgstr "サウンドエフェクト"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Ses eşitleme"
@@ -5613,6 +5665,10 @@ msgstr "Spotify からインポート — {date}"
 msgid "Stereo"
 msgstr "ステレオ"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Su altı"
+msgstr "水中"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sönümleme süresi"
 msgstr "フェードアウト時間"
@@ -5975,6 +6031,10 @@ msgstr "重複を探す"
 msgid "Tekrarı kapat"
 msgstr "リピートを解除"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Telefon"
+msgstr "電話"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Telefon düzenleme geçmişi"
 msgstr ""
@@ -6319,6 +6379,10 @@ msgstr "アーティスト ID と曲 ID のみを送信します。アカウン�
 msgid "Yalnızca yenileri ekle"
 msgstr "新しい曲のみ追加"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Yankı"
+msgstr "エコー"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Yapay zekâ ajanları"
 msgstr "AIエージェント"
@@ -6366,6 +6430,10 @@ msgstr "半音下げる"
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Yarım ses yukarı"
 msgstr "半音上げる"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Yavaş + reverb"
+msgstr "スロー + リバーブ"
 
 #: crates/flowy-app/ui/pages/quick_search.slint
 msgid "Yazmaya başla ya da bir Spotify / YouTube çalma listesi bağlantısı yapıştır. ↑ ↓ ile seç, Enter ile çal ya da aç, Esc ile kapat."
@@ -7487,8 +7555,8 @@ msgid "Çalma hızı"
 msgstr "再生速度"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Çalma hızı ve ton kayması uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1× ve 0 ile başlar. Hız ve ton, oynatma çubuğundaki “…” düğmesinden ayarlanır."
-msgstr "再生速度とピッチの変更は、アプリを再起動しても保持されます。オフの場合は起動のたびに1×と0から始まります。速度とピッチはプレーヤーバーの「…」ボタンから設定します。"
+msgid "Çalma hızı, ton kayması ve ses efekti uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1×, 0 ve efektsiz başlar. Hepsi oynatma çubuğundaki hız düğmesinden ayarlanır."
+msgstr "再生速度、ピッチ、サウンドエフェクトをアプリの再起動後も保持します。オフの場合は毎回 1×、0、エフェクトなしで始まります。すべて再生バーの速度ボタンから設定できます。"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Çalma hızını azalt / artır"

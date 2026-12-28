@@ -368,6 +368,54 @@ fn speed_and_pitch_are_snapped_sent_and_forgotten_unless_remembered() {
 }
 
 #[test]
+fn effects_shortcuts_and_reset_reach_the_engine_and_persist_only_when_remembered() {
+    use flowy_audio::{Effect, EffectKind};
+    use flowy_core::TunePreset;
+    let effects = |sink: &RecordingSink| -> Vec<Effect> {
+        sink.snapshot()
+            .iter()
+            .filter_map(|c| match c {
+                PlayerCommand::SetEffect(e) => Some(*e),
+                _ => None,
+            })
+            .collect()
+    };
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetEffect(EffectKind::Echo));
+    assert_eq!(next_settings(&ev).effect.kind, EffectKind::Echo);
+    h.send(AppCommand::SetEffectAmount(0.31));
+    assert_eq!(next_settings(&ev).effect.amount, 0.3);
+    assert_eq!(effects(&sink).last().unwrap().amount, 0.3);
+    assert!(store.get::<Effect>(keys::AUDIO_EFFECT).is_none());
+
+    h.send(AppCommand::ApplyTunePreset(TunePreset::Slowed));
+    let s = next_settings(&ev);
+    assert_eq!((s.tune, s.effect), TunePreset::Slowed.values());
+    assert!(s.tune.speed < 1.0 && !s.tune.preserve_pitch);
+    h.send(AppCommand::SetRememberTune(true));
+    next_settings(&ev);
+    let (h2, ev2, sink2) = spawn(&store);
+    h2.send(AppCommand::RequestAudioSettings);
+    assert_eq!(next_settings(&ev2).effect.kind, EffectKind::Reverb);
+    assert_eq!(effects(&sink2).len(), 1);
+
+    // "Hızlı" has no effect of its own: the reverb goes.
+    h.send(AppCommand::ApplyTunePreset(TunePreset::Fast));
+    let s = next_settings(&ev);
+    assert!(s.effect.is_off() && s.tune.speed > 1.0);
+    h.send(AppCommand::SetEffect(EffectKind::Chorus));
+    next_settings(&ev);
+    h.send(AppCommand::ResetTune);
+    let s = next_settings(&ev);
+    assert!(s.effect.is_off() && s.tune.is_identity());
+    assert!(effects(&sink).last().unwrap().is_off());
+    h.send(AppCommand::SetRememberTune(false));
+    next_settings(&ev);
+    assert!(store.get::<Effect>(keys::AUDIO_EFFECT).is_none());
+}
+
+#[test]
 fn loop_points_need_a_playing_track() {
     let store = Store::open_in_memory().unwrap();
     let (h, ev, sink) = spawn(&store);

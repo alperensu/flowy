@@ -34,6 +34,9 @@ export component KaraokeText inherits Rectangle {
     in property <TextHorizontalAlignment> alignment: TextHorizontalAlignment.left;
     // Yazının altındaki zemin (söz kartında seçili satır); yazının iki yanına ve altına üstüne taşar.
     in property <color> backdrop: transparent;
+    // Satırın altındaki küçük ikinci satır (Latin harfli okunuş); boşsa yer kaplamaz.
+    in property <string> sub;
+    in property <brush> sub-color;
 
     // Görsel satır sayısı: sarılmış yükseklik / tek satır yüksekliği.
     property <length> line-h: root.fill > 0 ? probe.preferred-height : base.preferred-height;
@@ -42,7 +45,7 @@ export component KaraokeText inherits Rectangle {
     property <length> natural: root.fill > 0 ? single.preferred-width : root.width;
     property <length> line-w: root.lines == 1 ? min(root.width, root.natural) : root.width;
 
-    preferred-height: base.preferred-height;
+    preferred-height: base.preferred-height + (root.sub == "" ? 0px : sub-line.preferred-height + 2px);
     min-height: root.line-h;
     accessible-role: AccessibleRole.none;
 
@@ -73,6 +76,7 @@ export component KaraokeText inherits Rectangle {
         wrap: no-wrap;
     }
     base := Text {
+        y: root.sub == "" ? (root.height - self.height) / 2 : 0px;
         width: root.width;
         text: root.text;
         font-family: root.font-family;
@@ -80,6 +84,17 @@ export component KaraokeText inherits Rectangle {
         font-weight: root.font-weight;
         letter-spacing: root.letter-spacing;
         color: root.base-color;
+        wrap: word-wrap;
+        horizontal-alignment: root.alignment;
+    }
+
+    sub-line := Text {
+        visible: root.sub != "";
+        y: base.preferred-height + 2px;
+        width: root.width;
+        text: root.sub;
+        font-size: max(Theme.fs-13, root.font-size * 0.5);
+        color: root.sub-color;
         wrap: word-wrap;
         horizontal-alignment: root.alignment;
     }

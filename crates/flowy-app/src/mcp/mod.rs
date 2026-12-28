@@ -127,7 +127,11 @@ pub(crate) fn setting_route(key: &str) -> Option<Route> {
         "performance_preset" | "theme" | "accent" | "sleep_timer" | "language" | "text_scale" => {
             Route::Indexed
         }
-        "compact" | "normalize" | "show_smart_playlists" | "lyrics_auto_open" => Route::Switch,
+        "compact"
+        | "normalize"
+        | "show_smart_playlists"
+        | "lyrics_auto_open"
+        | "lyrics_reading" => Route::Switch,
         "crossfade_seconds" => Route::Slider,
         "eq_preset" => Route::Core,
         _ => return None,
@@ -157,6 +161,7 @@ fn apply_setting_on_ui(ui: &AppWindow, key: &str, value: &SettingValue) -> Resul
             s.set_lyrics_default(*b);
             s.invoke_display_changed();
         }
+        ("lyrics_reading", SettingValue::Bool(b)) => s.invoke_set_lyric_reading(*b),
         ("crossfade_seconds", SettingValue::Int(n)) => s.invoke_crossfade_released(*n as f32),
         _ => return Err(bad()),
     }

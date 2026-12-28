@@ -731,8 +731,8 @@ pub const ENTRIES: &[SettingEntry] = &[
     e(
         "remember-tune",
         3,
-        "Hızı hatırla",
-        "hız ton tempo çalma hızı yarım ton hatırla",
+        "Hızı ve efekti hatırla",
+        "hız ton tempo çalma hızı yarım ton hatırla efekt reverb yankı lo-fi nightcore",
     ),
     e(
         "visualizer",
@@ -1009,6 +1009,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         12,
         "Varsayılan enstrüman",
         "akor gitar ukulele piyano diyagram",
+    ),
+    e(
+        "lyric-reading",
+        12,
+        "Okunuşu göster",
+        "okunuş telaffuz japonca korece çince romaji pinyin latin harf söz",
     ),
     e(
         "track-ratings",

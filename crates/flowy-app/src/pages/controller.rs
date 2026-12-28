@@ -18,6 +18,7 @@ mod local_ctl;
 mod menu_ctl;
 mod panel_ctl;
 mod personal_ctl;
+mod reading_ctl;
 mod save_ctl;
 mod search_ctl;
 mod statistics;
@@ -396,6 +397,7 @@ pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
     panel: panel_ctl::PanelState,
+    reading: reading_ctl::ReadingState,
     pending_song_link: Option<String>,
     song_link_revision: u64,
     /// Bağlantıyla açılan şarkı: (arama sırası, parça). O aramanın ilk satırı olur.
@@ -1067,6 +1069,7 @@ impl PagesCtl {
             ui,
             meta: None,
             panel: Default::default(),
+            reading: Default::default(),
             pending_song_link: None,
             song_link_revision: 0,
             pinned_search_track: None,
@@ -6613,7 +6616,9 @@ impl PagesCtl {
         n.set_current(-1);
         match view {
             LyricsView::Synced(lines) => {
-                n.set_lines(vec_model(lines.iter().map(lyric_text).collect()));
+                let shown: Vec<SharedString> = lines.iter().map(lyric_text).collect();
+                self.reading_lines_changed(&shown);
+                n.set_lines(vec_model(shown));
                 n.set_plain(SharedString::new());
                 n.set_plain_lines(vec_model(Vec::new()));
                 self.lyric_lines = lines;
@@ -6621,10 +6626,13 @@ impl PagesCtl {
             LyricsView::Plain(s) => {
                 n.set_lines(vec_model(Vec::new()));
                 n.set_plain(SharedString::new());
-                n.set_plain_lines(vec_model(super::plain_lyric_lines(&s)));
+                let shown = super::plain_lyric_lines(&s);
+                self.reading_lines_changed(&shown);
+                n.set_plain_lines(vec_model(shown));
                 self.lyric_lines.clear();
             }
             _ => {
+                self.reading_lines_changed(&[]);
                 n.set_lines(vec_model(Vec::new()));
                 n.set_plain(SharedString::new());
                 n.set_plain_lines(vec_model(Vec::new()));
@@ -7098,6 +7106,7 @@ impl PagesCtl {
                             prefs.perf.effective_preload_mode(crate::game::engaged()),
                         ));
                         p.publish_chords();
+                        p.sync_readings();
                         p.request_chords();
                         // Ses (ekolayzer, sessizliği atla, uyku solması) çekirdekte durur; ana
                         // sayfa, gizlilik ve oyun modu anahtarları kullanıldıkça depodan
@@ -7327,6 +7336,7 @@ impl PagesCtl {
                 p.reload_library_and_sidebar();
                 // Akor paneli varsayılana (kapalı) döndü: çekirdekteki çözümleme durur, panel
                 // ve oturum enstrüman seçimi ayarlarla eşleşir.
+                p.sync_readings();
                 p.chords.reset_to_prefs();
                 p.request_chords();
                 p.art.set_limit(prefs.perf.image_cache.ui_bytes());
@@ -7849,6 +7859,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     panel_ctl::wire(ui);
+    reading_ctl::wire(ui);
     now.on_retry_chords(|| with_pages(|p| p.request_chords()));
     let st_chords = ui.global::<SettingsState>();
     st_chords.on_set_chords_panel(|on| with_pages(|p| p.set_chords_enabled(on)));

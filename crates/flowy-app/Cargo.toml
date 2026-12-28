@@ -30,6 +30,7 @@ flowy-lan = { path = "../flowy-lan" }
 flowy-lrclib = { path = "../flowy-lrclib" }
 flowy-mcp = { path = "../flowy-mcp" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
+flowy-readings = { path = "../flowy-readings" }
 flowy-store = { path = "../flowy-store" }
 flowy-update = { path = "../flowy-update" }
 flowy-ytmusic = { path = "../flowy-ytmusic" }

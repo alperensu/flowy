@@ -481,6 +481,16 @@ const ENSURED_TABLES: &[&str] = &[
         FOREIGN KEY (provider, id) REFERENCES track_personal(provider, id) ON DELETE CASCADE
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS track_tags_key ON track_tags(key);",
+    // Speed and pitch remembered for single songs (`track_tune.rs`).
+    "CREATE TABLE IF NOT EXISTS track_tune (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        speed REAL NOT NULL,
+        pitch REAL NOT NULL,
+        preserve_pitch INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, id)
+    ) WITHOUT ROWID;",
     // Playlists whose listens must not shape the taste profile.
     "CREATE TABLE IF NOT EXISTS playlist_taste_off (
         playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE
@@ -1414,6 +1424,44 @@ mod tests {
         // The column is usable.
         conn.execute("UPDATE playlists SET sidebar_order = 3", [])
             .unwrap();
+    }
+
+    #[test]
+    fn song_tunes_are_added_without_a_version_bump() {
+        // A database from the release before this one: every table but `track_tune`, with data.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        let open = || Connection::open(&path).unwrap();
+        {
+            let mut conn = open();
+            migrate(&mut conn).unwrap();
+            conn.execute_batch(
+                "DROP TABLE track_tune;
+                 INSERT INTO track_personal (provider, id, json, rating) VALUES ('p', 'a', '{}', 4);",
+            )
+            .unwrap();
+        }
+        let mut conn = open();
+        migrate(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO track_tune VALUES ('p', 'a', 0.85, 0, 0, 1)",
+            [],
+        )
+        .unwrap();
+        // Opening again keeps the rows; the version is unchanged, so older builds still open it.
+        migrate(&mut conn).unwrap();
+        let (tunes, ratings): (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM track_tune), (SELECT rating FROM track_personal)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((tunes, ratings), (1, 4));
+        let version: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len());
     }
 
     #[test]

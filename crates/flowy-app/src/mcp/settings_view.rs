@@ -43,6 +43,7 @@ pub fn read(store: &Store, snap: &Snapshot) -> Value {
         "language": language,
         "show_smart_playlists": prefs.show_smart_playlists,
         "lyrics_auto_open": display.lyrics_open,
+        "lyrics_reading": prefs.lyric_reading,
     })
 }
 

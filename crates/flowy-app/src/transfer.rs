@@ -122,6 +122,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::VOLUME_STEP, Rule::OneOfInt(&[2, 5, 10])),
     (keys::CHORDS_PANEL, Rule::Bool),
     (keys::CHORDS_INSTRUMENT, Rule::Int(0, 2)),
+    (keys::LYRIC_READING, Rule::Bool),
     (keys::HOME_SHOW_GENERIC, Rule::Bool),
     (keys::HOME_PERSONALIZE, Rule::Bool),
     (keys::SHARE_FILE_EXPORT, Rule::Bool),
@@ -197,6 +198,55 @@ struct SettingsFile {
     /// bununla değiştirir; yoksa kişisel veriye dokunmaz (eski dışa aktarımlar).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     personal: Option<Vec<PersonalRecord>>,
+    /// Hızı hatırlanan şarkılar. Dosyada varsa hepsini değiştirir; yoksa dokunulmaz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    song_tunes: Option<Vec<SongTuneRecord>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SongTuneRecord {
+    provider: String,
+    id: String,
+    speed: f32,
+    pitch: f32,
+    preserve_pitch: bool,
+}
+
+impl SongTuneRecord {
+    fn from_entry(e: flowy_store::SongTuneEntry) -> Self {
+        Self {
+            provider: e.provider,
+            id: e.id,
+            speed: e.tune.speed,
+            pitch: e.tune.pitch_semitones,
+            preserve_pitch: e.tune.preserve_pitch,
+        }
+    }
+
+    fn entry(&self) -> flowy_store::SongTuneEntry {
+        flowy_store::SongTuneEntry {
+            provider: self.provider.clone(),
+            id: self.id.clone(),
+            tune: flowy_store::SongTune {
+                speed: self.speed,
+                pitch_semitones: self.pitch,
+                preserve_pitch: self.preserve_pitch,
+            },
+        }
+    }
+
+    /// Yalnız oynatıcının kendi adımlarındaki değerler.
+    fn is_valid(&self) -> bool {
+        id_ok(&self.provider)
+            && id_ok(&self.id)
+            && flowy_audio::snap_speed(self.speed) == self.speed
+            && flowy_audio::snap_pitch(self.pitch) == self.pitch
+    }
+}
+
+fn id_ok(s: &str) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= 200
 }
 
 #[derive(Serialize, Deserialize)]
@@ -234,7 +284,6 @@ impl PersonalRecord {
 
     /// Dosyadan gelen kayıt sınırların içinde mi (sınırı aşan dosya baştan reddedilir).
     fn is_valid(&self) -> bool {
-        let id_ok = |s: &str| !s.trim().is_empty() && s.chars().count() <= 200;
         id_ok(&self.track.provider)
             && id_ok(&self.track.id)
             && self.rating <= flowy_store::MAX_RATING
@@ -268,10 +317,21 @@ impl SettingsFile {
             .ok()
             .filter(|v| !v.is_empty())
             .map(|v| v.into_iter().map(PersonalRecord::from_entry).collect());
+        let song_tunes = store
+            .export_song_tunes()
+            .ok()
+            .map(|v| {
+                v.into_iter()
+                    .map(SongTuneRecord::from_entry)
+                    .filter(SongTuneRecord::is_valid)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty());
         Self {
             version: VERSION,
             settings,
             personal,
+            song_tunes,
         }
     }
 
@@ -300,6 +360,16 @@ impl SettingsFile {
             ensure!(
                 records.iter().all(PersonalRecord::is_valid),
                 "Ayar dosyasında geçersiz puan, not ya da etiket var"
+            );
+        }
+        if let Some(records) = &self.song_tunes {
+            ensure!(
+                records.len() <= flowy_store::MAX_SONG_TUNES,
+                "Ayar dosyasında hızı hatırlanan çok fazla şarkı var"
+            );
+            ensure!(
+                records.iter().all(SongTuneRecord::is_valid),
+                "Ayar dosyasında geçersiz şarkı hızı var"
             );
         }
         Ok(())
@@ -332,6 +402,10 @@ impl SettingsFile {
                 })
                 .collect();
             store.import_personal(&entries)?;
+        }
+        if let Some(records) = &self.song_tunes {
+            let entries: Vec<_> = records.iter().map(SongTuneRecord::entry).collect();
+            store.import_song_tunes(&entries)?;
         }
         Ok(())
     }
@@ -792,6 +866,44 @@ mod tests {
         assert!(empty_json.get("personal").is_none());
         import_settings(&empty_path, &other).unwrap();
         assert_eq!(other.export_personal().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn song_speeds_travel_with_the_settings_file() {
+        let tune = |speed: f32| flowy_store::SongTune {
+            speed,
+            pitch_semitones: -1.0,
+            preserve_pitch: false,
+        };
+        let store = Store::open_in_memory().unwrap();
+        let empty = serde_json::to_value(SettingsFile::read_store(&store)).unwrap();
+        assert!(
+            empty.get("song_tunes").is_none(),
+            "eski sürümler boş dosyayı okur"
+        );
+        store.set_song_tune("ytmusic", "a", tune(0.85)).unwrap();
+        let json = serde_json::to_value(SettingsFile::read_store(&store)).unwrap();
+        let other = Store::open_in_memory().unwrap();
+        other.set_song_tune("ytmusic", "eski", tune(1.5)).unwrap();
+        let read = |v: &Value| serde_json::from_value::<SettingsFile>(v.clone()).unwrap();
+        // Alanı olmayan dosya kayıtlara dokunmaz.
+        read(&empty).write_store(&other).unwrap();
+        assert!(other.song_tune("ytmusic", "eski").unwrap().is_some());
+        read(&json).write_store(&other).unwrap();
+        assert_eq!(other.song_tune("ytmusic", "a").unwrap(), Some(tune(0.85)));
+        assert!(other.song_tune("ytmusic", "eski").unwrap().is_none());
+        // Aralık ya da adım dışı değer dosyanın tamamını geçersiz kılar.
+        for (field, bad) in [
+            ("speed", 3.0),
+            ("speed", 0.87),
+            ("pitch", 7.0),
+            ("pitch", 0.5),
+        ] {
+            let mut c = json.clone();
+            c["song_tunes"][0][field] = bad.into();
+            assert!(read(&c).write_store(&other).is_err(), "{field} {bad}");
+        }
+        assert_eq!(other.song_tune("ytmusic", "a").unwrap(), Some(tune(0.85)));
     }
 
     #[test]

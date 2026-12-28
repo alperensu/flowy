@@ -26,7 +26,7 @@ pub mod stream_info;
 pub use alternatives::{
     Candidate, CandidateKind, MAX_CANDIDATES, OverrideAudio, rank_candidates, search_query,
 };
-pub use audio_extras::{AudioExtras, LoopAb, MIN_LOOP_MS, device_key};
+pub use audio_extras::{AudioExtras, LoopAb, MIN_LOOP_MS, TunePreset, device_key};
 pub use controller::{
     AUTO_RADIO_KEY, AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
     PROVIDER_PANIC_MESSAGE, SPONSORBLOCK_KEY,
