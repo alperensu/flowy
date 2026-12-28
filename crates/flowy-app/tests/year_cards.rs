@@ -89,6 +89,15 @@ fn year_cards_are_drawn() {
             s.picture = Picture::default();
         }
         scenes.push(night("kapaksiz", plain));
+        // Artık yıl, her gün tam boy: çizgilerin en sık olduğu hâl.
+        let mut every_day = s.year("agir", "karpuz", "Çekirdek Çetesi");
+        every_day.days.year = 2028;
+        every_day.days.minutes = vec![300; 366];
+        every_day.days.today = 365;
+        every_day.days.listened = 366;
+        every_day.total_minutes = 366 * 300;
+        scenes.push(("366-dolu-kagit".into(), every_day.clone(), Look::Paper));
+        scenes.push(night("366-dolu", every_day));
         for (name, y, look) in scenes {
             draw(&format!("yil-ozeti/kart-{f}-{name}"), 3.0, move |p| {
                 year::card(&y, look, format, p)
@@ -200,6 +209,9 @@ fn song_list_week_and_month_cards_are_drawn() {
         let mut running = month("semsiye");
         running.today = 11;
         running.minutes[12..].fill(0);
+        // Şubat, her gün tam boy.
+        let mut short = month("semsiye");
+        (short.month, short.minutes, short.today) = (1, vec![200; 28], 27);
         let mut plain = month("semsiye");
         plain.song = None;
         for (name, d) in [
@@ -207,6 +219,7 @@ fn song_list_week_and_month_cards_are_drawn() {
             ("-koyu-kapak", month("kuyu")),
             ("-suren", running),
             ("-kapaksiz", plain),
+            ("-28-dolu", short),
         ] {
             draw(&format!("paylasim/ay-{f}{name}"), 3.0, move |p| {
                 share::month(&d, format, p)

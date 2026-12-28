@@ -29,7 +29,7 @@ pub struct SettingSpec {
 
 /// Vurgu rengi seçenekleri (`flowy_app::prefs::ACCENT_PALETTE` ile aynı olmalı; Flowy testi denetler).
 pub const ACCENTS: &[&str] = &[
-    "cover", "#e6b980", "#e89a8c", "#d79cc4", "#a8a6ee", "#86bfe0", "#8fcba6",
+    "cover", "#ff8a72", "#e6b980", "#e89a8c", "#d79cc4", "#a8a6ee", "#86bfe0", "#8fcba6",
 ];
 
 pub const SLEEP_OPTIONS: &[&str] = &["off", "15", "30", "45", "60", "end_of_track"];
@@ -214,6 +214,7 @@ mod tests {
         for (k, v) in [
             ("performance_preset", json!("battery")),
             ("theme", json!("system")),
+            ("accent", json!("#ff8a72")),
             ("accent", json!("#e6b980")),
             ("accent", json!("cover")),
             ("text_scale", json!(110)),

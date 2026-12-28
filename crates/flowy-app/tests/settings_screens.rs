@@ -1,10 +1,12 @@
 //! Yerleşim ve renk kanıtı. Yalnız test platformu, hiçbir masaüstü penceresi açılmaz.
 use std::rc::Rc;
 
+use flowy_app::prefs;
 use flowy_app::{
-    AppState, AppWindow, DetailState, MenuEntry, MenuState, NowState, Page, Settings,
+    AppState, AppWindow, DetailState, MenuEntry, MenuState, NowState, Page, Phone, Settings,
     SettingsState, Theme, TrackRow,
 };
+use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{Color, ComponentHandle, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
@@ -62,6 +64,46 @@ fn luminance(color: Color, surface: Color) -> f64 {
     0.2126 * channel(color.red(), surface.red())
         + 0.7152 * channel(color.green(), surface.green())
         + 0.0722 * channel(color.blue(), surface.blue())
+}
+
+/// Performans kartları: her metin kartın içinde, dört kart eşit boyda.
+fn preset_cards_hold_their_text(ui: &AppWindow, label: &str) {
+    let edges = |h: &ElementHandle| {
+        let (p, s) = (h.absolute_position(), h.size());
+        (p.x, p.y, p.x + s.width, p.y + s.height)
+    };
+    let mut cards: Vec<ElementHandle> = Vec::new();
+    for card in ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_type_name("PresetCard")
+        .find_all()
+    {
+        // Öğe hem kendi türüyle hem temel türüyle gelebilir; yer bir kez sayılır.
+        if !cards.iter().any(|c| edges(c) == edges(&card)) {
+            cards.push(card);
+        }
+    }
+    assert_eq!(cards.len(), 4, "{label}");
+    let mut memory = 0;
+    for card in &cards {
+        let (x0, y0, x1, y1) = edges(card);
+        let tall = edges(&cards[0]);
+        assert!(
+            ((y1 - y0) - (tall.3 - tall.1)).abs() < 0.5,
+            "{label}: boylar farklı"
+        );
+        for text in card.query_descendants().match_type_name("Text").find_all() {
+            let (a, b, c, d) = edges(&text);
+            let name = text.accessible_label().unwrap_or_default();
+            assert!(d > b, "{label}: '{name}' boş");
+            assert!(
+                a >= x0 + 11.5 && b >= y0 && c <= x1 - 11.5 && d <= y1 - 11.5,
+                "{label}: '{name}' karttan taşıyor ({d} > {y1})"
+            );
+            memory += usize::from(name.contains("MB"));
+        }
+    }
+    assert_eq!(memory, 3, "{label}: bellek satırları");
 }
 
 #[test]
@@ -146,6 +188,7 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
                 (t.get_text_2(), 4.5),
                 (t.get_text_3(), if light { 4.5 } else { 3.0 }),
                 (t.get_accent(), 4.5),
+                (t.get_danger(), 4.5),
             ];
             for (ink, min) in inks {
                 let fg = luminance(ink, surface);
@@ -213,4 +256,26 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
         }
     }
     g.set_light_theme(false);
+
+    // Gerçek pencere (1282), iki sütuna inen dar pencere ve telefon; yazı %100 ve %120.
+    g.set_motion_level(0);
+    s.set_preset_memory(model(
+        (0..4)
+            .map(|i| prefs::preset_memory_hint(prefs::Preset::from_index(i)).into())
+            .collect(),
+    ));
+    a.set_page(Page::Settings);
+    let phone = ui.global::<Phone>();
+    for (w, h) in [(1282, 1000), (760, 1000), (360, 1100)] {
+        phone.set_active(w == 360);
+        for scale in [1.0, 1.2] {
+            g.set_text_scale(scale);
+            let label = format!("performans-{w}-{}", (scale * 100.0) as u32);
+            // Telefonda bölüm, sayfa kurulduktan sonra açılır (kuruluş onu listeye döndürür).
+            render(&window, w, h, &label);
+            s.set_phone_section(101);
+            render(&window, w, h, &label);
+            preset_cards_hold_their_text(&ui, &label);
+        }
+    }
 }

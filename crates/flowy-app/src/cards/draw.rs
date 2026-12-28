@@ -235,8 +235,8 @@ impl Card {
     pub fn brand(&mut self, right: f32, y: f32, p: &Palette) {
         self.items.push(Item::Mark {
             x: right - 54.0,
-            y,
-            size: 16.0,
+            y: y + 1.0,
+            size: 14.0,
             color: p.brand,
         });
         self.text(

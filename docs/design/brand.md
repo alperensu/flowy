@@ -1,12 +1,71 @@
 # Flowy marka kimliği
 
-Bu belge Flowy v2'nin logosunu, uygulama ikonunu ve kelime işaretini tanımlar. Dosyalar `assets/brand/` altındadır. Arayüz renkleri ve tipografi için ana kaynak `docs/design/flowy-ui-brief.md` belgesidir.
+Bu belge Flowy'nin logosunu, uygulama ikonunu ve kelime işaretini tanımlar. Dosyalar `assets/brand/` altındadır. Arayüz renkleri ve tipografi için ana kaynak `docs/design/flowy-ui-brief.md` belgesidir.
 
-## 1. Seçilen işaret: "Dalga sırtı f" (v2-c)
+## 1. İşaret: "Kayan Plak", "Gün batımı" renkleriyle
+
+Bir plak dalga biçimli bir kesikle ikiye ayrılır ve iki yarısı ters yönlere kayar. Tek ve sabit bir logo vardır: günün saatine göre değişmez, ikon seçici yoktur. Taslak süreci `docs/design/brand-v3.md` belgesindedir.
+
+**Yarıların yatay kayması kaldırılmaz ve azaltılmaz.** İşareti Pepsi küresinden ayıran budur.
+
+## 2. Yapı (512 × 512 ızgara)
+
+Disk yarıçapı 176, dalga genliği 46, dalga boyu 512'dir. Üst yarı sola, alt yarı sağa kayar.
+
+| Çeşit | Kayma | Boşluk | Kullanım |
+|---|---|---|---|
+| Normal | 48 | 30 | Renkli işaret, 33 px ve üstü; kilit |
+| Küçük | 44 | 50 | 32 px ve altı, bildirim simgesi, boş durumlar |
+| Tek renk | 48 | 40 | Paylaşım kartı, mini oynatıcı, Android tek renk ikonu |
+
+Yollar pişmiştir: maske, `clipPath` ve grup dönüşümü yoktur, çünkü Android VectorDrawable maske desteklemez. Geometrinin tek kaynağı `assets/brand/source/mark.py` dosyasıdır.
+
+## 3. Kelime işareti
+
+`flowy`, küçük harf ve elle çizilmiş tek kalınlıkta (30 birim) harflerden oluşur. Font kullanılmaz. Kilitte işaret 520 birim genişliktedir, kelimeyle arasında 105 birim boşluk vardır ve dikeyde kelimenin çıkıntı–iniş aralığına ortalanır.
+
+## 4. Renk
+
+| Kullanım | Renk |
+|---|---|
+| Üst yarı, koyu zemin | `#FF5F7E` → `#FF8A66` (çapraz) |
+| Alt yarı, koyu zemin | `#FFA94D` → `#FFD788` (çapraz) |
+| Üst yarı, açık zemin | `#D6245A` → `#DC4A2C` |
+| Alt yarı, açık zemin | `#C65A12` → `#BA750C` |
+| İkon zemini | `#3A1430` → `#1E0A1C` (dikey) |
+| Kelime | Koyu zeminde `#F2F1EE`, açık zeminde `#0E0F13` |
+| Arayüz vurgusu | Mercan `#FF8A72` |
+| Tek renk | `currentColor` |
+
+Açık zemin renkleri `#F4F1EB` üstünde en az 3,3:1 karşıtlık verir; koyu zemin renkleri açık zeminde kullanılmaz. Kehribar `#E6B980` marka rengi değildir. Ayarlarda seçilebilir bir vurgu ve uyarı rengi olarak kalır.
+
+## 5. Uygulama ikonu
+
+- `icon/flowy.ico`: 16, 24, 32, 48, 64, 128 ve 256 px. Her boyut SVG'den doğrudan çizilir. İşaret 48 px ve üstünde %82, 32 px'te %92, 24 px ve altında %95 ölçektedir; 32 px ve altında küçük çeşit kullanılır. 24 px ve altında karo kenar payı bırakmaz, böylece kenarı bulanmaz.
+- `icon/flowy-{512,256,128,64,32,16}.png`, kaynak `icon/flowy-icon.svg` ve `icon/flowy-icon-small.svg`. Discord `flowy-128.png` dosyasını GitHub'dan okur, adı değişmez.
+- Android: uyarlanır ikonun zemini geçişlidir, işaret 33 dp yarıçaplı güvenli dairenin içindedir. Eski sürümler için `mipmap-*` PNG'leri de üretilir.
+
+## 6. Boşluk ve en küçük boyut
+
+- **Güvenli alan:** her yanda işaret yüksekliğinin en az %25'i.
+- **En küçük boyut:** işaret tek başına 16 px, kilit 96 px genişlik.
+- İşaret döndürülmez, ana hatla çizilmez, iki yarının renkleri yer değiştirmez.
+
+## 7. Yılın izi
+
+Yıl kartı, yıl hikâyesi ve ay kartındaki iz işaretin aynı geometrisini tek ve kesintisiz bir çizgi olarak izler. Ocak üst yarının sol ucunda başlar, üst yayı saat yönünde dolaşır, ortadaki dalgadan geri döner, alt yayı dolaşıp aralıkta sağ uçta biter. Yarıların kayması korunur. Yaydan dalgaya dönüş 52 birim yarıçaplıdır; dönüşün içindeki gün çizgileri komşularına değmeyecek kadar kısalır. Kaynağı `crates/flowy-app/src/cards/trace.rs` dosyasıdır; `mark.py` içindeki yarıçap, kayma veya dalga değişirse orası da değişir.
+
+## 8. Yeniden üretim
+
+`python assets/brand/source/build.py .` şunların tümünü yazar: `assets/brand/`, `crates/flowy-app/ui/brand/`, Android ikonları ve README bannerlarındaki kilit. `resvg-py`, `Pillow` ve sosyal önizleme için Windows'taki Segoe UI gerekir.
+
+## 9. Tarihçe
+
+### Önceki işaret: "Dalga sırtı f" (v2-c)
 
 Küçük harf bir **f**, tek bir su hareketi olarak çizilir. Soldan gelen düz bir **su çizgisi** gövdeye yumuşak bir kavisle bağlanır ve yukarı çıkar. Gövdenin üstündeki kanca bir **dalga sırtı** gibi öne doğru devrilir ve açık bir dudakla biter. Kapalı bir iç alan yoktur. Gövde taban çizgisine kadar iner, böylece işaret f olarak okunur. Tek bir fikir iki biçimde okunur: "flowy"nin baş harfi ve durgun sudan yükselip kıvrılan bir dalga. Sakin, yuvarlak uçlu, tek kalınlıkta çizgiler kullanır. Bu çizgiler arayüzdeki Lucide ikonlarının ince çizgili diliyle uyumludur.
 
-### Birinci tur (`assets/brand/concepts/overview.png`)
+#### Birinci tur (`assets/brand/concepts/overview.png`)
 
 Bu sayfa üç konsepti 512, 64, 32 ve 16 px'te gösterir. Hepsi koyu (`#0E0F13`) ve açık (`#F5F3EF`) zeminde yer alır, 32 ve 16 px ayrıca büyütülmüştür.
 
@@ -18,7 +77,7 @@ Bu sayfa üç konsepti 512, 64, 32 ve 16 px'te gösterir. Hepsi koyu (`#0E0F13`)
 
 Ara turda elenenler: albüm kapağının ana hattından akan çizgi (a/q harfi gibi okundu), "kavuşma y" (sıradan bir y'ye dönüştü) ve el yazısı tek çizgi f (alt ilmeği dolup leke gibi göründü).
 
-### İkinci tur (`assets/brand/concepts/overview-v2.png`)
+#### İkinci tur (`assets/brand/concepts/overview-v2.png`)
 
 Birinci turdaki f'nin üç sorunu vardı:
 
@@ -37,64 +96,7 @@ Dört çeşit denendi. Sayfada her çeşit 512, 64, 32 ve 16 px'te koyu ve açı
 
 Koordinatör çubuğun sağa, sırtın altına uzanmasını da önerdi. Bu yön (a, b, d) denendi. Üçünde de çubuk ile kanca arasında kapalı bir alan oluştu ve harf "₣/E"ye döndü. Önerinin öbür yarısı ise uygulandı: su çizgisi gövdeye tek akışla bağlanıp sırta çıkıyor.
 
-## 2. Yapı (512 × 512 ızgara)
-
-İşaret ilk olarak bir tasarım ızgarasında kuruldu, sonra merkezlenip ölçeklendi. Son SVG koordinatları pişirilmiştir (`flowy-mark.svg`).
-
-- **Tasarım ızgarası** (ölçek 1):
-  - Çizgi kalınlığı **52**, uçlar ve birleşimler yuvarlak.
-  - Gövde: x = 196, y 470'ten 200'e.
-  - Kanca: yarıçapı **118** olan yarım çember, (432, 200) noktasına iner.
-  - Sırt: yarıçapı **52** (bir çizgi kalınlığı) olan yay, en sağ noktadan saat yönünde **120°** döner ve sola-yukarı bakan açık bir dudakla biter. Kapalı iç alan oluşmaz.
-  - Su çizgisi: y = 352'de x 60'tan gelir ve yarıçapı **64** olan bir kavisle gövdeye teğet bağlanır.
-  - Gövde, kanca ve sırt tek yoldur. Su çizgisi gövdenin içinde biten ikinci bir yoldur, böylece birleşim yerinde dikiş görünmez.
-- **Optik merkezleme:** çizilmiş görüntünün sınır kutusu ölçülür. Büyük kenar tuvalin **%80**'ine (410 px) ölçeklenir ve kutu tuvalin tam ortasına taşınır. Her yanda eşit boşluk kalır (yatayda 58–454, dikeyde 51–461). Son dosyada çizgi kalınlığı 48,4'tür.
-- **Küçük boyut çeşidi** (`flowy-mark-small.svg`): tasarım ızgarasında çizgi 64. İkonun 16–24 px karelerinde 72, 32 px'te 64 kullanılır. Böylece sırtın açıklığı ve su çizgisiyle gövde arasındaki boşluk kapanmaz.
-
-## 3. Kelime işareti
-
-`flowy`, küçük harf ve **elle çizilmiş tek kalınlıkta** harflerden oluşur. Font kullanılmadı, tüm harfler SVG yolu olduğu için font lisansı gerekmez. Kurallar işaretle aynıdır: yuvarlak uç, sabit çizgi (30 birim), geometrik yaylar.
-
-- Taban çizgisi 0, x-yüksekliği 180, çıkıntı 300, iniş 115.
-- **f**: gövde ve 70 birimlik kanca (120° yay). Dalga sırtı ve su çizgisi yalnız işarete özeldir, kelime işaretinde tekrar edilmez. Yatay çizgi x-yüksekliğindedir.
-- **l**: taban çizgisinde sağa akan 46 birimlik yayla biter. Bu, kelime içindeki "akış" ayrıntısıdır ve o harfine doğru yol verir.
-- **o**: 90 birim yarıçaplı tam çember. **w**: yuvarlak birleşimli sivri biçim (orta tepe 165'te). **y**: düz kollar, iniş sola uzar.
-- Kilit (işaret ve kelime): kilitte işaret daha ince çizilir (tasarım ızgarasında 44), böylece kelimeye göre ağırlığı dengelenir. İşaretin yüksekliği kelimenin çıkıntı-iniş aralığına (440 birim) eşitlenir. İşaret ile kelime arasında 130 birim boşluk bulunur. İşaretin dikey merkezi bu aralığın ortasına hizalıdır.
-
-## 4. Renk
-
-| Kullanım | Renk |
-|---|---|
-| İşaret, koyu zemin (varsayılan) | Kehribar `#E6B980` (arayüzün varsayılan vurgusu) |
-| İşaret, açık zemin | Koyu kehribar `#9C6A2C` |
-| Kelime, koyu zemin | Sıcak beyaz `#F2F1EE` |
-| Kelime, açık zemin | Mürekkep `#0E0F13` |
-| Tek renk | `currentColor` (`flowy-mark-mono.svg`, `flowy-wordmark-mono.svg`). Siyah, beyaz veya herhangi bir düz renk. |
-| İkon karosu | `#17181E` dolgu ve üst kenarda saç teli cam parıltısı (`#FFFFFF` %22 → %6), arayüzdeki yüzen panel kenarıyla aynı dil |
-
-Açık kehribar (`#E6B980`) açık zeminde kullanılmaz, kontrastı yetersizdir. İşaret gradyanla, gölgeyle veya parıltıyla kullanılmaz.
-
-## 5. Uygulama ikonu
-
-Windows görev çubuğu açık da olabilir, koyu da. `overview-v2.png` sayfasının sağında karolu ve karosuz ikon, 32 ve 16 px'te `#202020` ve `#F3F3F3` görev çubuğu üstünde karşılaştırılır. Karosuz işaret iki zeminde de okunur, ancak bunun için renginin zemine göre değişmesi gerekir: koyu zeminde açık kehribar, açık zeminde koyu kehribar. Tek bir .ico dosyası görev çubuğunun temasını bilemez. Açık kehribar açık zeminde zayıf kalır. Bu yüzden ikon, işareti koyu mürekkep bir karo üstünde taşır ve her iki zeminde aynı kontrastı verir. Karo düz renktir, gradyan dolgu yoktur. Yalnız arayüzdeki cam panellerin 1 px kenar parıltısını tekrarlar.
-
-- `assets/brand/icon/flowy.ico`: 16, 24, 32, 48, 64, 128 ve 256 px. Her boyut SVG'den doğrudan çizildi, büyük boyuttan küçültülmedi. İşaretin karo içindeki doluluğu ve tasarım ızgarasındaki çizgi kalınlığı boyuta göre değişir: 16–24 px'te %68 doluluk ve 72 kalınlık, 32 px'te %68 ve 64, 48 px ve üstünde %62 ve 52.
-- `icon/flowy-{512,256,128,64,32,16}.png`, kaynak `icon/flowy-icon.svg` ve `icon/flowy-icon-small.svg`.
-- İkon uygulamaya bağlanmadı. Bağlama işi `crates/flowy-app` tarafındadır.
-
-## 6. Boşluk ve en küçük boyut
-
-- **Güvenli alan:** işaretin her yanında en az **işaret yüksekliğinin %25'i kadar** boşluk bırakılır. Kilitte bu boşluk kilidin tamamının dışında uygulanır.
-- **En küçük boyut:** işaret tek başına 16 px. 32 px ve altında `flowy-mark-small.svg` kullanılır. Kilit en az **96 px genişlik** olmalıdır, daha küçükte yalnız işaret kullanılır.
-- İşaret döndürülmez, eğilmez, ana hatla çizilmez, kıvrım kesilmez, renkleri yer değiştirmez (kelime kehribar, işaret beyaz olmaz).
-
-## 7. Diğer dosyalar
-
-- `assets/brand/social-preview.png` (1280×640): koyu, kapak tonlu oda zemini (kehribar ve gül renginde iki hafif ışık, üstünde arayüzdeki gibi aşağı doğru koyulaşan mürekkep örtü), ortada kilit ve "Reklamsız, hafif, akıcı müzik." sloganı. Slogan Segoe UI ile rasterleştirildi, font dosyası dağıtılmıyor.
-- `assets/brand/png/`: son işaretin koyu ve açık zeminde 512/64/32/16 render'ları ve kilit PNG'leri.
-- `assets/brand/source/`: tüm SVG ve PNG'leri yeniden üreten Python betikleri (`python build.py <repo>`; `resvg-py` ve `Pillow` gerekir, sosyal önizleme ile özet tablosu için Windows'taki Segoe UI fontlarını kullanır).
-
-## 8. İncelenen referanslar
+### v2 için incelenen referanslar
 
 Bu oturumda canlı okunanlar (metin olarak, görsel inceleme yapılmadı):
 

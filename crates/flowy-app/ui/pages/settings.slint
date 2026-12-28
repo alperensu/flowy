@@ -36,7 +36,11 @@ component PresetCard inherits Rectangle {
     property <float> t: root.live ? animation-tick() / 1ms : 0;
     property <float> speed: root.level >= 3 ? 0.0052 : root.level == 2 ? 0.0034 : 0.0022;
 
-    min-height: 172px;
+    // Açıklama ve bellek satırı kaç satıra bölünürse bölünsün kart onları içine alır.
+    // `floor` dört kartın en uzununa göredir: iki sıraya bölününce de boyları eşit kalır.
+    out property <length> need: body.min-height;
+    in property <length> floor;
+    min-height: max(172px, root.need, root.floor);
     // Kartlar eşit genişlikte: tercih edilen genişlik metinden gelmesin.
     min-width: 0px;
     preferred-width: 0px;
@@ -56,7 +60,7 @@ component PresetCard inherits Rectangle {
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
 
-    VerticalLayout {
+    body := VerticalLayout {
         padding: Theme.sp-12;
         padding-bottom: Theme.sp-16;
         spacing: Theme.sp-8;
@@ -677,8 +681,10 @@ export component SettingsPage inherits Rectangle {
             }
 
             if !Phone.active || (root.p-sec && SettingsState.phone-section == 101): presets := GridLayout {
+                property <length> tall: max(battery.need, balanced.need, smooth.need, custom.need);
                 spacing: Theme.sp-12;
-                PresetCard {
+                battery := PresetCard {
+                    floor: presets.tall;
                     row: 0;
                     col: 0;
                     index: 0;
@@ -691,7 +697,8 @@ export component SettingsPage inherits Rectangle {
                     glass: false;
                     clicked => { SettingsState.set-preset(0); }
                 }
-                PresetCard {
+                balanced := PresetCard {
+                    floor: presets.tall;
                     row: 0;
                     col: 1;
                     index: 1;
@@ -704,7 +711,8 @@ export component SettingsPage inherits Rectangle {
                     glass: true;
                     clicked => { SettingsState.set-preset(1); }
                 }
-                PresetCard {
+                smooth := PresetCard {
+                    floor: presets.tall;
                     row: root.narrow ? 1 : 0;
                     col: root.narrow ? 0 : 2;
                     index: 2;
@@ -717,7 +725,8 @@ export component SettingsPage inherits Rectangle {
                     glass: true;
                     clicked => { SettingsState.set-preset(2); }
                 }
-                PresetCard {
+                custom := PresetCard {
+                    floor: presets.tall;
                     row: root.narrow ? 1 : 0;
                     col: root.narrow ? 1 : 3;
                     index: 3;
@@ -989,7 +998,7 @@ export component SettingsPage inherits Rectangle {
                                 width: 20px;
                                 height: 20px;
                                 border-radius: 10px;
-                                background: @linear-gradient(135deg, #e6b980 0%, #d79cc4 50%, #86bfe0 100%);
+                                background: @linear-gradient(135deg, #ff8a72 0%, #d79cc4 50%, #86bfe0 100%);
                                 transform-scale: Animations.jelly ? (sw0-ta.pressed ? 0.84 : 1.0) : 1.0;
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }
@@ -2611,12 +2620,11 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(14);
                         label: @tr("Flowy") + " " + SettingsState.version;
                         hint: @tr("GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.");
-                        // Marka işareti (vurgu rengi).
+                        // Marka işareti (kendi renkleriyle).
                         Image {
-                            source: @image-url("../brand/flowy-mark-mono.svg");
+                            source: Theme.light ? @image-url("../brand/flowy-mark-light.svg") : @image-url("../brand/flowy-mark.svg");
                             width: 40px;
                             height: 40px;
-                            colorize: Theme.accent;
                             accessible-role: none;
                         }
                     }

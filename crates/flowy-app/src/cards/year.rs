@@ -1,4 +1,4 @@
-//! Yıl kartı: yılın izi, kıvrımın altında toplam, altta en çok çalan şarkı ve sanatçı. Üç
+//! Yıl kartı: üstte yılın izi, altında toplam, en altta en çok çalan şarkı ve sanatçı. Üç
 //! görünümü (Gece, Renk, Kâğıt) yalnız renk ayırır.
 
 use std::sync::Arc;
@@ -133,6 +133,9 @@ pub fn month_color(p: &Palette, seed: Option<&Seed>) -> Rgb {
     })
 }
 
+/// Yaşanmamış günlerin yolunun kalınlığı (işaret ızgarasında).
+pub(super) const AHEAD: f32 = 1.6;
+
 /// İzin bütün yolları: gelecek günler, omurga ve on iki ay (dinlenmeyen ay boş yol verir).
 pub fn trace_items(laid: &Laid, days: &Days, p: &Palette, seeds: &[Option<Seed>; 12]) -> Vec<Item> {
     let sparse = days.sparse();
@@ -144,12 +147,12 @@ pub fn trace_items(laid: &Laid, days: &Days, p: &Palette, seeds: &[Option<Seed>;
         round: true,
     };
     let (spine_color, spine, day) = if sparse {
-        (p.secondary, 3.0, 1.5)
+        (p.secondary, 4.4, 1.5)
     } else {
-        (p.faint, 1.4, 0.6)
+        (p.faint, 2.0, 0.6)
     };
     let mut items = vec![
-        stroke(laid.ahead(days.today), p.faint, 1.1 * laid.k),
+        stroke(laid.ahead(days.today), p.faint, AHEAD * laid.k),
         stroke(laid.spine(Some(days.today)), spine_color, spine * laid.k),
     ];
     for (month, seed) in seeds.iter().enumerate() {
@@ -159,8 +162,8 @@ pub fn trace_items(laid: &Laid, days: &Days, p: &Palette, seeds: &[Option<Seed>;
     items
 }
 
-pub fn lay(days: &Days, body: f32, area: (f32, f32, f32, f32)) -> Laid {
-    Trace::new(body).lay(
+pub fn lay(days: &Days, area: (f32, f32, f32, f32)) -> Laid {
+    Trace::new().lay(
         &days.minutes,
         &days.months(),
         reference(&days.minutes),
@@ -179,17 +182,17 @@ pub fn card(d: &Year, look: Look, format: Format, measure: &dyn Measure) -> Card
     let (above, below) = format.safe();
     let story = format == Format::Story;
     let mut c = Card::new(format, p.ground);
-    let (body, top, tall) = if story {
-        (288.0, above - 6.0, 470.0)
+    // İz işaretin oranındadır (yatık): kartın üstünü boydan boya alır, yazılar altındadır.
+    let (top, tall, y) = if story {
+        (above - 6.0, 256.0, 350.0)
     } else {
-        (140.0, 22.0, 324.0)
+        (22.0, 246.0, 280.0)
     };
     let area = (MARGIN - 4.0, top, WIDTH - 2.0 * MARGIN + 8.0, tall);
-    let laid = lay(&d.days, body, area);
+    let laid = lay(&d.days, area);
     c.items = trace_items(&laid, &d.days, &p, &d.month_seeds);
 
-    let (x, w) = (152.0, WIDTH - MARGIN - 152.0);
-    let y = if story { 316.0 } else { 232.0 };
+    let (x, w) = (MARGIN, WIDTH - 2.0 * MARGIN);
     let year = d.days.year.to_string();
     let bottom = big_number(&mut c, measure, &p, &year, d.total_minutes, (x, y), w);
     let song = d.song.as_ref().map_or("", |s| s.title.as_str());
@@ -204,7 +207,7 @@ pub fn card(d: &Year, look: Look, format: Format, measure: &dyn Measure) -> Card
         true
     };
     if story {
-        let mut y = bottom + 46.0;
+        let mut y = bottom + 24.0;
         if fact(t("En çok çalan şarkı"), song, (x, y), w) {
             y += 46.0;
         }
@@ -219,7 +222,8 @@ pub fn card(d: &Year, look: Look, format: Format, measure: &dyn Measure) -> Card
     c
 }
 
-/// Kıvrımın altındaki blok: başlık, büyük toplam ve birimi. Sayının alt kenarını döner.
+/// İzin altındaki blok: başlık, altında büyük toplam ve aynı satırda birimi. Sayının alt kenarını
+/// döner.
 pub(super) fn big_number(
     c: &mut Card,
     measure: &dyn Measure,
@@ -230,16 +234,22 @@ pub(super) fn big_number(
     w: f32,
 ) -> f32 {
     let (number, unit) = when::total_parts(minutes);
+    const UNIT: f32 = 20.0;
+    // Birim sayının sağında, aynı taban çizgisinde; sayı ona yer bırakarak sığar.
+    let unit_w = measure.width(&unit, UNIT, SEMIBOLD) * 1.06 + 2.0;
     let rules = Rules {
         weight: BOLD,
-        ..Rules::new(w, 80.0)
+        ..Rules::new(w - unit_w - 10.0, 80.0)
     };
-    let f = fit(measure, &[number], &rules);
+    let f = fit(measure, std::slice::from_ref(&number), &rules);
     c.text(title, (x, y), w, 15.0, SEMIBOLD, 1.3, p.secondary);
     c.fitted(&f, x - 2.0, y + 18.0, p.ink);
-    let bottom = y + 18.0 + f.height;
-    c.text(&unit, (x, bottom - 2.0), w, 20.0, SEMIBOLD, 1.3, p.ink);
-    bottom
+    let number_w = measure.width(&number, f.px, f.weight);
+    // Satır kutusunun ortasından taban çizgisine uzaklık yazı boyunun yaklaşık %35'idir.
+    let middle = y + 18.0 + f.line_height / 2.0 + 0.35 * (f.px - UNIT);
+    let at = (x + number_w + 6.0, middle - UNIT * 0.65);
+    c.text(&unit, at, unit_w, UNIT, SEMIBOLD, 1.3, p.ink);
+    y + 18.0 + f.height
 }
 
 /// Yılın metin hâli.
@@ -270,6 +280,7 @@ pub fn share_text(d: &Year) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::fit::Average;
+    use super::super::trace::struck_text;
     use super::*;
 
     fn year(total: u64, listened: u32, today: usize) -> Year {
@@ -318,9 +329,18 @@ mod tests {
     /// Metinler kartın içinde ve birbirine binmeden durur.
     #[test]
     fn texts_stay_clear_of_each_other_and_the_edges() {
-        for total in [75, 520, 10_440, 63_540, 525_600] {
+        // Her gün dolu, sıradan ve neredeyse boş yıl.
+        let years = [
+            (75, 3, 356),
+            (520, 12, 356),
+            (10_440, 280, 356),
+            (63_540, 280, 180),
+            (525_600, 365, 364),
+        ];
+        for (total, listened, today) in years {
             for format in [Format::Post, Format::Story] {
-                let c = card(&year(total, 280, 356), Look::Night, format, &Average);
+                let c = card(&year(total, listened, today), Look::Night, format, &Average);
+                assert_eq!(struck_text(&c, &Average), None, "{total} {format:?}");
                 let (above, below) = format.safe();
                 let mut seen: Vec<(f32, f32, f32, f32)> = Vec::new();
                 for i in &c.items {

@@ -5,10 +5,10 @@ use std::fmt::Write as _;
 use super::color::{Mode, Palette, Rgb, contrast, to_rgb};
 use super::draw::{Align, BOLD, Card, Format, Item, MARGIN, SEMIBOLD, WIDTH};
 use super::fit::{Fitted, Measure, Rules, fit, truncate};
-use super::trace::{Trace, reference};
+use super::trace::{THICKEST, Trace, reference};
 use super::wave;
 use super::when::{self, Date};
-use super::year::{Picture, Song, big_number};
+use super::year::{AHEAD, Picture, Song, big_number};
 
 /// Söz kartındaki gibi iki birim pay (yazı tipi farkı satırı kırmasın).
 const TEXT_W: f32 = WIDTH - 2.0 * MARGIN + 2.0;
@@ -336,14 +336,13 @@ pub fn month(d: &Month, format: Format, measure: &dyn Measure) -> Card {
     let p = Palette::new(picture.seed.as_ref(), Mode::Night);
     let height = format.height();
     let (above, below) = format.safe();
-    let (body, y, tall, text_y) = if format == Format::Story {
-        (288.0, above - 6.0, 470.0, 316.0)
+    let (top, tall, text_y) = if format == Format::Story {
+        (above - 6.0, 256.0, 368.0)
     } else {
-        (140.0, 22.0, 324.0, 232.0)
+        (22.0, 246.0, 280.0)
     };
-    let x = MARGIN - 2.0;
-    let area = (x, y, WIDTH - 2.0 * MARGIN + 4.0, tall);
-    let laid = Trace::new(body).lay(&d.minutes, &[], reference(&d.minutes), area);
+    let area = (MARGIN - 4.0, top, WIDTH - 2.0 * MARGIN + 8.0, tall);
+    let laid = Trace::new().lay(&d.minutes, &[], reference(&d.minutes), area);
     let mut c = Card::new(format, p.ground);
     let stroke = |path, color, width, round| Item::Stroke {
         path,
@@ -358,8 +357,8 @@ pub fn month(d: &Month, format: Format, measure: &dyn Measure) -> Card {
         .filter(|_| shows_through(&picture, &p));
     if let Some(cover) = through {
         c.items.push(Item::Image {
-            x,
-            y,
+            x: laid.x,
+            y: laid.y,
             w: laid.width,
             h: laid.height,
             cover: cover.clone(),
@@ -367,24 +366,28 @@ pub fn month(d: &Month, format: Format, measure: &dyn Measure) -> Card {
             radius: 0.0,
         });
         c.items.push(Item::Fill {
-            path: laid.holes(0.66 * laid.step, x, y),
+            path: laid.holes(THICKEST * laid.step),
             color: p.ground,
         });
     }
     // Ay sürüyorsa kalan günler, boş gün sanılmasın diye soluk yoldadır.
     if d.today + 1 < d.minutes.len() {
         let path = laid.ahead(d.today);
-        c.items.push(stroke(path, p.faint, 1.1 * laid.k, true));
+        c.items.push(stroke(path, p.faint, AHEAD * laid.k, true));
     }
     if through.is_none() {
         let path = laid.spine(Some(d.today));
-        c.items.push(stroke(path, p.faint, 1.4 * laid.k, true));
-        c.items
-            .push(stroke(laid.month(0), plain(&p), 0.66 * laid.step, false));
+        c.items.push(stroke(path, p.faint, 2.0 * laid.k, true));
+        c.items.push(stroke(
+            laid.month(0),
+            plain(&p),
+            THICKEST * laid.step,
+            false,
+        ));
     }
     let name = when::month_year(d.month, d.year);
-    let w = WIDTH - MARGIN - 152.0;
-    big_number(&mut c, measure, &p, &name, d.total(), (152.0, text_y), w);
+    let w = WIDTH - 2.0 * MARGIN;
+    big_number(&mut c, measure, &p, &name, d.total(), (MARGIN, text_y), w);
     let credit = height - below - 38.0;
     if let Some(s) = &d.song {
         c.credit(&s.title, &s.artist, (MARGIN, credit), CREDIT_W, &p);
@@ -399,6 +402,7 @@ mod tests {
 
     use super::super::draw::Cover;
     use super::super::fit::Average;
+    use super::super::trace::struck_text;
     use super::*;
 
     fn picture(rgb: [u8; 3]) -> Picture {
@@ -562,6 +566,32 @@ mod tests {
             assert_clean(&c, Format::Post, "ay");
             let n = c.items.iter().filter(|i| matches!(i, Item::Image { .. }));
             assert_eq!(n.count(), images);
+        }
+    }
+
+    /// 28–31 günlük ay, yarım ay ve neredeyse boş ay: yazılar içeride, izin dışında.
+    #[test]
+    fn the_month_card_keeps_its_texts_off_the_trace() {
+        for days in 28..=31 {
+            for (today, every) in [(days - 1, 1), (11, 1), (days - 1, 13)] {
+                let minutes = (0..days).map(|i| {
+                    let on = i <= today && i % every == 0;
+                    u32::from(on) * 1300
+                });
+                let d = Month {
+                    year: 2026,
+                    month: 11,
+                    minutes: minutes.collect(),
+                    today,
+                    song: Some(a_song(LONG, Picture::default())),
+                };
+                for format in [Format::Post, Format::Story] {
+                    let c = month(&d, format, &Average);
+                    let label = format!("{days} gün, bugün {today}");
+                    assert_clean(&c, format, &label);
+                    assert_eq!(struck_text(&c, &Average), None, "{label} {format:?}");
+                }
+            }
         }
     }
 }

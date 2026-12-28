@@ -1,6 +1,6 @@
-# Flowy marka v3 (taslak, onay bekliyor)
+# Flowy marka v3 (süreç belgesi; seçilen: 7 · Kayan Plak)
 
-v2'deki kehribar "dalga sırtı f" onay alana kadar `assets/brand/` altında kullanılmaya devam eder. v3 taslakları `assets/brand/v3/` altındadır. Karşılaştırma sayfası `assets/brand/v3/overview.png` dosyasıdır.
+Kayan Plak, "Gün batımı" renkleriyle onaylandı ve `docs/design/brand.md` belgesinde tanımlıdır. v3 taslakları `assets/brand/v3/` altındadır. Karşılaştırma sayfası `assets/brand/v3/overview.png` dosyasıdır.
 
 Sahibin istediği dört değişiklik:
 
