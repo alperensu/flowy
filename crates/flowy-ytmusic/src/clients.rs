@@ -104,3 +104,31 @@ async fn read_capped(mut resp: reqwest::Response) -> ProviderResult<Vec<u8>> {
     }
     Ok(buf)
 }
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn rustypipe_limits_chunked_responses_while_reading() {
+        use std::io::Read;
+
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr());
+        let worker = std::thread::spawn(move || {
+            for size in [LIMIT, LIMIT + 1] {
+                let request = server.recv().unwrap();
+                let body = std::io::repeat(b'a').take(size);
+                let response = tiny_http::Response::new(200.into(), vec![], body, None, None);
+                let _ = request.respond(response);
+            }
+        });
+        let client = super::http_client().unwrap();
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.content_length(), None);
+        assert_eq!(rustypipe::read_text(response).await.unwrap().len() as u64, LIMIT);
+        let response = client.get(&url).send().await.unwrap();
+        let error = rustypipe::read_text(response).await.unwrap_err();
+        assert!(error.to_string().contains("8 MiB"));
+        worker.join().unwrap();
+    }
+}

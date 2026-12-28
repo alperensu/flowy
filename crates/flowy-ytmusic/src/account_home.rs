@@ -69,7 +69,7 @@ fn signed_out(root: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Ham yanıtı rustypipe bütünüyle okur. Büyük ya da oturumsuz sayfada devam etme.
+/// HTTP sınırına ek olarak bu sayfa için daha küçük bir sınır uygula.
 fn parse_response(text: &str, remaining: usize) -> Option<(Vec<HomeShelf>, Option<String>)> {
     if text.len() > MAX_RESPONSE_BYTES {
         return None;

@@ -38,6 +38,8 @@ uuid = { version = "1", features = ["v4"] }
 # ve bindgen/libclang gerektirir. Linux-gnu ile aynı bellek düzenine sahip dosyalar eklendi.
 # Bkz. vendor/rquickjs-sys/ANDROID.md
 [patch.crates-io]
+# Yan?t g?vdesi s?n?r?. Bkz. vendor/rustypipe/FLOWY.md
+rustypipe = { path = "vendor/rustypipe" }
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
 # Windows: Skia'nın çok örnekli (MSAA) yol atlası bazı ekran kartı sürücülerinde boş kalıyor; simgeler
 # ve dönen kapaklar çizilmiyor. Bkz. vendor/i-slint-renderer-skia/FLOWY.md
