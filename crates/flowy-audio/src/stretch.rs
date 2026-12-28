@@ -209,6 +209,30 @@ impl TimeStretch {
         frames
     }
 
+    /// Kaynak bitti: son pencereler dolsun diye girdi, eldeki sesin aynadaki yansımasıyla
+    /// uzatılır. Sıfırla doldurmak yavaş çalmada parçanın sonunu kısardı. Girilen kare sayısı
+    /// döner; yansıma yalnız dolgudur, ne kadarının çıkacağını çağıran sınırlar.
+    pub fn push_mirrored_end(&mut self) -> usize {
+        let (ch, have) = (self.ch, self.in_len);
+        let frames = self.input_space();
+        for f in 0..frames {
+            let dst = have + f;
+            // Yansıtılacak ses bir arama payından kısaysa vızıltı olur: sessizlik.
+            if have < self.tol {
+                self.inb[dst * ch..(dst + 1) * ch].fill(0.0);
+                self.inm[dst] = 0.0;
+                continue;
+            }
+            let k = f % (2 * have);
+            let src = if k < have { have - 1 - k } else { k - have };
+            self.inb.copy_within(src * ch..(src + 1) * ch, dst * ch);
+            self.inm[dst] = self.inm[src];
+        }
+        self.in_len += frames;
+        self.lag += frames as f64;
+        frames
+    }
+
     /// Hazır çıktıyı `out` içine yazar; yazılan kare sayısı döner.
     pub fn pull(&mut self, out: &mut [f32]) -> usize {
         let ch = self.ch;

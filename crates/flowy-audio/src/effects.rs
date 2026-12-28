@@ -632,6 +632,24 @@ mod tests {
     }
 
     #[test]
+    fn the_limiter_after_the_effects_works_with_the_equalizer_off() {
+        for rate in [44_100, 96_000] {
+            for kind in effects() {
+                let mut e = Effects::new(rate, 2);
+                let mut eq = crate::eq::Equalizer::new(rate, 2);
+                assert!(eq.is_bypassed());
+                e.set(on(kind, 1.0));
+                let mut buf = tone(rate, 2, 220.0, 1.0, rate as usize * 2);
+                for part in buf.chunks_mut(2 * 1_024) {
+                    e.process(part);
+                    eq.process(part);
+                }
+                assert!(peak(&buf) <= 1.0, "{kind:?} {rate} {}", peak(&buf));
+            }
+        }
+    }
+
+    #[test]
     fn switching_and_moving_the_slider_do_not_click() {
         // 100 Hz, 0,4: ardışık iki örnek arası en çok ~0,0052.
         let rate = 48_000;

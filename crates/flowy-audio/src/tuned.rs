@@ -145,7 +145,7 @@ impl<S: FrameSource> Tuned<S> {
         self.st.as_ref().map_or(0.0, |st| {
             let ready = (st.ready_samples() / self.ch) as f64;
             let inside = match st.tail {
-                // Kuyrukta uzatıcıya sıfır da girildi; kalan ses çıkacak kare kadardır.
+                // Kuyrukta uzatıcıya dolgu da girildi; kalan ses çıkacak kare kadardır.
                 Some(left) => left as f64 * f64::from(self.tune.speed),
                 None => st.stretch.lag_source_frames(),
             };
@@ -187,16 +187,14 @@ impl<S: FrameSource> Tuned<S> {
                 return;
             }
             // Uzatıcı girdi istiyor.
-            let space = st.stretch.input_space().min(CHUNK_FRAMES);
             if st.tail.is_some() {
-                if space == 0 {
+                if st.stretch.push_mirrored_end() == 0 {
                     st.tail = Some(0);
                     return;
                 }
-                st.chunk[..space * ch].fill(0.0);
-                st.stretch.push(&st.chunk[..space * ch]);
                 continue;
             }
+            let space = st.stretch.input_space().min(CHUNK_FRAMES);
             let want = space
                 .min(self.src.available() / ch)
                 .min(self.limit.unwrap_or(usize::MAX));
@@ -387,9 +385,11 @@ mod tests {
             assert!(out.len().abs_diff(want) < 100, "{v}: {} {want}", out.len());
             let hz = pitch(&out[4_800..out.len() - 4_800]);
             assert!((hz - 440.0).abs() < 8.0, "{v}: {hz}");
-            // Son da duyulur: uzatıcıda kalan ses atılmaz.
-            let end = &out[out.len() - 1_200..out.len() - 200];
-            assert!(end.iter().any(|x| x.abs() > 0.3), "{v}");
+            // Son da duyulur: uzatıcıda kalan ses atılmaz ve kısılmaz.
+            for part in out[out.len() - 2_400..].chunks(240) {
+                let peak = part.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                assert!(peak > 0.3 && peak < 0.6, "{v}: {peak}");
+            }
         }
     }
 
@@ -461,6 +461,10 @@ mod tests {
             pitch_semitones: 0.0,
             preserve_pitch: false,
         };
+        let half = Tune {
+            speed: 0.5,
+            ..Tune::default()
+        };
         let second = RATE as usize;
         for (first, next, a_len, a_hz, b_len, b_hz) in [
             (
@@ -479,6 +483,7 @@ mod tests {
                 second,
                 1_000.0,
             ),
+            (half, half, second * 2, 440.0, second * 2, 1_000.0),
         ] {
             let mut m = Mixer::new(RATE, 1);
             m.set_current(Some(Tuned::new(Tone::new(440.0, second), RATE, 1, first)));
@@ -491,7 +496,7 @@ mod tests {
             assert!((b - b_hz).abs() < 25.0, "{b}");
             // Birleşme yerinde boşluk yok.
             for w in out[a_len - 480..a_len + 480].chunks(96) {
-                assert!(w.iter().any(|x| x.abs() > 0.1));
+                assert!(w.iter().any(|x| x.abs() > 0.2));
             }
         }
     }
