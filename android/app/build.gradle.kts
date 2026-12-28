@@ -14,6 +14,16 @@ val missingSigningVars = releaseSigningVars.filter { System.getenv(it).isNullOrB
 // Surum derlemesi (assembleRelease/bundleRelease) istendi mi: ABI bolmeleri yalniz onda acilir.
 val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 
+val copyDistributionNotices = tasks.register<Sync>("copyDistributionNotices") {
+    val repoRoot = rootProject.projectDir.parentFile
+    for (name in listOf("THIRD_PARTY_NOTICES.md", "LICENSE")) {
+        val source = repoRoot.resolve(name)
+        inputs.file(source)
+        from(source)
+    }
+    into(layout.buildDirectory.dir("generated/assets/distributionNotices"))
+}
+
 android {
     namespace = "app.flowy"
     compileSdk = 35
@@ -72,6 +82,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    sourceSets["main"].assets.srcDir(copyDistributionNotices)
     sourceSets["main"].jniLibs.srcDir("src/main/jniLibs")
     packaging { jniLibs { useLegacyPackaging = false } }
 }

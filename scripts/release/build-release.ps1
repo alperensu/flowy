@@ -97,6 +97,12 @@ Copy-Item -LiteralPath $appExe -Destination (Join-Path $stage 'Flowy.exe')
 $mcpExe = Join-Path $repo 'target\release\flowy-mcp.exe'
 if (-not (Test-Path -LiteralPath $mcpExe)) { throw "flowy-mcp.exe oluşmadı: $mcpExe" }
 Copy-Item -LiteralPath $mcpExe -Destination (Join-Path $stage 'flowy-mcp.exe')
+$noticeFiles = @('THIRD_PARTY_NOTICES.md', 'LICENSE')
+foreach ($name in $noticeFiles) {
+    $src = Join-Path $repo $name
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "Missing distribution file: $src" }
+    Copy-Item -LiteralPath $src -Destination $stage
+}
 if (-not $CrtDir) { $CrtDir = Find-CrtDir }
 $crtFiles = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 foreach ($dll in $crtFiles) {
@@ -128,7 +134,7 @@ $config = [ordered]@{
     binariesDir  = $stage
     binaries     = @(@{ path = 'Flowy'; main = $true }, @{ path = 'flowy-mcp' })
     icons        = @($icon)
-    resources    = @($crtFiles | ForEach-Object { @{ src = (Join-Path $stage $_); target = $_ } })
+    resources    = @(($crtFiles + $noticeFiles) | ForEach-Object { @{ src = (Join-Path $stage $_); target = $_ } })
     formats      = @('nsis')
     deepLinkProtocols = @(@{ schemes = @('flowy') })
     nsis         = [ordered]@{
