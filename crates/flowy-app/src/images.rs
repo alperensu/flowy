@@ -416,7 +416,12 @@ pub fn compose_mosaic(tiles: &[&RgbaImage], side: u32) -> RgbaImage {
 
 /// Kapak ya da mozaik: mozaikse parçalar önbellekten alınıp birleştirilir. Dört parçadan
 /// biri alınamazsa alınabilen ilk parça tek kapak olur; hiçbiri yoksa hata.
-fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+fn fetch_art(
+    cache: &ImageCache,
+    url: &str,
+    px: u32,
+    sidebar: bool,
+) -> anyhow::Result<Arc<RgbaImage>> {
     if let Some(local) = local_cover(url, px) {
         return local;
     }
@@ -425,7 +430,7 @@ fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaI
     };
     let mut tiles = Vec::with_capacity(urls.len());
     let mut last_err = None;
-    for u in urls {
+    for &u in &urls {
         match cache.get_or_fetch(u, tile_px) {
             Ok(img) => tiles.push(img),
             Err(e) => last_err = Some(e),
@@ -434,12 +439,25 @@ fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaI
     if tiles.is_empty() {
         return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("mozaik parçası yok")));
     }
+    if sidebar && urls.len() == 1 {
+        return Ok(Arc::new(sidebar_picture(&tiles[0], px)));
+    }
     let refs: Vec<&RgbaImage> = if tiles.len() == 4 {
         tiles.iter().map(|t| t.as_ref()).collect()
     } else {
         vec![tiles[0].as_ref()]
     };
     Ok(Arc::new(compose_mosaic(&refs, px)))
+}
+
+/// Sanatçı fotoğrafı tek parçalı mozaik olarak gelir. Bantlar, kareye kırpıp
+/// küçültmeden önce kaynak çözünürlükte aranır.
+fn sidebar_picture(img: &RgbaImage, px: u32) -> RgbaImage {
+    if let Some((x, y, w, h)) = photo_area(img) {
+        let photo = image::imageops::crop_imm(img, x, y, w, h).to_image();
+        return compose_mosaic(&[&photo], px);
+    }
+    compose_mosaic(&[img], px)
 }
 
 fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
@@ -690,7 +708,7 @@ fn card_cover(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<Rgba
     {
         return lan_now_cover(service.receiver(), url, px);
     }
-    fetch_art(cache, url, px)
+    fetch_art(cache, url, px, false)
 }
 
 /// Küçük resim yükleyici: istekler birleştirilmez, sayfa değişince (`bump`) eski sayfanın
@@ -831,7 +849,7 @@ fn run_thumbs(
             };
             let result = match &job.lan_receiver {
                 Some(receiver) => lan_now_cover(receiver, &job.url, fetch),
-                None => fetch_art(cache, &job.url, fetch),
+                None => fetch_art(cache, &job.url, fetch, job.px == SIDE_REQUEST_PX),
             };
             match result {
                 Ok(mut img) => {
@@ -1199,6 +1217,22 @@ mod tests {
         assert!(parse_mosaic("flowy-mosaic:160").is_none());
         assert!(parse_mosaic("flowy-mosaic:x\nhttps://a").is_none());
         assert!(parse_mosaic("flowy-mosaic:160\nflowy-mosaic:72\nx").is_none());
+    }
+
+    #[test]
+    fn sidebar_removes_bands_before_the_square_is_scaled() {
+        let framed = gray(
+            160,
+            160,
+            |_, y| if (12..148).contains(&y) { 150 } else { 0 },
+        );
+        let plain = gray(160, 160, |x, y| (x + y) as u8);
+        for px in [48, SIDE_REQUEST_PX] {
+            let picture = sidebar_picture(&framed, px);
+            assert_eq!(picture.dimensions(), (px, px));
+            assert!(picture.pixels().all(|p| p[0] == 150));
+            assert_eq!(sidebar_picture(&plain, px), compose_mosaic(&[&plain], px));
+        }
     }
 
     #[test]
