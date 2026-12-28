@@ -1209,6 +1209,10 @@ msgstr "The listen-together session has ended"
 msgid "Birlikte dinleme sona erdi"
 msgstr "Listening together has ended"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Birlikte dinlerken hız ve ton değiştirilemez"
+msgstr "You can’t change speed or pitch while listening together"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "While listening together, the session host controls playback"

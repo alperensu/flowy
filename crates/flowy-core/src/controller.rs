@@ -369,6 +369,7 @@ pub struct Controller {
     radio_epoch: u64,
     auto_radio: bool,
     shared_playback: bool,
+    hosting: bool,
     /// A speed or pitch other than normal was sent to the engine: every start says its own.
     engine_tuned: bool,
     /// Preload id the engine was given a speed and pitch for.
@@ -832,6 +833,7 @@ impl Controller {
             radio_epoch: 0,
             auto_radio,
             shared_playback: false,
+            hosting: false,
             engine_tuned: false,
             next_tuned: 0,
             pending_recency: HashMap::new(),
@@ -1348,17 +1350,25 @@ impl Controller {
             }
             return;
         }
-        if matches!(
-            cmd,
-            AppCommand::PlayContext { .. }
-                | AppCommand::PlayTrack(_)
-                | AppCommand::StartRadio(_)
-                | AppCommand::Preview(_)
-                | AppCommand::RestoreQueue { .. }
-                | AppCommand::PlayHandoff { .. }
-                | AppCommand::EndSharedPlayback
-        ) {
+        if self.shared_tune() && cmd.is_tune_control() {
+            self.toast("Birlikte dinlerken hız ve ton değiştirilemez");
+            self.emit_audio_settings();
+            return;
+        }
+        if self.shared_playback
+            && matches!(
+                cmd,
+                AppCommand::PlayContext { .. }
+                    | AppCommand::PlayTrack(_)
+                    | AppCommand::StartRadio(_)
+                    | AppCommand::Preview(_)
+                    | AppCommand::RestoreQueue { .. }
+                    | AppCommand::PlayHandoff { .. }
+                    | AppCommand::EndSharedPlayback
+            )
+        {
             self.shared_playback = false;
+            self.refresh_session_tune();
         }
         if matches!(
             cmd,
@@ -1465,6 +1475,12 @@ impl Controller {
                     && !self.private_session
                 {
                     self.on_command(AppCommand::Pause);
+                }
+            }
+            AppCommand::SetHosting(on) => {
+                if self.hosting != on {
+                    self.hosting = on;
+                    self.refresh_session_tune();
                 }
             }
             AppCommand::EndSharedPlayback => {}
@@ -1914,23 +1930,18 @@ impl Controller {
                 };
                 self.restore_audio_settings();
                 // An import may have replaced the songs' own values too.
-                if let Some(track) = self.queue.current().cloned() {
-                    let stored = self.stored_tune(&track);
-                    self.ax.begin_song(stored);
-                }
+                self.refresh_session_tune();
                 // The engine always gets the full state: a flat curve and "off" are values too.
                 self.sink
                     .send(PlayerCommand::SetCrossfeed(self.ax.crossfeed));
                 self.sink.send(PlayerCommand::SetSmartTransitions(
                     self.ax.smart_transitions,
                 ));
-                self.send_tune();
                 self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
                 self.sink
                     .send(PlayerCommand::SetEqualizer(self.eq.params()));
                 self.sink
                     .send(PlayerCommand::SetSkipSilence(self.skip_silence));
-                self.emit_audio_settings();
             }
             AppCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
@@ -3000,10 +3011,33 @@ impl Controller {
         self.sink.send(tune_command(&self.ax.tune));
     }
 
-    /// Speed and pitch a track starts with when it has its own; songs played together with
-    /// others or as an import preview use the general values.
+    fn shared_tune(&self) -> bool {
+        self.shared_playback || self.hosting
+    }
+
+    fn begin_song_tune(&mut self, track: Option<&Track>) {
+        let stored = track.and_then(|t| self.stored_tune(t));
+        self.ax.begin_song(stored);
+        if self.shared_tune() {
+            self.ax.tune = flowy_audio::Tune::default();
+        }
+    }
+
+    /// Re-read the active song without persisting a session override or an imported value.
+    fn refresh_session_tune(&mut self) {
+        let track = self.queue.current().cloned();
+        self.begin_song_tune(track.as_ref());
+        if self.shared_tune() && !self.ax.loop_ab.is_empty() {
+            self.ax.loop_ab.clear();
+            self.apply_loop();
+        }
+        self.update_playback_tune();
+        self.emit_audio_settings();
+    }
+
+    /// A shared session uses normal speed and pitch. An import preview uses the general values.
     fn stored_tune(&self, track: &Track) -> Option<flowy_audio::Tune> {
-        if self.shared_playback || self.preview.is_some() {
+        if self.shared_tune() || self.preview.is_some() {
             return None;
         }
         let t = self.store.song_tune(&track.provider, &track.id).ok()??;
@@ -3020,8 +3054,13 @@ impl Controller {
     /// Tells the engine what preload `id` plays with, unless it is what the engine would use
     /// anyway (the current track's values) and nothing else was said before.
     fn send_next_tune(&mut self, id: u64, track: &Track) {
-        let tune = self.stored_tune(track).unwrap_or(self.ax.song.general);
-        if tune != self.ax.tune || self.next_tuned == id {
+        let stored = self.stored_tune(track);
+        let tune = if self.shared_tune() {
+            flowy_audio::Tune::default()
+        } else {
+            stored.unwrap_or(self.ax.song.general)
+        };
+        if stored.is_some() || tune != self.ax.tune || self.next_tuned == id {
             self.next_tuned = id;
             self.engine_tuned = true;
             self.sink.send(PlayerCommand::SetNextTune { id, tune });
@@ -3062,7 +3101,7 @@ impl Controller {
 
     /// Remembers or forgets the playing song's values (the caller applies the result).
     fn set_song_tune(&mut self, on: bool) {
-        if on == self.ax.song.remembered {
+        if self.shared_tune() || self.preview.is_some() || on == self.ax.song.remembered {
             return;
         }
         if on {
@@ -3084,16 +3123,21 @@ impl Controller {
 
     /// Speed/pitch changed: tell the engine, remember when asked, tell the UI.
     fn apply_tune(&mut self) {
-        self.send_tune();
+        self.update_playback_tune();
         if self.ax.remember_tune {
             self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.song.general);
         }
-        // The preloaded track follows the general values, not this song's own.
-        if let Some(id) = self.preload_slot
+        self.emit_audio_settings();
+    }
+
+    fn update_playback_tune(&mut self) {
+        // Pin the successor before SetTune can propagate the current song's values to it.
+        if let Some(id) = self.engine_next()
             && let Some(track) = self.preload_track(id).cloned()
         {
             self.send_next_tune(id, &track);
         }
+        self.send_tune();
         // Listened time counts media seconds: the weight changes from now on.
         let now = (self.clock)();
         if let Some(s) = &mut self.listen {
@@ -3110,7 +3154,6 @@ impl Controller {
                 self.send_eot_fade(left.min(total), total);
             }
         }
-        self.emit_audio_settings();
     }
 
     fn apply_loop(&mut self) {
@@ -3682,8 +3725,7 @@ impl Controller {
             taste_off: self.cur_taste_off,
         });
         let shown = (self.ax.tune, self.ax.song.remembered);
-        let stored = self.stored_tune(&track);
-        self.ax.begin_song(stored);
+        self.begin_song_tune(Some(&track));
         // The engine already plays a track that took over (`load` false) with these values; a
         // slider moved around the hand-over is settled here. A load sends them itself.
         if !load && self.engine_tuned {

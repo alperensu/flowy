@@ -21,7 +21,7 @@ use flowy_update::android::{
 use flowy_update::{CancelToken, UpdateError};
 use slint::ComponentHandle;
 
-use crate::android_update_record::{KEY_RECORD, Record, Restored, Verdict};
+use crate::android_update_record::{KEY_RECORD, Record, Restored, Verdict, same_version};
 use crate::i18n::{t, tf};
 use crate::{AppWindow, PhoneUpdate, warn};
 
@@ -327,7 +327,7 @@ pub fn is_snoozed(record: Option<&str>, version: &str, now: u64) -> bool {
     let Some((v, until)) = record.and_then(|r| r.rsplit_once('|')) else {
         return false;
     };
-    v == version && until.parse::<u64>().is_ok_and(|u| now < u)
+    same_version(v, version) && until.parse::<u64>().is_ok_and(|u| now < u)
 }
 
 /// Açılışta (ve saatlik uyanmada) otomatik denetim zamanı geldi mi.
@@ -679,7 +679,7 @@ fn do_check(cx: &mut Ctx, current: &str, manual: bool) {
                     // şerit onunla yer değiştirir.
                     let keep = !manual
                         && matches!(cx_phase(), Phase::Offer | Phase::Failed)
-                        && prev.as_deref() == Some(ver.as_str());
+                        && prev.as_deref().is_some_and(|p| same_version(p, &ver));
                     let record = cx.store.get::<String>(KEY_SNOOZE);
                     let snoozed = !manual && is_snoozed(record.as_deref(), &ver, now_unix());
                     let view = if snoozed {
@@ -1081,6 +1081,10 @@ mod tests {
             now + SNOOZE_SECS
         ));
         assert!(!is_snoozed(Some(&rec), "0.4.1-android.3", now));
+        assert!(is_snoozed(Some("0.5.12-android.1|100"), "0.5.12", 99));
+        assert!(is_snoozed(Some("0.5.12|100"), "0.5.12-android.1", 99));
+        assert!(!is_snoozed(Some("0.5.12|100"), "0.5.12-android.2", 99));
+        assert!(!is_snoozed(Some("0.5.12|100"), "0.5.12-android.1", 100));
         assert!(!is_snoozed(None, "0.4.1-android.2", now));
         assert!(!is_snoozed(Some(""), "0.4.1-android.2", now));
         assert!(!is_snoozed(Some("x|abc"), "x", now));

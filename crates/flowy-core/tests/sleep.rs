@@ -376,6 +376,21 @@ async fn eot_rig() -> (
 }
 
 #[tokio::test(start_paused = true)]
+async fn importing_a_song_speed_reschedules_an_active_end_of_track_fade() {
+    let (h, sink, tx) = eot_rig().await;
+    pos(&tx, 180_000);
+    settle().await;
+    h.send(AppCommand::SetRememberTune(true));
+    h.send(AppCommand::SetSpeed(2.0));
+    settle().await;
+    // Aynı ayarları yeniden yükleyince etkin sönme de yeniden konumlanır.
+    let before = fade_outs(&sink).len();
+    h.send(AppCommand::ReloadAudioSettings);
+    settle().await;
+    assert_eq!(fade_outs(&sink)[before..], [(10_000, 20_000, false)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn end_of_track_fade_follows_the_position_and_seeks() {
     let (_h, sink, tx) = eot_rig().await;
     // No next track is mixed in while the timer is armed.

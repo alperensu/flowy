@@ -357,6 +357,12 @@ fn publish_due(last: Option<(&Playback, Instant)>, state: &Playback, now: Instan
     })
 }
 
+/// Yalnız ilk misafirde ve son misafir ayrıldığında çalma hızını değiştir.
+fn host_tune_change(previous: Option<u32>, count: u32) -> Option<AppCommand> {
+    let hosting = count > 0;
+    ((previous.unwrap_or(0) > 0) != hosting).then_some(AppCommand::SetHosting(hosting))
+}
+
 impl Host {
     fn new(now: Instant) -> Option<Self> {
         let id = random_id()?;
@@ -398,6 +404,9 @@ impl Host {
                     self.ended = true;
                 }
                 Olay::Cerceve(Cerceve::Misafir { adet }) => {
+                    if let Some(cmd) = host_tune_change(self.guests, adet) {
+                        with_shell(|sh| sh.send(cmd));
+                    }
                     if adet > self.guests.unwrap_or(0) {
                         self.publisher.refresh_for_guest(now);
                     }
@@ -1083,10 +1092,13 @@ impl Together {
         {
             bridge::post(|sh| sh.refresh_guest_badges());
         }
-        if self.host.take().is_some()
-            && let Some(i) = integrations
-        {
-            i.set_discord_party(None);
+        if let Some(host) = self.host.take() {
+            if let Some(cmd) = host_tune_change(host.guests, 0) {
+                with_shell(|sh| sh.send(cmd));
+            }
+            if let Some(i) = integrations {
+                i.set_discord_party(None);
+            }
         }
     }
 
@@ -1579,6 +1591,9 @@ static LAST_BLOCK_TOAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::n
 /// Birlikte dinlemenin kendi eşitleme komutları (`SyncTrack`, `PlayTrackAt`,
 /// `PlaySharedContext`) bu listede değildir.
 fn blocked_for_guest(cmd: &AppCommand) -> bool {
+    if cmd.is_tune_control() {
+        return true;
+    }
     matches!(
         cmd,
         AppCommand::PlayContext { .. }
@@ -1590,6 +1605,9 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
             | AppCommand::Play
             | AppCommand::Pause
             | AppCommand::Seek(_)
+            | AppCommand::SetLoopA
+            | AppCommand::SetLoopB
+            | AppCommand::ClearLoop
             | AppCommand::StartRadio(_)
             | AppCommand::Preview(_)
             | AppCommand::RestoreQueue { .. }
@@ -2527,6 +2545,21 @@ mod tests {
     }
 
     #[test]
+    fn hosting_changes_only_at_the_first_and_last_listener() {
+        assert!(host_tune_change(None, 0).is_none());
+        assert!(matches!(
+            host_tune_change(None, 1),
+            Some(AppCommand::SetHosting(true))
+        ));
+        assert!(host_tune_change(Some(1), 2).is_none());
+        assert!(host_tune_change(Some(2), 1).is_none());
+        assert!(matches!(
+            host_tune_change(Some(1), 0),
+            Some(AppCommand::SetHosting(false))
+        ));
+    }
+
+    #[test]
     fn guest_playback_commands_are_blocked_but_sync_commands_pass() {
         let track = yt_track("dQw4w9WgXcQ", Some(180_000));
         for cmd in [
@@ -2534,6 +2567,16 @@ mod tests {
             AppCommand::Next,
             AppCommand::Prev,
             AppCommand::Seek(1_000),
+            AppCommand::SetSpeed(1.5),
+            AppCommand::SetPitch(2.0),
+            AppCommand::SetPreservePitch(false),
+            AppCommand::ApplyTunePreset(flowy_core::TunePreset::Slowed),
+            AppCommand::ResetTune,
+            AppCommand::SetSongTune(true),
+            AppCommand::SetRememberTune(true),
+            AppCommand::SetLoopA,
+            AppCommand::SetLoopB,
+            AppCommand::ClearLoop,
             AppCommand::PlayTrack(track.clone()),
             AppCommand::PlayContext {
                 tracks: vec![track.clone()],

@@ -553,7 +553,7 @@ impl Engine {
             device_resume_ms: None,
             fallback_told: None,
             mixer,
-            buf: Vec::new(),
+            buf: Vec::with_capacity(MIX_FRAMES * ch),
             state: PlaybackState::Stopped,
             volume: if cfg!(target_os = "android") {
                 0.5
@@ -636,12 +636,6 @@ impl Engine {
         if let Some(s) = self.mixer.next_mut() {
             set_lookahead(s, ms);
         }
-    }
-
-    /// Source milliseconds that `frames` output frames stand for at the current speed.
-    fn source_ms(&self, frames: u64, rate: u32) -> u64 {
-        let speed = self.mixer.current().map_or(1.0, |c| c.speed());
-        (frames as f64 * 1000.0 * speed / f64::from(rate.max(1))) as u64
     }
 
     /// Tells the listener once when the chosen output could not be opened and the system default
@@ -1348,6 +1342,11 @@ impl Engine {
         self.expired_stream(self.stream_id, at_ms);
     }
 
+    fn expired_after_mix(&mut self, id: u64, at_ms: u64, queued: u64, rate: u32, speed: f64) {
+        let queued_ms = source_ms(queued, rate, speed);
+        self.expired_stream(id, at_ms.saturating_sub(queued_ms));
+    }
+
     fn expired_stream(&mut self, id: u64, at_ms: u64) {
         self.mixer.set_current(None);
         self.clear_preload();
@@ -1370,7 +1369,6 @@ impl Engine {
 
     fn reopen_device(&mut self, failed: bool) {
         let heard = self.heard_position().map(|h| h.0).or(self.device_resume_ms);
-        let old_rate = self.dev_format().0.max(1);
         if failed {
             self.emit(PlayerEvent::DeviceChanged);
             self.out = None;
@@ -1394,6 +1392,7 @@ impl Engine {
                 self.produced = 0;
                 self.report_pending_ends();
                 self.cancel_crossfade();
+                self.buf = Vec::with_capacity(MIX_FRAMES * ch);
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
                 self.crossfeed.set_format(rate, ch);
@@ -1407,8 +1406,7 @@ impl Engine {
                 }
                 if let Some(s) = self.mixer.next_mut() {
                     // What was stretched ahead is decoded again.
-                    let held = (s.held_source_frames() * 1000.0 / f64::from(old_rate)) as u64;
-                    let p = s.source().position_ms().saturating_sub(held);
+                    let p = s.source().position_ms().saturating_sub(s.held_source_ms());
                     s.source_mut().reconfigure(rate, ch, p);
                     s.set_format(rate, ch);
                 }
@@ -1438,20 +1436,21 @@ impl Engine {
         let duration = cur.source().duration_ms();
         // A loop wrap still in the queue: audio before it is the end of the previous lap.
         if let Some(&(boundary, b)) = self.loop_wraps.front() {
-            let post = self.produced.saturating_sub(boundary);
-            if queued > post {
+            let before_b = queued
+                .saturating_add(boundary)
+                .saturating_sub(self.produced);
+            if before_b > 0 {
                 return Some((
-                    b.saturating_sub(self.source_ms(queued - post, rate)),
+                    b.saturating_sub(source_ms(before_b, rate, cur.speed())),
                     duration,
                 ));
             }
         }
-        let lag_ms = (cur.held_source_frames() * 1000.0 / f64::from(rate.max(1))) as u64;
         Some((
             cur.source()
                 .position_ms()
-                .saturating_sub(self.source_ms(queued, rate))
-                .saturating_sub(lag_ms),
+                .saturating_sub(source_ms(queued, rate, cur.speed()))
+                .saturating_sub(cur.held_source_ms()),
             duration,
         ))
     }
@@ -1506,6 +1505,8 @@ impl Engine {
         }
 
         let had_next = self.mixer.has_next();
+        // The mixer can drop the failed source or switch to a different speed in this call.
+        let outgoing_speed = self.mixer.current().map_or(1.0, Tuned::speed);
         self.buf.resize(want * ch, 0.0);
         let mut res = self.mixer.mix(&mut self.buf);
         // Short only because the loop end was reached: the next round jumps back to A.
@@ -1531,10 +1532,17 @@ impl Engine {
         // A failure belongs to the stream that was current when it failed: the outgoing one,
         // unless it ended cleanly and its successor failed after the switch. The mixer is on
         // the successor from now on, whatever the listener still hears.
-        let failed_id = if took_over != 0 && res.ended > 0 {
+        let successor_failed = took_over != 0 && res.ended > 0;
+        let failed_id = if successor_failed {
             took_over
         } else {
             self.stream_id
+        };
+        // The successor itself can already be gone, including its tune.
+        let failed_speed = if successor_failed && self.next_tune.0 == took_over {
+            f64::from(self.next_tune.1.speed)
+        } else {
+            outgoing_speed
         };
         if took_over != 0 {
             self.stream_id = took_over;
@@ -1548,6 +1556,19 @@ impl Engine {
         self.crossfeed.process(data);
         self.effects.process(data);
         self.eq.process(data);
+        // A controller-side Load can follow TrackEnded even with no mixer successor.
+        // Fade within the final frames, keeping the end boundary and sleep timer intact.
+        if !had_next && self.next_id == 0 && res.failure.is_none() {
+            let remaining = match self.mixer.current() {
+                Some(s) if s.is_stretching() => s.draining_frames(),
+                Some(s) => s.source().eof_frames(),
+                None if res.ended > 0 => Some(0),
+                None => None,
+            };
+            if let Some(left) = remaining {
+                self.effects.fade_end(data, left);
+            }
+        }
         out.write(data);
         out.shared.track_ended.store(
             self.mixer.current().is_none() && !self.mixer.has_next(),
@@ -1556,7 +1577,9 @@ impl Engine {
             Ordering::Release,
         );
         self.produced += written as u64;
-        let queued_ms = out.queued_frames() * 1000 / out.rate.max(1) as u64;
+        let queued = out.queued_frames();
+        let rate = out.rate;
+        let queued_ms = queued * 1000 / rate.max(1) as u64;
         let rewrapping = self
             .loop_wrap_at
             .is_some_and(|t| t.elapsed() < LOOP_REWRAP_QUIET);
@@ -1580,12 +1603,7 @@ impl Engine {
         }
         match res.failure {
             Some(SourceFailure::Expired { at_ms }) => {
-                let queued_ms = self
-                    .out
-                    .as_ref()
-                    .map(|o| o.queued_frames() * 1000 / o.rate as u64)
-                    .unwrap_or(0);
-                self.expired_stream(failed_id, at_ms.saturating_sub(queued_ms));
+                self.expired_after_mix(failed_id, at_ms, queued, rate, failed_speed);
             }
             Some(SourceFailure::Other(m)) => {
                 self.emit(PlayerEvent::Error {
@@ -1678,7 +1696,11 @@ impl Engine {
             self.last_position = Instant::now();
             if !self.near_end_sent
                 && let Some(d) = duration_ms
-                && d.saturating_sub(ms) <= self.cfg.near_end_ms as u64
+                && near_end(
+                    d.saturating_sub(ms),
+                    self.mixer.current().map_or(1.0, Tuned::speed),
+                    self.cfg.near_end_ms,
+                )
                 && self.state == PlaybackState::Playing
             {
                 self.near_end_sent = true;
@@ -1720,6 +1742,15 @@ impl Engine {
             self.emit_position();
         }
     }
+}
+
+/// Source milliseconds represented by a number of output frames.
+fn source_ms(frames: u64, rate: u32, speed: f64) -> u64 {
+    (frames as f64 * 1000.0 * speed / f64::from(rate.max(1))) as u64
+}
+
+fn near_end(remaining_ms: u64, speed: f64, window_ms: u32) -> bool {
+    remaining_ms as f64 / speed <= f64::from(window_ms)
 }
 
 /// What the A-B loop asks of the next mix call.
@@ -1794,6 +1825,43 @@ mod tests {
         engine.fallback_told = Some("broken".into());
         engine.handle(PlayerCommand::SetOutputDevice(Some("broken".into())));
         assert_eq!(engine.fallback_told, None);
+    }
+
+    #[test]
+    fn near_end_uses_output_time_at_both_fast_and_slow_speeds() {
+        assert!(near_end(30_000, 2.0, 15_000));
+        assert!(!near_end(30_001, 2.0, 15_000));
+        assert!(!near_end(15_000, 0.5, 15_000));
+        assert!(near_end(7_500, 0.5, 15_000));
+        assert!(near_end(15_000, 1.0, 15_000));
+    }
+
+    #[test]
+    fn an_expired_source_rewinds_the_queued_audio_at_its_own_speed() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        for (speed, expected) in [(2.0, 9_400), (0.5, 9_850), (1.0, 9_700)] {
+            e.expired_after_mix(7, 10_000, 14_400, 48_000, speed);
+            assert!(ev_rx.try_iter().any(|event| matches!(
+                event,
+                PlayerEvent::StreamExpired { id: 7, at_ms } if at_ms == expected
+            )));
+        }
+    }
+
+    #[test]
+    fn a_loop_boundary_still_inside_the_stretcher_counts_towards_the_lag() {
+        let (mut e, _rx, _srv) = headless_with_current();
+        e.mixer.current_mut().unwrap().set_tune(Tune {
+            speed: 2.0,
+            ..Tune::default()
+        });
+        e.produced = 4_800;
+        e.loop_wraps.push_back((7_200, 10_000));
+        assert_eq!(e.heard_position().unwrap().0, 9_900);
+        e.produced = 6_000;
+        assert_eq!(e.heard_position().unwrap().0, 9_950);
     }
 
     #[test]

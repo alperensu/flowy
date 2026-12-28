@@ -68,7 +68,7 @@ pub struct Record {
 
 /// `X.Y.Z` ile `X.Y.Z-android.1` aynı sürümdür: geçiş sürümünün etiketi eski, içindeki
 /// uygulamanın adı yeni biçimdedir.
-fn same_version(a: &str, b: &str) -> bool {
+pub(crate) fn same_version(a: &str, b: &str) -> bool {
     use flowy_update::android::AndroidVersion;
     match (AndroidVersion::parse(a), AndroidVersion::parse(b)) {
         (Some(a), Some(b)) => a == b,
@@ -95,7 +95,7 @@ impl Record {
 
     /// Bir sürüm sunuldu. Farklı sürüm öncekinin yerini alır: bayrak ve oturum sıfırlanır.
     pub fn offer(&mut self, version: &str, tag: &str, now: u64) {
-        if self.version != version {
+        if !same_version(&self.version, version) {
             self.resume = false;
             self.session = 0;
             self.state = RecState::Offered;
@@ -199,7 +199,10 @@ impl Record {
 
     /// İzin artık verildiyse ve kullanıcı ayarlara gitmişti: akış kaldığı yerden sürsün.
     pub fn should_resume(&self, version: &str, can_install: bool) -> bool {
-        self.resume && self.state == RecState::Permission && self.version == version && can_install
+        self.resume
+            && self.state == RecState::Permission
+            && same_version(&self.version, version)
+            && can_install
     }
 }
 
@@ -228,6 +231,18 @@ mod tests {
         let r = Record::parse(Some(&offered().to_json()));
         assert!(r.has_offer());
         assert_eq!(r.state, RecState::Offered);
+    }
+
+    #[test]
+    fn permission_resume_survives_the_shared_tag_replacing_the_legacy_tag() {
+        let mut r = Record::default();
+        r.offer("0.5.12-android.1", "v0.5.12-android.1", 10);
+        r.open_settings(11);
+        let mut r = Record::parse(Some(&r.to_json()));
+        assert!(r.should_resume("0.5.12", true));
+        r.offer("0.5.12", "v0.5.12", 12);
+        assert!(r.should_resume("0.5.12-android.1", true));
+        assert!(!r.should_resume("0.5.12-android.2", true));
     }
 
     #[test]

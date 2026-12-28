@@ -832,6 +832,8 @@ pub struct TrackSource {
     gain: f32,
     base_ms: u64,
     frames_out: u64,
+    /// Frames left after the last read, once a clean end is known.
+    eof_frames: Option<usize>,
 }
 
 impl TrackSource {
@@ -1084,6 +1086,7 @@ impl TrackSource {
             gain: 1.0,
             base_ms,
             frames_out: 0,
+            eof_frames: None,
         };
         s.set_normalize(opts.normalize);
         Ok(s)
@@ -1125,6 +1128,10 @@ impl TrackSource {
         self.duration_ms
     }
 
+    pub(crate) fn eof_frames(&self) -> Option<usize> {
+        self.eof_frames
+    }
+
     /// Capacity of the PCM queue in samples (stays bounded: tests use this).
     pub fn queue_capacity(&self) -> usize {
         self.pipe.st.lock().unwrap().q.capacity()
@@ -1159,6 +1166,7 @@ impl TrackSource {
         };
         self.base_ms = ms;
         self.frames_out = 0;
+        self.eof_frames = None;
         let mut g = self.pipe.st.lock().unwrap();
         g.q.clear();
         g.eof = false;
@@ -1186,6 +1194,7 @@ impl FrameSource for TrackSource {
         for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
             *d = s * self.gain;
         }
+        self.eof_frames = (g.eof && g.failure.is_none()).then_some(g.q.len() / self.dev_ch);
         let skipped = std::mem::take(&mut g.skipped_frames);
         drop(g);
         self.frames_out += skipped;

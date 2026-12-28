@@ -1209,6 +1209,10 @@ msgstr "La sesión de escuchar juntos ha terminado"
 msgid "Birlikte dinleme sona erdi"
 msgstr "Escuchar juntos ha terminado"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Birlikte dinlerken hız ve ton değiştirilemez"
+msgstr "No puedes cambiar la velocidad ni el tono mientras escuchas en grupo"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "Al escuchar juntos, el anfitrión controla la reproducción"

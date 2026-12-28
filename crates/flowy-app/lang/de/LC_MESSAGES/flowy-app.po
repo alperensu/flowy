@@ -1209,6 +1209,10 @@ msgstr "Die Sitzung zum gemeinsamen Hören ist beendet"
 msgid "Birlikte dinleme sona erdi"
 msgstr "Gemeinsames Hören wurde beendet"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Birlikte dinlerken hız ve ton değiştirilemez"
+msgstr "Beim gemeinsamen Hören lassen sich Tempo und Tonhöhe nicht ändern"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "Beim gemeinsamen Hören steuert der Gastgeber die Wiedergabe"

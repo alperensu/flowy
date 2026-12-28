@@ -1199,6 +1199,10 @@ msgstr "一緒に聴くセッションが終了しました"
 msgid "Birlikte dinleme sona erdi"
 msgstr "一緒に聴くを終了しました"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Birlikte dinlerken hız ve ton değiştirilemez"
+msgstr "一緒に聴いている間は再生速度や音程を変更できません"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "一緒に聴いている間は、ホストが再生を操作します"
