@@ -261,7 +261,12 @@ mod imp {
     }
 
     fn restore_normal_size(hwnd: HWND) {
-        if !NUDGE.with(Cell::get).is_some_and(|n| n.hwnd == hwnd) {
+        // Zaten büyütülmüş pencerenin tazelemesi sürüyorsa boy hâlâ geçicidir:
+        // zamanlayıcı onu geri alacak, burada iptal edilmez.
+        if !NUDGE
+            .with(Cell::get)
+            .is_some_and(|n| n.hwnd == hwnd && !n.active(outer_size(hwnd)))
+        {
             return;
         }
         // Önce zamanlayıcıyı durdur: SetWindowPlacement yeniden WM_SIZE gönderebilir.

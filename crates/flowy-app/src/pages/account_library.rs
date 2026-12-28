@@ -771,7 +771,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
     meta.spawn(async move {
         let logout = yt.logout().await;
         let caps = yt.capabilities();
-        let cache_cleared = if caps.authenticated_playback || caps.library {
+        let cache_cleared = if matches!(&logout, Err(e) if e.kind == ErrorKind::Internal) {
             // İstemci hazırlığı başarısız oldu; oturum hâlâ açık.
             true
         } else {
@@ -1291,8 +1291,10 @@ mod tests {
 
     fn window() -> AppWindow {
         i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        // Çeviriler ilk bileşenle kaydolur.
         slint::select_bundled_translation("tr").unwrap();
-        AppWindow::new().unwrap()
+        ui
     }
 
     #[test]

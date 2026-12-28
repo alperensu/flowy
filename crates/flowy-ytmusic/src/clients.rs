@@ -115,10 +115,13 @@ mod tests {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr());
         let worker = std::thread::spawn(move || {
-            for size in [LIMIT, LIMIT + 1] {
+            for (size, declared) in [(LIMIT, false), (LIMIT + 1, false), (LIMIT + 1, true)] {
                 let request = server.recv().unwrap();
                 let body = std::io::repeat(b'a').take(size);
-                let response = tiny_http::Response::new(200.into(), vec![], body, None, None);
+                let length = declared.then_some(size as usize);
+                let threshold = if declared { usize::MAX } else { 0 };
+                let response = tiny_http::Response::new(200.into(), vec![], body, length, None)
+                    .with_chunked_threshold(threshold);
                 let _ = request.respond(response);
             }
         });
@@ -132,6 +135,14 @@ mod tests {
         let response = client.get(&url).send().await.unwrap();
         let error = rustypipe::read_text(response).await.unwrap_err();
         assert!(error.to_string().contains("8 MiB"));
-        worker.join().unwrap();
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.content_length(), Some(LIMIT + 1));
+        let error = rustypipe::read_text(response).await.unwrap_err();
+        assert!(error.to_string().contains("8 MiB"));
+        // Reddedilen gövdenin bağlantısı, çalışma zamanı dönmeye devam ederse kapanır.
+        tokio::task::spawn_blocking(move || worker.join())
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

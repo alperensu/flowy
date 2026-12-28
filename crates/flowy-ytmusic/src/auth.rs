@@ -444,11 +444,14 @@ impl Core {
     /// Silme reddedilirse eski parçaları erişilemez kıl. Boş JSON, yeniden
     /// açılışta da oturum olarak yüklenmez. Sadece yazım sonucuna güvenme.
     fn invalidate_base(&self) -> bool {
+        // Testte yazım "etkisiz kalmış" sayılır: karar geri okumaya kalır.
         #[cfg(test)]
-        if self.fail_invalidation {
-            return false;
+        let write = !self.fail_invalidation;
+        #[cfg(not(test))]
+        let write = true;
+        if write {
+            let _ = self.base.set_secret(b"{}");
         }
-        let _ = self.base.set_secret(b"{}");
         match secret_or(self.base.get_secret()) {
             Ok(None) => true,
             Ok(Some(bytes)) => bytes == b"{}",
@@ -2038,6 +2041,8 @@ mod tests {
             .finish_login_result(None, yt.prepare_signed_out().unwrap())
             .unwrap_err();
         assert_eq!(err.message, SESSION_UNCONFIRMED);
+        // Geri okuma eski kaydı gördü: doğrulanmış sayılmaz.
+        assert_ne!(yt.secrets.lock().base.get_secret().unwrap(), b"{}");
         assert!(yt.secrets.lock().suppressed);
         assert_eq!(yt.capabilities(), AccountCaps::default());
     }

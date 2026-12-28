@@ -23,8 +23,8 @@ pub mod validate;
 /// Version of the RustyPipe crate
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Flowy: s?n?r a??lm?? g?vdeye uygulan?r. Content-Length s?k??t?r?lm??
-/// yan?tlarda ya da par?al? aktar?mda bulunmayabilir.
+/// Flowy: sınır açılmış gövdeye uygulanır. Content-Length sıkıştırılmış
+/// yanıtlarda ya da parçalı aktarımda bulunmayabilir.
 #[doc(hidden)]
 pub async fn read_text(mut response: reqwest::Response) -> Result<String, error::Error> {
     const LIMIT: usize = 8 * 1024 * 1024;
@@ -41,4 +41,13 @@ pub async fn read_text(mut response: reqwest::Response) -> Result<String, error:
     }
     Ok(String::from_utf8(bytes)
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+/// Flowy: aynı sınırla okunan JSON. Ayrıştırma hatası gövdeden değer (belirteç)
+/// taşımasın diye sabit metin döner.
+pub(crate) async fn read_json<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, error::Error> {
+    serde_json::from_str(&read_text(response).await?)
+        .map_err(|_| error::Error::Http("error decoding response body".into()))
 }

@@ -1360,7 +1360,8 @@ impl RustyPipe {
             scope: OAUTH_SCOPES,
         };
 
-        self.inner
+        let response = self
+            .inner
             .http
             .post("https://www.youtube.com/o/oauth2/device/code")
             .header(header::USER_AGENT, TV_UA)
@@ -1369,10 +1370,8 @@ impl RustyPipe {
             .json(&code_request)
             .send()
             .await?
-            .error_for_status()?
-            .json::<OauthDeviceCode>()
-            .await
-            .map_err(Error::from)
+            .error_for_status()?;
+        crate::read_json::<OauthDeviceCode>(response).await
     }
 
     /// Attempt to log in the user using the given device code
@@ -1393,7 +1392,7 @@ impl RustyPipe {
             grant_type: "http://oauth.net/grant_type/device/1.0",
         };
 
-        let token_response = self
+        let response = self
             .inner
             .http
             .post("https://www.youtube.com/o/oauth2/token")
@@ -1403,9 +1402,8 @@ impl RustyPipe {
             .json(&token_request)
             .send()
             .await?
-            .error_for_status()?
-            .json::<OauthTokenResponse>()
-            .await?;
+            .error_for_status()?;
+        let token_response = crate::read_json::<OauthTokenResponse>(response).await?;
 
         match token_response {
             OauthTokenResponse::Ok(token) => {
@@ -1491,7 +1489,7 @@ impl RustyPipe {
             if let Ok(OauthTokenResponse::Error {
                 error,
                 error_description,
-            }) = resp.json::<OauthTokenResponse>().await
+            }) = crate::read_json::<OauthTokenResponse>(resp).await
             {
                 // User is already logged out
                 if error == "invalid_token" {
@@ -1528,7 +1526,7 @@ impl RustyPipe {
             grant_type: "refresh_token",
         };
 
-        let token_response = self
+        let response = self
             .inner
             .http
             .post("https://www.youtube.com/o/oauth2/token")
@@ -1537,9 +1535,8 @@ impl RustyPipe {
             .header(header::REFERER, YOUTUBE_TV_URL)
             .json(&token_request)
             .send()
-            .await?
-            .json::<OauthTokenResponse>()
             .await?;
+        let token_response = crate::read_json::<OauthTokenResponse>(response).await?;
 
         match token_response {
             OauthTokenResponse::Ok(token) => {
