@@ -512,6 +512,35 @@ pub(super) fn playlists_page_understood(root: &Value) -> bool {
             true
         }
         "richItemRenderer" => true,
+        // Boş bir bölüm, yanındaki tanınmayan öğenin de boş olduğunu göstermez.
+        "contents" | "items" => {
+            unknown |= item.as_array().into_iter().flatten().any(|entry| {
+                !entry.as_object().is_some_and(|fields| {
+                    !fields.is_empty()
+                        && fields.keys().all(|key| {
+                            matches!(
+                                key.as_str(),
+                                "messageRenderer"
+                                    | "tileRenderer"
+                                    | "gridPlaylistRenderer"
+                                    | "playlistRenderer"
+                                    | "compactPlaylistRenderer"
+                                    | "lockupViewModel"
+                                    | "sectionListRenderer"
+                                    | "itemSectionRenderer"
+                                    | "gridRenderer"
+                                    | "horizontalListRenderer"
+                                    | "richGridRenderer"
+                                    | "richItemRenderer"
+                                    | "shelfRenderer"
+                                    | "header"
+                                    | "metadata"
+                            )
+                        })
+                })
+            });
+            true
+        }
         // A page that promises more is not a complete answer.
         "continuationItemRenderer" | "nextContinuationData" => {
             unknown = true;

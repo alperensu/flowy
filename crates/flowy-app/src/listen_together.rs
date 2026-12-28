@@ -46,6 +46,8 @@ const SESSION_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
 const JOIN_SAMPLE_AGE_MS: u64 = LIVE_HEARTBEAT.as_millis() as u64 + 60_000;
 /// Ev sahibinden canlı akış bu kadar süre gelmezse (ayrıldı, bağlantı yok) konuk oturumdan çıkar.
 const HOST_GONE: Duration = Duration::from_secs(120);
+/// Kısa bağlantı kesintilerinde ev sahibinin hız ve tonunu değiştirme.
+const HOST_TUNE_GRACE: Duration = Duration::from_secs(30);
 /// Konuk, kendi çalmasını canlı örnekle bu aralıkta yeniden denetler (sızıntı kendini düzeltir).
 const RECHECK: Duration = Duration::from_secs(5);
 /// Konuğun engellenen denetim bildirimini tekrarlama aralığı (sürüklemede yağmur olmasın).
@@ -329,6 +331,7 @@ struct Host {
     born: Instant,
     channel: Option<Kanal>,
     connected: bool,
+    disconnected_at: Option<Instant>,
     publisher: Publisher,
     /// Sunucunun bildirdiği misafir sayısı; `None`: sunucu bildirmiyor (eski sürüm), her zaman yayınla.
     guests: Option<u32>,
@@ -375,6 +378,7 @@ impl Host {
             born: now,
             channel,
             connected: false,
+            disconnected_at: None,
             publisher: Publisher::default(),
             guests: None,
             ended: false,
@@ -391,13 +395,30 @@ impl Host {
 
     fn poll(&mut self, now: Instant, shared: bool) {
         let Some(channel) = &self.channel else { return };
-        for event in channel.olaylar.try_iter() {
+        let events = channel.olaylar.clone();
+        self.poll_events(now, shared, events.try_iter(), |cmd| {
+            with_shell(|sh| sh.send(cmd))
+        });
+    }
+
+    fn poll_events(
+        &mut self,
+        now: Instant,
+        shared: bool,
+        events: impl IntoIterator<Item = Olay>,
+        mut send: impl FnMut(AppCommand),
+    ) {
+        for event in events {
             match event {
                 Olay::Bagli => {
                     self.connected = true;
+                    self.disconnected_at = None;
                     self.publisher.connected();
                 }
-                Olay::Koptu => self.connected = false,
+                Olay::Koptu => {
+                    self.connected = false;
+                    self.disconnected_at.get_or_insert(now);
+                }
                 Olay::Kurulamadi(wait) => self.creation_retry = Some(wait),
                 Olay::Bitti => {
                     self.connected = false;
@@ -405,7 +426,7 @@ impl Host {
                 }
                 Olay::Cerceve(Cerceve::Misafir { adet }) => {
                     if let Some(cmd) = host_tune_change(self.guests, adet) {
-                        with_shell(|sh| sh.send(cmd));
+                        send(cmd);
                     }
                     if adet > self.guests.unwrap_or(0) {
                         self.publisher.refresh_for_guest(now);
@@ -424,6 +445,22 @@ impl Host {
                 Olay::Cerceve(_) => {}
             }
         }
+        if self
+            .disconnected_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= HOST_TUNE_GRACE)
+            && let Some(cmd) = self.release_tune()
+        {
+            send(cmd);
+        }
+    }
+
+    /// Zorlanan hız ve tonu bırakır; yalnız ilk çağrı komut döndürür. Sunucu misafir sayısını
+    /// bildiriyorsa sayı sıfırlanır, yeniden bağlanınca gelen sayı ev sahibi kipini geri açar.
+    fn release_tune(&mut self) -> Option<AppCommand> {
+        self.disconnected_at = None;
+        let previous = self.guests;
+        self.guests = previous.map(|_| 0);
+        host_tune_change(previous, 0)
     }
 
     fn remember_suggestion(&mut self, id: &str, added: bool) {
@@ -1092,8 +1129,8 @@ impl Together {
         {
             bridge::post(|sh| sh.refresh_guest_badges());
         }
-        if let Some(host) = self.host.take() {
-            if let Some(cmd) = host_tune_change(host.guests, 0) {
+        if let Some(mut host) = self.host.take() {
+            if let Some(cmd) = host.release_tune() {
                 with_shell(|sh| sh.send(cmd));
             }
             if let Some(i) = integrations {
@@ -2806,6 +2843,7 @@ mod tests {
             born: now,
             channel: None,
             connected: false,
+            disconnected_at: None,
             publisher: Publisher::default(),
             guests: None,
             ended: false,
@@ -2818,6 +2856,69 @@ mod tests {
             lookup_times: VecDeque::new(),
             advertised: None,
         }
+    }
+
+    #[test]
+    fn host_tune_survives_short_disconnect_and_resumes_after_long_one() {
+        let now = Instant::now();
+        let mut host = test_host(now);
+        let guest = || Olay::Cerceve(Cerceve::Misafir { adet: 1 });
+        let mut tick = |seconds, events: Vec<Olay>| {
+            let mut changes = Vec::new();
+            host.poll_events(now + Duration::from_secs(seconds), false, events, |cmd| {
+                let AppCommand::SetHosting(enabled) = cmd else {
+                    panic!("hız ve ton komutu bekleniyordu")
+                };
+                changes.push(enabled);
+            });
+            changes
+        };
+        assert_eq!(tick(0, vec![Olay::Bagli, guest()]), [true]);
+        assert!(tick(1, vec![Olay::Koptu]).is_empty());
+        assert!(tick(30, vec![Olay::Bagli, guest()]).is_empty());
+        assert!(tick(31, vec![]).is_empty());
+        assert!(tick(32, vec![Olay::Koptu]).is_empty());
+        assert!(tick(61, vec![Olay::Koptu]).is_empty());
+        assert_eq!(tick(62, vec![]), [false]);
+        assert!(tick(63, vec![]).is_empty());
+        assert_eq!(tick(64, vec![Olay::Bagli, guest()]), [true]);
+        assert_eq!(
+            tick(65, vec![Olay::Cerceve(Cerceve::Misafir { adet: 0 })]),
+            [false]
+        );
+    }
+
+    #[test]
+    fn host_tune_is_released_once_when_the_session_ends_or_stops() {
+        let now = Instant::now();
+        let guest = || Olay::Cerceve(Cerceve::Misafir { adet: 1 });
+        let poll = |host: &mut Host, seconds, events: Vec<Olay>| {
+            let mut changes = 0;
+            host.poll_events(now + Duration::from_secs(seconds), false, events, |_| {
+                changes += 1;
+            });
+            changes
+        };
+
+        // Süre dolup bırakıldıktan sonra oturumu durdurmak ikinci bir komut göndermez.
+        let mut host = test_host(now);
+        assert_eq!(poll(&mut host, 0, vec![Olay::Bagli, guest()]), 1);
+        assert_eq!(poll(&mut host, 1, vec![Olay::Koptu]), 0);
+        assert_eq!(poll(&mut host, 31, vec![]), 1);
+        assert!(host.release_tune().is_none());
+
+        // Bekleme sürerken oturum biterse durdurma bir kez bırakır, geride süre kalmaz.
+        let mut host = test_host(now);
+        assert_eq!(poll(&mut host, 0, vec![Olay::Bagli, guest()]), 1);
+        assert_eq!(poll(&mut host, 1, vec![Olay::Koptu, Olay::Bitti]), 0);
+        assert!(host.ended);
+        assert!(matches!(
+            host.release_tune(),
+            Some(AppCommand::SetHosting(false))
+        ));
+        assert!(host.release_tune().is_none());
+        assert!(host.disconnected_at.is_none());
+        assert_eq!(poll(&mut host, 60, vec![]), 0);
     }
 
     #[test]
