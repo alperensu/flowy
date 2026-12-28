@@ -147,6 +147,12 @@ fn cookie_domain_ok(domain: &str) -> bool {
     d == "youtube.com" || d.ends_with(".youtube.com")
 }
 
+/// Bu çerez saklanacaklar arasında mı (youtube.com alanı ve izin listesindeki ad). Giriş
+/// penceresi gerisini hiç okuyup taşımaz.
+pub fn cookie_wanted(domain: &str, name: &str) -> bool {
+    cookie_domain_ok(domain) && COOKIE_ALLOW.contains(&name)
+}
+
 fn cookie_value_ok(v: &str) -> bool {
     !v.is_empty() && !v.chars().any(|c| c.is_control() || c == ';' || c == ' ')
 }
@@ -837,7 +843,7 @@ impl YtMusic {
     }
 
     /// Kütüphane için çerez içe aktarır: Netscape `cookies.txt` ya da ham `Cookie`
-    /// başlığı. Yalnızca youtube.com/google.com'un gereken çerezleri saklanır (gerisi
+    /// başlığı. Yalnızca youtube.com'un gereken çerezleri saklanır (gerisi
     /// atılır) ve yalnızca işletim sistemi anahtar deposuna yazılır.
     pub async fn import_cookie(&self, text: &str) -> ProviderResult<()> {
         let header = filter_cookies(text)?;

@@ -937,6 +937,7 @@ fn probe_home_run() {
         yt.clone(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
         ArtistSet::default(),
         false,
     )));
@@ -1002,6 +1003,11 @@ fn register_discord_launch(store: &Store) {
 fn main() {
     #[cfg(windows)]
     harden_dll_search();
+    // Giriş penceresi (ayrı süreç) günlük, çökme raporu, tek örnek kilidi ve veritabanından
+    // önce ayrılır (bkz. `web_login`).
+    if flowy_app::web_login::run_child_if_requested() {
+        return;
+    }
     // Protokol bağlantısı yalnız izin listesindeki bayraklarla birleşebilir (bkz. `launch`).
     let deep_link = match flowy_app::launch::parse_args(std::env::args_os().skip(1)) {
         flowy_app::launch::Launch::Run(link) => link,

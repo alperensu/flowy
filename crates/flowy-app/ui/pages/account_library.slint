@@ -5,7 +5,13 @@ import { KeyFocus } from "../components/focus.slint";
 import { SectionTitle } from "../components/page_parts.slint";
 
 export global AccountState {
+    // Kodla (TV) ya da YouTube Music (web) girişinden en az biri açık.
     in-out property <bool> signed-in;
+    in-out property <bool> tv-signed-in;
+    in-out property <bool> web-signed-in;
+    // Bu sistemde YouTube Music giriş penceresi var mı (yalnız Windows).
+    in-out property <bool> web-available;
+    in-out property <bool> web-signing-in;
     in-out property <bool> signing-in;
     in-out property <bool> signing-out;
     in-out property <bool> cancelling;
@@ -14,6 +20,9 @@ export global AccountState {
     in-out property <string> verification-url;
     in-out property <string> message;
     callback sign-in();
+    callback web-sign-in();
+    // Giriş az önce başarıyla bitti.
+    callback signed-in-now();
     callback cancel-login();
     callback open-verification();
     callback sign-out();
@@ -39,6 +48,11 @@ export global AccountLibraryState {
     in-out property <int> liked-count: -1;
     in-out property <bool> liked-checked;
     in-out property <int> selected-lists;
+    // Liste sayfası anlaşılamadıysa paylaşılabilir tanı metni.
+    in-out property <string> diagnostics;
+    in-out property <bool> offer-web;
+    callback copy-diagnostics();
+    callback web-sign-in();
     callback reload();
     callback toggle-row(int);
     callback toggle-liked();
@@ -178,9 +192,12 @@ export component AccountLibraryDialog inherits Rectangle {
     property <bool> liked-visible: AccountLibraryState.liked-count >= 0;
     property <bool> ready: root.liked-visible || AccountLibraryState.rows.length > 0;
     property <bool> can-import: root.idle && ((root.liked-visible && AccountLibraryState.liked-checked) || AccountLibraryState.selected-lists > 0);
-    // Odak sırası: 0 Kapat, (Tekrar dene), (Aktar), (Beğenilenler), listeler.
+    property <bool> has-diagnostics: AccountLibraryState.diagnostics != "";
+    // Odak sırası: 0 Kapat, (Tekrar dene), (Aktar), (Web girişi), (Tanı), (Beğenilenler), listeler.
     property <int> import-index: AccountLibraryState.retry ? 2 : 1;
-    property <int> action-count: 1 + (AccountLibraryState.retry ? 1 : 0) + (root.ready ? 1 : 0);
+    property <int> web-index: root.import-index + (root.ready ? 1 : 0);
+    property <int> diagnostics-index: root.web-index + (AccountLibraryState.offer-web ? 1 : 0);
+    property <int> action-count: root.diagnostics-index + (root.has-diagnostics ? 1 : 0);
     property <int> liked-index: root.action-count;
     property <int> rows-base: root.action-count + (root.liked-visible ? 1 : 0);
     property <length> row-height: 56px;
@@ -259,6 +276,22 @@ export component AccountLibraryDialog inherits Rectangle {
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     wrap: word-wrap;
+                }
+
+                if root.idle && (root.has-diagnostics || AccountLibraryState.offer-web): HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.sp-8;
+                    if AccountLibraryState.offer-web: AccountButton {
+                        text: @tr("YouTube Music ile giriş");
+                        selected: root.focus-index == root.web-index;
+                        clicked => { AccountLibraryState.web-sign-in(); }
+                    }
+                    if root.has-diagnostics: AccountButton {
+                        text: @tr("Tanı bilgisini kopyala");
+                        label: @tr("Tanı bilgisini kopyala: liste adı ya da hesap bilgisi içermez");
+                        selected: root.focus-index == root.diagnostics-index;
+                        clicked => { AccountLibraryState.copy-diagnostics(); }
+                    }
                 }
 
                 if root.liked-visible: AccountCheck {

@@ -1,7 +1,7 @@
 //! Ana sayfa kişiselleştirmesi için yerel veriler: son dönemin en çok dinlenen sanatçıları
 //! (yalnız bu cihazdaki geçmiş) ve kullanıcının ana sayfada gizlediği sanatçılar.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, params};
 
@@ -33,6 +33,9 @@ pub struct TopArtist {
     /// Dinleme sayısı, yakınlıkla ağırlıklı (yalnız sıralama için).
     pub score: f64,
 }
+
+/// YouTube'un otomatik kanallarının ad eki; sanatçı adı değildir.
+const TOPIC_SUFFIX: &str = " - Topic";
 
 /// Ana sayfada gizlenmiş sanatçı.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +206,54 @@ impl Store {
                 let artists: Vec<(Option<String>, String)> =
                     t.artists.into_iter().map(|a| (a.id, a.name)).collect();
                 rank.add(&artists, now_ms.saturating_sub(at.saturating_mul(1000)));
+            }
+        }
+        Ok(rank.finish(limit))
+    }
+
+    /// Hesaptan aktarılan beğeniler ve çalma listelerindeki en sık `limit` sanatçı. Her şarkı
+    /// bir kez sayılır. Kullanıcının sonradan kaldırdığı beğeniler, engellenen şarkılar ve
+    /// "zevk profiline katma" denen listeler dışarıda kalır.
+    pub fn home_library_artists(&self, limit: usize) -> anyhow::Result<Vec<TopArtist>> {
+        let rows: Vec<(String, String, String)> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare(
+                "SELECT provider, id, json FROM (
+                     SELECT l.provider, l.id, l.json, 0 AS src, -l.seq AS ord
+                     FROM liked l JOIN yt_imported_likes y
+                       ON y.provider = l.provider AND y.id = l.id
+                     UNION ALL
+                     SELECT p.provider, p.id, p.json, p.playlist_id AS src, p.position AS ord
+                     FROM playlist_tracks p
+                     WHERE p.playlist_id IN (SELECT playlist_id FROM yt_playlist_map)
+                       AND p.playlist_id NOT IN (SELECT playlist_id FROM playlist_taste_off)
+                 ) AS t
+                 WHERE NOT EXISTS (SELECT 1 FROM blocked_tracks b
+                                   WHERE b.provider = t.provider AND b.id = t.id)
+                 ORDER BY src, ord LIMIT ?1",
+            )?;
+            stmt.query_map(params![MAX_ROWS_READ], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        let mut seen = HashSet::new();
+        let mut rank = Ranker::default();
+        for (provider, id, json) in rows {
+            if json.len() > 64 * 1024 || !seen.insert((provider, id)) {
+                continue;
+            }
+            if let Ok(t) = track_from_json(json) {
+                let artists: Vec<(Option<String>, String)> = t
+                    .artists
+                    .into_iter()
+                    .map(|a| {
+                        let name = a.name.trim();
+                        let name = name.strip_suffix(TOPIC_SUFFIX).unwrap_or(name);
+                        (a.id, name.to_string())
+                    })
+                    .collect();
+                rank.add(&artists, 0);
             }
         }
         Ok(rank.finish(limit))
@@ -441,6 +492,50 @@ mod tests {
         assert_eq!(top.len(), 1);
         assert_eq!(top[0].name, "Pinhani");
         assert!(store().home_top_artists(NOW_MS, 90, 15).unwrap().is_empty());
+    }
+
+    #[test]
+    fn imported_library_ranks_artists_and_leaves_local_choices_out() {
+        let s = store();
+        let ceza = [(None, "Ceza - Topic")];
+        let sezen = [(Some("UC_S"), "Sezen Aksu")];
+        s.merge_likes(&[track("l1", &ceza), track("l2", &sezen)])
+            .unwrap();
+        // Aynı şarkı hem beğenilerde hem listede: bir kez sayılır.
+        let list = s
+            .merge_yt_playlist(
+                "PL_ORNEK",
+                "Örnek",
+                100,
+                &[
+                    track("l2", &sezen),
+                    track("p1", &ceza),
+                    track("p2", &ceza),
+                    track("p3", &[(Some("UC_E"), "Engelli")]),
+                ],
+                true,
+            )
+            .unwrap();
+        s.block_track(&track("p3", &[(Some("UC_E"), "Engelli")]))
+            .unwrap();
+        // Hesaptan gelmeyen beğeni ve liste bu kaynağa girmez.
+        s.like(&track("y1", &[(Some("UC_Y"), "Yerel")])).unwrap();
+        s.create_playlist_with_tracks("Yerel", None, &[track("y2", &[(Some("UC_Y"), "Yerel")])])
+            .unwrap();
+        let names = |s: &Store| -> Vec<String> {
+            s.home_library_artists(15)
+                .unwrap()
+                .into_iter()
+                .map(|a| a.name)
+                .collect()
+        };
+        assert_eq!(names(&s), ["Ceza", "Sezen Aksu"]);
+        assert_eq!(s.home_library_artists(1).unwrap().len(), 1);
+        // Kaldırılan beğeni ve profil dışı bırakılan liste artık sayılmaz.
+        s.unlike("ytmusic", "l1").unwrap();
+        s.set_playlist_taste_off(list.playlist_id, true).unwrap();
+        assert_eq!(names(&s), ["Sezen Aksu"]);
+        assert!(store().home_library_artists(15).unwrap().is_empty());
     }
 
     #[test]

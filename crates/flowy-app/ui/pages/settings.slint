@@ -451,18 +451,27 @@ component AccountBlock inherits VerticalLayout {
     Row {
         label: @tr("YouTube Music");
         hint: AccountState.signing-out ? @tr("Oturum kapatılıyor…") :
-            AccountState.signed-in ? @tr("Giriş yapıldı") :
             AccountState.cancelling ? @tr("Giriş iptal ediliyor…") :
+            AccountState.web-signing-in ? @tr("Açılan pencerede YouTube Music hesabına giriş yap.") :
+            AccountState.signed-in ? @tr("Giriş yapıldı") :
             AccountState.signing-in ? AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") :
             @tr("YouTube hesabını Flowy’ye bağla.");
         login-button := AccountButton {
             visible: !AccountState.signed-in && !AccountState.signing-in;
             enabled: self.visible;
-            text: @tr("YouTube ile giriş yap");
+            text: AccountState.web-available ? @tr("YouTube Music ile giriş") : @tr("YouTube ile giriş yap");
             primary: true;
+            clicked => {
+                if AccountState.web-available { AccountState.web-sign-in(); }
+                else { AccountState.sign-in(); }
+            }
+        }
+        if AccountState.web-available && !AccountState.signed-in && !AccountState.signing-in: AccountButton {
+            text: @tr("Kodla giriş");
+            label: @tr("Telefonda ya da tarayıcıda kod girerek giriş yap");
             clicked => { AccountState.sign-in(); }
         }
-        if AccountState.signed-in && !AccountState.signing-out: PillButton {
+        if AccountState.signed-in && !AccountState.signing-in && !AccountState.signing-out: PillButton {
             text: @tr("Çıkış yap");
             clicked => { AccountState.sign-out(); }
         }
@@ -471,6 +480,21 @@ component AccountBlock inherits VerticalLayout {
             text: @tr("İptal");
             clicked => { AccountState.cancel-login(); }
         }
+    }
+    // Kodla girmiş kullanıcı: listeler ve hesap önerileri için YouTube Music girişi.
+    if AccountState.web-available && AccountState.tv-signed-in && !AccountState.web-signed-in && !AccountState.signing-in && !AccountState.signing-out: Row {
+        label: @tr("Listelerin eksik mi?");
+        hint: @tr("YouTube Music girişi çalma listelerini ve hesabına göre önerileri de okur.");
+        AccountButton {
+            text: @tr("YouTube Music ile giriş");
+            clicked => { AccountState.web-sign-in(); }
+        }
+    }
+    if AccountState.web-available && !AccountState.web-signed-in && !AccountState.signing-out: Text {
+        text: @tr("YouTube Music girişinde Google'ın kendi sayfası ayrı bir pencerede açılır; Flowy parolanı görmez. Yalnız YouTube oturum çerezlerin bu bilgisayarın Windows Kimlik Bilgisi Yöneticisi'nde saklanır ve çıkış yapınca silinir.");
+        color: Theme.text-3;
+        font-size: Theme.fs-12;
+        wrap: word-wrap;
     }
     if AccountState.code != "": VerticalLayout {
         spacing: Theme.sp-8;

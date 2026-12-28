@@ -94,8 +94,15 @@ fn playlist_id<'a>(kind: &str, item: &'a Value) -> Option<&'a str> {
         &[
             "/onSelectCommand/browseEndpoint/browseId",
             "/navigationEndpoint/browseEndpoint/browseId",
+            "/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId",
         ],
     )
+    .or_else(|| {
+        item.pointer("/onSelectCommand/commandExecutorCommand/commands")?
+            .as_array()?
+            .iter()
+            .find_map(|command| command.pointer("/browseEndpoint/browseId")?.as_str())
+    })
     .and_then(|id| id.strip_prefix("VL"));
     if matches!(kind, "tileRenderer" | "lockupViewModel") {
         let content_type = item["contentType"].as_str();
@@ -103,7 +110,14 @@ fn playlist_id<'a>(kind: &str, item: &'a Value) -> Option<&'a str> {
             content_type,
             Some("TILE_CONTENT_TYPE_PLAYLIST" | "LOCKUP_CONTENT_TYPE_PLAYLIST")
         );
-        if !playlist_type && (content_type.is_some() || browse_id.is_none()) {
+        // Another content type still names a playlist when it opens a `VL…` page (albums and
+        // podcasts do); videos and channels never do.
+        let other_kind = content_type.is_some_and(|kind| {
+            ["VIDEO", "SHORT", "CHANNEL"]
+                .iter()
+                .any(|word| kind.contains(word))
+        });
+        if !playlist_type && (other_kind || browse_id.is_none()) {
             return None;
         }
     }
@@ -229,7 +243,9 @@ fn thumbnails(item: &Value) -> Vec<Thumbnail> {
 }
 
 fn title(item: &Value) -> Option<String> {
-    text(&item["title"]).or_else(|| text(&tile_metadata(item)["title"]))
+    text(&item["title"])
+        .or_else(|| text(&tile_metadata(item)["title"]))
+        .or_else(|| text(item.pointer("/metadata/lockupMetadataViewModel/title")?))
 }
 
 fn owner(item: &Value) -> Option<String> {
@@ -455,6 +471,60 @@ pub(super) fn library_page(root: &Value) -> LibraryPage {
         _ => true,
     });
     page
+}
+
+/// Whether a playlists-only page was fully understood: no alert, no item that is not a
+/// playlist we can read, and either a playlist or an explicitly empty container. Only such
+/// a page is evidence that the account has no playlists.
+pub(super) fn playlists_page_understood(root: &Value) -> bool {
+    if has_alert(root) {
+        return false;
+    }
+    let (mut known, mut unknown, mut empty) = (false, false, false);
+    walk(root, &mut |key, item| match key {
+        "header" | "metadata" | "microformat" | "responseContext" | "frameworkUpdates" => false,
+        "messageRenderer" => false,
+        "tileRenderer"
+        | "gridPlaylistRenderer"
+        | "playlistRenderer"
+        | "compactPlaylistRenderer"
+        | "lockupViewModel" => {
+            if playlist_id(key, item).is_some_and(|id| summary(item, id).is_some()) {
+                known = true;
+            } else {
+                unknown = true;
+            }
+            false
+        }
+        "sectionListRenderer"
+        | "itemSectionRenderer"
+        | "gridRenderer"
+        | "horizontalListRenderer"
+        | "richGridRenderer" => {
+            empty |= ["contents", "items"]
+                .iter()
+                .filter_map(|field| item[*field].as_array())
+                .any(|entries| {
+                    entries
+                        .iter()
+                        .all(|entry| entry.get("messageRenderer").is_some())
+                });
+            true
+        }
+        "richItemRenderer" => true,
+        // A page that promises more is not a complete answer.
+        "continuationItemRenderer" | "nextContinuationData" => {
+            unknown = true;
+            false
+        }
+        _ => {
+            unknown |= key.ends_with("VideoRenderer")
+                || key.ends_with("ItemRenderer")
+                || key.ends_with("ViewModel");
+            true
+        }
+    });
+    !unknown && (known || empty)
 }
 
 fn has_key(root: &Value, keys: &[&str]) -> bool {
@@ -752,10 +822,52 @@ pub(super) fn tracks(root: &Value, id: &str, limit: usize) -> TrackPage {
     page
 }
 
-#[cfg(debug_assertions)]
-pub(super) fn collect_shapes(root: &Value, seen: &mut std::collections::BTreeSet<&'static str>) {
+/// How often each known shape name occurs. Every key is one of our own constants.
+pub(super) type Shapes = std::collections::BTreeMap<&'static str, u32>;
+
+/// Counts known JSON shape names. The result can only hold the literals below: an unknown
+/// key is dropped and no value (title, id, token, text) is ever copied, so the user may
+/// share it from a release build.
+pub(super) fn collect_shapes(root: &Value, seen: &mut Shapes) {
+    const CONTENT_TYPES: &[&str] = &[
+        "TILE_CONTENT_TYPE_PLAYLIST",
+        "TILE_CONTENT_TYPE_VIDEO",
+        "TILE_CONTENT_TYPE_CHANNEL",
+        "TILE_CONTENT_TYPE_SHORTS",
+        "LOCKUP_CONTENT_TYPE_PLAYLIST",
+        "LOCKUP_CONTENT_TYPE_VIDEO",
+        "LOCKUP_CONTENT_TYPE_SHORT",
+        "LOCKUP_CONTENT_TYPE_CHANNEL",
+        "LOCKUP_CONTENT_TYPE_PODCAST",
+        "LOCKUP_CONTENT_TYPE_ALBUM",
+    ];
+    const PAGES: &[&str] = &[
+        "FEmy_youtube",
+        "FElibrary",
+        "FEplaylist_aggregation",
+        "FEmusic_liked_playlists",
+        "FEhistory",
+    ];
     const SHAPES: &[&str] = &[
         "tvBrowseRenderer",
+        "tvSurfaceContentRenderer",
+        "tvSurfaceContentContinuation",
+        "tvSecondaryNavRenderer",
+        "tvSecondaryNavSectionRenderer",
+        "richGridRenderer",
+        "richItemRenderer",
+        "richSectionRenderer",
+        "twoColumnRenderer",
+        "entityMetadataRenderer",
+        "onSelectCommand",
+        "commandExecutorCommand",
+        "browseEndpoint",
+        "watchEndpoint",
+        "watchPlaylistEndpoint",
+        "gridRadioRenderer",
+        "buttonRenderer",
+        "reloadContinuationData",
+        "lockupMetadataViewModel",
         "singleColumnBrowseResultsRenderer",
         "twoColumnBrowseResultsRenderer",
         "tabRenderer",
@@ -793,9 +905,27 @@ pub(super) fn collect_shapes(root: &Value, seen: &mut std::collections::BTreeSet
         "messageRenderer",
         "error",
     ];
-    walk(root, &mut |key, _| {
-        if let Some(&shape) = SHAPES.iter().find(|&&shape| shape == key) {
-            seen.insert(shape);
+    let mut count = |name: &'static str| {
+        let n = seen.entry(name).or_insert(0);
+        *n = n.saturating_add(1);
+    };
+    let known = |list: &'static [&'static str], value: &str| {
+        list.iter().copied().find(|name| *name == value)
+    };
+    walk(root, &mut |key, item| {
+        if let Some(name) = known(SHAPES, key) {
+            count(name);
+        }
+        match (key, item.as_str()) {
+            ("contentType", Some(value)) => {
+                count(known(CONTENT_TYPES, value).unwrap_or("contentType:other"));
+            }
+            ("browseId", Some(value)) => count(if value.starts_with("VL") {
+                "browseId:VL"
+            } else {
+                known(PAGES, value).unwrap_or("browseId:other")
+            }),
+            _ => {}
         }
         true
     });

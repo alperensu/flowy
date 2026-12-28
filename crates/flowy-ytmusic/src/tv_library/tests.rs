@@ -234,7 +234,8 @@ async fn library_keeps_lists_after_a_later_error_and_names_the_reason() {
     )
     .await
     .unwrap();
-    assert_eq!(reason, Some(LIBRARY_LIMIT_MESSAGE));
+    // The same lists again: the end of the library, not a limit.
+    assert_eq!(reason, None);
 
     let denied = collect_library(
         &library_page_with("PLone", Some("t1")),
@@ -527,6 +528,22 @@ async fn library_paging_stops_on_empty_pages_page_limit_and_deadline() {
         .await
         .unwrap();
     assert_eq!(lists.len(), 1);
+    assert_eq!(reason, None);
+    assert_eq!(calls.get(), 1, "a repeated page ends the paging");
+
+    let calls = Cell::new(0);
+    let (lists, reason) =
+        collect_library(&library_page_with("PLone", Some("t0")), deadline(), |_| {
+            calls.set(calls.get() + 1);
+            let token = format!("t{}", calls.get());
+            async move {
+                Ok(json!({"continuationItemRenderer":{"continuationEndpoint":{
+                    "continuationCommand":{"token":token}}}}))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(lists.len(), 1);
     assert_eq!(reason, Some(LIBRARY_LIMIT_MESSAGE));
     assert_eq!(calls.get(), MAX_EMPTY_LIBRARY_PAGES);
 
@@ -737,15 +754,191 @@ fn liked_video_fallback_only_accepts_missing_or_unsupported_errors() {
     }
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn diagnostic_only_collects_allowlisted_shape_names() {
     let mut seen = Default::default();
     parser::collect_shapes(
-        &json!({"tileRenderer":{"title":"synthetic"}, "sensitiveValue":"ignore", "arbitraryRenderer":{}}),
+        &json!({"tileRenderer":{"title":"synthetic", "contentType":"TILE_CONTENT_TYPE_SECRET",
+            "onSelectCommand":{"browseEndpoint":{"browseId":"VLPLprivate"}}},
+            "sensitiveValue":"ignore", "arbitraryRenderer":{"browseId":"UCprivate"},
+            "endpoint":{"browseId":"FEhistory"}}),
         &mut seen,
     );
-    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["tileRenderer"]);
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [
+            ("FEhistory", 1),
+            ("browseEndpoint", 1),
+            ("browseId:VL", 1),
+            ("browseId:other", 1),
+            ("contentType:other", 1),
+            ("onSelectCommand", 1),
+            ("tileRenderer", 1),
+        ]
+    );
+}
+
+fn synthetic_error(kind: ErrorKind) -> ProviderError {
+    ProviderError::new(kind, "synthetic")
+}
+
+/// Runs the candidate pages against invented answers, one per page in `LIBRARY_PAGES`.
+async fn read_pages(answers: [ProviderResult<Value>; 3]) -> ProviderResult<TvLibrary> {
+    let mut answers = answers.into_iter();
+    read_library(
+        deadline(),
+        |page| {
+            assert!(matches!(page, Page::Browse(_)), "no continuation expected");
+            let answer = answers.next().expect("one request per page");
+            async move { answer }
+        },
+        || "tileRenderer×1".into(),
+    )
+    .await
+}
+
+/// A landing page that only holds buttons to other pages.
+fn landing_page() -> Value {
+    json!({"contents":{"tvBrowseRenderer":{"content":{"sectionListRenderer":{"contents":[
+        shelf("", vec![
+            json!({"tileRenderer":{"contentId":"FEplaylist_aggregation",
+                "onSelectCommand":{"browseEndpoint":{"browseId":"FEplaylist_aggregation"}}}})
+        ])
+    ]}}}}})
+}
+
+fn empty_page() -> Value {
+    json!({"contents":{"tvBrowseRenderer":{"content":{"tvSurfaceContentRenderer":{"content":{
+        "gridRenderer":{"items":[]}
+    }}}}}})
+}
+
+#[tokio::test]
+async fn playlists_behind_the_landing_page_are_found_and_merged_once() {
+    let library = read_pages([
+        Ok(landing_page()),
+        Ok(library_page_with("PLone", None)),
+        Ok(json!({"sections":[library_page_with("PLone", None), library_page_with("PLtwo", None)]})),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(library.state, TvLibraryState::Found);
+    assert_eq!(
+        library
+            .playlists
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["PLone", "PLtwo"]
+    );
+    assert_eq!(library.note, None);
+    for (page, _) in LIBRARY_PAGES {
+        assert!(library.diagnostics.contains(page));
+    }
+    assert!(!library.diagnostics.contains("PLone"));
+}
+
+#[tokio::test]
+async fn no_playlists_needs_positive_evidence() {
+    let none = read_pages([
+        Ok(landing_page()),
+        Ok(empty_page()),
+        Err(synthetic_error(ErrorKind::NotFound)),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(none.state, TvLibraryState::Empty);
+
+    // Only the account's likes: still no playlist of the user's own.
+    let likes = read_pages([
+        Ok(landing_page()),
+        Ok(library_page_with("LL", None)),
+        Err(synthetic_error(ErrorKind::NotFound)),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(likes.state, TvLibraryState::Empty);
+
+    for unreadable in [
+        landing_page(),
+        json!({"contents":{"brandNewRenderer":{}}}),
+        json!({"contents":{"gridRenderer":{"items":[{"brandNewItemRenderer":{}}]}}}),
+        json!({"alerts":[{"alertRenderer":{}}], "contents":{"gridRenderer":{"items":[]}}}),
+    ] {
+        let library = read_pages([
+            Ok(landing_page()),
+            Ok(unreadable),
+            Err(synthetic_error(ErrorKind::NotFound)),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(library.state, TvLibraryState::Unrecognized);
+    }
+}
+
+#[tokio::test]
+async fn auth_rate_and_network_errors_keep_their_meaning() {
+    let auth = read_pages([Err(auth_error()), Ok(empty_page()), Ok(empty_page())])
+        .await
+        .unwrap_err();
+    assert_eq!(auth.kind, ErrorKind::Auth);
+
+    let limited = read_pages([
+        Ok(landing_page()),
+        Err(synthetic_error(ErrorKind::RateLimited)),
+        Ok(empty_page()),
+    ])
+    .await
+    .unwrap_err();
+    assert_eq!(limited.kind, ErrorKind::RateLimited);
+
+    let offline = read_pages([
+        Ok(landing_page()),
+        Err(synthetic_error(ErrorKind::Network)),
+        Ok(empty_page()),
+    ])
+    .await
+    .unwrap_err();
+    assert_eq!(offline.kind, ErrorKind::Network, "not reported as empty");
+
+    // The session was accepted before: one refused page does not end it.
+    let refused = read_pages([
+        Ok(library_page_with("PLone", None)),
+        Ok(library_page_with("PLtwo", None)),
+        Err(auth_error()),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(refused.playlists.len(), 2);
+
+    let partial = read_pages([
+        Ok(library_page_with("PLone", None)),
+        Err(synthetic_error(ErrorKind::RateLimited)),
+        Ok(empty_page()),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(partial.note, Some(LIBRARY_ERROR_MESSAGE));
+}
+
+#[test]
+fn playlist_tiles_are_read_by_their_target_not_only_by_type() {
+    let lists = parser::playlists(&json!([
+        {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_NEW", "title":"Yeni tür",
+            "onSelectCommand":{"browseEndpoint":{"browseId":"VLPLnew"}}}},
+        {"tileRenderer":{"title":"Komut dizisi", "onSelectCommand":{"commandExecutorCommand":{
+            "commands":[{"other":{}}, {"browseEndpoint":{"browseId":"VLPLexec"}}]}}}},
+        {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST", "contentId":"PLlockup",
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"Kilitli"}}}}},
+        {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_VIDEO", "title":"Video",
+            "onSelectCommand":{"browseEndpoint":{"browseId":"VLPLvideo"}}}},
+        {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_CHANNEL", "title":"Kanal",
+            "onSelectCommand":{"browseEndpoint":{"browseId":"UCsynthetic"}}}}
+    ]));
+    assert_eq!(
+        lists.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        ["PLnew", "PLexec", "PLlockup"]
+    );
 }
 
 #[tokio::test]

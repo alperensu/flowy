@@ -118,6 +118,7 @@ mod tests {
             &["--apply-update", "C:\\x.exe", SONG],
             &[SONG, "--demo-play", "x"],
             &[SONG, "--probe-home"],
+            &[SONG, crate::web_login::FLAG],
             &[SONG, "--wait-pid", "1"],
             &[SONG, "baska-bir-arguman"],
             &[SONG, SONG],
