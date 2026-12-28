@@ -122,6 +122,7 @@ fn lyric_readings_and_tune_panel() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = VisualHarness::new().unwrap();
+    slint::select_bundled_translation("tr").expect("Türkçe çeviri");
     ui.show().unwrap();
     let rig = Rig { ui, window };
     readings(&rig);
