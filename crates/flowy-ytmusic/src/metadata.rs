@@ -81,17 +81,20 @@ impl YtMusic {
     /// hatasını (çerez süresi doldu) `Err(Auth)` olarak döndürür; `capabilities().library`
     /// de buna göre düşer. Başka hatalarda diğer raf yine döner.
     pub async fn personal_home(&self) -> ProviderResult<Vec<HomeShelf>> {
-        if !self.capabilities().library {
+        let session = self.session();
+        if !session.caps().library {
             return Err(ProviderError::new(
                 ErrorKind::Auth,
                 "kütüphane için YouTube çerezi içe aktarılmalı",
             ));
         }
         let (liked, lists, home) = tokio::join!(
-            Box::pin(self.liked_tracks()),
-            Box::pin(self.library_playlists()),
-            Box::pin(self.account_home())
+            Box::pin(self.liked_tracks_in(&session)),
+            Box::pin(self.library_playlists_in(&session)),
+            Box::pin(self.account_home(&session))
         );
+        // Biri bitince diğerleri sürerken oturum bitmiş olabilir.
+        session.check()?;
         let mut shelves = vec![];
         let mut first_err = None;
         match liked {
@@ -425,13 +428,16 @@ impl MetadataProvider for YtMusic {
         if id.trim().is_empty() {
             return Err(empty_id("çalma listesi"));
         }
-        let mut q = self.query();
+        let session = self.session();
+        let mut account = false;
+        let mut q = session.rp.query();
         let mut first = self.run(q.music_playlist(id)).await;
         // Hesabın gizli listeleri ve kişisel karışımları oturumsuz açılmaz.
         if matches!(&first, Err(e) if !matches!(e.kind, ErrorKind::Network | ErrorKind::Timeout | ErrorKind::RateLimited))
-            && self.capabilities().library
+            && session.caps().library
         {
-            q = self.query().authenticated();
+            account = true;
+            q = session.rp.query().authenticated();
             first = self.run(q.music_playlist(id)).await;
         }
         let mut p = first?;
@@ -446,6 +452,9 @@ impl MetadataProvider for YtMusic {
             }),
         )
         .await;
+        if account {
+            session.check()?;
+        }
         Ok(map_music_playlist(&p, &p.tracks.items))
     }
 

@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use crate::auth::{CACHE_FILE, KeyringStorage, SecretStore};
+use crate::auth::{AccountCaps, CACHE_FILE, Core, KeyringStorage, SecretStore};
 use crate::mapping::map_error;
 use crate::visitors::StreamSource;
+use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult};
 use rustypipe::client::{RustyPipe, RustyPipeQuery};
 use rustypipe::param::{Country, Language};
 
@@ -44,22 +45,98 @@ pub fn normalize_query(q: &str) -> Option<String> {
     Some(q.chars().take(MAX_QUERY_CHARS).collect())
 }
 
+/// Bir oturumun ömrü. İstemcinin bütün kopyaları, deposu ve panik sonrası kurulan yenisi
+/// aynı ömrü paylaşır; her giriş, çerez, çıkış ve oturum kaybı yeni bir ömür başlatır.
+#[derive(Debug, Default)]
+pub(crate) struct Life {
+    ended: AtomicBool,
+    /// Kütüphane çağrısı oturum hatası verdi: çerezin süresi doldu.
+    expired: AtomicBool,
+}
+
+impl Life {
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Geri dönüşü yoktur (anahtar deposu kilidi altında çağrılır).
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Etkin oturum: istemci, deposu, yetenekleri ve kimliği tek değer. Hesaba bağlı her çağrı
+/// başlarken bir kez alır ([`YtMusic::session`]) ve sonucunu ancak bu oturum sürüyorsa verir.
+#[derive(Clone)]
+pub(crate) struct Session {
+    pub(crate) rp: RustyPipe,
+    pub(crate) storage: KeyringStorage,
+}
+
+impl Session {
+    fn life(&self) -> &Arc<Life> {
+        self.storage.life()
+    }
+
+    pub(crate) fn same(&self, other: &Session) -> bool {
+        Arc::ptr_eq(self.life(), other.life())
+    }
+
+    pub(crate) fn ended(&self) -> bool {
+        self.life().ended()
+    }
+
+    pub(crate) fn end(&self) {
+        self.life().end();
+    }
+
+    /// İstemcinin gerçekten taşıdığı kimlikler; bitmiş oturumda hiçbiri.
+    pub(crate) fn caps(&self) -> AccountCaps {
+        let caps = crate::guard::auth_caps(&self.rp);
+        AccountCaps {
+            authenticated_playback: caps.0,
+            library: caps.1 && !self.life().expired.load(Ordering::SeqCst),
+            sign_out_pending: false,
+        }
+    }
+
+    /// Arada oturum bittiyse işi bırak.
+    pub(crate) fn check(&self) -> ProviderResult<()> {
+        if self.ended() {
+            Err(ProviderError::new(ErrorKind::Auth, "oturum değişti"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Web oturumuyla biten bir işin sonucu: oturum sürüyorsa kabul edilir; oturum hatası
+    /// yalnız bu oturumu süresi dolmuş sayar.
+    pub(crate) fn settle<T>(&self, result: ProviderResult<T>) -> ProviderResult<T> {
+        self.check()?;
+        if matches!(&result, Err(e) if e.kind == ErrorKind::Auth) {
+            self.life().expired.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+}
+
 /// rustypipe üzerinde çalışan YouTube Music istemcisi.
 pub struct YtMusic {
-    /// Çıkışta yeni (belirteçsiz) bir örnekle değiştirilir.
-    rp: RwLock<RustyPipe>,
+    /// Yalnız [`YtMusic::install_session`] ve [`YtMusic::rebuild_session`] değiştirir.
+    session: RwLock<Session>,
     pub(crate) cache_dir: PathBuf,
     pub(crate) secrets: Arc<SecretStore>,
-    pub(crate) storage: Mutex<KeyringStorage>,
-    pub(crate) session_expired: AtomicBool,
     pub(crate) pending_login: Mutex<Option<Arc<rustypipe::client::OauthDeviceCode>>>,
-    /// Bekleyen girişin son anı (kod süresi + 5 sn); o ana kadar yenileme yapılmaz.
-    pub(crate) login_deadline: Mutex<Option<std::time::Instant>>,
-    /// Her çıkışta artar; çıkıştan önce başlamış bir `finish_login` oturumu geri getiremez.
-    pub(crate) auth_gen: AtomicU64,
     /// Oturum işlemleri (giriş, çerez, çıkış) ve istemci yenilemesi bu kilitle sıralanır;
     /// yenileme kilidi alamazsa atlanır (sonraki panikte yeniden denenir).
     pub(crate) auth_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    pub(crate) fail_prepare: AtomicBool,
+    #[cfg(test)]
+    pub(crate) tv_reply: Mutex<Option<serde_json::Value>>,
+    /// Bir sonraki sunucu iptalinin yanıtı; yoksa iptal hemen başarılı sayılır.
+    #[cfg(test)]
+    pub(crate) revoke_reply: Mutex<Option<tokio::sync::oneshot::Receiver<bool>>>,
     /// Ziyaretçi kimliği, düğüm hafızası ve verilen akış adresleri.
     pub(crate) source: Arc<StreamSource>,
     locale: (Country, Language),
@@ -75,8 +152,9 @@ fn build_rustypipe(
     cache_dir: &Path,
     secrets: &Arc<SecretStore>,
     locale: (Country, Language),
+    life: Arc<Life>,
 ) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
-    let storage = KeyringStorage::with_secrets(&cache_dir.join(CACHE_FILE), secrets.clone());
+    let storage = KeyringStorage::with_secrets(&cache_dir.join(CACHE_FILE), secrets.clone(), life);
     build_client(storage, locale)
 }
 
@@ -136,18 +214,19 @@ impl YtMusic {
         region: String,
     ) -> anyhow::Result<Arc<YtMusic>> {
         let secrets = Arc::new(secrets);
-        let (rp, storage) = build_rustypipe(cache_dir, &secrets, locale)?;
-        secrets.refresh();
+        let (rp, storage) = build_rustypipe(cache_dir, &secrets, locale, Arc::default())?;
         Ok(Arc::new(YtMusic {
-            rp: RwLock::new(rp),
+            session: RwLock::new(Session { rp, storage }),
             cache_dir: cache_dir.to_path_buf(),
             secrets,
-            storage: Mutex::new(storage),
-            session_expired: AtomicBool::new(false),
             pending_login: Mutex::new(None),
-            login_deadline: Mutex::new(None),
-            auth_gen: AtomicU64::new(0),
             auth_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            fail_prepare: AtomicBool::new(false),
+            #[cfg(test)]
+            tv_reply: Mutex::new(None),
+            #[cfg(test)]
+            revoke_reply: Mutex::new(None),
             source: Arc::new(StreamSource::new()),
             locale,
             region,
@@ -186,29 +265,33 @@ impl YtMusic {
     }
 
     pub(crate) fn query(&self) -> RustyPipeQuery {
-        self.rp_handle().query()
+        self.session().rp.query()
     }
 
-    pub(crate) fn rp_handle(&self) -> RustyPipe {
-        self.rp.read().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Çıkıştan sonra: eski örneği bırakıp belirteçsiz yenisini kurar.
-    pub(crate) fn replace_rustypipe(&self) -> anyhow::Result<()> {
-        let (rp, storage) = self.build_replacement()?;
-        self.install_rustypipe(rp, storage);
-        Ok(())
+    /// Şu anki oturum. Bir iş boyunca yeniden alınmaz: ikinci alış başka bir hesap olabilir.
+    pub(crate) fn session(&self) -> Session {
+        self.session
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Aynı depo, bölge ve anahtar deposuyla yeni bir örnek kurar (henüz kullanılmaz).
-    pub(crate) fn build_replacement(&self) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
-        build_rustypipe(&self.cache_dir, &self.secrets, self.locale)
+    pub(crate) fn build_replacement(
+        &self,
+        life: Arc<Life>,
+    ) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
+        build_rustypipe(&self.cache_dir, &self.secrets, self.locale, life)
     }
 
     pub(crate) fn prepare_rustypipe(
         &self,
         snapshot: &serde_json::Map<String, serde_json::Value>,
     ) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
+        #[cfg(test)]
+        if self.fail_prepare.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("istemci hazırlığı başarısız");
+        }
         let storage = KeyringStorage::staged(
             &self.cache_dir.join(CACHE_FILE),
             self.secrets.clone(),
@@ -217,14 +300,28 @@ impl YtMusic {
         build_client(storage, self.locale)
     }
 
-    /// Yeni örneği devreye alır; eski deposu kapatılır (artık yazmaz).
-    pub(crate) fn install_rustypipe(&self, rp: RustyPipe, storage: KeyringStorage) {
-        *self.rp.write().unwrap_or_else(|e| e.into_inner()) = rp;
-        let old = std::mem::replace(
-            &mut *self.storage.lock().unwrap_or_else(|e| e.into_inner()),
-            storage,
-        );
-        old.close();
+    /// Tek oturum geçişi (giriş, çerez, çıkış, oturum kaybı): eski oturum biter, yenisi yerine
+    /// geçer. `_core` anahtar deposunun kilididir: kayıt ile oturum birlikte değişir ve eski
+    /// istemcinin gecikmiş yazımı araya giremez.
+    pub(crate) fn install_session(&self, _core: &Core, (rp, storage): (RustyPipe, KeyringStorage)) {
+        storage.activate();
+        {
+            let mut session = self.session.write().unwrap_or_else(|e| e.into_inner());
+            session.end();
+            *session = Session { rp, storage };
+        }
+        self.pending_login
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        self.clear_session_state();
+    }
+
+    /// Panik sonrası: istemci değişir, oturum (ömrü) aynı kalır. Süren işler devam eder.
+    pub(crate) fn rebuild_session(&self, _core: &Core, (rp, storage): (RustyPipe, KeyringStorage)) {
+        let mut session = self.session.write().unwrap_or_else(|e| e.into_inner());
+        session.storage.close();
+        *session = Session { rp, storage };
     }
 
     /// Çıkışta hesaba bağlı bellek durumunu (ziyaretçi verisi, düğüm hafızası) temizler.

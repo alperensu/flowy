@@ -112,17 +112,7 @@ fn info() -> Info {
 
 /// Bir satır kaydeder (maskelenir, zaman damgası eklenir). Hiçbir zaman beklemez.
 pub fn log(tag: &str, msg: impl std::fmt::Display) {
-    let mut text = msg.to_string();
-    if text.len() > LINE_MAX {
-        let cut = floor_char(&text, LINE_MAX);
-        text.truncate(cut);
-        text.push('…');
-    }
-    let line = format!(
-        "{} [{tag}] {}",
-        timestamp(SystemTime::now()),
-        redact(&text, info().profile.as_deref())
-    );
+    let line = log_line(tag, msg, info().profile.as_deref());
     if cfg!(debug_assertions) && !STDERR_CAPTURED.load(Ordering::Relaxed) {
         eprintln!("{line}");
     }
@@ -132,6 +122,66 @@ pub fn log(tag: &str, msg: impl std::fmt::Display) {
     {
         // Atıldı: günlük hiçbir zaman çağıranı bekletmez.
     }
+}
+
+fn log_line(tag: &str, msg: impl std::fmt::Display, profile: Option<&str>) -> String {
+    let mut text = msg.to_string();
+    if text.len() > LINE_MAX {
+        let cut = floor_char(&text, LINE_MAX);
+        text.truncate(cut);
+        text.push('…');
+    }
+    // Maskeleme önce gerçek satır sınırlarını görsün. Halkaya, dosyaya ve
+    // stderr'e giden tek satırda denetim karakterlerini görünür kıl.
+    let line = format!(
+        "{} [{tag}] {}",
+        timestamp(SystemTime::now()),
+        redact(&text, profile)
+    );
+    escape(line)
+}
+
+/// Satırı bozabilecek karakterleri görünür yazar (bkz. `needs_escape`).
+fn escape(line: String) -> String {
+    if !line.chars().any(needs_escape) {
+        return line;
+    }
+    let mut escaped = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch.is_control() {
+            escaped.extend(ch.escape_debug());
+        } else if needs_escape(ch) {
+            escaped.extend(ch.escape_unicode());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
+}
+
+/// Çok satırlı metnin her satırını kaçışlar; satır sonları (`\n`, `\r\n`) olduğu gibi kalır.
+fn escape_lines(text: &str) -> String {
+    text.split('\n')
+        .map(|line| match line.strip_suffix('\r') {
+            Some(line) => escape(line.into()) + "\r",
+            None => escape(line.into()),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Denetim karakterleri, Unicode satır ayırıcıları ve metin sırasını değiştiren (bidi)
+/// karakterler.
+fn needs_escape(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
 }
 
 fn push_ring(line: &str) {
@@ -635,6 +685,20 @@ const SEC_MESSAGE: &str = "=== ileti ===";
 const SEC_BACKTRACE: &str = "=== yığın ===";
 const SEC_LOG: &str = "=== son günlük ===";
 
+/// İletiyi yazar. Bölüm başlığına benzeyen satır bir boşlukla girintilenir; yoksa dış metin
+/// yığın ya da günlük bölümü gibi okunurdu. Tahsis yapmaz (panik kancası da kullanır).
+fn write_message(w: &mut impl std::fmt::Write, message: &str) {
+    for line in message.split('\n') {
+        if matches!(
+            line.trim_end_matches('\r'),
+            SEC_MESSAGE | SEC_BACKTRACE | SEC_LOG
+        ) {
+            let _ = w.write_char(' ');
+        }
+        let _ = writeln!(w, "{line}");
+    }
+}
+
 impl Report {
     /// Okunabilir metin (kullanıcı "Raporu göster" ile açar; gönderilen bu alanlardır).
     pub fn to_text(&self, extra: &[(&str, String)]) -> String {
@@ -646,7 +710,8 @@ impl Report {
         for (k, v) in extra {
             let _ = writeln!(t, "{k}: {}", v.replace('\n', " "));
         }
-        let _ = writeln!(t, "{SEC_MESSAGE}\n{}", self.message.trim_end());
+        let _ = writeln!(t, "{SEC_MESSAGE}");
+        write_message(&mut t, self.message.trim_end());
         let _ = writeln!(t, "{SEC_BACKTRACE}\n{}", self.backtrace.trim_end());
         let _ = writeln!(t, "{SEC_LOG}\n{}", self.log_tail.trim_end());
         t
@@ -660,7 +725,8 @@ impl Report {
             kind: self.kind,
             version: self.version.clone(),
             os: redact(&self.os, profile),
-            message: redact(&self.message, profile),
+            // İleti çok satırlı olabilir; her satırı günlük gibi kaçışlanır.
+            message: escape_lines(&redact(&self.message, profile)),
             backtrace: redact(&self.backtrace, profile),
             log_tail: redact(&self.log_tail, profile),
         }
@@ -754,7 +820,7 @@ pub fn pending_reports(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Önceki oturumda panik kancasının maskesiz yazdığı bekleyen raporları maskeler (kanca tahsis
-/// yapamadığı için maskeleme burada yapılır) ve rapor sayısını sınırlar. Açılışta, raporlar
+/// yapamadığı için maskeleme ve kaçışlama burada yapılır) ve rapor sayısını sınırlar. Açılışta, raporlar
 /// sorulmadan ya da gösterilmeden önce çağrılır.
 pub fn sanitize_pending(dir: &Path) {
     let profile = info().profile;
@@ -762,7 +828,8 @@ pub fn sanitize_pending(dir: &Path) {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let clean = redact(&text, profile.as_deref());
+        // "Raporu göster" dosyayı olduğu gibi açar.
+        let clean = escape_lines(&redact(&text, profile.as_deref()));
         if clean != text {
             let _ = std::fs::write(&path, clean);
         }
@@ -934,11 +1001,12 @@ fn write_crash_record(ctx: &HookCtx, info: &std::panic::PanicHookInfo<'_>) {
         "Flowy cokme raporu\ntür: cokme\nsürüm: {version}\nos: {os}\nzaman: "
     );
     let _ = write_timestamp(&mut b, now);
-    let _ = writeln!(
-        b,
-        "\nmodül tabanı: {:#x}\n{SEC_MESSAGE}\n{payload:.1500}",
-        ctx.base
-    );
+    let _ = writeln!(b, "\nmodül tabanı: {:#x}\n{SEC_MESSAGE}", ctx.base);
+    let end = payload
+        .char_indices()
+        .nth(1500)
+        .map_or(payload.len(), |(i, _)| i);
+    write_message(&mut b, &payload[..end]);
     if let Some(l) = info.location() {
         let _ = writeln!(b, "konum: {}:{}", l.file(), l.line());
     }
@@ -1593,6 +1661,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn external_values_cannot_start_a_log_line_or_send_control_codes() {
+        let controls: String = (0..=0x9f)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_control())
+            .collect();
+        let line = log_line("a\r\nb", format!("yayın: {controls} token=GIZLI"), None);
+        assert!(!line.chars().any(char::is_control));
+        assert!(line.contains(r"[a\r\nb] yayın: "));
+        assert!(line.contains(r"\u{1b}") && line.contains(r"\u{9f}"));
+        assert!(!line.contains("GIZLI"));
+
+        let marks = "\u{61c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}";
+        let line = log_line("t", format!("Türkçe 日本 {marks}"), None);
+        assert!(line.contains("Türkçe 日本 "));
+        assert!(!line.chars().any(|ch| marks.contains(ch)));
+        assert!(line.contains(r"\u{2028}") && line.contains(r"\u{202e}"));
+    }
+
+    #[test]
     fn profile_and_user_paths_are_masked() {
         let p = Some("C:\\Users\\Alperen");
         let s = redact(
@@ -1670,6 +1757,26 @@ mod tests {
         let text = r.to_text(&[("zaman", "t".into())]);
         assert_eq!(Report::parse(&text), Some(r));
         assert_eq!(Report::parse("çöp"), None);
+    }
+
+    #[test]
+    fn a_message_cannot_imitate_a_section_header() {
+        let r = Report {
+            kind: Kind::Crash,
+            version: "1".into(),
+            os: "w".into(),
+            message: "a\n=== yığın ===\nb\n=== son günlük ===\r\n=== ileti ===".into(),
+            backtrace: "0: gerçek".into(),
+            log_tail: "asıl".into(),
+        };
+        let parsed = Report::parse(&r.to_text(&[])).unwrap();
+        assert_eq!(
+            (parsed.backtrace.as_str(), parsed.log_tail.as_str()),
+            ("0: gerçek", "asıl")
+        );
+        assert!(parsed.message.contains("\n === son günlük ===\n"));
+        // Yeniden yazım aynı kalır.
+        assert_eq!(Report::parse(&parsed.to_text(&[])), Some(parsed));
     }
 
     #[test]
@@ -1848,7 +1955,7 @@ mod tests {
             kind: Kind::Crash,
             version: "0.2.3".into(),
             os: "w".into(),
-            message: "cookie: SAPISID=zzzz".into(),
+            message: "cookie: SAPISID=zzzz\nikinci\u{1b}[31m\u{202e}satır".into(),
             backtrace: String::new(),
             log_tail: "password=hunter2".into(),
         };
@@ -1858,6 +1965,9 @@ mod tests {
             !text.contains("zzzz") && !text.contains("hunter2"),
             "{text}"
         );
+        // İletideki denetim karakterleri günlükteki gibi görünür yazılır, satırlar korunur.
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text}");
+        assert!(text.contains("\nikinci"), "{text}");
     }
 
     #[test]
@@ -1930,7 +2040,7 @@ mod tests {
         let path = dir.path().join("crash-20261212-000000-000.txt");
         std::fs::write(
             &path,
-            "Flowy cokme raporu\ntür: cokme\nsürüm: 0.2.3\nos: w\n=== ileti ===\nC:\\Users\\kimse\\a token=SIR123\n=== yığın ===\n=== son günlük ===\n",
+            "Flowy cokme raporu\ntür: cokme\nsürüm: 0.2.3\nos: w\n=== ileti ===\nC:\\Users\\kimse\\a token=SIR123\n\x1b[2J\u{202e}ters\r\n=== yığın ===\n=== son günlük ===\n",
         )
         .unwrap();
         sanitize_pending(dir.path());
@@ -1939,7 +2049,11 @@ mod tests {
             !text.contains("kimse") && !text.contains("SIR123"),
             "{text}"
         );
+        assert!(!text.contains(['\x1b', '\u{202e}']), "{text:?}");
+        assert!(text.contains("ters\r\n=== yığın ===\n"), "{text:?}");
         assert!(Report::parse(&text).is_some());
+        sanitize_pending(dir.path());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]

@@ -104,3 +104,104 @@ async fn read_capped(mut resp: reqwest::Response) -> ProviderResult<Vec<u8>> {
     }
     Ok(buf)
 }
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn rustypipe_limits_chunked_responses_while_reading() {
+        use std::io::Read;
+
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr());
+        let worker = std::thread::spawn(move || {
+            for (size, declared) in [(LIMIT, false), (LIMIT + 1, false), (LIMIT + 1, true)] {
+                let request = server.recv().unwrap();
+                let body = std::io::repeat(b'a').take(size);
+                let length = declared.then_some(size as usize);
+                let threshold = if declared { usize::MAX } else { 0 };
+                let response = tiny_http::Response::new(200.into(), vec![], body, length, None)
+                    .with_chunked_threshold(threshold);
+                let _ = request.respond(response);
+            }
+        });
+        let client = super::http_client().unwrap();
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.content_length(), None);
+        assert_eq!(
+            rustypipe::read_text(response).await.unwrap().len() as u64,
+            LIMIT
+        );
+        let response = client.get(&url).send().await.unwrap();
+        let error = rustypipe::read_text(response).await.unwrap_err();
+        assert!(error.to_string().contains("8 MiB"));
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.content_length(), Some(LIMIT + 1));
+        let error = rustypipe::read_text(response).await.unwrap_err();
+        assert!(error.to_string().contains("8 MiB"));
+        // Reddedilen gövdenin bağlantısı, çalışma zamanı dönmeye devam ederse kapanır.
+        tokio::task::spawn_blocking(move || worker.join())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn rustypipe_json_is_capped_and_accepts_a_bom() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr());
+        let worker = std::thread::spawn(move || {
+            let huge = " ".repeat(8 * 1024 * 1024) + "1";
+            for body in ["\u{feff}{\"a\":1}".to_string(), huge] {
+                let request = server.recv().unwrap();
+                let _ = request.respond(tiny_http::Response::from_string(body));
+            }
+        });
+        let client = super::http_client().unwrap();
+        let response = client.get(&url).send().await.unwrap();
+        let value: serde_json::Value = rustypipe::read_json(response).await.unwrap();
+        assert_eq!(value["a"], 1);
+        let response = client.get(&url).send().await.unwrap();
+        let error = rustypipe::read_json::<serde_json::Value>(response)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("8 MiB"));
+        tokio::task::spawn_blocking(move || worker.join())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Paketin okuma noktalarından biri sınırsız okumaya dönerse (ör. sürüm
+    /// yükseltirken) burada yakalanır.
+    #[test]
+    fn vendored_rustypipe_has_no_uncapped_body_reads() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text: String = std::fs::read_to_string(&path)
+                        .unwrap()
+                        .split_whitespace()
+                        .collect();
+                    for read in [
+                        ".text().await",
+                        ".bytes().await",
+                        ".json().await",
+                        ".json::<",
+                    ] {
+                        if text.contains(read) {
+                            found.push(format!("{}: {read}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        walk(&root.join("../../vendor/rustypipe/src"), &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+}

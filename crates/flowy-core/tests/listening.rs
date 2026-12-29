@@ -506,3 +506,92 @@ fn counted_listen_is_reported_to_the_flowy_counter_once_and_only_when_allowed() 
     no_stats.set(STATS_ENABLED_KEY, &false).unwrap();
     assert!(counted_reports(no_stats, Some(CHANNEL), false, 60_000).is_empty());
 }
+
+/// A play that was private at any moment enters neither the history nor the statistics, also
+/// after private mode is off again; the next song does.
+#[test]
+fn a_play_that_was_private_is_never_recorded() {
+    for meanwhile in ["nothing", "statistics cleared", "preview"] {
+        let r = rig();
+        let play_on = |r: &Rig| {
+            r.state(PlaybackState::Playing);
+            for ms in (0..=40_000).step_by(1_000) {
+                r.engine(PlayerEvent::Buffering(false), ms);
+            }
+        };
+        r.play(&["a", "b"]);
+        r.state(PlaybackState::Playing);
+        r.handle.send(AppCommand::SetPrivateSession(true));
+        if meanwhile == "statistics cleared" {
+            let (reply, done) = crossbeam_channel::bounded(1);
+            r.handle.send(AppCommand::ClearStats(reply));
+            assert!(done.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        r.handle.send(AppCommand::SetPrivateSession(false));
+        if meanwhile == "preview" {
+            r.handle.send(AppCommand::Preview(track("p")));
+            r.wait_now_playing("p");
+            r.handle.send(AppCommand::EndPreview);
+            r.wait_now_playing("a");
+            r.sink.wait_for("paused reload", |c| {
+                matches!(c, PlayerCommand::Load { autoplay: false, stream, .. }
+                    if stream.url.ends_with("/a.m4a"))
+            });
+        }
+        play_on(&r);
+        assert!(r.store.played_since(0).unwrap().is_empty(), "{meanwhile}");
+        r.advance(60_000);
+        r.play(&["c"]);
+        r.sink.wait_for(
+            "next load",
+            |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/c.m4a")),
+        );
+        assert_eq!(r.stats().total_events, 0, "{meanwhile}");
+        play_on(&r);
+        let played = r.store.played_since(0).unwrap();
+        assert!(
+            played.contains("fake:c") && !played.contains("fake:a"),
+            "{meanwhile}: {played:?}"
+        );
+    }
+}
+
+/// Blocking a previously private track saved in the preview snapshot must not taint the
+/// next normal track that replaces it on EndPreview.
+#[test]
+fn blocking_a_private_track_during_preview_does_not_taint_the_next_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.handle.send(AppCommand::SetPrivateSession(false));
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.wait_now_playing("p");
+    r.handle.send(AppCommand::TrackBlockChanged {
+        track: track("a"),
+        blocked: true,
+    });
+    r.handle.send(AppCommand::EndPreview);
+    r.wait_now_playing("b");
+    r.sink.wait_for("load b", |c| {
+        matches!(c, PlayerCommand::Load { autoplay: false, stream, .. }
+            if stream.url.ends_with("/b.m4a"))
+    });
+    r.state(PlaybackState::Playing);
+    for ms in (0..=40_000).step_by(1_000) {
+        r.engine(PlayerEvent::Buffering(false), ms);
+    }
+    r.advance(60_000);
+    r.play(&["c"]);
+    r.sink.wait_for(
+        "load c",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/c.m4a")),
+    );
+    let played = r.store.played_since(0).unwrap();
+    assert!(
+        played.contains("fake:b") && !played.contains("fake:a"),
+        "{played:?}"
+    );
+    let st = r.stats();
+    assert_eq!((st.total_events, st.counted_plays), (1, 1));
+}

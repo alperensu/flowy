@@ -692,14 +692,22 @@ impl Store {
         Ok(stats)
     }
 
-    /// Deletes every listen event (statistics reset).
+    /// Deletes every listen event (statistics reset) and the lists made from them.
     /// Freed pages are zeroed and the WAL is truncated so the history does not
     /// linger on disk.
     pub fn clear_listen_events(&self) -> anyhow::Result<()> {
-        let conn = self.conn();
+        let mut conn = self.conn();
         let secure: i64 = conn.pragma_query_value(None, "secure_delete", |r| r.get(0))?;
         conn.pragma_update(None, "secure_delete", true)?;
-        let res = conn.execute_batch("DELETE FROM listen_events; DELETE FROM listen_artist_first;");
+        let res = (|| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(
+                "DELETE FROM listen_events; DELETE FROM listen_artist_first;
+                 DELETE FROM gen_lists; DELETE FROM gen_release_seen;",
+            )?;
+            crate::auto_lists::bump_history_generation(&tx)?;
+            tx.commit()
+        })();
         conn.pragma_update(None, "secure_delete", secure)?;
         res?;
         // Best effort: no-ops for in-memory or non-WAL / non-incremental databases.

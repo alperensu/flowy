@@ -2829,6 +2829,10 @@ msgstr "Create playlist from history"
 msgid "Giriş iptal ediliyor…"
 msgstr "Canceling sign-in…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "The sign-in was not saved, but access could not be removed from the Google account."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Sign-in code "
@@ -2916,6 +2920,10 @@ msgstr "Sharing paused during private session"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Privacy"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Access could not be removed from the Google account either."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."
@@ -3090,10 +3098,6 @@ msgstr "You’re up to date. Installed version: {v}"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Günlük kayıt"
 msgstr "Daily save"
-
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "The session in secure storage could not be deleted."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
@@ -3374,6 +3378,10 @@ msgstr "No account connected"
 #: crates/flowy-app/ui/state.slint
 msgid "Hesaplanıyor…"
 msgstr "Calculating…"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
+msgstr "These accounts are different. Your previous session is intact. Sign in with the same account."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
@@ -3946,6 +3954,10 @@ msgstr "Codec"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
 msgstr "Sign in with a code"
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
+msgstr "Sign in with the same account you used for the code."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
@@ -4798,8 +4810,20 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Run Flowy when you sign in."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Signed out, but access could not be removed from the Google account."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "Signed out, but something left in secure storage could not be deleted."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Session closed. Cache could not be cleared."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
+msgstr "Could not sign out. Try again."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum kapatılıyor…"
@@ -4828,6 +4852,10 @@ msgstr "Your session is missing or was rejected. Reconnect to keep sending plays
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
 msgstr "Leave session"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
+msgstr "Could not confirm that the session was deleted. It may return when you reopen Flowy."
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Oynat"
@@ -8002,6 +8030,10 @@ msgstr "Cache size"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Cache cleared ({size})"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Could not clear the cache."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"

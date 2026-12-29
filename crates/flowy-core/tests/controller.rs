@@ -300,7 +300,14 @@ fn the_handoff_snapshot_is_atomic_scoped_to_one_play_and_never_leaves_a_private_
     assert!(!allowed(&r, s2.private_epoch));
     assert_ne!(r.handle.private_epoch(), s2.private_epoch);
     r.handle.send(AppCommand::SetPrivateSession(false));
+    assert!(snap(&r).is_none());
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/b.m4a")),
+    );
     let s3 = snap(&r).expect("a snapshot after the private session");
+    assert_eq!(s3.queue.tracks[0].id, "b");
     assert!(s3.private_epoch > s2.private_epoch);
     assert_eq!(r.handle.private_epoch(), s3.private_epoch);
     assert!(!allowed(&r, s2.private_epoch));
@@ -1054,6 +1061,21 @@ fn radio_replaces_the_context_starting_with_the_seed() {
     );
     if let CoreEvent::QueueChanged { tracks: q, .. } = e {
         assert_eq!(q[0].id, "seed-r1");
+    }
+}
+
+#[test]
+fn radio_leaves_out_snoozed_songs() {
+    let r = rig();
+    r.store.snooze_track(&track("seed-r1")).unwrap();
+    r.handle.send(AppCommand::StartRadio(track("seed")));
+    let e = r.wait_event(
+        "queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if !tracks.is_empty()),
+    );
+    if let CoreEvent::QueueChanged { tracks: q, .. } = e {
+        let ids: Vec<&str> = q.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["seed-r2"]);
     }
 }
 
@@ -4167,4 +4189,134 @@ fn a_guarded_command_is_judged_on_the_player_thread_with_the_current_generation(
         matches!(e, CoreEvent::NowPlaying(np) if np.track.as_ref().is_some_and(|t| t.id == "b"))
     });
     assert!(r.handle.playback_gen() > first_gen);
+}
+
+#[test]
+fn a_privately_played_track_does_not_leak_position_handoff_or_cache_metadata() {
+    use flowy_audio::NoRewrite;
+    use flowy_audio::cache::CacheKey;
+    use flowy_audio::range_reader::CHUNK;
+    use flowy_core::{MediaCache, MediaOptions};
+    use flowy_plugin_api::{AudioCodec, AudioStream};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let media = MediaCache::open(dir.path().join("audio-cache"), store.clone()).unwrap();
+    let audio = FakeAudio::new();
+    for id in ["a", "b", "p"] {
+        audio.results.lock().unwrap().insert(
+            id.into(),
+            Ok(vec![AudioStream {
+                url: format!(
+                    "https://rr1.googlevideo.com/videoplayback?expire=99999999999&itag=140&id={id}"
+                ),
+                ..stream("x", AudioCodec::Aac)
+            }]),
+        );
+    }
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
+    let (handle, events) = Controller::new_with_media(
+        Arc::new(FakeMeta),
+        audio.clone(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+        MediaOptions {
+            media: media.clone(),
+            rewriter: Arc::new(NoRewrite),
+            images_dir: None,
+            cover_urls: None,
+        },
+    );
+    let r = Rig {
+        handle,
+        events,
+        player,
+        sink,
+        audio,
+        store,
+    };
+    let handoff = |r: &Rig| {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        r.handle.send(AppCommand::SnapshotHandoff(tx));
+        rx.recv_timeout(Duration::from_secs(3)).unwrap()
+    };
+    let complete_cache = |id: &str| {
+        let mut body = vec![7u8; 4096];
+        body[4..8].copy_from_slice(b"ftyp");
+        let e = media.audio_cache().entry(&CacheKey::new("fake", id, "140"));
+        e.init_total(body.len() as u64).unwrap();
+        for (idx, chunk) in body.chunks(CHUNK as usize).enumerate() {
+            e.write_chunk(idx as u64, chunk).unwrap();
+        }
+        assert!(e.is_complete());
+    };
+
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.play(&["a", "b"]);
+    r.sink.wait_for(
+        "first load a",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "a"),
+    );
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 15_000,
+            duration_ms: Some(100_000),
+            seek_gen: 0,
+        })
+        .unwrap();
+    r.wait_event("pos 15s", |e| {
+        matches!(e, CoreEvent::Position { ms: 15_000, .. })
+    });
+    r.handle.send(AppCommand::SetPrivateSession(false));
+
+    let q = snapshot(&r).expect("queue snapshot");
+    let ids: Vec<&str> = q.tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert_eq!(q.position_ms, 0);
+    assert!(handoff(&r).is_none());
+
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.sink.wait_for(
+        "preview load",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "p"),
+    );
+    assert_eq!(snapshot(&r).expect("preview queue snapshot").position_ms, 0);
+    r.handle.send(AppCommand::EndPreview);
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let loads_of_a = r
+            .sink
+            .snapshot()
+            .iter()
+            .filter(|c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "a"))
+            .count();
+        if loads_of_a >= 2 {
+            break;
+        }
+        assert!(Instant::now() < until, "no reload of a after EndPreview");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(handoff(&r).is_none());
+    complete_cache("a");
+    r.wait_event("cache complete a", |e| {
+        matches!(e, CoreEvent::OfflineReadyChanged)
+    });
+    assert_eq!(r.store.audio_cache_tracks_count(), 0);
+
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::LoadCached { key, .. } if key.track_id == "b"),
+    );
+    let h = handoff(&r).expect("handoff allowed for normal track b");
+    assert_eq!(h.queue.tracks[0].id, "b");
+    complete_cache("b");
+    r.wait_event("cache complete b", |e| {
+        matches!(e, CoreEvent::OfflineReadyChanged)
+    });
+    assert_eq!(r.store.audio_cache_tracks_count(), 1);
 }

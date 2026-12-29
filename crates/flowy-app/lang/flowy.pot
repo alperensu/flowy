@@ -2827,6 +2827,10 @@ msgstr ""
 msgid "Giriş iptal ediliyor…"
 msgstr ""
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr ""
@@ -2913,6 +2917,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
 msgstr ""
 
 #: crates/flowy-app/src/backend.rs
@@ -3087,10 +3095,6 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Günlük kayıt"
-msgstr ""
-
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -3371,6 +3375,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/state.slint
 msgid "Hesaplanıyor…"
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
@@ -3943,6 +3951,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
@@ -4796,7 +4808,19 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr ""
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapandı. Önbellek temizlenemedi."
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -4825,6 +4849,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
 msgstr ""
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
@@ -7999,6 +8027,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
+msgstr ""
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
 msgstr ""
 
 #: crates/flowy-app/src/pages/track_details.rs

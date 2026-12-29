@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 async-trait.workspace = true
 crossbeam-channel.workspace = true
 flowy-audio = { path = "../flowy-audio" }
@@ -29,7 +30,6 @@ flowy-ytmusic = { path = "../flowy-ytmusic" }
 rusqlite.workspace = true
 tempfile.workspace = true
 tiny_http.workspace = true
-anyhow.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 crossbeam-channel.workspace = true
 rand.workspace = true

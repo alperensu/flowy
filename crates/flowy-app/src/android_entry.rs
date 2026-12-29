@@ -200,7 +200,10 @@ fn request_attach() {
 fn shutdown_core() {
     let core = {
         let mut g = core_lock();
-        if !crate::android_media::is_idle() || !matches!(*g, CoreState::Ready(_)) {
+        if !crate::android_media::is_idle()
+            || crate::pages::account_library::code_login_active()
+            || !matches!(*g, CoreState::Ready(_))
+        {
             return;
         }
         let CoreState::Ready(core) = std::mem::replace(&mut *g, CoreState::Stopping) else {
@@ -213,6 +216,16 @@ fn shutdown_core() {
     crate::auto_browse::set_store(None);
     crate::android_media::teardown();
     log::info!("çekirdek kapatılıyor (etkinlik ve hizmet yok)");
+}
+
+/// Süren kod girişi etkinlik olmadan da çekirdeği açık tutar (kullanıcı tarayıcıda onaylıyor);
+/// bitince bekletilen kapanış yapılır. Kapanış bekleyebildiği için ağ iş parçacığında çalışmaz.
+pub(crate) fn code_login_ended() {
+    if crate::android_media::is_idle() {
+        let _ = std::thread::Builder::new()
+            .name("flowy-idle".into())
+            .spawn(shutdown_core);
+    }
 }
 
 /// Eski çekirdeğin olay iş parçacığı bitti: bekleyen başlatma varsa şimdi başlar, yoksa `Idle`.

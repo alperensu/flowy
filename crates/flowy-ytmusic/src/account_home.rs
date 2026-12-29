@@ -14,6 +14,7 @@ use rustypipe::client::ClientType;
 use serde_json::{Value, json};
 
 use crate::auth::library_err;
+use crate::client::Session;
 use crate::{PROVIDER_ID, YtMusic};
 
 const HOME_TIMEOUT: Duration = Duration::from_secs(12);
@@ -28,11 +29,12 @@ const MAX_ITEMS: usize = 20;
 impl YtMusic {
     /// Hesabın ana sayfa rafları. Devam sayfası alınamazsa eldekiler döner; oturum artık
     /// geçerli değilse (YouTube herkese açık sayfayı verir) boş.
-    pub(crate) async fn account_home(&self) -> ProviderResult<Vec<HomeShelf>> {
-        let q = self.query().authenticated();
+    pub(crate) async fn account_home(&self, session: &Session) -> ProviderResult<Vec<HomeShelf>> {
+        let q = session.rp.query().authenticated();
         let mut shelves: Vec<HomeShelf> = Vec::new();
         let mut body = json!({ "browseId": "FEmusic_home" });
         for page in 0..MAX_PAGES {
+            session.check()?;
             let fetched = with_timeout(
                 HOME_TIMEOUT,
                 self.guard(async {
@@ -58,6 +60,7 @@ impl YtMusic {
                 _ => break,
             }
         }
+        session.check()?;
         Ok(shelves)
     }
 }
@@ -69,7 +72,7 @@ fn signed_out(root: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Ham yanıtı rustypipe bütünüyle okur. Büyük ya da oturumsuz sayfada devam etme.
+/// HTTP sınırına ek olarak bu sayfa için daha küçük bir sınır uygula.
 fn parse_response(text: &str, remaining: usize) -> Option<(Vec<HomeShelf>, Option<String>)> {
     if text.len() > MAX_RESPONSE_BYTES {
         return None;

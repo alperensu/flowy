@@ -146,6 +146,25 @@ object SecretBridge {
         throw IllegalStateException("ulaşılamaz")
     }
 
+    /**
+     * Yazım sırasında ölen süreçten kalan geçici dosyaları siler; silinemeyeni boşaltır. `put`
+     * kilit boyunca çalıştığından kilit altında görülen her `.tmp` artıktır. Dönüş: ne silinen ne
+     * boşaltılabilen (içinde hâlâ şifreli sır olan) dosyalar.
+     */
+    private fun sweepTemps(): List<String> =
+        dir().listFiles { _, name -> name.endsWith(".tmp") }.orEmpty().filter { f ->
+            if (f.delete()) return@filter false
+            runCatching { FileOutputStream(f).close() }
+            f.exists() && f.length() > 0
+        }.map { it.name }
+
+    /** Bu girdinin temizlenemeyen artığı varsa istisna: Rust onu diğer kalıntılar gibi bildirir. */
+    private fun requireNoTemps(target: File) {
+        if (sweepTemps().any { it.startsWith(target.name + ".") }) {
+            throw java.io.IOException("geçici dosya silinemedi")
+        }
+    }
+
     /** Değeri şifreleyip kalıcı yazar (önce geçici dosya, sonra yeniden adlandırma). */
     @JvmStatic
     fun put(service: String, account: String, value: ByteArray): Boolean {
@@ -185,6 +204,7 @@ object SecretBridge {
         synchronized(lock) {
             val id = entryId(service, account)
             val f = fileFor(id)
+            requireNoTemps(f)
             if (!f.isFile) return null
             if (f.length() > MAX_FILE) return discard(f, "boyut")
             val raw = f.readBytes()
@@ -219,9 +239,10 @@ object SecretBridge {
         checkNames(service, account)
         synchronized(lock) {
             val f = fileFor(entryId(service, account))
-            if (!f.exists()) return 1
-            if (!f.delete() && f.exists()) throw java.io.IOException("silinemedi")
-            return 0
+            val existed = f.exists()
+            if (existed && !f.delete() && f.exists()) throw java.io.IOException("silinemedi")
+            requireNoTemps(f)
+            return if (existed) 0 else 1
         }
     }
 
