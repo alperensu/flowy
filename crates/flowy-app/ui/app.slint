@@ -1,6 +1,6 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
-import { Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
+import { LayoutSlots, Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
 import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, SaveSheet, OptionSheet } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -54,7 +54,7 @@ import { CardSheet, CardSheetOverlay, CardLook } from "components/card_sheet.sli
 export { CardCanvas, CardRuler, CanvasItem } from "components/card_canvas.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
-export { AutoScroll, Drag, Animations }
+export { AutoScroll, Drag, Animations, LayoutSlots }
 export { Phone }
 export { SaveSheet, OptionSheet, PlaylistPicker }
 export { StatisticsState, StatisticRow, HistoryRow, StoryState }
@@ -573,7 +573,7 @@ export component AppWindow inherits Window {
         }
     
         // Açık konum: pencerenin düzen kısıtlarına katılmasın (yoksa pencere boyutu kilitlenir).
-        Background {
+        if LayoutSlots.zemin == 0: Background {
             x: 0;
             y: 0;
             width: root.width;
@@ -609,7 +609,7 @@ export component AppWindow inherits Window {
 
             slot-home := PageSlot {
                 active: router.page == Page.home;
-                if slot-home.visible: HomePage {
+                if slot-home.visible && (root.phone ? LayoutSlots.tel-ana : LayoutSlots.ana-govde) == 0: HomePage {
                     width: 100%;
                     height: 100%;
                 }
@@ -651,7 +651,7 @@ export component AppWindow inherits Window {
             }
             slot-now := PageSlot {
                 active: router.page == Page.now-playing;
-                if slot-now.visible: NowPlayingPage {
+                if slot-now.visible && LayoutSlots.calan-govde == 0: NowPlayingPage {
                     width: 100%;
                     height: 100%;
                 }
@@ -690,7 +690,7 @@ export component AppWindow inherits Window {
         }
 
         sidebar := Sidebar {
-            visible: !NowState.fullscreen && !root.phone;
+            visible: !NowState.fullscreen && !root.phone && (router.page == Page.home ? LayoutSlots.gezinme : LayoutSlots.kitaplik-sutunu) == 0;
             x: root.inset;
             y: root.top-y;
             width: root.side-w;
@@ -872,24 +872,24 @@ export component AppWindow inherits Window {
 
         // Alt gezinme dikeyde altta, yatayda solda ray. Şimdi çalıyor üstüne kayarak açılır
         // (mini çalar ve gezinme altında kalır, çökerken yerine oturur).
-        if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen: PhoneNav {
+        if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 0: PhoneNav {
             x: 0;
             y: root.height - root.safe-bottom - Phone.nav-h;
             width: root.width;
         }
-        if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen: PhoneNav {
+        if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 0: PhoneNav {
             rail: true;
             x: root.safe-left;
             y: root.safe-top;
             width: Phone.rail-w;
             height: root.height - root.safe-top - root.safe-bottom;
         }
-        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track: PhoneMini {
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 0: PhoneMini {
             x: root.content-x + 8px;
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
             width: root.width - root.content-x - root.content-right - 16px;
         }
-        if root.phone && !NowState.fullscreen: PhoneNowHost {
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 0: PhoneNowHost {
             x: 0;
             y: 0;
             width: root.width;
@@ -902,7 +902,7 @@ export component AppWindow inherits Window {
         }
 
         PlayerBar {
-            visible: !NowState.fullscreen && !root.phone;
+            visible: !NowState.fullscreen && !root.phone && LayoutSlots.oynatici == 0;
             x: root.inset;
             y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             width: root.width - 2 * root.inset;

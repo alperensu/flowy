@@ -569,6 +569,10 @@ mod tests {
         ] {
             DisplayPrefs::switch(&ui, kind);
             assert_eq!(ui.global::<Theme>().get_kind(), kind);
+            let slots = ui.global::<crate::LayoutSlots>();
+            assert_eq!(slots.get_ana_govde(), 0);
+            assert_eq!(slots.get_tel_calan(), 0);
+            assert_eq!(slots.get_satir(), 0);
             assert_eq!(settings.get_light_theme(), light);
             if kind == 1 || kind == 2 {
                 state.set_theme_mode(1);

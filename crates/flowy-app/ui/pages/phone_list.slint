@@ -1,5 +1,5 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { LayoutSlots, Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState, TrackRow } from "../state.slint";
 import { EmptyState, TrackTableRow, SkeletonBar, TextField } from "../components/page_parts.slint";
 import { PlayButton } from "../components/buttons.slint";
@@ -284,7 +284,7 @@ component EditRow inherits Rectangle {
             border-radius: Theme.corner(6px);
             clip: true;
             background: Theme.text.with-alpha(0.06);
-            if root.track.art.width == 0: Image {
+            if root.track.art.width == 0 && LayoutSlots.altin-gorsel == 0: Image {
                 width: 18px;
                 height: 18px;
                 source: @image-url("../icons/music-2.svg");
@@ -702,7 +702,7 @@ export component PhoneTrackList inherits Rectangle {
         content-height: empty-column.preferred-height;
         empty-column := VerticalLayout {
             width: root.width;
-            if empty.visible: head := ListHeader {
+            if empty.visible && LayoutSlots.tel-liste-basligi == 0: head := ListHeader {
                 page-w: root.width;
                 page-h: root.height;
                 function report() {
@@ -799,7 +799,7 @@ export component PhoneTrackList inherits Rectangle {
             height: root.height - root.reveal;
             mouse-drag-pan-enabled: true;
             for t[i] in DetailState.tracks: VerticalLayout {
-                if i == 0 && !root.searching: ListHeader {
+                if i == 0 && !root.searching && LayoutSlots.tel-liste-basligi == 0: ListHeader {
                     page-w: root.width;
                     page-h: root.height;
                     chips-shift: root.chips-shift;
