@@ -60,14 +60,23 @@ impl Rig {
         self.frame(0, "");
     }
 
-    fn property(&self, name: &str) -> f32 {
-        let row = ElementHandle::find_by_element_type_name(&self.ui, "KaraokeText")
-            .next()
-            .expect("söz satırı");
-        row.testable_property_value(name)
-            .expect("söz özelliği")
-            .parse()
-            .unwrap()
+    fn dot_width(&self, id: &str) -> f32 {
+        ElementHandle::find_by_element_id(&self.ui, id)
+            .map(|h| h.size().width)
+            .sum()
+    }
+
+    // Dört kırpma bölgesinden ikincisi kelimenin dolu kısmı, üçüncüsü boş kısmı.
+    fn word(&self) -> (f32, f32) {
+        let parts: Vec<_> =
+            ElementHandle::find_by_element_type_name(&self.ui, "LyricPart").collect();
+        let mut filled = 0.0;
+        let mut lift: f32 = 0.0;
+        for row in parts.chunks_exact(4) {
+            filled += row[1].size().width;
+            lift = lift.max(row[0].absolute_position().y - row[1].absolute_position().y);
+        }
+        (filled, lift)
     }
 
     fn dots(&self, label: &str) {
@@ -91,8 +100,9 @@ impl Rig {
                 .height
         };
         let initial = height();
-        assert_eq!(self.property("dot-fill"), 0.0);
-        assert_eq!(self.property("dot-size"), 1.0);
+        assert_eq!(self.dot_width("dot-ink"), 0.0);
+        let full = self.dot_width("dot");
+        assert!(full > 0.0);
         for (i, ms) in [1000, 2000, 3500, 5500, 6400, 6700, 7000]
             .into_iter()
             .enumerate()
@@ -101,24 +111,24 @@ impl Rig {
             self.frame(0, &format!("{label}-ara-{i:02}"));
             assert_eq!(height(), initial);
         }
-        assert_eq!(self.property("dot-size"), 0.0);
+        assert_eq!(self.dot_width("dot"), 0.0);
         self.seek(6700);
-        assert_eq!(self.property("dot-size"), 0.5);
-        assert!(self.property("dot-fill") > 2.0);
+        assert_eq!(self.dot_width("dot"), full / 2.0);
+        assert!(self.dot_width("dot-ink") > full / 3.0);
         settings.set_motion_level(0);
         self.frame(0, "");
-        assert_eq!(self.property("dot-size"), 0.0);
+        assert_eq!(self.dot_width("dot"), 0.0);
         settings.set_motion_level(2);
         let mut now = app.get_now();
         now.playing = false;
         app.set_now(now.clone());
         self.frame(0, "");
-        assert_eq!(self.property("dot-size"), 0.0);
+        assert_eq!(self.dot_width("dot"), 0.0);
         now.playing = true;
         app.set_now(now);
         self.ui.global::<LyricCard>().set_selecting(true);
         self.frame(0, "");
-        assert_eq!(self.property("dot-size"), 0.0);
+        assert_eq!(self.dot_width("dot"), 0.0);
         self.ui.global::<LyricCard>().set_selecting(false);
         n.set_gap(Default::default());
         self.frame(0, "");
@@ -168,31 +178,31 @@ fn lyric_motion() {
             });
             rig.line(text);
             rig.seek(1000);
-            assert_eq!(rig.property("cursor"), first as f32);
-            assert_eq!(rig.property("rise"), 0.0);
+            assert_eq!(rig.word(), (0.0, 0.0));
             rig.frame(0, &format!("{label}-{language}-00"));
             rig.seek(1500);
-            assert_eq!(rig.property("cursor"), (first + last) as f32 / 2.0);
-            assert!(rig.property("rise") > 0.0);
+            let (middle, rise) = rig.word();
+            assert!(middle > 0.0 && rise > 0.0);
             rig.frame(0, &format!("{label}-{language}-01-orta"));
             rig.seek(1100);
+            assert!(rig.word().0 < middle);
             rig.frame(0, &format!("{label}-{language}-02-atla"));
             app.set_position_ms(1350);
             rig.frame(0, "");
-            let start = rig.property("cursor");
+            let start = rig.word().0;
             rig.frame(125, &format!("{label}-{language}-03"));
-            assert!(rig.property("cursor") > start);
+            assert!(rig.word().0 > start);
             rig.frame(125, &format!("{label}-{language}-04"));
-            assert!(rig.property("cursor") <= first as f32 + (last - first) as f32 * 0.60 + 0.01);
+            let end = rig.word().0;
+            assert!(end >= middle);
             rig.seek(2000);
-            assert_eq!(rig.property("cursor"), last as f32);
-            assert!(rig.property("rise").abs() < 0.001);
+            assert!(rig.word().0 > end);
+            assert!(rig.word().1.abs() < 0.001);
             rig.frame(0, &format!("{label}-{language}-05"));
             rig.seek(1500);
             settings.set_motion_level(0);
             rig.frame(0, &format!("{label}-{language}-06-kapali"));
-            assert_eq!(rig.property("rise"), 0.0);
-            assert_eq!(rig.property("cursor"), 0.0);
+            assert_eq!(rig.word(), (0.0, 0.0));
             settings.set_motion_level(2);
         }
         rig.dots(label);

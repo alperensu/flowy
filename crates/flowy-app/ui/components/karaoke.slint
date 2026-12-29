@@ -38,34 +38,34 @@ component LyricMeasure inherits Text {
 }
 
 component WrapStep inherits LyricMeasure {
-    in property <int> row;
+    in property <int> line-no;
     in property <length> line-h;
     in property <Bounds> bounds;
     property <int> mid: floor((root.bounds.lo + root.bounds.hi) / 2);
     text: NowState.lyric-prefix(root.style.text, root.mid + 1);
     width: root.style.wrap-width;
     wrap: word-wrap;
-    property <bool> fits: root.preferred-height < (root.row + 0.5) * root.line-h;
+    property <bool> fits: root.preferred-height < (root.line-no + 0.5) * root.line-h;
     out property <Bounds> next: root.bounds.lo >= root.bounds.hi ? root.bounds :
         root.fits ? { lo: root.mid + 1, hi: root.bounds.hi } : { lo: root.bounds.lo, hi: root.mid };
 }
 
 component RowBoundary inherits Rectangle {
     in property <LyricStyle> style;
-    in property <int> row;
+    in property <int> line-no;
     in property <length> line-h;
     out property <int> index: b9.next.lo;
     visible: false;
-    b0 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: { lo: 0, hi: root.style.text.character-count }; }
-    b1 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b0.next; }
-    b2 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b1.next; }
-    b3 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b2.next; }
-    b4 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b3.next; }
-    b5 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b4.next; }
-    b6 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b5.next; }
-    b7 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b6.next; }
-    b8 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b7.next; }
-    b9 := WrapStep { style: root.style; row: root.row; line-h: root.line-h; bounds: b8.next; }
+    b0 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: { lo: 0, hi: root.style.text.character-count }; }
+    b1 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b0.next; }
+    b2 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b1.next; }
+    b3 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b2.next; }
+    b4 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b3.next; }
+    b5 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b4.next; }
+    b6 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b5.next; }
+    b7 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b6.next; }
+    b8 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b7.next; }
+    b9 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b8.next; }
 }
 
 // Her parça aynı tam metni aynı koordinatlarda çizer. Sadece etkin kelimenin
@@ -98,12 +98,12 @@ component TimedRow inherits Rectangle {
     in property <TextHorizontalAlignment> alignment;
     in property <brush> base-color;
     in property <brush> fill-color;
-    in property <int> row;
+    in property <int> line-no;
     in property <int> rows;
     in property <float> cursor;
     in property <length> rise;
-    property <int> first: root.row == 0 ? 0 : start.index;
-    property <int> last: root.row + 1 == root.rows ? root.style.text.character-count : end.index;
+    property <int> first: root.line-no == 0 ? 0 : start.index;
+    property <int> last: root.line-no + 1 == root.rows ? root.style.text.character-count : end.index;
     property <int> a: clamp(NowState.beat.first, root.first, root.last);
     property <int> b: clamp(NowState.beat.last, root.first, root.last);
     property <int> c: clamp(floor(root.cursor), root.a, root.b);
@@ -113,11 +113,11 @@ component TimedRow inherits Rectangle {
     property <length> right: root.left + root.natural;
     property <length> x1: root.left + min(root.natural, before.preferred-width);
     property <length> x2: root.left + min(root.natural, after.preferred-width);
-    @testable property <length> edge: clamp(root.left + prefix.preferred-width
+    property <length> edge: clamp(root.left + prefix.preferred-width
         + (next.preferred-width - prefix.preferred-width) * (root.cursor - root.c), root.x1, root.x2);
-    property <length> top: root.row * root.height;
-    start := RowBoundary { style: root.style; row: root.row; line-h: root.height; }
-    end := RowBoundary { style: root.style; row: root.row + 1; line-h: root.height; }
+    property <length> top: root.line-no * root.height;
+    start := RowBoundary { style: root.style; line-no: root.line-no; line-h: root.height; }
+    end := RowBoundary { style: root.style; line-no: root.line-no + 1; line-h: root.height; }
     whole := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.last); }
     before := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.a); }
     after := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.b); }
@@ -159,14 +159,14 @@ export component KaraokeText inherits Rectangle {
     property <float> target: root.running ? AppState.position-ms + (root.jump ? 0 : Motion.lyric-step / 1ms) : 0;
     animate target { duration: root.running && !root.jump ? Motion.lyric-step : 0ms; easing: linear; }
     property <float> clock: root.running ? max(AppState.position-ms, root.target) : 0;
-    @testable property <float> dot-fill: root.dots ? clamp(3 * (root.clock - NowState.gap.start-ms)
+    property <float> dot-fill: root.dots ? clamp(3 * (root.clock - NowState.gap.start-ms)
         / max(1, NowState.gap.end-ms - NowState.gap.start-ms), 0, 3) : 0;
-    @testable property <float> dot-size: root.dots ? clamp((NowState.gap.end-ms - root.clock)
+    property <float> dot-size: root.dots ? clamp((NowState.gap.end-ms - root.clock)
         / max(1, NowState.gap.end-ms - NowState.gap.shrink-ms), 0, 1) : 0;
     property <float> progress: root.timed && NowState.beat.end-ms > NowState.beat.start-ms
         ? clamp((root.clock - NowState.beat.start-ms) / (NowState.beat.end-ms - NowState.beat.start-ms), 0, 1) : 0;
-    @testable property <float> cursor: root.timed ? NowState.beat.first + (NowState.beat.last - NowState.beat.first) * root.progress : 0;
-    @testable property <length> rise: root.timed && NowState.beat.last > NowState.beat.first
+    property <float> cursor: root.timed ? NowState.beat.first + (NowState.beat.last - NowState.beat.first) * root.progress : 0;
+    property <length> rise: root.timed && NowState.beat.last > NowState.beat.first
         ? root.font-size * 0.06 * sin(180deg * root.progress) : 0px;
     in property <TextHorizontalAlignment> alignment: TextHorizontalAlignment.left;
     // Yazının altındaki zemin (söz kartında seçili satır); yazının iki yanına ve altına üstüne taşar.
@@ -245,7 +245,7 @@ export component KaraokeText inherits Rectangle {
             : root.alignment == TextHorizontalAlignment.center ? (root.width - self.width) / 2 : 0px;
         y: (root.replace-ellipsis ? base.y + base.height / 2
             : NowState.current < 0 ? -root.gap-space / 2 : root.height + root.gap-space / 2) - self.height / 2;
-        for i in 3: Rectangle {
+        for i in 3: dot := Rectangle {
             property <length> size: parent.diameter * root.dot-size;
             x: i * 2 * parent.diameter + (parent.diameter - self.size) / 2;
             y: (parent.height - self.size) / 2;
@@ -254,7 +254,7 @@ export component KaraokeText inherits Rectangle {
             border-radius: Theme.chip-radius(self.size);
             background: Theme.screen-text-2;
             clip: true;
-            Rectangle {
+            dot-ink := Rectangle {
                 x: 0px;
                 width: parent.width * clamp(root.dot-fill - i, 0, 1);
                 background: root.fill-color;
@@ -268,7 +268,7 @@ export component KaraokeText inherits Rectangle {
             alignment: root.alignment;
             base-color: root.base-color;
             fill-color: root.fill-color;
-            row: k;
+            line-no: k;
             rows: root.lines;
             cursor: root.cursor;
             rise: root.rise;
