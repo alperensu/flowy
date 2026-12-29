@@ -722,6 +722,10 @@ msgid "Bayram parıltısı"
 msgstr "Bayram parıltısı"
 
 #: crates/flowy-app/src/lan_live.rs
+msgid "Bazı beğenilerin bilgisayarda yok; ne yapılacağını Cihazlar sayfasında seç"
+msgstr "Bazı beğenilerin bilgisayarda yok; ne yapılacağını Cihazlar sayfasında seç"
+
+#: crates/flowy-app/src/lan_live.rs
 msgid "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalkmış)"
 msgstr "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalkmış)"
 
@@ -915,6 +919,11 @@ msgstr "Bekleyen değişiklik çok fazla; bilgisayara bağlanınca devam eder"
 msgid "Bekleyen değişiklikleri sil"
 msgstr "Bekleyen değişiklikleri sil"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bekleyen {n} değişiklik"
+msgid_plural "Bekleyen {n} değişiklik"
+msgstr[0] "Bekleyen {n} değişiklik"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur."
 msgstr "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur."
@@ -1041,6 +1050,14 @@ msgstr "Beğenilenleri otomatik indir"
 msgid "Beğeniler"
 msgstr "Beğeniler"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeniler ortak"
+msgstr "Beğeniler ortak"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Beğenileri koru"
+msgstr "Beğenileri koru"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Beğenileri paylaş"
 msgstr "Beğenileri paylaş"
@@ -1049,6 +1066,10 @@ msgstr "Beğenileri paylaş"
 msgid "Beğenilerim ({n} şarkı)"
 msgid_plural "Beğenilerim ({n} şarkı)"
 msgstr[0] "Beğenilerim ({n} şarkı)"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğenilerin iki cihazda aynı olması için bilgisayardaki Flowy'yi güncelle"
+msgstr "Beğenilerin iki cihazda aynı olması için bilgisayardaki Flowy'yi güncelle"
 
 #: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
@@ -1073,6 +1094,14 @@ msgstr "Bilgisayar çalmayı devralmaya izin vermiyor."
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
 msgstr "Bilgisayar çalmayı yönetmene izin vermiyor."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bilgisayara ekle"
+msgstr "Bilgisayara ekle"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla"
+msgstr "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla"
 
 #: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/devices.rs
 msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
@@ -1642,6 +1671,10 @@ msgstr "Bulunamadı"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
 msgstr "Bulunamadı: YouTube Music'te bulunamadı"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Burada da kaldır"
+msgstr "Burada da kaldır"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -4384,6 +4417,14 @@ msgstr "Listeye kaydet"
 msgid "Listeyi bul"
 msgstr "Listeyi bul"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Listeyi gizle"
+msgstr "Listeyi gizle"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Listeyi gör"
+msgstr "Listeyi gör"
+
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Listeyi kart olarak paylaş"
 msgstr "Listeyi kart olarak paylaş"
@@ -5096,6 +5137,10 @@ msgstr "Romantik"
 msgid "Ruh hâline göre"
 msgstr "Ruh hâline göre"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Saat ayarı yanlış görünüyor; iki cihazın tarih ve saatini denetle"
+msgstr "Saat ayarı yanlış görünüyor; iki cihazın tarih ve saatini denetle"
+
 #: crates/flowy-app/src/cards/story.rs
 msgid "Sabahçı"
 msgstr "Sabahçı"
@@ -5556,6 +5601,11 @@ msgstr "Son iki haftada defalarca açtıkların"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son iki haftada ilk kez dinlediklerin"
 msgstr "Son iki haftada ilk kez dinlediklerin"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Son kaldırılan {n} beğeniyi geri al"
+msgid_plural "Son kaldırılan {n} beğeniyi geri al"
+msgstr[0] "Son kaldırılan {n} beğeniyi geri al"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Son tarama: {when}"
@@ -6111,9 +6161,18 @@ msgstr "Telefon düzenleme geçmişi"
 msgid "Telefon düzenlemesi öncesi"
 msgstr "Telefon düzenlemesi öncesi"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
+msgid_plural "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
+msgstr[0] "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Telefonda ya da tarayıcıda kod girerek giriş yap"
 msgstr "Telefonda ya da tarayıcıda kod girerek giriş yap"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefondan kaldır"
+msgstr "Telefondan kaldır"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -6920,6 +6979,10 @@ msgstr "beğeni ekledi"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğeni kaldırdı"
 msgstr "beğeni kaldırdı"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğenileri eşitledi"
+msgstr "beğenileri eşitledi"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğenilerini taşıdı"
@@ -8607,6 +8670,15 @@ msgstr "“{who}” takip ediliyor, kenar çubuğunda görünür"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” takipten çıkarıldı"
 msgstr "“{who}” takipten çıkarıldı"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” {n} beğeniyi kaldırdı. Burada da kaldırılsın mı?"
+msgid_plural "“{who}” {n} beğeniyi kaldırdı. Burada da kaldırılsın mı?"
+msgstr[0] "“{who}” {n} beğeniyi kaldırdı. Burada da kaldırılsın mı?"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” çok sayıda beğeniyi kaldırmak istiyor; Cihazlar sayfasında onayla"
+msgstr "“{who}” çok sayıda beğeniyi kaldırmak istiyor; Cihazlar sayfasında onayla"
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"

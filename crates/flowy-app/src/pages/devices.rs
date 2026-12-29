@@ -76,6 +76,10 @@ struct DevCtl {
     host_failed: HashMap<String, HostFail>,
     forget_confirm: Option<String>,
     discard_confirm: Option<String>,
+    /// "Listeyi gör" açık olan eş.
+    sync_open: Option<String>,
+    /// Son okunan eşitleme durumları (bilgisayardaki cihazlar).
+    device_sync: HashMap<String, SyncFacts>,
     pairing: Option<Pairing>,
     approvals: VecDeque<(ApprovalRequest, Instant)>,
     connect_gen: u64,
@@ -340,6 +344,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             host_failed: HashMap::new(),
             forget_confirm: None,
             discard_confirm: None,
+            sync_open: None,
+            device_sync: HashMap::new(),
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen,
@@ -391,6 +397,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
     s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
+    s.on_sync_act(|peer, act| with_ctl(|c| c.sync_act(peer.as_str(), act)));
     s.on_restore_backup(|id| with_ctl(|c| c.restore_backup(i64::from(id))));
     s.on_clear_backups(|| with_ctl(|c| c.ask_clear_backups()));
     s.on_confirm_clear_backups(|| with_ctl(|c| c.clear_backups()));
@@ -917,7 +924,105 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
 }
 
 /// Bağlı bir bilgisayar: kaydı, şarkı sayısı, silinebilecek ve gönderilmemiş değişiklik sayısı.
-type HostFacts = (LanHostRecord, u64, usize, usize);
+type HostFacts = (LanHostRecord, u64, usize, usize, SyncFacts);
+
+/// Bir eşin beğeni eşitlemesi: arka planda okunur, satıra yazılır.
+#[derive(Default)]
+struct SyncFacts {
+    status: flowy_store::SyncStatus,
+    /// Bilgisayardaki Flowy kayıt eşitlemesini bilmiyor.
+    too_old: bool,
+    /// Soruya konu şarkılar ("Listeyi gör").
+    songs: Vec<String>,
+}
+
+/// "Listeyi gör"de en çok bu kadar şarkı yazılır.
+const SYNC_LIST_MAX: usize = 200;
+
+impl SyncFacts {
+    fn read(store: &Store, peer: &str, too_old: bool) -> Self {
+        let status = store.sync_status(peer);
+        let tracks = if status.ghosts > 0 {
+            store.sync_ghosts(peer)
+        } else if status.brake > 0 {
+            store.sync_brake_tracks(peer)
+        } else {
+            Ok(Vec::new())
+        }
+        .unwrap_or_default();
+        let songs = tracks
+            .iter()
+            .take(SYNC_LIST_MAX)
+            .map(|t| {
+                let title = flowy_store::safe_text(&t.title, 80);
+                match t.artists.first() {
+                    Some(a) => format!("{} — {title}", flowy_store::safe_text(&a.name, 60)),
+                    None => title,
+                }
+            })
+            .collect();
+        SyncFacts {
+            status,
+            too_old,
+            songs,
+        }
+    }
+
+    /// `label`: karşı cihazın adı; `on_phone`: soru telefonda gösteriliyor.
+    fn row(&self, peer: &str, label: &str, open: bool) -> crate::SyncRow {
+        let s = &self.status;
+        let mut line = String::new();
+        if self.too_old {
+            line = t("Beğenilerin iki cihazda aynı olması için bilgisayardaki Flowy'yi güncelle")
+                .to_string();
+        } else if s.clock_warning {
+            line =
+                t("Saat ayarı yanlış görünüyor; iki cihazın tarih ve saatini denetle").to_string();
+        } else if s.on && s.last_ok.is_some() {
+            line = format!("{} · {}", t("Beğeniler ortak"), synced_text(s.last_ok));
+            if s.waiting > 0 {
+                line.push_str(" · ");
+                line.push_str(&tn("Bekleyen {n} değişiklik", s.waiting));
+            }
+        }
+        let who = flowy_store::safe_text(label, 40);
+        crate::SyncRow {
+            peer: peer.into(),
+            line: line.as_str().into(),
+            warn: self.too_old || s.clock_warning,
+            ghosts: if s.ghosts > 0 {
+                tn(
+                    "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil",
+                    s.ghosts,
+                )
+            } else {
+                String::new()
+            }
+            .as_str()
+            .into(),
+            brake: if s.brake > 0 {
+                crate::pages::ui_text(
+                    &tn(
+                        "“{who}” {n} beğeniyi kaldırdı. Burada da kaldırılsın mı?",
+                        s.brake,
+                    )
+                    .replace("{who}", &who),
+                )
+            } else {
+                SharedString::new()
+            },
+            songs: crate::pages::ui_text(&self.songs.join("\n")),
+            open: open && !self.songs.is_empty(),
+            undo: if s.undoable > 0 && s.brake == 0 {
+                tn("Son kaldırılan {n} beğeniyi geri al", s.undoable)
+            } else {
+                String::new()
+            }
+            .as_str()
+            .into(),
+        }
+    }
+}
 
 /// Hesap seçilmiş ama hiç onaylanmamış bilgisayara gönderilmemiş `waiting` değişiklik: başka bir
 /// bilgisayar izin verince hesap olabilsin diye kullanıcı açıkça silebilir (hiç taşınmazlar).
@@ -2075,7 +2180,16 @@ impl DevCtl {
             let store = service.receiver().store().clone();
             let audit = store.lan_audit_recent(12).unwrap_or_default();
             let backups = store.lan_deleted_backups().unwrap_or_default();
+            let sync = devices
+                .iter()
+                .filter(|d| d.state == "active")
+                .map(|d| {
+                    let facts = SyncFacts::read(&store, &d.device_id, false);
+                    (d.device_id.clone(), facts)
+                })
+                .collect();
             post_ctl(move |c| {
+                c.device_sync = sync;
                 c.history_loaded(&audit, &backups);
                 c.devices_loaded(devices)
             });
@@ -2224,6 +2338,15 @@ impl DevCtl {
                     confirm: self.revoke_confirm.as_deref() == Some(d.device_id.as_str()),
                     allow_control: d.allow_control,
                     allow_edit: d.allow_edit,
+                    sync: self
+                        .device_sync
+                        .get(&d.device_id)
+                        .unwrap_or(&SyncFacts::default())
+                        .row(
+                            &d.device_id,
+                            &d.label,
+                            self.sync_open.as_deref() == Some(d.device_id.as_str()),
+                        ),
                     now: crate::pages::ui_text(&now),
                     playing,
                     can_send: can_send && !now.is_empty(),
@@ -2448,7 +2571,15 @@ impl DevCtl {
                         .store()
                         .lan_outbox_summary(&h.host_id)
                         .unwrap_or_default();
-                    (h, n, waiting, s.waiting + s.paused + s.failed)
+                    let too_old = crate::account_edit::home_host(service.store()).as_deref()
+                        == Some(h.host_id.as_str())
+                        && {
+                            let caps = service.store().lan_host_caps(&h.host_id);
+                            !caps.is_empty()
+                                && !caps.iter().any(|c| c == flowy_lan::wire::CAP_SYNC_RECORDS)
+                        };
+                    let sync = SyncFacts::read(service.store(), &h.host_id, too_old);
+                    (h, n, waiting, s.waiting + s.paused + s.failed, sync)
                 })
                 .collect();
             post_ctl(move |c| c.hosts_loaded(rows));
@@ -2470,7 +2601,7 @@ impl DevCtl {
         let Some(ui) = self.ui() else { return };
         let out: Vec<HostRow> = rows
             .iter()
-            .map(|(h, n, waiting, unsent)| {
+            .map(|(h, n, waiting, unsent, sync)| {
                 let (level, status) = host_status(
                     h.stale,
                     h.refreshed_at.is_some(),
@@ -2500,6 +2631,11 @@ impl DevCtl {
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
                     unsent: self.unsent_text(&h.host_id, *unsent).as_str().into(),
                     stranded: stranded_text(h, *waiting).as_str().into(),
+                    sync: sync.row(
+                        &h.host_id,
+                        &h.label,
+                        self.sync_open.as_deref() == Some(h.host_id.as_str()),
+                    ),
                     discard_confirm: self.discard_confirm.as_deref() == Some(h.host_id.as_str()),
                 }
             })
@@ -2619,6 +2755,42 @@ impl DevCtl {
             "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur.",
             &[("n", &n.to_string())],
         )
+    }
+
+    /// Eşitleme sorularının yanıtı. `act`: 0 hayaletleri bilgisayara ekle, 1 telefondan kaldır,
+    /// 2 listeyi aç/kapat, 3 silmeleri uygula, 4 silmeleri geri çevir, 5 son silinenleri geri al.
+    fn sync_act(&mut self, peer: &str, act: i32) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        let peer = peer.to_string();
+        if act == 2 {
+            self.sync_open = (self.sync_open.as_deref() != Some(peer.as_str())).then_some(peer);
+            self.reload_devices();
+            self.reload_hosts();
+            return;
+        }
+        std::thread::spawn(move || {
+            let store = service.receiver().store();
+            let res = match act {
+                0 => store.sync_answer_ghosts(&peer, true),
+                1 => store.sync_answer_ghosts(&peer, false),
+                3 => store.sync_answer_brake(&peer, true),
+                4 => store.sync_answer_brake(&peer, false),
+                5 => store.sync_undo_deletions(&peer),
+                _ => Ok(0),
+            };
+            if let Err(e) = res {
+                crate::warn(format!("eşitleme yanıtı uygulanamadı: {e:#}"));
+            }
+            if let Some(h) = crate::lan_live::controller_handle() {
+                h.send(flowy_core::AppCommand::RefreshLiked);
+            }
+            crate::likes::lan_changed();
+            crate::lan_live::want_sync();
+            service.host().notify_catalog_changed();
+            live_changed();
+        });
     }
 
     fn ask_discard(&mut self, i: i32) {
@@ -3042,6 +3214,7 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
         "playlist_create" => crate::i18n::t("liste oluşturdu"),
         "playlist_rename" => crate::i18n::t("listeyi yeniden adlandırdı"),
         "likes_import" => crate::i18n::t("beğenilerini taşıdı"),
+        "like_sync" => crate::i18n::t("beğenileri eşitledi"),
         "playlist_delete" => crate::i18n::t("bir listeyi sildi"),
         _ => crate::i18n::t("kitaplığı düzenledi"),
     };
@@ -3171,6 +3344,8 @@ mod tests {
             host_failed: HashMap::new(),
             forget_confirm: None,
             discard_confirm: None,
+            sync_open: None,
+            device_sync: HashMap::new(),
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen: 0,
