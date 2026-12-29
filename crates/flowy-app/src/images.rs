@@ -350,6 +350,17 @@ pub const MOSAIC_PREFIX: &str = "flowy-mosaic:";
 /// Parçaların istenebileceği boyutlar (her zamanki satır, kart ve büyük kapak istekleri).
 const MOSAIC_TILE_PX: [u32; 5] = [72, 160, 256, 480, 512];
 
+/// Başlık satırının sonundaki işaret: tek parça bir sanatçı fotoğrafı, gömülü bantları atılır.
+const PHOTO_TAG: &str = " photo";
+/// Fotoğraf parçasının boyutu (sanatçı sayfasının yuvarlak resmiyle aynı önbellek girdisi).
+/// Küçük parçada ince bantlar `photo_area` eşiğinin altında kalır.
+const PHOTO_TILE_PX: u32 = 480;
+
+/// Sanatçı fotoğrafının küçük resim adresi: işaretli tek parçalık mozaik; adres boşsa boş.
+pub fn photo_key(url: &str) -> String {
+    mosaic_key(PHOTO_TILE_PX, &[url.to_string()]).replacen('\n', &format!("{PHOTO_TAG}\n"), 1)
+}
+
 /// Mozaik adresi kurar. `urls` 1 ya da 4 adres olmalı; değilse ya da bir adres boşsa,
 /// satır sonu ya da önek içeriyorsa boş döner.
 pub fn mosaic_key(tile_px: u32, urls: &[String]) -> String {
@@ -374,7 +385,8 @@ pub fn mosaic_key(tile_px: u32, urls: &[String]) -> String {
 pub fn parse_mosaic(url: &str) -> Option<(u32, Vec<&str>)> {
     let rest = url.strip_prefix(MOSAIC_PREFIX)?;
     let mut lines = rest.split('\n');
-    let px: u32 = lines.next()?.parse().ok()?;
+    let head = lines.next()?;
+    let px: u32 = head.strip_suffix(PHOTO_TAG).unwrap_or(head).parse().ok()?;
     let urls: Vec<&str> = lines.collect();
     let ok = MOSAIC_TILE_PX.contains(&px)
         && matches!(urls.len(), 1 | 4)
@@ -416,12 +428,7 @@ pub fn compose_mosaic(tiles: &[&RgbaImage], side: u32) -> RgbaImage {
 
 /// Kapak ya da mozaik: mozaikse parçalar önbellekten alınıp birleştirilir. Dört parçadan
 /// biri alınamazsa alınabilen ilk parça tek kapak olur; hiçbiri yoksa hata.
-fn fetch_art(
-    cache: &ImageCache,
-    url: &str,
-    px: u32,
-    sidebar: bool,
-) -> anyhow::Result<Arc<RgbaImage>> {
+fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
     if let Some(local) = local_cover(url, px) {
         return local;
     }
@@ -430,7 +437,7 @@ fn fetch_art(
     };
     let mut tiles = Vec::with_capacity(urls.len());
     let mut last_err = None;
-    for &u in &urls {
+    for u in urls.iter().copied() {
         match cache.get_or_fetch(u, tile_px) {
             Ok(img) => tiles.push(img),
             Err(e) => last_err = Some(e),
@@ -439,8 +446,12 @@ fn fetch_art(
     if tiles.is_empty() {
         return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("mozaik parçası yok")));
     }
-    if sidebar && urls.len() == 1 {
-        return Ok(Arc::new(sidebar_picture(&tiles[0], px)));
+    let photo = url
+        .split('\n')
+        .next()
+        .is_some_and(|h| h.ends_with(PHOTO_TAG));
+    if photo && urls.len() == 1 {
+        return Ok(Arc::new(photo_picture(&tiles[0], px)));
     }
     let refs: Vec<&RgbaImage> = if tiles.len() == 4 {
         tiles.iter().map(|t| t.as_ref()).collect()
@@ -452,7 +463,7 @@ fn fetch_art(
 
 /// Sanatçı fotoğrafı tek parçalı mozaik olarak gelir. Bantlar, kareye kırpıp
 /// küçültmeden önce kaynak çözünürlükte aranır.
-fn sidebar_picture(img: &RgbaImage, px: u32) -> RgbaImage {
+fn photo_picture(img: &RgbaImage, px: u32) -> RgbaImage {
     if let Some((x, y, w, h)) = photo_area(img) {
         let photo = image::imageops::crop_imm(img, x, y, w, h).to_image();
         return compose_mosaic(&[&photo], px);
@@ -708,7 +719,7 @@ fn card_cover(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<Rgba
     {
         return lan_now_cover(service.receiver(), url, px);
     }
-    fetch_art(cache, url, px, false)
+    fetch_art(cache, url, px)
 }
 
 /// Küçük resim yükleyici: istekler birleştirilmez, sayfa değişince (`bump`) eski sayfanın
@@ -849,7 +860,7 @@ fn run_thumbs(
             };
             let result = match &job.lan_receiver {
                 Some(receiver) => lan_now_cover(receiver, &job.url, fetch),
-                None => fetch_art(cache, &job.url, fetch, job.px == SIDE_REQUEST_PX),
+                None => fetch_art(cache, &job.url, fetch),
             };
             match result {
                 Ok(mut img) => {
@@ -1219,20 +1230,59 @@ mod tests {
         assert!(parse_mosaic("flowy-mosaic:160\nflowy-mosaic:72\nx").is_none());
     }
 
+    /// `url` önbelleğe konup `key` ile `px` boyunda istenir: ağa çıkılmaz.
+    fn fetched(img: &RgbaImage, key: impl Fn(&str) -> String, px: u32) -> Arc<RgbaImage> {
+        const URL: &str = "https://lh3.googleusercontent.com/sanatci=w480-h480";
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), MEM_LIMIT);
+        cache.put(URL, PHOTO_TILE_PX, img, false).unwrap();
+        fetch_art(&cache, &key(URL), px).unwrap()
+    }
+
+    fn cover_key(url: &str) -> String {
+        mosaic_key(PHOTO_TILE_PX, &[url.to_string()])
+    }
+
     #[test]
-    fn sidebar_removes_bands_before_the_square_is_scaled() {
+    fn an_artist_photo_loses_its_bands_and_a_cover_keeps_them() {
+        // Gerçek örneğin (1920x800: üstte 37, altta 174 px bant) ortadan kare kırpılmış hali.
         let framed = gray(
-            160,
-            160,
-            |_, y| if (12..148).contains(&y) { 150 } else { 0 },
+            480,
+            480,
+            |_, y| if (22..376).contains(&y) { 150 } else { 0 },
         );
-        let plain = gray(160, 160, |x, y| (x + y) as u8);
         for px in [48, SIDE_REQUEST_PX] {
-            let picture = sidebar_picture(&framed, px);
+            let picture = fetched(&framed, photo_key, px);
             assert_eq!(picture.dimensions(), (px, px));
             assert!(picture.pixels().all(|p| p[0] == 150));
-            assert_eq!(sidebar_picture(&plain, px), compose_mosaic(&[&plain], px));
+            // Albüm ve liste kapağının siyah çerçevesi tasarımın parçasıdır.
+            let cover = fetched(&framed, cover_key, px);
+            assert_eq!(*cover, compose_mosaic(&[&framed], px));
         }
+    }
+
+    #[test]
+    fn an_artist_photo_without_bands_or_very_small_is_only_scaled() {
+        let wide = gray(480, 270, |x, y| 60 + ((x + y) % 150) as u8);
+        // Geniş kenarın %5'i, `MIN_BAND` (8 px) altında: bant sayılmaz.
+        let thin = gray(480, 480, |_, y| if (7..473).contains(&y) { 150 } else { 0 });
+        let tiny = gray(16, 16, |_, y| if (4..12).contains(&y) { 150 } else { 0 });
+        let dot = gray(1, 1, |_, _| 90);
+        for img in [wide, thin, tiny, dot] {
+            let picture = fetched(&img, photo_key, SIDE_REQUEST_PX);
+            assert_eq!(*picture, compose_mosaic(&[&img], SIDE_REQUEST_PX));
+        }
+    }
+
+    #[test]
+    fn a_followed_artist_gets_the_photo_key_in_the_sidebar() {
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        let url = "https://lh3.googleusercontent.com/sanatci=w480-h480";
+        crate::pages::sidebar_artists::follow(&st, "UCa", "Duman", url).unwrap();
+        let (_, lists) = crate::bridge::load_sidebar(&st);
+        assert_eq!(lists[0].art_url, photo_key(url));
+        assert_eq!(parse_mosaic(&lists[0].art_url), Some((480, vec![url])));
+        assert_eq!(photo_key(""), "");
     }
 
     #[test]

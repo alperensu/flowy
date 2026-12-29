@@ -1743,7 +1743,13 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
                         }
                         let art = meta
                             .as_ref()
-                            .map(|m| side_art(&m.art_url))
+                            .map(|m| {
+                                if album {
+                                    side_art(&m.art_url)
+                                } else {
+                                    crate::images::photo_key(&m.art_url)
+                                }
+                            })
                             .unwrap_or_default();
                         let subtitle = match (&meta, album) {
                             (Some(m), true) if !m.subtitle.trim().is_empty() => {
@@ -1796,7 +1802,7 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         kind: "artist".into(),
         title: name,
         subtitle: t("Sanatçı").to_string(),
-        art_url: side_art(art),
+        art_url: crate::images::photo_key(art),
         menu_id: id.clone(),
         id,
         section: 1,
