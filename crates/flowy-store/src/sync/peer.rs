@@ -502,16 +502,7 @@ pub(crate) fn leave_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<bool>
     Ok(p.merged)
 }
 
-fn put_pending(
-    tx: &Transaction<'_>,
-    host: &str,
-    reason: &str,
-    kind: &str,
-    key: &str,
-    version: i64,
-    stamp: i64,
-    record: Option<&str>,
-) -> anyhow::Result<()> {
+fn put_pending(tx: &Transaction<'_>, host: &str, reason: &str, w: &Waiting) -> anyhow::Result<()> {
     tx.prepare_cached(
         "INSERT OR REPLACE INTO sync_pending (peer, reason, kind, key, seq, stamp, record_json, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -519,11 +510,11 @@ fn put_pending(
     .execute(params![
         host,
         reason,
-        kind,
-        key,
-        version,
-        stamp,
-        record,
+        w.kind,
+        w.key,
+        w.version,
+        w.stamp,
+        w.record,
         wall_ms() / 1000
     ])?;
     Ok(())
@@ -772,7 +763,16 @@ impl Store {
                     step.clock_warning = true;
                     if row.shared || row.origin != me.uid {
                         put_pending(
-                            &tx, host, PEND_LATE, s.kind, &s.key, row.stamp, row.stamp, None,
+                            &tx,
+                            host,
+                            PEND_LATE,
+                            &Waiting {
+                                kind: s.kind.to_string(),
+                                key: s.key.clone(),
+                                version: row.stamp,
+                                stamp: row.stamp,
+                                record: None,
+                            },
                         )?;
                     } else {
                         row.stamp = ctx.now;
@@ -798,16 +798,17 @@ impl Store {
                         && let Some(k) = kind(&rec.kind)
                         && let Some(key) = (k.to_local)(&ctx, &rec.key)
                     {
-                        let json = raw.to_string();
                         put_pending(
                             &tx,
                             host,
                             PEND_CLOCK,
-                            k.name,
-                            &key,
-                            0,
-                            rec.stamp,
-                            Some(&json),
+                            &Waiting {
+                                kind: k.name.to_string(),
+                                key: key.clone(),
+                                version: 0,
+                                stamp: rec.stamp,
+                                record: Some(raw.to_string()),
+                            },
                         )?;
                     }
                 }
@@ -1009,11 +1010,13 @@ fn first_merge_filter(
                 tx,
                 host,
                 PEND_GONE,
-                i.kind.name,
-                &i.key,
-                0,
-                i.rec.stamp,
-                None,
+                &Waiting {
+                    kind: i.kind.name.to_string(),
+                    key: i.key.clone(),
+                    version: 0,
+                    stamp: i.rec.stamp,
+                    record: None,
+                },
             )?;
             continue;
         }
@@ -1025,11 +1028,13 @@ fn first_merge_filter(
                 tx,
                 host,
                 PEND_SEEN,
-                i.kind.name,
-                &i.key,
-                0,
-                i.rec.stamp,
-                None,
+                &Waiting {
+                    kind: i.kind.name.to_string(),
+                    key: i.key.clone(),
+                    version: 0,
+                    stamp: i.rec.stamp,
+                    record: None,
+                },
             )?;
         }
         out.push(i);
@@ -1056,11 +1061,13 @@ fn ghost_filter(
                     tx,
                     host,
                     PEND_GHOST,
-                    i.kind.name,
-                    &i.key,
-                    version,
-                    i.rec.stamp,
-                    None,
+                    &Waiting {
+                        kind: i.kind.name.to_string(),
+                        key: i.key.clone(),
+                        version,
+                        stamp: i.rec.stamp,
+                        record: None,
+                    },
                 )?;
                 continue;
             }
@@ -1135,7 +1142,18 @@ fn finish_first_merge(
         if missing && was_there && !fresh.contains(&key) {
             // Bilgisayara gitmişti, artık orada yok: orada kaldırılmış olabilir. Sorulur.
             let after = gone.get(&key).copied().unwrap_or(0);
-            put_pending(tx, host, PEND_GHOST, k.name, &key, stamp, after, None)?;
+            put_pending(
+                tx,
+                host,
+                PEND_GHOST,
+                &Waiting {
+                    kind: k.name.to_string(),
+                    key: key.clone(),
+                    version: stamp,
+                    stamp: after,
+                    record: None,
+                },
+            )?;
         } else if let Some(after) = gone.get(&key).filter(|_| missing) {
             assert_live(tx, k, &key, *after)?;
         }

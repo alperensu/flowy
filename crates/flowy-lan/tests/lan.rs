@@ -5921,7 +5921,7 @@ mod record_sync {
         let receiver = LanReceiver::new(
             store.clone(),
             Arc::new(MemoryTokenStore::default()),
-            &fx._dir.path().join("offline2"),
+            fx._dir.path().join("offline2"),
             ReceiverConfig {
                 allow_loopback: true,
                 ..ReceiverConfig::default()

@@ -205,7 +205,7 @@ fn random_edits_and_broken_transfers_converge() {
             let edit = |s: &Store, rng: &mut Rng| {
                 let n = rng.below(12);
                 match rng.below(4) {
-                    0 | 1 => drop(s.like(&song(n)).unwrap()),
+                    0 | 1 => s.like(&song(n)).unwrap(),
                     2 => unlike(s, n),
                     _ => drop(s.like_new(&songs(n..n + 2)).unwrap()),
                 }
