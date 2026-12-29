@@ -31,7 +31,7 @@ mod harness {
                 text: "Bir";
                 selected: root.selected == 0;
                 liquid: true;
-                gliding: pill.moving;
+                glide: pill.stage;
                 place(s, x, y, w, h) => { pill.place(s, x, y, w, h); }
             }
             b := Chip {
@@ -39,7 +39,7 @@ mod harness {
                 text: "İki";
                 selected: root.selected == 1;
                 liquid: true;
-                gliding: pill.moving;
+                glide: pill.stage;
                 place(s, x, y, w, h) => { pill.place(s, x, y, w, h); }
             }
         }

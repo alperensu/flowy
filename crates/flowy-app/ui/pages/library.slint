@@ -321,7 +321,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Tümü");
                     selected: LibraryState.filter == 0;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(0); }
                 }
@@ -329,7 +329,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Listeler");
                     selected: LibraryState.filter == 1;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
                 }
@@ -337,7 +337,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Sanatçılar");
                     selected: LibraryState.filter == 2;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
                 }
@@ -345,7 +345,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Albümler");
                     selected: LibraryState.filter == 3;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
                 }
@@ -353,7 +353,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("İndirilenler");
                     selected: LibraryState.filter == 4;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
                 }
@@ -361,7 +361,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Etiketler");
                     selected: LibraryState.filter == 5;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
                 }
@@ -369,7 +369,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Cihazlarımdan");
                     selected: LibraryState.filter == 6;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
                 }
@@ -384,7 +384,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Son çalınanlar");
                     selected: LibraryState.sort == 0;
                     liquid: true;
-                    gliding: sort-pill.moving;
+                    glide: sort-pill.stage;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(0); }
                 }
@@ -392,7 +392,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Alfabetik");
                     selected: LibraryState.sort == 1;
                     liquid: true;
-                    gliding: sort-pill.moving;
+                    glide: sort-pill.stage;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(1); }
                 }
@@ -400,7 +400,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Oluşturulma");
                     selected: LibraryState.sort == 2;
                     liquid: true;
-                    gliding: sort-pill.moving;
+                    glide: sort-pill.stage;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(2); }
                 }
@@ -408,7 +408,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Oluşturan");
                     selected: LibraryState.sort == 3;
                     liquid: true;
-                    gliding: sort-pill.moving;
+                    glide: sort-pill.stage;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(3); }
                 }
@@ -416,7 +416,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Özel sıra");
                     selected: LibraryState.sort == 4;
                     liquid: true;
-                    gliding: sort-pill.moving;
+                    glide: sort-pill.stage;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(4); }
                 }
@@ -478,7 +478,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Tümü");
                     selected: LibraryState.filter == 0;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(0); }
                 }
@@ -486,7 +486,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Listeler");
                     selected: LibraryState.filter == 1;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
                 }
@@ -494,7 +494,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Sanatçılar");
                     selected: LibraryState.filter == 2;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
                 }
@@ -502,7 +502,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Albümler");
                     selected: LibraryState.filter == 3;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
                 }
@@ -510,7 +510,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("İndirilenler");
                     selected: LibraryState.filter == 4;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
                 }
@@ -518,7 +518,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Etiketler");
                     selected: LibraryState.filter == 5;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
                 }
@@ -526,7 +526,7 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Cihazlarımdan");
                     selected: LibraryState.filter == 6;
                     liquid: true;
-                    gliding: filter-pill.moving;
+                    glide: filter-pill.stage;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
                 }
@@ -644,7 +644,7 @@ export component LibraryPage inherits Rectangle {
                 text: label;
                 selected: LibraryState.density == i;
                 liquid: true;
-                gliding: density-pill.moving;
+                glide: density-pill.stage;
                 place(s, x, y, w, h) => { density-pill.place(s, x, y, w, h); }
                 clicked => { LibraryState.density = i; LibraryState.density-committed(i); }
             }

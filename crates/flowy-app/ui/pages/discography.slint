@@ -111,7 +111,8 @@ export component FilterChip inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     // Akışkan seçim grubu (`LiquidPill`).
-    in property <bool> gliding;
+    in property <int> glide;
+    changed glide => { if root.selected && root.glide == 2 { root.place(true, face.absolute-position.x, face.absolute-position.y, face.width, face.height); } }
     callback place(bool, length, length, length, length);
     changed selected => { root.place(root.selected, face.absolute-position.x, face.absolute-position.y, face.width, face.height); }
     height: Phone.active ? 44px : 32px;
@@ -124,7 +125,7 @@ export component FilterChip inherits Rectangle {
     face := Rectangle {
         height: Phone.active ? 36px : 32px;
         border-radius: Theme.chip-radius(self.height);
-        background: root.selected ? (root.gliding ? transparent : Theme.text) : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
+        background: root.selected ? (root.glide > 0 ? transparent : Theme.text) : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
         animate background { duration: Motion.instant; easing: Motion.ease; }
         label := Text {
             text: root.text;
@@ -149,28 +150,28 @@ export component FilterChip inherits Rectangle {
 export component ReleaseChips inherits HorizontalLayout {
     in property <int> selected;
     callback pick(int);
-    in property <bool> gliding;
+    in property <int> glide;
     callback place(bool, length, length, length, length);
     spacing: 8px;
     alignment: start;
     FilterChip {
         text: @tr("Tümü");
         selected: root.selected == 0;
-        gliding: root.gliding;
+        glide: root.glide;
         place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(0); }
     }
     if DiscoState.album-count > 0 || root.selected == 1: FilterChip {
         text: @tr("Albümler");
         selected: root.selected == 1;
-        gliding: root.gliding;
+        glide: root.glide;
         place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(1); }
     }
     if DiscoState.single-count > 0 || root.selected == 2: FilterChip {
         text: @tr("Single ve EP'ler");
         selected: root.selected == 2;
-        gliding: root.gliding;
+        glide: root.glide;
         place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(2); }
     }
@@ -625,7 +626,7 @@ export component DiscographyPage inherits Rectangle {
                     padding-right: root.edge;
                     spacing: 8px;
                     ReleaseChips {
-                        gliding: release-pill.moving;
+                        glide: release-pill.stage;
                         place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
                         selected: DiscoState.filter;
                         pick(i) => { root.pick-filter(i); }
@@ -693,14 +694,14 @@ export component DiscographyPage inherits Rectangle {
                 height: 32px;
                 spacing: 8px;
                 ReleaseChips {
-                    gliding: release-pill.moving;
+                    glide: release-pill.stage;
                     place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
                     selected: DiscoState.filter;
                     pick(i) => { root.pick-filter(i); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 for s[i] in root.sorts: FilterChip {
-                    gliding: sort-pill.moving;
+                    glide: sort-pill.stage;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     text: s;
                     selected: DiscoState.sort == i;

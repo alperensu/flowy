@@ -179,12 +179,13 @@ component NavItem inherits Rectangle {
     callback clicked;
     callback step(int);
     // Akışkan seçim grubu (`LiquidPill`).
-    in property <bool> gliding;
+    in property <int> glide;
+    changed glide => { if root.selected && root.glide == 2 { root.place(true, root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
     callback place(bool, length, length, length, length);
     changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     height: 36px;
     border-radius: Theme.corner(8px);
-    background: root.selected ? (root.gliding ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
+    background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
     animate background { duration: Motion.instant; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
@@ -917,7 +918,7 @@ export component SettingsPage inherits Rectangle {
                         for c[i] in root.cats: NavItem {
                             text: c;
                             selected: !root.searching && SettingsState.category == i;
-                            gliding: nav-pill.moving;
+                            glide: nav-pill.stage;
                             place(s, x, y, w, h) => { nav-pill.place(s, x, y, w, h); }
                             clicked => {
                                 if SettingsState.query != "" {

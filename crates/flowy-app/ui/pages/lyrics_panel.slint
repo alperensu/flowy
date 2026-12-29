@@ -333,7 +333,7 @@ export component LyricsPanel inherits Rectangle {
                 horizontal-stretch: 1;
                 selected: NowState.panel-tab == i;
                 liquid: true;
-                gliding: tabs-pill.moving;
+                glide: tabs-pill.stage;
                 place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                 clicked => { NowState.panel-tab = i; }
             }

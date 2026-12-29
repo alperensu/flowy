@@ -163,7 +163,8 @@ export component Chip inherits Rectangle {
     callback clicked;
     // Akışkan seçim grubu (`LiquidPill`): hap giderken seçili zemini o çizer.
     in property <bool> liquid;
-    in property <bool> gliding;
+    in property <int> glide;
+    changed glide => { if root.selected && root.glide == 2 { root.place(true, root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
     callback place(bool, length, length, length, length);
     changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
 
@@ -171,7 +172,7 @@ export component Chip inherits Rectangle {
     height: 32px;
     min-width: label.preferred-width + 28px;
     border-radius: Theme.chip-radius(self.height);
-    background: root.selected ? (root.gliding ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+    background: root.selected ? (root.glide > 0 ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
     animate background { duration: Phone.active && !root.liquid ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;

@@ -374,7 +374,7 @@ export component SearchPage inherits Rectangle {
                     text: @tr("Tümü");
                     selected: SearchState.tab == 5;
                     liquid: true;
-                    gliding: tabs-pill.moving;
+                    glide: tabs-pill.stage;
                     place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 5; }
                 }
@@ -382,7 +382,7 @@ export component SearchPage inherits Rectangle {
                     text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
                     liquid: true;
-                    gliding: tabs-pill.moving;
+                    glide: tabs-pill.stage;
                     place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 0; }
                 }
@@ -390,7 +390,7 @@ export component SearchPage inherits Rectangle {
                     text: @tr("Sanatçılar") + " " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
                     liquid: true;
-                    gliding: tabs-pill.moving;
+                    glide: tabs-pill.stage;
                     place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 1; }
                 }
@@ -398,7 +398,7 @@ export component SearchPage inherits Rectangle {
                     text: @tr("Albümler") + " " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
                     liquid: true;
-                    gliding: tabs-pill.moving;
+                    glide: tabs-pill.stage;
                     place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 2; }
                 }
@@ -406,7 +406,7 @@ export component SearchPage inherits Rectangle {
                     text: @tr("Listeler") + " " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
                     liquid: true;
-                    gliding: tabs-pill.moving;
+                    glide: tabs-pill.stage;
                     place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 3; }
                 }
@@ -418,7 +418,7 @@ export component SearchPage inherits Rectangle {
                     text: @tr("Yerel") + " " + SearchState.local-count;
                     selected: SearchState.tab == 4;
                     liquid: true;
-                    gliding: tabs-pill.moving;
+                    glide: tabs-pill.stage;
                     place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 4; }
                 }

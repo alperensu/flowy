@@ -653,7 +653,7 @@ export component ArtistPage inherits Rectangle {
                     }
                 }
                 ReleaseChips {
-                    gliding: release-pill.moving;
+                    glide: release-pill.stage;
                     place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
                     selected: DiscoState.preview-filter;
                     pick(i) => {

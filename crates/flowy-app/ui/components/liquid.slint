@@ -18,6 +18,9 @@ export component LiquidPill inherits Rectangle {
     // Kenar çubuğu: soldaki vurgu çubuğu da hapla birlikte gider.
     in property <bool> bar;
     out property <bool> moving: root.phase > 0;
+    // Öğelere verilir (`glide`): 2 olunca seçili öğe yerini yeniden bildirir. Seçimle birlikte
+    // görünen ya da kaybolan komşular yerleşime bir kare sonra girer.
+    out property <int> stage: root.phase;
     out property <length> pill-x: pill.x;
     out property <length> pill-y: pill.y;
     out property <length> pill-width: pill.width;
@@ -29,6 +32,9 @@ export component LiquidPill inherits Rectangle {
     property <bool> has-to;
     property <bool> right: true;
     property <bool> down: true;
+    // Uzak atlamalarda taşma yok: yaylanma yolla büyür ve grubun dışına çıkar.
+    property <bool> far-x;
+    property <bool> far-y;
     property <length> from-l;
     property <length> from-t;
     property <length> from-r;
@@ -40,14 +46,14 @@ export component LiquidPill inherits Rectangle {
 
     property <duration> lead: root.phase == 2 ? Motion.liquid-lead(root.span) : 0ms;
     property <duration> trail: root.phase == 2 ? Motion.liquid-trail(root.span) : 0ms;
-    property <length> edge-l: root.phase == 2 ? root.to-l : root.from-l;
-    property <length> edge-r: root.phase == 2 ? root.to-r : root.from-r;
-    property <length> edge-t: root.phase == 2 ? root.to-t : root.from-t;
-    property <length> edge-b: root.phase == 2 ? root.to-b : root.from-b;
-    animate edge-l { duration: root.right ? root.trail : root.lead; easing: root.right ? Motion.ease : Motion.spring; }
-    animate edge-r { duration: root.right ? root.lead : root.trail; easing: root.right ? Motion.spring : Motion.ease; }
-    animate edge-t { duration: root.down ? root.trail : root.lead; easing: root.down ? Motion.ease : Motion.spring; }
-    animate edge-b { duration: root.down ? root.lead : root.trail; easing: root.down ? Motion.spring : Motion.ease; }
+    property <length> edge-l: root.phase == 1 ? root.from-l : root.to-l;
+    property <length> edge-r: root.phase == 1 ? root.from-r : root.to-r;
+    property <length> edge-t: root.phase == 1 ? root.from-t : root.to-t;
+    property <length> edge-b: root.phase == 1 ? root.from-b : root.to-b;
+    animate edge-l { duration: root.right ? root.trail : root.lead; easing: root.right ? Motion.ease : root.far-x ? Motion.ease : Motion.spring; }
+    animate edge-r { duration: root.right ? root.lead : root.trail; easing: root.right ? root.far-x ? Motion.ease : Motion.spring : Motion.ease; }
+    animate edge-t { duration: root.down ? root.trail : root.lead; easing: root.down ? Motion.ease : root.far-y ? Motion.ease : Motion.spring; }
+    animate edge-b { duration: root.down ? root.lead : root.trail; easing: root.down ? root.far-y ? Motion.ease : Motion.spring : Motion.ease; }
 
     // `selected` false: seçimi yitiren öğe (çıkış yeri); true: seçilen öğe (varış yeri).
     public function place(selected: bool, ax: length, ay: length, w: length, h: length) {
@@ -57,8 +63,11 @@ export component LiquidPill inherits Rectangle {
         let l = ax - root.absolute-position.x;
         let t = ay - root.absolute-position.y;
         if selected {
-            root.right = l + w / 2 >= (root.phase == 2 ? root.to-l + root.to-r : root.from-l + root.from-r) / 2;
-            root.down = t + h / 2 >= (root.phase == 2 ? root.to-t + root.to-b : root.from-t + root.from-b) / 2;
+            // Yerini yeniden bildiren aynı öğe yönü değiştirmez.
+            if root.phase != 2 || abs(l - root.to-l) > w / 2 || abs(t - root.to-t) > h / 2 {
+                root.right = l + w / 2 >= (root.from-l + root.from-r) / 2;
+                root.down = t + h / 2 >= (root.from-t + root.from-b) / 2;
+            }
             root.to-l = l;
             root.to-t = t;
             root.to-r = l + w;
@@ -78,6 +87,10 @@ export component LiquidPill inherits Rectangle {
                 root.right = root.to-l + root.to-r >= root.from-l + root.from-r;
                 root.down = root.to-t + root.to-b >= root.from-t + root.from-b;
             }
+        }
+        if root.has-from && root.has-to {
+            root.far-x = abs(root.to-l + root.to-r - root.from-l - root.from-r) > 4 * (root.to-r - root.to-l);
+            root.far-y = abs(root.to-t + root.to-b - root.from-t - root.from-b) > 4 * (root.to-b - root.to-t);
         }
         if root.phase == 0 && root.has-from && root.has-to {
             root.phase = 1;

@@ -19,7 +19,8 @@ component NavItem inherits Rectangle {
     in property <bool> compact;
     callback clicked;
     // Akışkan seçim grubu (`LiquidPill`).
-    in property <bool> gliding;
+    in property <int> glide;
+    changed glide => { if root.active && root.glide == 2 { root.place(true, root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
     callback place(bool, length, length, length, length);
     changed active => { root.place(root.active, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     out property <bool> hovered: ta.has-hover;
@@ -33,7 +34,7 @@ component NavItem inherits Rectangle {
 
     height: 36px;
     border-radius: Theme.corner(10px);
-    background: root.active ? (root.gliding ? transparent : Theme.pressed) : (ta.has-hover ? Theme.hover : transparent);
+    background: root.active ? (root.glide > 0 ? transparent : Theme.pressed) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.label;
@@ -44,7 +45,7 @@ component NavItem inherits Rectangle {
         x: 0px;
         width: 3px;
         height: root.active ? 16px : 0px;
-        visible: !root.gliding;
+        visible: root.glide == 0;
         border-radius: Theme.corner(1.5px);
         background: Theme.control-fill;
         animate height { duration: Motion.sidebar; easing: Motion.ease; }
@@ -452,7 +453,7 @@ export component Sidebar inherits GlassPanel {
             label: @tr("Ana sayfa");
             compact: root.compact;
             active: AppState.page == Page.home;
-            gliding: side-pill.moving;
+            glide: side-pill.stage;
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.home, ""); }
         }
@@ -461,7 +462,7 @@ export component Sidebar inherits GlassPanel {
             label: @tr("Ara");
             compact: root.compact;
             active: AppState.page == Page.search;
-            gliding: side-pill.moving;
+            glide: side-pill.stage;
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.search, ""); }
         }
@@ -470,7 +471,7 @@ export component Sidebar inherits GlassPanel {
             label: @tr("Kütüphane");
             compact: root.compact;
             active: AppState.page == Page.library;
-            gliding: side-pill.moving;
+            glide: side-pill.stage;
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.library, ""); }
         }
@@ -480,7 +481,7 @@ export component Sidebar inherits GlassPanel {
             label: @tr("İstatistikler");
             compact: root.compact;
             active: AppState.page == Page.statistics;
-            gliding: side-pill.moving;
+            glide: side-pill.stage;
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.statistics, ""); }
         }
@@ -573,7 +574,7 @@ export component Sidebar inherits GlassPanel {
             label: @tr("Ayarlar");
             compact: root.compact;
             active: AppState.page == Page.settings;
-            gliding: side-pill.moving;
+            glide: side-pill.stage;
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.settings, ""); }
         }
