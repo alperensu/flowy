@@ -1699,7 +1699,8 @@ impl PagesCtl {
                 let sent = if sticky {
                     t.request_sticky(&k.0, k.1)
                 } else {
-                    t.request(&k.0, k.1)
+                    let online = !self.handle.as_ref().is_some_and(|h| h.known_offline());
+                    t.request_with_network(&k.0, k.1, online)
                 };
                 if sent {
                     self.pending.insert(k);
@@ -1755,7 +1756,9 @@ impl PagesCtl {
         }
         let Some(buf) = res.buffer else { return };
         let img = Image::from_rgba8(buf);
-        self.art.put(k.clone(), img.clone());
+        if !res.fallback {
+            self.art.put(k.clone(), img.clone());
+        }
         self.apply_art(&k.0, k.1, &img, res.accent);
     }
 
@@ -1959,7 +1962,7 @@ impl PagesCtl {
         }
         let same = route == self.route;
         if self.route.0 == Page::Artist {
-            self.artist_leave(same);
+            self.artist_leave(same, view);
         }
         let prev = std::mem::replace(&mut self.route, route.clone());
         if !same {

@@ -380,13 +380,12 @@ impl ImageCache {
             .put(key.to_string(), img.clone());
     }
 
-    /// Memory first, then disk (`sha256(url)_size.webp`), then network.
-    /// The image is downscaled to fit `size_px` (never upscaled).
-    pub fn get_or_fetch(&self, url: &str, size_px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+    /// Reads only memory and disk, including pinned copies, with the same URL checks as fetch.
+    pub fn get_cached(&self, url: &str, size_px: u32) -> anyhow::Result<Option<Arc<RgbaImage>>> {
         self.check(url)?;
         let stem = Self::file_stem(url, &size_px.to_string());
         if let Some(img) = self.mem_get(&stem) {
-            return Ok(img);
+            return Ok(Some(img));
         }
         let path = self.dir.join(format!("{stem}.webp"));
         if let Some(img) = self
@@ -395,6 +394,15 @@ impl ImageCache {
         {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
+            return Ok(Some(img));
+        }
+        Ok(None)
+    }
+
+    /// Memory first, then disk (`sha256(url)_size.webp`), then network.
+    /// The image is downscaled to fit `size_px` (never upscaled).
+    pub fn get_or_fetch(&self, url: &str, size_px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+        if let Some(img) = self.get_cached(url, size_px)? {
             return Ok(img);
         }
         if self.recently_failed(url) {
@@ -407,7 +415,8 @@ impl ImageCache {
                 return Err(e);
             }
         };
-        self.store_disk(&path, &img);
+        let stem = Self::file_stem(url, &size_px.to_string());
+        self.store_disk(&self.dir.join(format!("{stem}.webp")), &img);
         self.mem_put(&stem, &img);
         Ok(img)
     }
