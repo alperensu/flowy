@@ -578,6 +578,9 @@ impl Mini {
         let from = main.global::<Settings>();
         let to = self.ui.global::<Settings>();
         to.set_light_theme(from.get_light_theme());
+        self.ui
+            .global::<crate::Theme>()
+            .set_kind(main.global::<crate::Theme>().get_kind());
         to.set_light_mode(from.get_light_mode());
         to.set_motion_level(from.get_motion_level());
         to.set_text_scale(from.get_text_scale());

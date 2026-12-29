@@ -107,6 +107,8 @@ export global Animations {
 }
 
 export global Theme {
+    // Rust: 0 Klasik, 1 Plakçı, 2 Sinema, 3 Hi-Fi, 4 Afiş, 5 Jöle.
+    in-out property <int> kind: 0;
     // Etkin saydamlık: ayar açık ve hafif mod kapalı.
     out property <bool> transparency: Settings.transparency && !Settings.light-mode && !Settings.light-theme;
     // Hafif mod: pahalı çizim ilkelleri (yuvarlak kırpma, gölge, ölçek) kapanır; kapaklar

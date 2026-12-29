@@ -27,7 +27,7 @@ pub fn read(store: &Store, snap: &Snapshot) -> Value {
             Preset::Smooth => "smooth",
             Preset::Custom => "custom",
         },
-        "theme": match display.theme {
+        "theme": match display.mode() {
             ThemeMode::Dark => "dark",
             ThemeMode::Light => "light",
             ThemeMode::System => "system",

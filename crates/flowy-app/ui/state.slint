@@ -1003,7 +1003,12 @@ export global AudioState {
 }
 
 export global SettingsState {
+    // Klasik ayrı tutulur; diğer kiplerin sırası Theme.kind ile aynıdır (1–5).
+    in-out property <int> saved-theme-kind;
+    in-out property <int> classic-mode;
+    in-out property <[int]> theme-modes: [0, 0, 1, 1, 1];
     in-out property <int> theme-mode;
+    callback select-theme(int);
     in-out property <int> transition-style;
     in-out property <bool> stagger-rows: true;
     in-out property <bool> ambient-background: true;

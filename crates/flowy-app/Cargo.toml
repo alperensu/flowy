@@ -15,6 +15,8 @@ path = "src/main.rs"
 [features]
 # Yalnız ölçüm: sentetik kaydırma/sayfa değiştirme kancası. Dağıtımda kapalıdır.
 perf-probe = []
+# Yalnız geliştirme: kullanıcı arayüzünde tema seçicisi yok.
+theme-preview = []
 
 [dependencies]
 anyhow.workspace = true

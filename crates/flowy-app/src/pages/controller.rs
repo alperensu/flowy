@@ -8471,6 +8471,15 @@ fn wire(ui: &AppWindow) {
     st.set_preset_memory(std::rc::Rc::new(slint::VecModel::from(hints)).into());
     st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
     st.on_transfer_settings(|export| with_pages(|p| p.transfer_settings(export)));
+    #[cfg(feature = "theme-preview")]
+    st.on_select_theme(|kind| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let prefs = crate::display_prefs::DisplayPrefs::switch(&ui, kind);
+                p.persist(crate::display_prefs::KEY, prefs);
+            }
+        });
+    });
     st.on_display_changed(|| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
