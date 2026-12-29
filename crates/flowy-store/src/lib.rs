@@ -3,6 +3,7 @@
 mod alternatives;
 mod audio_cache;
 mod auto_download;
+mod auto_lists;
 mod cache;
 mod chords;
 mod downloads;
@@ -45,6 +46,7 @@ pub use audio_cache::{
     DOWNLOADS_QUALITY_KEY,
 };
 pub use auto_download::*;
+pub use auto_lists::{Excluded, SNOOZE_SECS, SongHistory, StoredList};
 pub use downloads::{
     Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
     LOCAL_COLLECTION_PREFIX,

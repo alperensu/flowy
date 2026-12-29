@@ -105,6 +105,9 @@ impl Store {
             tx.execute("DELETE FROM plays", [])?;
             // What was picked in searches is listening history too.
             tx.execute("DELETE FROM search_choices", [])?;
+            // Generated lists are made of it as well.
+            tx.execute("DELETE FROM gen_lists", [])?;
+            tx.execute("DELETE FROM gen_release_seen", [])?;
             // Cache metadata left without a complete file (an interrupted prefetch) goes too.
             tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
             tx.execute(

@@ -414,6 +414,21 @@ const ENSURED_INDEXES: &[&str] = &[
 /// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
 /// alter it, never re-create it.
 const ENSURED_TABLES: &[&str] = &[
+    // Automatic playlists (`auto_lists.rs`): the 30-day snooze of a song, one snapshot per list
+    // and period, and the releases already seen of an artist.
+    "CREATE TABLE IF NOT EXISTS rec_snoozed (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, until INTEGER NOT NULL,
+        json TEXT NOT NULL, PRIMARY KEY(provider, track_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS gen_lists (
+        list_id TEXT NOT NULL, period INTEGER NOT NULL, nonce INTEGER NOT NULL,
+        state TEXT NOT NULL, generated_at INTEGER, attempted_at INTEGER NOT NULL,
+        content TEXT NOT NULL, PRIMARY KEY(list_id, period)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS gen_release_seen (
+        artist_id TEXT NOT NULL, release_id TEXT NOT NULL, first_seen INTEGER NOT NULL,
+        PRIMARY KEY(artist_id, release_id)
+    ) WITHOUT ROWID;",
     // What the phone knows about a song and a computer beyond the computer's list and the outbox:
     // a like of it was sent there, and `hidden`, it was unliked here without the computer taking
     // that (rules: "notes" in `lan_outbox`); `hidden_from`: until
@@ -1067,6 +1082,11 @@ fn backfill_collection_flags(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
         [FLAGS_BACKFILLED_KEY],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn migration_count() -> usize {
+    MIGRATIONS.len()
 }
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

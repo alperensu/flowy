@@ -67,7 +67,8 @@ impl Store {
         Ok(())
     }
 
-    /// `provider:id` keys of the tracks blocked from recommendations.
+    /// `provider:id` keys of the tracks blocked from recommendations, for good ("Bunu önerme")
+    /// or for now (snoozed).
     pub fn blocked_recommendations(&self) -> anyhow::Result<HashSet<String>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT provider, track_id FROM rec_blocked")?;
@@ -78,7 +79,11 @@ impl Store {
                 r.get::<_, String>(1)?
             ))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut keys: HashSet<String> = rows.collect::<Result<_, _>>()?;
+        drop(stmt);
+        drop(conn);
+        keys.extend(self.snoozed_keys()?);
+        Ok(keys)
     }
 }
 

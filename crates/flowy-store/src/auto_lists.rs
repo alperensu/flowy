@@ -1,0 +1,529 @@
+//! Data behind the automatic playlists: the listening history they are built from, the generated
+//! lists (one snapshot per list and period), the 30-day snooze of a song and the releases already
+//! seen of an artist. Tables are in `ENSURED_TABLES`, so older releases still open the database.
+//! Everything stays on this device; private-session plays are never recorded, so none appear here.
+
+use std::collections::{HashMap, HashSet};
+
+use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
+use rusqlite::{OptionalExtension, params};
+
+use crate::Store;
+use crate::home::HISTORY_CLEARED_AT_KEY;
+use crate::library::track_from_json;
+use crate::listening::artists_from_json;
+
+/// How long a snoozed song is not recommended.
+pub const SNOOZE_SECS: i64 = 30 * 86_400;
+/// A listen skipped before this much was heard keeps the song out of generated lists.
+const EARLY_SKIP_MS: i64 = 30_000;
+/// Releases remembered per artist; the oldest sightings go first.
+const MAX_SEEN_PER_ARTIST: i64 = 500;
+
+/// One song of the listening history with everything list generation needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SongHistory {
+    /// From the newest listen; without artwork until [`Store::fill_tracks`].
+    pub track: Track,
+    /// Counted listens that may steer taste: start (unix ms) and the UTC offset then (minutes).
+    pub counted: Vec<(i64, i32)>,
+    /// Start of the newest listen of any kind.
+    pub last_ms: i64,
+    /// The newest listen was skipped before 30 seconds.
+    pub skipped: bool,
+}
+
+/// Songs that must not be recommended: blocked from playing, "Bunu önerme" and snoozed.
+#[derive(Debug, Clone, Default)]
+pub struct Excluded {
+    /// `provider:id` keys.
+    pub keys: HashSet<String>,
+    /// The excluded songs whose metadata is known, to catch other versions of them.
+    pub tracks: Vec<Track>,
+}
+
+/// A stored snapshot of a generated list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredList {
+    pub list_id: String,
+    /// Ordinal of the local calendar period the snapshot belongs to.
+    pub period: i64,
+    /// Counts the user's "refresh" requests within the period.
+    pub nonce: u32,
+    /// The last refresh failed; `content` is still the last good one.
+    pub failed: bool,
+    /// Unix ms of the last successful refresh; `None`: never.
+    pub generated_at_ms: Option<i64>,
+    pub attempted_at_ms: i64,
+    /// JSON owned by `flowy-core`; empty before the first successful refresh.
+    pub content: String,
+}
+
+fn list_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredList> {
+    Ok(StoredList {
+        list_id: row.get(0)?,
+        period: row.get(1)?,
+        nonce: row.get(2)?,
+        failed: row.get::<_, String>(3)? == "failed",
+        generated_at_ms: row.get(4)?,
+        attempted_at_ms: row.get(5)?,
+        content: row.get(6)?,
+    })
+}
+
+const LIST_COLUMNS: &str = "list_id, period, nonce, state, generated_at, attempted_at, content";
+
+impl Store {
+    /// Keeps a song out of every recommendation for [`SNOOZE_SECS`]. It stays playable.
+    pub fn snooze_track(&self, track: &Track) -> anyhow::Result<()> {
+        let now = self.now();
+        let conn = self.conn();
+        conn.execute("DELETE FROM rec_snoozed WHERE until <= ?1", [now])?;
+        conn.execute(
+            "INSERT INTO rec_snoozed (provider, track_id, until, json) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(provider, track_id) DO UPDATE SET until = excluded.until,
+                 json = excluded.json",
+            params![
+                track.provider,
+                track.id,
+                now.saturating_add(SNOOZE_SECS),
+                serde_json::to_string(track)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn unsnooze_track(&self, provider: &str, id: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "DELETE FROM rec_snoozed WHERE provider = ?1 AND track_id = ?2",
+            params![provider, id],
+        )?;
+        Ok(())
+    }
+
+    /// Songs snoozed now with the unix second each one returns, newest snooze first.
+    pub fn snoozed_tracks(&self) -> anyhow::Result<Vec<(Track, i64)>> {
+        let now = self.now();
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT json, until FROM rec_snoozed WHERE until > ?1
+             ORDER BY until DESC, provider, track_id",
+        )?;
+        let rows = stmt.query_map([now], |r| Ok((track_from_json(r.get(0)?)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `provider:id` keys of the songs snoozed now.
+    pub(crate) fn snoozed_keys(&self) -> anyhow::Result<HashSet<String>> {
+        let now = self.now();
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT provider, track_id FROM rec_snoozed WHERE until > ?1")?;
+        let rows = stmt.query_map([now], |r| {
+            Ok(format!(
+                "{}:{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Everything that must not be recommended.
+    pub fn excluded_from_recommendations(&self) -> anyhow::Result<Excluded> {
+        let mut out = Excluded {
+            keys: self.blocked_recommendations()?,
+            tracks: self.blocked_tracks()?,
+        };
+        out.tracks
+            .extend(self.snoozed_tracks()?.into_iter().map(|(t, _)| t));
+        out.keys.extend(
+            out.tracks
+                .iter()
+                .map(|t| format!("{}:{}", t.provider, t.id)),
+        );
+        Ok(out)
+    }
+
+    /// The listening history per song, oldest listen first inside each song, songs in
+    /// `provider`, `id` order. Listens from before "Dinleme geçmişini temizle" are left out.
+    pub fn song_history(&self) -> anyhow::Result<Vec<SongHistory>> {
+        let cleared: i64 = self.get(HISTORY_CLEARED_AT_KEY).unwrap_or(0);
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT provider, track_id, title, artists_json, album_id, album_name, duration_ms,
+                    started_at, counted, ended_reason, listened_ms, utc_offset_min, taste_off
+             FROM listen_events WHERE started_at >= ?1
+             ORDER BY provider, track_id, started_at, id",
+        )?;
+        let mut rows = stmt.query([cleared])?;
+        let mut out: Vec<SongHistory> = Vec::new();
+        // Metadata columns of the newest row of the current song, parsed once per song.
+        let mut artists = String::new();
+        while let Some(r) = rows.next()? {
+            let provider = r.get_ref(0)?.as_str()?;
+            let id = r.get_ref(1)?.as_str()?;
+            if !out
+                .last()
+                .is_some_and(|s| s.track.provider == provider && s.track.id == id)
+            {
+                finish_song(&mut out, &artists);
+                out.push(SongHistory {
+                    track: Track {
+                        provider: provider.to_string(),
+                        id: id.to_string(),
+                        title: String::new(),
+                        artists: Vec::new(),
+                        album: None,
+                        duration_ms: None,
+                        thumbnails: Vec::new(),
+                        explicit: false,
+                        view_count: None,
+                    },
+                    counted: Vec::new(),
+                    last_ms: 0,
+                    skipped: false,
+                });
+            }
+            let Some(song) = out.last_mut() else { continue };
+            let title = r.get_ref(2)?.as_str()?;
+            if song.track.title != title {
+                song.track.title = title.to_string();
+            }
+            artists.clear();
+            artists.push_str(r.get_ref(3)?.as_str()?);
+            let album_id: Option<String> = r.get(4)?;
+            let album_name: Option<String> = r.get(5)?;
+            song.track.album = (album_id.is_some() || album_name.is_some()).then(|| AlbumRef {
+                id: album_id.unwrap_or_default(),
+                name: album_name.unwrap_or_default(),
+            });
+            song.track.duration_ms = r.get::<_, Option<i64>>(6)?.map(|d| d.max(0) as u64);
+            let started: i64 = r.get(7)?;
+            let counted: bool = r.get(8)?;
+            song.last_ms = started;
+            song.skipped = !counted
+                && r.get_ref(9)?.as_str()? == "skipped"
+                && r.get::<_, i64>(10)? < EARLY_SKIP_MS;
+            if counted && !r.get::<_, bool>(12)? {
+                song.counted.push((started, r.get(11)?));
+            }
+        }
+        finish_song(&mut out, &artists);
+        Ok(out)
+    }
+
+    /// Counted listens that may steer taste, since the history was last cleared.
+    pub fn counted_listens(&self) -> anyhow::Result<usize> {
+        let cleared: i64 = self.get(HISTORY_CLEARED_AT_KEY).unwrap_or(0);
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM listen_events
+             WHERE counted = 1 AND taste_off = 0 AND started_at >= ?1",
+            [cleared],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
+    /// Replaces each track by the full stored one (artwork, explicit flag) where a play or a
+    /// like of it is kept.
+    pub fn fill_tracks(&self, tracks: &mut [Track]) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT json FROM (
+                 SELECT json, 0 AS src, at, seq FROM plays WHERE provider = ?1 AND id = ?2
+                 UNION ALL
+                 SELECT json, 1, liked_at, seq FROM liked WHERE provider = ?1 AND id = ?2
+             ) ORDER BY src, at DESC, seq DESC LIMIT 1",
+        )?;
+        for track in tracks {
+            let json: Option<String> = stmt
+                .query_row(params![track.provider, track.id], |r| r.get(0))
+                .optional()?;
+            if let Some(full) = json.and_then(|j| track_from_json(j).ok()) {
+                *track = full;
+            }
+        }
+        Ok(())
+    }
+
+    /// The newest snapshot of every list, in list id order.
+    pub fn latest_generated_lists(&self) -> anyhow::Result<Vec<StoredList>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {LIST_COLUMNS} FROM gen_lists g
+             WHERE period = (SELECT MAX(period) FROM gen_lists x WHERE x.list_id = g.list_id)
+             ORDER BY list_id"
+        ))?;
+        let rows = stmt.query_map([], list_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every kept snapshot of one list, newest period first.
+    pub fn generated_list_history(&self, list_id: &str) -> anyhow::Result<Vec<StoredList>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {LIST_COLUMNS} FROM gen_lists WHERE list_id = ?1 ORDER BY period DESC"
+        ))?;
+        let rows = stmt.query_map([list_id], list_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Stores a freshly generated snapshot and drops the periods before `oldest_kept` (and any
+    /// later than this one, left by a clock that ran ahead).
+    pub fn save_generated_list(
+        &self,
+        list_id: &str,
+        period: i64,
+        nonce: u32,
+        now_ms: i64,
+        content: &str,
+        oldest_kept: i64,
+    ) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM gen_lists WHERE list_id = ?1 AND (period < ?2 OR period > ?3)",
+            params![list_id, oldest_kept.min(period), period],
+        )?;
+        tx.execute(
+            "INSERT INTO gen_lists
+                 (list_id, period, nonce, state, generated_at, attempted_at, content)
+             VALUES (?1, ?2, ?3, 'ok', ?4, ?4, ?5)
+             ON CONFLICT(list_id, period) DO UPDATE SET nonce = excluded.nonce, state = 'ok',
+                 generated_at = excluded.generated_at, attempted_at = excluded.attempted_at,
+                 content = excluded.content",
+            params![list_id, period, nonce, now_ms, content],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Notes a failed refresh: the newest snapshot stays as it is; a list without one gets an
+    /// empty placeholder for `period`.
+    pub fn mark_generated_list_failed(
+        &self,
+        list_id: &str,
+        period: i64,
+        now_ms: i64,
+    ) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        let changed = tx.execute(
+            "UPDATE gen_lists SET state = 'failed', attempted_at = ?2
+             WHERE list_id = ?1
+               AND period = (SELECT MAX(period) FROM gen_lists WHERE list_id = ?1)",
+            params![list_id, now_ms],
+        )?;
+        if changed == 0 {
+            tx.execute(
+                "INSERT INTO gen_lists
+                     (list_id, period, nonce, state, generated_at, attempted_at, content)
+                 VALUES (?1, ?2, 0, 'failed', NULL, ?3, '')",
+                params![list_id, period, now_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_generated_list(&self, list_id: &str) -> anyhow::Result<()> {
+        self.conn()
+            .execute("DELETE FROM gen_lists WHERE list_id = ?1", [list_id])?;
+        Ok(())
+    }
+
+    /// Records the releases listed for an artist and returns when each was first seen (unix
+    /// seconds). 0: it was already there the first time the artist was looked at.
+    pub fn note_releases(
+        &self,
+        artist_id: &str,
+        release_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, i64>> {
+        let now = self.now();
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        let known: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM gen_release_seen WHERE artist_id = ?1",
+            [artist_id],
+            |r| r.get(0),
+        )?;
+        let first = if known == 0 { 0 } else { now };
+        let mut out = HashMap::new();
+        {
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO gen_release_seen (artist_id, release_id, first_seen)
+                 VALUES (?1, ?2, ?3)",
+            )?;
+            let mut read = tx.prepare(
+                "SELECT first_seen FROM gen_release_seen
+                 WHERE artist_id = ?1 AND release_id = ?2",
+            )?;
+            for id in release_ids {
+                insert.execute(params![artist_id, id, first])?;
+                out.insert(
+                    id.clone(),
+                    read.query_row(params![artist_id, id], |r| r.get(0))?,
+                );
+            }
+        }
+        tx.execute(
+            "DELETE FROM gen_release_seen WHERE artist_id = ?1 AND release_id NOT IN (
+                 SELECT release_id FROM gen_release_seen WHERE artist_id = ?1
+                 ORDER BY first_seen DESC, release_id LIMIT ?2)",
+            params![artist_id, MAX_SEEN_PER_ARTIST],
+        )?;
+        tx.commit()?;
+        Ok(out)
+    }
+}
+
+/// Parses the artists of the last song of `out` from its newest row.
+fn finish_song(out: &mut [SongHistory], artists: &str) {
+    if let Some(song) = out.last_mut() {
+        song.track.artists = artists_from_json(artists)
+            .into_iter()
+            .map(|a| ArtistRef {
+                id: a.id,
+                name: a.name,
+            })
+            .collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use super::*;
+    use crate::{EndedReason, ListenEvent};
+
+    const NOW: i64 = 2_000_000_000;
+
+    fn track(id: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: format!("T {id}"),
+            artists: vec![ArtistRef {
+                id: Some("UC".into()),
+                name: "A".into(),
+            }],
+            album: None,
+            duration_ms: Some(200_000),
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn store() -> (Store, Arc<AtomicI64>) {
+        let now = Arc::new(AtomicI64::new(NOW));
+        let clock = now.clone();
+        let store = Store::open_in_memory()
+            .unwrap()
+            .with_clock(Arc::new(move || clock.load(Ordering::Relaxed)));
+        (store, now)
+    }
+
+    fn listen(s: &Store, id: &str, ago_s: i64, ms: u64, reason: EndedReason) {
+        let ev = ListenEvent::from_track(&track(id), ms, (NOW - ago_s) * 1000, reason, 180);
+        assert!(s.record_listen(ev).unwrap());
+    }
+
+    #[test]
+    fn a_snooze_lasts_30_days_and_joins_the_recommendation_blocks() {
+        let (s, now) = store();
+        s.snooze_track(&track("a")).unwrap();
+        s.block_recommendation("ytmusic", "b").unwrap();
+        s.block_track(&track("c")).unwrap();
+        let ex = s.excluded_from_recommendations().unwrap();
+        for id in ["a", "b", "c"] {
+            assert!(ex.keys.contains(&format!("ytmusic:{id}")), "{id}");
+        }
+        // Smart shuffle reads this set.
+        assert!(s.blocked_recommendations().unwrap().contains("ytmusic:a"));
+        // Not a playback block.
+        assert_eq!(s.blocked_tracks().unwrap().len(), 1);
+        assert_eq!(s.snoozed_tracks().unwrap()[0].1, NOW + SNOOZE_SECS);
+        now.store(NOW + SNOOZE_SECS - 1, Ordering::Relaxed);
+        assert!(s.blocked_recommendations().unwrap().contains("ytmusic:a"));
+        now.store(NOW + SNOOZE_SECS, Ordering::Relaxed);
+        assert!(!s.blocked_recommendations().unwrap().contains("ytmusic:a"));
+        assert!(s.snoozed_tracks().unwrap().is_empty());
+        now.store(NOW, Ordering::Relaxed);
+        s.unsnooze_track("ytmusic", "a").unwrap();
+        assert!(!s.blocked_recommendations().unwrap().contains("ytmusic:a"));
+    }
+
+    #[test]
+    fn history_marks_early_skips_and_honours_clearing() {
+        let (s, _) = store();
+        listen(&s, "a", 500, 60_000, EndedReason::Stopped);
+        listen(&s, "a", 100, 10_000, EndedReason::Skipped);
+        listen(&s, "b", 400, 10_000, EndedReason::Skipped);
+        listen(&s, "b", 90, 60_000, EndedReason::Skipped);
+        let h = s.song_history().unwrap();
+        assert_eq!(h.len(), 2);
+        assert!(h[0].skipped && h[0].counted.len() == 1);
+        assert!(!h[1].skipped && h[1].counted.len() == 1);
+        assert_eq!(h[0].track.artists[0].name, "A");
+        s.set(HISTORY_CLEARED_AT_KEY, &((NOW - 200) * 1000))
+            .unwrap();
+        let h = s.song_history().unwrap();
+        assert!(h.iter().all(|s| s.last_ms >= (NOW - 200) * 1000));
+        assert!(h[0].counted.is_empty());
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_last_snapshot_and_old_periods_are_pruned() {
+        let (s, _) = store();
+        for week in 0..7 {
+            s.save_generated_list("w", week * 7, 0, week, "[]", week * 7 - 28)
+                .unwrap();
+        }
+        let periods: Vec<i64> = s
+            .generated_list_history("w")
+            .unwrap()
+            .iter()
+            .map(|l| l.period)
+            .collect();
+        assert_eq!(periods, [42, 35, 28, 21, 14]);
+        s.mark_generated_list_failed("w", 49, 99).unwrap();
+        let latest = s.latest_generated_lists().unwrap();
+        assert_eq!(latest.len(), 1);
+        assert!(latest[0].failed && latest[0].period == 42 && latest[0].content == "[]");
+        assert_eq!(latest[0].generated_at_ms, Some(6));
+        s.mark_generated_list_failed("n", 49, 99).unwrap();
+        let none = &s.latest_generated_lists().unwrap()[0];
+        assert!(none.failed && none.generated_at_ms.is_none());
+        s.clear_history().unwrap();
+        assert!(s.latest_generated_lists().unwrap().is_empty());
+    }
+
+    #[test]
+    fn releases_seen_at_the_first_look_are_not_new() {
+        let (s, now) = store();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(s.note_releases("UC", &ids(&["r1"])).unwrap()["r1"], 0);
+        now.store(NOW + 10, Ordering::Relaxed);
+        let seen = s.note_releases("UC", &ids(&["r2", "r1"])).unwrap();
+        assert_eq!((seen["r1"], seen["r2"]), (0, NOW + 10));
+    }
+
+    #[test]
+    fn the_new_tables_claim_no_schema_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        let version = |p: &std::path::Path| -> usize {
+            rusqlite::Connection::open(p)
+                .unwrap()
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap()
+        };
+        Store::open(&path).unwrap();
+        // 0.5.11 refuses a database whose user_version is above its own migration count.
+        assert_eq!(version(&path), crate::schema::migration_count());
+    }
+}
