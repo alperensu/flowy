@@ -219,7 +219,7 @@ fn two_instances_share_pair_stream_download_and_revoke() {
     );
 
     // Kapatınca dinleyici kalmaz.
-    host.service.disable();
+    host.service.disable().unwrap();
     assert!(host.service.running_addr().is_none());
     guest.service.shutdown();
 }
@@ -263,6 +263,9 @@ fn restore_follows_the_saved_state_and_revalidates_the_address() {
     // Hiç açılmadı: kapalı.
     assert_eq!(a.service.restore(&[LOCALHOST]), Restore::Off);
     let addr = a.service.enable(LOCALHOST).unwrap();
+    a.store
+        .lan_add_device("33333333-3333-4333-8333-333333333333", "Telefon", &[7; 32])
+        .unwrap();
     // Uygulama çıkışı ayarı korur, dinleyiciyi kapatır.
     a.service.shutdown();
     assert!(a.service.running_addr().is_none());
@@ -272,14 +275,18 @@ fn restore_follows_the_saved_state_and_revalidates_the_address() {
         other => panic!("{other:?}"),
     }
     a.service.shutdown();
-    // Adres artık yoksa kapalı kalır ve söyler.
-    assert_eq!(
+    // Adres artık yoksa beklenir; ayar açık kalır.
+    assert!(matches!(
         a.service.restore(&[Ipv4Addr::new(10, 9, 9, 9)]),
-        Restore::AddressGone(LOCALHOST)
-    );
+        Restore::Waiting(_)
+    ));
     assert!(a.service.running_addr().is_none());
-    // "Kapalı" KALICI yazıldı: kullanıcı sonradan başka bir ağ seçse bile (paylaşım kapalıyken
-    // adres yalnız kaydedilir) bir sonraki açılışta paylaşım kendiliğinden başlamaz.
+    // Eşleşmiş cihaz kalmadıysa kayıtlı adres yerinde olsa da başlamaz; "kapalı" KALICI yazılır.
+    a.service
+        .revoke_device("33333333-3333-4333-8333-333333333333")
+        .unwrap();
+    assert_eq!(a.service.restore(&[LOCALHOST]), Restore::Off);
+    assert!(a.service.running_addr().is_none());
     assert!(
         !a.store
             .lan_host_state(a.service.host().host_id())
@@ -294,7 +301,7 @@ fn restore_follows_the_saved_state_and_revalidates_the_address() {
     assert!(a.service.begin_boot());
     // Kullanıcı kapatınca ayar da kapanır.
     a.service.enable(LOCALHOST).unwrap();
-    a.service.disable();
+    a.service.disable().unwrap();
     assert_eq!(a.service.restore(&[LOCALHOST]), Restore::Off);
     let _: Option<&LanHost> = None;
     let _ = &a.store;

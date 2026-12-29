@@ -159,6 +159,8 @@ struct Window {
 pub struct PairingOffer {
     pub code: String,
     pub valid_for: Duration,
+    /// The instant the window closes: whoever shows the code counts down to this one.
+    pub expires: Instant,
 }
 
 impl std::fmt::Debug for PairingOffer {
@@ -172,6 +174,8 @@ impl std::fmt::Debug for PairingOffer {
 
 pub struct Pairing {
     window: Mutex<Option<Window>>,
+    /// Code of the last window that too many wrong codes closed.
+    locked: Mutex<Option<String>>,
     hits: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
     ttl: Duration,
 }
@@ -187,6 +191,7 @@ impl Pairing {
     pub fn new(ttl: Duration) -> Self {
         Self {
             window: Mutex::new(None),
+            locked: Mutex::new(None),
             hits: Mutex::new(HashMap::new()),
             ttl,
         }
@@ -195,14 +200,16 @@ impl Pairing {
     /// Opens a window with a fresh code; an earlier window is replaced.
     pub fn open(&self) -> PairingOffer {
         let code = random_code();
+        let expires = Instant::now() + self.ttl;
         *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window {
             code: code.clone(),
-            expires: Instant::now() + self.ttl,
+            expires,
             wrong: 0,
         });
         PairingOffer {
             code,
             valid_for: self.ttl,
+            expires,
         }
     }
 
@@ -216,6 +223,50 @@ impl Pairing {
             *w = None;
         }
         w.is_some()
+    }
+
+    /// Test aid: moves the open window's end.
+    pub(crate) fn expire_for_tests(&self, after: Duration) -> Instant {
+        let expires = Instant::now() + after;
+        if let Some(w) = self
+            .window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            w.expires = expires;
+        }
+        expires
+    }
+
+    /// Closes the window only if it shows exactly `code`: a newer one is never touched.
+    pub fn close_if(&self, code: &str) {
+        let mut w = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        if w.as_ref()
+            .is_some_and(|w| bool::from(w.code.as_bytes().ct_eq(code.as_bytes())))
+        {
+            *w = None;
+        }
+    }
+
+    /// The window that showed `code` was closed by too many wrong codes.
+    pub fn locked_out(&self, code: &str) -> bool {
+        self.locked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            == Some(code)
+    }
+
+    /// The open window shows exactly `code`.
+    pub fn is_current(&self, code: &str) -> bool {
+        self.window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|w| {
+                w.expires > Instant::now() && bool::from(w.code.as_bytes().ct_eq(code.as_bytes()))
+            })
     }
 
     fn rate_limited(&self, ip: IpAddr) -> bool {
@@ -262,7 +313,8 @@ impl Pairing {
         }
         w.wrong += 1;
         if w.wrong >= MAX_WRONG_CODES {
-            *guard = None;
+            // Under the window lock: whoever sees the window gone also sees why.
+            *self.locked.lock().unwrap_or_else(|e| e.into_inner()) = guard.take().map(|w| w.code);
         }
         Attempt::Wrong
     }
@@ -274,6 +326,37 @@ mod tests {
 
     fn ip(n: u8) -> IpAddr {
         IpAddr::from([192, 168, 1, n])
+    }
+
+    #[test]
+    fn the_offer_expires_at_the_window_s_own_instant() {
+        let p = Pairing::new(Duration::from_secs(60));
+        let offer = p.open();
+        let window = p.window.lock().unwrap();
+        assert_eq!(window.as_ref().map(|w| w.expires), Some(offer.expires));
+    }
+
+    #[test]
+    fn closing_by_code_never_touches_a_newer_window() {
+        let p = Pairing::new(Duration::from_secs(60));
+        let old = p.open();
+        let new = p.open();
+        p.close_if(&old.code);
+        assert!(p.is_current(&new.code));
+        p.close_if(&new.code);
+        assert!(!p.is_open() && !p.locked_out(&new.code));
+    }
+
+    #[test]
+    fn a_window_closed_by_wrong_codes_says_so() {
+        let p = Pairing::new(Duration::from_secs(60));
+        let offer = p.open();
+        for n in 0..MAX_WRONG_CODES {
+            assert!(!p.locked_out(&offer.code));
+            p.attempt(ip(n as u8), "x");
+        }
+        assert!(!p.is_open() && p.locked_out(&offer.code));
+        assert!(!p.locked_out(&p.open().code));
     }
 
     #[test]

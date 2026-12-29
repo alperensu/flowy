@@ -252,7 +252,7 @@ fn stop_closes_the_socket_and_persists_the_port() {
     assert!(state.enabled);
     assert_eq!(state.port, addr.port());
     assert_eq!(state.bind_addr.as_deref(), Some("127.0.0.1"));
-    fx.host.stop();
+    fx.host.stop().unwrap();
     assert!(!fx.host.is_running());
     assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err());
     assert!(!fx.host_store.lan_host_state("x").unwrap().enabled);
@@ -861,14 +861,15 @@ fn connections_are_capped() {
     let fx = Fixture::new();
     fx.start();
     let addr = fx.host.local_addr().unwrap();
-    let held: Vec<TcpStream> = (0..16).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    // Tek adres havuzun tamamını alamaz (16'nın en çok 12'si).
+    let held: Vec<TcpStream> = (0..12).map(|_| TcpStream::connect(addr).unwrap()).collect();
     std::thread::sleep(Duration::from_millis(300));
     let mut extra = TcpStream::connect(addr).unwrap();
     extra
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     let mut b = [0u8; 1];
-    // The 17th connection is closed at once.
+    // The 13th connection from this address is closed at once.
     match extra.read(&mut b) {
         Ok(0) | Err(_) => {}
         Ok(_) => panic!("beklenmeyen veri"),
@@ -926,7 +927,7 @@ fn offline_download_verifies_and_resumes() {
     assert_eq!(row.expected_len, size as u64);
 
     // A finished copy needs no host.
-    fx.host.stop();
+    fx.host.stop().unwrap();
     let again = fx
         .receiver
         .download(&hid, &tid, &AtomicBool::new(false), &mut |_, _| {})
@@ -1154,7 +1155,7 @@ fn gateway_streams_with_ranges_and_serves_offline_copies() {
     fx.receiver
         .download(&hid, &tid, &AtomicBool::new(false), &mut |_, _| {})
         .unwrap();
-    fx.host.stop();
+    fx.host.stop().unwrap();
     let r = http.get(&url).header("Range", "bytes=-50").send().unwrap();
     assert_eq!(r.status().as_u16(), 206);
     assert_eq!(r.bytes().unwrap().to_vec(), &bytes[bytes.len() - 50..]);
@@ -1911,7 +1912,7 @@ fn an_approval_that_lands_after_the_host_stopped_leaves_no_device() {
     let t = std::thread::spawn(move || receiver.pair(&s, "Telefon"));
     waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     // The owner turns sharing off while the dialog is open, then clicks "İzin ver".
-    fx.host.stop();
+    fx.host.stop().unwrap();
     release.send(true).unwrap();
     assert!(t.join().unwrap().is_err());
     std::thread::sleep(Duration::from_millis(300));

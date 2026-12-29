@@ -457,6 +457,7 @@ component AccountBlock inherits VerticalLayout {
         label: @tr("YouTube Music");
         hint: AccountState.signing-out ? @tr("Oturum kapatılıyor…") :
             AccountState.cancelling ? @tr("Giriş iptal ediliyor…") :
+            AccountState.web-signing-in && AccountState.tv-signed-in ? @tr("Kodla giriş yaptığın hesapla giriş yap.") :
             AccountState.web-signing-in ? @tr("Açılan pencerede YouTube Music hesabına giriş yap.") :
             AccountState.signed-in ? @tr("Giriş yapıldı") :
             AccountState.signing-in ? AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") :
@@ -476,7 +477,7 @@ component AccountBlock inherits VerticalLayout {
             label: @tr("Telefonda ya da tarayıcıda kod girerek giriş yap");
             clicked => { AccountState.sign-in(); }
         }
-        if AccountState.signed-in && !AccountState.signing-in && !AccountState.signing-out: PillButton {
+        if (AccountState.signed-in || AccountState.sign-out-pending) && !AccountState.signing-in && !AccountState.signing-out: PillButton {
             text: @tr("Çıkış yap");
             clicked => { AccountState.sign-out(); }
         }
@@ -489,7 +490,7 @@ component AccountBlock inherits VerticalLayout {
     // Kodla girmiş kullanıcı: listeler ve hesap önerileri için YouTube Music girişi.
     if AccountState.web-available && AccountState.tv-signed-in && !AccountState.web-signed-in && !AccountState.signing-in && !AccountState.signing-out: Row {
         label: @tr("Listelerin eksik mi?");
-        hint: @tr("YouTube Music girişi çalma listelerini ve hesabına göre önerileri de okur.");
+        hint: @tr("YouTube Music girişi çalma listelerini ve hesabına göre önerileri de okur.") + " " + @tr("Kodla giriş yaptığın hesapla giriş yap.");
         AccountButton {
             text: @tr("YouTube Music ile giriş");
             clicked => { AccountState.web-sign-in(); }

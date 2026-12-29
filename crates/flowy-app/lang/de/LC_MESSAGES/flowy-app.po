@@ -1750,6 +1750,10 @@ msgid "Cihazlarımdan"
 msgstr "Von meinen Geräten"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
+msgstr "Der Zugriff des Geräts konnte nicht entfernt werden. Versuche es erneut."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırıldı."
 msgstr "Der Zugriff des Geräts wurde entfernt."
 
@@ -2504,6 +2508,10 @@ msgid "Eşleşme karekodu"
 msgstr "QR-Code zum Koppeln"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "Der Kopplungscode wurde nach 5 falschen Codes geschlossen. Erstelle einen neuen Code, um es erneut zu versuchen."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 msgstr "Der Kopplungscode ist falsch. Erstelle am anderen Computer einen neuen Code und füge den Text erneut ein."
 
@@ -2787,6 +2795,10 @@ msgstr "Liste aus dem Verlauf erstellen"
 msgid "Giriş iptal ediliyor…"
 msgstr "Anmeldung wird abgebrochen…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Die Anmeldung wurde nicht gespeichert, aber der Zugriff im Google-Konto konnte nicht entfernt werden."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Anmeldecode "
@@ -2874,6 +2886,10 @@ msgstr "In privater Sitzung pausiert"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Datenschutz"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Auch der Zugriff im Google-Konto konnte nicht entfernt werden."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."
@@ -3048,10 +3064,6 @@ msgstr "Du bist auf dem neuesten Stand. Installierte Version: {v}"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Günlük kayıt"
 msgstr "Tägliche Sicherung"
-
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "Die Sitzung im sicheren Schlüsselspeicher konnte nicht gelöscht werden."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
@@ -3332,6 +3344,10 @@ msgstr "Kein Konto verbunden"
 #: crates/flowy-app/ui/state.slint
 msgid "Hesaplanıyor…"
 msgstr "Wird berechnet…"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
+msgstr "Die Konten sind unterschiedlich. Deine bisherige Sitzung bleibt erhalten. Melde dich mit demselben Konto an."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
@@ -3904,6 +3920,10 @@ msgstr "Codec"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
 msgstr "Mit Code anmelden"
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
+msgstr "Melde dich mit demselben Konto an, das du für die Anmeldung per Code verwendet hast."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
@@ -4748,8 +4768,20 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Flowy beim Anmelden starten."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Abgemeldet, aber der Zugriff im Google-Konto konnte nicht entfernt werden."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "Abgemeldet, aber ein Rest im sicheren Speicher konnte nicht gelöscht werden."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Sitzung beendet. Cache konnte nicht geleert werden."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
+msgstr "Abmeldung fehlgeschlagen. Versuche es erneut."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum kapatılıyor…"
@@ -4778,6 +4810,10 @@ msgstr "Keine Sitzung oder abgelehnt. Verbinde dich erneut; ausstehende Wiederga
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
 msgstr "Sitzung verlassen"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
+msgstr "Das Löschen der Sitzung konnte nicht bestätigt werden. Beim erneuten Öffnen von Flowy kann die Sitzung wiederhergestellt werden."
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Oynat"
@@ -4928,12 +4964,8 @@ msgid "Paylaşım dosyasını seç"
 msgstr "Freigabedatei auswählen"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
-msgstr "Freigabe aus: Die gespeicherte Netzwerkadresse ({addr}) ist auf diesem Computer nicht mehr vorhanden. Wähle ein Netzwerk, um die Freigabe wieder zu aktivieren."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
-msgstr "Die Freigabe konnte auf {addr} nicht gestartet werden. Versuche, sie erneut zu aktivieren."
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "Die Freigabe ist aus, aber die Auswahl konnte nicht gespeichert werden: Sie kann beim nächsten Start von Flowy wieder beginnen. Schalte den Schalter noch einmal ein und aus."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"
@@ -7932,6 +7964,10 @@ msgstr "Cache-Größe"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Cache geleert ({size})"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Der Cache konnte nicht geleert werden."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"

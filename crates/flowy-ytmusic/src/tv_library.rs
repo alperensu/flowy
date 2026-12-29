@@ -5,7 +5,6 @@ mod parser;
 mod tests;
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use flowy_plugin_api::{
@@ -16,6 +15,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
 use crate::auth::login_err;
+use crate::client::Session;
 use crate::import_api::{PAGE_RATE_RETRIES, rate_wait};
 use crate::{FullPlaylist, PLAYLIST_DEADLINE, PROVIDER_ID, YtMusic};
 
@@ -83,13 +83,13 @@ struct TvBrowse<'a> {
     yt: &'a YtMusic,
     http: Client,
     context: Value,
-    auth_gen: u64,
+    session: &'a Session,
     /// Counts of known shape names in the responses; collected only when asked for.
     shapes: Option<std::sync::Mutex<parser::Shapes>>,
 }
 
 impl<'a> TvBrowse<'a> {
-    fn new(yt: &'a YtMusic) -> ProviderResult<Self> {
+    fn new(yt: &'a YtMusic, session: &'a Session) -> ProviderResult<Self> {
         let client_version = if cfg!(debug_assertions) {
             std::env::var("FLOWY_YT_TV_CLIENT_VERSION").ok()
         } else {
@@ -121,13 +121,13 @@ impl<'a> TvBrowse<'a> {
                 "hl": yt.language().to_string(),
                 "gl": yt.country().to_string(),
             }}),
-            auth_gen: yt.auth_gen.load(Ordering::SeqCst),
+            session,
             shapes: None,
         })
     }
 
-    fn with_shapes(yt: &'a YtMusic) -> ProviderResult<Self> {
-        let mut tv = Self::new(yt)?;
+    fn with_shapes(yt: &'a YtMusic, session: &'a Session) -> ProviderResult<Self> {
+        let mut tv = Self::new(yt, session)?;
         tv.shapes = Some(Default::default());
         Ok(tv)
     }
@@ -147,24 +147,19 @@ impl<'a> TvBrowse<'a> {
     }
 
     fn check_session(&self) -> ProviderResult<()> {
-        if self.yt.auth_gen.load(Ordering::SeqCst) == self.auth_gen {
-            Ok(())
-        } else {
-            Err(auth_error())
-        }
+        self.session.check()
     }
 
     async fn request(&self, page: Page) -> ProviderResult<Value> {
         with_timeout(REQUEST_TIMEOUT, async {
-            let access_token = {
-                let _auth = self.yt.auth_lock.lock().await;
-                self.check_session()?;
-                self.yt
-                    .rp_handle()
-                    .user_auth_access_token()
-                    .await
-                    .map_err(|e| login_err(&e))?
-            };
+            // Kilit tutulmaz: yavaş bir yenileme çıkışı bekletmesin. Oturum arada biterse
+            // yenilenen belirteç ne kullanılır ne saklanır.
+            let access_token = self
+                .session
+                .rp
+                .user_auth_access_token()
+                .await
+                .map_err(|e| login_err(&e))?;
             self.check_session()?;
             let body = match page {
                 Page::Browse(id) => json!({"context": self.context, "browseId": id}),
@@ -582,8 +577,11 @@ where
 }
 
 impl YtMusic {
-    pub(crate) async fn tv_library_playlists(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        let library = self.tv_account_library().await?;
+    pub(crate) async fn tv_library_playlists(
+        &self,
+        session: &Session,
+    ) -> ProviderResult<Vec<PlaylistSummary>> {
+        let library = self.tv_account_library_in(session).await?;
         match library.state {
             TvLibraryState::Unrecognized => Err(empty_error()),
             TvLibraryState::Found | TvLibraryState::Empty => Ok(library.playlists),
@@ -592,18 +590,23 @@ impl YtMusic {
 
     /// The TV session's playlists, telling an empty library from an unreadable one.
     pub async fn tv_account_library(&self) -> ProviderResult<TvLibrary> {
-        self.guard(async { TvBrowse::with_shapes(self)?.library().await })
+        self.tv_account_library_in(&self.session()).await
+    }
+
+    async fn tv_account_library_in(&self, session: &Session) -> ProviderResult<TvLibrary> {
+        self.guard(async { TvBrowse::with_shapes(self, session)?.library().await })
             .await
     }
 
     pub(crate) async fn tv_account_playlist(
         &self,
+        session: &Session,
         id: &str,
         max_items: usize,
         mut progress: impl FnMut(usize),
     ) -> ProviderResult<FullPlaylist> {
         self.guard(async {
-            let tv = TvBrowse::new(self)?;
+            let tv = TvBrowse::new(self, session)?;
             let result = tv.playlist(id, max_items, &mut progress).await;
             if id == "LM" && result.as_ref().is_err_and(liked_fallback_error) {
                 tv.check_session()?;
@@ -620,7 +623,8 @@ impl YtMusic {
     /// Prints only counts, known JSON shape names and typed errors from TV browse.
     #[cfg(debug_assertions)]
     pub async fn probe_tv_library(&self) -> ProviderResult<()> {
-        let tv = TvBrowse::with_shapes(self)?;
+        let session = self.session();
+        let tv = TvBrowse::with_shapes(self, &session)?;
         let library = self.guard(tv.library()).await;
         match &library {
             Ok(library) => eprintln!("state={:?}\n{}", library.state, library.diagnostics),

@@ -51,11 +51,12 @@ use crate::wire::{
     CLIENT_ID_HEADER, CatalogPage, CatalogRow, CmdOutcome, DEFAULT_COMMAND_TTL_MS, DEFAULT_PAGE,
     ErrorBody, EventsResponse, FROM_HOST, HandoffPayload, HandoffRequestIn, HelloLimits,
     HelloPerms, HelloResponse, LanRemoteOp, LiveEvent, MAX_ACCOUNT_PLAYLISTS, MAX_CONNECTIONS,
-    MAX_COVER_BYTES, MAX_EVENTS_BYTES, MAX_HANDOFF_BODY, MAX_HEADER_BYTES, MAX_LONG_POLLS,
-    MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY,
-    MAX_STREAMS, MAX_STREAMS_PER_DEVICE, MAX_WAIT_SECS, OpsRequestBody, OpsResponseBody,
-    PAIR_WINDOW_SECS, PROTO_V2, PairRequest, PairResponse, PairingString, PresenceReport,
-    RemoteReply, RemoteRequestIn, TARGET_HOST, audio_mime, clean_label, is_private_lan_ipv4,
+    MAX_CONNECTIONS_PER_IP, MAX_COVER_BYTES, MAX_EVENTS_BYTES, MAX_HANDOFF_BODY, MAX_HEADER_BYTES,
+    MAX_LONG_POLLS, MAX_OPS_BODY, MAX_OPS_PER_BATCH, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES,
+    MAX_REMOTE_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE, MAX_WAIT_SECS, OpsRequestBody,
+    OpsResponseBody, PAIR_WINDOW_SECS, PROTO_V2, PairRequest, PairResponse, PairingString,
+    PresenceReport, RemoteReply, RemoteRequestIn, TARGET_HOST, audio_mime, clean_label,
+    is_private_lan_ipv4,
 };
 
 /// What the application does when a paired phone changed the library (the host has already
@@ -210,7 +211,26 @@ struct Running {
 pub struct LanHost {
     shared: Arc<Shared>,
     data_dir: PathBuf,
+    /// Only held for a look or a swap, never across disk, SQLite or thread work: the interface
+    /// thread reads the listener's state through it.
     run: Mutex<Option<Running>>,
+    /// Serializes `start`, `stop` and `shutdown` (lock order: `start_lock` → `run`).
+    start_lock: Mutex<()>,
+    /// Test aid: runs inside `start`, after the socket is bound and before it is published.
+    start_pause: Mutex<Option<StartPause>>,
+    /// Test aid: the next `stop` cannot save "off".
+    fail_off_save: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+type StartPause = Arc<dyn Fn() + Send + Sync>;
+
+/// What the listener is doing, read in one go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listener {
+    Running(SocketAddr),
+    /// The thread ended on its own (see [`LanHost::died_at`]).
+    Died(SocketAddr),
+    Stopped,
 }
 
 impl LanHost {
@@ -255,6 +275,9 @@ impl LanHost {
             }),
             data_dir: data_dir.into(),
             run: Mutex::new(None),
+            start_lock: Mutex::new(()),
+            start_pause: Mutex::new(None),
+            fail_off_save: Mutex::new(None),
         })
     }
 
@@ -266,6 +289,24 @@ impl LanHost {
         self.run.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn start_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.start_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Test aid: `pause` runs in the middle of every later `start` (slow disk or database).
+    #[doc(hidden)]
+    pub fn pause_start_for_tests(&self, pause: impl Fn() + Send + Sync + 'static) {
+        *self.start_pause.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(pause));
+    }
+
+    pub fn listener(&self) -> Listener {
+        match self.run().as_ref() {
+            Some(r) if r.thread.is_finished() => Listener::Died(r.addr),
+            Some(r) => Listener::Running(r.addr),
+            None => Listener::Stopped,
+        }
+    }
+
     /// The listener thread is alive (a thread that ended on its own is not "running").
     pub fn is_running(&self) -> bool {
         self.local_addr().is_some()
@@ -273,19 +314,34 @@ impl LanHost {
 
     /// The bound address while running.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.run()
-            .as_ref()
-            .filter(|r| !r.thread.is_finished())
-            .map(|r| r.addr)
+        match self.listener() {
+            Listener::Running(addr) => Some(addr),
+            _ => None,
+        }
     }
 
     /// The address the listener was serving when its thread ended without [`LanHost::stop`] or
     /// [`LanHost::shutdown`] (a panic, or a runtime that could not start). `None` otherwise.
     pub fn died_at(&self) -> Option<SocketAddr> {
-        self.run()
-            .as_ref()
-            .filter(|r| r.thread.is_finished())
-            .map(|r| r.addr)
+        match self.listener() {
+            Listener::Died(addr) => Some(addr),
+            _ => None,
+        }
+    }
+
+    /// Test aid: `n` wrong codes against the open window, as a peer would send them.
+    #[doc(hidden)]
+    pub fn wrong_codes_for_tests(&self, n: u8) {
+        for i in 0..n {
+            let ip = IpAddr::from([192, 0, 2, i]);
+            self.shared.pairing.attempt(ip, "yanlış");
+        }
+    }
+
+    /// Test aid: the open window now closes `after` from now; returns that instant.
+    #[doc(hidden)]
+    pub fn expire_pairing_for_tests(&self, after: Duration) -> Instant {
+        self.shared.pairing.expire_for_tests(after)
     }
 
     /// Test aid: ends the listener thread the way a crash would, without telling the host.
@@ -315,12 +371,12 @@ impl LanHost {
         if !allowed {
             bail!("yalnız yerel ağ (özel) IPv4 adresleri kullanılabilir");
         }
+        let _one = self.start_lock();
         if self.died_at().is_some() {
             // Clears what the dead listener left behind (its announcer, the pairing window).
-            self.shutdown();
+            self.shutdown_locked();
         }
-        let mut run = self.run();
-        if run.is_some() {
+        if self.run().is_some() {
             bail!("LAN sunucusu zaten çalışıyor");
         }
         let identity = HostIdentity::load_or_create(&self.data_dir)?;
@@ -370,7 +426,15 @@ impl LanHost {
             addr.port(),
             stop.clone(),
         );
-        *run = Some(Running {
+        let pause = self
+            .start_pause
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(pause) = pause {
+            pause();
+        }
+        *self.run() = Some(Running {
             addr,
             stop,
             shutdown,
@@ -383,13 +447,36 @@ impl LanHost {
     /// Closes the socket, ends every live stream and closes the pairing window. The enabled
     /// flag in the store is cleared too (a deliberate stop). Use [`LanHost::shutdown`] to stop
     /// on app exit while keeping the setting.
-    pub fn stop(&self) {
-        self.shutdown();
-        let _ = self.shared.store.lan_set_host_enabled(false);
+    /// An error means the listener is closed but "off" could not be saved.
+    pub fn stop(&self) -> anyhow::Result<()> {
+        let _one = self.start_lock();
+        self.shutdown_locked();
+        let fail = self
+            .fail_off_save
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(during) = fail {
+            during();
+            bail!("LAN paylaşımı ayarı kaydedilemedi (deneme)");
+        }
+        self.shared.store.lan_set_host_enabled(false)
+    }
+
+    /// Test aid: the next [`LanHost::stop`] closes the listener, runs `during` and fails to
+    /// save.
+    #[doc(hidden)]
+    pub fn fail_next_off_save_for_tests(&self, during: impl FnOnce() + Send + 'static) {
+        *self.fail_off_save.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(during));
     }
 
     /// Like [`LanHost::stop`] but leaves the persisted enabled flag (app exit).
     pub fn shutdown(&self) {
+        let _one = self.start_lock();
+        self.shutdown_locked();
+    }
+
+    fn shutdown_locked(&self) {
         let running = self.run().take();
         self.shared.pairing.close();
         if let Some(r) = running {
@@ -435,8 +522,23 @@ impl LanHost {
         self.shared.pairing.close();
     }
 
+    /// Closes the pairing window only if it still shows `code`.
+    pub fn close_pairing_if(&self, code: &str) {
+        self.shared.pairing.close_if(code);
+    }
+
+    /// The window that showed `code` was closed by too many wrong codes.
+    pub fn pairing_locked_out(&self, code: &str) -> bool {
+        self.shared.pairing.locked_out(code)
+    }
+
     pub fn pairing_open(&self) -> bool {
         self.shared.pairing.is_open()
+    }
+
+    /// `code` belongs to the window that is open now (not an earlier, closed or replaced one).
+    pub fn pairing_current(&self, code: &str) -> bool {
+        self.shared.pairing.is_current(code)
     }
 
     pub fn devices(&self) -> anyhow::Result<Vec<LanDevice>> {
@@ -847,6 +949,8 @@ async fn serve(
     };
     let acceptor = TlsAcceptor::from(tls);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    // One address cannot take the whole pool.
+    let mut by_ip: HashMap<IpAddr, Arc<Semaphore>> = HashMap::new();
     // The watcher lives and dies with the listener.
     let watcher = tokio::spawn(watch_library(shared.clone(), shutdown.clone()));
     loop {
@@ -865,13 +969,23 @@ async fn serve(
                     drop(tcp);
                     continue;
                 };
+                by_ip.retain(|_, s| s.available_permits() < MAX_CONNECTIONS_PER_IP);
+                let Ok(ip_permit) = by_ip
+                    .entry(peer.ip())
+                    .or_insert_with(|| Arc::new(Semaphore::new(MAX_CONNECTIONS_PER_IP)))
+                    .clone()
+                    .try_acquire_owned()
+                else {
+                    drop(tcp);
+                    continue;
+                };
                 let _ = tcp.set_nodelay(true);
                 tokio::spawn(connection(
                     shared.clone(),
                     acceptor.clone(),
                     tcp,
                     peer,
-                    permit,
+                    (permit, ip_permit),
                     shutdown.clone(),
                 ));
             }
@@ -884,7 +998,7 @@ async fn connection(
     acceptor: TlsAcceptor,
     tcp: tokio::net::TcpStream,
     peer: SocketAddr,
-    _permit: OwnedSemaphorePermit,
+    _permit: (OwnedSemaphorePermit, OwnedSemaphorePermit),
     mut shutdown: watch::Receiver<bool>,
 ) {
     let tls = match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {

@@ -10,7 +10,7 @@ use flowy_plugin_api::{
 };
 use serde_json::Value;
 
-use crate::client::YtMusic;
+use crate::client::{Session, YtMusic};
 use crate::clients::UA;
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -284,8 +284,12 @@ where
 
 impl YtMusic {
     /// Aygıt kodu oturumuyla TV istemcisinden kimlikli akış (yaş kısıtlı içerik).
-    async fn resolve_tv(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
-        let q = self.query().authenticated();
+    async fn resolve_tv(
+        &self,
+        session: &Session,
+        video_id: &str,
+    ) -> ProviderResult<Vec<AudioStream>> {
+        let q = session.rp.query().authenticated();
         let p = self
             .guard(async {
                 q.player_from_client(video_id, rustypipe::client::ClientType::Tv)
@@ -297,6 +301,7 @@ impl YtMusic {
                     })
             })
             .await?;
+        session.check()?;
         tv_audio(&p.audio_streams)
     }
 
@@ -343,9 +348,10 @@ impl AudioProvider for YtMusic {
         if err.kind == ErrorKind::RateLimited {
             return Err(err);
         }
+        let session = self.session();
         if needs_login(&err)
-            && self.capabilities().authenticated_playback
-            && let Ok(s) = with_timeout(RESOLVE_TIMEOUT, self.resolve_tv(&track.id)).await
+            && session.caps().authenticated_playback
+            && let Ok(s) = with_timeout(RESOLVE_TIMEOUT, self.resolve_tv(&session, &track.id)).await
         {
             return Ok(s);
         }
