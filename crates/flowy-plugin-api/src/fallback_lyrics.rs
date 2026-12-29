@@ -39,6 +39,21 @@ impl LyricsProvider for FallbackLyrics {
             None => Ok((None, true)),
         }
     }
+
+    async fn word_timed(&self, track: &Track, first: &Lyrics) -> ProviderResult<Option<Lyrics>> {
+        let mut last_error = None;
+        for provider in [&self.0, &self.1] {
+            match provider.word_timed(track, first).await {
+                Ok(Some(lyrics)) => return Ok(Some(lyrics)),
+                Ok(None) => {}
+                Err(error) => last_error = Some(error),
+            }
+        }
+        match last_error {
+            Some(error) => Err(error),
+            None => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -223,5 +238,144 @@ mod tests {
             provider("second", Ok(None), &calls),
         );
         assert_eq!(clean.lyrics_checked(&track()).await.unwrap(), (None, true));
+    }
+
+    struct WordMockProvider {
+        id: &'static str,
+        word_result: ProviderResult<Option<Lyrics>>,
+        calls: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    #[async_trait]
+    impl LyricsProvider for WordMockProvider {
+        fn id(&self) -> &str {
+            self.id
+        }
+
+        async fn lyrics(&self, _: &Track) -> ProviderResult<Option<Lyrics>> {
+            Ok(None)
+        }
+
+        async fn word_timed(&self, _: &Track, _: &Lyrics) -> ProviderResult<Option<Lyrics>> {
+            self.calls.lock().unwrap().push(self.id);
+            self.word_result.clone()
+        }
+    }
+
+    fn word_provider(
+        id: &'static str,
+        word_result: ProviderResult<Option<Lyrics>>,
+        calls: &Arc<Mutex<Vec<&'static str>>>,
+    ) -> Arc<dyn LyricsProvider> {
+        Arc::new(WordMockProvider {
+            id,
+            word_result,
+            calls: calls.clone(),
+        })
+    }
+
+    #[tokio::test]
+    async fn word_timed_returns_first_some_and_stops() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let first = Lyrics::Plain("line".into());
+        let a = Lyrics::Plain("from-first".into());
+        let b = Lyrics::Plain("from-second".into());
+        let fallback = FallbackLyrics(
+            word_provider("first", Ok(Some(a.clone())), &calls),
+            word_provider("second", Ok(Some(b)), &calls),
+        );
+
+        assert_eq!(
+            fallback.word_timed(&track(), &first).await.unwrap(),
+            Some(a)
+        );
+        assert_eq!(*calls.lock().unwrap(), ["first"]);
+    }
+
+    #[tokio::test]
+    async fn word_timed_continues_after_none_or_error() {
+        let first = Lyrics::Plain("line".into());
+        let found = Lyrics::Plain("found".into());
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let after_none = FallbackLyrics(
+            word_provider("first", Ok(None), &calls),
+            word_provider("second", Ok(Some(found.clone())), &calls),
+        );
+        assert_eq!(
+            after_none.word_timed(&track(), &first).await.unwrap(),
+            Some(found.clone())
+        );
+        assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let after_err = FallbackLyrics(
+            word_provider(
+                "first",
+                Err(ProviderError::new(ErrorKind::Timeout, "slow")),
+                &calls,
+            ),
+            word_provider("second", Ok(Some(found.clone())), &calls),
+        );
+        assert_eq!(
+            after_err.word_timed(&track(), &first).await.unwrap(),
+            Some(found)
+        );
+        assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn word_timed_returns_none_only_when_all_return_none() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let first = Lyrics::Plain("line".into());
+        let fallback = FallbackLyrics(
+            word_provider("first", Ok(None), &calls),
+            word_provider("second", Ok(None), &calls),
+        );
+        assert_eq!(fallback.word_timed(&track(), &first).await.unwrap(), None);
+        assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn word_timed_returns_error_when_nothing_found_and_any_provider_failed() {
+        let first = Lyrics::Plain("line".into());
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let first_err = FallbackLyrics(
+            word_provider(
+                "first",
+                Err(ProviderError::new(ErrorKind::Network, "offline")),
+                &calls,
+            ),
+            word_provider("second", Ok(None), &calls),
+        );
+        assert_eq!(
+            first_err
+                .word_timed(&track(), &first)
+                .await
+                .unwrap_err()
+                .kind,
+            ErrorKind::Network
+        );
+        assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let second_err = FallbackLyrics(
+            word_provider("first", Ok(None), &calls),
+            word_provider(
+                "second",
+                Err(ProviderError::new(ErrorKind::RateLimited, "429")),
+                &calls,
+            ),
+        );
+        assert_eq!(
+            second_err
+                .word_timed(&track(), &first)
+                .await
+                .unwrap_err()
+                .kind,
+            ErrorKind::RateLimited
+        );
+        assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
     }
 }

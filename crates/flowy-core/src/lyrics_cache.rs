@@ -11,12 +11,29 @@ use flowy_store::Store;
 pub const FOUND_TTL_SECS: i64 = 30 * 24 * 3600;
 /// How long a "no lyrics" answer stays cached.
 pub const NOT_FOUND_TTL_SECS: i64 = 3 * 24 * 3600;
+/// How long a conclusive "no word timings" answer stays cached.
+pub const NO_WORDS_TTL_SECS: i64 = 7 * 24 * 3600;
 
 const NOT_FOUND_MARK: &str = "none";
 
 /// `response_cache` key of a track's lyrics.
 pub fn key(track: &Track) -> String {
     format!("lyrics:v1:{}:{}", track.provider, track.id)
+}
+
+/// `response_cache` key marking a conclusive "no word timings" answer for a track.
+pub fn words_key(track: &Track) -> String {
+    format!("lyrics-words:v1:{}:{}", track.provider, track.id)
+}
+
+/// Whether a conclusive "no word timings" answer is still fresh in the cache.
+pub fn words_checked(store: &Store, track: &Track) -> bool {
+    store.cache_get(&words_key(track)).as_deref() == Some(NOT_FOUND_MARK)
+}
+
+/// Remembers a conclusive "no word timings" answer for a week.
+pub fn mark_no_words(store: &Store, track: &Track) {
+    let _ = store.cache_put(&words_key(track), NOT_FOUND_MARK, NO_WORDS_TTL_SECS);
 }
 
 /// `Some(None)`: cached "not found". `Some(Some(_))`: cached lyrics. `None`: nothing usable
@@ -38,7 +55,13 @@ pub fn save(store: &Store, track: &Track, lyrics: Option<&Lyrics>) {
         },
         None => (NOT_FOUND_MARK.to_string(), NOT_FOUND_TTL_SECS),
     };
-    let _ = store.cache_put(&key(track), &value, ttl);
+    let incoming_has_words = lyrics.is_some_and(Lyrics::has_words);
+    let _ = store.cache_put_if(&key(track), &value, ttl, |current| {
+        incoming_has_words
+            || current
+                .and_then(|raw| serde_json::from_str::<Lyrics>(raw).ok())
+                .is_none_or(|existing| !existing.has_words())
+    });
 }
 
 #[cfg(test)]
@@ -80,6 +103,7 @@ mod tests {
         let lyrics = Lyrics::Synced(vec![LyricsLine {
             start_ms: 500,
             text: "la".into(),
+            words: Vec::new(),
         }]);
         assert_eq!(load(&store, &track("a")), None);
         save(&store, &track("a"), Some(&lyrics));
@@ -88,6 +112,39 @@ mod tests {
         assert!(load(&store, &track("a")).is_some());
         now.store(1_000 + FOUND_TTL_SECS, Ordering::SeqCst);
         assert_eq!(load(&store, &track("a")), None);
+    }
+
+    #[test]
+    fn legacy_lines_remain_available_until_their_original_expiry() {
+        let now = Arc::new(AtomicI64::new(100));
+        let store = store_at(now.clone());
+        let track = track("old");
+        store
+            .cache_put(
+                &key(&track),
+                r#"{"Synced":[{"start_ms":200,"text":"İz"}]}"#,
+                60,
+            )
+            .unwrap();
+        now.store(159, Ordering::SeqCst);
+        let Some(Some(Lyrics::Synced(lines))) = load(&store, &track) else {
+            panic!()
+        };
+        assert!(lines[0].words.is_empty());
+        now.store(160, Ordering::SeqCst);
+        assert_eq!(load(&store, &track), None);
+        let enriched = Lyrics::Synced(vec![LyricsLine {
+            start_ms: 200,
+            text: "İz".into(),
+            words: vec![flowy_plugin_api::LyricWord {
+                start_char: 0,
+                end_char: 2,
+                start_ms: 200,
+                end_ms: 500,
+            }],
+        }]);
+        save(&store, &track, Some(&enriched));
+        assert_eq!(load(&store, &track), Some(Some(enriched)));
     }
 
     #[test]
@@ -119,5 +176,49 @@ mod tests {
             .cache_put(&key(&track("d")), "{not json", 100)
             .unwrap();
         assert_eq!(load(&store, &track("d")), None);
+    }
+
+    #[test]
+    fn no_words_mark_uses_separate_key_and_expires_after_7_days() {
+        let now = Arc::new(AtomicI64::new(1_000));
+        let store = store_at(now.clone());
+        let t = track("e");
+        assert_eq!(words_key(&t), "lyrics-words:v1:ytmusic:e");
+        assert_ne!(words_key(&t), key(&t));
+        assert!(!words_checked(&store, &t));
+
+        save(&store, &t, Some(&Lyrics::Plain("line".into())));
+        mark_no_words(&store, &t);
+        assert!(words_checked(&store, &t));
+        assert_eq!(load(&store, &t), Some(Some(Lyrics::Plain("line".into()))));
+
+        now.store(1_000 + NO_WORDS_TTL_SECS - 1, Ordering::SeqCst);
+        assert!(words_checked(&store, &t));
+
+        now.store(1_000 + NO_WORDS_TTL_SECS, Ordering::SeqCst);
+        assert!(!words_checked(&store, &t));
+        // The main lyrics entry still lives for its 30-day TTL.
+        assert_eq!(load(&store, &t), Some(Some(Lyrics::Plain("line".into()))));
+    }
+
+    #[test]
+    fn late_line_only_result_does_not_replace_word_timed_lyrics() {
+        let store = Store::open_in_memory().unwrap();
+        let t = track("late");
+        let enriched = Lyrics::Synced(vec![LyricsLine {
+            start_ms: 100,
+            text: "timed".into(),
+            words: vec![flowy_plugin_api::LyricWord {
+                start_char: 0,
+                end_char: 5,
+                start_ms: 100,
+                end_ms: 500,
+            }],
+        }]);
+
+        save(&store, &t, Some(&enriched));
+        save(&store, &t, Some(&Lyrics::Plain("late first result".into())));
+
+        assert_eq!(load(&store, &t), Some(Some(enriched)));
     }
 }

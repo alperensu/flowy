@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -84,6 +84,7 @@ const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 /// The "disk full" notice is shown at most this often.
 const DISK_FULL_NOTICE_EVERY: Duration = Duration::from_secs(600);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(25);
+const LYRICS_WORDS_TIMEOUT: Duration = Duration::from_secs(10);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
 /// After a smart-shuffle batch that brought nothing, wait this long before asking again.
@@ -239,6 +240,7 @@ enum Internal {
     },
     Lyrics {
         epoch: u64,
+        key: String,
         lyrics: Option<Lyrics>,
     },
     /// SponsorBlock answer for the track that was current at `epoch` (`track_gen`).
@@ -248,10 +250,7 @@ enum Internal {
         result: Result<Vec<Segment>, String>,
     },
     /// A cache file became complete (chord analysis waits for it).
-    CacheComplete {
-        provider: String,
-        track_id: String,
-    },
+    CacheComplete { provider: String, track_id: String },
     RetryResolve {
         epoch: u64,
         track: Track,
@@ -289,6 +288,8 @@ pub struct Controller {
     meta: Arc<dyn MetadataProvider>,
     audio_src: Arc<dyn AudioProvider>,
     lyrics: Arc<dyn LyricsProvider>,
+    /// One active fetch/enrichment chain per track; the target epoch follows same-track replays.
+    lyrics_inflight: Arc<Mutex<HashMap<String, Arc<AtomicU64>>>>,
     store: Store,
     events: Sender<CoreEvent>,
     internal_tx: UnboundedSender<Internal>,
@@ -793,6 +794,7 @@ impl Controller {
             meta,
             audio_src,
             lyrics,
+            lyrics_inflight: Arc::new(Mutex::new(HashMap::new())),
             store,
             events: ev_tx,
             internal_tx,
@@ -4333,43 +4335,121 @@ impl Controller {
 
     fn spawn_lyrics(&self, track: Track) {
         let epoch = self.track_gen;
+        let key = track_key(&track);
         // Disk cache first (also the only source offline): a cached "not found" counts too.
         if let Some(cached) = crate::lyrics_cache::load(&self.store, &track) {
             let _ = self.internal_tx.send(Internal::Lyrics {
                 epoch,
-                lyrics: cached,
+                key: key.clone(),
+                lyrics: cached.clone(),
             });
+            if let Some(first) = cached
+                && !first.has_words()
+                && !self.known_offline()
+                && !crate::lyrics_cache::words_checked(&self.store, &track)
+            {
+                let Some(target_epoch) = reserve_lyrics_work(&self.lyrics_inflight, &key, epoch)
+                else {
+                    return;
+                };
+                let p = self.lyrics.clone();
+                let tx = self.internal_tx.clone();
+                let store = self.store.clone();
+                let playback_gen = self.playback_gen.clone();
+                let play_gen = playback_gen.load(AtomicOrdering::SeqCst);
+                let offline_since = self.offline_since.subscribe();
+                let inflight = self.lyrics_inflight.clone();
+                let task_key = key.clone();
+                tokio::spawn(async move {
+                    if playback_gen.load(AtomicOrdering::SeqCst) == play_gen
+                        && !known_offline_from(&offline_since)
+                    {
+                        enrich_lyrics(
+                            p,
+                            store,
+                            tx,
+                            target_epoch.clone(),
+                            task_key.clone(),
+                            track,
+                            first,
+                        )
+                        .await;
+                    }
+                    finish_lyrics_work(&inflight, &task_key, &target_epoch);
+                });
+            }
             return;
         }
         if self.known_offline() {
             let _ = self.internal_tx.send(Internal::Lyrics {
                 epoch,
+                key,
                 lyrics: None,
             });
             return;
         }
+        let Some(target_epoch) = reserve_lyrics_work(&self.lyrics_inflight, &key, epoch) else {
+            return;
+        };
         let p = self.lyrics.clone();
         let tx = self.internal_tx.clone();
         let store = self.store.clone();
+        let playback_gen = self.playback_gen.clone();
+        let play_gen = playback_gen.load(AtomicOrdering::SeqCst);
+        let offline_since = self.offline_since.subscribe();
+        let inflight = self.lyrics_inflight.clone();
+        let task_key = key.clone();
         tokio::spawn(async move {
-            let fetched = guarded({
-                let track = track.clone();
-                async move { with_timeout(LYRICS_TIMEOUT, p.lyrics_checked(&track)).await }
-            })
-            .await;
-            // A failed fetch (timeout, network, provider panic) is never cached.
-            let lyrics = match fetched {
-                Ok((found, conclusive)) => {
-                    // "None" after a partly failed lookup is not remembered (a source may have
-                    // had the lyrics but was unreachable).
-                    if found.is_some() || conclusive {
-                        crate::lyrics_cache::save(&store, &track, found.as_ref());
+            let done_inflight = inflight.clone();
+            let done_key = task_key.clone();
+            let done_epoch = target_epoch.clone();
+            async move {
+                let fetched = guarded({
+                    let p = p.clone();
+                    let track = track.clone();
+                    async move { with_timeout(LYRICS_TIMEOUT, p.lyrics_checked(&track)).await }
+                })
+                .await;
+                // A failed fetch (timeout, network, provider panic) is never cached.
+                let lyrics = match fetched {
+                    Ok((found, conclusive)) => {
+                        // "None" after a partly failed lookup is not remembered (a source may have
+                        // had the lyrics but was unreachable).
+                        if found.is_some() || conclusive {
+                            crate::lyrics_cache::save(&store, &track, found.as_ref());
+                        }
+                        found
                     }
-                    found
+                    Err(_) => None,
+                };
+                let _ = tx.send(Internal::Lyrics {
+                    epoch: target_epoch.load(AtomicOrdering::SeqCst),
+                    key: task_key.clone(),
+                    lyrics: lyrics.clone(),
+                });
+                let Some(first) = lyrics else {
+                    return;
+                };
+                if first.has_words()
+                    || playback_gen.load(AtomicOrdering::SeqCst) != play_gen
+                    || crate::lyrics_cache::words_checked(&store, &track)
+                    || known_offline_from(&offline_since)
+                {
+                    return;
                 }
-                Err(_) => None,
-            };
-            let _ = tx.send(Internal::Lyrics { epoch, lyrics });
+                enrich_lyrics(
+                    p,
+                    store,
+                    tx,
+                    target_epoch.clone(),
+                    task_key.clone(),
+                    track,
+                    first,
+                )
+                .await;
+            }
+            .await;
+            finish_lyrics_work(&done_inflight, &done_key, &done_epoch);
         });
     }
 
@@ -5559,8 +5639,12 @@ impl Controller {
                 video_id,
                 result,
             } => self.on_segments(epoch, video_id, result),
-            Internal::Lyrics { epoch, lyrics } => {
-                if epoch == self.track_gen {
+            Internal::Lyrics { epoch, key, lyrics } => {
+                let same_track = self
+                    .queue
+                    .current()
+                    .is_some_and(|track| track_key(track) == key);
+                if epoch == self.track_gen || same_track {
                     self.emit(CoreEvent::Lyrics(lyrics));
                 }
             }
@@ -5618,6 +5702,71 @@ impl Controller {
             Internal::Recommendations { epoch, answers } => self.on_recommendations(epoch, answers),
         }
     }
+}
+
+async fn enrich_lyrics(
+    p: Arc<dyn LyricsProvider>,
+    store: Store,
+    tx: UnboundedSender<Internal>,
+    target_epoch: Arc<AtomicU64>,
+    key: String,
+    track: Track,
+    first: Lyrics,
+) {
+    let enriched = guarded({
+        let track = track.clone();
+        async move { with_timeout(LYRICS_WORDS_TIMEOUT, p.word_timed(&track, &first)).await }
+    })
+    .await;
+    match enriched {
+        Ok(Some(lyrics)) => {
+            crate::lyrics_cache::save(&store, &track, Some(&lyrics));
+            let _ = tx.send(Internal::Lyrics {
+                epoch: target_epoch.load(AtomicOrdering::SeqCst),
+                key,
+                lyrics: Some(lyrics),
+            });
+        }
+        Ok(None) => {
+            crate::lyrics_cache::mark_no_words(&store, &track);
+        }
+        Err(_) => {}
+    }
+}
+
+fn reserve_lyrics_work(
+    inflight: &Mutex<HashMap<String, Arc<AtomicU64>>>,
+    key: &str,
+    epoch: u64,
+) -> Option<Arc<AtomicU64>> {
+    let mut jobs = inflight.lock().unwrap();
+    if let Some(target_epoch) = jobs.get(key) {
+        target_epoch.store(epoch, AtomicOrdering::SeqCst);
+        return None;
+    }
+    let target_epoch = Arc::new(AtomicU64::new(epoch));
+    jobs.insert(key.to_owned(), target_epoch.clone());
+    Some(target_epoch)
+}
+
+fn finish_lyrics_work(
+    inflight: &Mutex<HashMap<String, Arc<AtomicU64>>>,
+    key: &str,
+    target_epoch: &Arc<AtomicU64>,
+) {
+    let mut jobs = inflight.lock().unwrap();
+    if jobs
+        .get(key)
+        .is_some_and(|active| Arc::ptr_eq(active, target_epoch))
+    {
+        jobs.remove(key);
+    }
+}
+
+fn known_offline_from(offline_since: &watch::Receiver<Option<Instant>>) -> bool {
+    offline_since
+        .borrow()
+        .is_some_and(|at| at.elapsed() < OFFLINE_RECHECK)
 }
 
 #[cfg(test)]
