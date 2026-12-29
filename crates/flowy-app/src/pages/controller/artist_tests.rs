@@ -637,6 +637,7 @@ fn the_wide_picture_is_used_only_when_there_is_one_and_falls_back() {
     r.p.on_thumb(crate::images::ThumbResult {
         url,
         px,
+        fallback: false,
         buffer: None,
         accent: None,
     });
@@ -873,6 +874,7 @@ fn thumb_result(px: u32, ok: bool) -> crate::images::ThumbResult {
     crate::images::ThumbResult {
         url: "https://ornek/genis".into(),
         px,
+        fallback: false,
         buffer: ok.then(|| slint::SharedPixelBuffer::new(4, 2)),
         accent: None,
     }
@@ -906,6 +908,21 @@ fn a_late_wide_picture_does_not_fill_the_small_picture_cache() {
     assert!(!has(&r, 1920));
     r.p.on_thumb(thumb_result(crate::images::PHONE_CARD_REQUEST_PX, true));
     assert!(has(&r, 512), "telefon kartı önbelleğe girer");
+}
+
+#[test]
+fn a_fallback_photo_does_not_hide_a_later_large_photo_in_the_ui_cache() {
+    let mut r = Rig::open(true);
+    let mut old = thumb_result(crate::images::PHONE_CARD_REQUEST_PX, true);
+    old.url = crate::images::photo_key("https://lh3.googleusercontent.com/sanatci=w160-h160");
+    let key = (old.url.clone(), old.px);
+    old.fallback = true;
+    r.p.on_thumb(old);
+    assert!(r.p.art.get(&key).is_none());
+    let mut large = thumb_result(key.1, true);
+    large.url = key.0.clone();
+    r.p.on_thumb(large);
+    assert!(r.p.art.get(&key).is_some());
 }
 
 #[test]

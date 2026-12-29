@@ -428,13 +428,27 @@ pub fn compose_mosaic(tiles: &[&RgbaImage], side: u32) -> RgbaImage {
 
 /// Kapak ya da mozaik: mozaikse parçalar önbellekten alınıp birleştirilir. Dört parçadan
 /// biri alınamazsa alınabilen ilk parça tek kapak olur; hiçbiri yoksa hata.
-fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+fn fetch_art(
+    cache: &ImageCache,
+    url: &str,
+    px: u32,
+    online: bool,
+) -> anyhow::Result<(Arc<RgbaImage>, bool)> {
     if let Some(local) = local_cover(url, px) {
-        return local;
+        return local.map(|img| (img, false));
     }
     let Some((tile_px, urls)) = parse_mosaic(url) else {
-        return cache.get_or_fetch(url, px);
+        return cache.get_or_fetch(url, px).map(|img| (img, false));
     };
+    if let [source] = urls.as_slice()
+        && tile_px == PHOTO_TILE_PX
+        && url
+            .split_once('\n')
+            .is_some_and(|(h, _)| h.ends_with(PHOTO_TAG))
+    {
+        let (img, fallback) = photo_source(cache, source, online)?;
+        return Ok((Arc::new(photo_picture(&img, px)), fallback));
+    }
     let mut tiles = Vec::with_capacity(urls.len());
     let mut last_err = None;
     for u in urls.iter().copied() {
@@ -446,19 +460,41 @@ fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaI
     if tiles.is_empty() {
         return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("mozaik parçası yok")));
     }
-    let photo = url
-        .split('\n')
-        .next()
-        .is_some_and(|h| h.ends_with(PHOTO_TAG));
-    if photo && urls.len() == 1 {
-        return Ok(Arc::new(photo_picture(&tiles[0], px)));
-    }
     let refs: Vec<&RgbaImage> = if tiles.len() == 4 {
         tiles.iter().map(|t| t.as_ref()).collect()
     } else {
         vec![tiles[0].as_ref()]
     };
-    Ok(Arc::new(compose_mosaic(&refs, px)))
+    Ok((Arc::new(compose_mosaic(&refs, px)), false))
+}
+
+/// Eski kenar çubuğu ve kitaplık girdileri özgün adreste durur. Yedek görsel
+/// büyük boyun anahtarına yazılmaz; büyük görsel gelince öncelik onundur.
+fn photo_source(
+    cache: &ImageCache,
+    url: &str,
+    online: bool,
+) -> anyhow::Result<(Arc<RgbaImage>, bool)> {
+    let large = crate::pages::sized_thumb(url, PHOTO_TILE_PX);
+    let primary = if online {
+        cache.get_or_fetch(&large, PHOTO_TILE_PX).map(Some)
+    } else {
+        cache.get_cached(&large, PHOTO_TILE_PX)
+    };
+    if let Ok(Some(img)) = &primary {
+        return Ok((img.clone(), false));
+    }
+    for size in [PHOTO_TILE_PX, CARD_REQUEST_PX, PHONE_CARD_REQUEST_PX] {
+        if size == PHOTO_TILE_PX && large == url {
+            continue;
+        }
+        if let Some(img) = cache.get_cached(url, size)? {
+            return Ok((img, true));
+        }
+    }
+    Err(primary
+        .err()
+        .unwrap_or_else(|| anyhow::anyhow!("sanatçı fotoğrafı önbellekte yok")))
 }
 
 /// Sanatçı fotoğrafı tek parçalı mozaik olarak gelir. Bantlar, kareye kırpıp
@@ -612,6 +648,7 @@ struct ThumbJob {
     url: String,
     px: u32,
     generation: u64,
+    photo_online: bool,
     lan_receiver: Option<Arc<flowy_lan::LanReceiver>>,
 }
 
@@ -619,6 +656,8 @@ struct ThumbJob {
 pub struct ThumbResult {
     pub url: String,
     pub px: u32,
+    /// Eski fotoğraf, sonraki istekte büyük görselin yerini tutmasın.
+    pub fallback: bool,
     pub buffer: Option<SharedPixelBuffer<Rgba8Pixel>>,
     /// Yalnız büyük görsellerde (başlık rengi) hesaplanır.
     pub accent: Option<(u8, u8, u8)>,
@@ -719,7 +758,7 @@ fn card_cover(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<Rgba
     {
         return lan_now_cover(service.receiver(), url, px);
     }
-    fetch_art(cache, url, px)
+    fetch_art(cache, url, px, true).map(|(img, _)| img)
 }
 
 /// Küçük resim yükleyici: istekler birleştirilmez, sayfa değişince (`bump`) eski sayfanın
@@ -791,15 +830,19 @@ impl ThumbLoader {
 
     /// İsteği sıraya koyar; sıra doluysa `false` (istek bırakılır).
     pub fn request(&self, url: &str, px: u32) -> bool {
-        self.send(url, px, self.generation.load(Ordering::Relaxed))
+        self.request_with_network(url, px, true)
+    }
+
+    pub(crate) fn request_with_network(&self, url: &str, px: u32, online: bool) -> bool {
+        self.send(url, px, self.generation.load(Ordering::Relaxed), online)
     }
 
     /// Sayfadan bağımsız satırlar (kuyruk çekmecesi, palet): sayfa değişince atlanmaz.
     pub fn request_sticky(&self, url: &str, px: u32) -> bool {
-        self.send(url, px, u64::MAX)
+        self.send(url, px, u64::MAX, true)
     }
 
-    fn send(&self, url: &str, px: u32, generation: u64) -> bool {
+    fn send(&self, url: &str, px: u32, generation: u64, photo_online: bool) -> bool {
         let lan_receiver = if px == crate::pages::NOW_ART_PX
             && url.starts_with(flowy_store::LAN_COVER_URL_PREFIX)
         {
@@ -811,6 +854,7 @@ impl ThumbLoader {
             url: url.to_string(),
             px,
             generation,
+            photo_online,
             lan_receiver,
         }) {
             Ok(()) => true,
@@ -845,6 +889,7 @@ fn run_thumbs(
     while let Ok(job) = rx.recv() {
         // Büyük kapaklar (detay, Şimdi Çalıyor) sayfa değişince iptal edilmez.
         let stale = job.px < LARGE_PX && job.generation < generation.load(Ordering::Relaxed);
+        let mut fallback = false;
         let (buffer, accent) = if stale {
             (None, None)
         } else {
@@ -859,11 +904,12 @@ fn run_thumbs(
                 plan.fetch_px
             };
             let result = match &job.lan_receiver {
-                Some(receiver) => lan_now_cover(receiver, &job.url, fetch),
-                None => fetch_art(cache, &job.url, fetch),
+                Some(receiver) => lan_now_cover(receiver, &job.url, fetch).map(|img| (img, false)),
+                None => fetch_art(cache, &job.url, fetch, job.photo_online),
             };
             match result {
-                Ok(mut img) => {
+                Ok((mut img, old)) => {
+                    fallback = old;
                     if job.px >= HERO_PX
                         && let Some((x, y, w, h)) = photo_area(&img)
                     {
@@ -887,6 +933,7 @@ fn run_thumbs(
         on_done(ThumbResult {
             url: job.url,
             px: job.px,
+            fallback,
             buffer,
             accent,
         });
@@ -1236,11 +1283,75 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = ImageCache::new(dir.path().to_path_buf(), MEM_LIMIT);
         cache.put(URL, PHOTO_TILE_PX, img, false).unwrap();
-        fetch_art(&cache, &key(URL), px).unwrap()
+        fetch_art(&cache, &key(URL), px, false).unwrap().0
     }
 
     fn cover_key(url: &str) -> String {
         mosaic_key(PHOTO_TILE_PX, &[url.to_string()])
+    }
+
+    #[test]
+    fn an_offline_artist_photo_uses_the_old_cache_until_the_large_one_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), MEM_LIMIT)
+            .with_allowed_hosts(vec!["127.0.0.1".into()])
+            .allow_insecure_http(true);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = &format!("http://{}/sanatci", listener.local_addr().unwrap());
+        let small = gray(160, 160, |_, _| 90);
+        cache.put(url, 160, &small, false).unwrap();
+        let key = photo_key(url);
+        let (picture, fallback) = fetch_art(&cache, &key, SIDE_REQUEST_PX, false).unwrap();
+        assert!(fallback);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(*picture, compose_mosaic(&[&small], SIDE_REQUEST_PX));
+        let large = gray(480, 480, |_, _| 150);
+        cache.put(url, 480, &large, false).unwrap();
+        let (picture, fallback) = fetch_art(&cache, &key, SIDE_REQUEST_PX, true).unwrap();
+        assert!(!fallback);
+        assert_eq!(*picture, compose_mosaic(&[&large], SIDE_REQUEST_PX));
+    }
+
+    #[test]
+    fn a_photo_fallback_still_checks_the_host_and_uses_the_original_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), MEM_LIMIT);
+        let url = "https://lh3.googleusercontent.com/sanatci=w160-h160";
+        let small = gray(160, 160, |_, _| 90);
+        cache.put(url, 160, &small, true).unwrap();
+        let (picture, fallback) = fetch_art(&cache, &photo_key(url), 96, false).unwrap();
+        assert!(fallback);
+        assert_eq!(*picture, compose_mosaic(&[&small], 96));
+        let denied = cache.with_allowed_hosts(vec!["ytimg.com".into()]);
+        assert!(fetch_art(&denied, &photo_key(url), 96, false).is_err());
+    }
+
+    #[test]
+    fn a_small_google_artist_url_uses_the_large_source_before_cropping() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), MEM_LIMIT);
+        let url = "https://lh3.googleusercontent.com/sanatci=w160-h160-p";
+        let small = gray(160, 160, |_, y| if (6..154).contains(&y) { 150 } else { 0 });
+        cache.put(url, 480, &small, false).unwrap();
+        let large = gray(
+            480,
+            480,
+            |_, y| if (18..462).contains(&y) { 150 } else { 0 },
+        );
+        cache
+            .put(
+                "https://lh3.googleusercontent.com/sanatci=w480-h480-p",
+                480,
+                &large,
+                false,
+            )
+            .unwrap();
+        let (picture, _) = fetch_art(&cache, &photo_key(url), SIDE_REQUEST_PX, true).unwrap();
+        assert!(picture.pixels().all(|p| p[0] == 150));
     }
 
     #[test]

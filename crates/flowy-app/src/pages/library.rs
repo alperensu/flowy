@@ -592,6 +592,7 @@ fn pinned_cards(inp: &LibraryInput, kind: PinKind) -> Vec<CardItem> {
             } else {
                 ("album", false)
             };
+            let art = meta.map_or("", |m| m.art_url.as_str());
             let mut c = card(
                 kind_s,
                 id.clone(),
@@ -599,7 +600,11 @@ fn pinned_cards(inp: &LibraryInput, kind: PinKind) -> Vec<CardItem> {
                 meta.map(|m| tf("Sabitlendi · {subtitle}", &[("subtitle", &m.subtitle)]))
                     .unwrap_or_else(|| t("Sabitlendi").into()),
                 round,
-                meta.map(|m| m.art_url.clone()).unwrap_or_default(),
+                if kind == PinKind::Artist {
+                    crate::images::photo_key(art)
+                } else {
+                    art.to_string()
+                },
             );
             c.pinned = true;
             c
@@ -986,6 +991,53 @@ impl LikedSync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_artist_photos_use_the_sidebar_key_but_album_covers_keep_their_url() {
+        let url = "https://lh3.googleusercontent.com/sanatci=w160-h160";
+        let pins = [
+            (PinKind::Artist, "UCa".into()),
+            (PinKind::Album, "MPREb".into()),
+        ];
+        let meta = pins
+            .iter()
+            .map(|(kind, id)| {
+                (
+                    pin_meta_key(*kind, id),
+                    PinMeta {
+                        title: id.clone(),
+                        subtitle: String::new(),
+                        art_url: url.into(),
+                    },
+                )
+            })
+            .collect();
+        let cards = library_cards(&LibraryInput {
+            liked: &[],
+            liked_count: 0,
+            playlists: &[],
+            folders: &[],
+            pins: &pins,
+            pin_meta: &meta,
+            filter: LibraryFilter::All,
+            sort: LibrarySort::Recent,
+            folder: None,
+            smart: &[],
+            covers: &HashMap::new(),
+            local_count: None,
+            lan: &[],
+        });
+        let art = |kind: &str| {
+            cards
+                .iter()
+                .find(|c| c.kind == kind)
+                .unwrap()
+                .art_url
+                .as_str()
+        };
+        assert_eq!(art("artist"), crate::images::photo_key(url));
+        assert_eq!(art("album"), url);
+    }
 
     #[test]
     fn offline_filter_keeps_playable_local_and_cached_tracks_once() {

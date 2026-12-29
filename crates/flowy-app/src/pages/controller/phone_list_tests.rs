@@ -511,6 +511,7 @@ fn a_small_result_for_the_same_address_never_replaces_the_large_cover() {
     let result = |url: &str, px: u32, ok: bool| crate::images::ThumbResult {
         url: url.into(),
         px,
+        fallback: false,
         buffer: if ok { pixels(px) } else { None },
         accent: Some((200, 120, 90)),
     };
