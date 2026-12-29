@@ -1,0 +1,776 @@
+import { Theme, Motion, Phone, Settings } from "../../theme.slint";
+import { AppState, LibraryState, MenuState, Pages, SidebarItem } from "../../state.slint";
+import { ListView } from "../../components/autoscroll.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { TextField } from "../../components/page_parts.slint";
+import { Drag, DropZone, DropLine } from "../../components/drag.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Malzeme, Tus, PlakCip, DuvarDugme } from "parcalar.slint";
+import { Plakci, Sirt } from "durum.slint";
+
+// Rafın modeli Rust'ta kurulur; girdilerden biri değişince yeniden istenir.
+component RafKur inherits Rectangle {
+    in property <length> boy;
+    width: 0px;
+    height: 0px;
+    property <string> girdi: Plakci.suzgec + "|" + Plakci.sirala + "|" + Plakci.acik-klasor + "|" + AppState.sidebar-query
+        + "|" + root.boy / 1px + "|" + Settings.text-scale + "|" + (Pages.offline ? "1" : "0");
+    function kur() { Plakci.kur(root.boy, max(1, Settings.text-scale)); }
+    init => { root.kur(); }
+    changed girdi => { root.kur(); }
+}
+
+// Açılır menü: Oluştur ve sıralama. Dışına tıklayınca ya da Esc ile kapanır.
+component RafMenu inherits PopupWindow {
+    in property <[{ad: string, simge: image}]> maddeler;
+    callback secildi(int);
+    in property <bool> yukari: true;
+    width: 230px;
+    height: root.maddeler.length * 36px + 12px;
+    close-policy: close-on-click;
+    Rectangle {
+        border-radius: Theme.r-row;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        VerticalLayout {
+            padding: 6px;
+            for m[i] in root.maddeler: Rectangle {
+                height: 36px;
+                border-radius: Theme.r-row;
+                background: ta.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: m.ad;
+                accessible-action-default => { root.secildi(i); }
+                Image {
+                    x: 10px;
+                    width: 18px;
+                    height: 18px;
+                    source: m.simge;
+                    colorize: Theme.text-2;
+                }
+                Text {
+                    x: 38px;
+                    width: parent.width - 46px;
+                    text: m.ad;
+                    font-size: Theme.fs-15;
+                    color: Theme.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.secildi(i); }
+                }
+                KeyFocus {
+                    radius: Theme.r-row;
+                    activate => { root.secildi(i); root.close(); }
+                }
+            }
+        }
+    }
+}
+
+component OlusturMenu inherits RafMenu {
+    maddeler: [
+        { ad: @tr("Yeni liste"), simge: @image-url("../../icons/plus.svg") },
+        { ad: @tr("Yeni klasör"), simge: @image-url("../../icons/folder-plus.svg") },
+        { ad: @tr("Liste aktar"), simge: @image-url("../../icons/import.svg") },
+    ];
+    secildi(i) => {
+        if i == 0 { LibraryState.new-playlist(); }
+        if i == 1 { LibraryState.new-folder(); }
+        if i == 2 { ImportState.show(""); }
+    }
+}
+
+// Metin süzgeci: Ctrl+F ve arama simgesiyle aynı durum (`AppState.sidebar-filter-open`).
+component RafSuzgec inherits TextField {
+    property <bool> acik: AppState.sidebar-filter-open;
+    height: 32px;
+    border-radius: Theme.r-chip;
+    text <=> AppState.sidebar-query;
+    placeholder: @tr("Kitaplığı filtrele");
+    init => { if self.acik { self.focus-input(); } }
+}
+
+component Suzgecler inherits HorizontalLayout {
+    in property <int> goster: 5;
+    in property <color> yazi: Theme.text;
+    spacing: 6px;
+    for ad[i] in [@tr("Tümü"), @tr("Listeler"), @tr("Sanatçılar"), @tr("Albümler"), @tr("İndirilenler")]: Rectangle {
+        property <bool> var: i < root.goster || Plakci.suzgec == i;
+        width: self.var ? cip.dogal : 0px;
+        height: 32px;
+        visible: self.var;
+        cip := PlakCip {
+            x: 0;
+            width: self.dogal;
+            text: ad;
+            selected: Plakci.suzgec == i;
+            vurgulu: i == 4 && Pages.offline;
+            clicked => { Plakci.suzgec = Plakci.suzgec == i ? 0 : i; }
+        }
+    }
+}
+
+// Klasör kutusu: üstünden içindeki sırtların uçları görünür.
+component KlasorKutu inherits Rectangle {
+    in property <Sirt> s;
+    accessible-role: AccessibleRole.none;
+    background: Theme.surface;
+    for r[i] in root.s.renkler: Rectangle {
+        x: 6px + i * (parent.width - 12px) / 6;
+        y: mod(i, 3) * 4px;
+        width: (parent.width - 12px) / 6 - 2px;
+        height: parent.height * 0.24 - self.y;
+        background: r;
+    }
+    Rectangle {
+        y: parent.height * 0.2;
+        height: parent.height * 0.8;
+        background: #0b6e70;
+        border-radius: 2px;
+        Rectangle {
+            x: 8px;
+            y: parent.height * 0.16;
+            width: parent.width - 16px;
+            height: min(parent.height * 0.6, etiket.preferred-height + 10px);
+            background: #ffffff;
+            clip: true;
+            etiket := VerticalLayout {
+                y: 5px;
+                padding-left: 4px;
+                padding-right: 4px;
+                Text {
+                    text: root.s.ad;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: #12302f;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: @tr("{n} liste" | "{n} liste" % root.s.sayi);
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: #12302f;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.s.acik: Image {
+            y: parent.height - 24px;
+            width: 18px;
+            height: 18px;
+            source: @image-url("../../icons/chevron-right.svg");
+            colorize: #ffffff;
+        }
+    }
+}
+
+// Raftaki tek sırt. Görünür alana yaklaşınca kurulur (Raf içindeki `if`).
+component SirtGovde inherits Rectangle {
+    in property <Sirt> s;
+    in property <SidebarItem> satir;
+    in property <bool> caliyor;
+    in property <bool> uzerinde;
+    in property <bool> yalniz-ad;
+    property <image> art: root.satir.art;
+    function iste() {
+        if root.s.tur != 1 {
+            Plakci.serit-iste(root.s.index);
+            if root.satir.art-url != "" && root.satir.art.width == 0 {
+                Pages.want-art-sticky(root.satir.art-url, 96);
+            }
+        }
+    }
+    property <string> anahtar: root.s.ad + "|" + root.s.boy / 1px + "|" + root.s.genis / 1px + "|" + root.satir.art-url;
+    init => { root.iste(); }
+    changed anahtar => { root.iste(); }
+    changed art => { if root.s.tur != 1 { Plakci.kapak-geldi(root.s.index); } }
+
+    if root.s.tur == 1: KlasorKutu {
+        width: 100%;
+        height: 100%;
+        s: root.s;
+    }
+    if root.s.tur != 1: Rectangle {
+        border-top-left-radius: 2px;
+        border-top-right-radius: 2px;
+        background: root.s.zemin;
+        // Sırtın yuvarlaklığı: kenarlar koyu, ortası açık.
+        Rectangle {
+            background: @linear-gradient(90deg, #00000033 0%, #ffffff22 30%, #00000033 100%);
+        }
+        Image {
+            x: (parent.width - self.width) / 2;
+            y: 14px;
+            width: root.s.serit-w;
+            height: root.s.serit-h;
+            source: root.s.serit;
+            colorize: root.s.murekkep;
+        }
+        if root.satir.pinned && !root.caliyor && !root.yalniz-ad: Image {
+            y: parent.height - 20px;
+            width: 12px;
+            height: 12px;
+            source: @image-url("../../icons/pin-fill.svg");
+            colorize: root.s.murekkep;
+        }
+        if root.s.tur == 2: Rectangle {
+            y: parent.height - 4px;
+            height: 4px;
+            background: #0b6e70;
+        }
+    }
+    if root.caliyor: Rectangle {
+        y: -7px;
+        height: 7px;
+        background: Theme.accent;
+    }
+    if root.caliyor: Rectangle {
+        y: parent.height - 34px;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: Theme.accent;
+        Image {
+            width: 16px;
+            height: 16px;
+            source: @image-url("../../icons/audio-lines.svg");
+            colorize: Theme.on-accent;
+        }
+    }
+}
+
+// Sıralama aralığı, yatay: imleç sırtın sağ yarısındaysa aralık ondan sonradır (DropZone dikeydir).
+component YanBosluk inherits Rectangle {
+    in property <int> sira;
+    property <bool> ustunde: Drag.kind == "sidebar" && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+    property <int> aralik: !root.ustunde ? -1 : Drag.x - self.absolute-position.x >= self.width / 2 ? root.sira + 1 : root.sira;
+    function sahiplen() {
+        if root.aralik >= 0 {
+            Drag.claim("side-gap-" + root.sira, "gap", "sidebar", "", root.aralik,
+                root.absolute-position.x + (root.aralik == root.sira ? 0px : root.width),
+                root.absolute-position.y + root.height / 2);
+        }
+    }
+    init => { root.sahiplen(); }
+    changed aralik => {
+        if root.aralik >= 0 { root.sahiplen(); } else { Drag.release("side-gap-" + root.sira); }
+    }
+    property <int> beat: Drag.beat;
+    changed beat => { root.sahiplen(); }
+    if root.ustunde: Rectangle {
+        x: root.aralik == root.sira ? -3px : parent.width;
+        width: 3px;
+        background: Theme.accent;
+    }
+}
+
+// Raf: kitaplığın kendisi. Sırtlar yatay kayar, yalnız görünenler çizilir.
+export component Raf inherits Rectangle {
+    // Alçak pencerede yalnız adlar.
+    in property <bool> kisa;
+    in property <length> kenar: 40px;
+    // İçerik bu genişlikle sınırlı ve ortalıdır; tahta kenara uzanır.
+    property <length> yan: max(root.kenar, (root.width - 1680px) / 2);
+    property <length> alan-h: root.height - 18px - 48px;
+    property <length> sirt-h: root.alan-h - 28px;
+    property <int> odak: 0;
+    property <int> odak-tik: 0;
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: @tr("Kitaplığın");
+
+    function odakla(i: int) {
+        if Plakci.raf.length == 0 { return; }
+        root.odak = clamp(i, 0, Plakci.raf.length - 1);
+        root.odak-tik += 1;
+        root.goster(root.odak);
+    }
+    function goster(i: int) {
+        let s = Plakci.raf[i];
+        if s.sol < -kay.content-x {
+            kay.content-x = -max(0px, s.sol - 8px);
+        } else if s.sol + s.genis > -kay.content-x + kay.width {
+            kay.content-x = -(s.sol + s.genis + 8px - kay.width);
+        }
+    }
+
+    RafKur { boy: root.sirt-h; }
+
+    baslik := HorizontalLayout {
+        x: root.yan;
+        y: root.kisa ? 6px : 10px;
+        width: root.width - 2 * root.yan;
+        height: 36px;
+        spacing: 8px;
+        property <bool> dar: root.width < 1000px;
+        VerticalLayout {
+            alignment: center;
+            Suzgecler { goster: root.width < 760px ? 3 : 5; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if AppState.sidebar-filter-open: VerticalLayout {
+            alignment: center;
+            RafSuzgec { width: baslik.dar ? 130px : 200px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            siralama := PlakCip {
+                cerceve: false;
+                icon: @image-url("../../icons/arrow-down-up.svg");
+                text: baslik.dar ? "" : Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik");
+                accessible-label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
+                clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            DuvarDugme {
+                icon: @image-url("../../icons/search.svg");
+                active: AppState.sidebar-filter-open;
+                label: @tr("Kitaplığı filtrele");
+                clicked => {
+                    AppState.sidebar-filter-open = !AppState.sidebar-filter-open;
+                    if !AppState.sidebar-filter-open { AppState.sidebar-query = ""; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            PlakCip {
+                icon: @image-url("../../icons/plus.svg");
+                text: @tr("Oluştur");
+                clicked => { olustur.show(); }
+                olustur := OlusturMenu {
+                    x: parent.width - self.width;
+                    y: parent.height + 4px;
+                }
+            }
+        }
+    }
+
+    kay := Flickable {
+        x: root.yan - 4px;
+        y: 48px;
+        width: root.width - 2 * root.yan + 8px;
+        height: root.alan-h;
+        content-width: max(self.width, Plakci.raf-genislik + 8px);
+        content-height: self.height;
+        mouse-drag-pan-enabled: false;
+        // Tekerlek rafı yana kaydırır.
+        TouchArea {
+            scroll-event(e) => {
+                let son = max(0px, kay.content-width - kay.width);
+                if son <= 0px { return reject; }
+                let d = abs(e.delta-y) >= abs(e.delta-x) ? e.delta-y : e.delta-x;
+                kay.content-x = clamp(kay.content-x + d, -son, 0px);
+                accept
+            }
+        }
+        for s[i] in Plakci.raf: sirt := Rectangle {
+            property <SidebarItem> satir: AppState.library[s.index];
+            property <bool> caliyor: s.tur != 1 && Plakci.caliyor(self.satir);
+            property <bool> yakin: s.sol + s.genis + kay.content-x > -200px && s.sol + kay.content-x < kay.width + 200px;
+            property <bool> kabul: s.tur != 1 && (self.satir.kind == "playlist" || self.satir.kind == "liked");
+            property <bool> sirali: s.sira >= 0 && s.tur != 1;
+            property <bool> tasinan: self.sirali && Drag.moving("sidebar", s.sira, false);
+            property <bool> uzeri: ta.has-hover && !Drag.active;
+            property <length> kalk: (self.uzeri || kf.has-focus) && !Theme.lite ? 8px : 0px;
+            animate kalk { duration: Motion.hover-in; easing: Motion.ease; }
+            property <length> asil: self.caliyor ? min(s.boy + 14px, root.alan-h - 8px) : s.boy;
+            x: s.sol + 4px;
+            y: kay.height - self.asil - self.kalk;
+            width: s.genis;
+            height: self.asil + self.kalk;
+            opacity: self.tasinan ? 0.4
+                : Drag.active && !self.kabul && !(self.sirali && Drag.kind == "sidebar") ? 0.3
+                : s.soluk ? 0.45 : 1;
+            if sirt.yakin: SirtGovde {
+                y: 0;
+                width: 100%;
+                height: sirt.asil;
+                s: s;
+                satir: sirt.satir;
+                caliyor: sirt.caliyor;
+                uzerinde: sirt.uzeri;
+                yalniz-ad: root.kisa;
+            }
+            accessible-role: button;
+            accessible-label: s.ad + (s.tur == 1 ? ", " + @tr("{n} liste" | "{n} liste" % s.sayi) : (s.alt != "" ? ", " + s.alt : "") + (sirt.satir.pinned ? @tr(", sabitlendi") : ""));
+            accessible-expandable: s.tur == 1;
+            accessible-expanded: s.acik;
+            accessible-action-default => { sirt.ac(); }
+            function ac() {
+                if s.tur == 1 { Plakci.klasor-degistir(s.klasor); } else { Plakci.ac(sirt.satir); }
+            }
+            function menu(x: length, y: length, klavye: bool) {
+                if s.tur != 1 { Plakci.menu(sirt.satir, x, y, klavye); }
+            }
+            ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if !Drag.blocks-click { sirt.ac(); } }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && sirt.sirali {
+                        Drag.arm("sidebar", "sidebar", s.sira, s.ad, s.alt, sirt.satir.art);
+                        Drag.source-id = sirt.satir.id;
+                    }
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        sirt.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                    }
+                }
+            }
+            // Klasörün üstünde beklemek onu açar: içindeki listeye bırakılabilsin.
+            Timer {
+                interval: 600ms;
+                running: s.tur == 1 && !s.acik && Drag.inside(sirt.absolute-position.x, sirt.absolute-position.y, sirt.width, sirt.height);
+                triggered => { Plakci.klasor-degistir(s.klasor); }
+            }
+            if Drag.active && sirt.kabul: DropZone {
+                width: 100%;
+                height: 100%;
+                radius: 2px;
+                enabled: Drag.kind != "sidebar";
+                owner: "side-" + sirt.satir.id;
+                target: sirt.satir.kind == "liked" ? "liked" : "playlist";
+                target-id: sirt.satir.id;
+                target-name: s.ad;
+            }
+            if Drag.active && sirt.sirali: YanBosluk {
+                width: 100%;
+                height: 100%;
+                sira: s.sira;
+            }
+            kf := KeyFocus {
+                property <int> tik: root.odak-tik;
+                changed tik => { if i == root.odak { self.focus(); } }
+                radius: 2px;
+                has-menu: true;
+                // Raf tek sekme durağıdır; içinde oklarla gezilir.
+                focus-on-tab-navigation: i == clamp(root.odak, 0, max(0, Plakci.raf.length - 1));
+                activate => { sirt.ac(); }
+                menu => { sirt.menu(sirt.absolute-position.x + 8px, sirt.absolute-position.y + 40px, true); }
+                other(e) => {
+                    if e.modifiers.alt || e.modifiers.control || e.modifiers.shift { return reject; }
+                    if e.text == Key.RightArrow { root.odakla(i + 1); return accept; }
+                    if e.text == Key.LeftArrow { root.odakla(i - 1); return accept; }
+                    if e.text == Key.Home { root.odakla(0); return accept; }
+                    if e.text == Key.End { root.odakla(Plakci.raf.length - 1); return accept; }
+                    if e.text == Key.Escape && Plakci.acik-klasor != 0 { Plakci.acik-klasor = 0; return accept; }
+                    reject
+                }
+            }
+        }
+    }
+
+    if Plakci.raf.length == 0 || (AppState.library.length <= 1 && AppState.sidebar-query == "" && Plakci.suzgec == 0): HorizontalLayout {
+        x: root.yan + max(0px, Plakci.raf-genislik) + 28px;
+        y: 48px;
+        width: max(0px, root.width - root.yan - self.x);
+        height: root.alan-h;
+        spacing: 18px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: AppState.library.length <= 1 ? @tr("Rafında daha liste yok") : Plakci.suzgec == 4 && AppState.sidebar-query == "" ? @tr("İndirilmiş liste yok") : @tr("Eşleşen plak yok");
+                font-size: Theme.fs-20;
+                font-weight: Theme.w-display;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if AppState.library.length <= 1 && !root.kisa: Text {
+                text: @tr("Oluşturduğun ve kaydettiğin her liste burada bir sırt olur.");
+                font-size: Theme.fs-15;
+                color: Theme.text-2;
+                wrap: word-wrap;
+                max-width: 420px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tus {
+                kontur: true;
+                icon: AppState.library.length <= 1 ? @image-url("../../icons/plus.svg") : @image-url("../../icons/x.svg");
+                icon-size: 18px;
+                text: AppState.library.length <= 1 ? @tr("Yeni liste") : @tr("Süzgeci temizle");
+                clicked => {
+                    if AppState.library.length <= 1 {
+                        LibraryState.new-playlist();
+                    } else {
+                        Plakci.suzgec = 0;
+                        AppState.sidebar-query = "";
+                    }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    // Raf tahtası.
+    Rectangle {
+        y: parent.height - 18px;
+        height: 18px;
+        background: Malzeme.tahta;
+    }
+}
+
+// Yatık raf: iç sayfalarda sol sütun; plaklar yatık durur, adlar yatay okunur.
+export component YatikRaf inherits Rectangle {
+    // Açılır panel hâli (dar pencere): kenarından boyutlanmaz.
+    in property <bool> panel;
+    property <int> odak: 0;
+    property <int> odak-tik: 0;
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: @tr("Kitaplığın");
+    TouchArea { }
+    RafKur { boy: 170px; }
+
+    function odakla(i: int) {
+        if Plakci.raf.length == 0 { return; }
+        root.odak = clamp(i, 0, Plakci.raf.length - 1);
+        root.odak-tik += 1;
+    }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 0px;
+        padding-top: 12px;
+        spacing: 10px;
+        ust := HorizontalLayout {
+            height: 36px;
+            padding-right: 10px;
+            spacing: 0px;
+            // Sığmayan süzgeçler yana kayar.
+            Flickable {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                content-width: max(self.width, suz.preferred-width);
+                content-height: self.height;
+                suz := Suzgecler {
+                    x: 0;
+                    y: 2px;
+                    width: self.preferred-width;
+                    height: 32px;
+                }
+            }
+            DuvarDugme {
+                icon: @image-url("../../icons/search.svg");
+                active: AppState.sidebar-filter-open;
+                label: @tr("Kitaplığı filtrele");
+                clicked => {
+                    AppState.sidebar-filter-open = !AppState.sidebar-filter-open;
+                    if !AppState.sidebar-filter-open { AppState.sidebar-query = ""; }
+                }
+            }
+            DuvarDugme {
+                icon: @image-url("../../icons/arrow-down-up.svg");
+                active: Plakci.sirala == 1;
+                label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
+                tip: self.label;
+                clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+            }
+            DuvarDugme {
+                icon: @image-url("../../icons/plus.svg");
+                label: @tr("Oluştur");
+                clicked => { olustur2.show(); }
+                olustur2 := OlusturMenu {
+                    x: parent.width - self.width + 40px;
+                    y: parent.height + 4px;
+                }
+            }
+        }
+        if AppState.sidebar-filter-open: HorizontalLayout {
+            padding-right: 14px;
+            RafSuzgec { }
+        }
+        liste := ListView {
+            vertical-stretch: 1;
+            property <int> tik: root.odak-tik;
+            changed tik => {
+                // Klavyeyle gidilen satır görünür olsun.
+                let ust = root.odak * 48px;
+                if ust < -self.content-y { self.content-y = -ust; }
+                else if ust + 48px > -self.content-y + self.visible-height { self.content-y = -(ust + 48px - self.visible-height); }
+            }
+            for s[i] in Plakci.raf: satir := Rectangle {
+                property <SidebarItem> it: AppState.library[s.index];
+                property <bool> caliyor: s.tur != 1 && Plakci.caliyor(self.it);
+                property <bool> acik: s.tur != 1 && Plakci.acik-sayfa(self.it);
+                property <bool> kabul: s.tur != 1 && (self.it.kind == "playlist" || self.it.kind == "liked");
+                property <bool> sirali: s.sira >= 0 && s.tur != 1;
+                property <bool> tasinan: self.sirali && Drag.moving("sidebar", s.sira, false);
+                property <image> art: self.it.art;
+                property <string> kim: s.index + "|" + self.it.id;
+                height: 48px;
+                accessible-role: button;
+                accessible-label: s.ad + (s.tur == 1 ? ", " + @tr("{n} liste" | "{n} liste" % s.sayi) : (s.alt != "" ? ", " + s.alt : "") + (satir.it.pinned ? @tr(", sabitlendi") : ""));
+                accessible-expandable: s.tur == 1;
+                accessible-expanded: s.acik;
+                accessible-action-default => { satir.ac(); }
+                function iste() {
+                    if s.tur != 1 && self.it.art-url != "" && self.it.art.width == 0 {
+                        Pages.want-art-sticky(self.it.art-url, 96);
+                    }
+                }
+                init => { self.iste(); }
+                changed kim => { self.iste(); }
+                changed art => { if s.tur != 1 { Plakci.kapak-geldi(s.index); } }
+                function ac() {
+                    if s.tur == 1 { Plakci.klasor-degistir(s.klasor); } else { Plakci.ac(satir.it); }
+                }
+                function menu(x: length, y: length, klavye: bool) {
+                    if s.tur != 1 { Plakci.menu(satir.it, x, y, klavye); }
+                }
+                govde := Rectangle {
+                    x: s.tur == 2 ? 18px : 0px;
+                    y: 0;
+                    width: parent.width - self.x - (satir.caliyor ? 0px : 8px + s.pay * (ta.has-hover ? 0.4 : 1));
+                    height: 44px;
+                    border-radius: Theme.r-cover-s;
+                    background: s.tur == 1 ? #0b6e70 : s.zemin;
+                    border-width: satir.acik ? 2px : 0px;
+                    border-color: Theme.accent;
+                    opacity: satir.tasinan ? 0.4
+                        : Drag.active && !satir.kabul && !(satir.sirali && Drag.kind == "sidebar") ? 0.3
+                        : s.soluk ? 0.45 : 1;
+                    animate width { duration: Motion.hover-in; easing: Motion.ease; }
+                    property <color> murekkep: s.tur == 1 ? #ffffff : s.murekkep;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: satir.caliyor ? 16px : 10px;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: s.ad;
+                            font-size: Theme.fs-15;
+                            font-weight: 600;
+                            color: govde.murekkep;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        if s.tur == 1 || satir.caliyor || satir.it.pinned: VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: s.tur == 1 || satir.caliyor ? 18px : 14px;
+                                height: self.width;
+                                source: s.tur == 1 ? (s.acik ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/folder.svg"))
+                                    : satir.caliyor ? @image-url("../../icons/audio-lines.svg") : @image-url("../../icons/pin-fill.svg");
+                                colorize: govde.murekkep;
+                            }
+                        }
+                    }
+                    if satir.caliyor: Rectangle {
+                        x: parent.width - 8px;
+                        width: 8px;
+                        background: Theme.accent;
+                    }
+                }
+                ta := TouchArea {
+                    height: 44px;
+                    y: 0;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { if !Drag.blocks-click { satir.ac(); } }
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && satir.sirali {
+                            Drag.arm("sidebar", "sidebar", s.sira, s.ad, s.alt, satir.it.art);
+                            Drag.source-id = satir.it.id;
+                        }
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                            satir.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                        }
+                    }
+                }
+                Timer {
+                    interval: 600ms;
+                    running: s.tur == 1 && !s.acik && Drag.inside(satir.absolute-position.x, satir.absolute-position.y, satir.width, satir.height);
+                    triggered => { Plakci.klasor-degistir(s.klasor); }
+                }
+                if Drag.active && satir.kabul: DropZone {
+                    width: 100%;
+                    height: 44px;
+                    y: 0;
+                    radius: Theme.r-cover-s;
+                    clip-top: liste.absolute-position.y;
+                    clip-bottom: liste.absolute-position.y + liste.visible-height;
+                    enabled: Drag.kind != "sidebar";
+                    owner: "side-" + satir.it.id;
+                    target: satir.it.kind == "liked" ? "liked" : "playlist";
+                    target-id: satir.it.id;
+                    target-name: s.ad;
+                }
+                if Drag.active && satir.sirali: DropZone {
+                    width: 100%;
+                    height: 48px;
+                    y: 0;
+                    clip-top: liste.absolute-position.y;
+                    clip-bottom: liste.absolute-position.y + liste.visible-height;
+                    enabled: Drag.kind == "sidebar";
+                    owner: "side-gap-" + s.sira;
+                    target: "gap";
+                    target-id: "sidebar";
+                    row-index: s.sira;
+                    highlight: false;
+                }
+                if satir.sirali && Drag.active && Drag.target == "gap" && Drag.target-id == "sidebar" && (Drag.gap == s.sira || Drag.gap == s.sira + 1): DropLine {
+                    y: Drag.gap == s.sira ? 0px : 46px;
+                }
+                kf := KeyFocus {
+                    y: 0;
+                    height: 44px;
+                    property <int> tik: root.odak-tik;
+                    changed tik => { if i == root.odak { self.focus(); } }
+                    radius: Theme.r-cover-s;
+                    has-menu: true;
+                    arrows: true;
+                    step(d) => { root.odakla(i + d); }
+                    activate => { satir.ac(); }
+                    menu => { satir.menu(satir.absolute-position.x + 16px, satir.absolute-position.y + 44px, true); }
+                    other(e) => {
+                        if e.text == Key.Escape && Plakci.acik-klasor != 0 { Plakci.acik-klasor = 0; return accept; }
+                        reject
+                    }
+                }
+            }
+        }
+        if Plakci.raf.length == 0 || AppState.library.length <= 1: HorizontalLayout {
+            padding-right: 14px;
+            padding-bottom: 12px;
+            Text {
+                text: AppState.library.length <= 1 ? @tr("Henüz çalma listen yok") : @tr("Eşleşen plak yok");
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if !root.panel: Rectangle {
+        x: root.width - 4px;
+        width: 8px;
+        background: tut.has-hover || tut.pressed ? Theme.accent.with-alpha(0.5) : transparent;
+        tut := TouchArea {
+            property <length> bas-x;
+            property <length> bas-w;
+            mouse-cursor: MouseCursor.ew-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.bas-x = self.absolute-position.x + self.mouse-x;
+                    self.bas-w = AppState.sidebar-width;
+                } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    AppState.sidebar-width-committed(AppState.sidebar-width);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    AppState.sidebar-width = clamp(self.bas-w + self.absolute-position.x + self.mouse-x - self.bas-x, 280px, 420px);
+                }
+            }
+        }
+    }
+}
