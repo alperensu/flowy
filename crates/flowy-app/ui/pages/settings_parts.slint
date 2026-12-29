@@ -8,6 +8,7 @@ import { KeyFocus } from "../components/focus.slint";
 // Aç/kapa anahtarı. Top yaylanarak yerine oturur.
 export component Toggle inherits Rectangle {
     in property <bool> on;
+    in property <bool> enabled: true;
     in property <string> label;
     callback toggled(bool);
     width: 40px;
@@ -19,9 +20,10 @@ export component Toggle inherits Rectangle {
     animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     accessible-role: switch;
     accessible-label: root.label;
+    accessible-enabled: root.enabled;
     accessible-checkable: true;
     accessible-checked: root.on;
-    accessible-action-default => { root.toggled(!root.on); }
+    accessible-action-default => { if root.enabled { root.toggled(!root.on); } }
     Rectangle {
         x: root.on ? root.width - self.width - 3px : 3px;
         animate x { duration: Motion.controls; easing: Motion.spring; }
@@ -32,11 +34,13 @@ export component Toggle inherits Rectangle {
         animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     }
     TouchArea {
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.toggled(!root.on); }
     }
 
     KeyFocus {
+        enabled: root.enabled;
         radius: root.height / 2;
         space-activates: true;
         activate => { root.toggled(!root.on); }

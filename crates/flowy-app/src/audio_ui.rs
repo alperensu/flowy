@@ -25,7 +25,7 @@ use crate::{AppWindow, AudioState};
 /// Kaydırıcı adımı (dB): ekranda ve çekirdekte yarım desibel.
 const STEP_DB: f32 = 0.5;
 
-pub const OUTPUT_DEVICE_KEY: &str = "audio.output_device";
+pub const OUTPUT_DEVICE_KEY: &str = flowy_store::keys::AUDIO_OUTPUT_DEVICE;
 
 pub fn watch_outputs(
     ui: &AppWindow,
@@ -35,7 +35,7 @@ pub fn watch_outputs(
     type Devices = Vec<(String, String)>;
     let state = Rc::new(RefCell::new((
         store.get::<String>(OUTPUT_DEVICE_KEY),
-        Devices::new(),
+        None::<Devices>,
     )));
     let weak = ui.as_weak();
     let (scan_tx, scan_rx) = crossbeam_channel::bounded::<()>(1);
@@ -72,11 +72,16 @@ pub fn watch_outputs(
         let s = ui.global::<crate::SettingsState>();
         let mut state = polled.borrow_mut();
         if let Ok(devices) = devices_rx.try_recv()
-            && state.1 != devices
+            && state.1.as_ref() != Some(&devices)
         {
             let preferred_pos =
                 |rows: &Devices| rows.iter().position(|(id, _)| Some(id) == state.0.as_ref());
-            let previous = preferred_pos(&state.1).is_some();
+            // Açılışta çekirdek kayıtlı aygıtı kullanır. İlk taramada aygıt yoksa
+            // varsayılan çıkışın profiline geç.
+            let previous = state
+                .1
+                .as_ref()
+                .map_or(state.0.is_some(), |rows| preferred_pos(rows).is_some());
             let current = preferred_pos(&devices);
             if previous != current.is_some() {
                 let device = current.map(|i| devices[i].0.clone());
@@ -98,7 +103,7 @@ pub fn watch_outputs(
                 .collect();
             s.set_output_options(ModelRc::new(VecModel::from(labels)));
             s.set_output_index(current.map_or(0, |i| i as i32 + 1));
-            state.1 = devices;
+            state.1 = Some(devices);
         }
         // Aygıt listesi Ayarlar açıkken 2 sn'de, diğer zamanlarda 10 sn'de bir çıkarılır
         // (takılan aygıt yine benimsenir, WASAPI'yi boşuna yormaz).
@@ -115,8 +120,9 @@ pub fn watch_outputs(
             let mut state = state.borrow_mut();
             let preferred = if index == 0 {
                 None
-            } else if let Some((id, _)) =
-                usize::try_from(index - 1).ok().and_then(|i| state.1.get(i))
+            } else if let Some((id, _)) = usize::try_from(index - 1)
+                .ok()
+                .and_then(|i| state.1.as_ref()?.get(i))
             {
                 Some(id.clone())
             } else {
@@ -628,6 +634,7 @@ fn ui_handle() -> Option<AppWindow> {
 
 /// Köprü: çekirdeğin `AudioSettings` olayını arayüze uygular.
 pub fn apply_event(ui: &AppWindow, s: &AudioSettings) {
+    crate::headphones::apply_event(ui, s);
     USERS.with(|u| u.borrow_mut().clone_from(&s.eq_user_presets));
     MODEL.with(|m| {
         let v = m.apply(s);

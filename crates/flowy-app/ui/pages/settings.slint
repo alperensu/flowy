@@ -12,6 +12,7 @@ import { TitleBarPreview } from "../shell/titlebar.slint";
 import { ConnectionsSection } from "settings_connections.slint";
 import { LocalFilesSection } from "local_files.slint";
 import { DevicesSection } from "devices.slint";
+import { HeadphoneState } from "headphones.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
@@ -1745,11 +1746,56 @@ export component SettingsPage inherits Rectangle {
                             selected => { SettingsState.select-output(self.current-index); }
                         }
                     }
+                    if SettingsState.shown("headphones", 3): WideRow {
+                        sid: "headphones";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Kulaklık düzeltmesi");
+                        hint: @tr("Seçtiğin kulaklığın sesini ölçümüne göre dengeler. Bu ses çıkışı için saklanır.");
+                        if HeadphoneState.name != "": VerticalLayout {
+                            spacing: Theme.sp-2;
+                            Text {
+                                text: HeadphoneState.name;
+                                color: Theme.text;
+                                font-size: Theme.fs-15;
+                                font-weight: Theme.w-strong;
+                                overflow: elide;
+                            }
+                            if HeadphoneState.variant != "": Text {
+                                text: HeadphoneState.variant;
+                                color: Theme.text-2;
+                                font-size: Theme.fs-13;
+                                overflow: elide;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.sp-8;
+                            Toggle {
+                                label: @tr("Kulaklık düzeltmesi");
+                                on: HeadphoneState.enabled;
+                                enabled: HeadphoneState.name != "";
+                                toggled(v) => { HeadphoneState.toggle(v); }
+                            }
+                            choose-headphones := PillButton {
+                                multiline: true;
+                                text: HeadphoneState.name == "" ? @tr("Kulaklık seç") : @tr("Değiştir");
+                                property <bool> picker-open: HeadphoneState.open;
+                                changed picker-open => { if !self.picker-open { self.take-focus(); } }
+                                clicked => { HeadphoneState.show(); }
+                            }
+                            if HeadphoneState.name != "": PillButton {
+                                multiline: true;
+                                text: @tr("Kaldır");
+                                clicked => { HeadphoneState.remove(); }
+                            }
+                        }
+                    }
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-enabled", 3): Row {
                         sid: "eq-enabled";
                         eyebrow: root.eyebrow(3);
                         label: @tr("Ekolayzer");
-                        hint: @tr("Bas, tiz ve ara seslerin dengesini ayarlar. Kapalıyken eğrin saklanır.");
+                        hint: HeadphoneState.enabled
+                            ? @tr("10 bantlı ekolayzer, kulaklık düzeltmesinin üzerine uygulanır. Kapalıyken eğrin saklanır.")
+                            : @tr("Bas, tiz ve ara seslerin dengesini ayarlar. Kapalıyken eğrin saklanır.");
                         Toggle {
                             label: @tr("Ekolayzer");
                             on: AudioState.eq-enabled;

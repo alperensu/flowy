@@ -37,6 +37,8 @@ import { PhoneNav, PhoneMini, PhoneNowHost } from "phone.slint";
 import { PlaylistPickerPopover } from "components/playlist_picker.slint";
 import { PlaylistPicker } from "state.slint";
 import { SaveSheetLayer, OptionSheetLayer } from "components/save_sheet.slint";
+import { HeadphoneState, HeadphoneResult, HeadphonePicker } from "pages/headphones.slint";
+export { HeadphoneState, HeadphoneResult }
 import { AddSheet, AddSheetLayer, AddRow } from "components/add_sheet.slint";
 export { MiniPlayer, MiniColors } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
@@ -191,7 +193,7 @@ export component AppWindow inherits Window {
     // Palet, menü, iletişim kutusu, geri bildirim, aktarma, hesap kitaplığı, kısayol yardımı, cihaz
     // pencereleri ve yıl özeti: çal/duraklat kısayolları kapalı, aktarma önerisi bunların üstüne açılmaz.
     property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || PlaylistPicker.open || SaveSheet.open || OptionSheet.open || AddSheet.open || CardSheet.open
-        || root.shortcuts-help-open || DevicesState.approval-open || DevicesState.mig-open || StoryState.slide >= 0;
+        || HeadphoneState.open || root.shortcuts-help-open || DevicesState.approval-open || DevicesState.mig-open || StoryState.slide >= 0;
     changed any-modal => { ModalState.open = self.any-modal; }
     // Shift+ok sarmada bekleyen hedef (ms); -1: yok. Kısa süre sonra düşer, konum çubuğuna döner.
     property <int> seek-pending-ms: -1;
@@ -263,6 +265,13 @@ export component AppWindow inherits Window {
         height: root.height;
         capture-key-pressed(e) => {
             Animations.pointer-origin = false;
+            if HeadphoneState.open {
+                if e.text == Key.Escape || e.text == Key.Back {
+                    HeadphoneState.open = false;
+                    return accept;
+                }
+                return reject;
+            }
             // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
             // klavyede "/" Shift+7 olduğundan Ctrl+Shift+7 de ("7" veya "&" metniyle) kabul edilir.
             if (e.text == Key.F1 && !e.modifiers.control && !e.modifiers.alt)
@@ -1039,6 +1048,10 @@ export component AppWindow inherits Window {
             bottom-inset: root.safe-bottom;
         }
 
+        if HeadphoneState.open: HeadphonePicker {
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+        }
         if FeedbackState.open: FeedbackDialog {
             x: 0;
             y: 0;

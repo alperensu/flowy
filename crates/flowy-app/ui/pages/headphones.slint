@@ -1,0 +1,175 @@
+import { Theme, Phone } from "../theme.slint";
+import { BottomSheet } from "../components/sheet.slint";
+import { GlassPanel } from "../components/glass.slint";
+import { PillButton, IconButton } from "../components/buttons.slint";
+import { TextField } from "../components/page_parts.slint";
+import { ListRow } from "../components/list.slint";
+import { ListView } from "../components/autoscroll.slint";
+
+export struct HeadphoneResult {
+    name: string,
+    variant: string,
+    has-link: bool,
+}
+
+export global HeadphoneState {
+    in-out property <string> name;
+    in-out property <string> variant;
+    in-out property <bool> enabled;
+    in-out property <string> device;
+    in-out property <bool> open;
+    in-out property <bool> loading;
+    in-out property <bool> downloading;
+    in-out property <bool> failed;
+    in-out property <bool> has-list;
+    in-out property <bool> stale;
+    in-out property <bool> importing;
+    in-out property <string> query;
+    in-out property <[HeadphoneResult]> results;
+    callback toggle(bool);
+    callback remove();
+    callback load();
+    callback download();
+    callback search(string);
+    callback select(int);
+    callback link(int);
+    callback import-file();
+
+    public function show() {
+        self.query = "";
+        self.open = true;
+        self.load();
+    }
+}
+
+component PickerContent inherits FocusScope {
+    property <int> selected: -1;
+    property <string> query: HeadphoneState.query;
+    changed query => { root.selected = -1; }
+    capture-key-pressed(e) => {
+        if field.has-focus && HeadphoneState.results.length > 0 {
+            if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                root.selected = clamp(root.selected + (e.text == Key.DownArrow ? 1 : -1), 0, HeadphoneState.results.length - 1);
+                results.ensure-row-visible(root.selected, ScrollBehavior.instant);
+                return accept;
+            }
+            if e.text == Key.Return && root.selected >= 0 {
+                HeadphoneState.select(root.selected);
+                return accept;
+            }
+        }
+        reject
+    }
+
+    VerticalLayout {
+        padding: Theme.sp-16;
+        spacing: Theme.sp-12;
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            Text {
+                text: @tr("Kulaklık seç");
+                font-size: Theme.fs-20;
+                font-weight: Theme.w-strong;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            IconButton {
+                icon: @image-url("../icons/x.svg");
+                label: @tr("Kapat");
+                clicked => { HeadphoneState.open = false; }
+            }
+        }
+        field := TextField {
+            icon: @image-url("../icons/search.svg");
+            placeholder: @tr("Kulaklığını ara");
+            text <=> HeadphoneState.query;
+            edited(q) => { HeadphoneState.search(q); }
+            init => { if !Phone.active { self.focus-input(); } }
+        }
+
+        if HeadphoneState.loading || HeadphoneState.downloading || HeadphoneState.failed || !HeadphoneState.has-list: Text {
+            text: HeadphoneState.loading ? @tr("Kulaklık listesi açılıyor…")
+                : HeadphoneState.downloading ? @tr("Kulaklık listesi indiriliyor…")
+                : HeadphoneState.failed ? @tr("Liste indirilemedi. Bağlantını kontrol edip yeniden dene.")
+                : @tr("Kulaklığını aramak için listeyi bir kez indir.");
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if !HeadphoneState.loading && !HeadphoneState.downloading && (!HeadphoneState.has-list || HeadphoneState.stale || HeadphoneState.failed): PillButton {
+            multiline: true;
+            primary: !HeadphoneState.has-list;
+            text: HeadphoneState.failed ? @tr("Yeniden dene")
+                : HeadphoneState.has-list ? @tr("Listeyi yenile")
+                : @tr("Kulaklık listesini indir (yaklaşık 13 MB)");
+            clicked => { HeadphoneState.download(); }
+        }
+        if HeadphoneState.has-list && HeadphoneState.query != "" && HeadphoneState.results.length == 0: Text {
+            text: @tr("Bu aramayla eşleşen kulaklık bulunamadı.");
+            color: Theme.text-2;
+            wrap: word-wrap;
+            font-size: Theme.fs-13;
+        }
+        results := ListView {
+            min-height: 0;
+            vertical-stretch: 1;
+            zone-modal: true;
+            zone-priority: 2;
+            for result[i] in HeadphoneState.results: HorizontalLayout {
+                spacing: Theme.sp-4;
+                ListRow {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    show-cover: false;
+                    title: result.name;
+                    subtitle: result.variant;
+                    accessible-label: result.name + " " + result.variant;
+                    active: i == root.selected;
+                    clicked => { HeadphoneState.select(i); }
+                }
+                if result.has-link: IconButton {
+                    icon: @image-url("../icons/external-link.svg");
+                    label: @tr("Ölçümü aç") + " " + result.name + " " + result.variant;
+                    clicked => { HeadphoneState.link(i); }
+                }
+            }
+        }
+        PillButton {
+            multiline: true;
+            text: @tr("Dosyadan al");
+            enabled: !HeadphoneState.importing;
+            clicked => { HeadphoneState.import-file(); }
+        }
+        Text {
+            text: @tr("Ölçümler: oratory1990, OPRA by Roon (CC BY-SA 4.0)");
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component HeadphonePicker inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    if Phone.active: BottomSheet {
+        top-inset: root.top-inset;
+        bottom-inset: root.bottom-inset;
+        label: @tr("Kulaklık seç");
+        content-h: root.height;
+        close => { HeadphoneState.open = false; }
+        PickerContent { vertical-stretch: 1; min-height: 0; }
+    }
+    if !Phone.active: Rectangle {
+        background: Theme.scrim;
+        TouchArea { clicked => { HeadphoneState.open = false; } }
+        GlassPanel {
+            elevated: true;
+            width: min(root.width - 2 * Theme.sp-16, max(root.width / 2, Theme.sp-64 * 8));
+            height: root.height - 2 * Theme.sp-32;
+            TouchArea { }
+            PickerContent { }
+        }
+    }
+}

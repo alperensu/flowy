@@ -1137,6 +1137,7 @@ fn main() {
 
     Shell::install(&ui);
     flowy_app::audio_ui::install(&ui);
+    flowy_app::headphones::install(&ui, dirs.images.with_file_name("headphones"));
     flowy_app::pulse::install(&ui);
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, light)));
     let (loader, thumbs) = ImageLoader::spawn(

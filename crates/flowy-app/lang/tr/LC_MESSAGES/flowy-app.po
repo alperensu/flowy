@@ -129,6 +129,10 @@ msgstr "0,0 sn"
 msgid "1 şarkı kuyruktan çıkarıldı"
 msgstr "1 şarkı kuyruktan çıkarıldı"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "10 bantlı ekolayzer, kulaklık düzeltmesinin üzerine uygulanır. Kapalıyken eğrin saklanır."
+msgstr "10 bantlı ekolayzer, kulaklık düzeltmesinin üzerine uygulanır. Kapalıyken eğrin saklanır."
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "10 saniye geri"
 msgstr "10 saniye geri"
@@ -767,6 +771,10 @@ msgstr "Bağlandı; şarkı çalınca Discord'da görünecek"
 msgid "Bağlantı"
 msgstr "Bağlantı"
 
+#: crates/flowy-app/src/headphones.rs
+msgid "Bağlantı açılamadı."
+msgstr "Bağlantı açılamadı."
+
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Bağlantı bekleniyor"
 msgstr "Bağlantı bekleniyor"
@@ -1255,6 +1263,10 @@ msgstr "Bu aralıkta dinleme kaydı yok."
 msgid "Bu aralıkta kayıt yok"
 msgstr "Bu aralıkta kayıt yok"
 
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Bu aramayla eşleşen kulaklık bulunamadı."
+msgstr "Bu aramayla eşleşen kulaklık bulunamadı."
+
 #: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Bu ay"
 msgstr "Bu ay"
@@ -1410,6 +1422,10 @@ msgstr "Bu klasör boş"
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Bu klasör kitaplıktan kaldırılsın mı? Dosyaların silinmez; listelerindeki ve beğenilerindeki şarkılar listede kalır, ama bu klasör geri eklenene kadar çalmaz."
 msgstr "Bu klasör kitaplıktan kaldırılsın mı? Dosyaların silinmez; listelerindeki ve beğenilerindeki şarkılar listede kalır, ama bu klasör geri eklenene kadar çalmaz."
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu kulaklık profili uygulanamadı."
+msgstr "Bu kulaklık profili uygulanamadı."
 
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste artık zevkini etkilemeyecek"
@@ -1827,6 +1843,10 @@ msgstr "Devredilecek bir şey çalmıyor"
 msgid "Değişiklik kaydedilemedi"
 msgstr "Değişiklik kaydedilemedi"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Değiştir"
+msgstr "Değiştir"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Dil"
@@ -2071,11 +2091,15 @@ msgstr "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgid "Dosya okunamadı."
 msgstr "Dosya okunamadı."
 
+#: crates/flowy-app/src/headphones.rs
+msgid "Dosya okunamadı. UTF-8 biçiminde bir metin dosyası seç."
+msgstr "Dosya okunamadı. UTF-8 biçiminde bir metin dosyası seç."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Dosya seçici açılamadı"
 msgstr "Dosya seçici açılamadı"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya seçici açılamadı."
 msgstr "Dosya seçici açılamadı."
 
@@ -2098,6 +2122,10 @@ msgstr "Dosya çok karmaşık ya da çok uzun (çok fazla satır, iç içe öğe
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Dosyada aktarılabilir şarkı bulunamadı."
 msgstr "Dosyada aktarılabilir şarkı bulunamadı."
+
+#: crates/flowy-core/src/controller.rs
+msgid "Dosyada geçerli bir ParametricEQ.txt profili bulunamadı."
+msgstr "Dosyada geçerli bir ParametricEQ.txt profili bulunamadı."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Dosyada geçersiz bir şarkı kimliği var."
@@ -2122,6 +2150,10 @@ msgstr "Dosyadaki bir metin geçersiz ya da çok uzun."
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Dosyadan aktar"
 msgstr "Dosyadan aktar"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Dosyadan al"
+msgstr "Dosyadan al"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Dosyayla aktarma: bağlantı yerine dışa aktarılmış bir dosya seçebilirsin."
@@ -3521,7 +3553,7 @@ msgstr "Kapalıyken yeni dinlemeler istatistiklere sayılmaz. Gizli oturumdakile
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "Kapat"
 
@@ -3963,6 +3995,34 @@ msgstr "Koyu, açık veya Windows uygulama temasını izle."
 msgid "Kulaklık crossfeed"
 msgstr "Kulaklık crossfeed"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kulaklık düzeltmesi"
+msgstr "Kulaklık düzeltmesi"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Kulaklık listesi açılıyor…"
+msgstr "Kulaklık listesi açılıyor…"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Kulaklık listesi indiriliyor…"
+msgstr "Kulaklık listesi indiriliyor…"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Kulaklık listesini indir (yaklaşık 13 MB)"
+msgstr "Kulaklık listesini indir (yaklaşık 13 MB)"
+
+#: crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kulaklık seç"
+msgstr "Kulaklık seç"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Kulaklığını ara"
+msgstr "Kulaklığını ara"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Kulaklığını aramak için listeyi bir kez indir."
+msgstr "Kulaklığını aramak için listeyi bir kez indir."
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kullanıcı belirteci"
 msgstr "Kullanıcı belirteci"
@@ -4199,6 +4259,10 @@ msgstr "Liste girişleri"
 msgid "Liste görünümü"
 msgstr "Liste görünümü"
 
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Liste indirilemedi. Bağlantını kontrol edip yeniden dene."
+msgstr "Liste indirilemedi. Bağlantını kontrol edip yeniden dene."
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste kendine eklenemez"
 msgstr "Liste kendine eklenemez"
@@ -4427,6 +4491,10 @@ msgstr "Listeyi sil"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Listeyi yeniden adlandır"
 msgstr "Listeyi yeniden adlandır"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Listeyi yenile"
+msgstr "Listeyi yenile"
 
 #: crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Listeyi zenginleştir"
@@ -4996,6 +5064,14 @@ msgstr "Piyano"
 msgid "Popüler şarkılar"
 msgstr "Popüler şarkılar"
 
+#: crates/flowy-app/src/headphones.rs
+msgid "Profil dosyası 64 KB sınırını aşıyor."
+msgstr "Profil dosyası 64 KB sınırını aşıyor."
+
+#: crates/flowy-app/src/headphones.rs
+msgid "Profil dosyasını seç"
+msgstr "Profil dosyasını seç"
+
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Profilini aktar"
 msgstr "Profilini aktar"
@@ -5329,6 +5405,10 @@ msgstr "Ses eşitleme"
 msgid "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 msgstr "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 
+#: crates/flowy-core/src/controller.rs
+msgid "Ses çıkışı değişti. Dosyayı yeniden seç."
+msgstr "Ses çıkışı değişti. Dosyayı yeniden seç."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ses önbelleği boyutu"
 msgstr "Ses önbelleği boyutu"
@@ -5464,6 +5544,10 @@ msgstr "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Seçtiğin aralıkta dinlediğin şarkılar, ilk dinlediğin sırayla ve her biri bir kez yeni bir listeye eklenir."
 msgstr "Seçtiğin aralıkta dinlediğin şarkılar, ilk dinlediğin sırayla ve her biri bir kez yeni bir listeye eklenir."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçtiğin kulaklığın sesini ölçümüne göre dengeler. Bu ses çıkışı için saklanır."
+msgstr "Seçtiğin kulaklığın sesini ölçümüne göre dengeler. Bu ses çıkışı için saklanır."
 
 #: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sil"
@@ -6663,7 +6747,7 @@ msgstr "Yeniden başlatılıyor…"
 msgid "Yeniden başlatınca uygulanır."
 msgstr "Yeniden başlatınca uygulanır."
 
-#: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/pages/search.slint
+#: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"
 msgstr "Yeniden dene"
 
@@ -7866,6 +7950,14 @@ msgstr "Çıkış aygıtı"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çıkış yap"
 msgstr "Çıkış yap"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Ölçümler: oratory1990, OPRA by Roon (CC BY-SA 4.0)"
+msgstr "Ölçümler: oratory1990, OPRA by Roon (CC BY-SA 4.0)"
+
+#: crates/flowy-app/ui/pages/headphones.slint
+msgid "Ölçümü aç"
+msgstr "Ölçümü aç"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ön yükleme kapalıyken yumuşak geçiş devre dışı."
