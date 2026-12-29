@@ -61,6 +61,11 @@ export struct SidebarItem {
     section: int,
     // Otomatik sanatçı (son ve sık dinlenen).
     auto: bool,
+    // Şarkı sayısı (0: bilinmiyor), klasörü (0: yok) ve adı, bu cihaza inmiş şarkısı var mı.
+    count: int,
+    folder: int,
+    folder-name: string,
+    downloaded: bool,
 }
 
 export struct QueueItem {
@@ -1010,6 +1015,8 @@ export global SettingsState {
     in-out property <[int]> theme-modes: [0, 0, 1, 1, 1];
     in-out property <int> theme-mode;
     callback select-theme(int);
+    // Tema seçicisi yalnız `theme-preview` derlemesinde görünür (Rust açar).
+    in-out property <bool> theme-picker: false;
     in-out property <int> transition-style;
     in-out property <bool> stagger-rows: true;
     in-out property <bool> ambient-background: true;

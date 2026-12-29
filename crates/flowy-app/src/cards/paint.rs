@@ -140,16 +140,67 @@ impl Painter {
     }
 
     fn render(&self, card: &Card, scale: f32) -> Option<image::RgbaImage> {
-        let (w, h) = pixel_size(card, scale);
-        let c = &self.canvas;
-        c.set_card_w(card.width);
-        c.set_card_h(card.height);
-        c.set_ground(rgb(card.ground));
         let items: Vec<CanvasItem> = card
             .items
             .iter()
             .map(|i| canvas_item(i, picture(i, scale).as_ref().map(to_image)))
             .collect();
+        self.draw((card.width, card.height), card.ground, items, scale)
+    }
+
+    /// Saydam zeminde dikey ad (yukarıdan aşağı): `boy` uzunluğuna sığana dek 16'dan 13 pikselle
+    /// küçülür, sonra kesilir. Yalnız örtü taşır; rengi kullanan verir.
+    pub fn vertical_text(
+        &self,
+        text: &str,
+        boy: f32,
+        yazi: f32,
+        olcek: f32,
+    ) -> Option<image::RgbaImage> {
+        const AILE: &str = if cfg!(feature = "theme-preview") {
+            "Commissioner Flair"
+        } else {
+            "Segoe UI Variable Text"
+        };
+        #[cfg(feature = "theme-preview")]
+        crate::theme_fonts::register(1);
+        let olcek = olcek.clamp(0.5, 4.0).min(MAX_SIDE / boy.max(1.0));
+        self.ruler.set_family(AILE.into());
+        self.ruler.set_weight(600);
+        self.ruler.set_text(text.into());
+        // Ölçü yüz pikseldedir ve harf aralığını 1,8 piksel daraltır.
+        let en = self.ruler.get_measured() + 1.8 * text.chars().count() as f32;
+        self.ruler.set_family(Default::default());
+        let px = (boy * 98.0 / en.max(1.0)).clamp(13.0, 16.0) * yazi;
+        let h = (px * 1.5).ceil();
+        let item = CanvasItem {
+            kind: 4,
+            w: boy,
+            h,
+            text: text.into(),
+            size: px,
+            weight: 600,
+            tint: Color::from_rgb_u8(255, 255, 255),
+            family: AILE.into(),
+            ..Default::default()
+        };
+        let img = self.draw((boy, h), [0; 3], vec![item], olcek)?;
+        Some(crate::plakci::dikey(&img))
+    }
+
+    fn draw(
+        &self,
+        (cw, ch): (f32, f32),
+        ground: Rgb,
+        items: Vec<CanvasItem>,
+        scale: f32,
+    ) -> Option<image::RgbaImage> {
+        let px = |v: f32| (v * scale).round().max(1.0) as u32;
+        let (w, h) = (px(cw), px(ch));
+        let c = &self.canvas;
+        c.set_card_w(cw);
+        c.set_card_h(ch);
+        c.set_ground(rgb(ground));
         c.set_items(ModelRc::new(VecModel::from(items)));
         self.window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,

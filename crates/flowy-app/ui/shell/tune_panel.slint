@@ -1,5 +1,5 @@
 import { Theme, Phone } from "../theme.slint";
-import { AppState, AudioState } from "../state.slint";
+import { AppState, AudioState, Page, SettingsState } from "../state.slint";
 import { BottomSheet } from "../components/sheet.slint";
 import { JellyPopup, PopupExit } from "../components/jelly_popup.slint";
 import { Slider } from "../components/slider.slint";
@@ -204,6 +204,20 @@ component TuneContent inherits VerticalLayout {
     if Phone.active && AudioState.loop-text != "": PillButton {
         text: @tr("Döngüyü kapat");
         clicked => { AudioState.clear-loop(); }
+    }
+    // Plakçı pikabında ekolayzere ayrı düğme yoktur: yol buradan geçer.
+    if !Phone.active && Theme.kind == 1: HorizontalLayout {
+        alignment: start;
+        PillButton {
+            text: @tr("Ekolayzer ayarları");
+            clicked => {
+                AudioState.tune-open = false;
+                SettingsState.query = "";
+                SettingsState.search("");
+                SettingsState.category = 3;
+                AppState.navigate(Page.settings, "");
+            }
+        }
     }
     if !Phone.active: Text {
         text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır.");

@@ -1,0 +1,198 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { AppState, HomeState, Page, SearchState } from "../../state.slint";
+import { AutoScrollView } from "../../components/autoscroll.slint";
+import { CardGrid } from "../../components/page_parts.slint";
+import { Onboarding } from "../../pages/home.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Malzeme, Tus, DuvarDugme } from "parcalar.slint";
+import { Sandik, Bolmeler } from "sandik.slint";
+import { Pikap } from "pikap.slint";
+import { Raf } from "raf.slint";
+import { Plakci } from "durum.slint";
+
+// Bölme boşken ahşap ön yüzün büyük hâli: ne yapılacağını söyler.
+export component BosSandik inherits Rectangle {
+    property <int> durum: HomeState.status;
+    property <length> kutu-h: min(root.height, max(196px, yazi.preferred-height));
+    // Boş yerler: kesik kenarlı karton izleri yerine ince çerçeve.
+    for k in 3: Rectangle {
+        x: 14px + k * 95px;
+        y: 24px + mod(k, 2) * 14px;
+        width: min(290px, root.width - 230px);
+        height: max(0px, root.height - root.kutu-h + 40px - self.y);
+        border-width: 1.5px;
+        border-color: Theme.glass-border;
+        border-radius: Theme.r-cover-s;
+    }
+    Rectangle {
+        y: root.height - root.kutu-h;
+        height: root.kutu-h;
+        border-radius: Theme.r-card;
+        background: Malzeme.ahsap;
+        border-width: Malzeme.ince-kenar;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: Malzeme.golge;
+        drop-shadow-offset-y: Theme.lite ? 0px : 10px;
+        drop-shadow-color: Theme.shadow;
+        yazi := VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            alignment: center;
+            Text {
+                text: root.durum == 2 ? @tr("Öneriler yüklenemedi") : @tr("Sandığın henüz boş");
+                font-size: Theme.fs-28;
+                font-weight: Theme.w-display;
+                color: Malzeme.ahsap-yazi;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.durum == 4 ? @tr("Birkaç tür ya da sanatçı seç, ilk plaklar gelsin. Başka uygulamadaki listelerini de buraya taşıyabilirsin.") : HomeState.message;
+                font-size: Theme.fs-15;
+                color: Malzeme.ahsap-yazi;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                padding-top: 10px;
+                spacing: 10px;
+                alignment: start;
+                Tus {
+                    birincil: true;
+                    text: root.durum == 4 ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+                    clicked => { if root.durum == 4 { Plakci.secici = true; } else { HomeState.retry(); } }
+                }
+                if root.width >= 440px: Tus {
+                    kontur: true;
+                    kontur-renk: Malzeme.ahsap-yazi;
+                    icon: @image-url("../../icons/import.svg");
+                    icon-size: 18px;
+                    text: @tr("Liste aktar");
+                    clicked => { ImportState.show(""); }
+                }
+                if root.width >= 600px: Tus {
+                    kontur: true;
+                    kontur-renk: Malzeme.ahsap-yazi;
+                    icon: @image-url("../../icons/search.svg");
+                    icon-size: 18px;
+                    text: @tr("Şarkı ara");
+                    clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
+                }
+            }
+        }
+    }
+}
+
+// Ana sayfa: solda sandık, sağda pikap, altta raf.
+export component PlakciAna inherits Rectangle {
+    // Pencerenin yüksekliği (alçak pencerede raf kısalır) ve pikabın sayfada olup olmadığı.
+    in property <length> pencere-h;
+    in property <bool> pikap-var;
+    property <length> kenar: root.width < 1100px ? 24px : 40px;
+    property <length> yan: max(root.kenar, (root.width - 1680px) / 2);
+    property <bool> kisa: root.pencere-h < 720px;
+    property <length> raf-h: root.kisa ? 150px : 256px;
+    property <length> pikap-w: !root.pikap-var ? 0px : root.width < 1100px ? 340px : clamp(456px + (root.width - 1280px) * 0.1625, 456px, 560px);
+    property <length> alan-h: root.height - root.raf-h - 30px;
+    property <length> alan-w: root.width - 2 * root.yan - (root.pikap-var ? root.pikap-w + (root.width < 1100px ? 20px : 32px) : 0px);
+    property <bool> secici: HomeState.status == 4 && Plakci.secici;
+    property <int> bolme: clamp(Plakci.bolme, 0, max(0, HomeState.shelves.length - 1));
+
+    if root.secici: Rectangle {
+        x: root.yan;
+        y: 10px;
+        width: root.alan-w;
+        height: root.alan-h;
+        VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: end;
+                DuvarDugme {
+                    icon: @image-url("../../icons/x.svg");
+                    label: @tr("Kapat");
+                    clicked => { Plakci.secici = false; }
+                }
+            }
+            AutoScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+                    Onboarding { }
+                }
+            }
+        }
+    }
+    if !root.secici: Bolmeler {
+        x: root.yan;
+        y: 10px;
+        width: root.alan-w;
+        ilk: HomeState.status == 4 && HomeState.shelves.length > 0 ? @tr("Tür ve sanatçı seç") : "";
+        ilk-secildi => { Plakci.secici = true; }
+    }
+    if !root.secici && HomeState.status != 0 && HomeState.shelves.length == 0: BosSandik {
+        x: root.yan - 14px;
+        y: 10px;
+        width: root.alan-w + 14px;
+        height: root.alan-h;
+    }
+    if !root.secici && (HomeState.status == 0 || HomeState.shelves.length > 0): Sandik {
+        x: root.yan - 14px;
+        y: 46px;
+        width: root.alan-w + 14px;
+        height: root.alan-h - 36px;
+        adet: root.width >= 1680px ? 7 : root.width < 1100px ? 3 : 5;
+        yukleniyor: HomeState.status == 0 && HomeState.shelves.length == 0;
+        items: HomeState.shelves[root.bolme].items;
+    }
+    if root.pikap-var: Pikap {
+        x: root.width - root.yan - root.pikap-w;
+        y: 10px;
+        width: root.pikap-w;
+        height: root.alan-h;
+    }
+    Raf {
+        x: 0;
+        y: root.height - root.raf-h;
+        width: root.width;
+        height: root.raf-h;
+        kisa: root.kisa;
+        kenar: root.kenar;
+    }
+
+    // "Hepsini göster": bölmenin bütün plakları ortak kapak ızgarasında.
+    if Plakci.hepsi && HomeState.shelves.length > 0: Rectangle {
+        background: Theme.bg;
+        TouchArea { }
+        VerticalLayout {
+            padding-left: root.yan;
+            padding-right: root.yan;
+            padding-top: 14px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: HomeState.shelves[root.bolme].title;
+                    font-size: Theme.fs-28;
+                    font-weight: Theme.w-display;
+                    color: Theme.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Tus {
+                        kontur: true;
+                        icon: @image-url("../../icons/chevron-left.svg");
+                        icon-size: 18px;
+                        text: @tr("Sandığa dön");
+                        clicked => { Plakci.hepsi = false; }
+                    }
+                }
+            }
+            CardGrid {
+                vertical-stretch: 1;
+                items: HomeState.shelves[root.bolme].items;
+            }
+        }
+    }
+}

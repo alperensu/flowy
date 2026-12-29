@@ -9,6 +9,7 @@ import { DetailCover } from "../components/detail_cover.slint";
 import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 import { AddSheet, TextAction } from "../components/add_sheet.slint";
+import { PlakciTelBaslik } from "../themes/plakci/liste_basligi.slint";
 
 // Telefon liste sayfası (çalma listesi, Beğenilenler, albüm, bilgisayardaki listeler, akıllı ve
 // yerel listeler). Kapak büyük ve ortada, altında ad, bilgi satırı, düğmeler, çipler ve
@@ -337,6 +338,16 @@ component EditRow inherits Rectangle {
     }
 }
 
+// Düzenleme kipinde çiplerin yerindeki açıklama.
+component EditNote inherits Text {
+    height: PhoneList.chips-h;
+    text: PhoneList.can-move ? @tr("Tutamaçtan sürükleyerek sırala, eksiyle çıkar") : @tr("Eksiye dokununca şarkı listeden çıkar");
+    font-size: Theme.fs-13;
+    color: Theme.text-2;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
 // Sayfa başlığı. Dikeyde kapak üstte ortada, yatayda solda. Ölçüler sayfa boyundandır.
 component ListHeader inherits Rectangle {
     in property <length> page-w;
@@ -499,16 +510,10 @@ component ListHeader inherits Rectangle {
     }
 
     // Düzenlerken çiplerin yerinde ne yapılacağı yazar.
-    if root.editing: Text {
+    if root.editing: EditNote {
         x: PhoneList.edge;
         y: root.chips-y;
         width: root.page-w - 2 * PhoneList.edge;
-        height: PhoneList.chips-h;
-        text: PhoneList.can-move ? @tr("Tutamaçtan sürükleyerek sırala, eksiyle çıkar") : @tr("Eksiye dokununca şarkı listeden çıkar");
-        font-size: Theme.fs-13;
-        color: Theme.text-2;
-        vertical-alignment: center;
-        overflow: elide;
     }
     chips := ChipStrip {
         visible: PhoneList.has-chips && !root.editing;
@@ -712,6 +717,23 @@ export component PhoneTrackList inherits Rectangle {
                 changed title-end => { self.report(); }
                 changed play-end => { self.report(); }
             }
+            if empty.visible && LayoutSlots.tel-liste-basligi == 1: PlakciTelBaslik {
+                page-w: root.width;
+                page-h: root.height;
+                has-actions: PhoneList.has-actions;
+                has-chips: PhoneList.has-chips;
+                playing: PhoneList.playing;
+                can-play: PhoneList.can-play;
+                chips-h: PhoneList.chips-h;
+                function report() {
+                    root.title-end = self.title-end;
+                    root.play-end = self.play-end;
+                }
+                init => { self.report(); }
+                changed title-end => { self.report(); }
+                changed play-end => { self.report(); }
+                if PhoneList.has-chips: ChipStrip { search => { root.open-search(); } }
+            }
             if empty.visible && DetailState.local && EnrichState.status != 0: HorizontalLayout {
                 padding-left: PhoneList.edge;
                 padding-right: PhoneList.edge;
@@ -817,6 +839,38 @@ export component PhoneTrackList inherits Rectangle {
                     changed height => { self.report(); }
                     changed chips-y => { self.report(); }
                     changed chips-overflow => { self.report(); }
+                }
+                if i == 0 && !root.searching && LayoutSlots.tel-liste-basligi == 1: PlakciTelBaslik {
+                    page-w: root.width;
+                    page-h: root.height;
+                    has-actions: PhoneList.has-actions;
+                    has-chips: PhoneList.has-chips;
+                    playing: PhoneList.playing;
+                    can-play: PhoneList.can-play;
+                    chips-h: PhoneList.chips-h;
+                    property <length> tasan: serit.overflow;
+                    function report() {
+                        root.title-end = self.title-end;
+                        root.play-end = self.play-end;
+                        root.head-h = self.height;
+                        root.chips-y = self.chips-y;
+                        root.chips-overflow = self.tasan;
+                    }
+                    init => { self.report(); }
+                    changed title-end => { self.report(); }
+                    changed play-end => { self.report(); }
+                    changed height => { self.report(); }
+                    changed chips-y => { self.report(); }
+                    changed tasan => { self.report(); }
+                    if root.editing: EditNote {
+                        x: PhoneList.edge;
+                        width: root.width - 2 * PhoneList.edge;
+                    }
+                    serit := ChipStrip {
+                        visible: PhoneList.has-chips && !root.editing;
+                        shift: root.chips-shift;
+                        search => { root.open-search(); }
+                    }
                 }
                 if i == 0 && !root.searching && DetailState.local && EnrichState.status != 0: HorizontalLayout {
                     padding-left: PhoneList.edge;

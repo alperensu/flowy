@@ -1,0 +1,88 @@
+import { Theme, Motion, Settings, Animations } from "../../theme.slint";
+import { AppState, Pages } from "../../state.slint";
+import { SongIdentity } from "../../components/song_motion.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Plak, Tuslar, Konum, SarkiIslem, Araclar, BaglantiEtiketi } from "parcalar.slint";
+
+// İç sayfalardaki emaye alt çubuk: pikabın 84 px'lik hali.
+export component AltCubuk inherits Rectangle {
+    property <bool> has: AppState.now.has-track;
+    property <bool> az: root.width < 1100px;
+    // En dar pencerede ses kaydırıcısı ⋯ kutusuna taşınır.
+    property <bool> dar: root.width < 760px;
+    property <length> araclar-w: root.dar ? 4 * 36px : root.az ? 4 * 36px + 76px : 8 * 36px + 76px;
+    property <length> kimlik-w: root.dar ? 76px : root.width < 1100px ? 140px : root.width < 1500px ? 176px : 300px;
+    background: Theme.bar-bg;
+    accessible-role: groupbox;
+    accessible-label: @tr("Çalar");
+    TouchArea { }
+
+    if Animations.snowfall && !AppState.window-minimized: Rectangle {
+        clip: true;
+        // Saat `AppState.ambient-phase`: yalnız pencere görünür ve müzik çalarken ilerler.
+        for i in 15: Rectangle {
+            property <float> phase: mod(AppState.ambient-phase / (4.7 + mod(i, 5) * 0.61) + i * 0.173, 1.0);
+            width: 2px + mod(i, 3) * 0.65px;
+            height: self.width;
+            border-radius: self.width / 2;
+            x: parent.width * mod(0.11 + i * 0.618, 1.0) + phase * 12px;
+            y: phase * (parent.height + 4px) - 4px;
+            background: #5f7396.with-alpha(0.5 * sin(self.phase * 3.14159rad));
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.dar ? 10px : 16px;
+        padding-right: root.dar ? 10px : 16px;
+        spacing: root.dar ? 8px : 14px;
+        VerticalLayout {
+            alignment: center;
+            plak := Rectangle {
+                width: 64px;
+                height: 64px;
+                accessible-role: button;
+                accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+                accessible-action-default => { AppState.toggle-panel(); }
+                Plak { width: 64px; }
+                TouchArea {
+                    enabled: root.has;
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { AppState.toggle-panel(); }
+                }
+                KeyFocus {
+                    enabled: root.has;
+                    radius: 32px;
+                    activate => { AppState.toggle-panel(); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            SongIdentity {
+                width: root.kimlik-w;
+                colors: Theme.bar-controls;
+            }
+        }
+        SarkiIslem { }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Tuslar {
+                tus-w: root.dar ? 36px : root.width < 860px ? 40px : 48px;
+                cal-w: root.dar ? 52px : root.width < 860px ? 56px : 78px;
+            }
+            Konum { sureler: root.width >= 760px; }
+        }
+        Araclar {
+            width: root.araclar-w;
+            az: root.az;
+            ses-surgusu: !root.dar;
+            ses-genislik: 70px;
+        }
+    }
+    if Pages.offline && root.has: BaglantiEtiketi {
+        x: 12px;
+        y: 4px;
+    }
+}

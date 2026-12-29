@@ -29,7 +29,8 @@ const NOTICES: &str = concat!(
     include_str!("../fonts/nunito-OFL.txt")
 );
 
-pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
+/// Temanın yazı tiplerini bu iş parçacığının koleksiyonuna ekler (bir kez).
+pub(crate) fn register(kind: i32) {
     thread_local! {
         static REGISTERED: Cell<u8> = const { Cell::new(0) };
     }
@@ -81,6 +82,10 @@ pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
             registered.set(registered.get() | bit);
         }
     });
+}
+
+pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
+    register(kind);
     let settings = ui.global::<SettingsState>();
     if settings.get_font_notices().as_str() != NOTICES {
         settings.set_font_notices(SharedString::from(NOTICES));

@@ -757,8 +757,8 @@ pub fn run(paths: AndroidPaths) {
     with_pages(|p| p.set_renderer_baseline(true));
     crate::game::init_config(crate::game::Config::load(&store));
     let _ = store_tx.send(Box::new(|st: &Store| {
-        let (pinned, lists) = crate::bridge::load_sidebar(st);
-        post(move |sh| sh.set_sidebar(pinned, lists));
+        let (pinned, lists, folders) = crate::bridge::load_sidebar_with_folders(st);
+        post(move |sh| sh.set_sidebar(pinned, lists, folders));
     }));
     let media = if store_error {
         None

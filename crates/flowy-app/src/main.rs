@@ -1245,8 +1245,8 @@ fn main() {
     #[cfg(feature = "perf-probe")]
     perf_probe::start(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
-        let (pinned, lists) = bridge::load_sidebar(st);
-        post(move |sh| sh.set_sidebar(pinned, lists));
+        let (pinned, lists, folders) = bridge::load_sidebar_with_folders(st);
+        post(move |sh| sh.set_sidebar(pinned, lists, folders));
     }));
 
     // Without the real database the cache index is empty: the cache stays off rather than

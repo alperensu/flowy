@@ -16,6 +16,7 @@ mod lan_ctl;
 mod list_tools_ctl;
 mod local_ctl;
 mod menu_ctl;
+pub(crate) use menu_ctl::fold;
 mod panel_ctl;
 mod personal_ctl;
 mod reading_ctl;
@@ -3421,8 +3422,8 @@ impl PagesCtl {
             self.load_library(&id);
         }
         self.store(|st| {
-            let (pinned, lists) = crate::bridge::load_sidebar(st);
-            post(move |sh| sh.set_sidebar(pinned, lists));
+            let (pinned, lists, folders) = crate::bridge::load_sidebar_with_folders(st);
+            post(move |sh| sh.set_sidebar(pinned, lists, folders));
         });
     }
 
@@ -7792,6 +7793,7 @@ fn wire(ui: &AppWindow) {
         .on_valid_target(|kind, list, target, same| {
             crate::drag::valid_target(&kind, &list, &target, same)
         });
+    crate::plakci::wire(ui);
     drag_ctl::wire(ui);
     enrich_ctl::wire(ui);
     artist_ctl::wire(ui);
@@ -8488,6 +8490,8 @@ fn wire(ui: &AppWindow) {
     st.set_preset_memory(std::rc::Rc::new(slint::VecModel::from(hints)).into());
     st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
     st.on_transfer_settings(|export| with_pages(|p| p.transfer_settings(export)));
+    #[cfg(feature = "theme-preview")]
+    st.set_theme_picker(true);
     #[cfg(feature = "theme-preview")]
     st.on_select_theme(|kind| {
         with_pages(|p| {

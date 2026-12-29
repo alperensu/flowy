@@ -1117,7 +1117,12 @@ impl Shell {
 
     /// Kenar çubuğu kitaplığı: sabitlenenler, sonra tek karışık yakın tarihli liste. Yüklü kapaklar aynı
     /// adresli satırlara taşınır (yeniden yüklemede küçük resimler sönüp yeniden gelmez).
-    pub fn set_sidebar(&self, pinned: Vec<SidebarEntry>, playlists: Vec<SidebarEntry>) {
+    pub fn set_sidebar(
+        &self,
+        pinned: Vec<SidebarEntry>,
+        playlists: Vec<SidebarEntry>,
+        folders: Vec<flowy_store::Folder>,
+    ) {
         self.state(|s| {
             let old = s.get_library();
             let mut known: std::collections::HashMap<SharedString, Image> =
@@ -1151,6 +1156,10 @@ impl Shell {
             s.set_library_fixed(i32::try_from(fixed).unwrap_or(i32::MAX));
             s.set_library(ModelRc::new(VecModel::from(rows)));
         });
+        if let Some(ui) = self.ui.upgrade() {
+            crate::plakci::raf_klasorleri(folders);
+            crate::plakci::raf_yenile(&ui);
+        }
     }
 
     pub(crate) fn refresh_guest_badges(&self) {
@@ -1622,6 +1631,13 @@ pub struct SidebarEntry {
     pub section: i32,
     /// Otomatik sanatçı (son ve sık dinlenen): "Kitaplıktan kaldır" yalnız burada.
     pub auto: bool,
+    /// Şarkı sayısı; 0 bilinmiyor.
+    pub count: i32,
+    /// Klasör kimliği (0: yok) ve adı.
+    pub folder: i32,
+    pub folder_name: String,
+    /// Bu cihaza inmiş şarkısı var.
+    pub downloaded: bool,
 }
 
 impl From<SidebarEntry> for SidebarItem {
@@ -1637,6 +1653,10 @@ impl From<SidebarEntry> for SidebarItem {
             menu_id: e.menu_id.into(),
             section: e.section,
             auto: e.auto,
+            count: e.count,
+            folder: e.folder,
+            folder_name: e.folder_name.into(),
+            downloaded: e.downloaded,
         }
     }
 }
@@ -1652,6 +1672,18 @@ fn side_art(card_url: &str) -> String {
 
 /// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).
 pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<SidebarEntry>) {
+    let (pinned, lists, _) = load_sidebar_with_folders(store);
+    (pinned, lists)
+}
+
+/// Klasörler, içinde sabitlenmemiş bir liste olmasa da rafta yer alır.
+pub fn load_sidebar_with_folders(
+    store: &flowy_store::Store,
+) -> (
+    Vec<SidebarEntry>,
+    Vec<SidebarEntry>,
+    Vec<flowy_store::Folder>,
+) {
     use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
     use flowy_store::PinKind;
     // Yerel listelerin eski göreli sırası (oynatılmamışlar bu sırayla kalır).
@@ -1678,11 +1710,19 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         let path = p
             .folder
             .and_then(|f| crate::pages::library::folder_title(&folders, f));
-        playlist_item(
-            p,
-            covers.get(&p.id).map_or("", String::as_str),
-            path.as_deref(),
-        )
+        SidebarEntry {
+            folder: p.folder.and_then(|f| i32::try_from(f).ok()).unwrap_or(0),
+            folder_name: p
+                .folder
+                .and_then(|f| folders.iter().find(|x| x.id == f))
+                .map(|f| f.name.clone())
+                .unwrap_or_default(),
+            ..playlist_item(
+                p,
+                covers.get(&p.id).map_or("", String::as_str),
+                path.as_deref(),
+            )
+        }
     };
     // Eski sürümlerde Beğenilenler sabitlenebilirdi: o kayıt yerini ve sabitleme hakkını
     // boşuna tutmasın (Beğenilenler her zaman en üsttedir).
@@ -1690,12 +1730,14 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     // "Bu sanatçıyı çalma": engelli sanatçı sabitli olsa da kenar çubuğunda görünmez.
     let blocked = crate::pages::sidebar_artists::hidden_set(store);
     // Beğenilen şarkılar kitaplığın hep ilk satırıdır; sabitlenmez, kaldırılamaz, sıralanamaz.
+    let liked_count = crate::pages::library::liked_count_ui(store);
     let liked = SidebarEntry {
         kind: "liked".into(),
         id: crate::pages::LIKED_ROUTE.into(),
         title: t("Beğenilen şarkılar").into(),
         // Android'da birleşik sayı, yalnız anahtarlarla (şarkılar kurulmaz); başka yerde yerel.
-        subtitle: liked_subtitle(crate::pages::library::liked_count_ui(store)),
+        subtitle: liked_subtitle(liked_count),
+        count: liked_count.map_or(0, |n| i32::try_from(n).unwrap_or(i32::MAX)),
         pinned: true,
         ..Default::default()
     };
@@ -1863,8 +1905,94 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     }
     // Kararlı sıralama: oynatılanlar (yeni üstte), sonra eski sırası korunan oynatılmamışlar.
     mixed.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let lists = mixed.into_iter().map(|(_, e)| e).collect();
-    (pinned, lists)
+    let mut lists: Vec<SidebarEntry> = mixed.into_iter().map(|(_, e)| e).collect();
+    if let Some(inmis) = SidebarDownloads::load(store) {
+        for e in pinned.iter_mut().chain(&mut lists) {
+            e.downloaded = inmis.contains(&e.kind, &e.id);
+        }
+    }
+    (pinned, lists, folders)
+}
+
+/// İlk yükleme ve indirme olayları aynı koleksiyon kimliklerini kullanır.
+pub(crate) struct SidebarDownloads(
+    std::collections::HashSet<(flowy_store::CollectionKind, String)>,
+);
+
+impl SidebarDownloads {
+    pub(crate) fn load(store: &flowy_store::Store) -> Option<Self> {
+        let colls = store
+            .download_collections()
+            .map_err(|e| {
+                crate::warn(format!("indirilen listeler okunamadı: {e:#}"));
+            })
+            .ok()?;
+        Some(Self(
+            colls
+                .into_iter()
+                .filter(|c| c.done_count > 0)
+                .map(|c| (c.kind, c.id))
+                .collect(),
+        ))
+    }
+
+    fn contains(&self, kind: &str, id: &str) -> bool {
+        use flowy_store::CollectionKind as K;
+        match kind {
+            "liked" => self.0.iter().any(|(k, _)| *k == K::Liked),
+            "album" => self.0.contains(&(K::Album, id.to_owned())),
+            "playlist" | "rplaylist" => self.0.contains(&(K::Playlist, id.to_owned())),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn update(&self, model: &ModelRc<SidebarItem>) -> bool {
+        let mut changed = false;
+        for i in 0..model.row_count() {
+            let Some(mut row) = model.row_data(i) else {
+                continue;
+            };
+            let downloaded = self.contains(&row.kind, &row.id);
+            if row.downloaded != downloaded {
+                row.downloaded = downloaded;
+                model.set_row_data(i, row);
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+#[test]
+fn sidebar_downloads_update_existing_rows_after_completion_removal_and_clear() {
+    use flowy_store::CollectionKind as K;
+    let model = ModelRc::new(VecModel::from(
+        ["playlist", "album", "rplaylist", "liked", "artist"]
+            .into_iter()
+            .map(|kind| SidebarItem {
+                kind: kind.into(),
+                id: "aynı".into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    ));
+    let states = || model.iter().map(|row| row.downloaded).collect::<Vec<_>>();
+    let done = SidebarDownloads(
+        [
+            (K::Playlist, "aynı".into()),
+            (K::Album, "aynı".into()),
+            (K::Liked, "liked".into()),
+        ]
+        .into(),
+    );
+    assert!(done.update(&model));
+    assert_eq!(states(), [true, true, true, true, false]);
+    assert!(!done.update(&model));
+    let remaining = SidebarDownloads([(K::Album, "aynı".into())].into());
+    assert!(remaining.update(&model));
+    assert_eq!(states(), [false, true, false, false, false]);
+    assert!(SidebarDownloads(Default::default()).update(&model));
+    assert_eq!(states(), [false; 5]);
 }
 
 /// Kenar çubuğuna giren çalınmış albüm ve uzak liste sayısı üst sınırı.
@@ -1895,6 +2023,7 @@ fn playlist_item(
         pinned: p.pinned,
         menu_id: p.id.to_string(),
         section: 1,
-        auto: false,
+        count: i32::try_from(p.track_count).unwrap_or(i32::MAX),
+        ..Default::default()
     }
 }

@@ -594,7 +594,7 @@ fn view_entries(all: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
     v
 }
 
-pub(super) fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.trim()
         .chars()
         .flat_map(|c| match c {

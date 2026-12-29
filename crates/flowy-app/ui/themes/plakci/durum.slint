@@ -1,0 +1,138 @@
+import { AppState, Page, SidebarItem, Pages, MenuState, CardItem } from "../../state.slint";
+
+// Raftaki bir sırt ya da yatık raftaki bir plak. Rust (`src/plakci.rs`) `AppState.library`den
+// türetir; asıl satır `AppState.library[index]`te kalır, burada yalnız görünüşü vardır.
+export struct Sirt {
+    index: int,
+    // 0 plak, 1 klasör kutusu, 2 açık klasörün içindeki plak.
+    tur: int,
+    ad: string,
+    alt: string,
+    // Klasördeki liste sayısı.
+    sayi: int,
+    klasor: int,
+    acik: bool,
+    // Raftaki yeri ve ölçüsü.
+    sol: length,
+    genis: length,
+    boy: length,
+    zemin: color,
+    murekkep: color,
+    // Dikey ad: yalnız örtü taşıyan görsel, `murekkep` ile boyanır.
+    serit: image,
+    serit-w: length,
+    serit-h: length,
+    // Klasör kutusundan görünen sırtların renkleri.
+    renkler: [color],
+    // Sürüklenerek sıralanan bölümdeki yeri; -1: sıralanmaz.
+    sira: int,
+    // Yatık raftaki sağ boşluk (elle dizilmiş izlenimi).
+    pay: length,
+    // Çevrimdışıyken soluk durur (indirilmemiş).
+    soluk: bool,
+}
+
+export global Plakci {
+    in-out property <[Sirt]> raf;
+    in-out property <length> raf-genislik;
+    // Telefon ana sayfasındaki kısayollar (en çok sekiz; dörtten azsa boş).
+    in-out property <[Sirt]> kisayol;
+    // Raf süzgeci: 0 tümü, 1 listeler, 2 sanatçılar, 3 albümler, 4 indirilenler.
+    in-out property <int> suzgec;
+    // 0 son çalınanlar, 1 alfabetik.
+    in-out property <int> sirala;
+    in-out property <int> acik-klasor;
+    // Plak göbeği: köşeleri görsele işlenmiş daire kapak.
+    in-out property <image> gobek;
+    in-out property <image> liste-gobek;
+    // Sandık: seçili bölme (ana sayfa rafı), içindeki plak ve "Hepsini göster" ızgarası.
+    in-out property <int> bolme;
+    in-out property <int> sira;
+    in-out property <bool> hepsi;
+    // İlk açılış: tür ve sanatçı seçicisi sandığın yerinde açık.
+    in-out property <bool> secici;
+    public function bolme-sec(i: int) {
+        self.bolme = i;
+        self.sira = 0;
+    }
+    // Çalan sayfasında sıra çekmecesinin yeri: zarfın çiplerinin altı (pencere koordinatı).
+    in-out property <length> zarf-x;
+    in-out property <length> zarf-y;
+    in-out property <length> zarf-w;
+    in-out property <length> zarf-h;
+    // Dar pencerede yatık raf açılır panel olur.
+    in-out property <bool> panel-acik;
+    // İki menü birden açıksa son açılan önce kapanır.
+    in-out property <bool> logo-acik;
+    in-out property <bool> araclar-acik;
+    in-out property <bool> logo-ustte;
+    public function menu-kapat() -> bool {
+        if self.logo-acik && (!self.araclar-acik || self.logo-ustte) {
+            self.logo-acik = false;
+            return true;
+        }
+        if self.araclar-acik {
+            self.araclar-acik = false;
+            return true;
+        }
+        return false;
+    }
+    callback seritleri-temizle();
+    // Üst sıranın fareyle kullanılan aralıkları (pencere koordinatı); kalanı pencereyi sürükler.
+    callback ust-alan(length, length, length, length, length);
+    // Rafı yeniden üret: sırt yüksekliği ve yazı ölçeği.
+    callback kur(length, float);
+    callback kisayol-kur();
+    // Sırt göründü: adının görseli yoksa çizilsin.
+    callback serit-iste(int);
+    // Satırın kapağı geldi: sırt rengi yenilenir.
+    callback kapak-geldi(int);
+    // (kapak, liste başlığı için mi)
+    callback gobek-iste(image, bool);
+    // Kapaksız kartonun rengi: yalnız `zemin` ve `murekkep` dolu.
+    pure callback karton-rengi(string) -> Sirt;
+    // Sandıkta harfle atlama: (bölme, harf, şimdiki sıra) -> bulunan sıra ya da -1.
+    pure callback harf-bul([CardItem], string, int) -> int;
+
+    public function klasor-degistir(id: int) {
+        self.acik-klasor = self.acik-klasor == id ? 0 : id;
+    }
+    public function ac(item: SidebarItem) {
+        self.panel-acik = false;
+        AppState.navigate(item.kind == "album" ? Page.album : item.kind == "artist" ? Page.artist : Page.playlist, item.id);
+    }
+    public function menu(item: SidebarItem, x: length, y: length, klavye: bool) {
+        MenuState.keyboard = klavye;
+        Pages.card-menu({
+            kind: item.kind == "playlist" ? "local" : (item.kind == "rplaylist" ? "playlist" : item.kind),
+            id: item.kind == "liked" ? item.id : item.menu-id,
+            title: item.title,
+            subtitle: item.subtitle,
+            round: item.kind == "artist",
+            art-url: "",
+            pinned: item.pinned,
+        }, x, y);
+    }
+    // Satırın listesi şu an çalıyor mu (`Pages.playing-card-*`).
+    public pure function caliyor(item: SidebarItem) -> bool {
+        return AppState.now.has-track && Pages.playing-card-kind != ""
+            && Pages.playing-card-kind == (item.kind == "playlist" ? "local" : item.kind == "rplaylist" ? "playlist" : item.kind)
+            && (item.kind == "liked" || Pages.playing-card-id == item.menu-id);
+    }
+    // Satırın sayfası açık mı.
+    public pure function acik-sayfa(item: SidebarItem) -> bool {
+        return AppState.route-id == item.id && item.id != ""
+            && AppState.page == (item.kind == "album" ? Page.album : item.kind == "artist" ? Page.artist : Page.playlist);
+    }
+    public pure function sure(ms: float) -> string {
+        let total = floor(max(0, ms) / 1000);
+        let h = floor(total / 3600);
+        let m = floor(mod(total, 3600) / 60);
+        let s = mod(total, 60);
+        let ss = s < 10 ? "0" + s : "" + s;
+        if h > 0 {
+            return h + ":" + (m < 10 ? "0" : "") + m + ":" + ss;
+        }
+        return m + ":" + ss;
+    }
+}

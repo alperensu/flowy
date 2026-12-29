@@ -323,12 +323,27 @@ impl PagesCtl {
         self.refresh_lib_rows(&set);
         self.refresh_dl_settings();
         if offline_changed {
+            self.refresh_sidebar_downloads();
             self.refresh_offline_ready();
             // Used space moves only when a download finished or was removed, not on progress.
             if self.route.0 == Page::Settings {
                 self.refresh_auto_usage();
             }
         }
+    }
+
+    fn refresh_sidebar_downloads(&self) {
+        self.store(|st| {
+            let Some(downloads) = crate::bridge::SidebarDownloads::load(st) else {
+                return;
+            };
+            post_pages(move |p| {
+                let Some(ui) = p.ui() else { return };
+                if downloads.update(&ui.global::<crate::AppState>().get_library()) {
+                    crate::plakci::raf_yenile(&ui);
+                }
+            });
+        });
     }
 
     pub(super) fn refresh_offline_ready(&mut self) {

@@ -1,0 +1,698 @@
+import { Theme, Motion, Settings, Phone, Animations } from "../../theme.slint";
+import { AppState, Pages, NowState, AudioState, SettingsState, PlaylistPicker, OptionSheet, Page } from "../../state.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { SaveButton } from "../../components/save_button.slint";
+import { Slider } from "../../components/slider.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Drag } from "../../components/drag.slint";
+import { Plakci } from "durum.slint";
+
+// Malzeme renkleri: gece ve gündüz aynıdır (ahşap ve emaye boyanmaz).
+export global Malzeme {
+    out property <brush> ahsap: @linear-gradient(180deg, #dcae72 0%, #c08f54 100%);
+    out property <brush> tahta: @linear-gradient(180deg, #dcae72 0%, #a87842 100%);
+    out property <color> ahsap-yazi: #33200d;
+    out property <color> kiremit: #a8480b;
+    out property <color> sari-kenar: #b07d17;
+    out property <color> zarf-alt: #cfdbd0;
+    out property <color> zarf-cizgi: #17302f55;
+    // Tek gölge kuralı: hafif modda gölge yok, yerine ince kenar.
+    out property <length> golge: Theme.lite ? 0px : 24px;
+    out property <length> ince-kenar: Theme.lite ? 1px : 0px;
+}
+
+// Düğmenin üstünde beliren ad balonu (ortak düğmelerdekiyle aynı gecikme).
+component Ipucu inherits Rectangle {
+    in property <string> text;
+    in property <bool> uzerinde;
+    in property <bool> odakta;
+    property <bool> hazir: false;
+    changed uzerinde => { if !self.uzerinde { root.hazir = false; } }
+    Timer {
+        interval: 450ms;
+        running: root.uzerinde && !root.hazir && root.text != "";
+        triggered => { root.hazir = true; }
+    }
+    if root.text != "" && ((root.hazir && root.uzerinde) || root.odakta): Rectangle {
+        x: (root.width - self.width) / 2;
+        y: -self.height - 8px;
+        width: yazi.preferred-width + 20px;
+        height: 28px;
+        border-radius: Theme.r-row;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        yazi := Text {
+            text: root.text;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+        }
+    }
+}
+
+// Tuş: altında 3 px dudak. Basınca dudak incelir, tuş aşağı oturur.
+export component Tus inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 22px;
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <string> tip;
+    in property <bool> birincil: false;
+    // Kontur: zeminsiz ikincil düğme.
+    in property <bool> kontur: false;
+    in property <color> kontur-renk: Theme.text;
+    in property <bool> enabled: true;
+    in property <bool> acik: false;
+    in property <bool> isaretli: false;
+    in property <bool> tab-stop: true;
+    out property <bool> odakta: kf.has-focus;
+    out property <bool> has-hover: ta.has-hover;
+    out property <length> dogal: ic.preferred-width;
+    callback clicked;
+
+    property <bool> basili: ta.pressed && root.enabled;
+    property <length> dudak: root.kontur ? 0px : root.basili ? 1px : 3px;
+    property <length> kay: root.basili && !root.kontur ? 2px : 0px;
+    animate dudak, kay { duration: Motion.fast; easing: Motion.ease; }
+    property <color> murekkep: root.kontur ? root.kontur-renk : root.birincil ? Theme.on-accent : Theme.button-text;
+
+    height: 44px;
+    min-width: max(48px, ic.preferred-width);
+    // Yanındaki yazı genişler, tuş kendi ölçüsünde kalır.
+    horizontal-stretch: 0;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.isaretli;
+    accessible-checked: root.acik;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    if !root.kontur: Rectangle {
+        y: root.kay;
+        height: root.height - root.kay;
+        border-radius: Theme.r-button;
+        background: root.birincil ? Malzeme.sari-kenar : #9aa19b;
+        Rectangle {
+            y: 0px;
+            height: parent.height - root.dudak;
+            border-radius: Theme.r-button;
+            background: root.birincil ? Theme.accent : #f1f3ee;
+        }
+    }
+    if root.kontur: Rectangle {
+        border-radius: Theme.r-button;
+        border-width: 1.5px;
+        border-color: root.kontur-renk;
+        background: root.basili ? root.kontur-renk.with-alpha(0.14) : ta.has-hover ? root.kontur-renk.with-alpha(0.08) : transparent;
+    }
+    ic := HorizontalLayout {
+        y: root.kay;
+        height: root.height - root.dudak - root.kay;
+        padding-left: root.text == "" ? 10px : 16px;
+        padding-right: root.text == "" ? 10px : 18px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: root.icon-size;
+                height: root.icon-size;
+                colorize: root.murekkep;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: root.murekkep;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    // Açık durum: renk tek başına anlatmaz, altta kiremit çizgi vardır.
+    if root.acik: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.height - 6px - root.dudak + root.kay;
+        width: 14px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Malzeme.kiremit;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    kf := KeyFocus {
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
+        radius: Theme.r-button;
+        activate => { root.clicked(); }
+    }
+    Ipucu {
+        text: root.tip;
+        uzerinde: ta.has-hover && root.enabled;
+        odakta: kf.has-focus;
+    }
+}
+
+// Simge düğmesi: ortak `IconButton`, açıkken altında 14×3 kiremit çizgi.
+export component Arac inherits IconButton {
+    in property <bool> cizgi: root.active;
+    colors: Theme.bar-controls;
+    size: 36px;
+    icon-size: 20px;
+    if root.cizgi: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 5px;
+        width: 14px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Malzeme.kiremit;
+    }
+}
+
+// Duvardaki simge düğmesi (üst sıra, raf başlığı).
+export component DuvarDugme inherits IconButton {
+    size: 36px;
+    icon-size: 20px;
+}
+
+// Bölme ve süzgeç çipi: seçiliyken sarı, değilken ince kenarlı.
+export component PlakCip inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> cerceve: true;
+    in property <bool> vurgulu: false;
+    in property <bool> has-menu: false;
+    in property <color> yazi: Theme.text;
+    in property <color> cizgi: Theme.glass-border;
+    out property <length> dogal: ic.preferred-width;
+    callback clicked;
+    height: Phone.active ? 36px : 32px;
+    min-width: ic.preferred-width;
+    border-radius: Theme.r-chip;
+    background: root.selected ? Theme.accent : ta.pressed ? root.yazi.with-alpha(0.14) : ta.has-hover ? root.yazi.with-alpha(0.08) : transparent;
+    border-width: root.cerceve && !root.selected ? (root.vurgulu ? 2px : 1px) : 0px;
+    border-color: root.vurgulu ? Theme.accent : root.cizgi;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    ic := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.icon;
+                colorize: root.selected ? Theme.on-accent : root.yazi;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.fs-13 + 1px;
+            font-weight: root.selected ? 600 : 400;
+            color: root.selected ? Theme.on-accent : root.yazi;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        // Telefonda dokunma alanı 44 px'tir, çip 36 px görünür.
+        y: Phone.active ? -4px : 0px;
+        height: parent.height - 2 * self.y;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: Theme.r-chip;
+        activate => { root.clicked(); }
+    }
+}
+
+// Plak: yiv ve ışık durur, yalnız göbek döner. Kırpma yoktur (köşe görsele işlenmiştir).
+export component Plak inherits Rectangle {
+    in property <image> gobek: Plakci.gobek;
+    // Göbek ancak bununla döner; saat yalnız çalarken ve pencere görünürken ilerler.
+    in property <bool> doner: true;
+    property <bool> hareketli: root.doner && Motion.ambient && !Theme.lite && AppState.now.playing && !AppState.window-minimized;
+    property <float> aci: 0;
+    property <float> son: 0;
+    property <float> saat: root.hareketli ? AppState.ambient-phase : 0;
+    changed saat => {
+        // Duraklatıp sürdürünce göbek kaldığı yerden döner; uzun aralık adım sayılmaz.
+        let adim = root.saat - root.son;
+        if adim > 0 && adim < 0.5 {
+            root.aci = mod(root.aci + adim * 90, 360);
+        }
+        root.son = root.saat;
+    }
+    height: self.width;
+    accessible-role: AccessibleRole.none;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("plak.png");
+    }
+    if root.gobek.width == 0: Rectangle {
+        x: parent.width * 0.33;
+        y: parent.height * 0.33;
+        width: parent.width * 0.34;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #8b918c;
+    }
+    Image {
+        x: parent.width * 0.33;
+        y: parent.height * 0.33;
+        width: parent.width * 0.34;
+        height: self.width;
+        source: root.gobek;
+        transform-rotation: root.aci * 1deg;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: max(3px, parent.width * 0.02);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #e2e5df;
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("plak-isik.png");
+    }
+}
+
+// Pikap kolu. (x, y) mil noktasıdır; açı şarkının konumunu beş saniyelik adımlarla gösterir.
+export component Kol inherits Rectangle {
+    in property <length> uzunluk: 236px;
+    in property <angle> bas: 37deg;
+    in property <angle> bit: 50deg;
+    in property <float> olcek: 1;
+    property <float> oran: AppState.now.duration-ms > 0 ? clamp(floor(AppState.position-ms / 5000) * 5000 / AppState.now.duration-ms, 0, 1) : 0;
+    property <angle> aci: AppState.now.has-track ? root.bas + (root.bit - root.bas) * root.oran : 0deg;
+    animate aci { duration: Motion.ambient && !Theme.lite ? Motion.controls : 0ms; easing: Motion.ease; }
+    width: 0px;
+    height: 0px;
+    accessible-role: AccessibleRole.none;
+    Rectangle {
+        x: -24px * root.olcek;
+        y: -24px * root.olcek;
+        width: 48px * root.olcek;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #7e8581;
+        border-width: 9px * root.olcek;
+        border-color: #a9afaa;
+    }
+    Rectangle {
+        x: -5px * root.olcek;
+        y: -10px * root.olcek;
+        width: 10px * root.olcek;
+        height: root.uzunluk;
+        transform-origin: { x: 5px * root.olcek, y: 10px * root.olcek };
+        transform-rotation: root.aci;
+        Rectangle {
+            border-radius: 6px * root.olcek;
+            background: @linear-gradient(90deg, #8b918c 0%, #f4f6f2 100%);
+        }
+        Rectangle {
+            x: -4px * root.olcek;
+            y: parent.height - self.height;
+            width: 18px * root.olcek;
+            height: 34px * root.olcek;
+            border-radius: 4px * root.olcek;
+            background: #5d6461;
+        }
+    }
+}
+
+component SureYazi inherits Text {
+    // Rakamlar eşit genişlikte değil: kutu sabit, yazı titremez.
+    width: 46px * max(1, Settings.text-scale);
+    font-size: Theme.fs-13;
+    font-weight: 600;
+    color: Theme.bar-text;
+    vertical-alignment: center;
+}
+
+// Konum: geçen süre, sürgü, kalan süre.
+export component Konum inherits HorizontalLayout {
+    in property <bool> sureler: true;
+    property <bool> has: AppState.now.has-track;
+    property <float> simdi: surgu.dragging ? surgu.shown * AppState.now.duration-ms : AppState.position-ms;
+    spacing: 8px;
+    height: 20px;
+    opacity: root.has ? 1 : 0.45;
+    if root.sureler: SureYazi {
+        text: surgu.dragging ? Plakci.sure(root.simdi) : root.has ? AppState.position-text : "0:00";
+        horizontal-alignment: left;
+    }
+    surgu := Slider {
+        horizontal-stretch: 1;
+        height: 20px;
+        fill: Malzeme.kiremit;
+        rail-color: #20292a40;
+        knob-color: Theme.bar-text;
+        wave-color: Theme.bar-text-2;
+        inactive-fill: Theme.bar-text-2;
+        always-knob: true;
+        immediate: !Phone.active;
+        value: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
+        wave: SettingsState.waveform ? NowState.wave-peaks : [];
+        enabled: root.has && AppState.now.duration-ms > 0;
+        label: @tr("Şarkı konumu");
+        bubble-text: Plakci.sure(surgu.shown * AppState.now.duration-ms);
+        released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * AppState.now.duration-ms); }
+        secondary-pressed => { AudioState.tune-open = root.has; }
+    }
+    if root.sureler: SureYazi {
+        text: root.has && AppState.now.duration-ms > 0 ? "−" + Plakci.sure(AppState.now.duration-ms - root.simdi) : "0:00";
+        horizontal-alignment: right;
+    }
+}
+
+// Karıştır, önceki, çal, sonraki, tekrar.
+export component Tuslar inherits HorizontalLayout {
+    in property <length> tus-w: 48px;
+    in property <length> cal-w: 78px;
+    in property <bool> yayik: false;
+    property <bool> has: AppState.now.has-track;
+    spacing: 8px;
+    alignment: root.yayik ? space-between : center;
+    Tus {
+        width: root.tus-w;
+        icon: @image-url("../../icons/shuffle.svg");
+        enabled: root.has;
+        isaretli: true;
+        acik: AppState.now.shuffle-mode > 0;
+        label: self.tip;
+        tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
+            : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
+            : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
+        clicked => { AppState.toggle-shuffle(); }
+        // Akıllı karıştırma: köşede parıltı.
+        if AppState.now.shuffle-mode == 2: Image {
+            x: parent.width - 17px;
+            y: 4px;
+            width: 12px;
+            height: 12px;
+            source: @image-url("../../icons/sparkles.svg");
+            colorize: Malzeme.kiremit;
+        }
+    }
+    Tus {
+        width: root.tus-w;
+        icon: @image-url("../../icons/skip-back-fill.svg");
+        enabled: root.has;
+        label: @tr("Önceki");
+        clicked => { AppState.prev(); }
+    }
+    Tus {
+        width: root.cal-w;
+        birincil: true;
+        icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+        icon-size: 26px;
+        enabled: root.has;
+        label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+        clicked => { AppState.toggle-play(); }
+    }
+    Tus {
+        width: root.tus-w;
+        icon: @image-url("../../icons/skip-forward-fill.svg");
+        enabled: root.has;
+        label: @tr("Sonraki");
+        clicked => { AppState.next(); }
+    }
+    Tus {
+        width: root.tus-w;
+        icon: AppState.now.repeat == 2 ? @image-url("../../icons/repeat-1.svg") : @image-url("../../icons/repeat.svg");
+        enabled: root.has;
+        isaretli: true;
+        acik: AppState.now.repeat > 0;
+        label: AppState.now.repeat == 0 ? @tr("Tekrarla") : (AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat"));
+        clicked => { AppState.cycle-repeat(); }
+    }
+}
+
+// Beğen ya da öneriyi kabul/ret ve şarkı seçenekleri.
+export component SarkiIslem inherits HorizontalLayout {
+    horizontal-stretch: 0;
+    in property <bool> secenek: true;
+    in property <bool> paylas: false;
+    property <bool> has: AppState.now.has-track;
+    spacing: 4px;
+    alignment: start;
+    if !AppState.now.recommended: VerticalLayout {
+        alignment: center;
+        SaveButton {
+            colors: Theme.bar-controls;
+            size: 36px;
+            icon-size: 22px;
+            saved: AppState.now.liked;
+            enabled: root.has;
+            clicked => {
+                if AppState.now.liked {
+                    PlaylistPicker.open-now(self.absolute-position.x, self.absolute-position.y);
+                } else {
+                    AppState.save-toast-key = AppState.now.track-key;
+                    AppState.save-toast-art = AppState.cover;
+                    AppState.toggle-like();
+                }
+            }
+        }
+    }
+    if AppState.now.recommended: VerticalLayout {
+        alignment: center;
+        Arac {
+            icon: @image-url("../../icons/x.svg");
+            enabled: root.has;
+            label: @tr("Bu öneriyi kaldır");
+            tip: @tr("Bu öneriyi kaldır");
+            clicked => { AppState.reject-current-recommendation(); }
+        }
+    }
+    if AppState.now.recommended: VerticalLayout {
+        alignment: center;
+        Arac {
+            icon: @image-url("../../icons/circle-plus.svg");
+            enabled: root.has;
+            label: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");
+            tip: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");
+            clicked => { AppState.accept-current-recommendation(); }
+        }
+    }
+    if root.secenek: VerticalLayout {
+        alignment: center;
+        Arac {
+            icon: @image-url("../../icons/ellipsis.svg");
+            enabled: root.has;
+            label: @tr("Şarkı seçenekleri");
+            clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
+        }
+    }
+}
+
+export component SesSurgusu inherits Slider {
+    height: 20px;
+    value: AppState.volume;
+    key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
+    percent-max: Phone.enabled ? 200 : 100;
+    detent: Phone.enabled ? 0.5 : -1;
+    fill: Malzeme.kiremit;
+    rail-color: #20292a40;
+    knob-color: Theme.bar-text;
+    always-knob: true;
+    label: @tr("Ses");
+    wobble: true;
+    moved(v) => { AppState.set-volume(v); }
+    released(v) => { AppState.commit-volume(v); }
+}
+
+export component HizDugme inherits Arac {
+    icon: @image-url("../../icons/gauge.svg");
+    active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
+    enabled: AppState.now.has-track;
+    label: @tr("Hız, efekt ve döngü");
+    clicked => { AudioState.tune-open = !AudioState.tune-open; }
+}
+
+// Uyku zamanlayıcısı: süre seçicisini açar; açıkken kalan süre ipucundadır.
+export component UykuDugme inherits Arac {
+    icon: @image-url("../../icons/moon.svg");
+    active: AppState.sleep-active;
+    label: AppState.sleep-active ? @tr("Uyku zamanlayıcısı ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı");
+    tip: self.label;
+    clicked => { OptionSheet.show-sleep(); }
+}
+
+export component PanelDugme inherits Arac {
+    icon: @image-url("../../icons/panel-right.svg");
+    active: AppState.panel-open;
+    enabled: AppState.now.has-track;
+    label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+    tip: @tr("Şimdi çalan paneli");
+    clicked => { AppState.toggle-panel(); }
+}
+
+export component CihazDugme inherits Arac {
+    icon: @image-url("../../icons/monitor-smartphone.svg");
+    active: AppState.devices-open;
+    label: @tr("Cihazlar");
+    tip: @tr("Bu cihazda devam et");
+    clicked => { AppState.queue-open = false; AppState.devices-open = !AppState.devices-open; }
+}
+
+export component MiniDugme inherits Arac {
+    icon: @image-url("../../icons/picture-in-picture.svg");
+    active: AppState.mini-open;
+    label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
+    clicked => { AppState.toggle-mini(); }
+}
+
+// Söz, hız, uyku, panel, cihaz, sıra, mini, ses. `az`: yalnız söz, sıra, ses ve ⋮ (kalanlar ⋮ içinde).
+export component Araclar inherits HorizontalLayout {
+    in property <bool> az: false;
+    in property <bool> ses-surgusu: true;
+    in property <length> ses-genislik: 0px;
+    // Şimdi çalan sayfası: söz, sıra ve panel zaten zarftadır.
+    in property <bool> calan: false;
+    property <bool> has: AppState.now.has-track;
+    changed az => { if !self.az { Plakci.araclar-acik = false; } }
+    if !root.calan: VerticalLayout {
+        alignment: center;
+        Arac {
+            icon: @image-url("../../icons/mic-vocal.svg");
+            active: AppState.page == Page.now-playing && NowState.lyrics-visible;
+            enabled: root.has;
+            label: @tr("Sözler");
+            clicked => {
+                NowState.lyrics-visible = true;
+                AppState.navigate(Page.now-playing, "");
+            }
+        }
+    }
+    if !root.az && !root.calan: VerticalLayout { alignment: center; HizDugme { } }
+    if !root.az: VerticalLayout { alignment: center; UykuDugme { } }
+    if !root.az && !root.calan: VerticalLayout { alignment: center; PanelDugme { } }
+    if !root.az: VerticalLayout { alignment: center; CihazDugme { } }
+    if !root.calan: VerticalLayout {
+        alignment: center;
+        Arac {
+            icon: @image-url("../../icons/list-music.svg");
+            active: AppState.queue-open;
+            label: @tr("Sıradakiler");
+            clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
+            Timer {
+                interval: 600ms;
+                running: !Phone.active && Drag.active && !AppState.queue-open && Drag.inside(parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                triggered => { AppState.devices-open = false; AppState.queue-open = true; }
+            }
+        }
+    }
+    if !root.az: VerticalLayout { alignment: center; MiniDugme { } }
+    if root.az: VerticalLayout {
+        alignment: center;
+        diger := Arac {
+            icon: @image-url("../../icons/ellipsis.svg");
+            property <bool> tasma: Plakci.araclar-acik;
+            changed tasma => { if !self.tasma { diger.odaklan(); } }
+            active: self.tasma || AudioState.tuned || AudioState.loop-active || AppState.sleep-active;
+            label: @tr("Diğer araçlar");
+            clicked => {
+                Plakci.logo-ustte = false;
+                Plakci.araclar-acik = !Plakci.araclar-acik;
+            }
+            // Taşan araçlar düğmenin üstünde tek sıra emaye kutuda açılır.
+            if diger.tasma: Rectangle {
+                x: min(0px, parent.width - self.width);
+                // Çubuğun üst kenarını da aşar: çalma tuşlarını örtmez.
+                y: -self.height - 30px;
+                width: 5 * 36px + 16px + (root.ses-surgusu ? 0px : 104px);
+                height: 48px;
+                border-radius: Theme.r-button;
+                background: Theme.bar-bg;
+                border-width: 1px;
+                border-color: #20292a40;
+                drop-shadow-blur: Malzeme.golge;
+                drop-shadow-color: Theme.shadow;
+                accessible-role: groupbox;
+                accessible-label: @tr("Diğer araçlar");
+                TouchArea { }
+                HorizontalLayout {
+                    padding: 6px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    HizDugme { }
+                    UykuDugme { }
+                    PanelDugme { }
+                    CihazDugme { }
+                    MiniDugme { }
+                    if !root.ses-surgusu: VerticalLayout {
+                        alignment: center;
+                        padding-left: 6px;
+                        SesSurgusu { width: 90px; }
+                    }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        ses := Arac {
+            icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : AppState.volume < 0.5 ? @image-url("../../icons/volume-1.svg") : @image-url("../../icons/volume-2.svg");
+            label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
+            clicked => { AppState.toggle-mute(); }
+        }
+    }
+    if root.ses-surgusu: VerticalLayout {
+        alignment: center;
+        padding-left: 6px;
+        horizontal-stretch: 1;
+        SesSurgusu {
+            min-width: root.ses-genislik > 0px ? root.ses-genislik : 48px;
+            max-width: root.ses-genislik > 0px ? root.ses-genislik : 400px;
+        }
+    }
+}
+
+// Bağlantı koptu: pikabın ve çubuğun üstündeki küçük etiket.
+export component BaglantiEtiketi inherits Rectangle {
+    width: satir.preferred-width;
+    height: 24px;
+    border-radius: Theme.r-chip;
+    background: Theme.bar-text;
+    accessible-role: text;
+    accessible-label: @tr("Bağlantı bekleniyor");
+    satir := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 14px;
+                height: 14px;
+                source: @image-url("../../icons/wifi-off.svg");
+                colorize: #f1f3ee;
+            }
+        }
+        Text {
+            text: @tr("Bağlantı bekleniyor");
+            font-size: Theme.fs-12;
+            font-weight: 600;
+            color: #f1f3ee;
+            vertical-alignment: center;
+        }
+    }
+}

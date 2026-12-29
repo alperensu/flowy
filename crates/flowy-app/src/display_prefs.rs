@@ -986,22 +986,27 @@ pub(crate) mod tests {
             let slots = ui.global::<crate::LayoutSlots>();
             for slot in [
                 slots.get_zemin(),
+                slots.get_satir(),
+                slots.get_bos_durum(),
+                slots.get_altin_gorsel(),
+            ] {
+                assert_eq!(slot, 0);
+            }
+            // Kendi düzeni olan yuvalar yalnız Plakçı'da değişir.
+            for slot in [
                 slots.get_gezinme(),
-                slots.get_kitaplik_sutunu(),
                 slots.get_oynatici(),
+                slots.get_kitaplik_sutunu(),
                 slots.get_ana_govde(),
                 slots.get_calan_govde(),
                 slots.get_liste_basligi(),
-                slots.get_satir(),
                 slots.get_tel_gezinme(),
                 slots.get_tel_mini(),
                 slots.get_tel_ana(),
                 slots.get_tel_calan(),
                 slots.get_tel_liste_basligi(),
-                slots.get_bos_durum(),
-                slots.get_altin_gorsel(),
             ] {
-                assert_eq!(slot, 0);
+                assert_eq!(slot, i32::from(kind == 1));
             }
             assert_eq!(settings.get_light_theme(), light);
             if kind == 1 || kind == 2 {

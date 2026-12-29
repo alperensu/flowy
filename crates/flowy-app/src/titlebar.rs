@@ -87,6 +87,8 @@ pub struct Layout {
     pub gap: f32,
     pub margin: f32,
     pub style: BarStyle,
+    /// Tema üst sırasının fareyle kullanılan yatay aralıkları; barın kalanı sürükler.
+    pub client: [(f32, f32); 2],
 }
 
 /// Ayar değeri: `"windows"` dışındaki her şey Flowy barı.
@@ -108,7 +110,25 @@ pub enum Zone {
     TopRight,
 }
 
+/// Tema üst sırası: barın yüksekliği ve tıklanan aralıkları (`Plakci.ust-alan`).
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub bar_h: f32,
+    pub client: [(f32, f32); 2],
+}
+
 impl Layout {
+    fn with_area(self, area: Option<Area>) -> Layout {
+        match area {
+            Some(a) => Layout {
+                bar_h: a.bar_h,
+                client: a.client,
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// Pencere düğmesinin (0 = kapat, 1 = büyüt, 2 = küçült) tam dikdörtgeni. Flowy ve Minimal
     /// stilde sağdan sayılır; macOS stilinde noktalar solda kapat, küçült, büyüt sırasındadır.
     fn button_rect(self, width: f32, i: u32) -> (f32, f32, f32, f32) {
@@ -182,13 +202,16 @@ impl Layout {
             }
             return Zone::Top;
         }
+        if self.client.iter().any(|&(a, b)| x >= a && x < b) {
+            return Zone::Client;
+        }
         Zone::Caption
     }
 }
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{Layout, Zone};
+    use super::{Area, Layout, Zone};
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
@@ -221,6 +244,7 @@ mod imp {
     pub type Notify = Box<dyn Fn(super::BarState)>;
     thread_local! {
         static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
+        static AREA: Cell<Option<Area>> = const { Cell::new(None) };
         static NOTIFY: RefCell<Option<std::rc::Rc<Notify>>> = const { RefCell::new(None) };
         static NUDGE: Cell<Option<Nudge>> = const { Cell::new(None) };
         static NUDGE_TIMER: slint::Timer = slint::Timer::default();
@@ -453,7 +477,12 @@ mod imp {
         }
     }
 
+    pub fn set_area(area: Option<Area>) {
+        AREA.with(|a| a.set(area));
+    }
+
     fn zone_at(layout: Layout, hwnd: HWND, lparam: LPARAM, buttons_only: bool) -> Option<Zone> {
+        let layout = layout.with_area(AREA.with(Cell::get));
         let mut pt = POINT {
             x: (lparam & 0xFFFF) as i16 as i32,
             y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
@@ -861,6 +890,7 @@ fn schedule_install_styled(weak: slint::Weak<crate::AppWindow>, tries: u32) {
                 gap: g.get_tb_gap(),
                 margin: g.get_tb_margin(),
                 style: bar_style_of(g.get_tb_style()),
+                client: Default::default(),
             },
             Box::new(move |s| {
                 if let Some(ui) = target.upgrade() {
@@ -879,6 +909,14 @@ fn schedule_install_styled(weak: slint::Weak<crate::AppWindow>, tries: u32) {
         }
         g.set_titlebar(false);
     });
+}
+
+/// Tema üst sırasının alanı; `None` olağan bara döner.
+pub fn set_area(area: Option<Area>) {
+    #[cfg(target_os = "windows")]
+    imp::set_area(area);
+    #[cfg(not(target_os = "windows"))]
+    let _ = area;
 }
 
 /// Slint `Settings.tb-style` değerinden stil.
@@ -952,6 +990,7 @@ mod tests {
         gap: 4.0,
         margin: 8.0,
         style: BarStyle::Flowy,
+        client: [(0.0, 0.0); 2],
     };
     const MAC: Layout = Layout {
         style: BarStyle::Mac,
@@ -989,6 +1028,29 @@ mod tests {
             bar_style_of(BarStyle::Minimal.slint_index()),
             BarStyle::Minimal
         );
+    }
+
+    #[test]
+    fn theme_top_row_is_clickable_and_its_gaps_drag() {
+        let area = Area {
+            bar_h: 56.0,
+            client: [(110.0, 600.0), (1050.0, 1280.0)],
+        };
+        let hit = |x, y| LAYOUT.with_area(Some(area)).hit_zone(x, y, W, 8.0, false);
+        for (x, y) in [(110.0, 20.0), (300.0, 50.0), (1200.0, 30.0)] {
+            assert_eq!(hit(x, y), Zone::Client, "{x},{y}");
+        }
+        for (x, y) in [(100.0, 50.0), (800.0, 30.0), (1290.0, 50.0)] {
+            assert_eq!(hit(x, y), Zone::Caption, "{x},{y}");
+        }
+        assert_eq!(hit(300.0, 3.0), Zone::Top);
+        // Pencere düğmeleri yeni yüksekliğin ortasındadır.
+        assert_eq!(hit(W - 70.0, 28.0), Zone::Max);
+        assert_eq!(hit(300.0, 56.0), Zone::Client);
+        // Alan kaldırılınca eski bar geri gelir.
+        let old = LAYOUT.with_area(None);
+        assert_eq!(old.hit_zone(300.0, 20.0, W, 8.0, false), Zone::Caption);
+        assert_eq!(old.hit_zone(300.0, 45.0, W, 8.0, false), Zone::Client);
     }
 
     #[test]

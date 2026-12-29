@@ -1770,6 +1770,7 @@ dependencies = [
  "flowy-update",
  "flowy-ytmusic",
  "i-slint-backend-testing",
+ "i-slint-renderer-skia",
  "icu_normalizer",
  "image",
  "keyring",

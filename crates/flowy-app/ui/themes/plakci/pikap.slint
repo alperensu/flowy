@@ -1,0 +1,141 @@
+import { Theme, Motion, Phone, Settings } from "../../theme.slint";
+import { AppState, Pages, NowState, AudioState } from "../../state.slint";
+import { SongIdentity } from "../../components/song_motion.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { DropZone, Drag } from "../../components/drag.slint";
+import { Malzeme, Plak, Kol, Tuslar, Konum, SarkiIslem, Araclar, BaglantiEtiketi, Tus } from "parcalar.slint";
+
+// Boş tabla: şarkı yokken plağın yeri.
+export component BosTabla inherits Rectangle {
+    height: self.width;
+    border-radius: self.width / 2;
+    background: #5d6461;
+    border-width: self.width * 0.037;
+    border-color: #7e8581;
+    Rectangle {
+        width: max(6px, parent.width * 0.044);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #e2e5df;
+    }
+}
+
+// Ana sayfanın oynatıcısı: emaye gövde, plak, kol, bütün denetimler.
+export component Pikap inherits Rectangle {
+    property <bool> has: AppState.now.has-track;
+    // Dar pikapta araçlardan söz, sıra, ses ve ⋮ kalır.
+    property <bool> az: root.width < 420px;
+    // Denetimlerin yüksekliği sabittir; kalan yer plağındır.
+    // Ad ve sanatçı satırı yazı ölçeğiyle büyür (Japonca satırlar da daha uzundur).
+    property <length> ad-h: 50px + 60px * (max(1, Settings.text-scale) - 1);
+    property <length> yer: root.height - 141px - root.ad-h;
+    property <length> cap: max(120px, min(root.yer, root.width * 0.62));
+    property <float> k: root.cap / 270px;
+    border-radius: Theme.r-panel;
+    background: Theme.bar-bg;
+    border-width: Malzeme.ince-kenar;
+    border-color: Theme.glass-border;
+    drop-shadow-blur: Theme.lite ? 0px : 30px;
+    drop-shadow-offset-y: Theme.lite ? 0px : 12px;
+    drop-shadow-color: Theme.shadow;
+    accessible-role: groupbox;
+    accessible-label: @tr("Çalar");
+    TouchArea { }
+
+    ust := Rectangle {
+        x: 24px;
+        y: 20px + max(0px, (root.yer - root.cap) / 2);
+        width: root.width - 48px;
+        height: root.cap;
+        if root.has: Plak {
+            x: 0;
+            y: 0;
+            width: root.cap;
+        }
+        if !root.has: BosTabla {
+            x: 0;
+            y: 0;
+            width: root.cap;
+        }
+        if root.has: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.cap;
+            height: root.cap;
+            accessible-role: button;
+            accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+            accessible-action-default => { AppState.toggle-panel(); }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { AppState.toggle-panel(); }
+            }
+            KeyFocus {
+                radius: root.cap / 2;
+                activate => { AppState.toggle-panel(); }
+            }
+        }
+        Kol {
+            x: min(368px * root.k, parent.width - 28px * root.k);
+            y: 34px * root.k;
+            olcek: root.k;
+            uzunluk: 236px * root.k;
+            bas: 37deg;
+            bit: 50deg;
+        }
+    }
+    kimlik := HorizontalLayout {
+        x: 24px;
+        y: root.height - 113px - root.ad-h;
+        width: root.width - 44px;
+        height: root.ad-h;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            SongIdentity {
+                horizontal-stretch: 1;
+                height: root.ad-h;
+                colors: Theme.bar-controls;
+                title-size: Theme.fs-20;
+                title-weight: Theme.w-display;
+                artist-size: Theme.fs-15;
+                empty-hint: @tr("Sandıktan ya da raftan bir plak seç");
+            }
+        }
+        if root.has: SarkiIslem { }
+    }
+    Konum {
+        x: 24px;
+        y: root.height - 111px;
+        width: root.width - 48px;
+    }
+    Tuslar {
+        x: 24px;
+        y: root.height - 84px;
+        width: root.width - 48px;
+        height: 44px;
+        yayik: true;
+        tus-w: root.az ? 46px : 48px;
+        cal-w: root.az ? 64px : 78px;
+    }
+    Araclar {
+        x: 16px;
+        y: root.height - 38px;
+        width: root.width - 36px;
+        height: 36px;
+        az: root.az;
+    }
+    if Pages.offline: BaglantiEtiketi {
+        x: 12px;
+        y: 10px;
+    }
+    // Pikaba bırakılan şarkılar sıradaki olarak çalar (alt çubuktaki alanla aynı hedef).
+    if Drag.active: DropZone {
+        width: root.width;
+        height: root.height;
+        radius: Theme.r-panel;
+        enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+        owner: "player";
+        target: "player";
+    }
+}
