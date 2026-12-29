@@ -42,12 +42,12 @@ pub struct AlbumSummary {
     pub artists: Vec<ArtistRef>,
     pub year: Option<u16>,
     pub thumbnails: Vec<Thumbnail>,
-    /// YayÄ±n tÃ¼rÃ¼ (saÄŸlayÄ±cÄ± vermiyorsa ya da eski Ã¶nbellekte `None`).
+    /// Yayın türü (sağlayıcı vermiyorsa ya da eski önbellekte `None`).
     #[serde(default)]
     pub kind: Option<AlbumKind>,
 }
 
-/// AlbÃ¼m, EP ya da single.
+/// Albüm, EP ya da single.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlbumKind {
@@ -57,25 +57,25 @@ pub enum AlbumKind {
 }
 
 impl AlbumKind {
-    /// Kartlarda gÃ¶sterilen ad.
+    /// Kartlarda gösterilen ad.
     pub fn label(self) -> &'static str {
         match self {
-            AlbumKind::Album => "AlbÃ¼m",
+            AlbumKind::Album => "Albüm",
             AlbumKind::Ep => "EP",
             AlbumKind::Single => "Single",
         }
     }
 }
 
-/// Bir sanatÃ§Ä±nÄ±n yayÄ±nlarÄ±nÄ±n tek sayfasÄ± (diskografi).
+/// Bir sanatçının yayınlarının tek sayfası (diskografi).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReleasePage {
-    /// KaynaÄŸÄ±n verdiÄŸi sÄ±rayla yayÄ±nlar.
+    /// Kaynağın verdiği sırayla yayınlar.
     pub releases: Vec<AlbumSummary>,
-    /// Sonraki sayfanÄ±n saÄŸlayÄ±cÄ±ya Ã¶zel anahtarÄ±; `None`: baÅŸka sayfa yok.
+    /// Sonraki sayfanın sağlayıcıya özel anahtarı; `None`: başka sayfa yok.
     #[serde(default)]
     pub next: Option<String>,
-    /// Kaynak yayÄ±nlarÄ± tarihe gÃ¶re (yeniden eskiye) sÄ±raladÄ± mÄ±.
+    /// Kaynak yayınları tarihe göre (yeniden eskiye) sıraladı mı.
     #[serde(default)]
     pub ordered: bool,
 }
@@ -105,7 +105,7 @@ pub struct Artist {
     pub singles: Vec<AlbumSummary>,
     pub related: Vec<ArtistSummary>,
     pub radio_seed: Option<String>,
-    /// SanatÃ§Ä±nÄ±n yer aldÄ±ÄŸÄ± listeler ve karÄ±ÅŸÄ±mlar (saÄŸlayÄ±cÄ± vermiyorsa boÅŸ).
+    /// Sanatçının yer aldığı listeler ve karışımlar (sağlayıcı vermiyorsa boş).
     #[serde(default)]
     pub playlists: Vec<PlaylistSummary>,
 }
