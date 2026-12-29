@@ -1057,6 +1057,21 @@ fn radio_replaces_the_context_starting_with_the_seed() {
     }
 }
 
+#[test]
+fn radio_leaves_out_snoozed_songs() {
+    let r = rig();
+    r.store.snooze_track(&track("seed-r1")).unwrap();
+    r.handle.send(AppCommand::StartRadio(track("seed")));
+    let e = r.wait_event(
+        "queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if !tracks.is_empty()),
+    );
+    if let CoreEvent::QueueChanged { tracks: q, .. } = e {
+        let ids: Vec<&str> = q.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["seed-r2"]);
+    }
+}
+
 /// Radio seeded by someone else, its tracks all by "Artist" (no channel id): nothing follows
 /// the seed when "Artist" is blocked.
 fn assert_blocked_radio_is_empty(r: &Rig) {

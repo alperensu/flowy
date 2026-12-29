@@ -5563,6 +5563,10 @@ impl Controller {
                     // automatic continuation, which only plays what has not been heard yet).
                     let hidden = self.hidden_set();
                     tracks.retain(|t| track_key(t) != seed_key && !artist_hidden(t, &hidden));
+                    // "Bunu önerme" and snoozed songs stay out of radios too.
+                    let mut rejected = self.store.blocked_recommendations().unwrap_or_default();
+                    rejected.extend(self.rec_rejected_private.iter().cloned());
+                    tracks.retain(|t| !rejected.contains(&track_key(t)));
                     if automatic {
                         let played = self.queue.context_keys();
                         tracks.retain(|track| !played.contains(&track_key(track)));
