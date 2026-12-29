@@ -13,7 +13,9 @@ pub mod keys {
     pub const AUDIO_SKIP_SILENCE: &str = "audio.skip_silence";
     /// `bool`, default off: the equalizer curve is kept per output device and switches with it.
     pub const AUDIO_EQ_PER_DEVICE: &str = "audio.eq_per_device";
-    /// `flowy_audio::DeviceEqs`: the per-device curves and which device owns the live one.
+    /// `flowy_audio::DeviceEqs`: per-device 10-band curves, which device owns the live one,
+    /// and per-device headphone correction profiles (`DeviceEqs::headphones`, ignored by older
+    /// app versions).
     pub const AUDIO_EQ_DEVICES: &str = "audio.eq_devices";
     /// `Vec<flowy_audio::UserEqPreset>`: the user's named equalizer presets (at most 30).
     pub const AUDIO_EQ_PRESETS: &str = "audio.eq_saved_presets";
