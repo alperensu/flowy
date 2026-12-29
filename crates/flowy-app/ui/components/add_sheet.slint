@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { LayoutSlots, Theme, Motion } from "../theme.slint";
 import { AppState, Pages } from "../state.slint";
 import { BottomSheet } from "sheet.slint";
 import { IconButton } from "buttons.slint";
@@ -57,7 +57,7 @@ export component TextAction inherits Rectangle {
         text: root.text;
         font-size: Theme.fs-15;
         font-weight: Theme.w-strong;
-        color: Theme.accent;
+        color: Theme.accent-label;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -238,7 +238,7 @@ export component AddSheetLayer inherits BottomSheet {
                 SkeletonBar { x: 82px; y: 40px; width: 110px - mod(i, 2) * 26px; height: 10px; }
             }
         }
-        if AddSheet.rows.length == 0 && AddSheet.status != 1: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (AddSheet.rows.length == 0 && AddSheet.status != 1): EmptyState {
             top: true;
             padding-top: 32px;
             icon: AddSheet.status == 4 ? @image-url("../icons/wifi-off.svg") : AddSheet.status == 3 ? @image-url("../icons/search-x.svg") : @image-url("../icons/search.svg");

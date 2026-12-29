@@ -14,6 +14,8 @@ export component Toggle inherits Rectangle {
     height: 22px;
     border-radius: Theme.corner(11px);
     background: root.on ? Theme.accent : Theme.text.with-alpha(0.141);
+    border-width: Theme.kind == 0 ? 0px : 1px;
+    border-color: Theme.text-2;
     animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     accessible-role: switch;
     accessible-label: root.label;
@@ -26,7 +28,7 @@ export component Toggle inherits Rectangle {
         width: 16px;
         height: 16px;
         border-radius: Theme.corner(8px);
-        background: root.on ? Theme.bg : Theme.text;
+        background: root.on ? Theme.accent-foreground : Theme.text;
         animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     }
     TouchArea {
@@ -82,7 +84,7 @@ export component Row inherits Rectangle {
             text: root.eyebrow;
             font-size: Theme.fs-12;
             font-weight: Theme.w-strong;
-            color: Theme.accent;
+            color: Theme.accent-label;
         }
         Text {
             text: root.label;

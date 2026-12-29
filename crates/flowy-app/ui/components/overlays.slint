@@ -74,7 +74,7 @@ component MenuItemRow inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 16px;
         height: 16px;
-        colorize: root.entry.active && root.enabled ? Theme.accent : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3));
+        colorize: root.entry.active && root.enabled ? Theme.accent-label : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3));
         source: root.entry.icon == "list-plus" ? @image-url("../icons/list-plus.svg")
             : root.entry.icon == "skip-forward" ? @image-url("../icons/skip-forward.svg")
             : root.entry.icon == "plus" ? @image-url("../icons/plus.svg")
@@ -575,7 +575,7 @@ component DialogRowItem inherits Rectangle {
                 height: 18px;
                 border-radius: root.single ? 9px : Theme.corner(4px);
                 border-width: Theme.border-w;
-                border-color: root.item.checked ? Theme.accent : Theme.glass-border;
+                border-color: root.item.checked ? Theme.accent-label : Theme.glass-border;
                 background: root.item.checked && !root.single ? Theme.accent : transparent;
                 animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                 if root.single: Rectangle {
@@ -589,7 +589,7 @@ component DialogRowItem inherits Rectangle {
                 }
                 if !root.single: Text {
                     text: "✓";
-                    color: Theme.bg;
+                    color: Theme.accent-foreground;
                     font-size: Theme.fs-13;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -755,12 +755,12 @@ export component Dialog inherits Rectangle {
                                 height: 18px;
                                 border-radius: Theme.corner(4px);
                                 border-width: Theme.border-w;
-                                border-color: DialogState.checked ? Theme.accent : Theme.glass-border;
+                                border-color: DialogState.checked ? Theme.accent-label : Theme.glass-border;
                                 background: DialogState.checked ? Theme.accent : transparent;
                                 animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                                 Text {
                                     text: "✓";
-                                    color: Theme.bg;
+                                    color: Theme.accent-foreground;
                                     font-size: Theme.fs-13;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -787,7 +787,7 @@ export component Dialog inherits Rectangle {
                 if DialogState.link-label != "": Text {
                     text: DialogState.link-label;
                     font-size: Theme.fs-13;
-                    color: Theme.accent;
+                    color: Theme.accent-label;
                     accessible-role: button;
                     accessible-label: DialogState.link-label;
                     accessible-action-default => { DialogState.link(); }
@@ -1025,7 +1025,7 @@ export component FeedbackDialog inherits Rectangle {
                             font-size: 30px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
-                            color: i < FeedbackState.rating ? Theme.accent : (star-ta.has-hover ? Theme.text-2 : Theme.text-3);
+                            color: i < FeedbackState.rating ? Theme.accent-label : (star-ta.has-hover ? Theme.text-2 : Theme.text-3);
                             animate color { duration: Motion.fast; easing: Motion.ease; }
                         }
                         star-ta := TouchArea {

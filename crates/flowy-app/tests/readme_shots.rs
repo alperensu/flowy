@@ -760,7 +760,12 @@ fn readme_shots() {
         Ok(d) if !d.trim().is_empty() => PathBuf::from(d),
         _ => return,
     };
-    std::fs::create_dir_all(&dir).expect("FLOWY_README_DIR oluşturulamadı");
+    let reference = std::env::var_os("FLOWY_KLASIK_REF").map(PathBuf::from);
+    if klasik {
+        prepare_klasik_dir(&dir, reference.as_deref()).expect("Klasik çıktı dizini geçersiz");
+    } else {
+        std::fs::create_dir_all(&dir).expect("FLOWY_README_DIR oluşturulamadı");
+    }
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     window.set_size(PhysicalSize::new(W, H));
@@ -777,7 +782,7 @@ fn readme_shots() {
     ui.show().expect("göster");
     prepare(&ui, &window, &dir, klasik);
     if klasik {
-        klasik_shots(&ui, &window, &dir);
+        klasik_shots(&ui, &window, &dir, reference.as_deref());
         return;
     }
     let app = ui.global::<AppState>();
@@ -1011,9 +1016,53 @@ fn prepare(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path, klasik: b
     }
 }
 
+fn prepare_klasik_dir(dir: &Path, reference: Option<&Path>) -> std::io::Result<()> {
+    let base = reference.map(Path::canonicalize).transpose()?;
+    std::fs::create_dir_all(dir)?;
+    let output = dir.canonicalize()?;
+    if base
+        .as_ref()
+        .is_some_and(|base| output.starts_with(base) || base.starts_with(&output))
+        || std::fs::read_dir(dir)?.next().is_some()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "Çıktı dizini boş ve referanstan ayrı olmalı",
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn klasik_rejects_shared_output_before_writing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let base = root.join("ref");
+    std::fs::create_dir_all(&base).unwrap();
+    assert!(prepare_klasik_dir(&base, Some(&base)).is_err());
+    assert!(prepare_klasik_dir(&base.join("..").join("ref"), Some(&base)).is_err());
+    assert!(std::fs::read_dir(&base).unwrap().next().is_none());
+    let out = root.join("out");
+    prepare_klasik_dir(&out, Some(&base)).unwrap();
+    let png = out.join("test.png");
+    std::fs::File::create_new(&png).unwrap();
+    assert!(prepare_klasik_dir(&out, Some(&base)).is_err());
+    #[cfg(unix)]
+    {
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&base, &link).unwrap();
+        assert!(prepare_klasik_dir(&link, Some(&base)).is_err());
+    }
+}
+
 /// FLOWY_KLASIK_DIR ile iki kabuğu ve iki renk kipini aynı örnek verilerle çizer.
 /// FLOWY_KLASIK_REF verilirse her PNG'yi referansın RGB pikselleriyle karşılaştırır.
-fn klasik_shots(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path) {
+fn klasik_shots(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    dir: &Path,
+    reference: Option<&Path>,
+) {
     let library = ui.global::<LibraryState>();
     library.set_status(1);
     library.set_items(model(
@@ -1032,7 +1081,6 @@ fn klasik_shots(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path) {
     search.set_tab_counts(model(vec![12, 0, 0, 0]));
     let phone = ui.global::<Phone>();
     let settings = ui.global::<Settings>();
-    let reference = std::env::var_os("FLOWY_KLASIK_REF").map(PathBuf::from);
     let mut total = 0;
     for (device, w, h) in [("masaustu", 1280, 800), ("telefon", 390, 844)] {
         let mobile = device == "telefon";
@@ -1060,8 +1108,14 @@ fn klasik_shots(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path) {
                 }
                 let name = format!("{device}-{mode}-{name}");
                 let buf = draw_sized(window, w, h);
-                save(&buf, w, h, dir, &name);
-                if let Some(base) = &reference {
+                let path = dir.join(format!("{name}.png"));
+                let file = std::fs::File::create_new(path).expect("PNG zaten var");
+                let raw: Vec<_> = buf.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+                image::RgbImage::from_raw(w, h, raw)
+                    .expect("görüntü")
+                    .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
+                    .expect("png yazılamadı");
+                if let Some(base) = reference {
                     let img = image::open(base.join(format!("{name}.png")))
                         .unwrap()
                         .into_rgb8();

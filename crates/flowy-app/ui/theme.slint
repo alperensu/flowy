@@ -1,5 +1,14 @@
 // Flowy görsel dili. Değerler docs/design/flowy-ui-brief.md ile aynıdır.
 
+export struct ControlColors {
+    normal: color,
+    secondary: color,
+    muted: color,
+    active: color,
+    hover: color,
+    pressed: color,
+}
+
 export global Settings {
     in-out property <bool> light-theme: false;
     in-out property <int> transition-style: 0;
@@ -109,6 +118,13 @@ export global Animations {
 export global Theme {
     // Rust: 0 Klasik, 1 Plakçı, 2 Sinema, 3 Hi-Fi, 4 Afiş, 5 Jöle.
     in-out property <int> kind: 0;
+    public pure function setting-visible(id: string) -> bool {
+        return id == "theme-mode" ? kind != 2
+            : id == "accent" ? kind == 0 || kind == 2 || kind == 4
+            : id == "cover-bg" || id == "cover-round" ? kind == 0 || kind == 2
+            : id == "transparency" || id == "backdrop" || id == "animations-background" ? kind == 0
+            : true;
+    }
     // Etkin saydamlık: ayar açık ve hafif mod kapalı.
     out property <bool> transparency: kind == 0 && Settings.transparency && !Settings.light-mode && !Settings.light-theme;
     // Hafif mod: pahalı çizim ilkelleri (yuvarlak kırpma, gölge, ölçek) kapanır; kapaklar
@@ -125,15 +141,13 @@ export global Theme {
     in-out property <bool> poster-from-cover: false;
     in-out property <color> cover-color: #ff8a72;
     // Kapak paletinde kâğıt açık, mürekkep koyu tutulur; gece iki renk yer değiştirir.
-    property <color> poster-paper: poster-from-cover && cover-color != #ff8a72 ? cover-color.mix(#ffffff, 0.72) : #ffd21f;
-    property <color> poster-ink: poster-from-cover && cover-color != #ff8a72 ? cover-color.mix(#000000, 0.74) : #1c2bd8;
+    property <color> poster-paper: poster-from-cover && cover-color != #ff8a72 ? cover-color.mix(#ffffff, 0.28) : #ffd21f;
+    property <color> poster-ink: poster-from-cover && cover-color != #ff8a72 ? cover-color.mix(#000000, 0.26) : #1c2bd8;
     property <color> klasik-accent: light ? source-accent.mix(#191923, 0.32) : source-accent;
     property <color> klasik-glass: light ? surface : transparency ? #ffffff12 : #1a1b21eb;
     property <color> metal-fill: surface;
     property <color> paper: light ? poster-paper : poster-ink;
     property <color> ink: light ? poster-ink : poster-paper;
-    property <color> ink-hover: ink.with-alpha(0.12);
-    property <color> ink-pressed: ink.with-alpha(0.22);
     property <length> klasik-cover-s: Settings.cover-round == 0 ? 3px : Settings.cover-round == 2 ? 12px : 8px;
     property <length> klasik-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 12px;
     property <length> sinema-cover-s: klasik-cover-s;
@@ -147,7 +161,7 @@ export global Theme {
     out property <color> bg: kind == 1 ? (light ? #bdd3ca : #153839)
         : kind == 2 ? #0d0b14
         : kind == 3 && Phone.active ? (light ? #c6cac6 : #2a2d2f)
-        : kind == 3 ? (light ? #8d928f : #131516)
+        : kind == 3 ? (light ? #999e9b : #131516)
         : kind == 4 ? paper
         : kind == 5 ? (light ? #e6d9ff : #2f1f4f) : (light ? #f4f1eb : #0e0f13);
     out property <color> bg-2: kind == 1 ? (light ? #cfe0d8 : #1d4a4a)
@@ -166,28 +180,28 @@ export global Theme {
         : kind == 5 ? (light ? #ffffff : #3a2d63) : (light ? #fffdf9 : #202127);
     out property <color> text: kind == 1 ? (light ? #12302f : #eef3e6)
         : kind == 2 ? #ffffff
-        : kind == 3 ? (light ? #23282a : #eceeea)
+        : kind == 3 ? (light ? #202426 : #eceeea)
         : kind == 4 ? ink
         : kind == 5 ? (light ? #33285e : #f6f0ff) : (light ? #24252d : #f2f1ee);
-    out property <color> text-2: kind == 1 ? (light ? #2f4f4b : #b4cbc2)
+    out property <color> text-2: kind == 1 ? (light ? #28433f : #b4cbc2)
         : kind == 2 ? #ffffffd9
-        : kind == 3 ? (light ? #3f4648 : #c3cac8)
+        : kind == 3 ? (light ? #202426 : #d0d7d5)
         : kind == 4 ? ink
         : kind == 5 ? (light ? #574a86 : #cfc2ee) : (light ? #484a56 : #f2f1ee9e);
-    out property <color> text-3: kind == 1 ? (light ? #36554f : #a9c3b9)
+    out property <color> text-3: kind == 1 ? (light ? #28433f : #a9c3b9)
         : kind == 2 ? #ffffffcc
-        : kind == 3 ? (light ? #434a4c : #c3cac8)
+        : kind == 3 ? (light ? #202426 : #d0d7d5)
         : kind == 4 ? ink
-        : kind == 5 ? (light ? #5e518c : #cfc2ee) : (light ? #545561 : #f2f1ee80);
+        : kind == 5 ? (light ? #584b83 : #cfc2ee) : (light ? #545561 : #f2f1ee80);
     out property <color> accent: kind == 1 ? #f2b63c
         : kind == 2 ? (accent-fallback ? #ffe3b8 : source-accent)
         : kind == 3 ? (light ? #c44a08 : #ff8a45)
         : kind == 4 ? ink
         : kind == 5 ? #c7256f : klasik-accent;
-    out property <color> accent-text: kind == 1 ? (light ? #6b4300 : #f2b63c)
-        : kind == 3 ? (light ? #7d2b00 : #ffa36e)
+    out property <color> accent-text: kind == 1 ? (light ? #503100 : #f2b63c)
+        : kind == 3 ? (light ? #461600 : #ffa36e)
         : kind == 4 ? ink
-        : kind == 5 ? (light ? #a81b5d : #ff9cc6) : accent;
+        : kind == 5 ? (light ? #8a104a : #ff9cc6) : accent;
     out property <color> on-accent: kind == 1 ? #33200d
         : kind == 2 ? #241238
         : kind == 3 ? (light ? #ffffff : #1b1d1e)
@@ -206,29 +220,44 @@ export global Theme {
     out property <color> hover: kind == 1 ? (light ? #12302f14 : #eef3e614)
         : kind == 2 ? #ffffff1a
         : kind == 3 ? (light ? #ffffff66 : #ffffff14)
-        : kind == 4 ? ink-hover
-        : kind == 5 ? (light ? #6a4be014 : #ffffff14) : (light ? #24252d10 : #ffffff0f);
+        : kind == 4 ? ink.with-alpha(0.05)
+        : kind == 5 ? (light ? #6a4be010 : #ffffff14) : (light ? #24252d10 : #ffffff0f);
     out property <color> pressed: kind == 1 ? (light ? #12302f24 : #eef3e624)
         : kind == 2 ? #ffffff2b
-        : kind == 3 ? (light ? #00000014 : #00000040)
-        : kind == 4 ? ink-pressed
-        : kind == 5 ? (light ? #6a4be026 : #ffffff24) : (light ? #24252d1d : #ffffff1a);
+        : kind == 3 ? (light ? #00000008 : #00000040)
+        : kind == 4 ? ink.with-alpha(0.06)
+        : kind == 5 ? (light ? #6a4be012 : #ffffff18) : (light ? #24252d1d : #ffffff1a);
     out property <color> track: kind == 1 ? #20292a40
         : kind == 2 ? #ffffff40
         : kind == 3 ? #0f2a27
         : kind == 4 ? ink
         : kind == 5 ? (light ? #d9cdf8 : #5a4a8c) : (light ? #24252d32 : #ffffff24);
-    out property <color> danger: kind == 1 ? (light ? #8c1f1a : #ffb3a6)
+    out property <color> danger: kind == 1 ? (light ? #691716 : #ffb3a6)
         : kind == 2 ? #ffb0a8
-        : kind == 3 ? (light ? #8c1f1a : #ffb3a6)
+        : kind == 3 ? (light ? #58130e : #ffb3a6)
         : kind == 4 ? ink
-        : kind == 5 ? (light ? #a3123f : #ffb0c0) : (light ? #9f2530 : #ff5d5d);
+        : kind == 5 ? (light ? #971137 : #ffb0c0) : (light ? #9f2530 : #ff5d5d);
     out property <brush> bar-bg: kind == 1 ? @linear-gradient(180deg, #e2e5df 0%, #c3c9c3 100%)
-        : kind == 2 ? #0d1020e0
+        : kind == 2 ? #0d1020f5
         : kind == 3 ? (light ? @linear-gradient(180deg, #dfe2de 0%, #b9beba 100%) : @linear-gradient(180deg, #43484a 0%, #2a2d2f 100%))
         : kind == 4 ? ink : glass-fill;
+    out property <ControlColors> controls: {
+        normal: text, secondary: text-2, muted: text-3, active: accent-label, hover: hover, pressed: pressed
+    };
+    out property <ControlColors> bar-controls: kind == 0 ? controls : {
+        normal: bar-text, secondary: bar-text-2, muted: bar-text-2, active: bar-active,
+        hover: bar-text.with-alpha(0.06), pressed: bar-text.with-alpha(0.10)
+    };
+    out property <ControlColors> active-controls: kind == 0 ? controls : {
+        normal: row-active-text, secondary: row-active-text, muted: row-active-text, active: row-active-text,
+        hover: row-active-text.with-alpha(0.06), pressed: row-active-text.with-alpha(0.10)
+    };
+    out property <color> bar-active: kind == 1 ? #793000 : kind == 3 && light ? #742300
+        : kind == 4 ? paper : kind == 5 ? accent-text : accent;
     out property <color> bar-text: kind == 1 ? #20292a : kind == 2 ? #ffffff : kind == 4 ? paper : text;
-    out property <color> bar-text-2: kind == 1 ? #475150 : kind == 2 ? #ffffffc7 : kind == 4 ? paper : text-2;
+    out property <color> bar-text-2: kind == 1 ? #475150 : kind == 2 ? #ffffffd9 : kind == 4 ? paper : text-2;
+    out property <color> bar-track: kind == 0 ? track : bar-text-2;
+    out property <color> bar-progress: kind == 0 ? bar-fill : bar-active;
     out property <color> bar-fill: kind == 1 ? #a8480b
         : kind == 3 ? #8ff5dc
         : kind == 4 ? (light ? #ff7ab0 : #d4006a)
@@ -242,11 +271,11 @@ export global Theme {
     out property <color> button-text: kind == 1 ? #20292a
         : kind == 2 ? #ffffff
         : kind == 4 ? ink
-        : kind == 5 ? (light ? #6a4be0 : #c3b2ff) : text;
+        : kind == 5 ? (light ? #5535ba : #c3b2ff) : text;
     out property <color> button-edge: kind == 1 ? #9aa19b : kind == 3 ? (light ? #7d837f : #101213) : kind == 4 ? ink : transparent;
-    out property <color> row-active-bg: kind == 2 ? #ffffff24 : kind == 3 ? #8ff5dc : kind == 4 ? ink : kind == 5 ? #ffffff : hover;
+    out property <color> row-active-bg: kind == 2 ? #ffffff24 : kind == 3 ? #8ff5dc : kind == 4 ? ink : kind == 5 ? surface : hover;
     out property <color> row-active-text: kind == 1 ? accent-text : kind == 3 ? #06211c : kind == 4 ? paper : kind == 5 ? accent-text : accent;
-    out property <color> screen-bg: kind == 1 ? #e3ebe2 : kind == 2 ? transparent : kind == 3 ? #071211 : kind == 4 ? paper : surface;
+    out property <color> screen-bg: kind == 1 ? #e3ebe2 : kind == 2 ? bg : kind == 3 ? #071211 : kind == 4 ? paper : surface;
     out property <color> screen-text: kind == 1 ? #17302f : kind == 3 ? #8ff5dc : kind == 4 ? ink : text;
     out property <color> screen-text-2: kind == 1 ? #4b5f5b : kind == 2 ? text-3 : kind == 3 ? #6fc4b1 : kind == 4 ? ink : text-2;
     out property <color> shadow: kind == 2 ? transparent
@@ -277,6 +306,8 @@ export global Theme {
     out property <length> row-h: kind == 3 ? hifi-row : kind == 4 ? afis-row : kind == 5 ? jole-row : klasik-row;
     out property <length> row-gap: kind == 5 ? 6px : 0px;
     out property <length> bar-h: kind == 1 ? 84px : kind == 2 ? 84px : kind == 3 ? 0px : kind == 4 ? 94px : kind == 5 ? 104px : 72px;
+    // Hi-Fi üst ünitesi gelene dek ortak çalar alt çubukta kalır.
+    out property <length> common-bar-h: max(bar-h, 72px);
     out property <length> bar-gap: kind == 2 ? 24px : kind == 5 ? 24px : 0px;
     out property <color> inverse-hover: kind == 0 ? (light ? #353845 : #ffffff) : text;
     out property <color> danger-text: kind == 0 ? (light ? #851f29 : #ffd2cc) : danger;
@@ -302,7 +333,11 @@ export global Theme {
     out property <color> faint-fill: kind == 0 ? #ffffff0f : hover;
     out property <color> line-strong: kind == 0 ? #ffffff14 : glass-border;
     out property <color> focus-border: kind == 0 ? #ffffff3d : accent;
-    out property <color> overlay: kind == 0 ? #000000 : bg;
+    out property <color> overlay: #000000;
+    out property <color> cover-plate: #ffffff;
+    out property <color> on-danger: kind == 4 ? paper : kind == 0 || light ? #ffffff : #191923;
+    out property <color> accent-foreground: kind == 0 ? bg : on-accent;
+    out property <color> accent-label: kind == 0 ? accent : accent-text;
     out property <color> overlay-text: kind == 0 ? #ffffff : text;
     out property <color> highlight: kind == 0 ? #ffffff00 : text.with-alpha(0);
     out property <color> warning: kind == 0 ? #e6b980 : accent-text;
@@ -313,12 +348,14 @@ export global Theme {
     out property <color> queue-bg: kind == 0 ? #1d1e24f2 : surface;
     out property <color> import-top: kind == 0 ? #25262df2 : surface;
     out property <color> import-bottom: kind == 0 ? #1b1c22f5 : surface;
-    out property <color> lyrics-overlay: kind == 0 ? #0e0f138c : screen-bg;
+    out property <color> lyrics-overlay: kind == 0 ? #0e0f138c : kind == 2 ? bg.with-alpha(0.74) : screen-bg;
     out property <color> lyrics-muted: kind == 0 ? #f2f1ee52 : screen-text-2;
-    out property <color> cover-overlay: kind == 0 ? #000000a0 : bg;
+    out property <color> cover-overlay: #000000a0;
     out property <color> plate: kind == 0 ? #00000052 : surface;
     out property <color> key-bg: kind == 0 ? #16171c : screen-bg;
     out property <brush> button-idle: kind == 0 ? text.with-alpha(0.039) : button-bg;
+    out property <brush> button-hover: kind == 0 ? hover : kind == 4 ? ink.with-alpha(0.05) : button-bg;
+    out property <brush> button-pressed: kind == 0 ? pressed : kind == 4 ? ink.with-alpha(0.06) : button-bg;
     out property <color> edge-color: kind == 0 ? glass-border : button-edge;
     out property <brush> glass-gradient: @linear-gradient(180deg, text.with-alpha(0.090) 0%, text.with-alpha(0.043) 60%, text.with-alpha(0.031) 100%);
     out property <color> holiday: kind == 0 ? #e34d60 : accent;
@@ -330,10 +367,10 @@ export global Theme {
     out property <color> shadow-80: kind == 0 ? #00000080 : shadow;
     out property <color> shadow-90: kind == 0 ? #00000090 : shadow;
     out property <color> shadow-99: kind == 0 ? #00000099 : shadow;
-    out property <color> cover-shade-59: kind == 0 ? #0e0f1359 : bg;
-    out property <color> cover-shade-99: kind == 0 ? #0e0f1399 : bg;
-    out property <color> cover-shade-cc: kind == 0 ? #0e0f13cc : bg;
-    out property <brush> play-bg: kind == 5 ? @linear-gradient(180deg, #ff7ab0 0%, #e2458b 50%, #c7256f 100%) : accent;
+    out property <color> cover-shade-59: kind == 0 ? #0e0f1359 : bg.with-alpha(0.35);
+    out property <color> cover-shade-99: kind == 0 ? #0e0f1399 : bg.with-alpha(0.60);
+    out property <color> cover-shade-cc: kind == 0 ? #0e0f13cc : bg.with-alpha(0.80);
+    out property <brush> play-bg: kind == 5 ? @linear-gradient(180deg, #d13376 0%, #cd2b73 50%, #c7256f 100%) : accent;
     out property <color> play-text: kind == 0 ? bg : on-accent;
     out property <color> option-bg: kind == 0 ? #ffffff10 : hover;
     out property <color> option-pressed: kind == 0 ? #ffffff1a : pressed;
@@ -342,6 +379,7 @@ export global Theme {
     out property <color> separator: kind == 0 ? #ffffff12 : glass-border;
     out property <color> input-bg: kind == 0 ? #0000001f : surface;
     out property <color> piano-key: kind == 0 ? #f2f1ee : screen-text;
+    out property <color> lyric-foreground: kind == 0 ? #ffffff : screen-text;
     out property <color> lyric-live: kind == 0 ? #ffffffa6 : screen-text;
     out property <color> lyric-past: kind == 0 ? #ffffff80 : screen-text-2;
     out property <color> lyric-label: kind == 0 ? #ffffff99 : screen-text-2;

@@ -239,7 +239,7 @@ component CheckRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: Theme.corner(5px);
             border-width: 1.5px;
-            border-color: root.r.on ? Theme.accent : Theme.text.with-alpha(0.32);
+            border-color: root.r.on ? Theme.accent-label : Theme.text.with-alpha(0.32);
             background: root.r.on ? Theme.accent : transparent;
             animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
             if root.r.on: Path {
@@ -250,7 +250,7 @@ component CheckRow inherits Rectangle {
                 viewbox-width: 12;
                 viewbox-height: 12;
                 commands: "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5";
-                stroke: Theme.bg;
+                stroke: Theme.accent-foreground;
                 stroke-width: 2px;
                 fill: transparent;
             }
@@ -312,7 +312,7 @@ component AdapterChoice inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: Theme.corner(8px);
             border-width: 1.5px;
-            border-color: root.r.selected ? Theme.accent : Theme.text.with-alpha(0.32);
+            border-color: root.r.selected ? Theme.accent-label : Theme.text.with-alpha(0.32);
             Rectangle {
                 width: 8px;
                 height: 8px;
@@ -377,7 +377,7 @@ component Card inherits Rectangle {
                 text: root.eyebrow;
                 font-size: Theme.fs-12;
                 font-weight: Theme.w-strong;
-                color: Theme.accent;
+                color: Theme.accent-label;
             }
             Text {
                 text: root.title;
@@ -419,7 +419,7 @@ component PairingPanel inherits Rectangle {
                 height: self.width;
                 y: 0px;
                 border-radius: Theme.corner(8px);
-                background: Theme.overlay-text;
+                background: Theme.cover-plate;
                 opacity: DevicesState.pair-expired ? 0.25 : 1;
                 Image {
                     width: 100%;
@@ -480,7 +480,7 @@ component PairingPanel inherits Rectangle {
                     text: DevicesState.pair-expired ? @tr("Süre doldu. Yeni bir kod oluştur.") : @tr("Kalan süre: {}", DevicesState.pair-left);
                     font-size: Theme.fs-12;
                     font-weight: Theme.w-strong;
-                    color: DevicesState.pair-expired ? Theme.danger : Theme.accent;
+                    color: DevicesState.pair-expired ? Theme.danger : Theme.accent-label;
                     wrap: word-wrap;
                 }
             }
@@ -491,7 +491,7 @@ component PairingPanel inherits Rectangle {
                 width: max(160px, DevicesState.pair-qr.width * 1px);
                 height: self.width;
                 border-radius: Theme.corner(8px);
-                background: Theme.overlay-text;
+                background: Theme.cover-plate;
                 opacity: DevicesState.pair-expired ? 0.25 : 1;
                 Image {
                     width: 100%;
@@ -548,7 +548,7 @@ component PairingPanel inherits Rectangle {
                 text: DevicesState.pair-expired ? @tr("Süre doldu. Yeni bir kod oluştur.") : @tr("Kalan süre: {}", DevicesState.pair-left);
                 font-size: Theme.fs-12;
                 font-weight: Theme.w-strong;
-                color: DevicesState.pair-expired ? Theme.danger : Theme.accent;
+                color: DevicesState.pair-expired ? Theme.danger : Theme.accent-label;
                 wrap: word-wrap;
             }
         }
@@ -1123,7 +1123,7 @@ export component DevicesSection inherits VerticalLayout {
                 text: DevicesState.connect-message;
                 font-size: Theme.fs-12;
                 font-weight: Theme.w-strong;
-                color: DevicesState.connect-state == 3 ? Theme.danger : DevicesState.connect-state == 2 ? Theme.success : Theme.accent;
+                color: DevicesState.connect-state == 3 ? Theme.danger : DevicesState.connect-state == 2 ? Theme.success : Theme.accent-label;
                 wrap: word-wrap;
             }
         }
@@ -1206,7 +1206,7 @@ export component DeviceApprovalDialog inherits Rectangle {
                     text: DevicesState.approval-label;
                     font-size: Theme.fs-15;
                     font-weight: Theme.w-strong;
-                    color: Theme.accent;
+                    color: Theme.accent-label;
                     wrap: word-wrap;
                 }
                 Text {
@@ -1415,7 +1415,7 @@ export component MigrationDialog inherits Rectangle {
                         text: DevicesState.mig-summary;
                         font-size: Theme.fs-13;
                         font-weight: Theme.w-strong;
-                        color: Theme.accent;
+                        color: Theme.accent-label;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {

@@ -1,5 +1,5 @@
 import { PillButton } from "../components/buttons.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Animations } from "../theme.slint";
 import { NowState, AppState, Page, SettingsState } from "../state.slint";
 import { EmptyState, SkeletonBar, StarRating } from "../components/page_parts.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
@@ -11,7 +11,7 @@ export component NowPlayingPage inherits Rectangle {
     property <image> empty-cover;
     property <length> cover: min(400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
 
-    if !AppState.now.has-track: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (!AppState.now.has-track): EmptyState {
         icon: @image-url("../brand/flowy-mark-small.svg");
         brand: true;
         title: @tr("Şu an bir şey çalmıyor");

@@ -75,7 +75,7 @@ pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
             for &font in fonts {
                 let faces = collection.register_fonts(Blob::new(Arc::new(font)), None);
                 if faces.is_empty() {
-                    return;
+                    eprintln!("Tema yazı tipi yüklenemedi (aile: {bit})");
                 }
             }
             registered.set(registered.get() | bit);

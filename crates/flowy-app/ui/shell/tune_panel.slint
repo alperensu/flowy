@@ -177,7 +177,7 @@ component TuneContent inherits VerticalLayout {
         }
         Text {
             text: AudioState.loop-text != "" ? AudioState.loop-text : @tr("Kapalı");
-            color: AudioState.loop-active ? Theme.accent : Theme.text-3;
+            color: AudioState.loop-active ? Theme.accent-label : Theme.text-3;
             font-size: Theme.fs-13;
             horizontal-alignment: right;
             vertical-alignment: center;

@@ -48,7 +48,7 @@ export component DetailHeader inherits Rectangle {
     // Eylem satırı sarılırsa başlık da onunla büyür.
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
     property <bool> gradient: !Phone.active && DetailState.kind != "artist";
-    background: root.gradient ? @linear-gradient(180deg, (Theme.light ? Theme.overlay-text : Theme.overlay).mix(DetailState.tint, 0.85) 0%, Theme.bg 100%) : transparent;
+    background: root.gradient ? @linear-gradient(180deg, (Theme.kind != 0 ? Theme.bg : Theme.light ? Theme.cover-plate : Theme.overlay).mix(DetailState.tint, Theme.kind == 0 ? 0.85 : 0.97) 0%, Theme.bg 100%) : transparent;
     border-radius: Theme.r-panel;
 
 
@@ -508,7 +508,7 @@ export component TrackListPage inherits Rectangle {
         compact: root.compact;
     }
 
-    if !Phone.active && DetailState.status == 2: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (!Phone.active && DetailState.status == 2): EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Yüklenemedi");
         body: DetailState.message;
@@ -526,7 +526,7 @@ export component TrackListPage inherits Rectangle {
         if DetailState.local: LocalPlaylistActions {}
         // Boş/yeni liste: öneriler satır içinde (tek dokunuşla eklenir).
         if DetailState.local && EnrichState.status != 0: EnrichPanel {}
-        if !DetailState.local || EnrichState.status != 2: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!DetailState.local || EnrichState.status != 2): EmptyState {
             vertical-stretch: 1;
             icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
             title: root.empty-title;

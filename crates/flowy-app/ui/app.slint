@@ -121,7 +121,7 @@ export component AppWindow inherits Window {
     property <length> inset: root.phone ? 0px : Theme.sp-12;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : Theme.bar-h + Theme.bar-gap;
+    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : Theme.common-bar-h + Theme.bar-gap;
     property <length> side-w: root.phone ? 0px : root.width < 880px ? 72px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
@@ -927,7 +927,7 @@ export component AppWindow inherits Window {
             x: root.inset;
             y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             width: root.width - 2 * root.inset;
-            height: root.bar-h;
+            height: Theme.common-bar-h;
             radius: Theme.r-panel;
             enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
             owner: "player";

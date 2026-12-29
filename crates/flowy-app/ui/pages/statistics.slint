@@ -261,7 +261,7 @@ export component StatisticsPage inherits Rectangle {
                                 y: parent.height - self.height;
                                 width: parent.width;
                                 border-radius: Theme.corner(3px);
-                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? Theme.overlay : Theme.overlay-text, 0.2) : Theme.accent;
+                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? Theme.overlay : Theme.cover-plate, 0.2) : Theme.accent;
                                 animate height { delay: i * Motion.stagger; duration: Motion.base; easing: Motion.spring; }
                                 animate background { duration: Motion.fast; easing: Motion.ease; }
                             }
@@ -290,7 +290,7 @@ export component StatisticsPage inherits Rectangle {
                     if entry.day != "": Text {
                         height: 34px;
                         text: entry.day;
-                        color: Theme.accent;
+                        color: Theme.accent-label;
                         font-size: Theme.fs-15;
                         font-weight: Theme.kind == 0 ? 650 : Theme.w-strong;
                         vertical-alignment: bottom;

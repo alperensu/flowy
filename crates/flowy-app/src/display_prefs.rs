@@ -46,7 +46,27 @@ impl Default for ThemeChoices {
     }
 }
 
+fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
+    v.get(key)
+        .and_then(|x| serde_json::from_value(x.clone()).ok())
+        .unwrap_or(d)
+}
+
 impl ThemeChoices {
+    fn lenient(v: &serde_json::Value) -> Self {
+        let mut choices = Self::default();
+        choices.kind = field(v, "kind", choices.kind);
+        choices.poster_from_cover = field(v, "poster_from_cover", choices.poster_from_cover);
+        if let Some(modes) = v.get("modes").and_then(|m| m.as_array()) {
+            for (mode, value) in choices.modes.iter_mut().zip(modes) {
+                if let Ok(saved) = ThemeMode::deserialize(value) {
+                    *mode = saved;
+                }
+            }
+        }
+        choices.normalized()
+    }
+
     fn normalized(mut self) -> Self {
         if !(0..=5).contains(&self.kind) {
             self.kind = 0;
@@ -134,11 +154,6 @@ impl AnimationPrefs {
     }
 
     fn lenient(v: &serde_json::Value) -> Self {
-        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
-            v.get(key)
-                .and_then(|x| serde_json::from_value(x.clone()).ok())
-                .unwrap_or(d)
-        }
         let d = Self::default();
         Self {
             enabled: field(v, "enabled", d.enabled),
@@ -251,15 +266,10 @@ impl DisplayPrefs {
     }
 
     fn lenient(v: &serde_json::Value) -> Self {
-        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
-            v.get(key)
-                .and_then(|x| serde_json::from_value(x.clone()).ok())
-                .unwrap_or(d)
-        }
         let d = Self::default();
         Self {
             theme: field(v, "theme", d.theme),
-            choices: field(v, "choices", d.choices).normalized(),
+            choices: ThemeChoices::lenient(&v["choices"]),
             transition: field(v, "transition", d.transition),
             stagger: field(v, "stagger", d.stagger),
             ambient: field(v, "ambient", d.ambient),
@@ -515,6 +525,33 @@ mod tests {
     use super::{AnimationPrefs, DisplayPrefs, KEY, seasonal_effect};
 
     #[test]
+    fn damaged_or_newer_choices_preserve_valid_fields() {
+        use super::ThemeMode::{Dark, Light, System};
+        for (modes, expected) in [
+            (
+                serde_json::json!(["system"]),
+                [System, Dark, Light, Light, Light],
+            ),
+            (
+                serde_json::json!(["light", "light", "future", "dark", "system", "dark"]),
+                [Light, Dark, Light, Dark, System],
+            ),
+        ] {
+            let data = serde_json::json!({"choices": {"kind": 3, "poster_from_cover": true, "modes": modes}});
+            let choices = DisplayPrefs::lenient(&data).choices;
+            assert_eq!(choices.kind, 3);
+            assert!(choices.poster_from_cover);
+            assert_eq!(choices.modes, expected);
+            assert!(!DisplayPrefs::is_valid_export(&data));
+        }
+        let data = serde_json::json!({"choices": {"kind": "bad", "poster_from_cover": true, "modes": ["light"]}});
+        let choices = DisplayPrefs::lenient(&data).choices;
+        assert_eq!(choices.kind, 0);
+        assert!(choices.poster_from_cover);
+        assert_eq!(choices.modes[0], Light);
+    }
+
+    #[test]
     fn legacy_and_unknown_theme_keep_classic_mode() {
         use super::ThemeMode;
         for kind in [None, Some(-1), Some(6), Some(i32::MAX)] {
@@ -543,10 +580,8 @@ mod tests {
         assert_eq!(prefs.mode(), ThemeMode::Light);
     }
 
-    #[cfg(feature = "theme-preview")]
-    #[test]
-    fn theme_switch_keeps_page_playback_and_independent_modes() {
-        use crate::{AppState, AppWindow, NowState, Page, Settings, SettingsState, Theme};
+    fn test_window() -> crate::AppWindow {
+        use crate::AppWindow;
         use slint::ComponentHandle;
         let window = slint::platform::software_renderer::MinimalSoftwareWindow::new(
             slint::platform::software_renderer::RepaintBufferType::NewBuffer,
@@ -563,6 +598,245 @@ mod tests {
         slint::platform::set_platform(Box::new(Platform(window))).unwrap();
         let ui = AppWindow::new().unwrap();
         slint::select_bundled_translation("tr").unwrap();
+        ui
+    }
+
+    #[test]
+    fn slint_mix_weights_first_color() {
+        use slint::Color;
+        let white = Color::from_rgb_u8(255, 255, 255);
+        let black = Color::from_rgb_u8(0, 0, 0);
+        assert_eq!(white.mix(&black, 0.8).red(), 204);
+        assert_eq!(black.mix(&white, 0.8).red(), 51);
+    }
+
+    #[test]
+    fn theme_switch_keeps_settings_search_in_sync() {
+        use crate::{SettingsState, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        let theme = ui.global::<Theme>();
+        let settings = ui.global::<SettingsState>();
+        for kind in 0..6 {
+            theme.set_kind(kind);
+            for (id, visible) in [
+                ("theme-mode", kind != 2),
+                ("accent", matches!(kind, 0 | 2 | 4)),
+                ("cover-bg", matches!(kind, 0 | 2)),
+                ("cover-round", matches!(kind, 0 | 2)),
+                ("transparency", kind == 0),
+                ("backdrop", kind == 0),
+                ("animations-background", kind == 0),
+            ] {
+                assert_eq!(theme.invoke_setting_visible(id.into()), visible);
+                assert_eq!(settings.invoke_shown(id.into(), 0), visible);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_component_contrast() {
+        use crate::{Phone, Settings, Theme};
+        use slint::{Brush, Color, ComponentHandle};
+
+        fn blend(fg: Color, bg: Color) -> Color {
+            let a = f64::from(fg.alpha()) / 255.;
+            let channel = |f: u8, b: u8| (f64::from(f) * a + f64::from(b) * (1. - a)).round() as u8;
+            Color::from_rgb_u8(
+                channel(fg.red(), bg.red()),
+                channel(fg.green(), bg.green()),
+                channel(fg.blue(), bg.blue()),
+            )
+        }
+        fn luminance(c: Color) -> f64 {
+            let linear = |v: u8| {
+                let v = f64::from(v) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue())
+        }
+        fn stops(brush: Brush) -> Vec<Color> {
+            match brush {
+                Brush::LinearGradient(g) => g.stops().map(|s| s.color).collect(),
+                _ => vec![brush.color()],
+            }
+        }
+
+        let ui = test_window();
+        let t = ui.global::<Theme>();
+        let white = Color::from_rgb_u8(255, 255, 255);
+        let black = Color::from_rgb_u8(0, 0, 0);
+        let mut failures = Vec::new();
+        for kind in 0..6 {
+            t.set_kind(kind);
+            for light in [false, true] {
+                ui.global::<Settings>().set_light_theme(light);
+                for phone in [false, true] {
+                    ui.global::<Phone>().set_active(phone);
+                    for cover in [
+                        None,
+                        Some((102, 194, 255)),
+                        Some((255, 255, 255)),
+                        Some((0, 0, 0)),
+                    ] {
+                        if kind != 4 && cover.is_some() {
+                            continue;
+                        }
+                        t.set_poster_from_cover(cover.is_some());
+                        if let Some((r, g, b)) = cover {
+                            t.set_cover_color(Color::from_rgb_u8(r, g, b));
+                        }
+                        let mut check = |pair: &str, fg: Color, bg: Color, min: f64| {
+                            let a = luminance(blend(fg, bg)) + 0.05;
+                            let b = luminance(bg) + 0.05;
+                            let ratio = a.max(b) / a.min(b);
+                            if ratio < min {
+                                let msg = format!(
+                                    "kind={kind} light={light} phone={phone} cover={cover:?} {pair} {ratio:.2} < {min}"
+                                );
+                                if kind == 0 {
+                                    println!("Klasik: {msg}");
+                                } else {
+                                    failures.push(msg);
+                                }
+                            }
+                        };
+                        let bg = t.get_bg();
+                        let text = t.get_text();
+                        let sub = t.get_text_2();
+                        let muted = t.get_text_3();
+                        let accent = t.get_accent_label();
+                        for (name, base) in [
+                            ("bg", bg),
+                            ("bg-2", t.get_bg_2()),
+                            ("bg-3", t.get_bg_3()),
+                            ("surface", t.get_surface()),
+                            ("popup", t.get_popup()),
+                            ("glass", blend(t.get_glass_fill(), bg)),
+                            ("hover", blend(t.get_hover(), bg)),
+                            ("pressed", blend(t.get_pressed(), bg)),
+                            (
+                                "selected",
+                                blend(
+                                    t.get_accent().transparentize(if kind == 0 {
+                                        0.78
+                                    } else {
+                                        0.95
+                                    }),
+                                    bg,
+                                ),
+                            ),
+                        ] {
+                            check(&format!("text/{name}"), text, base, 4.5);
+                            check(&format!("text-2/{name}"), sub, base, 4.5);
+                            check(&format!("text-3/{name}"), muted, base, 4.5);
+                            check(&format!("accent-label/{name}"), accent, base, 4.5);
+                            check(&format!("danger/{name}"), t.get_danger(), base, 4.5);
+                            let active = blend(t.get_row_active_bg(), base);
+                            check("row-active/title", t.get_row_active_text(), active, 4.5);
+                            check(
+                                "row-active/artist",
+                                t.get_active_controls().secondary,
+                                active,
+                                4.5,
+                            );
+                            check(
+                                "row-active/icon",
+                                t.get_active_controls().active,
+                                active,
+                                3.,
+                            );
+                        }
+                        for brush in [
+                            t.get_button_idle(),
+                            t.get_button_hover(),
+                            t.get_button_pressed(),
+                        ] {
+                            for color in stops(brush) {
+                                check(
+                                    "secondary button",
+                                    t.get_button_text(),
+                                    blend(color, bg),
+                                    4.5,
+                                );
+                            }
+                        }
+                        check("primary button", bg, text, 4.5);
+                        check("danger button", t.get_on_danger(), t.get_danger(), 4.5);
+                        check(
+                            "swipe",
+                            t.get_on_danger(),
+                            blend(t.get_danger().with_alpha(0.85), bg),
+                            3.,
+                        );
+                        check("badge", t.get_accent_foreground(), t.get_accent(), 4.5);
+                        check("QR", black, t.get_cover_plate(), 4.5);
+                        assert_eq!(t.get_cover_plate(), white);
+                        for c in stops(t.get_play_bg()) {
+                            check(
+                                "play",
+                                t.get_play_text(),
+                                if kind == 0 { text } else { c },
+                                3.,
+                            );
+                        }
+                        let bar = t.get_bar_controls();
+                        for color in stops(t.get_bar_bg()) {
+                            let base = blend(color, bg);
+                            check("bar/title", bar.normal, base, 4.5);
+                            check("bar/artist", bar.secondary, base, 4.5);
+                            check(
+                                "bar/time",
+                                if kind == 0 { muted } else { bar.secondary },
+                                base,
+                                4.5,
+                            );
+                            check("bar/icon", bar.active, base, 3.);
+                            check("bar/progress", t.get_bar_progress(), base, 3.);
+                            check("bar/track", t.get_bar_track(), base, 3.);
+                            check("bar/hover", bar.secondary, blend(bar.hover, base), 3.);
+                            check("bar/pressed", bar.active, blend(bar.pressed, base), 3.);
+                            check("bar/thumb", bar.normal, base, 3.);
+                        }
+                        if phone && kind == 0 {
+                            let base = t.get_source_accent().mix(&bg, 0.4);
+                            check("mini/title", bar.normal, base, 4.5);
+                            check("mini/artist", bar.secondary, base, 4.5);
+                        }
+                        for base in [t.get_screen_bg(), blend(t.get_lyrics_overlay(), white)] {
+                            check("lyrics/current", t.get_screen_text(), base, 4.5);
+                            check("lyrics/secondary", t.get_screen_text_2(), base, 4.5);
+                            check(
+                                "lyrics/past",
+                                if kind == 0 {
+                                    muted
+                                } else {
+                                    t.get_screen_text_2()
+                                },
+                                base,
+                                4.5,
+                            );
+                        }
+                        assert!(t.get_common_bar_h() >= 72.);
+                        assert!(t.get_cover_overlay().alpha() < 255);
+                        assert!(t.get_cover_shade_cc().alpha() < 255);
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[cfg(feature = "theme-preview")]
+    #[test]
+    fn theme_switch_keeps_page_playback_and_independent_modes() {
+        use crate::{AppState, NowState, Page, Settings, SettingsState, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
         let prefs = DisplayPrefs::lenient(&serde_json::json!({"theme": "light"}));
         prefs.apply(&ui);
         let app = ui.global::<AppState>();

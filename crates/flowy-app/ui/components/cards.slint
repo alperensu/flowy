@@ -15,7 +15,7 @@ export component LikedTile inherits Rectangle {
         source: @image-url("../icons/heart-fill.svg");
         width: root.width * root.icon-ratio;
         height: root.height * root.icon-ratio;
-        colorize: Theme.overlay-text;
+        colorize: Theme.cover-plate;
     }
 }
 
@@ -136,7 +136,7 @@ export component Card inherits Rectangle {
                 source: root.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play-fill.svg");
                 width: 16px;
                 height: 16px;
-                colorize: Theme.bg;
+                colorize: Theme.accent-foreground;
             }
         }
     }
@@ -237,7 +237,7 @@ export component Card inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 source: @image-url("../icons/ellipsis.svg");
-                colorize: Theme.overlay-text;
+                colorize: Theme.cover-plate;
             }
         }
         TouchArea {

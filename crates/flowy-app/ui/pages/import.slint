@@ -178,7 +178,7 @@ component Radio inherits Rectangle {
         width: 6px;
         height: 6px;
         border-radius: Theme.corner(3px);
-        background: Theme.bg;
+        background: Theme.accent-foreground;
         opacity: root.on ? 1 : 0;
     }
 }
@@ -307,7 +307,7 @@ component Check inherits Rectangle {
         text: "✓";
         font-size: 12px;
         font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
-        color: Theme.bg;
+        color: Theme.accent-foreground;
         horizontal-alignment: center;
         vertical-alignment: center;
         opacity: root.on ? 1 : 0;

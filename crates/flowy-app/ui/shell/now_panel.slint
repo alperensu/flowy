@@ -234,7 +234,7 @@ export component NowPanel inherits GlassPanel {
             // Söz önizlemesi: kapak renginden boyalı kart; tıklayınca sözler açılır.
             lyric-card := Rectangle {
                 border-radius: Theme.r-card;
-                background: @linear-gradient(145deg, Theme.source-accent.with-alpha(Theme.light ? 0.42 : 0.55) 0%, Theme.source-accent.darker(0.5).with-alpha(Theme.light ? 0.30 : 0.42) 100%);
+                background: Theme.kind != 0 ? Theme.screen-bg : @linear-gradient(145deg, Theme.source-accent.with-alpha(Theme.light ? 0.42 : 0.55) 0%, Theme.source-accent.darker(0.5).with-alpha(Theme.light ? 0.30 : 0.42) 100%);
                 border-width: Theme.border-w;
                 border-color: Theme.source-accent.with-alpha(0.35);
                 height: lyric-col.preferred-height + 2 * Theme.sp-16;
@@ -266,12 +266,12 @@ export component NowPanel inherits GlassPanel {
                                 ? Karaoke.fraction(self.idx, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, self.text.character-count) : 0;
                             animate kf { duration: Motion.short-4; easing: linear; }
                             fill: self.kf;
-                            fill-color: Theme.overlay-text;
+                            fill-color: Theme.lyric-foreground;
                             text: NowState.lines[self.idx];
                             font-family: Theme.font-display;
                             font-size: self.live ? Theme.fs-20 : Theme.fs-15;
                             font-weight: Theme.w-strong;
-                            base-color: self.live ? (self.ka ? Theme.lyric-live : Theme.overlay-text) : Theme.lyric-past;
+                            base-color: self.live ? (self.ka ? Theme.lyric-live : Theme.lyric-foreground) : Theme.lyric-past;
                             animate base-color { duration: Motion.lyric; easing: Motion.ease; }
                         }
                     }
@@ -281,7 +281,7 @@ export component NowPanel inherits GlassPanel {
                             text: NowState.plain-lines[i];
                             font-size: Theme.fs-15;
                             font-weight: Theme.w-strong;
-                            color: i == 0 ? Theme.overlay-text : Theme.lyric-label;
+                            color: i == 0 ? Theme.lyric-foreground : Theme.lyric-label;
                             overflow: elide;
                         }
                     }
@@ -357,7 +357,7 @@ export component NowPanel inherits GlassPanel {
                                 font-family: Theme.font-display;
                                 font-size: Theme.fs-15;
                                 font-weight: Theme.w-strong;
-                                color: about-name-ta.has-hover ? Theme.accent : Theme.text;
+                                color: about-name-ta.has-hover ? Theme.accent-label : Theme.text;
                                 overflow: elide;
                                 about-name-ta := TouchArea {
                                     mouse-cursor: MouseCursor.pointer;
@@ -378,7 +378,7 @@ export component NowPanel inherits GlassPanel {
                     }
                     if NowState.about-can-follow: Rectangle {
                         height: 32px;
-                        border-radius: Theme.r-panel;
+                        border-radius: Theme.button-radius(self.height);
                         background: NowState.about-following ? Theme.accent.with-alpha(0.18) : (follow-ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.043));
                         border-width: Theme.border-w;
                         border-color: NowState.about-following ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
@@ -390,7 +390,7 @@ export component NowPanel inherits GlassPanel {
                             text: NowState.about-following ? @tr("Takip ediliyor") : @tr("Takip et");
                             font-size: Theme.fs-13;
                             font-weight: Theme.w-strong;
-                            color: NowState.about-following ? Theme.accent : Theme.text;
+                            color: NowState.about-following ? Theme.accent-label : Theme.text;
                         }
                         follow-ta := TouchArea {
                             mouse-cursor: MouseCursor.pointer;

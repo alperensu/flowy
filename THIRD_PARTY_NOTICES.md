@@ -40,7 +40,7 @@ the `theme-preview` feature.
 
 ```text
 Copyright 2019 The Commissioner Project Authors (https://github.com/kosbarts/Commissioner)
-Copyright 2021 The Onest Project Authors (https://github.com/googlefonts/onest)
+Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)
 Copyright 2013 The Exo 2 Project Authors (https://github.com/googlefonts/Exo-2.0)
 Copyright 2018 The Handjet Project Authors (https://github.com/rosettatype/Handjet/)
 Copyright 2015 The Alumni Sans Project Authors (https://github.com/googlefonts/alumni)

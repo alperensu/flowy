@@ -179,7 +179,7 @@ export component DropZone inherits Rectangle {
         border-radius: root.radius;
         background: root.lit ? Theme.accent.transparentize(0.86) : transparent;
         border-width: root.lit ? (Phone.active ? 1.5px : 2px) : 0px;
-        border-color: root.lit ? Theme.accent : transparent;
+        border-color: root.lit ? Theme.accent-label : transparent;
         x: self.swell ? -3px : 0px;
         y: self.swell ? -3px : 0px;
         width: root.width - 2 * self.x;
@@ -219,7 +219,7 @@ export component DropSplash inherits Rectangle {
     height: 32px * self.spread;
     border-radius: self.height / 2;
     border-width: 2px;
-    border-color: Theme.accent;
+    border-color: Theme.accent-label;
     opacity: Animations.jelly && Drag.departure == 1 ? 0.8 * (1 - self.spread) : 0;
     accessible-role: none;
 }
@@ -328,7 +328,7 @@ export component DragGhost inherits Rectangle {
             text: Drag.count;
             font-size: Theme.fs-12;
             font-weight: Theme.w-strong;
-            color: Theme.bg;
+            color: Theme.accent-foreground;
         }
     }
     if Drag.target != "": Text {
@@ -339,7 +339,7 @@ export component DragGhost inherits Rectangle {
         text: root.hint;
         font-size: Theme.fs-12;
         font-weight: Theme.w-strong;
-        color: Theme.accent;
+        color: Theme.accent-label;
         overflow: elide;
         vertical-alignment: center;
     }

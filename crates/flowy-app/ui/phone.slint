@@ -22,7 +22,7 @@ component NavTab inherits Rectangle {
             alignment: center;
             Image {
                 source: root.icon;
-                colorize: root.active ? Theme.accent : Theme.text-2;
+                colorize: root.active ? Theme.accent-label : Theme.text-2;
                 width: 24px;
                 height: 24px;
             }
@@ -31,7 +31,7 @@ component NavTab inherits Rectangle {
             text: root.label;
             font-size: 11px;
             font-weight: root.active ? Theme.w-strong : Theme.w-text;
-            color: root.active ? Theme.accent : Theme.text-2;
+            color: root.active ? Theme.accent-label : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -125,7 +125,7 @@ component MiniFace inherits Rectangle {
 export component PhoneMini inherits Rectangle {
     property <image> empty-cover: @image-url("icons/music-2.svg");
     height: Phone.mini-h;
-    background: Theme.source-accent.mix(Theme.bg, 0.4);
+    background: Theme.kind == 0 ? Theme.source-accent.mix(Theme.bg, 0.4) : Theme.bar-bg;
     animate background { duration: Motion.slow; easing: Motion.ease; }
     border-radius: Theme.corner(14px);
     border-width: Theme.border-w;
@@ -189,6 +189,7 @@ export component PhoneMini inherits Rectangle {
         height: root.height;
         alignment: center;
         SaveButton {
+            colors: Theme.bar-controls;
             size: 44px;
             icon-size: 26px;
             y: (parent.height - self.height) / 2;
@@ -201,6 +202,7 @@ export component PhoneMini inherits Rectangle {
             }
         }
         IconButton {
+            colors: Theme.bar-controls;
             size: 48px;
             icon-size: 26px;
             y: (parent.height - self.height) / 2;
@@ -437,7 +439,7 @@ export component PhoneNowPlaying inherits Rectangle {
     animate pull { duration: deck.dragging || root.vmode == 2 ? 0ms : Motion.base; easing: Motion.spring; }
     property <float> fade: clamp(root.scroll / 220px, 0, 1);
     clip: true;
-    background: @linear-gradient(180deg, Theme.source-accent.mix(Theme.bg, 0.5) 0%, Theme.bg.mix(Theme.source-accent, 0.92) 72%, Theme.bg 100%);
+    background: Theme.kind != 0 ? Theme.bg : @linear-gradient(180deg, Theme.source-accent.mix(Theme.bg, 0.5) 0%, Theme.bg.mix(Theme.source-accent, 0.92) 72%, Theme.bg 100%);
     accessible-role: groupbox;
     accessible-label: @tr("Şimdi çalıyor");
 
@@ -915,7 +917,7 @@ export component PhoneNowPlaying inherits Rectangle {
         opacity: self.stuck ? 1 : 0;
         visible: self.opacity > 0.01;
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
-        background: Theme.source-accent.mix(Theme.bg, 0.4);
+        background: Theme.kind == 0 ? Theme.source-accent.mix(Theme.bg, 0.4) : Theme.bg;
         TouchArea { }
         Text {
             x: root.left-inset + 20px;

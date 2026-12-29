@@ -1,4 +1,4 @@
-import { Theme, Settings } from "../theme.slint";
+import { Settings } from "../theme.slint";
 
 // Paylaşım kartının görünmeyen çizim yüzeyi; Rust: src/cards/paint.rs. Hiçbir pencerede
 // gösterilmez: kendi iş parçacığında, istenen ölçekte bir görüntüye çizilir. Bütün hesap
@@ -99,7 +99,7 @@ export component CanvasLayer inherits Rectangle {
             width: it.w * root.k;
             height: (it.h + it.size * 0.8) * root.k;
             text: it.text;
-            font-family: it.display ? Theme.font-display : Theme.font-text;
+            font-family: Settings.japanese-font ? "Yu Gothic UI" : it.display ? "Segoe UI Variable Display" : "Segoe UI Variable Text";
             font-size: it.size * root.k;
             font-weight: it.weight;
             // -0.015 em tasarım değeridir; 0.003 em, çizicimizin aynı yazıyı o kadar geniş dizmesini dengeler.
@@ -156,7 +156,7 @@ export component CardRuler inherits Window {
     out property <length> measured: probe.preferred-width;
     probe := Text {
         text: root.text;
-        font-family: Theme.font-display;
+        font-family: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Display";
         font-size: 100px;
         font-weight: root.weight;
         letter-spacing: -1.8px;

@@ -1,4 +1,4 @@
-import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { ControlColors, Theme, Motion, Animations, Phone } from "../theme.slint";
 
 import { KeyFocus } from "focus.slint";
 
@@ -6,6 +6,7 @@ import { KeyFocus } from "focus.slint";
 // işareti (küçük ölçek "pop"u ile). Dokununca Rust beğeniyi ekler ve "Kaydedildiği çalma
 // listesi" sayfasını açar; onay işaretine tekrar dokunmak da o sayfayı açar.
 export component SaveButton inherits Rectangle {
+    in property <ControlColors> colors: Theme.controls;
     in property <bool> saved;
     in property <bool> enabled: true;
     in property <length> size: 48px;
@@ -16,7 +17,7 @@ export component SaveButton inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: Theme.button-radius(self.height);
-    background: ta.pressed ? Theme.pressed : transparent;
+    background: ta.pressed ? root.colors.pressed : transparent;
     animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.saved ? @tr("Kaydedildi, çalma listelerini aç") : @tr("Kaydet");
@@ -49,7 +50,7 @@ export component SaveButton inherits Rectangle {
         width: root.icon-size;
         height: root.icon-size;
         source: root.saved ? @image-url("../icons/circle-check-fill.svg") : @image-url("../icons/circle-plus.svg");
-        colorize: root.saved ? Theme.accent : Theme.text-2;
+        colorize: root.saved ? root.colors.active : root.colors.secondary;
         transform-scale: (ta.pressed ? 0.9 : 1.0) * (1 + (Phone.active ? 0.3 : 0.1) * sin(root.p * 180deg));
         animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }

@@ -26,7 +26,7 @@ export component PlayerBar inherits GlassPanel {
     property <bool> has: AppState.now.has-track;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
 
-    height: Theme.bar-h;
+    height: Theme.common-bar-h;
     background: Theme.kind == 0 && Theme.transparency ? Theme.glass-gradient : Theme.bar-bg;
     elevated: true;
 
@@ -105,6 +105,7 @@ export component PlayerBar inherits GlassPanel {
 
             // Metin kadar geniş (en çok boş alan kadar): beğen düğmesi şarkı adının hemen yanında durur.
             identity := SongIdentity {
+                colors: Theme.bar-controls;
                 width: min(self.text-width, max(60px, parent.width - 56px - identity-action.width - 2 * Theme.sp-12));
             }
 
@@ -171,6 +172,7 @@ export component PlayerBar inherits GlassPanel {
                             opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
                         }
                         SaveButton {
+                            colors: Theme.bar-controls;
                             size: 32px;
                             icon-size: 22px;
                             saved: AppState.now.liked;
@@ -192,6 +194,7 @@ export component PlayerBar inherits GlassPanel {
                         animate x, opacity { duration: Motion.song; easing: Motion.ease; }
                         spacing: 0px;
                         rec-reject := IconButton {
+                            colors: Theme.bar-controls;
                             size: 28px;
                             icon-size: 14px;
                             icon: @image-url("../icons/x.svg");
@@ -203,6 +206,7 @@ export component PlayerBar inherits GlassPanel {
                             clicked => { AppState.reject-current-recommendation(); }
                         }
                         rec-accept := IconButton {
+                            colors: Theme.bar-controls;
                             size: 28px;
                             icon-size: 16px;
                             icon: @image-url("../icons/circle-plus.svg");
@@ -229,6 +233,7 @@ export component PlayerBar inherits GlassPanel {
                 spacing: Theme.sp-8;
 
                 ShuffleButton {
+                    colors: Theme.bar-controls;
                     mode: AppState.now.shuffle-mode;
                     enabled: root.has;
                     tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
@@ -238,6 +243,7 @@ export component PlayerBar inherits GlassPanel {
                 }
                 // Önceki/sonraki: basınca simge kendi yönüne kısa bir dürtme yapar.
                 prev-btn := IconButton {
+                    colors: Theme.bar-controls;
                     property <int> kicks;
                     property <float> k: self.kicks;
                     animate k { duration: Motion.base; easing: Motion.ease; }
@@ -256,6 +262,7 @@ export component PlayerBar inherits GlassPanel {
                     clicked => { AppState.toggle-play(); }
                 }
                 next-btn := IconButton {
+                    colors: Theme.bar-controls;
                     property <int> kicks;
                     property <float> k: self.kicks;
                     animate k { duration: Motion.base; easing: Motion.ease; }
@@ -269,6 +276,7 @@ export component PlayerBar inherits GlassPanel {
                     }
                 }
                 ModeButton {
+                    colors: Theme.bar-controls;
                     kind: "repeat";
                     state: AppState.now.repeat;
                     badge: AppState.now.repeat == 2 ? "1" : "";
@@ -287,8 +295,12 @@ export component PlayerBar inherits GlassPanel {
                     horizontal-alignment: right;
                 }
                 progress-slider := Slider {
-                    fill: Theme.bar-fill;
-                    height: 12px;
+                    fill: Theme.bar-progress;
+                    rail-color: Theme.bar-track;
+                    knob-color: Theme.bar-text;
+                    wave-color: Theme.kind == 0 ? Theme.text : Theme.bar-text-2;
+                    inactive-fill: Theme.bar-controls.muted;
+                    height: max(12px, Theme.track-h);
                     immediate: !Phone.active;
                     value: root.progress;
                     opacity: 1 - 0.35 * root.breath;
@@ -337,7 +349,7 @@ export component PlayerBar inherits GlassPanel {
                                 width: 16px;
                                 height: 16px;
                                 source: @image-url("../icons/moon.svg");
-                                colorize: Theme.accent;
+                                colorize: Theme.bar-active;
                                 transform-scale: Animations.jelly ? (AppState.sleep-active ? 1.0 : 0.8) : 1.0;
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                                 transform-rotation: AppState.sleep-active && Motion.ambient && !Theme.lite ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
@@ -354,6 +366,7 @@ export component PlayerBar inherits GlassPanel {
                 }
 
                 IconButton {
+                    colors: Theme.bar-controls;
                     icon: @image-url("../icons/picture-in-picture.svg");
                     active: AppState.mini-open;
                     label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
@@ -361,12 +374,14 @@ export component PlayerBar inherits GlassPanel {
                 }
             }
             IconButton {
+                colors: Theme.bar-controls;
                 icon: @image-url("../icons/ellipsis.svg");
                 enabled: root.has;
                 label: @tr("Şarkı seçenekleri");
                 clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
             }
             IconButton {
+                colors: Theme.bar-controls;
                 icon: @image-url("../icons/mic-vocal.svg");
                 active: AppState.page == Page.now-playing && NowState.lyrics-visible;
                 enabled: root.has;
@@ -382,6 +397,7 @@ export component PlayerBar inherits GlassPanel {
             }
             // Hız, ton ve A-B döngü paneli. Hız/ton ya da döngü açıkken nokta gösterir.
             IconButton {
+                colors: Theme.bar-controls;
                 icon: @image-url("../icons/gauge.svg");
                 active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
                 show-dot: AudioState.tuned || AudioState.loop-active;
@@ -390,6 +406,7 @@ export component PlayerBar inherits GlassPanel {
                 clicked => { AudioState.tune-open = !AudioState.tune-open; }
             }
             IconButton {
+                colors: Theme.bar-controls;
                 icon: @image-url("../icons/panel-right.svg");
                 active: AppState.panel-open;
                 enabled: root.has;
@@ -400,6 +417,7 @@ export component PlayerBar inherits GlassPanel {
             // Cihaz seçici: eşleşmiş Flowy cihazına devir ve ses çıkışı. Dar çubukta yer açmak için
             // gizlenir (aynı panel Şimdi çalan panelindeki cihaz düğmesinden de açılır).
             if !root.narrow: IconButton {
+                colors: Theme.bar-controls;
                 icon: @image-url("../icons/monitor-smartphone.svg");
                 active: AppState.devices-open;
                 label: @tr("Cihazlar");
@@ -407,6 +425,7 @@ export component PlayerBar inherits GlassPanel {
                 clicked => { AppState.queue-open = false; AppState.devices-open = !AppState.devices-open; }
             }
             IconButton {
+                colors: Theme.bar-controls;
                 icon: @image-url("../icons/list-music.svg");
                 active: AppState.queue-open;
                 label: @tr("Sıradakiler");
@@ -419,6 +438,7 @@ export component PlayerBar inherits GlassPanel {
             }
             // Ses simgesi: dalga sayısı seviyeye göre (0, 1, 2), dalgalar büyüyerek belirir.
             vol-btn := IconButton {
+                colors: Theme.bar-controls;
                 icon: AppState.volume <= 0.001 ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume.svg");
                 label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
                 clicked => { AppState.toggle-mute(); }
@@ -452,7 +472,9 @@ export component PlayerBar inherits GlassPanel {
                 key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
                 percent-max: Phone.enabled ? 200 : 100;
                 detent: Phone.enabled ? 0.5 : -1;
-                fill: Theme.bar-text-2;
+                fill: Theme.kind == 0 ? Theme.bar-text-2 : Theme.bar-progress;
+                rail-color: Theme.bar-track;
+                knob-color: Theme.bar-text;
                 label: @tr("Ses");
                 wobble: true;
                 moved(v) => { AppState.set-volume(v); }
@@ -490,7 +512,7 @@ export component PlayerBar inherits GlassPanel {
                     width: 6px;
                     height: 6px;
                     border-radius: Theme.corner(3px);
-                    background: Theme.accent;
+                    background: Theme.bar-active;
                     opacity: 0.4 + 0.6 * root.breath;
                 }
             }
@@ -548,7 +570,7 @@ export component PlayerBar inherits GlassPanel {
                 height: 12px;
                 x: -4px;
                 border-radius: Theme.corner(6px);
-                background: Theme.bar-text;
+                background: Theme.kind == 0 ? Theme.bar-text : Theme.text;
             }
         }
         volume-area := TouchArea {

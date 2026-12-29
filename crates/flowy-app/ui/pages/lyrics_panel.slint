@@ -19,7 +19,7 @@ component FullscreenIconButton inherits Rectangle {
     callback clicked;
     width: 32px;
     height: 32px;
-    border-radius: Theme.r-panel;
+    border-radius: Theme.button-radius(self.height);
     background: ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.soft-overlay);
     border-width: Theme.border-w;
     border-color: Theme.glass-border;
@@ -57,6 +57,7 @@ component ReadingChip inherits Chip {
 
 export component LyricsPanel inherits Rectangle {
     in property <bool> large;
+    background: Theme.kind == 0 || root.large ? transparent : Theme.screen-bg;
     property <bool> follow: true;
     property <length> current-y;
     property <int> current: NowState.current;
@@ -185,7 +186,7 @@ export component LyricsPanel inherits Rectangle {
                         x: -Theme.sp-12;
                         width: parent.width + 2 * Theme.sp-12;
                         border-radius: Theme.r-card;
-                        background: Theme.accent.with-alpha(0.22);
+                        background: Theme.accent.with-alpha(Theme.kind == 0 ? 0.22 : 0.06);
                     }
                     plain-text := Text {
                         y: root.picking ? Theme.sp-6 : 0px;
@@ -217,7 +218,7 @@ export component LyricsPanel inherits Rectangle {
                 // Çalan satırın soldan sağa dolgusu (konum 250 ms'de bir gelir; dolgu aradaki
                 // süreyi doğrusal doldurur).
                 property <bool> ka: self.on && !root.picking && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
-                property <color> hi: Theme.screen-text.mix(Theme.accent, 0.82);
+                property <color> hi: Theme.kind == 0 ? Theme.screen-text.mix(Theme.accent, 0.82) : Theme.screen-text;
                 property <float> kf: self.ka
                     ? Karaoke.fraction(i, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, line.character-count) : 0;
                 animate kf { duration: Motion.short-4; easing: linear; }
@@ -235,8 +236,8 @@ export component LyricsPanel inherits Rectangle {
                 // Koyu tema: gelecek satırlar Theme.lyrics-muted, geçmişler 0,55 saydamlık (eski değerler).
                 // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.screen-text-2 / text-3 ile sağlanır.
                 // Seçim sürerken: seçili satır tam parlak, çalan satır vurgu renginde, ötekiler okunur sönük.
-                base-color: root.picking ? (self.picked ? Theme.screen-text : self.on ? self.hi : Theme.screen-text-2) : self.on ? (self.ka ? Theme.screen-text-2 : self.hi) : (self.past ? Theme.text-3 : (Theme.light ? Theme.screen-text-2 : Theme.lyrics-muted));
-                opacity: self.past && !Theme.light && !root.picking ? 0.55 : 1;
+                base-color: root.picking ? (self.picked ? Theme.screen-text : self.on ? self.hi : Theme.screen-text-2) : self.on ? (self.ka ? Theme.screen-text-2 : self.hi) : (self.past ? (Theme.kind == 0 ? Theme.text-3 : Theme.screen-text-2) : (Theme.light ? Theme.screen-text-2 : Theme.lyrics-muted));
+                opacity: Theme.kind == 0 && self.past && !Theme.light && !root.picking ? 0.55 : 1;
                 animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
                 property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
                 accessible-role: button;
@@ -263,7 +264,7 @@ export component LyricsPanel inherits Rectangle {
                         }
                     }
                 }
-                backdrop: self.picked ? Theme.accent.with-alpha(0.22) : transparent;
+                backdrop: self.picked ? Theme.accent.with-alpha(Theme.kind == 0 ? 0.22 : 0.06) : transparent;
                 TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
@@ -356,7 +357,7 @@ export component LyricsPanel inherits Rectangle {
         Text {
             text: root.width < 260px ? "LRCLib" : @tr("Sözler: LRCLib · YouTube Music");
             font-size: Theme.fs-12;
-            color: Theme.text-3;
+            color: Theme.kind == 0 ? Theme.text-3 : Theme.screen-text-2;
             vertical-alignment: center;
         }
         Rectangle { horizontal-stretch: 1; }

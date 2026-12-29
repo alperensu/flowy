@@ -128,7 +128,7 @@ component QueueRow inherits Rectangle {
             width: 20px;
             height: 20px;
             source: @image-url("../icons/trash-2.svg");
-            colorize: Theme.overlay-text;
+            colorize: Theme.on-danger;
         }
     }
     body := Rectangle {
@@ -266,7 +266,7 @@ component QueueRow inherits Rectangle {
                             font-family: Theme.font-text;
                             font-size: Theme.fs-12;
                             font-weight: Theme.w-strong;
-                            color: Theme.accent;
+                            color: Theme.accent-label;
                             vertical-alignment: center;
                             accessible-role: text;
                             accessible-label: self.text;
@@ -450,7 +450,7 @@ export component QueuePanel inherits VerticalLayout {
                     text: AppState.now.title;
                     font-size: Theme.fs-13;
                     font-weight: Theme.w-strong;
-                    color: Theme.accent;
+                    color: Theme.accent-label;
                     overflow: elide;
                 }
                 ArtistLinks {

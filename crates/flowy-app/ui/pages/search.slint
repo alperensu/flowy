@@ -1,5 +1,5 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { SearchState, Pages, CardItem } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
@@ -316,7 +316,7 @@ export component SearchPage inherits Rectangle {
                     clicked => { SearchState.submit(r); }
                 }
             }
-            if SearchState.recent.length == 0: EmptyState {
+            if LayoutSlots.bos-durum == 0 && (SearchState.recent.length == 0): EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../brand/flowy-mark-small.svg");
                 brand: true;
@@ -337,7 +337,7 @@ export component SearchPage inherits Rectangle {
             }
         }
 
-        if !root.typing && (SearchState.status == 3 || SearchState.status == 4): EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!root.typing && (SearchState.status == 3 || SearchState.status == 4)): EmptyState {
             vertical-stretch: 1;
             icon: SearchState.status == 4 ? @image-url("../icons/wifi-off.svg") : @image-url("../icons/search-x.svg");
             title: SearchState.status == 4 ? @tr("Arama yapılamadı") : @tr("Sonuç bulunamadı");
@@ -600,7 +600,7 @@ export component SearchPage inherits Rectangle {
                 vertical-stretch: 1;
                 items: SearchState.playlists;
             }
-            if SearchState.tab < 4 && SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
+            if LayoutSlots.bos-durum == 0 && (SearchState.tab < 4 && SearchState.tab-counts[SearchState.tab] == 0): EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../icons/search-x.svg");
                 title: @tr("Bu sekmede sonuç yok");

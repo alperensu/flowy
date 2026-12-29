@@ -1,4 +1,4 @@
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { AppState, DetailState, MenuState, Page, Pages } from "../state.slint";
 import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, SkeletonBar, SkeletonCard, StatFlow, ActionButton, ArtCard, Flow, FlowPos } from "../components/page_parts.slint";
@@ -148,7 +148,6 @@ component PhoneActions inherits Rectangle {
         y: 0px;
         width: 56px;
         height: 56px;
-        border-radius: Theme.corner(28px);
         glyph: 22px;
         playing: ArtistHead.pausable;
         enabled: DetailState.tracks.length > 0 || DetailState.source-active;
@@ -241,7 +240,6 @@ component LatestRelease inherits Rectangle {
             x: parent.width - self.width - 16px;
             width: 44px;
             height: 44px;
-            border-radius: Theme.corner(22px);
             playing: AppState.now.playing && Pages.playing-card-kind == "album" && Pages.playing-card-id == DiscoState.latest.id;
             clicked => { Pages.play-card(DiscoState.latest); }
         }
@@ -274,7 +272,7 @@ component LikedEntry inherits Rectangle {
             width: 24px;
             height: 24px;
             source: @image-url("../icons/heart-fill.svg");
-            colorize: Theme.accent;
+            colorize: Theme.accent-label;
         }
     }
     VerticalLayout {
@@ -395,7 +393,7 @@ export component ArtistPage inherits Rectangle {
     // Durum çubuğunun arkası sayfanın üst kenarıyla aynı renktedir.
     property <color> tint: DetailState.tint.alpha == 0 ? Theme.bg.mix(Theme.text, 0.88) : Theme.light ? DetailState.tint.mix(Theme.bg, 0.55) : DetailState.tint.darker(0.6);
     // Geniş görselin üstünde renk şeridi durmasın: görsel sayfa zeminine doğru erir.
-    property <color> hue: DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
+    property <color> hue: Theme.kind != 0 ? Theme.bg : DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
     property <color> edge-color: DiscoState.view != 0 || DetailState.status != 1 ? transparent
         : root.bar-solid ? Theme.bg.mix(root.hue, 0.7)
         : Theme.lite && !DiscoState.hero ? DetailState.tint.with-alpha(0.14 * max(0, 1 - root.scrolled / root.hero-h))
@@ -424,7 +422,7 @@ export component ArtistPage inherits Rectangle {
         hero-h: root.hero-h;
     }
 
-    if DiscoState.view == 0 && DetailState.status == 2: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DiscoState.view == 0 && DetailState.status == 2): EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Sanatçı yüklenemedi");
         body: DetailState.message;

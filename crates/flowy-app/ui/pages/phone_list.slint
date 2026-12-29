@@ -95,14 +95,14 @@ export component RoundButton inherits Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icon;
-            colorize: root.danger ? Theme.danger : root.active ? Theme.accent : Theme.text;
+            colorize: root.danger ? Theme.danger : root.active ? Theme.accent-label : Theme.text;
         }
         if root.ring >= 0: ProgressRing {
             width: root.icon-size;
             height: root.icon-size;
             progress: root.ring;
             indeterminate: root.ring <= 0.001;
-            tint: Theme.accent;
+            tint: Theme.accent-label;
         }
     }
     ta := TouchArea {
@@ -130,8 +130,8 @@ export component ActionChip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Rectangle {
         height: 36px;
-        border-radius: Theme.corner(18px);
-        background: root.active ? Theme.accent.with-alpha(ta.pressed ? 0.34 : 0.24) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
+        border-radius: Theme.chip-radius(self.height);
+        background: root.active ? Theme.accent.with-alpha(Theme.kind != 0 ? 0.05 : ta.pressed ? 0.34 : 0.24) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
         animate background { duration: Motion.fast; easing: Motion.ease; }
         row := HorizontalLayout {
             padding-left: 14px;
@@ -142,13 +142,13 @@ export component ActionChip inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 source: root.icon;
-                colorize: root.active ? Theme.accent : Theme.text;
+                colorize: root.active ? Theme.accent-label : Theme.text;
             }
             Text {
                 text: root.text;
                 font-size: Theme.fs-13;
                 font-weight: Theme.w-strong;
-                color: root.active ? Theme.accent : Theme.text;
+                color: root.active ? Theme.accent-label : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -491,7 +491,6 @@ component ListHeader inherits Rectangle {
             y: 0px;
             width: 56px;
             height: 56px;
-            border-radius: Theme.corner(28px);
             glyph: 22px;
             playing: PhoneList.playing;
             enabled: PhoneList.can-play;
@@ -662,10 +661,10 @@ export component PhoneTrackList inherits Rectangle {
     // Vurgu rengi açıktır (okunur olsun diye); zeminde aynı tonun koyusu kullanılır.
     property <color> hue: root.liked-tile ? #7b6cf0 : DetailState.tint;
     property <color> tint: !root.has-tint ? Theme.text : Theme.light ? root.hue : root.hue.darker(0.6);
-    property <float> tint-a: DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
+    property <float> tint-a: Theme.kind != 0 ? 0.03 : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
     animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
     property <length> tint-h: root.reveal + (root.play-end < 100000px ? root.play-end : root.height * 0.75);
-    property <color> bar-color: Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
+    property <color> bar-color: Theme.kind != 0 ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
     // Durum çubuğunun arkası (app.slint) sayfanın üst kenarıyla aynı renktedir.
     property <color> edge: root.bar-solid ? root.bar-color : root.tint.with-alpha(root.tint-a * max(0, 1 - root.scrolled / root.tint-h));
     changed edge => { DetailState.edge-color = root.edge; }
@@ -683,7 +682,7 @@ export component PhoneTrackList inherits Rectangle {
     // --- İçerik ---
     if DetailState.status == 0: ListSkeleton { }
 
-    if DetailState.status == 2: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DetailState.status == 2): EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Yüklenemedi");
         body: DetailState.message;
@@ -718,7 +717,7 @@ export component PhoneTrackList inherits Rectangle {
                 padding-right: PhoneList.edge;
                 EnrichPanel { }
             }
-            if empty.visible && (!DetailState.local || EnrichState.status != 2): EmptyState {
+            if LayoutSlots.bos-durum == 0 && (empty.visible && (!DetailState.local || EnrichState.status != 2)): EmptyState {
                 icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
                 title: root.empty-title;
                 body: root.empty-body;
@@ -886,7 +885,7 @@ export component PhoneTrackList inherits Rectangle {
         }
     }
 
-    if root.searching && root.hits == 0: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (root.searching && root.hits == 0): EmptyState {
         y: root.reveal;
         height: min(root.height - root.reveal, 260px);
         icon: @image-url("../icons/search-x.svg");
@@ -1025,7 +1024,6 @@ export component PhoneTrackList inherits Rectangle {
         y: 8px;
         width: 40px;
         height: 40px;
-        border-radius: Theme.corner(20px);
         glyph: 16px;
         playing: PhoneList.playing;
         enabled: self.shown && PhoneList.can-play;

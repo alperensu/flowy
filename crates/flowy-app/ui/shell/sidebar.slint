@@ -187,7 +187,7 @@ component LibraryRowBody inherits Rectangle {
             font-family: Theme.font-text;
             font-size: Theme.fs-13;
             font-weight: root.active ? Theme.w-strong : Theme.w-text;
-            color: root.active ? Theme.accent : Theme.text;
+            color: root.active ? Theme.accent-label : Theme.text;
             animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;
         }
@@ -206,7 +206,7 @@ component LibraryRowBody inherits Rectangle {
                     width: 12px;
                     height: 12px;
                     source: @image-url("../icons/pin.svg");
-                    colorize: Theme.accent;
+                    colorize: Theme.accent-label;
                     transform-scale: Animations.jelly ? (root.item.pinned ? 1.0 : 0.5) : 1.0;
                     animate transform-scale { duration: Motion.sidebar; easing: Motion.spring; }
                     accessible-role: none;

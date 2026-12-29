@@ -7488,7 +7488,9 @@ impl PagesCtl {
 
     fn search_settings(&self, q: &str) {
         let Some(ui) = self.ui() else { return };
-        let hits = crate::prefs::search(q);
+        let mut hits = crate::prefs::search(q);
+        let theme = ui.global::<crate::Theme>();
+        hits.retain(|h| theme.invoke_setting_visible(h.id.into()));
         let s = ui.global::<SettingsState>();
         if s.get_query().as_str() != q {
             s.set_query(q.into());
@@ -8476,6 +8478,7 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
                 let prefs = crate::display_prefs::DisplayPrefs::switch(&ui, kind);
+                p.search_settings(ui.global::<SettingsState>().get_query().as_str());
                 p.persist(crate::display_prefs::KEY, prefs);
             }
         });
@@ -8503,18 +8506,19 @@ fn wire(ui: &AppWindow) {
     });
     st.on_set_cover_bg(|on| with_pages(|p| p.set_cover_bg(on)));
     st.on_set_image_cache(|i| with_pages(|p| p.set_image_cache(ImageCacheSize::from_index(i))));
-    st.on_set_accent(|i| {
+    st.on_set_poster_from_cover(|on| {
         with_pages(|p| {
-            if let Some(ui) = p.ui()
-                && ui.global::<crate::Theme>().get_kind() == 4
-            {
-                ui.global::<crate::Theme>().set_poster_from_cover(i == 0);
+            if let Some(ui) = p.ui() {
+                ui.global::<crate::Theme>().set_poster_from_cover(on);
                 p.persist(
                     crate::display_prefs::KEY,
                     crate::display_prefs::DisplayPrefs::from_ui(&ui),
                 );
-                return;
             }
+        })
+    });
+    st.on_set_accent(|i| {
+        with_pages(|p| {
             let value = crate::prefs::accent_setting(i);
             if let Some(ui) = p.ui() {
                 ui.global::<SettingsState>()

@@ -134,7 +134,7 @@ component PresetCard inherits Rectangle {
                     width: root.selected ? 6px : 0px;
                     height: self.width;
                     border-radius: self.width / 2;
-                    background: Theme.bg;
+                    background: Theme.accent-foreground;
                     animate width { duration: Motion.base; easing: Motion.spring; }
                 }
             }
@@ -243,7 +243,7 @@ component WideRow inherits Rectangle {
                 text: root.eyebrow;
                 font-size: Theme.fs-12;
                 font-weight: Theme.w-strong;
-                color: Theme.accent;
+                color: Theme.accent-label;
             }
             Text {
                 text: root.label;
@@ -572,6 +572,14 @@ component AccountBlock inherits VerticalLayout {
 }
 
 export component SettingsPage inherits Rectangle {
+    function choose-accent(index: int) {
+        if Theme.kind == 4 {
+            SettingsState.set-poster-from-cover(index == 0);
+        } else {
+            SettingsState.set-accent(index);
+        }
+    }
+
     property <[string]> lang-options: [@tr("Sistem dili (otomatik)"), "Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
     // Alt sayfa seçicilerinin sonucu (telefon).
     property <int> pick-seq: OptionSheet.pick-seq;
@@ -849,7 +857,7 @@ export component SettingsPage inherits Rectangle {
                                     source: root.p-icon(id);
                                     width: 22px;
                                     height: 22px;
-                                    colorize: Theme.accent;
+                                    colorize: Theme.accent-label;
                                 }
                             }
                         }
@@ -982,7 +990,7 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.seasonal-effects = v; SettingsState.display-changed(); }
                         }
                     }
-                    if Theme.kind != 2 && SettingsState.shown("theme-mode", 0): Row {
+                    if SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
@@ -993,7 +1001,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.theme-mode = i; SettingsState.display-changed(); }
                         }
                     }
-                    if (Theme.kind == 0 || Theme.kind == 2 || Theme.kind == 4) && SettingsState.shown("accent", 0): Row {
+                    if SettingsState.shown("accent", 0): Row {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Vurgu rengi");
@@ -1008,7 +1016,7 @@ export component SettingsPage inherits Rectangle {
                             accessible-role: radio-button;
                             accessible-label: @tr("Kapaktan al");
                             accessible-checked: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0);
-                            accessible-action-default => { SettingsState.set-accent(0); }
+                            accessible-action-default => { root.choose-accent(0); }
                             Rectangle {
                                 width: 28px;
                                 height: 28px;
@@ -1030,11 +1038,11 @@ export component SettingsPage inherits Rectangle {
                             }
                             sw0-ta := TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
-                                clicked => { SettingsState.set-accent(0); }
+                                clicked => { root.choose-accent(0); }
                             }
                             KeyFocus {
                                 radius: 14px;
-                                activate => { SettingsState.set-accent(0); }
+                                activate => { root.choose-accent(0); }
                             }
                         }
                         for c[i] in (Theme.kind == 4 ? [Theme.spot] : SettingsState.accent-palette): Rectangle {
@@ -1046,7 +1054,7 @@ export component SettingsPage inherits Rectangle {
                             accessible-role: radio-button;
                             accessible-label: @tr("Renk ") + (i + 1);
                             accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1);
-                            accessible-action-default => { SettingsState.set-accent(i + 1); }
+                            accessible-action-default => { root.choose-accent(i + 1); }
                             Rectangle {
                                 width: 28px;
                                 height: 28px;
@@ -1068,11 +1076,11 @@ export component SettingsPage inherits Rectangle {
                             }
                             sw-ta := TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
-                                clicked => { SettingsState.set-accent(i + 1); }
+                                clicked => { root.choose-accent(i + 1); }
                             }
                             KeyFocus {
                                 radius: 14px;
-                                activate => { SettingsState.set-accent(i + 1); }
+                                activate => { root.choose-accent(i + 1); }
                             }
                         }
                     }
@@ -1210,7 +1218,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-compact(true); }
                         }
                     }
-                    if (Theme.kind == 0 || Theme.kind == 2) && SettingsState.shown("cover-round", 0): Row {
+                    if SettingsState.shown("cover-round", 0): Row {
                         sid: "cover-round";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Kapak köşeleri");

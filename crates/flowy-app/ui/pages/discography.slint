@@ -1,5 +1,5 @@
 import { AutoFlickable, AutoScroll, ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AppState, CardItem, DetailState, MenuState, OptionSheet, Page, Pages, TrackRow } from "../state.slint";
 import { ActionButton, ArtCard, EmptyState, SkeletonBar, SkeletonCard, TextField, TrackTableRow } from "../components/page_parts.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
@@ -515,7 +515,7 @@ export component DiscographyPage inherits Rectangle {
             SkeletonBar { x: 128px; y: 36px; width: 120px; height: 10px; }
         }
     }
-    if DiscoState.shown == 0 && DiscoState.status != 0 && !DiscoState.loading-more: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DiscoState.shown == 0 && DiscoState.status != 0 && !DiscoState.loading-more): EmptyState {
         property <bool> cut: DiscoState.page-failed && DiscoState.total > 0;
         y: root.top-h;
         height: root.height - root.top-h;
@@ -745,7 +745,6 @@ export component ArtistLikedPage inherits Rectangle {
             y: 60px;
             width: 48px;
             height: 48px;
-            border-radius: Theme.corner(24px);
             glyph: 20px;
             clicked => { DiscoState.play-liked(false); }
         }
@@ -793,7 +792,7 @@ export component ArtistLikedPage inherits Rectangle {
             }
         }
     }
-    if DiscoState.liked-count == 0: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DiscoState.liked-count == 0): EmptyState {
         y: root.top-h;
         height: root.height - root.top-h;
         icon: @image-url("../icons/heart.svg");
