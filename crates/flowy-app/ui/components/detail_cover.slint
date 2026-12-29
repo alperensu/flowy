@@ -20,7 +20,7 @@ export component DetailCover inherits Rectangle {
     changed flight-phase => {
         if self.flight-phase == 3 {
             self.departing = true;
-        } else if self.flight-phase == 1 {
+        } else if self.flight-phase == 1 && self.departing {
             // Sönmeden yeniden açılan sayfa (hızlı geri-ileri): başlık yine hedeftir.
             self.departing = false;
             self.report();

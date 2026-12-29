@@ -90,6 +90,11 @@ export global Flight {
             return;
         }
         self.phase = 0;
+        if !back {
+            // Karttan olmayan her ileri gidiş kaydı düşürür: sayfaya sonradan başka yoldan
+            // (kenar çubuğu, arama) gelinip dönülürse karta uçulmaz.
+            self.recorded = false;
+        }
         // Başlık yukarı kaydırılmışsa uçacak bir kapak yok; albüm ya da liste sayfasına dönüşte
         // iki başlık üst üste bineceği için de uçulmaz.
         if back && self.recorded && Animations.pages-ms > 0

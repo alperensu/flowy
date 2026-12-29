@@ -217,6 +217,15 @@ fn cover_flies_back_only_to_the_card_that_is_still_there() {
     flight.invoke_route(Page::Artist, "9".into(), Page::Home, "".into(), true);
     assert_eq!(flight.get_phase(), 0);
 
+    // Sonradan başka yoldan (kenar çubuğu) aynı sayfaya gelinip dönülürse uçmaz.
+    ui.set_card_x(20.0);
+    open();
+    flight.invoke_route(Page::Album, album.clone(), Page::Home, "".into(), false);
+    flight.invoke_route(Page::Home, "".into(), Page::Album, "1".into(), false);
+    flight.invoke_arrived(200.0, 60.0, 220.0, 12.0);
+    flight.invoke_route(Page::Album, album.clone(), Page::Home, "".into(), true);
+    assert_eq!(flight.get_phase(), 0);
+
     // Hareket kapalı: kayıt bile tutulmaz.
     ui.global::<Settings>().set_motion_level(0);
     step(&window, 0);

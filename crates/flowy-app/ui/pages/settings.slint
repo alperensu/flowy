@@ -186,7 +186,7 @@ component NavItem inherits Rectangle {
     height: 36px;
     border-radius: Theme.corner(8px);
     background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
-    animate background { duration: Motion.instant; easing: Motion.ease; }
+    animate background { duration: root.selected || root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.selected;

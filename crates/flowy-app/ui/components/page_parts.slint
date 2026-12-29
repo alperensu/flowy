@@ -173,7 +173,7 @@ export component Chip inherits Rectangle {
     min-width: label.preferred-width + 28px;
     border-radius: Theme.chip-radius(self.height);
     background: root.selected ? (root.glide > 0 ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
-    animate background { duration: Phone.active && !root.liquid ? Motion.fast : Motion.instant; easing: Motion.ease; }
+    animate background { duration: Phone.active && !(root.liquid && (root.selected || root.glide > 0)) ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-checked: root.selected;
