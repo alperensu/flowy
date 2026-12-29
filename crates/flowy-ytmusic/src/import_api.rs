@@ -8,6 +8,7 @@ use flowy_plugin_api::{ErrorKind, Playlist, ProviderError, ProviderResult, Track
 use rustypipe::client::RustyPipeQuery;
 
 use crate::auth::{library_err, no_library};
+use crate::client::Session;
 use crate::mapping::{map_error, map_music_playlist, map_track};
 use crate::{YtMusic, normalize_query};
 
@@ -50,20 +51,26 @@ impl YtMusic {
         &self,
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
     ) -> ProviderResult<T> {
-        self.run_mapped_page(f, map_error).await
+        self.run_mapped_page(None, f, map_error).await
     }
 
+    /// `session`: hesaba bağlı bir sayfa; oturum arada bittiyse sayfa kabul edilmez.
     async fn run_mapped_page<T>(
         &self,
+        session: Option<&Session>,
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
         map: fn(&rustypipe::error::Error) -> ProviderError,
     ) -> ProviderResult<T> {
-        with_timeout(PAGE_TIMEOUT, async {
+        let page = with_timeout(PAGE_TIMEOUT, async {
             let r = self.guard(async { f.await.map_err(|e| map(&e)) }).await;
             self.remember_visitor().await;
             r
         })
-        .await
+        .await;
+        if let Some(session) = session {
+            session.check()?;
+        }
+        page
     }
 
     /// Fetches a playlist following continuations until it is exhausted or `max_items`
@@ -72,7 +79,7 @@ impl YtMusic {
     /// repeats its continuation token, on a failing page, or after [`PLAYLIST_DEADLINE`].
     /// Earlier pages are always kept.
     pub async fn playlist_full(&self, id: &str, max_items: usize) -> ProviderResult<FullPlaylist> {
-        self.playlist_pages(self.query(), id, max_items, false, |_| {})
+        self.playlist_pages(self.query(), id, max_items, None, |_| {})
             .await
     }
 
@@ -84,22 +91,21 @@ impl YtMusic {
         max_items: usize,
         progress: impl FnMut(usize),
     ) -> ProviderResult<FullPlaylist> {
-        let caps = self.capabilities();
+        let session = self.session();
+        let caps = session.caps();
         if !caps.library {
             return if caps.authenticated_playback {
-                self.tv_account_playlist(id, max_items, progress).await
+                self.tv_account_playlist(&session, id, max_items, progress)
+                    .await
             } else {
                 Err(no_library())
             };
         }
-        let session = self.session_generation();
-        let result = self
-            .playlist_pages(self.query().authenticated(), id, max_items, true, progress)
-            .await;
-        if let Err(e) = &result {
-            self.mark_library_err(session, e);
-        }
-        result
+        let query = session.rp.query().authenticated();
+        session.settle(
+            self.playlist_pages(query, id, max_items, Some(&session), progress)
+                .await,
+        )
     }
 
     async fn playlist_pages(
@@ -107,7 +113,7 @@ impl YtMusic {
         query: RustyPipeQuery,
         id: &str,
         max_items: usize,
-        account: bool,
+        session: Option<&Session>,
         mut progress: impl FnMut(usize),
     ) -> ProviderResult<FullPlaylist> {
         if id.trim().is_empty() {
@@ -116,14 +122,16 @@ impl YtMusic {
                 "çalma listesi kimliği boş",
             ));
         }
-        let session = self.session_generation();
+        let account = session.is_some();
         let started = Instant::now();
         let q = query;
         let map = if account { library_err } else { map_error };
         let mut p = if account && id == "LM" {
-            self.run_mapped_page(q.music_liked_tracks(), map).await?
+            self.run_mapped_page(session, q.music_liked_tracks(), map)
+                .await?
         } else {
-            self.run_mapped_page(q.music_playlist(id), map).await?
+            self.run_mapped_page(session, q.music_playlist(id), map)
+                .await?
         };
         progress(p.tracks.items.len().min(max_items));
         let max_pages = max_items.div_ceil(100) + 5;
@@ -131,9 +139,6 @@ impl YtMusic {
         let mut complete = p.tracks.items.len() <= max_items;
         let mut limited = 0u32;
         while !p.tracks.is_exhausted() {
-            if account {
-                self.check_session(session)?;
-            }
             if p.tracks.items.len() >= max_items
                 || pages >= max_pages
                 || started.elapsed() >= PLAYLIST_DEADLINE
@@ -143,7 +148,10 @@ impl YtMusic {
             }
             let before = p.tracks.items.len();
             let token = p.tracks.ctoken.clone();
-            match self.run_mapped_page(p.tracks.extend(&q), map).await {
+            match self
+                .run_mapped_page(session, p.tracks.extend(&q), map)
+                .await
+            {
                 Ok(true) => limited = 0,
                 Ok(false) => break,
                 Err(e) if e.kind == ErrorKind::RateLimited && limited < PAGE_RATE_RETRIES => {
@@ -200,5 +208,36 @@ impl YtMusic {
         };
         let r = self.run_page(self.query().music_search_videos(&q)).await?;
         Ok(r.items.items.iter().map(map_track).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// İlk, ara ve son sayfa aynı yoldan geçer: oturum sayfa yoldayken bittiyse kabul edilmez.
+    #[tokio::test]
+    async fn an_account_page_that_arrives_after_sign_out_is_dropped() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let dir = tempfile::tempdir().unwrap();
+        let entry = keyring::Entry::new("Flowy", "ytmusic").unwrap();
+        entry
+            .set_password(r#"{"auth_cookie":{"cookie":"SAPISID=x"}}"#)
+            .unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
+        // Ziyaretçi verisi istenmesin (ağ yok).
+        yt.set_visitor(Some("vd".into()));
+        let session = yt.session();
+        let page = yt.run_mapped_page(Some(&session), async { Ok(1) }, library_err);
+        assert_eq!(page.await.unwrap(), 1);
+        let late = async {
+            yt.logout().await.unwrap();
+            yt.set_visitor(Some("vd".into()));
+            Ok(2)
+        };
+        let page = yt.run_mapped_page(Some(&session), late, library_err).await;
+        assert_eq!(page.unwrap_err().message, "oturum değişti");
+        // Herkese açık sayfa oturumdan bağımsızdır.
+        assert_eq!(yt.run_page(async { Ok(3) }).await.unwrap(), 3);
     }
 }

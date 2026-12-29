@@ -282,8 +282,9 @@ struct OauthTokenResponseInner {
     expires_in: u32,
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct OauthToken {
+pub struct OauthToken {
     access_token: String,
     refresh_token: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -1338,8 +1339,8 @@ impl RustyPipe {
             let cdata = CacheData {
                 clients: cache_clients,
                 deobf: self.inner.cache.deobf.read().await.clone(),
-                oauth_token: self.inner.cache.oauth_token.read().unwrap().clone(),
-                auth_cookie: self.inner.cache.auth_cookie.read().unwrap().clone(),
+                oauth_token: self.inner.cache.oauth_token.read().unwrap_or_else(|e| e.into_inner()).clone(),
+                auth_cookie: self.inner.cache.auth_cookie.read().unwrap_or_else(|e| e.into_inner()).clone(),
             };
 
             match serde_json::to_string(&cdata) {
@@ -1401,18 +1402,18 @@ impl RustyPipe {
             .header(header::REFERER, YOUTUBE_TV_URL)
             .json(&token_request)
             .send()
-            .await?
-            .error_for_status()?;
-        let token_response = crate::read_json::<OauthTokenResponse>(response).await?;
+            .await?;
+        // Flowy: hata durum koduyla da gelebilir (RFC 8628: 400 + `slow_down`).
+        let status = response.error_for_status_ref().map(|_| ());
+        let token_response = match crate::read_json::<OauthTokenResponse>(response).await {
+            Ok(token_response) => token_response,
+            Err(e) => return Err(status.err().map_or(e, Error::from)),
+        };
 
         match token_response {
             OauthTokenResponse::Ok(token) => {
-                let token = OauthToken::from_response(token, None)?;
-                {
-                    let mut cache_token = self.inner.cache.oauth_token.write().unwrap();
-                    *cache_token = Some(token);
-                }
-                self.store_cache().await;
+                self.keep_token(OauthToken::from_response(token, None)?)
+                    .await?;
                 Ok(true)
             }
             OauthTokenResponse::Error {
@@ -1420,6 +1421,7 @@ impl RustyPipe {
                 error_description,
             } => match error.as_str() {
                 "authorization_pending" => Ok(false),
+                "slow_down" => Err(Error::Auth(AuthError::SlowDown)),
                 "expired_token" => Err(Error::Auth(AuthError::DeviceCodeExpired)),
                 _ => Err(Error::Auth(AuthError::Other(format!(
                     "{error}: {error_description}"
@@ -1431,15 +1433,9 @@ impl RustyPipe {
     /// Attempt to refresh the OAuth access token to check if the user is successfully logged in
     /// and the session is still valid.
     pub async fn user_auth_check_login(&self) -> Result<(), Error> {
-        let cache_token = self.inner.cache.oauth_token.read().unwrap().clone();
-        if let Some(token) = cache_token {
+        if let Some(token) = self.live(&self.inner.cache.oauth_token) {
             let token = self.user_auth_refresh_token(&token.refresh_token).await?;
-            {
-                let mut cache_token = self.inner.cache.oauth_token.write().unwrap();
-                *cache_token = Some(token.clone());
-            }
-            self.store_cache().await;
-            Ok(())
+            self.keep_token(token).await
         } else {
             Err(Error::Auth(AuthError::NoLogin))
         }
@@ -1467,7 +1463,7 @@ impl RustyPipe {
             .cache
             .oauth_token
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or(Error::Auth(AuthError::NoLogin))?;
         let revoke_request = RevokeRequest {
@@ -1505,17 +1501,50 @@ impl RustyPipe {
         Ok(())
     }
 
-    /// Flowy: çıkışta, bu örneğin kopyalarını tutan görevler de kimliksiz kalsın.
-    /// Yalnız belleği temizler; depoya yazmaz, sunucuya gitmez.
-    pub fn user_auth_forget(&self) {
-        *self.inner.cache.oauth_token.write().unwrap() = None;
-        *self.inner.cache.auth_cookie.write().unwrap() = None;
+    /// Flowy: oturum bittiyse (bkz. [`CacheStorage::session_ended`]) bu örnek ve kopyaları
+    /// kimliksizdir.
+    fn live<T: Clone>(&self, credential: &RwLock<Option<T>>) -> Option<T> {
+        if self
+            .inner
+            .storage
+            .as_ref()
+            .is_some_and(|s| s.session_ended())
+        {
+            return None;
+        }
+        credential
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Flowy: yeni belirteci saklar. İstek sürerken oturum bittiyse belirteç kullanılmaz.
+    async fn keep_token(&self, token: OauthToken) -> Result<(), Error> {
+        *self
+            .inner
+            .cache
+            .oauth_token
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(token);
+        self.store_cache().await;
+        match self.live(&self.inner.cache.oauth_token) {
+            Some(_) => Ok(()),
+            None => {
+                *self
+                    .inner
+                    .cache
+                    .oauth_token
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner()) = None;
+                Err(Error::Auth(AuthError::NoLogin))
+            }
+        }
     }
 
     /// Remove the stored OAuth token from the cache
     async fn user_auth_remove_token(&self) {
         {
-            let mut cache_token = self.inner.cache.oauth_token.write().unwrap();
+            let mut cache_token = self.inner.cache.oauth_token.write().unwrap_or_else(|e| e.into_inner());
             *cache_token = None;
         }
         self.store_cache().await;
@@ -1566,46 +1595,42 @@ impl RustyPipe {
 
     /// Get the OAuth access token for accessing YouTube as an authenticated user
     pub async fn user_auth_access_token(&self) -> Result<String, Error> {
-        let cache_token = self.inner.cache.oauth_token.read().unwrap().clone();
-        if let Some(token) = cache_token {
-            if token.expires_at < (OffsetDateTime::now_utc() + Duration::from_secs(60)) {
-                let token = self.user_auth_refresh_token(&token.refresh_token).await?;
-                let access_token = token.access_token.to_owned();
+        self.user_auth_access_token_with(|refresh_token| async move {
+            self.user_auth_refresh_token(&refresh_token).await
+        })
+        .await
+    }
 
-                {
-                    let mut cache_token = self.inner.cache.oauth_token.write().unwrap();
-                    *cache_token = Some(token.clone());
-                }
-                self.store_cache().await;
-
-                Ok(access_token)
-            } else {
-                Ok(token.access_token.to_owned())
-            }
-        } else {
-            Err(Error::Auth(AuthError::NoLogin))
+    /// Flowy: yenileme isteği dışarıdan verilir (yarış testi ağa çıkmadan sınar).
+    #[doc(hidden)]
+    pub async fn user_auth_access_token_with<F>(
+        &self,
+        refresh: impl FnOnce(String) -> F,
+    ) -> Result<String, Error>
+    where
+        F: std::future::Future<Output = Result<OauthToken, Error>>,
+    {
+        let token = self
+            .live(&self.inner.cache.oauth_token)
+            .ok_or(Error::Auth(AuthError::NoLogin))?;
+        if token.expires_at >= (OffsetDateTime::now_utc() + Duration::from_secs(60)) {
+            return Ok(token.access_token);
         }
+        let token = refresh(token.refresh_token).await?;
+        let access_token = token.access_token.to_owned();
+        self.keep_token(token).await?;
+        Ok(access_token)
     }
 
     /// Get a copy of the authentication cookie from the cache
     fn user_auth_cookie(&self) -> Result<AuthCookie, Error> {
-        self.inner
-            .cache
-            .auth_cookie
-            .read()
-            .unwrap()
-            .clone()
+        self.live(&self.inner.cache.auth_cookie)
             .ok_or(Error::Auth(AuthError::NoLogin))
     }
 
     fn user_auth_datasync_id(&self) -> Result<String, Error> {
-        self.inner
-            .cache
-            .auth_cookie
-            .read()
-            .unwrap()
-            .as_ref()
-            .and_then(|c| c.user_syncid.as_ref().map(|id| id.to_owned()))
+        self.live(&self.inner.cache.auth_cookie)
+            .and_then(|c| c.user_syncid)
             .ok_or(Error::Auth(AuthError::NoLogin))
     }
 
@@ -1628,7 +1653,7 @@ impl RustyPipe {
         let mut auth_cookie = AuthCookie::new(cookie);
         self.extract_session_headers(&mut auth_cookie).await?;
         {
-            let mut c = self.inner.cache.auth_cookie.write().unwrap();
+            let mut c = self.inner.cache.auth_cookie.write().unwrap_or_else(|e| e.into_inner());
             *c = Some(auth_cookie);
         }
         self.store_cache().await;
@@ -1657,7 +1682,7 @@ impl RustyPipe {
     /// Remove the user authentication cookie from cache storage
     pub async fn user_auth_remove_cookie(&self) -> Result<(), Error> {
         {
-            let mut cookie = self.inner.cache.auth_cookie.write().unwrap();
+            let mut cookie = self.inner.cache.auth_cookie.write().unwrap_or_else(|e| e.into_inner());
             if cookie.is_none() {
                 return Err(Error::Auth(AuthError::NoLogin));
             }
@@ -1858,11 +1883,13 @@ impl RustyPipeQuery {
             return false;
         }
         if ctype.is_web() {
-            let auth_cookie = self.client.inner.cache.auth_cookie.read().unwrap();
-            auth_cookie.is_some()
+            self.client
+                .live(&self.client.inner.cache.auth_cookie)
+                .is_some()
         } else if ctype == ClientType::Tv {
-            let cache_token = self.client.inner.cache.oauth_token.read().unwrap();
-            cache_token.is_some()
+            self.client
+                .live(&self.client.inner.cache.oauth_token)
+                .is_some()
         } else {
             false
         }
@@ -1876,9 +1903,10 @@ impl RustyPipeQuery {
         let (has_cookie, has_token) = if self.opts.auth == Some(false) {
             (false, false)
         } else {
-            let auth_cookie = self.client.inner.cache.auth_cookie.read().unwrap();
-            let oauth_token = self.client.inner.cache.oauth_token.read().unwrap();
-            (auth_cookie.is_some(), oauth_token.is_some())
+            (
+                self.auth_enabled(ClientType::Desktop),
+                self.auth_enabled(ClientType::Tv),
+            )
         };
 
         clients

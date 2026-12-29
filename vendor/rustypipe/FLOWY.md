@@ -16,9 +16,17 @@ Değerlendirilen yollar:
   `read_text` / `read_json` işlevlerine yönlendirildi.
 
 Açılmış gövde 8 MiB ile sınırlıdır; baştaki UTF-8 BOM atılır. Değişen dosyalar: `src/lib.rs`, `src/client/mod.rs`,
+`src/cache.rs`, `src/error.rs`,
 `src/deobfuscate.rs`, `src/util/visitor_data.rs`. Sürüm yükseltilirken bu yama taşınmalı.
 
-## Yerel kimlik temizliği
+## Biten oturum
 
-`user_auth_forget`: çıkışta, eski örneğin kopyalarındaki belirteç ve çerez sunucu iptalinden
-bağımsız olarak bellekten düşürülür.
+`CacheStorage::session_ended` `true` dönünce istemci ve bütün kopyaları belirteci ve çerezi
+kullanmaz (`RustyPipe::live`), süren yenilemenin getirdiği belirteç de atılır (`keep_token`).
+Yalnız `user_auth_logout` (sunucu iptali) kimliği okumaya devam eder.
+`user_auth_access_token_with` yenileme isteğini testte dışarıdan alır.
+
+## Kod yoklaması
+
+`user_auth_login` hata gövdesini durum kodundan bağımsız okur ve `slow_down` yanıtını
+`AuthError::SlowDown` olarak bildirir. Aralığı ve iptali Flowy yönetir (`auth.rs`, `poll_code`).

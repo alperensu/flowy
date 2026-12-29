@@ -151,6 +151,9 @@ pub enum AuthError {
     /// Generate a new device code and try again
     #[error("device code expired; try again")]
     DeviceCodeExpired,
+    /// Flowy: the server asks for a longer polling interval (RFC 8628)
+    #[error("polling too fast")]
+    SlowDown,
     /// The access token could not be refreshed
     #[error("error refreshing token: {0}; log in again")]
     Refresh(String),

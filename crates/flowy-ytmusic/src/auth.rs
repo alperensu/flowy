@@ -14,6 +14,7 @@
 //! (önceki hesaba ait kişisel önbellek kalmasın).
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -27,6 +28,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use crate::YtMusic;
+use crate::client::{Life, Session};
 use crate::mapping::{map_music_playlist, map_playlist_item};
 
 /// Anahtar deposu servis adı.
@@ -52,12 +54,10 @@ const EXTRA_COUNT: usize = MAX_CHUNKS - 1;
 pub const SESSION_LOST: &str = "önceki oturum geri yüklenemedi";
 pub const SESSION_UNCONFIRMED: &str = "oturumun silindiği doğrulanamadı";
 pub const ACCOUNT_MISMATCH: &str = "giriş hesapları farklı";
-
-const SAVE_NONE: u8 = 255;
-const SAVE_OK: u8 = 0;
-const SAVE_TOO_LARGE: u8 = 1;
-const SAVE_FAILED: u8 = 2;
-const SAVE_SESSION_LOST: u8 = 3;
+/// Yerel oturum kapandı; güvenli depoda kullanılamayan bir parça kaldı.
+pub const SESSION_RESIDUE: &str = "çıkış tamamlandı: anahtar deposunda bir kalıntı silinemedi";
+/// Yerel oturum kapandı; Google tarafındaki erişim kaldırılamadı.
+pub const REVOKE_FAILED: &str = "çıkış tamamlandı: sunucudaki erişim kaldırılamadı";
 
 const CODE_TIMEOUT: Duration = Duration::from_secs(15);
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -72,6 +72,8 @@ pub struct AccountCaps {
     pub authenticated_playback: bool,
     /// YouTube Music çerez oturumu var ve geçerli: web kitaplığı ve kişisel raflar.
     pub library: bool,
+    /// Güvenli depoda silinemeyen bir şey kaldı: oturum görünmese de çıkış yeniden denenebilir.
+    pub sign_out_pending: bool,
 }
 
 /// Kullanıcıya gösterilecek aygıt kodu bilgisi.
@@ -244,6 +246,8 @@ pub(crate) struct Core {
     /// Son okuma geçici bir anahtar deposu hatasıyla bitti (girdi yok değil). Bu durumda
     /// hiçbir girdi silinmez.
     read_failed: bool,
+    /// Bir girdi ne silinebildi ne ezilebildi; başarılı bir `delete` sıfırlar.
+    leftover: Arc<AtomicBool>,
     // Yalnız doğrulanmış bir okumadan sonra temizlenebilecek parçalar.
     orphans: Option<std::ops::RangeInclusive<usize>>,
 }
@@ -355,6 +359,10 @@ impl Core {
                     out.insert(k.to_string(), v.clone());
                 }
             }
+            if out.is_empty() {
+                // Silinemediği için ezilen kayıt etkin kümeyi söylemez: hiçbir parça etkin değil.
+                self.orphans = Some(1..=2 * EXTRA_COUNT);
+            }
         } else if self.is_unmanifested_junk() {
             // Eski sürümün (UTF-16 `set_password`) ya da bozuk yazılmış girdisi: tanınmayan
             // gizli veri anahtar deposunda kalmasın.
@@ -368,6 +376,7 @@ impl Core {
     }
 
     fn write_base(&self, data: &[u8]) -> keyring::Result<()> {
+        crash_point();
         #[cfg(test)]
         if self.fail_base_writes {
             self.base.delete_credential().ok();
@@ -398,6 +407,7 @@ impl Core {
         base.extend_from_slice(chunks[0]);
         // Önce etkin olmayan kümeyi doldur. Ana girdi yazılana kadar eski kayıt okunabilir.
         for (i, c) in chunks.iter().enumerate().skip(1) {
+            crash_point();
             if self
                 .extra(offset + i)
                 .is_none_or(|e| e.set_secret(c).is_err())
@@ -429,13 +439,14 @@ impl Core {
         let write = self.overwrite_works();
         for i in indices {
             // Kalan parçayı çıkış yeniden siler ve temizleyemezse bildirir.
-            if let Some(e) = self.extra(offset + i) {
-                let _ = wipe(e, write);
+            if self.extra(offset + i).is_some_and(|e| !wipe(e, write)) {
+                self.leftover.store(true, Ordering::SeqCst);
             }
         }
     }
 
     fn delete_base(&self) -> bool {
+        crash_point();
         #[cfg(test)]
         if self.fail_base_deletes {
             return false;
@@ -460,6 +471,7 @@ impl Core {
         }
         self.had_secrets = false;
         self.cache.clear();
+        self.leftover.store(!ok, Ordering::SeqCst);
         ok
     }
 
@@ -472,7 +484,15 @@ impl Core {
     }
 }
 
+/// Testte süreç, anahtar deposundaki bir değişiklikten hemen önce ölebilir.
+#[inline]
+fn crash_point() {
+    #[cfg(test)]
+    tests::crash_point();
+}
+
 fn wipe(entry: &keyring::Entry, write: bool) -> bool {
+    crash_point();
     no_entry_ok(entry.delete_credential()) || overwrite(entry, write)
 }
 
@@ -480,6 +500,7 @@ fn wipe(entry: &keyring::Entry, write: bool) -> bool {
 /// yüklenmez. Yalnız yazım sonucuna güvenme.
 fn overwrite(entry: &keyring::Entry, write: bool) -> bool {
     if write {
+        crash_point();
         let _ = entry.set_secret(b"{}");
     }
     match secret_or(entry.get_secret()) {
@@ -492,13 +513,12 @@ fn overwrite(entry: &keyring::Entry, write: bool) -> bool {
 pub(crate) struct SecretStore {
     core: Arc<Mutex<Core>>,
     system: bool,
-    playback: AtomicBool,
-    library: AtomicBool,
-    last_save: AtomicU8,
+    leftover: Arc<AtomicBool>,
 }
 
 impl SecretStore {
     pub(crate) fn new(entry: keyring::Entry) -> Self {
+        let leftover = Arc::<AtomicBool>::default();
         Self {
             core: Arc::new(Mutex::new(Core {
                 base: entry,
@@ -513,12 +533,11 @@ impl SecretStore {
                 had_secrets: false,
                 cache: Map::new(),
                 read_failed: false,
+                leftover: leftover.clone(),
                 orphans: None,
             })),
             system: false,
-            playback: AtomicBool::new(false),
-            library: AtomicBool::new(false),
-            last_save: AtomicU8::new(SAVE_NONE),
+            leftover,
         }
     }
 
@@ -536,14 +555,7 @@ impl SecretStore {
         self.core.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn set_caps(&self, m: &Map<String, Value>) {
-        self.playback
-            .store(m.contains_key(OAUTH_KEY), Ordering::SeqCst);
-        self.library
-            .store(m.contains_key(COOKIE_KEY), Ordering::SeqCst);
-    }
-
-    /// Anahtar deposunu okur ve yetenekleri günceller.
+    /// Anahtar deposunu okur; ilk doğrulanmış okumada artık parçaları temizletir.
     pub(crate) fn refresh(&self) -> Map<String, Value> {
         static SWEPT: AtomicBool = AtomicBool::new(false);
         let mut core = self.lock();
@@ -556,8 +568,17 @@ impl SecretStore {
             let shared = self.core.clone();
             let _ = std::thread::Builder::new().spawn(move || Self::sweep(&shared, indices));
         }
-        self.set_caps(&m);
         m
+    }
+
+    /// Oturum kaydının bir alanı. Okunamayan depo "kayıt yok" sayılmaz.
+    fn stored(&self, key: &str) -> ProviderResult<Option<Value>> {
+        let mut core = self.lock();
+        let mut record = core.load();
+        if core.read_failed {
+            return Err(keyring_err());
+        }
+        Ok(record.remove(key))
     }
 
     fn sweep(shared: &Mutex<Core>, indices: std::ops::RangeInclusive<usize>) {
@@ -573,32 +594,6 @@ impl SecretStore {
             }
             core.clear_extras(0, std::iter::once(i));
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_session(&self) -> bool {
-        !self.refresh().is_empty()
-    }
-
-    /// Önceki yetenekleri geri yükler (iptal edilen bir istemci yenilemesinden sonra).
-    pub(crate) fn restore_caps(&self, (playback, library): (bool, bool)) {
-        self.playback.store(playback, Ordering::SeqCst);
-        self.library.store(library, Ordering::SeqCst);
-    }
-
-    pub(crate) fn caps(&self) -> (bool, bool) {
-        (
-            self.playback.load(Ordering::SeqCst),
-            self.library.load(Ordering::SeqCst),
-        )
-    }
-
-    fn reset_last_save(&self) {
-        self.last_save.store(SAVE_NONE, Ordering::SeqCst);
-    }
-
-    fn last_save(&self) -> u8 {
-        self.last_save.load(Ordering::SeqCst)
     }
 }
 
@@ -725,16 +720,24 @@ fn check_account(cookie: &Value, tv: Option<[&str; 2]>) -> ProviderResult<()> {
     Ok(())
 }
 
+fn session_unconfirmed() -> ProviderError {
+    ProviderError::new(ErrorKind::Other, SESSION_UNCONFIRMED)
+}
+
+fn login_incomplete() -> ProviderError {
+    ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı")
+}
+
 fn login_cancelled() -> ProviderError {
     ProviderError::new(ErrorKind::Auth, "giriş iptal edildi")
 }
 
-fn cookie_save_err(e: &SaveError) -> ProviderError {
+fn save_err(e: &SaveError) -> ProviderError {
     ProviderError::new(
         ErrorKind::Other,
         match e {
-            SaveError::TooLarge => "çerezler anahtar deposuna sığmadı",
-            SaveError::Failed => "çerez güvenli depoya kaydedilemedi",
+            SaveError::TooLarge => "oturum anahtar deposuna sığmadı",
+            SaveError::Failed => "oturum güvenli depoya kaydedilemedi",
             SaveError::SessionLost => SESSION_LOST,
         },
     )
@@ -747,8 +750,13 @@ fn cookie_save_err(e: &SaveError) -> ProviderError {
 struct Inner {
     path: PathBuf,
     secrets: Arc<SecretStore>,
-    /// Kapatılmış depolama hiçbir şey yazmaz; `secrets` kilidi altında değişir.
+    /// Bu deponun oturumu; bittikten sonra hiçbir şey yazılmaz.
+    life: Arc<Life>,
+    /// Henüz devreye girmemiş ya da panik sonrası yenisiyle değişmiş istemcinin deposu:
+    /// yazmaz. `secrets` kilidi altında değişir.
     closed: AtomicBool,
+    /// Kurulurken anahtar deposu okunamadı: kimliksizlik "kayıt yok" demek değildir.
+    unread: AtomicBool,
     // Hazırlanan istemci, yazım tamamlanana dek yalnız bu bellek kopyasını okur.
     snapshot: Mutex<Option<Map<String, Value>>>,
 }
@@ -784,14 +792,24 @@ fn pick(map: &mut Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
 
 impl KeyringStorage {
     pub fn new(cache_file: impl AsRef<Path>, entry: keyring::Entry) -> Self {
-        Self::with_secrets(cache_file.as_ref(), Arc::new(SecretStore::new(entry)))
+        Self::with_secrets(
+            cache_file.as_ref(),
+            Arc::new(SecretStore::new(entry)),
+            Arc::default(),
+        )
     }
 
-    pub(crate) fn with_secrets(cache_file: &Path, secrets: Arc<SecretStore>) -> Self {
+    pub(crate) fn with_secrets(
+        cache_file: &Path,
+        secrets: Arc<SecretStore>,
+        life: Arc<Life>,
+    ) -> Self {
         Self(Arc::new(Inner {
             path: cache_file.to_path_buf(),
             secrets,
+            life,
             closed: AtomicBool::new(false),
+            unread: AtomicBool::new(false),
             snapshot: Mutex::new(None),
         }))
     }
@@ -801,13 +819,18 @@ impl KeyringStorage {
         secrets: Arc<SecretStore>,
         snapshot: &Map<String, Value>,
     ) -> Self {
-        let storage = Self::with_secrets(cache_file, secrets);
+        let storage = Self::with_secrets(cache_file, secrets, Arc::default());
         storage.0.closed.store(true, Ordering::SeqCst);
         *storage.0.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot.clone());
         storage
     }
 
-    fn activate(&self) {
+    pub(crate) fn life(&self) -> &Arc<Life> {
+        &self.0.life
+    }
+
+    /// Depoyu yazmaya açar (anahtar deposu kilidi altında çağrılır).
+    pub(crate) fn activate(&self) {
         self.0
             .snapshot
             .lock()
@@ -816,20 +839,13 @@ impl KeyringStorage {
         self.0.closed.store(false, Ordering::SeqCst);
     }
 
-    /// Bu depolamanın sonraki yazmalarını durdurur (anahtar deposu kilidi altında).
+    /// Bu deponun sonraki yazmalarını durdurur (anahtar deposu kilidi altında çağrılır).
     pub(crate) fn close(&self) {
-        let _g = self.0.secrets.lock();
         self.0.closed.store(true, Ordering::SeqCst);
     }
 
-    /// Kilit altında kapatıp anahtar deposunu siler. Silme başarılıysa `true`.
-    pub(crate) fn close_and_delete(&self) -> bool {
-        let mut g = self.0.secrets.lock();
-        self.0.closed.store(true, Ordering::SeqCst);
-        let ok = g.delete();
-        drop(g);
-        self.0.secrets.set_caps(&Map::new());
-        ok
+    fn unread(&self) -> bool {
+        self.0.unread.load(Ordering::SeqCst)
     }
 
     fn write_file(&self, disk: &Map<String, Value>) {
@@ -854,37 +870,18 @@ impl CacheStorage for KeyringStorage {
         strip_retry_lock(&mut disk);
         let st = &self.0.secrets;
         let mut g = st.lock();
-        if self.0.closed.load(Ordering::SeqCst) {
+        if self.0.closed.load(Ordering::SeqCst) || self.0.life.ended() {
             return;
         }
         if !secrets.is_empty() {
-            let code = match g.save(&secrets) {
-                Ok(()) => {
-                    st.set_caps(&secrets);
-                    SAVE_OK
-                }
-                Err(SaveError::SessionLost) => {
-                    // rustypipe kendi kilitlerini tutuyor. İstemciyi burada değiştirme;
-                    // eski örneğin gecikmiş yazmalarını durdurup kaybı bildir.
-                    self.0.closed.store(true, Ordering::SeqCst);
-                    st.set_caps(&g.cache);
-                    SAVE_SESSION_LOST
-                }
-                Err(e) => {
-                    // Başarısız yazımda önceki kayıt hâlâ etkindir.
-                    st.set_caps(&g.cache);
-                    match e {
-                        SaveError::TooLarge => SAVE_TOO_LARGE,
-                        SaveError::Failed => SAVE_FAILED,
-                        SaveError::SessionLost => unreachable!(),
-                    }
-                }
-            };
-            st.last_save.store(code, Ordering::SeqCst);
+            // Diğer yazım hatalarında önceki kayıt etkin kalır. Kayıt tümden kaybolduysa oturum
+            // burada biter; rustypipe kendi kilitlerini tuttuğu için istemci sonra değişir.
+            if matches!(g.save(&secrets), Err(SaveError::SessionLost)) {
+                self.0.life.end();
+            }
         } else if g.had_secrets && !g.suppressed && !g.read_failed {
-            // Sunucu belirteci iptal etti / rustypipe attı: kayıt ve yetenekler de gitsin.
+            // Sunucu belirteci iptal etti / rustypipe attı: kayıt da gitsin.
             g.delete();
-            st.set_caps(&Map::new());
         }
         drop(g);
         self.write_file(&disk);
@@ -911,7 +908,12 @@ impl CacheStorage for KeyringStorage {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let secrets = snapshot.unwrap_or_else(|| self.0.secrets.refresh());
+        let secrets = snapshot.unwrap_or_else(|| {
+            let record = self.0.secrets.refresh();
+            let unread = record.is_empty() && self.0.secrets.lock().read_failed;
+            self.0.unread.store(unread, Ordering::SeqCst);
+            record
+        });
         for (k, v) in secrets {
             disk.insert(k, v);
         }
@@ -919,6 +921,10 @@ impl CacheStorage for KeyringStorage {
             return None;
         }
         serde_json::to_string(&Value::Object(disk)).ok()
+    }
+
+    fn session_ended(&self) -> bool {
+        self.0.life.ended()
     }
 }
 
@@ -971,10 +977,9 @@ impl YtMusic {
     /// Etkin hesap yetenekleri. `library`, kütüphane çağrısı oturum hatası verdiyse
     /// (çerez süresi doldu) yeniden içe aktarılana kadar `false` döner.
     pub fn capabilities(&self) -> AccountCaps {
-        let (playback, lib) = self.secrets.caps();
         AccountCaps {
-            authenticated_playback: playback,
-            library: lib && !self.session_expired.load(Ordering::SeqCst),
+            sign_out_pending: self.secrets.leftover.load(Ordering::SeqCst),
+            ..self.session().caps()
         }
     }
 
@@ -1037,16 +1042,23 @@ impl YtMusic {
     /// [`YtMusic::finish_login`] çağrılır. Zaten OAuth oturumu varsa hata verir.
     pub async fn begin_login(&self) -> ProviderResult<DeviceCode> {
         let _auth = self.auth_lock.lock().await;
-        if self.capabilities().authenticated_playback {
+        self.check_secure_store()?;
+        let session = self.session();
+        if session.caps().authenticated_playback {
             return Err(ProviderError::new(
                 ErrorKind::Auth,
                 "zaten giriş yapılmış; önce çıkış yap",
             ));
         }
-        let rp = self.rp_handle();
         let code = with_timeout(
             CODE_TIMEOUT,
-            self.guard(async { rp.user_auth_get_code().await.map_err(|e| login_err(&e)) }),
+            self.guard(async {
+                session
+                    .rp
+                    .user_auth_get_code()
+                    .await
+                    .map_err(|e| login_err(&e))
+            }),
         )
         .await?;
         let verification_url = validate_verification_url(&code.verification_url)?;
@@ -1055,19 +1067,12 @@ impl YtMusic {
             verification_url,
             expires_in_s: code.expires_in,
         };
-        *self
-            .login_deadline
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(crate::guard::login_deadline(
-            std::time::Instant::now(),
-            code.expires_in,
-        ));
         *self.pending_login.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(code));
         Ok(out)
     }
 
     /// Kullanıcı kodu onaylayana veya kodun süresi dolana kadar bekler; belirteç anahtar
-    /// deposuna yazılır ve yazımın bu girişe ait olduğu doğrulanır; değilse geri alınır.
+    /// deposuna yazılır.
     pub async fn finish_login(&self) -> ProviderResult<()> {
         self.finish_login_cancellable(std::future::pending()).await
     }
@@ -1077,6 +1082,57 @@ impl YtMusic {
             .map_err(|_| ProviderError::new(ErrorKind::Internal, "oturumsuz istemci hazırlanamadı"))
     }
 
+    /// Girişten önce güvenli depoyu denetler: biten oturumu bir kez bildirir, silinemeyen kaydı
+    /// yeniden siler, kurulurken okunamayan oturumu yeniden okur. Kullanıcı ancak saklanabilecek
+    /// bir giriş için tarayıcıya gönderilir.
+    pub async fn ready_to_sign_in(&self) -> ProviderResult<()> {
+        let _auth = self.auth_lock.lock().await;
+        self.check_secure_store()
+    }
+
+    /// `auth_lock` tutulurken çağrılır.
+    fn check_secure_store(&self) -> ProviderResult<()> {
+        let session = self.session();
+        if session.ended() {
+            return self.drop_lost_session();
+        }
+        {
+            let mut core = self.secrets.lock();
+            if core.suppressed {
+                core.delete();
+                if core.suppressed {
+                    return Err(session_unconfirmed());
+                }
+            }
+            core.load();
+            if core.read_failed {
+                return Err(keyring_err());
+            }
+        }
+        if session.storage.unread() {
+            let next = self
+                .build_replacement(Arc::default())
+                .map_err(|_| login_incomplete())?;
+            if next.1.unread() {
+                return Err(keyring_err());
+            }
+            self.install_session(&self.secrets.lock(), next);
+        }
+        Ok(())
+    }
+
+    /// Uzun bekleyişten sonra (`auth_lock` altında): giriş hâlâ başladığı oturumun üstüne mi?
+    fn still_current(&self, start: &Session) -> ProviderResult<()> {
+        if !self.session().same(start) {
+            // Beklerken çıkış ya da başka bir giriş yapıldı: bu giriş onu ezmez.
+            return Err(login_cancelled());
+        }
+        if start.ended() {
+            return self.drop_lost_session();
+        }
+        Ok(())
+    }
+
     /// Aygıt kodu yoklamasını kullanıcı vazgeçtiğinde durdurur. Yoklama yazmayan geçici bir
     /// istemcide çalışır: kimlik denetimi ve iptal kararı bitmeden hiçbir şey saklanmaz.
     pub async fn finish_login_cancellable(
@@ -1084,9 +1140,8 @@ impl YtMusic {
         cancel: impl std::future::Future<Output = ()>,
     ) -> ProviderResult<()> {
         let auth = self.auth_lock.lock().await;
-        if self.secrets.last_save() == SAVE_SESSION_LOST {
-            return self.drop_lost_session(self.prepare_signed_out()?);
-        }
+        let start = self.session();
+        self.still_current(&start)?;
         let code = self
             .pending_login
             .lock()
@@ -1095,31 +1150,22 @@ impl YtMusic {
             .ok_or_else(|| ProviderError::new(ErrorKind::Auth, "önce giriş başlatılmalı"))?;
         let capture = Capture::new(OAUTH_KEY);
         let rp = self.transient_client(capture.clone())?;
-        let gen_at_start = self.auth_gen.load(Ordering::SeqCst);
         drop(auth);
-        let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
-        let poll = async {
-            with_timeout(
-                wait,
-                self.guard(async {
-                    rp.user_auth_wait_for_login(&code)
-                        .await
-                        .map_err(|e| login_err(&e))
-                }),
-            )
-            .await?;
-            capture
-                .get()
-                .ok_or_else(|| ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı"))
-        };
-        let result = self.complete_code_login(gen_at_start, poll, cancel).await;
-        if result.is_err() && capture.get().is_some() {
+        tokio::pin!(cancel);
+        let polled = with_timeout(
+            Duration::from_secs(u64::from(code.expires_in) + 5),
+            self.guard(poll_code(
+                code.interval,
+                || rp.user_auth_login(&code),
+                cancel.as_mut(),
+            )),
+        )
+        .await
+        .and_then(|()| capture.get().ok_or_else(login_incomplete));
+        let result = self.complete_code_login(&start, polled, cancel).await;
+        if result.is_err() && crate::guard::auth_caps(&rp).0 {
             // Belirteç saklanmadı; sunucuda da iptali dene.
-            let _ = tokio::time::timeout(
-                REVOKE_TIMEOUT,
-                self.guard(async { rp.user_auth_logout().await.map_err(|e| login_err(&e)) }),
-            )
-            .await;
+            self.revoke(&rp).await;
         }
         result
     }
@@ -1127,48 +1173,23 @@ impl YtMusic {
     /// Yoklamanın verdiği belirteci denetler ve ancak sonra kalıcılaştırır.
     async fn complete_code_login(
         &self,
-        gen_at_start: u64,
-        poll: impl std::future::Future<Output = ProviderResult<Value>>,
-        cancel: impl std::future::Future<Output = ()>,
+        start: &Session,
+        polled: ProviderResult<Value>,
+        mut cancel: Pin<&mut impl std::future::Future<Output = ()>>,
     ) -> ProviderResult<()> {
-        tokio::pin!(cancel);
-        let polled = tokio::select! {
-            biased;
-            _ = &mut cancel => None,
-            res = poll => Some(res),
-        };
-        // Bekleme boyunca yenilemeyi `pending_login` engeller (kullanıcı dakikalarca
-        // onaylayabilir; kilit bu sürede tutulmaz). Sonrası kilit altında.
+        // Kilit yoklama boyunca tutulmaz: kullanıcı dakikalarca onaylayabilir.
         let _auth = self.auth_lock.lock().await;
-        if self.auth_gen.load(Ordering::SeqCst) != gen_at_start {
-            // Beklerken çıkış yapıldı: bu giriş oturumu geri getirmez.
-            return Err(login_cancelled());
+        self.still_current(start)?;
+        // Geçici ağ ve iç hatalarda kod tekrar kullanılabilir.
+        if !matches!(&polled, Err(e) if matches!(e.kind, ErrorKind::Network | ErrorKind::Internal))
+        {
+            self.forget_code();
         }
-        let forget_code = || {
-            self.pending_login
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-        };
-        let token = match polled {
-            Some(Ok(token)) => token,
-            Some(Err(e)) => {
-                // Geçici ağ ve iç hatalarda kod tekrar kullanılabilir.
-                if !matches!(e.kind, ErrorKind::Network | ErrorKind::Internal) {
-                    forget_code();
-                }
-                return Err(e);
-            }
-            None => {
-                forget_code();
-                return Err(login_cancelled());
-            }
-        };
-        forget_code();
-        // Süresi dolmuş, arayüzde görünmeyen web oturumu girişi engellemez; kayıttan çıkar.
-        let expired = self.session_expired.load(Ordering::SeqCst);
-        let cookie = self.secrets.lock().load().remove(COOKIE_KEY);
-        if let Some(cookie) = cookie.filter(|_| !expired) {
+        let token = polled?;
+        // Süresi dolmuş, arayüzde görünmeyen web oturumu girişi engellemez (`persist` onu
+        // kayıttan çıkarır).
+        let cookie = self.secrets.stored(COOKIE_KEY)?;
+        if let Some(cookie) = cookie.filter(|_| start.caps().library) {
             tokio::select! {
                 biased;
                 _ = &mut cancel => return Err(login_cancelled()),
@@ -1181,92 +1202,81 @@ impl YtMusic {
             _ = &mut cancel => return Err(login_cancelled()),
             _ = std::future::ready(()) => {}
         }
-        self.persist_token(token, expired)
+        self.persist(start, OAUTH_KEY, token, || true)
     }
 
-    /// Onaylanmış belirteci güvenli depoya yazar ve istemciyi oradan kurar (`auth_lock`
-    /// tutulurken). `drop_cookie`: süresi dolmuş web oturumu kayıttan çıkar.
-    fn persist_token(&self, token: Value, drop_cookie: bool) -> ProviderResult<()> {
-        let failed = || ProviderError::new(ErrorKind::Other, "oturum güvenli depoya kaydedilemedi");
-        if self.secrets.last_save() == SAVE_SESSION_LOST {
-            return self.drop_lost_session(self.prepare_signed_out()?);
-        }
-        let old = self
-            .storage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let mut core = self.secrets.lock();
-        let mut next = core.load();
-        if core.read_failed {
-            return Err(failed());
-        }
-        if drop_cookie {
-            next.remove(COOKIE_KEY);
-        }
-        let fallback = self.prepare_signed_out()?;
-        next.insert(OAUTH_KEY.to_string(), token);
-        let replacement = self
-            .prepare_rustypipe(&next)
-            .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı"))?;
-        if !crate::guard::auth_caps(&replacement.0).0 {
-            return Err(ProviderError::new(
-                ErrorKind::Internal,
-                "giriş tamamlanamadı",
-            ));
-        }
-        match core.save(&next) {
-            Ok(()) => {}
-            Err(SaveError::SessionLost) => {
-                drop(core);
-                return self.drop_lost_session(fallback);
-            }
-            Err(_) => return Err(failed()),
-        }
-        old.0.closed.store(true, Ordering::SeqCst);
-        let (client, storage) = replacement;
-        storage.activate();
-        self.secrets.set_caps(&core.cache);
-        self.secrets.reset_last_save();
-        drop(core);
-        self.install_rustypipe(client, storage);
-        self.clear_session_state();
-        if drop_cookie {
-            self.session_expired.store(false, Ordering::SeqCst);
-        }
-        Ok(())
-    }
-
-    /// Kayıt kaybolduysa (`auth_lock` altında) oturumsuz istemciye geçer ve bunu bildirir.
-    fn drop_lost_session(
-        &self,
-        fallback: (rustypipe::client::RustyPipe, KeyringStorage),
-    ) -> ProviderResult<()> {
-        let old = self
-            .storage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let core = self.secrets.lock();
-        let unconfirmed = core.suppressed;
-        old.0.closed.store(true, Ordering::SeqCst);
+    fn forget_code(&self) {
         self.pending_login
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        self.auth_gen.fetch_add(1, Ordering::SeqCst);
-        self.secrets.set_caps(&Map::new());
-        let (client, storage) = fallback;
-        storage.activate();
-        self.secrets.reset_last_save();
-        drop(core);
-        self.install_rustypipe(client, storage);
-        self.clear_session_state();
-        self.forget_replaced_clients();
-        if unconfirmed {
-            return Err(ProviderError::new(ErrorKind::Other, SESSION_UNCONFIRMED));
+    }
+
+    /// Denetlenmiş girişi güvenli depoya yazar ve yeni oturumu oradan kurar (`auth_lock`
+    /// tutulurken). `commit`: yazmadan hemen önceki son iptal kararı.
+    fn persist(
+        &self,
+        start: &Session,
+        key: &str,
+        value: Value,
+        commit: impl FnOnce() -> bool,
+    ) -> ProviderResult<()> {
+        let visible = start.caps();
+        let mut core = self.secrets.lock();
+        // Depo kilidi altında: süren bir yazım oturumu bundan sonra düşüremez.
+        if start.ended() {
+            drop(core);
+            return self.drop_lost_session();
         }
-        Err(cookie_save_err(&SaveError::SessionLost))
+        let mut next = core.load();
+        if core.suppressed {
+            return Err(session_unconfirmed());
+        }
+        if core.read_failed {
+            return Err(keyring_err());
+        }
+        // Süresi dolmuş (arayüzde görünmeyen) oturum yeni girişe karışmaz.
+        if !visible.authenticated_playback {
+            next.remove(OAUTH_KEY);
+        }
+        if !visible.library {
+            next.remove(COOKIE_KEY);
+        }
+        next.insert(key.to_string(), value);
+        let replacement = self
+            .prepare_rustypipe(&next)
+            .map_err(|_| login_incomplete())?;
+        let caps = crate::guard::auth_caps(&replacement.0);
+        if caps.0 != next.contains_key(OAUTH_KEY) || caps.1 != next.contains_key(COOKIE_KEY) {
+            return Err(login_incomplete());
+        }
+        if !commit() {
+            return Err(login_cancelled());
+        }
+        match core.save(&next) {
+            Ok(()) => self.install_session(&core, replacement),
+            Err(SaveError::SessionLost) => {
+                start.end();
+                drop(core);
+                return self.drop_lost_session();
+            }
+            Err(e) => return Err(save_err(&e)),
+        }
+        Ok(())
+    }
+
+    /// Kaydı kaybolmuş (bitmiş) oturumun yerine oturumsuz istemciyi kurar ve kaybı bildirir
+    /// (`auth_lock` altında). İstemci hazırlanamazsa oturum yine bitmiştir; kayıp bir sonraki
+    /// denemede bildirilir.
+    fn drop_lost_session(&self) -> ProviderResult<()> {
+        let next = self.prepare_signed_out()?;
+        let core = self.secrets.lock();
+        self.install_session(&core, next);
+        Err(if core.suppressed {
+            session_unconfirmed()
+        } else {
+            save_err(&SaveError::SessionLost)
+        })
     }
 
     /// Kütüphane için çerez içe aktarır: Netscape `cookies.txt` ya da ham `Cookie`
@@ -1275,6 +1285,7 @@ impl YtMusic {
     /// başlamadan vazgeçilirse hiçbir şey saklanmaz; var olan oturumlar olduğu gibi kalır.
     pub async fn import_cookie(&self, text: &str, gate: &CommitGate) -> ProviderResult<()> {
         let header = filter_cookies(text)?;
+        self.ready_to_sign_in().await?;
         self.store_cookie(gate, self.validate_cookie(header)).await
     }
 
@@ -1292,9 +1303,7 @@ impl YtMusic {
             }),
         )
         .await?;
-        capture
-            .get()
-            .ok_or_else(|| cookie_save_err(&SaveError::Failed))
+        capture.get().ok_or_else(|| save_err(&SaveError::Failed))
     }
 
     /// Yalnız belleğe yazan, ana oturumdan bağımsız bir örnek.
@@ -1315,7 +1324,7 @@ impl YtMusic {
         validate: impl std::future::Future<Output = ProviderResult<Value>>,
     ) -> ProviderResult<()> {
         // Doğrulama ayrı bir istemcide çalışır. İptal, ağ yanıtını beklemeden onu düşürür.
-        let generation = self.auth_gen.load(Ordering::SeqCst);
+        let start = self.session();
         let cookie = tokio::select! {
             biased;
             _ = gate.1.notified() => return Err(login_cancelled()),
@@ -1326,190 +1335,181 @@ impl YtMusic {
             _ = gate.1.notified() => return Err(login_cancelled()),
             lock = self.auth_lock.lock() => lock,
         };
-        if generation != self.auth_gen.load(Ordering::SeqCst) {
-            return Err(login_cancelled());
-        }
-        let token = self.secrets.lock().load().remove(OAUTH_KEY);
-        if let Some(token) = token {
+        self.still_current(&start)?;
+        let token = self.secrets.stored(OAUTH_KEY)?;
+        if let Some(token) = token.filter(|_| start.caps().authenticated_playback) {
             tokio::select! {
                 biased;
                 _ = gate.1.notified() => return Err(login_cancelled()),
                 result = self.compare_accounts(&cookie, &token) => result?,
             }
         }
-        self.persist_cookie(cookie, gate)?;
-        self.session_expired.store(false, Ordering::SeqCst);
-        Ok(())
+        // İptal denetimi ile yazma arasında boşluk yoktur: `gate.commit` tek adımdır.
+        self.persist(&start, COOKIE_KEY, cookie, || gate.commit())
     }
 
-    /// Doğrulanmış çerezi güvenli depoya yazar ve istemciyi oradan yeniden kurar (`auth_lock`
-    /// tutulurken). İptal denetimi ile yazma arasında boşluk yoktur: `gate.commit` tek adımdır.
-    fn persist_cookie(&self, cookie: Value, gate: &CommitGate) -> ProviderResult<()> {
-        let old = self
-            .storage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let mut core = self.secrets.lock();
-        if self.secrets.last_save() == SAVE_SESSION_LOST {
-            drop(core);
-            return self.drop_lost_session(self.prepare_signed_out()?);
-        }
-        let mut next = core.load();
-        if core.read_failed {
-            return Err(cookie_save_err(&SaveError::Failed));
-        }
-        let prepare = |snapshot: &Map<String, Value>| {
-            self.prepare_rustypipe(snapshot)
-                .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş tamamlanamadı"))
-        };
-        // Ana girdi kaybolup geri yüklenemezse de hatasız geçiş için
-        // çıkış istemcisini önceden hazırla.
-        let fallback = prepare(&Map::new())?;
-        next.insert(COOKIE_KEY.to_string(), cookie);
-        let replacement = prepare(&next)?;
-        let caps = crate::guard::auth_caps(&replacement.0);
-        if !caps.1 || (next.contains_key(OAUTH_KEY) && !caps.0) {
-            return Err(ProviderError::new(
-                ErrorKind::Internal,
-                "giriş tamamlanamadı",
-            ));
-        }
-        if !gate.commit() {
-            return Err(login_cancelled());
-        }
-        let (client, storage, result) = match core.save(&next) {
-            Ok(()) => (replacement.0, replacement.1, Ok(())),
-            Err(SaveError::SessionLost) => {
-                let (client, storage) = fallback;
-                (
-                    client,
-                    storage,
-                    Err(cookie_save_err(&SaveError::SessionLost)),
-                )
-            }
-            Err(e) => return Err(cookie_save_err(&e)),
-        };
-        old.0.closed.store(true, Ordering::SeqCst);
-        storage.activate();
-        self.secrets.set_caps(&core.cache);
-        drop(core);
-        self.install_rustypipe(client, storage);
-        self.clear_session_state();
-        result
-    }
-
-    /// Oturumu kapatır: OAuth belirteci VE çerez anahtar deposundan silinir, bellekteki
-    /// rustypipe örneği belirteçsiz yenisiyle değiştirilir, ziyaretçi verisi ve düğüm
-    /// hafızası temizlenir, belirteç sunucuda en iyi çabayla iptal edilir. Anahtar
-    /// deposu silinemezse `Err` döner. Ana girdi kaldıysa gizli veri bastırılır. Uygulama
-    /// ayrıca `Store::cache_clear()` çağırmalıdır.
+    /// Oturumu kapatır. Önce yerel: oturum biter (süren işlerin kopyaları dahil kimse
+    /// belirteci/çerezi kullanamaz), kayıt anahtar deposundan silinir, oturumsuz istemci
+    /// kurulur. Sonra belirteç sunucuda en iyi çabayla iptal edilir. `Internal` dışındaki
+    /// hatalarda yerel oturum kapanmıştır; ileti neyin kaldığını söyler. Uygulama ayrıca
+    /// `Store::cache_clear()` çağırmalıdır.
     pub async fn logout(&self) -> ProviderResult<()> {
-        let _auth = self.auth_lock.lock().await;
-        let (client, storage) = self.prepare_signed_out()?;
-        self.auth_gen.fetch_add(1, Ordering::SeqCst);
-        self.pending_login
+        let auth = self.auth_lock.lock().await;
+        let next = self.prepare_signed_out()?;
+        let old = self.session();
+        let (cleared, unconfirmed) = {
+            let mut core = self.secrets.lock();
+            old.end();
+            let cleared = core.delete();
+            self.install_session(&core, next);
+            (cleared, core.suppressed)
+        };
+        drop(auth);
+        let revoked = self.revoke(&old.rp).await;
+        if unconfirmed {
+            Err(session_unconfirmed())
+        } else if !cleared {
+            Err(ProviderError::new(ErrorKind::Other, SESSION_RESIDUE))
+        } else if !revoked {
+            Err(ProviderError::new(ErrorKind::Other, REVOKE_FAILED))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Belirteci sunucuda iptal eder; belirteç yoksa yapacak iş de yoktur (`true`).
+    #[cfg(not(test))]
+    async fn revoke(&self, rp: &rustypipe::client::RustyPipe) -> bool {
+        let revoke = self.guard(async {
+            match rp.user_auth_logout().await {
+                Ok(()) | Err(RpError::Auth(AuthError::NoLogin)) => Ok(()),
+                Err(e) => Err(login_err(&e)),
+            }
+        });
+        matches!(
+            tokio::time::timeout(REVOKE_TIMEOUT, revoke).await,
+            Ok(Ok(()))
+        )
+    }
+
+    /// Testler ağa çıkmaz: yanıtı (varsa) test verir.
+    #[cfg(test)]
+    async fn revoke(&self, _rp: &rustypipe::client::RustyPipe) -> bool {
+        let reply = self
+            .revoke_reply
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        let old = self.rp_handle();
-        // Sunucuda iptal en iyi çabayla; başarısızlık yerel çıkışı engellemez.
-        let _ = tokio::time::timeout(
-            REVOKE_TIMEOUT,
-            self.guard(async { old.user_auth_logout().await.map_err(|e| login_err(&e)) }),
-        )
-        .await;
-        let deleted = self
-            .storage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .close_and_delete();
-        self.secrets.reset_last_save();
-        storage.activate();
-        self.install_rustypipe(client, storage);
-        // Sunucu iptali başarısız olsa da eski örneği tutan görevler kimliksiz kalsın.
-        self.forget_replaced_clients();
-        self.session_expired.store(false, Ordering::SeqCst);
-        self.clear_session_state();
-        if self.secrets.lock().suppressed {
-            Err(ProviderError::new(ErrorKind::Other, SESSION_UNCONFIRMED))
-        } else if deleted {
-            Ok(())
-        } else {
-            Err(ProviderError::new(
-                ErrorKind::Other,
-                "çıkış tamamlanamadı: anahtar deposu girdisi silinemedi",
-            ))
-        }
-    }
-
-    /// `session`: işin başladığı oturum nesli. Çıkıştan önce başlamış bir işin hatası,
-    /// sonradan açılan oturumu süresi dolmuş saymaz.
-    pub(crate) fn mark_library_err(&self, session: u64, e: &ProviderError) {
-        if e.kind == ErrorKind::Auth && self.check_session(session).is_ok() {
-            self.session_expired.store(true, Ordering::SeqCst);
+        match reply {
+            Some(reply) => reply.await.unwrap_or(false),
+            None => true,
         }
     }
 
     /// Beğenilen şarkılar. TV oturumunda şarkı listesi yoksa beğenilen videolar döner.
     pub async fn liked_tracks(&self) -> ProviderResult<Playlist> {
-        let caps = self.capabilities();
+        self.liked_tracks_in(&self.session()).await
+    }
+
+    pub(crate) async fn liked_tracks_in(&self, session: &Session) -> ProviderResult<Playlist> {
+        let caps = session.caps();
         if !caps.library {
             return if caps.authenticated_playback {
-                self.tv_account_playlist("LM", LIBRARY_LIMIT, |_| {})
+                self.tv_account_playlist(session, "LM", LIBRARY_LIMIT, |_| {})
                     .await
                     .map(|result| result.playlist)
             } else {
                 Err(no_library())
             };
         }
-        let session = self.session_generation();
-        let q = self.query().authenticated();
-        let r = with_timeout(
-            LIBRARY_TIMEOUT,
-            self.guard(async {
-                let mut p = q.music_liked_tracks().await.map_err(|e| library_err(&e))?;
-                let _ = p.tracks.extend_limit(&q, LIBRARY_LIMIT).await;
-                Ok(map_music_playlist(&p, &p.tracks.items))
-            }),
-        )
-        .await;
-        self.check_session(session)?;
-        if let Err(e) = &r {
-            self.mark_library_err(session, e);
-        }
-        r
+        let q = session.rp.query().authenticated();
+        self.library_call(session, async {
+            let mut p = q.music_liked_tracks().await.map_err(|e| library_err(&e))?;
+            let _ = p.tracks.extend_limit(&q, LIBRARY_LIMIT).await;
+            Ok(map_music_playlist(&p, &p.tracks.items))
+        })
+        .await
     }
 
     /// Kütüphanedeki kayıtlı çalma listeleri (salt okunur).
     pub async fn library_playlists(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        let caps = self.capabilities();
+        self.library_playlists_in(&self.session()).await
+    }
+
+    pub(crate) async fn library_playlists_in(
+        &self,
+        session: &Session,
+    ) -> ProviderResult<Vec<PlaylistSummary>> {
+        let caps = session.caps();
         if !caps.library {
             return if caps.authenticated_playback {
-                self.tv_library_playlists().await
+                self.tv_library_playlists(session).await
             } else {
                 Err(no_library())
             };
         }
-        let session = self.session_generation();
-        let q = self.query().authenticated();
-        let r = with_timeout(
-            LIBRARY_TIMEOUT,
-            self.guard(async {
-                let mut p = q
-                    .music_saved_playlists()
-                    .await
-                    .map_err(|e| library_err(&e))?;
-                let _ = p.extend_limit(&q, LIBRARY_LIMIT).await;
-                Ok(p.items.iter().map(map_playlist_item).collect())
-            }),
-        )
-        .await;
-        self.check_session(session)?;
-        if let Err(e) = &r {
-            self.mark_library_err(session, e);
+        let q = session.rp.query().authenticated();
+        self.library_call(session, async {
+            let mut p = q
+                .music_saved_playlists()
+                .await
+                .map_err(|e| library_err(&e))?;
+            let _ = p.extend_limit(&q, LIBRARY_LIMIT).await;
+            Ok(p.items.iter().map(map_playlist_item).collect())
+        })
+        .await
+    }
+
+    /// Web oturumuyla tek bir kütüphane işi: sonuç ancak oturum hâlâ sürüyorsa kabul edilir.
+    async fn library_call<T>(
+        &self,
+        session: &Session,
+        call: impl std::future::Future<Output = ProviderResult<T>>,
+    ) -> ProviderResult<T> {
+        session.settle(with_timeout(LIBRARY_TIMEOUT, self.guard(call)).await)
+    }
+}
+
+/// Kodu onaylanana kadar yoklar. İptal beklerken hemen etkilidir; süren istek ise (en çok
+/// `REVOKE_TIMEOUT`) sonuna kadar beklenir: verilmiş bir belirteç sunucuda iptal edilebilsin.
+/// Aralık RFC 8628'e göre: bildirilmemişse 5 sn, her `slow_down` yanıtında 5 sn daha.
+async fn poll_code<F>(
+    interval: u32,
+    mut attempt: impl FnMut() -> F,
+    mut cancel: Pin<&mut impl std::future::Future<Output = ()>>,
+) -> ProviderResult<()>
+where
+    F: std::future::Future<Output = Result<bool, RpError>>,
+{
+    const STEP: Duration = Duration::from_secs(5);
+    let mut wait = match interval {
+        0 => STEP,
+        s => Duration::from_secs(u64::from(s)),
+    };
+    let mut pause = Duration::ZERO;
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut cancel => return Err(login_cancelled()),
+            _ = tokio::time::sleep(pause) => {}
         }
-        r
+        let request = attempt();
+        tokio::pin!(request);
+        let result = tokio::select! {
+            biased;
+            result = &mut request => result,
+            _ = &mut cancel => {
+                let _ = tokio::time::timeout(REVOKE_TIMEOUT, request).await;
+                return Err(login_cancelled());
+            }
+        };
+        match result {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(RpError::Auth(AuthError::SlowDown)) => wait += STEP,
+            Err(e) => return Err(login_err(&e)),
+        }
+        pause = wait;
     }
 }
 
@@ -1589,9 +1589,59 @@ mod tests {
         cancel: impl std::future::Future<Output = ()>,
     ) -> ProviderResult<()> {
         set_pending_code(yt);
-        let generation = yt.session_generation();
-        yt.complete_code_login(generation, async { Ok(token()) }, cancel)
+        yt.complete_code_login(&yt.session(), Ok(token()), std::pin::pin!(cancel))
             .await
+    }
+
+    async fn web_login(yt: &YtMusic, value: &str) -> ProviderResult<()> {
+        yt.store_cookie(&CommitGate::default(), async { Ok(validated(value)) })
+            .await
+    }
+
+    /// (kod, web) oturumu.
+    fn caps(yt: &YtMusic) -> (bool, bool) {
+        let caps = yt.capabilities();
+        (caps.authenticated_playback, caps.library)
+    }
+
+    thread_local! {
+        static CRASH_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Sayaç bitince "süreç ölür": o değişiklik ve sonrası hiç yapılmaz.
+    pub(super) fn crash_point() {
+        CRASH_AFTER.with(|c| match c.get() {
+            Some(0) => panic!("süreç öldü"),
+            Some(n) => c.set(Some(n - 1)),
+            None => {}
+        });
+    }
+
+    /// `n` anahtar deposu değişikliğinden sonra ölen süreçte `call`; `true`: süreç öldü.
+    async fn crashing<T>(n: usize, call: impl std::future::Future<Output = T>) -> bool {
+        CRASH_AFTER.with(|c| c.set(Some(n)));
+        let crashed = crate::guard::catch_panic(call).await.is_err();
+        CRASH_AFTER.with(|c| c.set(None));
+        crashed
+    }
+
+    /// Yeni süreç: yalnız anahtar deposu kalır. Açılış okuması ve artık temizliği yapılır;
+    /// kayıt ve temizlikten sonra etkin olmayan kümelerde kalan parça sayısı döner.
+    fn restart(yt: &YtMusic) -> (Map<String, Value>, usize) {
+        let mut core = yt.secrets.lock();
+        core.suppressed = false;
+        core.had_secrets = false;
+        core.fail_base_deletes = false;
+        core.cache.clear();
+        let record = core.load();
+        let orphans = core.orphans.clone().unwrap();
+        drop(core);
+        SecretStore::sweep(&yt.secrets.core, orphans.clone());
+        let mut core = yt.secrets.lock();
+        let left = orphans
+            .filter(|i| core.extra(*i).unwrap().get_secret().is_ok())
+            .count();
+        (record, left)
     }
 
     fn raw_secret(yt: &YtMusic) -> Vec<u8> {
@@ -1599,11 +1649,7 @@ mod tests {
     }
 
     fn assert_web_only(yt: &YtMusic) {
-        assert_eq!(yt.secrets.caps(), (false, true));
-        assert_eq!(
-            crate::guard::auth_caps(&yt.rp_handle()),
-            crate::guard::AuthCaps(false, true)
-        );
+        assert_eq!(caps(yt), (false, true));
     }
 
     #[test]
@@ -1629,28 +1675,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn code_login_persists_only_after_the_account_check() {
+    async fn code_login_adds_the_token_to_the_web_session() {
         let (_dir, yt) = yt_with(WEB);
-        let before = raw_secret(&yt);
         tv_reply(&yt, "600||123");
-        set_pending_code(&yt);
-        let generation = yt.session_generation();
-        yt.complete_code_login(
-            generation,
-            async {
-                assert_eq!(raw_secret(&yt), before, "yoklama sürerken yazım yok");
-                Ok(token())
-            },
-            std::future::pending(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(yt.secrets.caps(), (true, true));
-        assert!(yt.secrets.refresh().contains_key(OAUTH_KEY));
-        assert_eq!(
-            crate::guard::auth_caps(&yt.rp_handle()),
-            crate::guard::AuthCaps(true, true)
-        );
+        code_login(&yt, std::future::pending()).await.unwrap();
+        assert_eq!(caps(&yt), (true, true));
+        let record = yt.secrets.refresh();
+        assert!(record.contains_key(OAUTH_KEY) && record.contains_key(COOKIE_KEY));
         assert!(yt.pending_login.lock().unwrap().is_none());
     }
 
@@ -1658,7 +1689,7 @@ mod tests {
     async fn code_login_mismatch_or_late_cancel_writes_nothing() {
         let (_dir, yt) = yt_with(WEB);
         let before = raw_secret(&yt);
-        let old = yt.storage.lock().unwrap().clone();
+        let old = yt.session();
         tv_reply(&yt, "600||456");
         let err = code_login(&yt, std::future::pending()).await.unwrap_err();
         assert_eq!(err.message, ACCOUNT_MISMATCH);
@@ -1666,25 +1697,10 @@ mod tests {
 
         // Belirteç alındıktan sonra, saklanmadan önce gelen iptal.
         tv_reply(&yt, "600||123");
-        set_pending_code(&yt);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let generation = yt.session_generation();
-        let err = yt
-            .complete_code_login(
-                generation,
-                async {
-                    tx.send(()).unwrap();
-                    Ok(token())
-                },
-                async {
-                    rx.await.unwrap();
-                },
-            )
-            .await
-            .unwrap_err();
+        let err = code_login(&yt, std::future::ready(())).await.unwrap_err();
         assert_eq!(err, login_cancelled());
         assert_eq!(raw_secret(&yt), before);
-        assert!(!old.0.closed.load(Ordering::SeqCst));
+        assert!(!old.ended());
         assert_web_only(&yt);
     }
 
@@ -1692,12 +1708,12 @@ mod tests {
     async fn an_expired_web_cookie_never_blocks_and_leaves_the_record() {
         let (_dir, yt) = yt_with(WEB);
         tv_reply(&yt, "600||456");
-        yt.session_expired.store(true, Ordering::SeqCst);
+        expire(&yt.session());
+        assert_eq!(caps(&yt), (false, false));
         code_login(&yt, std::future::pending()).await.unwrap();
         let record = yt.secrets.refresh();
         assert!(record.contains_key(OAUTH_KEY) && !record.contains_key(COOKIE_KEY));
-        assert_eq!(yt.secrets.caps(), (true, false));
-        assert!(!yt.session_expired.load(Ordering::SeqCst));
+        assert_eq!(caps(&yt), (true, false));
     }
 
     #[tokio::test]
@@ -1716,7 +1732,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.message, ACCOUNT_MISMATCH);
         assert_eq!(raw_secret(&yt), before);
-        assert_eq!(yt.secrets.caps(), (true, false));
+        assert_eq!(caps(&yt), (true, false));
         // Belirsiz biçim engellemez.
         tv_reply(&yt, "456||");
         yt.store_cookie(&CommitGate::default(), async { Ok(cookie()) })
@@ -1730,22 +1746,17 @@ mod tests {
         let (_dir, yt) = yt_with(WEB);
         let before = raw_secret(&yt);
         set_pending_code(&yt);
-        let generation = yt.session_generation();
         let network = ProviderError::new(ErrorKind::Network, "ağ hatası");
         let err = yt
-            .complete_code_login(generation, async { Err(network) }, std::future::pending())
+            .complete_code_login(
+                &yt.session(),
+                Err(network),
+                std::pin::pin!(std::future::pending()),
+            )
             .await
             .unwrap_err();
         assert_eq!(err.kind, ErrorKind::Network);
         assert!(yt.pending_login.lock().unwrap().is_some());
-
-        // Her iptal yoklaması hatayı yeniler; son okuma (yazımdan önceki) da başarısız olur.
-        let unreadable = std::future::poll_fn(|_| {
-            fail_next_base_read(&yt);
-            std::task::Poll::Pending
-        });
-        assert!(code_login(&yt, unreadable).await.is_err());
-        assert_eq!(raw_secret(&yt), before);
 
         yt.fail_prepare.store(true, Ordering::SeqCst);
         assert!(code_login(&yt, std::future::pending()).await.is_err());
@@ -1764,35 +1775,329 @@ mod tests {
         assert_eq!(yt.capabilities(), AccountCaps::default());
     }
 
-    #[tokio::test]
-    async fn logout_disarms_clients_that_running_work_still_holds() {
-        let (_dir, yt) = yt_with(WEB);
-        let session = yt.session_generation();
-        let replaced = yt.rp_handle();
-        yt.store_cookie(&CommitGate::default(), async { Ok(validated("yeni")) })
-            .await
-            .unwrap();
-        let current = yt.rp_handle();
-        let web = rustypipe::client::ClientType::Desktop;
-        assert!(replaced.query().auth_enabled(web) && current.query().auth_enabled(web));
-        yt.logout().await.unwrap();
-        assert!(!replaced.query().auth_enabled(web) && !current.query().auth_enabled(web));
-        assert!(yt.check_session(session).is_err());
+    fn expire(session: &Session) {
+        let error = ProviderError::new(ErrorKind::Auth, "oturum geçersiz");
+        assert!(session.settle::<()>(Err(error)).is_err());
     }
 
     #[tokio::test]
-    async fn a_job_from_before_sign_out_cannot_expire_the_next_session() {
+    async fn logout_disarms_clients_that_running_work_still_holds() {
         let (_dir, yt) = yt_with(WEB);
-        let stale = yt.session_generation();
+        // Panik sonrası yenileme oturumu değiştirmez: süren iş kesilmez.
+        let before_rebuild = yt.session();
+        yt.on_panic(std::time::Instant::now());
+        assert_eq!(yt.client_rebuilds(), 1);
+        before_rebuild.check().unwrap();
+        assert!(before_rebuild.caps().library);
+        // Yenilenmiş istemcinin eskisi artık depoya yazamaz.
+        before_rebuild.storage.write(TOKEN);
+        assert_eq!(caps(&yt), (false, true));
+        assert_eq!(stored_cookie(&yt), "SAPISID=eski");
+
+        let rebuilt = yt.session();
         yt.logout().await.unwrap();
-        yt.store_cookie(&CommitGate::default(), async { Ok(validated("yeni")) })
+        for held in [before_rebuild, rebuilt] {
+            assert!(held.check().is_err());
+            assert_eq!(held.caps(), AccountCaps::default());
+        }
+    }
+
+    /// Bitmiş web oturumunun sayfası çıkıştan sonra gelir: veri de hatası da kullanılmaz.
+    #[tokio::test]
+    async fn a_result_that_arrives_after_sign_out_is_dropped() {
+        for late in [Ok("gizli"), Err(ProviderError::new(ErrorKind::Auth, "x"))] {
+            let (_dir, yt) = yt_with(WEB);
+            let session = yt.session();
+            let result = yt
+                .library_call(&session, async {
+                    yt.logout().await.unwrap();
+                    web_login(&yt, "yeni").await.unwrap();
+                    late
+                })
+                .await;
+            assert_eq!(result.unwrap_err().message, "oturum değişti");
+            assert_eq!(caps(&yt), (false, true), "yeni oturum sürer");
+        }
+    }
+
+    /// Sunucu iptali sürerken yerel çıkış bitmiştir: başka hesapla giriş hemen yapılabilir.
+    #[tokio::test]
+    async fn another_account_can_sign_in_while_the_revoke_is_pending() {
+        let (_dir, yt) = yt_with(BOTH);
+        let old = yt.session();
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        *yt.revoke_reply.lock().unwrap() = Some(wait);
+        let (result, ()) = tokio::join!(yt.logout(), async {
+            assert_eq!(caps(&yt), (false, false));
+            assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
+            web_login(&yt, "yeni").await.unwrap();
+            // Eski oturumun geç hatası, geç yazımı.
+            expire(&old);
+            old.storage.write(BOTH);
+            reply.send(false).unwrap();
+        });
+        assert_eq!(result.unwrap_err().message, REVOKE_FAILED);
+        assert_eq!(caps(&yt), (false, true));
+        assert_eq!(stored_cookie(&yt), "SAPISID=yeni");
+        assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
+    }
+
+    /// Uygulama sunucu iptali sürerken kapanırsa yerel oturum yine silinmiştir.
+    #[tokio::test]
+    async fn closing_during_the_revoke_leaves_no_session_behind() {
+        let (_dir, yt) = yt_with(BOTH);
+        let (_reply, wait) = tokio::sync::oneshot::channel();
+        *yt.revoke_reply.lock().unwrap() = Some(wait);
+        let logout = tokio::time::timeout(Duration::from_millis(20), yt.logout());
+        assert!(logout.await.is_err());
+        assert_eq!(restart(&yt), (Map::new(), 0));
+    }
+
+    #[tokio::test]
+    async fn a_token_refresh_in_flight_at_sign_out_is_discarded() {
+        let expired = TOKEN.replace("2030", "2020");
+        let (_dir, yt) = yt_with(&expired);
+        let old = yt.session();
+        let result = old
+            .rp
+            .user_auth_access_token_with(|refresh| {
+                let yt = &yt;
+                async move {
+                    assert_eq!(refresh, "r");
+                    yt.logout().await.unwrap();
+                    web_login(yt, "yeni").await.unwrap();
+                    Ok(serde_json::from_value(token()).unwrap())
+                }
+            })
+            .await;
+        assert!(result.is_err());
+        assert!(old.rp.user_auth_access_token().await.is_err());
+        assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
+        assert_eq!(stored_cookie(&yt), "SAPISID=yeni");
+        assert_eq!(caps(&yt), (false, true));
+    }
+
+    #[tokio::test]
+    async fn a_token_refresh_in_a_live_session_is_stored() {
+        let (_dir, yt) = yt_with(&TOKEN.replace("2030", "2020"));
+        let access = yt
+            .session()
+            .rp
+            .user_auth_access_token_with(|_| async { Ok(serde_json::from_value(token()).unwrap()) })
             .await
             .unwrap();
-        let error = ProviderError::new(ErrorKind::Auth, "oturum geçersiz");
-        yt.mark_library_err(stale, &error);
-        assert!(!yt.session_expired.load(Ordering::SeqCst));
-        yt.mark_library_err(yt.session_generation(), &error);
-        assert!(yt.session_expired.load(Ordering::SeqCst));
+        assert_eq!(access, "a");
+        assert_eq!(yt.secrets.stored(OAUTH_KEY).unwrap(), Some(token()));
+    }
+
+    /// Süreç, yazımın hangi adımında ölürse ölsün ya eski ya yeni kayıt bütün olarak okunur.
+    #[tokio::test]
+    async fn a_crash_while_saving_leaves_the_old_or_the_new_record() {
+        let mut outcomes = [0, 0];
+        for n in 0.. {
+            let (_dir, yt) = yt_with(BOTH);
+            let mut old = yt.secrets.refresh();
+            old.insert(COOKIE_KEY.into(), validated(&"a".repeat(CHUNK_BYTES * 2)));
+            yt.secrets.lock().save(&old).unwrap();
+            let mut new = old.clone();
+            new.insert(COOKIE_KEY.into(), validated(&"b".repeat(CHUNK_BYTES * 3)));
+            let gate = CommitGate::default();
+            let login = yt.store_cookie(&gate, async { Ok(new[COOKIE_KEY].clone()) });
+            let crashed = crashing(n, login).await;
+            let (record, left) = restart(&yt);
+            assert!(record == old || record == new, "{n}. adım");
+            assert_eq!(left, 0, "{n}. adım");
+            outcomes[usize::from(record == new)] += 1;
+            if !crashed {
+                assert_eq!(record, new);
+                break;
+            }
+        }
+        assert!(outcomes[0] > 1 && outcomes[1] > 1);
+    }
+
+    /// Çıkış yarıda ölürse ya eski kayıt bütündür ya da hiçbir gizli parça kalmaz; ana girdi
+    /// silinemeyip ezilmiş olsa da.
+    #[tokio::test]
+    async fn a_crash_while_signing_out_leaves_no_loose_secret() {
+        for refused in [false, true] {
+            for n in 0.. {
+                let (_dir, yt) = yt_with(BOTH);
+                let mut old = yt.secrets.refresh();
+                old.insert(COOKIE_KEY.into(), validated(&"a".repeat(CHUNK_BYTES * 2)));
+                {
+                    let mut core = yt.secrets.lock();
+                    // İlk kayıt manifestsizdi: bu yazım 1. kümeye gider.
+                    core.save(&old).unwrap();
+                    assert!(core.extra(1).unwrap().get_secret().is_ok());
+                    core.fail_base_deletes = refused;
+                }
+                let crashed = crashing(n, yt.logout()).await;
+                let (record, left) = restart(&yt);
+                assert!(record.is_empty() || record == old, "{n}. adım");
+                assert_eq!(left, 0, "{n}. adım");
+                if !crashed {
+                    assert!(record.is_empty());
+                    break;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_lost_during_cookie_import_is_over_for_everyone() {
+        let (_dir, yt) = yt_with(BOTH);
+        let old = yt.session();
+        set_pending_code(&yt);
+        yt.secrets.lock().fail_base_writes = true;
+        let err = web_login(&yt, "yeni").await.unwrap_err();
+        assert_eq!(err.message, SESSION_LOST);
+        assert!(old.check().is_err());
+        assert_eq!(old.caps(), AccountCaps::default());
+        assert_eq!(caps(&yt), (false, false));
+        assert!(yt.pending_login.lock().unwrap().is_none());
+        yt.secrets.lock().fail_base_writes = false;
+        old.storage.write(BOTH);
+        assert!(yt.secrets.refresh().is_empty());
+        web_login(&yt, "yeni").await.unwrap();
+        assert_eq!(caps(&yt), (false, true));
+    }
+
+    /// Kaydın silindiği doğrulanamadıysa giriş tarayıcıya gitmeden reddedilir, çıkış yeniden
+    /// denenebilir.
+    #[tokio::test]
+    async fn an_unconfirmed_sign_out_can_be_retried() {
+        let (_dir, yt) = yt_with(WEB);
+        let refuse = |on: bool| {
+            let mut core = yt.secrets.lock();
+            core.fail_base_deletes = on;
+            core.fail_invalidation = on;
+        };
+        refuse(true);
+        assert_eq!(yt.logout().await.unwrap_err().message, SESSION_UNCONFIRMED);
+        assert_eq!(caps(&yt), (false, false));
+        assert!(yt.capabilities().sign_out_pending);
+        let err = yt.begin_login().await.unwrap_err();
+        assert_eq!(err.message, SESSION_UNCONFIRMED);
+        let err = web_login(&yt, "yeni").await.unwrap_err();
+        assert_eq!(err.message, SESSION_UNCONFIRMED);
+        // Kaybın bildirimi de aynı uyarıyı taşır.
+        yt.session().end();
+        let err = web_login(&yt, "yeni").await.unwrap_err();
+        assert_eq!(err.message, SESSION_UNCONFIRMED);
+        refuse(false);
+        yt.logout().await.unwrap();
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+        assert!(yt.secrets.refresh().is_empty());
+    }
+
+    /// Kayıt, giriş beklerken (süren bir belirteç yazımında) kaybolur.
+    #[tokio::test]
+    async fn a_session_lost_while_the_code_is_pending_is_reported() {
+        let (_dir, yt) = yt_with(WEB);
+        let start = yt.session();
+        yt.secrets.lock().fail_base_writes = true;
+        start.storage.write(BOTH);
+        assert_eq!(caps(&yt), (false, false), "kayıp hemen görünür");
+        yt.secrets.lock().fail_base_writes = false;
+        let err = yt
+            .complete_code_login(&start, Ok(token()), std::pin::pin!(std::future::pending()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, SESSION_LOST);
+        assert!(yt.secrets.refresh().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_key_store_is_an_error_not_an_empty_record() {
+        // Girişte okunamayan kayıt: denetim atlanmaz, hiçbir şey yazılmaz.
+        let (_dir, yt) = yt_with(WEB);
+        let before = raw_secret(&yt);
+        tv_reply(&yt, "600||456");
+        fail_next_base_read(&yt);
+        assert_eq!(
+            code_login(&yt, std::future::pending()).await.unwrap_err(),
+            keyring_err()
+        );
+        let (_dir2, tv) = yt_with(TOKEN);
+        let tv_before = raw_secret(&tv);
+        fail_next_base_read(&tv);
+        assert_eq!(web_login(&tv, "yeni").await.unwrap_err(), keyring_err());
+        assert_eq!(raw_secret(&yt), before);
+        assert_eq!(raw_secret(&tv), tv_before);
+
+        // Açılışta okunamayan kayıt: girişten önce yeniden okunur, eski oturum geri gelir.
+        let dir = tempfile::tempdir().unwrap();
+        let e = entry();
+        e.set_password(WEB).unwrap();
+        fail_next(&e);
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        assert_eq!(caps(&yt), (false, false));
+        fail_next_base_read(&yt);
+        assert_eq!(yt.ready_to_sign_in().await.unwrap_err(), keyring_err());
+        assert_eq!(caps(&yt), (false, false));
+        yt.ready_to_sign_in().await.unwrap();
+        assert_web_only(&yt);
+        // Artık farklı hesabın kodu eski çerezle karışmaz.
+        tv_reply(&yt, "600||456");
+        let err = code_login(&yt, std::future::pending()).await.unwrap_err();
+        assert_eq!(err.message, ACCOUNT_MISMATCH);
+        assert_web_only(&yt);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn polling_waits_the_interval_and_slows_down_when_asked() {
+        for (interval, expected) in [(0, [0, 5, 15, 25]), (3, [0, 3, 11, 19])] {
+            let started = tokio::time::Instant::now();
+            let mut asked = Vec::new();
+            poll_code(
+                interval,
+                || {
+                    asked.push(started.elapsed().as_secs());
+                    let n = asked.len();
+                    async move {
+                        match n {
+                            2 => Err(RpError::Auth(AuthError::SlowDown)),
+                            4 => Ok(true),
+                            _ => Ok(false),
+                        }
+                    }
+                },
+                std::pin::pin!(std::future::pending()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(asked, expected);
+        }
+    }
+
+    /// İptal, süren yoklama isteğini yarıda bırakmaz: verilmiş belirteç geri alınabilsin.
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_lets_the_running_poll_finish() {
+        let answered = std::cell::Cell::new(false);
+        let request = || async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            answered.set(true);
+            Ok(true)
+        };
+        let cancel = tokio::time::sleep(Duration::from_secs(1));
+        let err = poll_code(5, request, std::pin::pin!(cancel)).await;
+        assert_eq!(err.unwrap_err(), login_cancelled());
+        assert!(answered.get());
+        // Yanıt hiç gelmezse iptal yine de sonuçlanır; iki istek arasında ise hemen.
+        let started = tokio::time::Instant::now();
+        let hung = poll_code(
+            5,
+            std::future::pending,
+            std::pin::pin!(std::future::ready(())),
+        )
+        .await;
+        assert!(hung.is_err());
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        let cancel = tokio::time::sleep(Duration::from_secs(1));
+        let hung = poll_code(5, std::future::pending, std::pin::pin!(cancel)).await;
+        assert!(hung.is_err());
+        assert_eq!(started.elapsed(), Duration::from_secs(1) + REVOKE_TIMEOUT);
     }
 
     #[tokio::test]
@@ -1841,7 +2146,9 @@ mod tests {
             let result = yt.logout().await;
             let left = yt.secrets.lock().extra(1).unwrap().get_secret().unwrap();
             if overwrite_fails {
-                assert_ne!(result.unwrap_err().message, SESSION_UNCONFIRMED);
+                assert_eq!(result.unwrap_err().message, SESSION_RESIDUE);
+                assert!(yt.capabilities().sign_out_pending);
+                assert_eq!(caps(&yt), (false, false));
                 assert_eq!(left, b"sir");
             } else {
                 result.unwrap();
@@ -1855,12 +2162,11 @@ mod tests {
         mock();
         let dir = tempfile::tempdir().unwrap();
         let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
-        e.set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
-            .unwrap();
+        e.set_password(TOKEN).unwrap();
         let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
         assert!(yt.capabilities().authenticated_playback);
         yt.logout().await.unwrap();
-        assert!(!yt.secrets.has_session());
+        assert!(yt.secrets.refresh().is_empty());
         assert_eq!(yt.capabilities(), AccountCaps::default());
     }
 
@@ -1869,8 +2175,7 @@ mod tests {
         mock();
         let dir = tempfile::tempdir().unwrap();
         let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
-        e.set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
-            .unwrap();
+        e.set_password(TOKEN).unwrap();
         let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
         // Silme hatası simülasyonu: ana girdiye sahte hata yükle.
         {
@@ -1885,7 +2190,7 @@ mod tests {
         let r = yt.logout().await;
         assert!(r.is_err());
         // Belirteç bellekte/oturumda geri yüklenmez.
-        assert_eq!(yt.capabilities(), AccountCaps::default());
+        assert_eq!(caps(&yt), (false, false));
         assert!(yt.secrets.refresh().is_empty());
         // `suppressed` gerçekten uygulanır: anahtar deposuna geçerli oturum geri konsa
         // bile yüklenmez ve yazma reddedilir.
@@ -1964,7 +2269,7 @@ mod tests {
     #[tokio::test]
     async fn a_validated_cookie_is_persisted_and_a_later_cancel_loses() {
         let (_dir, yt) = yt_with(TOKEN);
-        let old = yt.storage.lock().unwrap().clone();
+        let old = yt.session().storage;
         let gate = CommitGate::default();
         yt.store_cookie(&gate, async { Ok(validated("yeni")) })
             .await
@@ -2149,35 +2454,35 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert_eq!(err, cookie_save_err(&SaveError::TooLarge));
+        assert_eq!(err, save_err(&SaveError::TooLarge));
         assert_eq!(stored_cookie(&yt), "SAPISID=eski");
     }
 
     #[tokio::test]
     async fn invalid_prepared_client_leaves_the_old_session_writable() {
         let (_dir, yt) = yt_with(BOTH);
-        let old = yt.storage.lock().unwrap().clone();
+        let old = yt.session();
         let result = yt
             .store_cookie(&CommitGate::default(), async { Ok(Value::Bool(false)) })
             .await;
         assert!(result.is_err());
         assert_eq!(stored_cookie(&yt), "SAPISID=eski");
-        assert!(!old.0.closed.load(Ordering::SeqCst));
+        assert!(!old.ended());
     }
 
     #[tokio::test]
     async fn loss_before_login_is_reported_once() {
         for web in [false, true] {
             let (_dir, yt) = yt_with(BOTH);
-            let old = yt.storage.lock().unwrap().clone();
+            let old = yt.session();
             yt.secrets.lock().fail_base_writes = true;
             yt.guard(async {
-                old.write(BOTH);
+                old.storage.write(BOTH);
                 Ok(())
             })
             .await
             .unwrap();
-            assert!(old.0.closed.load(Ordering::SeqCst));
+            assert!(old.ended());
             assert_eq!(yt.capabilities(), AccountCaps::default());
             assert!(yt.secrets.refresh().is_empty());
 
@@ -2189,7 +2494,7 @@ mod tests {
                 yt.finish_login_cancellable(std::future::ready(())).await
             };
             assert_eq!(result.unwrap_err().message, SESSION_LOST);
-            assert_eq!(yt.secrets.last_save(), SAVE_NONE);
+            assert!(!yt.session().ended());
             let next = yt
                 .finish_login_cancellable(std::future::ready(()))
                 .await
@@ -2208,12 +2513,12 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_dropped_token_signs_out_even_if_the_entry_cannot_be_deleted() {
-        let (_dir, yt) = yt_with(BOTH);
+    #[tokio::test]
+    async fn a_dropped_cookie_signs_out_even_if_the_entry_cannot_be_deleted() {
+        let (_dir, yt) = yt_with(WEB);
         assert!(yt.capabilities().library);
         yt.secrets.lock().fail_base_deletes = true;
-        yt.storage.lock().unwrap().clone().write("{}");
+        yt.session().rp.user_auth_remove_cookie().await.unwrap();
         assert_eq!(yt.capabilities(), AccountCaps::default());
         assert!(yt.secrets.refresh().is_empty());
     }
@@ -2221,7 +2526,7 @@ mod tests {
     #[tokio::test]
     async fn failed_base_restore_signs_out_the_live_client_and_store() {
         let (_dir, yt) = yt_with(BOTH);
-        let old = yt.storage.lock().unwrap().clone();
+        let old = yt.session().storage;
         yt.secrets.lock().fail_base_writes = true;
         let err = yt
             .store_cookie(&CommitGate::default(), async { Ok(validated("yeni")) })
@@ -2231,8 +2536,6 @@ mod tests {
         old.write(BOTH);
         assert!(yt.secrets.refresh().is_empty());
         assert_eq!(yt.capabilities(), AccountCaps::default());
-        let caps = crate::guard::auth_caps(&yt.rp_handle());
-        assert!(!caps.0 && !caps.1);
     }
 
     #[test]
@@ -2252,9 +2555,11 @@ mod tests {
     const TOKEN: &str = r#"{"oauth_token":{"access_token":"a","refresh_token":"r","expires_at":"2030-01-01T00:00:00Z"}}"#;
 
     fn fail_next_base_read(yt: &YtMusic) {
-        yt.secrets
-            .lock()
-            .base
+        fail_next(&yt.secrets.lock().base);
+    }
+
+    fn fail_next(entry: &keyring::Entry) {
+        entry
             .get_credential()
             .downcast_ref::<keyring::mock::MockCredential>()
             .unwrap()
@@ -2275,7 +2580,7 @@ mod tests {
         assert!(yt.capabilities().authenticated_playback);
         // O sırada gizli alansız bir önbellek yazımı girdiyi silmez.
         fail_next_base_read(&yt);
-        let storage = yt.storage.lock().unwrap().clone();
+        let storage = yt.session().storage;
         let _ = storage.read();
         storage.write(r#"{"clients":{}}"#);
         assert!(yt.secrets.lock().base.get_secret().is_ok());

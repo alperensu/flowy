@@ -42,6 +42,11 @@ pub trait CacheStorage: Sync + Send {
     ///
     /// Returns [`None`] when the cache is empty or the reading failed.
     fn read(&self) -> Option<String>;
+    /// Flowy: bu deponun oturumu bitti mi? Bittiyse istemci ve bütün kopyaları belirteci ve
+    /// çerezi artık kullanmaz.
+    fn session_ended(&self) -> bool {
+        false
+    }
 }
 
 /// [`CacheStorage`] implementation that writes the cache to a JSON file

@@ -117,15 +117,15 @@ async fn logout_clears_session_and_caps() {
     let dir = tempfile::tempdir().unwrap();
     let entry = mock_entry();
     entry
-        .set_password(&json!({"oauth_token": {"access_token": "a", "refresh_token": "r", "expires": "2030-01-01T00:00:00Z"}}).to_string())
+        .set_password(&json!({"auth_cookie": {"cookie": "SAPISID=x"}}).to_string())
         .unwrap();
     let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
     assert!(yt.is_logged_in());
     assert_eq!(
         yt.capabilities(),
         AccountCaps {
-            authenticated_playback: true,
-            library: false
+            library: true,
+            ..Default::default()
         }
     );
     yt.logout().await.unwrap();
@@ -142,7 +142,7 @@ async fn logout_clears_session_and_caps() {
     let f = dir.path().join("rustypipe_cache.json");
     if f.exists() {
         let t = std::fs::read_to_string(f).unwrap();
-        assert!(!t.contains("access_token") && !t.contains("refresh_token"));
+        assert!(!t.contains("SAPISID"));
     }
 }
 
@@ -157,8 +157,8 @@ async fn cookie_session_gives_library_cap_only() {
     assert_eq!(
         yt.capabilities(),
         AccountCaps {
-            authenticated_playback: false,
-            library: true
+            library: true,
+            ..Default::default()
         }
     );
     assert!(yt.is_logged_in());
