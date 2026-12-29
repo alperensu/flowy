@@ -1,0 +1,415 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { AppState, AudioState, NowState, Page, Pages, RelatedItem, SettingsState } from "../../state.slint";
+import { SongIdentity } from "../../components/song_motion.slint";
+import { AutoFlickable } from "../../components/autoscroll.slint";
+import { SkeletonBar, StarRating } from "../../components/page_parts.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { DropZone, Drag } from "../../components/drag.slint";
+import { LyricsPanel } from "../../pages/lyrics_panel.slint";
+import { Malzeme, Plak, Kol, Tuslar, Konum, SarkiIslem, Araclar, Arac, HizDugme, PanelDugme, BaglantiEtiketi, PlakCip, Tus } from "parcalar.slint";
+import { BosTabla } from "pikap.slint";
+import { Plakci } from "durum.slint";
+
+// Zarfın üstündeki şarkı satırı (Benzer).
+component ZarfSatir inherits Rectangle {
+    in property <RelatedItem> item;
+    callback clicked;
+    height: 52px;
+    border-radius: Theme.r-row;
+    background: ta.has-hover ? Theme.screen-text.with-alpha(0.08) : transparent;
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + root.item.artist;
+    accessible-action-default => { root.clicked(); }
+    function iste() {
+        if root.item.art-url != "" && root.item.art.width == 0 { Pages.want-art-sticky(root.item.art-url, 72); }
+    }
+    property <string> url: root.item.art-url;
+    init => { root.iste(); }
+    changed url => { root.iste(); }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                background: Malzeme.zarf-alt;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.item.art;
+                    image-fit: cover;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: root.item.title; font-size: Theme.fs-15; font-weight: 600; color: Theme.screen-text; overflow: elide; }
+            Text { text: root.item.artist; font-size: Theme.fs-13; color: Theme.screen-text-2; overflow: elide; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: Theme.r-row;
+        activate => { root.clicked(); }
+    }
+}
+
+// Çalan sayfası: solda büyük pikap, sağda plağın iç zarfı (söz, sıra, sanatçı, benzer).
+export component PlakciCalan inherits Rectangle {
+    property <bool> has: AppState.now.has-track;
+    property <length> kenar: root.width < 1100px ? 24px : 40px;
+    property <length> yan: max(root.kenar, (root.width - 1680px) / 2);
+    property <length> ara: root.width < 1100px ? 16px : 32px;
+    property <length> genis: root.width - 2 * root.yan;
+    property <bool> zarf-var: NowState.lyrics-visible || AppState.queue-open;
+    property <length> kasa-w: !root.zarf-var ? min(760px, root.genis) : root.width < 900px ? 300px : (root.genis - root.ara) * 0.565;
+    // 0 söz, 1 sanatçı, 2 benzer; sıra `AppState.queue-open`dır (çekmece zarfın içinde açılır).
+    property <int> sekme: 0;
+    property <bool> iki: root.kasa-w < 600px;
+    property <length> taban: root.iki ? 44px : 0px;
+
+    function bildir() {
+        Plakci.zarf-x = zarf-yer.absolute-position.x;
+        Plakci.zarf-y = zarf-yer.absolute-position.y + 58px;
+        Plakci.zarf-w = zarf-yer.width;
+        Plakci.zarf-h = zarf-yer.height - 58px;
+    }
+    property <string> yer: root.width / 1px + "|" + root.height / 1px + "|" + (root.zarf-var ? "1" : "0");
+    init => { root.bildir(); }
+    changed yer => { root.bildir(); }
+
+    kasa := Rectangle {
+        x: root.zarf-var ? root.yan : (root.width - self.width) / 2;
+        y: 16px;
+        width: root.kasa-w;
+        height: root.height - 44px;
+        border-radius: Theme.r-panel;
+        background: Theme.bar-bg;
+        border-width: Malzeme.ince-kenar;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: Theme.lite ? 0px : 30px;
+        drop-shadow-offset-y: Theme.lite ? 0px : 12px;
+        drop-shadow-color: Theme.shadow;
+        accessible-role: groupbox;
+        accessible-label: @tr("Çalar");
+        property <length> cap: max(110px, min(self.height - 256px - root.taban, self.width * 0.712));
+        property <length> px: max(12px, min(32px, (self.width - self.cap * 1.27) / 2));
+        property <length> ic: self.width < 400px ? 16px : 32px;
+
+        if root.has: Plak {
+            x: kasa.px;
+            y: 26px;
+            width: kasa.cap;
+        }
+        if !root.has: BosTabla {
+            x: kasa.px;
+            y: 26px;
+            width: kasa.cap;
+        }
+        Kol {
+            x: min(kasa.px + kasa.cap * 1.1745, kasa.width - 26px * self.olcek);
+            y: 26px + kasa.cap * 0.1277;
+            olcek: kasa.cap / 470px * 1.15;
+            uzunluk: kasa.cap * 0.851;
+            bas: 27deg;
+            bit: 44deg;
+        }
+        // Hız: kolun altındaki devir ayarı.
+        if kasa.width >= 600px && kasa.cap >= 380px: VerticalLayout {
+            x: min(kasa.px + kasa.cap * 1.1745 + 12px, kasa.width - 60px);
+            y: 26px + kasa.cap * 0.77;
+            width: 44px;
+            HizDugme { size: 44px; icon-size: 22px; }
+            Text {
+                text: AudioState.speed-text;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: Theme.bar-text;
+                horizontal-alignment: center;
+            }
+        }
+        if Pages.offline: BaglantiEtiketi { x: 12px; y: 10px; }
+
+        HorizontalLayout {
+            x: kasa.ic;
+            y: kasa.height - 208px - root.taban;
+            width: kasa.width - 2 * kasa.ic + 8px;
+            height: 56px;
+            spacing: 4px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                SongIdentity {
+                    height: 56px * max(1, Settings.text-scale);
+                    colors: Theme.bar-controls;
+                    title-size: kasa.width < 400px ? Theme.fs-20 : Theme.fs-28;
+                    title-weight: Theme.w-display;
+                    artist-size: Theme.fs-15;
+                    empty-hint: @tr("Sandıktan ya da raftan bir plak seç");
+                }
+            }
+            if root.has: SarkiIslem { }
+            if root.has && kasa.width >= 400px: VerticalLayout {
+                alignment: center;
+                Arac {
+                    icon: @image-url("../../icons/share-2.svg");
+                    label: @tr("Paylaş: bağlantıyı kopyala");
+                    tip: @tr("Bağlantıyı kopyala");
+                    clicked => { NowState.share-now(); }
+                }
+            }
+        }
+        // Albüm, dinlenme sayıları ve kişisel puan.
+        if root.has: HorizontalLayout {
+            x: kasa.ic;
+            y: kasa.height - 150px - root.taban;
+            width: kasa.width - 2 * kasa.ic;
+            height: 22px;
+            spacing: 12px;
+            if NowState.album != "": album := Text {
+                text: NowState.album;
+                font-size: Theme.fs-13 + 1px;
+                font-weight: 600;
+                color: Theme.bar-text;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: NowState.album;
+                accessible-action-default => { album.git(); }
+                function git() { if NowState.album-id != "" { AppState.navigate(Page.album, NowState.album-id); } }
+                ata := TouchArea {
+                    enabled: NowState.album-id != "";
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { album.git(); }
+                }
+                if ata.has-hover: Rectangle { y: parent.height - 2px; height: 1px; background: Theme.bar-text; }
+                KeyFocus { enabled: ata.enabled; radius: 4px; activate => { album.git(); } }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                accessible-role: text;
+                accessible-label: NowState.stats-loading ? @tr("Dinlenme sayıları yükleniyor") : NowState.stats-line;
+                if NowState.stats-loading: SkeletonBar { x: 0; width: min(190px, parent.width); height: 12px; }
+                if !NowState.stats-loading: Text {
+                    width: 100%;
+                    text: NowState.stats-line;
+                    font-size: Theme.fs-13;
+                    color: Theme.bar-text-2;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+            if SettingsState.ratings: VerticalLayout {
+                alignment: center;
+                StarRating {
+                    interactive: true;
+                    star: 18px;
+                    rating: NowState.rating;
+                    rate(n) => { NowState.rate(n); }
+                }
+            }
+        }
+        Konum {
+            x: kasa.ic;
+            y: kasa.height - 118px - root.taban;
+            width: kasa.width - 2 * kasa.ic;
+        }
+        Tuslar {
+            x: root.iki ? kasa.ic : 32px;
+            y: kasa.height - 84px - root.taban;
+            width: root.iki ? kasa.width - 2 * kasa.ic : self.preferred-width;
+            height: 44px;
+            yayik: root.iki;
+            tus-w: kasa.width < 400px ? 40px : 48px;
+            cal-w: kasa.width < 400px ? 60px : 78px;
+        }
+        HorizontalLayout {
+            x: root.iki ? max(8px, kasa.ic - 8px) : kasa.width - self.width - 24px;
+            y: root.iki ? kasa.height - 76px : kasa.height - 80px;
+            width: root.iki ? kasa.width - 2 * max(8px, kasa.ic - 8px) : min(self.preferred-width, 300px);
+            height: 36px;
+            VerticalLayout {
+                alignment: center;
+                Arac {
+                    icon: @image-url("../../icons/mic-vocal.svg");
+                    active: NowState.lyrics-visible;
+                    label: NowState.lyrics-visible ? @tr("Sözleri gizle") : @tr("Sözleri göster");
+                    tip: self.label;
+                    clicked => {
+                        NowState.lyrics-visible = !NowState.lyrics-visible;
+                        if !NowState.lyrics-visible { AppState.queue-open = false; }
+                    }
+                }
+            }
+            if kasa.width < 600px || kasa.cap < 380px: VerticalLayout {
+                alignment: center;
+                HizDugme { }
+            }
+            Araclar {
+                horizontal-stretch: 1;
+                calan: true;
+                ses-surgusu: kasa.width >= 400px || !root.zarf-var;
+                ses-genislik: root.iki ? 0px : 76px;
+            }
+        }
+        // Pikaba bırakılan şarkılar sıradaki olarak çalar.
+        if Drag.active: DropZone {
+            width: 100%;
+            height: 100%;
+            radius: Theme.r-panel;
+            enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+            owner: "player";
+            target: "player";
+        }
+    }
+
+    zarf-yer := Rectangle {
+        x: root.yan + root.kasa-w + root.ara;
+        y: 16px;
+        width: max(0px, root.width - self.x - root.yan);
+        height: root.height - 44px;
+    }
+    if root.zarf-var: zarf := Rectangle {
+        x: zarf-yer.x;
+        y: zarf-yer.y;
+        width: zarf-yer.width;
+        height: zarf-yer.height;
+        border-radius: Theme.r-card;
+        background: Theme.screen-bg;
+        border-width: Malzeme.ince-kenar;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: Malzeme.golge;
+        drop-shadow-offset-y: Theme.lite ? 0px : 10px;
+        drop-shadow-color: Theme.shadow;
+
+        Flickable {
+            x: 20px;
+            y: 16px;
+            width: parent.width - 40px;
+            height: 36px;
+            content-width: max(self.width, cipler.preferred-width);
+            content-height: self.height;
+            cipler := HorizontalLayout {
+                y: 2px;
+                height: 32px;
+                spacing: 6px;
+                alignment: start;
+                for ad[i] in [@tr("Sözler"), @tr("Sıradakiler"), @tr("Sanatçı"), @tr("Benzer")]: PlakCip {
+                    property <int> hedef: i == 0 ? 0 : i - 1;
+                    text: ad;
+                    yazi: Theme.screen-text;
+                    cizgi: Malzeme.zarf-cizgi;
+                    selected: i == 1 ? AppState.queue-open : !AppState.queue-open && root.sekme == self.hedef;
+                    clicked => {
+                        AppState.devices-open = false;
+                        AppState.queue-open = i == 1;
+                        if i != 1 { root.sekme = self.hedef; }
+                    }
+                }
+            }
+        }
+        if !AppState.queue-open && root.sekme == 0: Rectangle {
+            x: 24px;
+            y: 62px;
+            width: parent.width - 48px;
+            height: parent.height - 62px;
+            LyricsPanel {
+                width: 100%;
+                height: 100%;
+            }
+        }
+        if !AppState.queue-open && root.sekme == 1: AutoFlickable {
+            x: 24px;
+            y: 74px;
+            width: parent.width - 48px;
+            height: parent.height - 86px;
+            content-height: san.preferred-height;
+            san := VerticalLayout {
+                width: parent.width;
+                spacing: 14px;
+                alignment: start;
+                if NowState.about-id == "" && !NowState.about-loading: Text {
+                    text: @tr("Bu şarkının sanatçı bilgisi yok");
+                    font-size: Theme.fs-15;
+                    color: Theme.screen-text-2;
+                    wrap: word-wrap;
+                }
+                if NowState.about-id != "" && NowState.about-art.width > 0: Rectangle {
+                    height: min(360px, parent.width);
+                    Image {
+                        x: 0;
+                        width: self.height;
+                        height: 100%;
+                        source: NowState.about-art;
+                        image-fit: cover;
+                    }
+                }
+                if NowState.about-id != "": Text {
+                    text: NowState.about-name;
+                    font-size: Theme.fs-28;
+                    font-weight: Theme.w-display;
+                    color: Theme.screen-text;
+                    wrap: word-wrap;
+                }
+                if NowState.about-loading: SkeletonBar { width: 160px; height: 12px; }
+                if NowState.about-line != "": Text {
+                    text: NowState.about-line;
+                    font-size: Theme.fs-15;
+                    color: Theme.screen-text-2;
+                    wrap: word-wrap;
+                }
+                if NowState.about-id != "": HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    if NowState.about-can-follow: Tus {
+                        birincil: !NowState.about-following;
+                        kontur: NowState.about-following;
+                        kontur-renk: Theme.screen-text;
+                        text: NowState.about-following ? @tr("Takipten çık") : @tr("Takip et");
+                        clicked => { NowState.toggle-about-follow(); }
+                    }
+                    Tus {
+                        kontur: true;
+                        kontur-renk: Theme.screen-text;
+                        text: @tr("Sanatçıya git");
+                        clicked => { AppState.navigate(Page.artist, NowState.about-id); }
+                    }
+                }
+            }
+        }
+        if !AppState.queue-open && root.sekme == 2: AutoFlickable {
+            x: 18px;
+            y: 70px;
+            width: parent.width - 36px;
+            height: parent.height - 82px;
+            content-height: ben.preferred-height;
+            ben := VerticalLayout {
+                width: parent.width;
+                spacing: 2px;
+                alignment: start;
+                if NowState.related.length == 0 && !NowState.related-loading: Text {
+                    text: @tr("Bu şarkı için benzer öneri yok");
+                    font-size: Theme.fs-15;
+                    color: Theme.screen-text-2;
+                    wrap: word-wrap;
+                }
+                if NowState.related-loading && NowState.related.length == 0: VerticalLayout {
+                    spacing: 10px;
+                    for k in 5: SkeletonBar { height: 40px; }
+                }
+                for r[i] in NowState.related: ZarfSatir {
+                    item: r;
+                    clicked => { NowState.play-related(i); }
+                }
+            }
+        }
+    }
+}
