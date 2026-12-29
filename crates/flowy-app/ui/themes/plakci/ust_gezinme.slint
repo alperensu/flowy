@@ -1,0 +1,247 @@
+import { Theme, Motion, Settings, Animations } from "../../theme.slint";
+import { AppState, Page, SearchState, FeedbackState } from "../../state.slint";
+import { NavButtons } from "../../shell/titlebar.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { DuvarDugme, PlakCip } from "parcalar.slint";
+import { Plakci } from "durum.slint";
+
+component Baglanti inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> active;
+    // Dar pencerede ya da uzun dillerde ad yerine simge.
+    in property <bool> simge;
+    callback clicked;
+    width: root.simge ? 44px : olcu.preferred-width + 26px;
+    height: 56px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    olcu := Text {
+        visible: !root.simge;
+        text: root.text;
+        font-size: Theme.fs-15 + 1px;
+        font-weight: root.active ? 600 : 400;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    if root.simge: Image {
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: root.active || ta.has-hover ? Theme.text : Theme.text-2;
+    }
+    // Etkin sayfa: 4 px sarı alt çizgi.
+    Rectangle {
+        x: root.simge ? 8px : 13px;
+        y: parent.height - 13px;
+        width: parent.width - 2 * self.x;
+        height: 4px;
+        background: root.active ? Theme.accent : ta.has-hover ? Theme.text.with-alpha(0.25) : transparent;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: Theme.r-row;
+        activate => { root.clicked(); }
+    }
+}
+
+// Üst sıra: geri/ileri, logo, sayfalar, arama. Boş kalan yerler pencereyi sürükler (src/titlebar.rs).
+export component UstGezinme inherits Rectangle {
+    in property <length> pencere-h;
+    // Yatık raf bu genişlikte kapalıysa onu açan düğme.
+    in property <bool> panel-dugmesi;
+    property <bool> mac: Settings.titlebar && Settings.tb-style == 2;
+    property <length> sol: !Settings.titlebar ? 14px : root.mac ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap : Settings.tb-margin;
+    property <length> logo-x: root.sol + 2 * Settings.tb-btn-w + Settings.tb-gap + 10px;
+    property <length> sag: Settings.titlebar && !root.mac ? 160px : 40px;
+    property <length> nav-x: root.logo-x + logo.width + 14px + (root.panel-dugmesi ? 42px : 0px);
+    property <length> bos: root.width - root.sag - root.nav-x;
+    // Ölçü satırı: bütün adların doğal genişliği.
+    property <length> adlar-w: o1.preferred-width + o2.preferred-width + o3.preferred-width + o4.preferred-width + 4 * 26px;
+    property <bool> simge: root.adlar-w + 52px > root.bos;
+    property <length> kalan: root.bos - (root.simge ? 4 * 44px : root.adlar-w) - 16px;
+    property <length> ara-w: root.kalan >= 230px ? 230px : root.kalan >= 180px ? 180px : 36px;
+    property <bool> menu-acik: false;
+    height: 56px;
+
+    // Fareyle kullanılan aralıklar: [logo, son bağlantı] ve [arama kutusu].
+    property <length> a0: root.logo-x - 4px;
+    property <length> a1: root.nav-x + nav.preferred-width;
+    property <length> a2: ara.x;
+    property <length> a3: ara.x + ara.width;
+    property <string> alan: root.a0 / 1px + "|" + root.a1 / 1px + "|" + root.a2 / 1px + "|" + root.a3 / 1px;
+    function bildir() { Plakci.ust-alan(root.height, root.a0, root.a1, root.a2, root.a3); }
+    init => { root.bildir(); }
+    changed alan => { root.bildir(); }
+
+    o1 := Text { visible: false; x: 0; width: 0px; text: @tr("Ana sayfa"); font-size: Theme.fs-15 + 1px; font-weight: 600; accessible-role: AccessibleRole.none; }
+    o2 := Text { visible: false; x: 0; width: 0px; text: @tr("Kütüphane"); font-size: Theme.fs-15 + 1px; font-weight: 600; accessible-role: AccessibleRole.none; }
+    o3 := Text { visible: false; x: 0; width: 0px; text: @tr("İstatistikler"); font-size: Theme.fs-15 + 1px; font-weight: 600; accessible-role: AccessibleRole.none; }
+    o4 := Text { visible: false; x: 0; width: 0px; text: @tr("Ayarlar"); font-size: Theme.fs-15 + 1px; font-weight: 600; accessible-role: AccessibleRole.none; }
+
+    if !Settings.titlebar: NavButtons {
+        x: root.sol;
+        y: (root.height - self.height) / 2;
+    }
+
+    logo := Rectangle {
+        x: root.logo-x;
+        y: 0;
+        height: root.height;
+        width: 28px * 1713 / 523;
+        // İşaret kendi renklerindedir; yalnız özel gün parıltısı onu tek renge boyar.
+        property <color> parilti: Animations.holiday-glow && !AppState.window-minimized
+            ? Theme.holiday.mix(Theme.light ? Theme.holiday-dark : Theme.overlay-text, 0.35 + 0.30 * sin(AppState.ambient-phase / 0.8 * 1rad))
+            : transparent;
+        accessible-role: button;
+        accessible-label: @tr("Flowy");
+        accessible-expandable: true;
+        accessible-expanded: root.menu-acik;
+        accessible-action-default => { root.menu-acik = !root.menu-acik; }
+        Image {
+            height: 28px;
+            width: parent.width;
+            source: Theme.light ? @image-url("../../brand/flowy-lockup-mark-light.svg") : @image-url("../../brand/flowy-lockup-mark.svg");
+            colorize: logo.parilti;
+        }
+        Image {
+            height: 28px;
+            width: parent.width;
+            source: @image-url("../../brand/flowy-lockup-word.svg");
+            colorize: Theme.text;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.menu-acik = !root.menu-acik; }
+        }
+        KeyFocus {
+            radius: Theme.r-row;
+            activate => { root.menu-acik = !root.menu-acik; }
+        }
+    }
+
+    if root.panel-dugmesi: DuvarDugme {
+        x: root.logo-x + logo.width + 10px;
+        y: (root.height - self.height) / 2;
+        icon: @image-url("../../icons/list.svg");
+        active: Plakci.panel-acik;
+        label: Plakci.panel-acik ? @tr("Kitaplığı kapat") : @tr("Kitaplığı aç");
+        clicked => { Plakci.panel-acik = !Plakci.panel-acik; }
+    }
+
+    nav := HorizontalLayout {
+        x: root.nav-x;
+        y: 0;
+        height: root.height;
+        width: self.preferred-width;
+        Baglanti {
+            text: @tr("Ana sayfa");
+            icon: @image-url("../../icons/house.svg");
+            simge: root.simge;
+            active: AppState.page == Page.home;
+            clicked => { AppState.navigate(Page.home, ""); }
+        }
+        Baglanti {
+            text: @tr("Kütüphane");
+            icon: @image-url("../../icons/library-big.svg");
+            simge: root.simge;
+            active: AppState.page == Page.library || AppState.page == Page.playlist || AppState.page == Page.album || AppState.page == Page.artist;
+            clicked => { AppState.navigate(Page.library, ""); }
+        }
+        Baglanti {
+            text: @tr("İstatistikler");
+            icon: @image-url("../../icons/history.svg");
+            simge: root.simge;
+            active: AppState.page == Page.statistics;
+            clicked => { AppState.navigate(Page.statistics, ""); }
+        }
+        Baglanti {
+            text: @tr("Ayarlar");
+            icon: @image-url("../../icons/settings.svg");
+            simge: root.simge;
+            active: AppState.page == Page.settings;
+            clicked => { AppState.navigate(Page.settings, ""); }
+        }
+    }
+
+    ara := Rectangle {
+        x: root.width - root.sag - self.width;
+        y: 10px;
+        width: root.ara-w;
+        height: 36px;
+        border-radius: Theme.r-chip;
+        background: ara-ta.has-hover ? Theme.pressed : Theme.hover;
+        border-width: AppState.page == Page.search ? 2px : 1px;
+        border-color: AppState.page == Page.search ? Theme.accent : Theme.glass-border;
+        accessible-role: button;
+        accessible-label: @tr("Ara");
+        accessible-action-default => { ara.git(); }
+        function git() {
+            AppState.navigate(Page.search, "");
+            SearchState.focus-seq += 1;
+        }
+        Image {
+            x: root.ara-w > 36px ? 12px : 9px;
+            width: 18px;
+            height: 18px;
+            source: @image-url("../../icons/search.svg");
+            colorize: Theme.text-2;
+        }
+        if root.ara-w > 36px: Text {
+            x: 40px;
+            width: parent.width - 52px;
+            text: AppState.page == Page.search && SearchState.text != "" ? SearchState.text : @tr("Ara");
+            font-size: Theme.fs-15;
+            color: Theme.text-2;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        ara-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { ara.git(); }
+        }
+        KeyFocus {
+            radius: Theme.r-chip;
+            activate => { ara.git(); }
+        }
+    }
+
+    // Logo menüsü.
+    if root.menu-acik: TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.pencere-h;
+        clicked => { root.menu-acik = false; }
+    }
+    if root.menu-acik: Rectangle {
+        x: root.logo-x;
+        y: 50px;
+        width: madde.preferred-width + 12px;
+        height: 48px;
+        border-radius: Theme.r-row;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        accessible-role: groupbox;
+        accessible-label: @tr("Flowy");
+        madde := PlakCip {
+            x: 6px;
+            y: 6px;
+            height: 36px;
+            cerceve: false;
+            icon: @image-url("../../icons/pencil.svg");
+            text: @tr("Geri bildirim gönder");
+            clicked => {
+                root.menu-acik = false;
+                FeedbackState.request();
+            }
+        }
+    }
+}
