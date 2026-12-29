@@ -2279,6 +2279,10 @@ msgstr ""
 msgid "Ekolayzer"
 msgstr ""
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ekolayzer ayarları"
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Ekolayzer ayarı kaydedilemedi"
 msgstr ""

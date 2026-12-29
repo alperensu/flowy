@@ -2281,6 +2281,10 @@ msgstr "Date d’ajout"
 msgid "Ekolayzer"
 msgstr "Égaliseur"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ekolayzer ayarları"
+msgstr "Réglages de l’égaliseur"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Ekolayzer ayarı kaydedilemedi"
 msgstr "Impossible d’enregistrer les réglages de l’égaliseur"

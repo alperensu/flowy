@@ -79,6 +79,7 @@ mod windows {
             gap: 4.0,
             margin: 8.0,
             style: BarStyle::Flowy,
+            client: [(0.0, 0.0); 2],
         };
         assert!(titlebar::install(ui.window(), layout, Box::new(|_| {})).unwrap());
     }

@@ -2291,6 +2291,10 @@ msgstr "Дата добавления"
 msgid "Ekolayzer"
 msgstr "Эквалайзер"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ekolayzer ayarları"
+msgstr "Настройки эквалайзера"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Ekolayzer ayarı kaydedilemedi"
 msgstr "Не удалось сохранить настройки эквалайзера"
