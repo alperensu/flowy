@@ -31,6 +31,7 @@ mod settings;
 mod smart;
 mod smart_playlists;
 mod stats;
+mod sync;
 mod taste;
 mod text;
 mod track_tune;
@@ -117,6 +118,11 @@ pub use stats::{
     FirstListen, ListeningStats, LocalDate, MonthSummary, PersonalityDetail, PersonalityKind,
     PersonalityLabel, RangeAlign, RepeatDay, StatsPreset, StatsRange, Streak, TrackStat,
     YearSummary, format_local, month_name_tr, weekday_name_tr,
+};
+pub use sync::{
+    BRAKE_LIMIT, ClientRequest, ClientStep, HubOutcome, MAX_AHEAD_SECS, MAX_SYNC_BODY,
+    MAX_SYNC_RECORDS, SyncRecord, SyncRefused, SyncRejected, SyncRequest, SyncResponse, SyncSince,
+    SyncStatus, sync_permission_matters,
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};

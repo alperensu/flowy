@@ -117,6 +117,8 @@ impl Store {
             )?;
             tx.commit()?;
         }
+        // The copy made before the first sync must not keep what was just cleared.
+        self.sync_drop_backup();
         self.invalidate_taste();
         Ok(())
     }

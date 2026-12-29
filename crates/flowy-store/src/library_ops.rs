@@ -288,6 +288,8 @@ pub struct LibraryEditSummary {
     /// Set when phones deleted more than [`DESTRUCTIVE_DELETED_LISTS_LIMIT`] lists within the
     /// window (the count).
     pub mass_deleted_lists: Option<i64>,
+    /// Record sync: deletions of this device that wait for the owner's answer (`sync`).
+    pub deletions_held: usize,
 }
 
 /// A playlist a phone deleted, with the backup that can bring it back.
@@ -1191,6 +1193,19 @@ fn audit_in(
     Ok(())
 }
 
+/// The likes a phone changed by record sync, as one row of the audit log.
+pub(crate) fn audit_sync_in(
+    tx: &rusqlite::Transaction<'_>,
+    now: i64,
+    key: &str,
+    label: &str,
+    changed: usize,
+) -> anyhow::Result<()> {
+    let n = i64::try_from(changed)?;
+    audit_in(tx, now, key, label, Audit::code("like_sync", n))?;
+    prune_audit_in(tx, now)
+}
+
 /// Backups that expired (14 days) or were restored are dropped, and the `client_uid` rows of
 /// lists that are neither alive nor backed up go with them.
 fn prune_deleted_backups_in(tx: &rusqlite::Transaction<'_>, now: i64) -> anyhow::Result<()> {
@@ -1301,10 +1316,11 @@ impl Store {
                 ([one], Some(shown)) if one == shown => {
                     tx.execute(
                         "UPDATE lan_devices SET state = 'revoked', token_digest = NULL,
-                                revoked_at = ?1, allow_edit = 0
+                                revoked_at = ?1, allow_edit = 0, allow_sync = 0
                          WHERE device_id = ?2 AND state = 'active' AND client_id = ?3",
                         params![now, one, c],
                     )?;
+                    crate::sync::forget_peer_in(&tx, one)?;
                     revoked.push(one.clone());
                 }
                 _ => return Ok(Err(PairConflict)),
@@ -1815,8 +1831,12 @@ fn prune_op_log_ceiling_in(
             [OP_LOG_GLOBAL_HARD],
         )?;
     }
-    // The audit log keeps the last 200 rows plus the last 24 hours, but never more than
-    // `AUDIT_MAX_ROWS` rows (a phone cannot grow it without bound).
+    prune_audit_in(tx, now)
+}
+
+/// The audit log keeps the last 200 rows plus the last 24 hours, but never more than
+/// `AUDIT_MAX_ROWS` rows (a phone cannot grow it without bound).
+fn prune_audit_in(tx: &rusqlite::Transaction<'_>, now: i64) -> anyhow::Result<()> {
     tx.execute(
         "DELETE FROM lan_audit_log WHERE at < ?1 AND id NOT IN
          (SELECT id FROM lan_audit_log ORDER BY id DESC LIMIT 200)",

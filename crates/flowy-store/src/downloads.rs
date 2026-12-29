@@ -994,12 +994,15 @@ impl Store {
                 "SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND provider = ?2 AND id = ?3",
             )?;
             // (the second table exists only once it was asked for)
-            let mut in_liked = tx.prepare(if kind == CollectionKind::Liked {
-                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2
-                 UNION ALL
-                 SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2 AND own"
+            let mut in_liked = tx.prepare(&if kind == CollectionKind::Liked {
+                format!(
+                    "SELECT 1 FROM liked l WHERE provider = ?1 AND id = ?2 AND NOT {}
+                     UNION ALL
+                     SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2 AND own",
+                    crate::auto_download::FROM_COMPUTER
+                )
             } else {
-                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2"
+                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2".to_string()
             })?;
             for t in tracks {
                 if added.len() >= room {

@@ -247,9 +247,13 @@ impl Store {
         {
             return false;
         }
+        // (likes need no move where record sync carries them)
         self.conn()
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM liked) OR EXISTS(SELECT 1 FROM playlists)",
+                "SELECT EXISTS(SELECT 1 FROM liked)
+                        AND NOT EXISTS(SELECT 1 FROM sync_peer p JOIN lan_hosts h ON h.host_id = p.peer
+                                       WHERE p.merged = 1 AND h.account_home = 1)
+                     OR EXISTS(SELECT 1 FROM playlists)",
                 [],
                 |r| r.get(0),
             )
@@ -303,7 +307,12 @@ impl Store {
             host_id: host_id.to_string(),
             ..Default::default()
         };
-        let likes = self.liked()?;
+        // Record sync carries the likes of this home: the move is about lists only.
+        let likes = if self.sync_likes_by_records(host_id) {
+            Vec::new()
+        } else {
+            self.liked()?
+        };
         out.likes_total = likes.len();
         out.likes_transferable = likes
             .iter()
@@ -630,8 +639,9 @@ impl Store {
         let run = job.created_at;
         let plan: Vec<PlanList> = serde_json::from_str(&job.plan_json)?;
 
-        // 1. Likes, oldest first, in chunks of 50.
-        if job.include_likes && job.likes_cursor >= 0 {
+        // 1. Likes, oldest first, in chunks of 50 (not where record sync carries them).
+        if job.include_likes && job.likes_cursor >= 0 && !crate::sync::like_records_in(&tx, &host)?
+        {
             let rows: Vec<(i64, String)> = {
                 let mut stmt = tx.prepare(
                     "SELECT seq, json FROM liked WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
@@ -848,6 +858,19 @@ impl Store {
         tx.commit()?;
         Ok(Step::Queued)
     }
+}
+
+/// Whether the library move ever ran for this computer: likes of this phone may have gone there
+/// (also with a later run that left the likes out, so this only ever leads to a question).
+pub(crate) fn likes_were_moved_in(
+    conn: &rusqlite::Connection,
+    host_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lan_migration_jobs WHERE host_id = ?1)",
+        [host_id],
+        |r| r.get(0),
+    )?)
 }
 
 enum Step {

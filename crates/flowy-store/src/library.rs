@@ -347,9 +347,11 @@ impl Store {
         Ok(usize::try_from(n).unwrap_or(0))
     }
 
+    /// Newest like first. By time, not by row: a like that came from another device sits where it
+    /// was made, so every synced device shows the same order.
     pub fn liked(&self) -> anyhow::Result<Vec<Track>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT json FROM liked ORDER BY seq DESC")?;
+        let mut stmt = conn.prepare("SELECT json FROM liked ORDER BY liked_at DESC, seq DESC")?;
         let rows = stmt.query_map([], |r| track_from_json(r.get(0)?))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

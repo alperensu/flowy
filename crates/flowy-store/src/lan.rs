@@ -88,6 +88,8 @@ pub struct LanDevice {
     pub allow_control: bool,
     /// The device may edit the shared account (likes and the entries of local playlists).
     pub allow_edit: bool,
+    /// The device may sync the records that need more than `allow_edit` (`sync`).
+    pub allow_sync: bool,
     /// The phone identity once the device has proved one (`None` until then).
     pub client_id: Option<String>,
 }
@@ -98,6 +100,7 @@ pub struct LanDevicePerms {
     pub active: bool,
     pub allow_control: bool,
     pub allow_edit: bool,
+    pub allow_sync: bool,
     pub client_id: Option<String>,
     pub label: String,
 }
@@ -832,13 +835,21 @@ impl Store {
         )? > 0)
     }
 
+    /// Turns "may sync history, notes and blocks" on or off for an active device.
+    pub fn lan_set_device_sync(&self, device_id: &str, allow: bool) -> anyhow::Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE lan_devices SET allow_sync = ?1 WHERE device_id = ?2 AND state = 'active'",
+            params![i64::from(allow), device_id],
+        )? > 0)
+    }
+
     /// Permissions and identity of a token holder; `None` when the device is unknown.
     pub fn lan_device_perms(&self, device_id: &str) -> anyhow::Result<Option<LanDevicePerms>> {
         Ok(self
             .conn()
             .query_row(
                 "SELECT (state = 'active' AND token_digest IS NOT NULL), allow_control,
-                        allow_edit, client_id, label
+                        allow_edit, client_id, label, allow_sync
                  FROM lan_devices WHERE device_id = ?1",
                 [device_id],
                 |r| {
@@ -848,6 +859,7 @@ impl Store {
                         allow_edit: r.get::<_, i64>(2)? != 0,
                         client_id: r.get(3)?,
                         label: r.get(4)?,
+                        allow_sync: r.get::<_, i64>(5)? != 0,
                     })
                 },
             )
@@ -918,7 +930,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT device_id, label, state, created_at, last_seen_at, revoked_at, allow_control,
-                    allow_edit, client_id
+                    allow_edit, client_id, allow_sync
              FROM lan_devices ORDER BY created_at, device_id",
         )?;
         Ok(stmt
@@ -933,6 +945,7 @@ impl Store {
                     allow_control: r.get::<_, i64>(6)? != 0,
                     allow_edit: r.get::<_, i64>(7)? != 0,
                     client_id: r.get(8)?,
+                    allow_sync: r.get::<_, i64>(9)? != 0,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -977,12 +990,19 @@ impl Store {
     /// Revokes a device and clears its digest, so the token stops working at once. False when
     /// the device is unknown or already revoked.
     pub fn lan_revoke_device(&self, device_id: &str) -> anyhow::Result<bool> {
-        Ok(self.conn().execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let done = tx.execute(
             "UPDATE lan_devices SET state = 'revoked', token_digest = NULL, revoked_at = ?1,
-                    allow_edit = 0
+                    allow_edit = 0, allow_sync = 0
              WHERE device_id = ?2 AND state = 'active'",
             params![self.now(), device_id],
-        )? > 0)
+        )? > 0;
+        if done {
+            crate::sync::forget_peer_in(&tx, device_id)?;
+        }
+        tx.commit()?;
+        Ok(done)
     }
 
     /// Removes a device row entirely (forgetting a revoked device).
@@ -998,6 +1018,7 @@ impl Store {
             .optional()?
             .flatten();
         let gone = tx.execute("DELETE FROM lan_devices WHERE device_id = ?1", [device_id])? > 0;
+        crate::sync::forget_peer_in(&tx, device_id)?;
         // What the host remembers of a phone goes with its last device row (a revoked row stays
         // so a re-pair of the same phone resumes where it stopped).
         for key in client.iter().map(String::as_str).chain([device_id]) {
@@ -1108,6 +1129,7 @@ impl Store {
         let tx = conn.transaction()?;
         // Its outbox goes with it: likes it never confirmed stay as the phone's own.
         let kept = crate::lan_outbox::keep_likes_of_forgotten_host_in(&tx, host_id, now)?;
+        crate::sync::forget_peer_in(&tx, host_id)?;
         tx.execute("DELETE FROM lan_offline WHERE host_id = ?1", [host_id])?;
         tx.execute("DELETE FROM lan_hosts WHERE host_id = ?1", [host_id])?;
         tx.commit()?;
@@ -1315,6 +1337,7 @@ impl Store {
             |r| r.get(0),
         )?;
         crate::lan_outbox::forget_notes_in(&tx, host_id, shares_likes, now)?;
+        crate::sync::drop_mirror_likes_in(&tx, host_id)?;
         tx.commit()?;
         Ok(())
     }
@@ -1677,7 +1700,10 @@ impl Store {
     /// likes. Only a scalar leaves SQLite, even for a large catalog. The file-only
     /// count remains available for callers that page the local-file catalog.
     pub fn lan_mirror_song_count(&self, host_id: &str) -> anyhow::Result<u64> {
-        let n: i64 = self.conn().query_row(
+        let conn = self.conn();
+        // The computer's likes are this device's own then (`sync`).
+        let shared_likes = crate::sync::like_records_in(&conn, host_id)?;
+        let n: i64 = conn.query_row(
             "WITH active AS (SELECT active_snapshot FROM lan_hosts WHERE host_id = ?1),
              entries AS (
                 SELECT entry_json FROM lan_mirror_entries
@@ -1685,6 +1711,9 @@ impl Store {
                 UNION ALL
                 SELECT entry_json FROM lan_mirror_likes
                 WHERE host_id = ?1 AND snapshot_id IS (SELECT active_snapshot FROM active)
+                UNION ALL
+                SELECT json_object('kind', 'ref', 'provider', provider, 'id', id) FROM liked
+                WHERE ?3
              ), refs AS (
                 SELECT json_extract(entry, '$.provider') AS provider,
                        json_extract(entry, '$.id') AS id
@@ -1700,7 +1729,7 @@ impl Store {
                 WHERE provider = 'ytmusic' AND length(id) = 11
                   AND id NOT GLOB '*[^A-Za-z0-9_-]*'
              )",
-            params![host_id, LOCAL_PROVIDER],
+            params![host_id, LOCAL_PROVIDER, shared_likes],
             |r| r.get(0),
         )?;
         Ok(n.max(0) as u64)

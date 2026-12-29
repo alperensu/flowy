@@ -334,7 +334,10 @@ impl Store {
             )
             .optional()?;
         let kept = match &old {
-            Some(old) => retire_home_ops_in(&tx, old, now)?,
+            Some(old) => {
+                crate::sync::leave_in(&tx, old)?;
+                retire_home_ops_in(&tx, old, now)?
+            }
             None => 0,
         };
         tx.execute(
@@ -389,6 +392,7 @@ impl Store {
             return Ok(false);
         }
         // Ops the old home gave up on after too many tries could still be tried again: not there.
+        crate::sync::leave_in(&tx, old)?;
         let kept = retire_home_ops_in(&tx, old, now)?;
         tx.commit()?;
         drop(conn);
@@ -525,6 +529,7 @@ impl Store {
         // What the new mirror already contains leaves the overlay in this very transaction.
         let kept = drop_covered_in(&tx, host_id, device_applied_seq, now)?;
         forget_notes_in(&tx, host_id, true, now)?;
+        crate::sync::drop_mirror_likes_in(&tx, host_id)?;
         tx.commit()?;
         drop(conn);
         if kept > 0 {
@@ -1730,6 +1735,14 @@ pub(crate) struct LikesRead {
 
 impl LikesRead {
     pub(crate) fn of(conn: &rusqlite::Connection, host_id: &str) -> anyhow::Result<LikesRead> {
+        // The likes of such a home are the phone's own rows (`sync`).
+        if crate::sync::like_records_in(conn, host_id)? {
+            return Ok(LikesRead {
+                list: Vec::new(),
+                ops: Vec::new(),
+                hidden: HashSet::new(),
+            });
+        }
         Ok(LikesRead {
             list: conn
                 .prepare_cached(
@@ -2088,7 +2101,8 @@ pub(crate) fn shows_like_in(
     host_id: &str,
     key: &SongKey,
 ) -> anyhow::Result<bool> {
-    if note_of_in(conn, host_id, key)? == Some(true) {
+    if note_of_in(conn, host_id, key)? == Some(true) || crate::sync::like_records_in(conn, host_id)?
+    {
         return Ok(false);
     }
     let payloads: Vec<String> = conn
@@ -2558,6 +2572,120 @@ pub(crate) fn keep_likes_of_forgotten_host_in(
     let kept = keep_last_likes_in(tx, host_id, &rows, &all, now)?;
     tx.execute("DELETE FROM lan_outbox WHERE host_id = ?1", [host_id])?;
     Ok(kept.len())
+}
+
+/// What the like ops and notes of a computer said when its likes moved to record sync.
+#[derive(Debug, Default)]
+pub(crate) struct SettledLikes {
+    /// Songs this phone liked and the computer was told of.
+    pub told: HashSet<SongKey>,
+    /// Songs whose like was still to be sent: the user's word, not a leftover.
+    pub fresh: HashSet<SongKey>,
+    /// The phone's own likes changed.
+    pub changed: bool,
+}
+
+/// The first merge with `host_id` read all its likes into the phone's own: what the outbox and the
+/// notes still say about likes is applied there too and goes. Songs are named as ops name them
+/// (`local`: a file of that computer).
+pub(crate) fn settle_likes_for_records_in(
+    tx: &rusqlite::Transaction<'_>,
+    host_id: &str,
+    now: i64,
+) -> anyhow::Result<SettledLikes> {
+    let mut out = SettledLikes::default();
+    let own = |key: &SongKey| {
+        if key.0 == crate::LOCAL_PROVIDER {
+            let id = crate::lan::lan_track_id(host_id, &key.1);
+            (crate::LAN_PROVIDER.to_string(), id)
+        } else {
+            key.clone()
+        }
+    };
+    let notes: Vec<(SongKey, bool, i64)> = tx
+        .prepare(
+            "SELECT provider, song_id, hidden != 0, noted_at FROM lan_like_notes
+             WHERE host_id = ?1",
+        )?
+        .query_map([host_id], |r| {
+            Ok(((r.get(0)?, r.get(1)?), r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (key, hidden, at) in notes {
+        if !hidden {
+            out.told.insert(key);
+            continue;
+        }
+        // Removed on this phone, the computer was not told: the later word counts.
+        let (provider, id) = own(&key);
+        let row = crate::sync::row_in(tx, "like", &format!("{provider}:{id}"))?;
+        if row.is_none_or(|r| r.stamp <= at) {
+            out.changed |= crate::library::unlike_in(tx, &provider, &id)?;
+        }
+    }
+    let imports: Vec<(String, bool)> = tx
+        .prepare(
+            "SELECT payload_json, sent_once != 0 FROM lan_outbox
+             WHERE host_id = ?1 AND kind = 'likes_import'",
+        )?
+        .query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (payload, sent) in imports {
+        if let Some(LibraryOp::LikesImport { items }) = op_of_payload(&payload) {
+            let to = if sent { &mut out.told } else { &mut out.fresh };
+            to.extend(items.iter().map(|t| song_key(&t.key())));
+        }
+    }
+    // Likes the running move has not looked at yet.
+    let ahead: Vec<SongKey> = tx
+        .prepare(
+            "SELECT l.provider, l.id FROM liked l JOIN lan_migration_jobs j ON j.id = 1
+             WHERE j.host_id = ?1 AND j.state = 'running' AND j.include_likes = 1
+               AND j.likes_cursor_seq >= 0 AND l.seq > j.likes_cursor_seq",
+        )?
+        .query_map([host_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    out.fresh.extend(ahead);
+    let mut last: std::collections::HashMap<SongKey, LikeRow> = Default::default();
+    for row in like_rows_in(tx, host_id)? {
+        if row.set.is_some() && row.sent {
+            out.told.insert(row.key.clone());
+        }
+        last.insert(row.key.clone(), row);
+    }
+    let mut last: Vec<LikeRow> = last.into_values().collect();
+    last.sort_by_key(|r| r.seq);
+    for row in last {
+        // The computer has it (its list says what became of it), or refused it.
+        if row.at == At::Acked || row.at == At::Failed && !row.given_up() {
+            continue;
+        }
+        match row.set {
+            Some(song) => {
+                if let Some(track) = track_of_op_in(tx, host_id, song)?
+                    && crate::library::like_in(tx, &track, now)?
+                {
+                    tx.execute(
+                        "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
+                        params![track.provider, track.id],
+                    )?;
+                    out.changed = true;
+                }
+                out.fresh.insert(row.key);
+            }
+            None => {
+                let (provider, id) = own(&row.key);
+                out.changed |= crate::library::unlike_in(tx, &provider, &id)?;
+            }
+        }
+    }
+    tx.execute(
+        "DELETE FROM lan_outbox WHERE host_id = ?1
+           AND kind IN ('like_set', 'like_unset', 'likes_import')",
+        [host_id],
+    )?;
+    tx.execute("DELETE FROM lan_like_notes WHERE host_id = ?1", [host_id])?;
+    Ok(out)
 }
 
 /// The song an op names as the phone's own likes hold it. A file of the computer takes its tags

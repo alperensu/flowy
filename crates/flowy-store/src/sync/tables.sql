@@ -20,8 +20,10 @@ CREATE INDEX IF NOT EXISTS sync_record_seq ON sync_record (seq);
 CREATE INDEX IF NOT EXISTS sync_record_private ON sync_record (kind, key) WHERE held = '-';
 -- Bir eşle nerede kalındığı. `peer`: telefonda ev bilgisayarının kimliği (`lan_hosts.host_id`),
 -- bilgisayarda eşleşmiş cihazın kimliği (`lan_devices.device_id`). `merged`: bu ev kayıt modunda.
+-- `acked_seq`: telefonda, bilgisayarın aldığını söylediği yer (`pushed_seq` ondan ileri olabilir:
+-- bilgisayardan gelen kayıtlar geri gönderilmez).
 CREATE TABLE IF NOT EXISTS sync_peer (
-    peer TEXT PRIMARY KEY, pushed_seq INTEGER, pulled_seq INTEGER, gen TEXT,
+    peer TEXT PRIMARY KEY, pushed_seq INTEGER, acked_seq INTEGER, pulled_seq INTEGER, gen TEXT,
     merged INTEGER, scope TEXT, last_ok INTEGER, warning TEXT
 );
 -- Uygulanmadan bekleyenler (neden: `PEND_*`, sync/mod.rs).

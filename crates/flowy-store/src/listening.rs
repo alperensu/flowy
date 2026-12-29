@@ -705,6 +705,9 @@ impl Store {
         // Best effort: no-ops for in-memory or non-WAL / non-incremental databases.
         let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+        drop(conn);
+        // The copy made before the first sync must not keep what was just cleared.
+        self.sync_drop_backup();
         Ok(())
     }
 

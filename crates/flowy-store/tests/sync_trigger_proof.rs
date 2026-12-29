@@ -341,7 +341,8 @@ fn startup_rollback_and_backup() {
     assert_eq!(
         number(
             &db,
-            "SELECT count(*) FROM sqlite_master WHERE name LIKE 'sync_%'"
+            // Tablolar her açılışta kurulur; yedekte tetikleyici yoktur.
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'sync%'"
         ),
         0
     );

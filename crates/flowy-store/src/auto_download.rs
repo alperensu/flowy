@@ -70,11 +70,19 @@ const ELIGIBLE: &str = "eligible AS (
         FROM all_liked l LEFT JOIN recent r ON r.provider = l.provider AND r.id = l.id
         WHERE ?4 OR (?5 AND NOT l.own))";
 
+/// Whether the row `l` of `liked` came to this phone only from its computer, by record sync: such
+/// a like counts for downloads like one the computer shows (within the quota).
+pub(crate) const FROM_COMPUTER: &str = "EXISTS (SELECT 1 FROM sync_record s
+    WHERE s.kind = 'like' AND s.key = l.provider || ':' || l.id AND s.from_computer = 1)";
+
 /// Every liked song: the own likes, then (on a phone) those a computer has or gets. `own`: liked
 /// on this device. Needs
 /// [`Store::conn_with_computer_likes`].
 pub(crate) const ALL_LIKED: &str = "all_liked AS (
-    SELECT provider, id, json, liked_at, seq, 1 AS own FROM liked
+    SELECT l.provider, l.id, l.json, l.liked_at, l.seq,
+           NOT EXISTS (SELECT 1 FROM sync_record s WHERE s.kind = 'like'
+                       AND s.key = l.provider || ':' || l.id AND s.from_computer = 1) AS own
+        FROM liked l
     UNION ALL
     SELECT c.provider, c.id, c.json, 9223372036854775807, c.place, c.own FROM temp.computer_likes c
         WHERE NOT EXISTS (SELECT 1 FROM liked o WHERE o.provider = c.provider AND o.id = c.id))";
@@ -508,8 +516,12 @@ impl Store {
     pub(crate) fn shown_as_liked(&self, track: &Track) -> anyhow::Result<(bool, bool)> {
         let conn = self.conn_with_computer_likes(true)?;
         Ok(conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2),
-                    EXISTS(SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2)",
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2),
+                    EXISTS(SELECT 1 FROM temp.computer_likes WHERE provider = ?1 AND id = ?2)
+                    OR EXISTS(SELECT 1 FROM liked l WHERE provider = ?1 AND id = ?2
+                              AND {FROM_COMPUTER})"
+            ),
             params![track.provider, track.id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
@@ -555,7 +567,8 @@ impl Store {
         let now = self.now();
         let conn = self.conn_with_computer_likes(from.needs_computers())?;
         Ok(conn.execute(
-            "DELETE FROM downloads
+            &format!(
+                "DELETE FROM downloads
              WHERE automatic = 1 AND state = 'queued'
                AND (EXISTS (SELECT 1 FROM download_removed x
                             WHERE x.provider = downloads.provider AND x.track_id = downloads.track_id)
@@ -565,7 +578,11 @@ impl Store {
                             OR (?2 AND EXISTS (SELECT 1 FROM liked l
                                      WHERE l.provider = downloads.provider AND l.id = downloads.track_id))
                             OR (?6 AND EXISTS (SELECT 1 FROM temp.computer_likes l
-                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id))))",
+                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id))
+                            OR (?6 AND EXISTS (SELECT 1 FROM liked l
+                                     WHERE l.provider = downloads.provider AND l.id = downloads.track_id
+                                       AND {FROM_COMPUTER}))))"
+            ),
             params![
                 from.frequent,
                 from.liked,
