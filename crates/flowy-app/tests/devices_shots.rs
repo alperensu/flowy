@@ -222,7 +222,8 @@ fn devices_settings_render() {
             false,
         ),
     ]));
-    for w in [1280, 640] {
+    // 400: telefon genişliği (eşitleme soruları).
+    for w in [1280, 640, 400] {
         render(&window, w, 2300, &format!("cihazlar-acik-eslesme-{w}"));
     }
 
