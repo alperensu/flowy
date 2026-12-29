@@ -95,14 +95,11 @@ component RafSuzgec inherits TextField {
 }
 
 component Suzgecler inherits HorizontalLayout {
-    in property <int> goster: 5;
     in property <color> yazi: Theme.text;
     spacing: 6px;
     for ad[i] in [@tr("Tümü"), @tr("Listeler"), @tr("Sanatçılar"), @tr("Albümler"), @tr("İndirilenler")]: Rectangle {
-        property <bool> var: i < root.goster || Plakci.suzgec == i;
-        width: self.var ? cip.dogal : 0px;
+        width: cip.dogal;
         height: 32px;
-        visible: self.var;
         cip := PlakCip {
             x: 0;
             width: self.dogal;
@@ -325,11 +322,19 @@ export component Raf inherits Rectangle {
         height: 36px;
         spacing: 8px;
         property <bool> dar: root.width < 1000px;
-        VerticalLayout {
-            alignment: center;
-            Suzgecler { goster: root.width < 760px ? 3 : 5; }
+        // Sığmayan süzgeçler yana kayar.
+        Flickable {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            content-width: max(self.width, suzgec.preferred-width);
+            content-height: self.height;
+            suzgec := Suzgecler {
+                x: 0;
+                y: 2px;
+                width: self.preferred-width;
+                height: 32px;
+            }
         }
-        Rectangle { horizontal-stretch: 1; }
         if AppState.sidebar-filter-open: VerticalLayout {
             alignment: center;
             RafSuzgec { width: baslik.dar ? 130px : 200px; }

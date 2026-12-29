@@ -289,6 +289,14 @@ impl Sahne {
         ));
     }
 
+    fn kapaksiz_calan(&self) {
+        let app = self.ui.global::<AppState>();
+        app.set_cover(Image::default());
+        app.set_has_cover(false);
+        self.ui.global::<NowState>().set_art(Image::default());
+        self.ui.global::<NowState>().set_has_art(false);
+    }
+
     fn bosalt(&self) {
         let app = self.ui.global::<AppState>();
         app.set_now(NowPlayingView::default());
@@ -535,6 +543,9 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.cek("masa-ana-acik", 1280, 800);
     s.ui.global::<Settings>().set_light_theme(false);
     s.cek("masa-ana-640", 640, 800);
+    for ad in ["Albümler", "İndirilenler"] {
+        assert!(s.var(ad), "dar rafta süzgeç yok: {ad}");
+    }
     s.cek("masa-ana-900", 900, 800);
     s.cek("masa-ana-1920", 1920, 1080);
     s.cek("masa-ana-alcak", 1280, 660);
@@ -641,7 +652,9 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.cek("masa-ana-cevrimdisi", 1280, 800);
     s.ui.global::<Pages>().set_offline(false);
     s.ui.global::<HomeState>().set_shelves(raflar(false));
+    s.kapaksiz_calan();
     s.cek("masa-ana-kapaksiz", 1280, 800);
+    s.calan(0);
     s.ui.global::<HomeState>().set_shelves(ModelRc::default());
     s.ui.global::<HomeState>().set_status(0);
     s.cek("masa-ana-yukleniyor", 1280, 800);
@@ -715,6 +728,22 @@ fn telefon(s: &mut Sahne) {
     s.ui.global::<Pages>().set_offline(true);
     s.cek("tel-ana-cevrimdisi", 390, 844);
     s.ui.global::<Pages>().set_offline(false);
+    let raflar = s.ui.global::<HomeState>().get_shelves();
+    s.ui.global::<HomeState>().set_shelves(model(vec![Shelf {
+        title: "Tekrar dinle".into(),
+        items: kartlar(7, false),
+    }]));
+    s.cek("tel-ana-kapaksiz", 390, 844);
+    s.ui.global::<HomeState>().set_shelves(ModelRc::default());
+    s.ui.global::<HomeState>().set_status(0);
+    s.cek("tel-ana-yukleniyor", 390, 844);
+    s.ui.global::<HomeState>().set_status(1);
+    s.ui.global::<HomeState>().set_shelves(raflar);
+    // Çalan şarkının kapağı yok: göbek düz etiket.
+    s.kapaksiz_calan();
+    s.ui.global::<Phone>().set_now_open(true);
+    s.cek("tel-calan-kapaksiz", 390, 844);
+    s.ui.global::<Phone>().set_now_open(false);
     s.bosalt();
     s.ui.global::<HomeState>().set_shelves(ModelRc::default());
     s.ui.global::<HomeState>().set_status(2);
