@@ -150,7 +150,7 @@ component LibraryRowBody inherits Rectangle {
             border-radius: Theme.corner(4px);
         }
         if root.item.kind != "liked": Rectangle {
-            border-radius: root.item.kind == "artist" ? self.width / 2 : 4px;
+            border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.corner(4px);
             // Hafif modda köşeler görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
             clip: !Theme.lite || root.item.kind == "artist";
             background: Theme.separator;
@@ -292,7 +292,7 @@ component LibraryRow inherits Rectangle {
         y: 6px;
         width: root.width - 16px;
         height: 1px;
-        background: #ffffff14;
+        background: Theme.line-strong;
     }
 
     if root.shifted && Drag.gap == root.index: DropLine {

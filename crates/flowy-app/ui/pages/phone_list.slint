@@ -83,12 +83,12 @@ export component RoundButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     opacity: root.enabled ? 1 : 0.4;
     Rectangle {
-        border-radius: self.height / 2;
+        border-radius: Theme.button-radius(self.height);
         background: root.plate;
         transform-scale: ta.pressed ? 0.92 : 1.0;
         animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         Rectangle {
-            border-radius: self.height / 2;
+            border-radius: Theme.button-radius(self.height);
             background: ta.pressed ? Theme.pressed : transparent;
         }
         if root.ring < 0: Image {

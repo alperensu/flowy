@@ -47,7 +47,7 @@ component MiniButton inherits Rectangle {
     accessible-action-default => { if root.enabled { root.clicked(); } }
 
     Rectangle {
-        border-radius: root.filled ? self.width / 2 : 6px;
+        border-radius: root.filled ? self.width / 2 : Theme.corner(6px);
         background: root.filled ? root.colors.ink : root.colors.hover;
         opacity: root.filled ? (root.enabled ? 1 : 0.4) : root.hovered && root.enabled ? 1 : 0;
         animate opacity {
@@ -88,7 +88,7 @@ component MiniButton inherits Rectangle {
             height: root.height - 2 * self.y;
             border-width: 2px;
             border-color: root.colors.ink;
-            border-radius: root.filled ? self.width / 2 : 6px;
+            border-radius: root.filled ? self.width / 2 : Theme.corner(6px);
         }
     }
 }
@@ -109,6 +109,7 @@ export component MiniPlayer inherits Window {
     no-frame: true;
     background: root.colors.ground;
     default-font-family: Theme.font-text;
+    default-font-weight: Theme.kind == 0 ? 0 : Theme.w-text;
     preferred-width: root.w;
     preferred-height: root.h;
 
@@ -420,14 +421,14 @@ export component MiniPlayer inherits Window {
                     y: root.strip ? 42px : root.large ? 220px : 88px;
                     width: root.tw;
                     height: 3px;
-                    border-radius: 1.5px;
+                    border-radius: Theme.corner(1.5px);
                     background: root.colors.remaining;
                     clip: root.loading;
                     if !root.loading && root.progress > 0: Rectangle {
                         x: 0px;
                         width: flat.width * root.progress;
                         height: 3px;
-                        border-radius: 1.5px;
+                        border-radius: Theme.corner(1.5px);
                         background: root.is-playing ? root.colors.played : root.colors.secondary;
                     }
                     // Yükleniyor: 60 piksellik parça soldan sağa. Hareket kapalıyken çizilmez.
@@ -436,14 +437,14 @@ export component MiniPlayer inherits Window {
                         x: -60px + (flat.width + 60px) * self.phase;
                         width: 60px;
                         height: 3px;
-                        border-radius: 1.5px;
+                        border-radius: Theme.corner(1.5px);
                         background: root.colors.secondary;
                     }
                     if root.scrubbing: Rectangle {
                         x: max(0px, min(flat.width - 3px, wave.mouse-x - 1.5px));
                         width: 3px;
                         height: 3px;
-                        border-radius: 1.5px;
+                        border-radius: Theme.corner(1.5px);
                         background: root.colors.ink;
                     }
                 }
@@ -518,7 +519,7 @@ export component MiniPlayer inherits Window {
                             accessible-role: none;
                             text: root.track-title;
                             font-size: title-line.font-size;
-                            font-weight: 700;
+                            font-weight: Theme.heading-weight(700);
                         }
                         title-line := Line {
                             x: title-box.sliding ? -title-box.hidden-part : 0px;
@@ -526,7 +527,7 @@ export component MiniPlayer inherits Window {
                             height: 100%;
                             text: root.track-title;
                             font-size: (root.strip ? 14px : root.large ? 17px : 15px) * root.ts;
-                            font-weight: 700;
+                            font-weight: Theme.heading-weight(700);
                             color: root.colors.ink;
                             animate x {
                                 duration: title-box.sliding ? title-box.hidden-part / 40px * 1s : 0ms;
@@ -545,7 +546,7 @@ export component MiniPlayer inherits Window {
                         // Düğmenin adı ayrı pencere açmadan bu satırda görünür.
                         text: self.hinted ? root.hint : root.artist;
                         font-size: (root.large ? 13px : 12px) * root.ts;
-                        font-weight: self.hinted ? 600 : 400;
+                        font-weight: Theme.kind == 0 ? (self.hinted ? 600 : 400) : self.hinted ? Theme.w-strong : Theme.w-text;
                         color: self.hinted ? root.colors.ink : root.colors.secondary;
                     }
                 }
@@ -681,13 +682,13 @@ export component MiniPlayer inherits Window {
                     y: 12px;
                     width: root.vol-w - 74px;
                     height: 4px;
-                    border-radius: 2px;
+                    border-radius: Theme.corner(2px);
                     background: root.colors.remaining;
                     Rectangle {
                         x: 0px;
                         width: volume-line.width * root.volume;
                         height: 4px;
-                        border-radius: 2px;
+                        border-radius: Theme.corner(2px);
                         background: root.colors.ink;
                     }
                     Rectangle {
@@ -695,7 +696,7 @@ export component MiniPlayer inherits Window {
                         y: -4px;
                         width: 12px;
                         height: 12px;
-                        border-radius: 6px;
+                        border-radius: Theme.corner(6px);
                         background: root.colors.ink;
                     }
                 }
@@ -706,7 +707,7 @@ export component MiniPlayer inherits Window {
                     height: 16px;
                     text: @tr("%{}", round(root.volume * 100));
                     font-size: 12px * root.ts;
-                    font-weight: 600;
+                    font-weight: Theme.kind == 0 ? 600 : Theme.w-strong;
                     color: root.colors.ink;
                     horizontal-alignment: right;
                     overflow: clip;
@@ -775,7 +776,7 @@ export component MiniPlayer inherits Window {
                     if wave-focus.has-focus: Rectangle {
                         border-width: 2px;
                         border-color: root.colors.ink;
-                        border-radius: 6px;
+                        border-radius: Theme.corner(6px);
                     }
                 }
             }
@@ -833,7 +834,7 @@ export component MiniPlayer inherits Window {
                 strip-hint := Line {
                     text: root.hint;
                     font-size: 11px * root.ts;
-                    font-weight: 600;
+                    font-weight: Theme.kind == 0 ? 600 : Theme.w-strong;
                     color: root.colors.ink;
                 }
             }

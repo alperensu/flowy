@@ -15,7 +15,7 @@ export component SaveButton inherits Rectangle {
 
     width: root.size;
     height: root.size;
-    border-radius: self.height / 2;
+    border-radius: Theme.button-radius(self.height);
     background: ta.pressed ? Theme.pressed : transparent;
     animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: button;

@@ -110,7 +110,7 @@ component DownloadRow inherits Rectangle {
             width: 40px;
             height: 40px;
             y: (parent.height - self.height) / 2;
-            border-radius: root.item.kind == "track" ? 6px : Theme.r-cover-s;
+            border-radius: root.item.kind == "track" ? Theme.corner(6px) : Theme.r-cover-s;
             clip: true;
             background: Theme.text.with-alpha(0.051);
             Image {

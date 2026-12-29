@@ -263,8 +263,8 @@ export component DragGhost inherits Rectangle {
     background: Theme.surface-overlay;
     border-width: Theme.border-w;
     border-color: Drag.target != "" ? Theme.accent.transparentize(0.4) : Theme.glass-border;
-    drop-shadow-blur: Theme.lite ? 0px : 18px;
-    drop-shadow-offset-y: Theme.lite ? 0px : 6px;
+    drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(18px);
+    drop-shadow-offset-y: Theme.lite ? 0px : Theme.offset-y(6px);
     drop-shadow-color: Theme.shadow-90;
     opacity: Drag.departure != 0 ? 0 : 0.97;
     animate opacity { duration: Drag.departure != 0 ? Motion.drag : 0ms; easing: Motion.squash; }
@@ -276,9 +276,9 @@ export component DragGhost inherits Rectangle {
         y: 8px;
         width: 32px;
         height: 32px;
-        border-radius: Drag.kind == "card" && Drag.card.round ? 16px : 5px;
+        border-radius: Drag.kind == "card" && Drag.card.round ? 16px : Theme.corner(5px);
         clip: !Theme.lite;
-        background: #ffffff14;
+        background: Theme.line-strong;
         Image {
             source: @image-url("../icons/music.svg");
             width: 16px;

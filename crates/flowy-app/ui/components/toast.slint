@@ -33,7 +33,7 @@ export component Toast inherits Rectangle {
         transform-scale: root.shown ? 1 : 0.91;
         animate transform-scale { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.spring; }
         visible: self.opacity > 0.001;
-        border-radius: self.height / 2;
+        border-radius: Theme.chip-radius(self.height);
         background: Theme.popup;
         border-width: Theme.border-w;
         border-color: Theme.glass-border;

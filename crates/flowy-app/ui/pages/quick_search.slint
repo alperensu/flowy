@@ -33,7 +33,7 @@ component PaletteRow inherits Rectangle {
             width: 36px;
             height: 36px;
             y: (parent.height - self.height) / 2;
-            border-radius: root.item.kind == "Sanatçı" ? 18px : 6px;
+            border-radius: root.item.kind == "Sanatçı" ? 18px : Theme.corner(6px);
             clip: !Theme.lite || root.item.kind == "Sanatçı";
             background: Theme.text.with-alpha(0.051);
             Image {
@@ -93,7 +93,7 @@ export component QuickSearch inherits Rectangle {
     // Arka plan karartma solarak gelir; dışarı tıklayınca kapanır.
     property <bool> shown: false;
     init => { root.shown = true; }
-    background: root.shown ? #0000007a : transparent;
+    background: root.shown ? Theme.quick-scrim : transparent;
     animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
         clicked => { PaletteState.close(); }

@@ -327,7 +327,7 @@ export component SkeletonCard inherits Rectangle {
 
 // Parıltılı yer tutucu çubuk.
 export component SkeletonBar inherits Rectangle {
-    border-radius: Math.min(self.height / 2, 8px);
+    border-radius: Math.min(self.height / 2, Theme.corner(8px));
     background: Theme.text.with-alpha(0.051);
     clip: true;
     Rectangle {

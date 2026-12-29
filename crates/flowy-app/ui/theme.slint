@@ -298,6 +298,10 @@ export global Theme {
         return kind == 0 ? classic : lite ? 0px : shadow-y;
     }
     out property <color> scrim: kind == 0 ? #00000080 : #00000099;
+    out property <color> quick-scrim: kind == 0 ? #0000007a : scrim;
+    out property <color> faint-fill: kind == 0 ? #ffffff0f : hover;
+    out property <color> line-strong: kind == 0 ? #ffffff14 : glass-border;
+    out property <color> focus-border: kind == 0 ? #ffffff3d : accent;
     out property <color> overlay: kind == 0 ? #000000 : bg;
     out property <color> overlay-text: kind == 0 ? #ffffff : text;
     out property <color> highlight: kind == 0 ? #ffffff00 : text.with-alpha(0);

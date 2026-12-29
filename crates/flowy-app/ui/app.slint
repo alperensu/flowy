@@ -683,7 +683,7 @@ export component AppWindow inherits Window {
             y: root.top-y + 6px;
             width: nav.width;
             height: nav.height;
-            border-radius: self.height / 2;
+            border-radius: Theme.button-radius(self.height);
             background: Theme.popup;
             opacity: AppState.can-go-back || AppState.can-go-forward ? 1 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -1144,8 +1144,8 @@ export component AppWindow inherits Window {
             border-radius: Flight.src-r + (Flight.dst-r - Flight.src-r) * self.t;
             clip: !Theme.lite;
             background: Theme.overlay;
-            drop-shadow-blur: Theme.lite ? 0px : 24px;
-            drop-shadow-offset-y: Theme.lite ? 0px : 8px;
+            drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(24px);
+            drop-shadow-offset-y: Theme.lite ? 0px : Theme.offset-y(8px);
             drop-shadow-color: Theme.shadow-60;
             accessible-role: none;
             Image {

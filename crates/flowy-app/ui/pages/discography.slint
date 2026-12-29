@@ -118,7 +118,7 @@ export component FilterChip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Rectangle {
         height: Phone.active ? 36px : 32px;
-        border-radius: self.height / 2;
+        border-radius: Theme.chip-radius(self.height);
         background: root.selected ? Theme.text : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
         animate background { duration: Motion.instant; easing: Motion.ease; }
         label := Text {

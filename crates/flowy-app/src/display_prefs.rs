@@ -525,8 +525,22 @@ mod tests {
             let prefs = DisplayPrefs::lenient(&data);
             assert_eq!(prefs.choices.kind, 0);
             assert_eq!(prefs.theme, ThemeMode::System);
+            assert_eq!(prefs.mode(), ThemeMode::System);
             assert!(!prefs.stagger);
         }
+    }
+
+    #[cfg(not(feature = "theme-preview"))]
+    #[test]
+    fn stored_unfinished_theme_stays_hidden() {
+        use super::ThemeMode;
+        let prefs = DisplayPrefs::lenient(&serde_json::json!({
+            "theme": "light",
+            "choices": {"kind": 3, "modes": ["dark", "dark", "dark", "dark", "dark"]},
+        }));
+        assert_eq!(prefs.choices.kind, 3);
+        assert_eq!(prefs.choices.active_kind(), 0);
+        assert_eq!(prefs.mode(), ThemeMode::Light);
     }
 
     #[cfg(feature = "theme-preview")]
@@ -571,11 +585,36 @@ mod tests {
         ] {
             DisplayPrefs::switch(&ui, kind);
             assert_eq!(ui.global::<Theme>().get_kind(), kind);
-            assert_eq!(state.get_font_notices().is_empty(), kind == 0);
+            for owner in [
+                "Commissioner",
+                "Onest",
+                "Exo 2",
+                "Handjet",
+                "Alumni",
+                "Nunito",
+            ] {
+                assert!(state.get_font_notices().contains(owner), "{owner}");
+            }
             let slots = ui.global::<crate::LayoutSlots>();
-            assert_eq!(slots.get_ana_govde(), 0);
-            assert_eq!(slots.get_tel_calan(), 0);
-            assert_eq!(slots.get_satir(), 0);
+            for slot in [
+                slots.get_zemin(),
+                slots.get_gezinme(),
+                slots.get_kitaplik_sutunu(),
+                slots.get_oynatici(),
+                slots.get_ana_govde(),
+                slots.get_calan_govde(),
+                slots.get_liste_basligi(),
+                slots.get_satir(),
+                slots.get_tel_gezinme(),
+                slots.get_tel_mini(),
+                slots.get_tel_ana(),
+                slots.get_tel_calan(),
+                slots.get_tel_liste_basligi(),
+                slots.get_bos_durum(),
+                slots.get_altin_gorsel(),
+            ] {
+                assert_eq!(slot, 0);
+            }
             assert_eq!(settings.get_light_theme(), light);
             if kind == 1 || kind == 2 {
                 state.set_theme_mode(1);

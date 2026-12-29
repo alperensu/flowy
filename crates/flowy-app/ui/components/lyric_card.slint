@@ -18,7 +18,7 @@ export global LyricCard {
 // Seçim şeridi: söz panelinin altında, seçim açıkken.
 export component LyricPickBar inherits Rectangle {
     height: Phone.active ? 56px : 44px;
-    border-radius: self.height / 2;
+    border-radius: Theme.chip-radius(self.height);
     background: Theme.popup;
     border-width: Theme.border-w;
     border-color: Theme.glass-border;

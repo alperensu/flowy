@@ -13,62 +13,58 @@ const ONEST: &[&[u8]] = &[
     include_bytes!("../fonts/Onest-ExtraBold.ttf"),
 ];
 
+// Önizleme derlemesi bütün yazı tiplerini içine gömer; bu yüzden etkin tema ne olursa olsun
+// altı lisansın tamamı gösterilir.
+const NOTICES: &str = concat!(
+    include_str!("../fonts/commissioner-OFL.txt"),
+    "\n",
+    include_str!("../fonts/onest-OFL.txt"),
+    "\n",
+    include_str!("../fonts/exo2-OFL.txt"),
+    "\n",
+    include_str!("../fonts/handjet-OFL.txt"),
+    "\n",
+    include_str!("../fonts/alumnisans-OFL.txt"),
+    "\n",
+    include_str!("../fonts/nunito-OFL.txt")
+);
+
 pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
     thread_local! {
         static REGISTERED: Cell<u8> = const { Cell::new(0) };
     }
-    let (families, notices): (&[(u8, &[&[u8]])], &str) = match kind {
-        1 => (
-            &[(
-                1,
-                &[
-                    include_bytes!("../fonts/CommissionerFlair-Regular.ttf"),
-                    include_bytes!("../fonts/CommissionerFlair-SemiBold.ttf"),
-                    include_bytes!("../fonts/CommissionerFlair-ExtraBold.ttf"),
-                ],
-            )],
-            include_str!("../fonts/commissioner-OFL.txt"),
-        ),
-        2 => (&[(2, ONEST)], include_str!("../fonts/onest-OFL.txt")),
-        3 => (
+    let families: &[(u8, &[&[u8]])] = match kind {
+        1 => &[(
+            1,
             &[
-                (
-                    4,
-                    &[
-                        include_bytes!("../fonts/Exo2-Medium.ttf"),
-                        include_bytes!("../fonts/Exo2-Bold.ttf"),
-                    ],
-                ),
-                (8, &[include_bytes!("../fonts/Handjet-Medium.ttf")]),
+                include_bytes!("../fonts/CommissionerFlair-Regular.ttf"),
+                include_bytes!("../fonts/CommissionerFlair-SemiBold.ttf"),
+                include_bytes!("../fonts/CommissionerFlair-ExtraBold.ttf"),
             ],
-            concat!(
-                include_str!("../fonts/exo2-OFL.txt"),
-                "\n",
-                include_str!("../fonts/handjet-OFL.txt")
-            ),
-        ),
-        4 => (
-            &[
-                (2, ONEST),
-                (16, &[include_bytes!("../fonts/AlumniSans-Black.ttf")]),
-            ],
-            concat!(
-                include_str!("../fonts/onest-OFL.txt"),
-                "\n",
-                include_str!("../fonts/alumnisans-OFL.txt")
-            ),
-        ),
-        5 => (
-            &[(
-                32,
+        )],
+        2 => &[(2, ONEST)],
+        3 => &[
+            (
+                4,
                 &[
-                    include_bytes!("../fonts/Nunito-SemiBold.ttf"),
-                    include_bytes!("../fonts/Nunito-ExtraBold.ttf"),
+                    include_bytes!("../fonts/Exo2-Medium.ttf"),
+                    include_bytes!("../fonts/Exo2-Bold.ttf"),
                 ],
-            )],
-            include_str!("../fonts/nunito-OFL.txt"),
-        ),
-        _ => (&[], ""),
+            ),
+            (8, &[include_bytes!("../fonts/Handjet-Medium.ttf")]),
+        ],
+        4 => &[
+            (2, ONEST),
+            (16, &[include_bytes!("../fonts/AlumniSans-Black.ttf")]),
+        ],
+        5 => &[(
+            32,
+            &[
+                include_bytes!("../fonts/Nunito-SemiBold.ttf"),
+                include_bytes!("../fonts/Nunito-ExtraBold.ttf"),
+            ],
+        )],
+        _ => &[],
     };
     REGISTERED.with(|registered| {
         for &(bit, fonts) in families {
@@ -86,7 +82,7 @@ pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
         }
     });
     let settings = ui.global::<SettingsState>();
-    if settings.get_font_notices().as_str() != notices {
-        settings.set_font_notices(SharedString::from(notices));
+    if settings.get_font_notices().as_str() != NOTICES {
+        settings.set_font_notices(SharedString::from(NOTICES));
     }
 }

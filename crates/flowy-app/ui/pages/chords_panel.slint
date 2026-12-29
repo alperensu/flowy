@@ -138,7 +138,7 @@ component StepButton inherits Rectangle {
     width: 32px;
     height: 32px;
     border-radius: Theme.r-panel;
-    background: !root.enabled ? Theme.muted-overlay : (ta.has-hover ? Theme.pressed : #ffffff0f);
+    background: !root.enabled ? Theme.muted-overlay : (ta.has-hover ? Theme.pressed : Theme.faint-fill);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
