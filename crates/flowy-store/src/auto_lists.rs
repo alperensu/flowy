@@ -946,13 +946,15 @@ mod tests {
     fn trimming_the_seen_releases_never_drops_a_listed_one() {
         let (s, _now) = store();
         let g = s.history_generation().unwrap();
-        let mut page: Vec<String> = (0..500).map(|i| format!("r{i:03}")).collect();
-        s.note_releases("UC", &page, g).unwrap();
-        // One release left the page and a new one came: the gone one makes room.
-        page.remove(0);
-        page.insert(0, "new".to_string());
-        s.note_releases("UC", &page, g).unwrap();
-        let seen = s.note_releases("UC", &page, g).unwrap().unwrap();
-        assert_eq!(seen.values().filter(|&&at| at > 0).count(), 1);
+        // The release that leaves the page sorts first in one case and last in the other.
+        for (artist, gone) in [("UC-first", 0), ("UC-last", 499)] {
+            let mut page: Vec<String> = (0..500).map(|i| format!("r{i:03}")).collect();
+            s.note_releases(artist, &page, g).unwrap();
+            page.remove(gone);
+            page.insert(0, "new".to_string());
+            s.note_releases(artist, &page, g).unwrap();
+            let seen = s.note_releases(artist, &page, g).unwrap().unwrap();
+            assert_eq!(seen.values().filter(|&&at| at > 0).count(), 1, "{artist}");
+        }
     }
 }
