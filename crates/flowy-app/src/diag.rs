@@ -159,6 +159,17 @@ fn escape(line: String) -> String {
     escaped
 }
 
+/// Çok satırlı metnin her satırını kaçışlar; satır sonları (`\n`, `\r\n`) olduğu gibi kalır.
+fn escape_lines(text: &str) -> String {
+    text.split('\n')
+        .map(|line| match line.strip_suffix('\r') {
+            Some(line) => escape(line.into()) + "\r",
+            None => escape(line.into()),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Denetim karakterleri, Unicode satır ayırıcıları ve metin sırasını değiştiren (bidi)
 /// karakterler.
 fn needs_escape(ch: char) -> bool {
@@ -700,11 +711,7 @@ impl Report {
             version: self.version.clone(),
             os: redact(&self.os, profile),
             // İleti çok satırlı olabilir; her satırı günlük gibi kaçışlanır.
-            message: redact(&self.message, profile)
-                .lines()
-                .map(|line| escape(line.into()))
-                .collect::<Vec<_>>()
-                .join("\n"),
+            message: escape_lines(&redact(&self.message, profile)),
             backtrace: redact(&self.backtrace, profile),
             log_tail: redact(&self.log_tail, profile),
         }
@@ -798,7 +805,7 @@ pub fn pending_reports(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Önceki oturumda panik kancasının maskesiz yazdığı bekleyen raporları maskeler (kanca tahsis
-/// yapamadığı için maskeleme burada yapılır) ve rapor sayısını sınırlar. Açılışta, raporlar
+/// yapamadığı için maskeleme ve kaçışlama burada yapılır) ve rapor sayısını sınırlar. Açılışta, raporlar
 /// sorulmadan ya da gösterilmeden önce çağrılır.
 pub fn sanitize_pending(dir: &Path) {
     let profile = info().profile;
@@ -806,7 +813,8 @@ pub fn sanitize_pending(dir: &Path) {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let clean = redact(&text, profile.as_deref());
+        // "Raporu göster" dosyayı olduğu gibi açar.
+        let clean = escape_lines(&redact(&text, profile.as_deref()));
         if clean != text {
             let _ = std::fs::write(&path, clean);
         }
@@ -1996,7 +2004,7 @@ mod tests {
         let path = dir.path().join("crash-20261212-000000-000.txt");
         std::fs::write(
             &path,
-            "Flowy cokme raporu\ntür: cokme\nsürüm: 0.2.3\nos: w\n=== ileti ===\nC:\\Users\\kimse\\a token=SIR123\n=== yığın ===\n=== son günlük ===\n",
+            "Flowy cokme raporu\ntür: cokme\nsürüm: 0.2.3\nos: w\n=== ileti ===\nC:\\Users\\kimse\\a token=SIR123\n\x1b[2J\u{202e}ters\r\n=== yığın ===\n=== son günlük ===\n",
         )
         .unwrap();
         sanitize_pending(dir.path());
@@ -2005,7 +2013,11 @@ mod tests {
             !text.contains("kimse") && !text.contains("SIR123"),
             "{text}"
         );
+        assert!(!text.contains(['\x1b', '\u{202e}']), "{text:?}");
+        assert!(text.contains("ters\r\n=== yığın ===\n"), "{text:?}");
         assert!(Report::parse(&text).is_some());
+        sanitize_pending(dir.path());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
