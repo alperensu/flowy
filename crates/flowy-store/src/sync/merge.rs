@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{
-    BRAKE_LIMIT, BRAKE_WINDOW_SECS, Ctx, Kind, MAX_FOREIGN_TOMBSTONES, MAX_HELD, MAX_HELD_BYTES,
+    BRAKE_LIMIT, BRAKE_WINDOW_SECS, Ctx, Foreign, Kind, MAX_FOREIGN, MAX_HELD, MAX_HELD_BYTES,
     PEND_BRAKE, Role, Row, SyncRecord, Written, applying, kind, last_seq, put_row, row_in, self_in,
     take_batch, take_seq, touch, wall_ms,
 };
@@ -64,8 +64,8 @@ pub(crate) struct Removal<'a> {
     pub kind: &'static str,
     pub key: &'a str,
     pub saved: &'a str,
-    /// Silmenin sürümü; `None`: eşitleme henüz kurulu değil.
-    pub version: Option<(i64, &'a str)>,
+    /// Silmenin kimliği (`Row::edit`).
+    pub edit: i64,
     pub asked: bool,
 }
 
@@ -73,8 +73,8 @@ pub(crate) fn remember_removal_in(tx: &Transaction<'_>, r: &Removal<'_>) -> anyh
     tx.prepare_cached("DELETE FROM sync_overwritten WHERE kind = ?1 AND key = ?2")?
         .execute([r.kind, r.key])?;
     tx.prepare_cached(
-        "INSERT INTO sync_overwritten (at, peer, kind, key, value_json, stamp, origin, asked)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO sync_overwritten (at, peer, kind, key, value_json, edit, asked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?
     .execute(params![
         wall_ms() / 1000,
@@ -82,49 +82,61 @@ pub(crate) fn remember_removal_in(tx: &Transaction<'_>, r: &Removal<'_>) -> anyh
         r.kind,
         r.key,
         r.saved,
-        r.version.map(|v| v.0),
-        r.version.map(|v| v.1),
+        r.edit,
         r.asked
     ])?;
     Ok(())
 }
 
-/// Bu eşten bir yabancı mezar taşı daha alınabilir mi.
-fn tombstone_fits(tx: &Transaction<'_>, ctx: &Ctx<'_>, peer: &str) -> anyhow::Result<bool> {
-    let n: i64 = match ctx.counts.tombstones.get() {
-        Some(n) => n,
-        None => tx.query_row(
-            "SELECT COUNT(*) FROM sync_record WHERE by_peer = ?1 AND deleted = 1",
-            [peer],
-            |r| r.get(0),
-        )?,
+/// Bir kaydın `peer`'in kotasından tuttuğu yer.
+fn share(row: Option<&Row>, peer: &str) -> anyhow::Result<Foreign> {
+    let Some(r) = row.filter(|r| r.by_peer.as_deref() == Some(peer)) else {
+        return Ok(Foreign::default());
     };
-    let fits = n < MAX_FOREIGN_TOMBSTONES;
-    ctx.counts.tombstones.set(Some(n + i64::from(fits)));
-    Ok(fits)
+    Ok(Foreign {
+        rows: 1,
+        held: i64::from(r.held.is_some()),
+        bytes: i64::try_from(r.held.as_ref().map_or(0, String::len))?,
+    })
 }
 
-/// Bu eşten gösterilemeyen `bytes` baytlık bir kayıt daha saklanabilir mi.
-fn held_fits(
+/// `peer`'in bir kaydı `old`'dan `new`'e geçebilir mi. Yabancı kayıt yazan, büyüten ya da mezar taşına
+/// çeviren her yol buradan geçer; yer açan bir değişiklik kota dolu olsa da kabul edilir.
+fn admit(
     tx: &Transaction<'_>,
     ctx: &Ctx<'_>,
     peer: &str,
-    bytes: usize,
+    old: Option<&Row>,
+    new: &Row,
 ) -> anyhow::Result<bool> {
-    let (n, used): (i64, i64) = match ctx.counts.held.get() {
+    let (old, new) = (share(old, peer)?, share(Some(new), peer)?);
+    if old == new {
+        return Ok(true);
+    }
+    let cur = match ctx.counts.foreign.get() {
         Some(c) => c,
         None => tx.query_row(
-            "SELECT COUNT(*), coalesce(SUM(length(CAST(held AS BLOB))), 0) FROM sync_record
-             WHERE by_peer = ?1 AND held IS NOT NULL",
+            "SELECT COUNT(*), COUNT(held), coalesce(SUM(length(CAST(held AS BLOB))), 0)
+             FROM sync_record WHERE by_peer = ?1",
             [peer],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| {
+                Ok(Foreign {
+                    rows: r.get(0)?,
+                    held: r.get(1)?,
+                    bytes: r.get(2)?,
+                })
+            },
         )?,
     };
-    let after = used.saturating_add(i64::try_from(bytes)?);
-    let fits = n < MAX_HELD && after <= MAX_HELD_BYTES;
-    ctx.counts
-        .held
-        .set(Some(if fits { (n + 1, after) } else { (n, used) }));
+    let after = Foreign {
+        rows: cur.rows - old.rows + new.rows,
+        held: cur.held - old.held + new.held,
+        bytes: cur.bytes - old.bytes + new.bytes,
+    };
+    let fits = (new.rows <= old.rows || after.rows <= MAX_FOREIGN)
+        && (new.held <= old.held || after.held <= MAX_HELD)
+        && (new.bytes <= old.bytes || after.bytes <= MAX_HELD_BYTES);
+    ctx.counts.foreign.set(Some(if fits { after } else { cur }));
     Ok(fits)
 }
 
@@ -160,10 +172,25 @@ pub(super) fn merge_in(
         known: row.as_ref().map_or(0, |r| r.known).max(rec.stamp),
         sent: row.as_ref().map_or(0, |r| r.sent),
         by_peer: None,
+        own: false,
+        edit: 0,
     };
     match (order, &rec.value) {
         (Ordering::Greater, _) if rec.deleted => {
             let saved = (k.backup)(tx, key)?;
+            if saved.is_none() {
+                next.by_peer = match &row {
+                    None => Some(peer.to_string()),
+                    // Burada gerçek bir kaydı olmuş şarkının silmesi gerçektir.
+                    Some(r) if r.own => None,
+                    Some(r) => r.by_peer.clone(),
+                };
+            }
+            if !admit(tx, ctx, peer, row.as_ref(), &next)? {
+                return Ok(Merged::Refused);
+            }
+            next.seq = take_seq(tx)?;
+            next.edit = next.seq;
             if let Some(json) = &saved {
                 remember_removal_in(
                     tx,
@@ -172,20 +199,13 @@ pub(super) fn merge_in(
                         kind: k.name,
                         key,
                         saved: json,
-                        version: Some((rec.stamp, &rec.origin)),
+                        edit: next.edit,
                         asked: ctx.asked,
                     },
                 )?;
                 (k.remove)(tx, key)?;
                 ctx.counts.likes.set(None);
-            } else if let Some(r) = &row {
-                next.by_peer = r.by_peer.clone();
-            } else if tombstone_fits(tx, ctx, peer)? {
-                next.by_peer = Some(peer.to_string());
-            } else {
-                return Ok(Merged::Refused);
             }
-            next.seq = take_seq(tx)?;
             put_row(tx, k.name, key, &next)?;
             Ok(Merged::Same {
                 changed: saved.is_some(),
@@ -200,20 +220,18 @@ pub(super) fn merge_in(
             match wrote {
                 Written::Full => return Ok(Merged::Full),
                 Written::Held => {
-                    let text = value.to_string();
-                    let had = row.as_ref().is_some_and(|r| r.held.is_some());
-                    if had {
-                        ctx.counts.held.set(None);
-                    } else if !held_fits(tx, ctx, peer, text.len())? {
-                        return Ok(Merged::Full);
-                    }
-                    next.held = Some(text);
+                    next.held = Some(value.to_string());
                     next.by_peer = Some(peer.to_string());
+                    next.own = row.as_ref().is_some_and(|r| r.own || r.by_peer.is_none());
                 }
                 Written::Kept => next.shared = false,
                 Written::Exact | Written::Better => {}
             }
+            if !admit(tx, ctx, peer, row.as_ref(), &next)? {
+                return Ok(Merged::Full);
+            }
             next.seq = take_seq(tx)?;
+            next.edit = next.seq;
             put_row(tx, k.name, key, &next)?;
             let changed = !was && wrote != Written::Held || wrote == Written::Better;
             Ok(if wrote == Written::Kept {
@@ -269,7 +287,7 @@ pub(super) fn settle_edited(tx: &Transaction<'_>, peer: &str) -> anyhow::Result<
             "SELECT p.kind, p.key, coalesce(p.stamp, 0) FROM sync_pending p
              LEFT JOIN sync_record r ON r.kind = p.kind AND r.key = p.key
              WHERE p.peer = ?1 AND p.reason = 'brake'
-               AND (r.stamp IS NOT p.seq OR coalesce(r.deleted, 0) != 0)",
+               AND (r.edit IS NOT p.seq OR coalesce(r.deleted, 0) != 0)",
         )?
         .query_map([peer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
@@ -356,7 +374,7 @@ pub(super) fn apply_batch(
                     peer,
                     i.kind.name,
                     i.key,
-                    row_in(tx, i.kind.name, &i.key)?.map(|r| r.stamp),
+                    row_in(tx, i.kind.name, &i.key)?.map(|r| r.edit),
                     i.rec.stamp,
                     serde_json::to_string(&i.rec)?,
                     now,
@@ -395,6 +413,7 @@ pub(super) fn assert_live(
         .now()
         .max(after.saturating_add(1))
         .max(cur.as_ref().map_or(0, |r| r.stamp.saturating_add(1)));
+    let seq = take_seq(tx)?;
     put_row(
         tx,
         k.name,
@@ -403,12 +422,14 @@ pub(super) fn assert_live(
             stamp,
             origin: me.uid,
             deleted: false,
-            seq: take_seq(tx)?,
+            seq,
+            edit: seq,
             shared: false,
             from_computer: cur.as_ref().is_some_and(|r| r.from_computer),
             known: cur.as_ref().map_or(0, |r| r.known).max(after),
             sent: cur.as_ref().map_or(0, |r| r.sent),
             by_peer: None,
+            own: false,
             held: cur.and_then(|r| r.held),
         },
     )
@@ -447,10 +468,9 @@ fn removed_since(
     let rows: Vec<Removed> = conn
         .prepare_cached(
             "SELECT o.id, o.kind, o.key, o.value_json FROM sync_overwritten o
-             LEFT JOIN sync_record r ON r.kind = o.kind AND r.key = o.key
+             JOIN sync_record r ON r.kind = o.kind AND r.key = o.key
              WHERE o.peer = ?1 AND o.at > ?2 AND (?3 OR coalesce(o.asked, 0) = 0)
-               AND (r.deleted = 1 AND r.stamp = o.stamp AND r.origin = o.origin
-                    OR o.stamp IS NULL AND r.key IS NULL)
+               AND r.deleted = 1 AND r.edit = o.edit
              ORDER BY o.id",
         )?
         .query_map(params![peer, from, asked_too], |r| {

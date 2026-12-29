@@ -7,8 +7,8 @@
 //! - `seq` yalnız "nereye kadar gönderdim" imlecidir; kimin kazandığını belirlemez.
 //! - Silme bir kayıttır (mezar taşı); uzun süre uzak kalan bir cihaz silineni diriltemez.
 //! - İleri bir damga zararsızdır: her düzenleme kaydın kendi damgasını geçer ve öbür cihaz, elindeki
-//!   sürümün hemen ardılını saatinden bağımsız kabul eder. Saat düzeltilince yalnız hiçbir eşe
-//!   ulaşmamış olabilecek damgalar geri çekilir (`sync_record.known`).
+//!   sürümün hemen ardılını saatinden bağımsız kabul eder. Saat düzeltilince damgalar sıraları
+//!   bozulmadan geri çekilir (`peer::lowered`).
 //! - Eşten gelen kayıt uygulanırken `sync_self.applying = 1`: tetikleyiciler susar.
 //!
 //! Yeni bir tür eklemek: [`KINDS`] tablosuna bir satır.
@@ -52,10 +52,11 @@ const BRAKE_WINDOW_SECS: i64 = 600;
 const KEEP_OVERWRITTEN_SECS: i64 = 30 * 86_400;
 const KEEP_BACKUP_SECS: i64 = 30 * 86_400;
 const MAX_TOMBSTONES: i64 = 100_000;
-/// Bir eşten, burada hiç olmamış şarkılar için saklanan en çok mezar taşı. `MAX_TOMBSTONES` ile aynı:
-/// yeni bir bilgisayara geçen telefonun yıllar içinde biriken bütün silmeleri sığar.
-const MAX_FOREIGN_TOMBSTONES: i64 = MAX_TOMBSTONES;
-/// Bir eşten, burada gösterilemeyen en çok kayıt (tam bir kitaplık) ve baytı.
+/// Bir eşten, burada hiç olmamış şarkılar için saklanan en çok kayıt (mezar taşı ve gösterilemeyenler
+/// birlikte; biri öbürüne dönüşünce sayı değişmez). `MAX_TOMBSTONES` ile aynı: yeni bir bilgisayara
+/// geçen telefonun yıllar içinde biriken bütün silmeleri sığar.
+const MAX_FOREIGN: i64 = MAX_TOMBSTONES;
+/// Bunlardan gösterilemeyen en çok kayıt (tam bir kitaplık) ve baytı.
 const MAX_HELD: i64 = 50_000;
 const MAX_HELD_BYTES: i64 = 32 * 1024 * 1024;
 /// Bir bilgisayardan, saati bekleyen en çok kayıt ve baytı.
@@ -231,15 +232,21 @@ pub(crate) struct Ctx<'a> {
     pub counts: Counts,
 }
 
+/// Bir eşin, burada hiç olmamış şarkılar için tuttuğu yer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Foreign {
+    pub rows: i64,
+    pub held: i64,
+    pub bytes: i64,
+}
+
 /// Bir işlem boyunca bir kez sayılıp elde güncellenen satır sayıları (satır başına COUNT yok).
 #[derive(Default)]
 pub(crate) struct Counts {
     /// `liked`.
     pub likes: Cell<Option<i64>>,
-    /// Bu eşin yabancı mezar taşları.
-    pub tombstones: Cell<Option<i64>>,
-    /// Bu eşin gösterilemeyen kayıtları ve baytları.
-    pub held: Cell<Option<(i64, i64)>>,
+    /// Bu eşin burada tuttuğu yer.
+    pub foreign: Cell<Option<Foreign>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -342,6 +349,10 @@ pub(crate) struct Row {
     pub sent: i64,
     /// Burada hiç olmamış bir şarkının kaydını getiren eş.
     pub by_peer: Option<String>,
+    /// `held` olmadan önce burada gerçek bir kaydı vardı.
+    pub own: bool,
+    /// İçeriğin son değiştiği andaki `seq`.
+    pub edit: i64,
 }
 
 pub(crate) fn row_in(conn: &Connection, kind: &str, key: &str) -> anyhow::Result<Option<Row>> {
@@ -351,7 +362,8 @@ pub(crate) fn row_in(conn: &Connection, kind: &str, key: &str) -> anyhow::Result
                     coalesce(deleted, 0) != 0, CAST(coalesce(seq, 0) AS INTEGER),
                     coalesce(shared, 0) != 0, CAST(held AS TEXT), coalesce(from_computer, 0) != 0,
                     CAST(coalesce(known, 0) AS INTEGER), CAST(by_peer AS TEXT),
-                    CAST(coalesce(sent, 0) AS INTEGER)
+                    CAST(coalesce(sent, 0) AS INTEGER), coalesce(own, 0) != 0,
+                    CAST(coalesce(edit, 0) AS INTEGER)
              FROM sync_record WHERE kind = ?1 AND key = ?2",
         )?
         .query_row(params![kind, key], |r| {
@@ -366,6 +378,8 @@ pub(crate) fn row_in(conn: &Connection, kind: &str, key: &str) -> anyhow::Result
                 known: r.get(7)?,
                 by_peer: r.get(8)?,
                 sent: r.get(9)?,
+                own: r.get(10)?,
+                edit: r.get(11)?,
             })
         })
         .optional()?)
@@ -379,8 +393,9 @@ pub(crate) fn put_row(
 ) -> anyhow::Result<()> {
     tx.prepare_cached(
         "INSERT OR REPLACE INTO sync_record (kind, key, stamp, origin, deleted, seq, shared, held,
-                                             from_computer, known, by_peer, sent)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                             from_computer, known, by_peer, sent, own,
+                                             edit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
     )?
     .execute(params![
         kind,
@@ -394,7 +409,9 @@ pub(crate) fn put_row(
         row.from_computer,
         row.known,
         row.by_peer,
-        row.sent
+        row.sent,
+        row.own,
+        row.edit
     ])?;
     Ok(())
 }
@@ -457,7 +474,8 @@ pub(crate) fn forget_peer_in(conn: &Connection, peer: &str) -> anyhow::Result<()
 }
 
 /// Eski sürüm bir telefonun `like_unset` işlemi. Fren bu yolda yoktur; silinen satır geri alınabilsin
-/// diye saklanır.
+/// diye saklanır. Yakalama kurulu değilse (eşitleme henüz hazırlanmadı) geri alma sunulmaz: şarkının
+/// burada sonradan yeniden kaldırıldığı anlaşılamazdı.
 pub(crate) fn remote_unlike_in(
     tx: &Transaction<'_>,
     device_id: &str,
@@ -469,9 +487,8 @@ pub(crate) fn remote_unlike_in(
     if !crate::library::unlike_in(tx, provider, id)? {
         return Ok(false);
     }
-    // Tetikleyici kurulu değilse (eşitleme henüz hazırlanmadı) silmenin sürümü yoktur.
-    let row = row_in(tx, like::NAME, &key)?.filter(|r| r.deleted);
-    if let Some(saved) = saved {
+    let tombstone = row_in(tx, like::NAME, &key)?.filter(|r| r.deleted);
+    if let (Some(saved), Some(tombstone)) = (saved, tombstone) {
         merge::remember_removal_in(
             tx,
             &merge::Removal {
@@ -479,7 +496,7 @@ pub(crate) fn remote_unlike_in(
                 kind: like::NAME,
                 key: &key,
                 saved: &saved,
-                version: row.as_ref().map(|r| (r.stamp, r.origin.as_str())),
+                edit: tombstone.edit,
                 asked: false,
             },
         )?;

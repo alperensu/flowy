@@ -141,13 +141,46 @@ fn note_ok(tx: &Transaction<'_>, peer: &str, warning: Option<&str>) -> anyhow::R
     Ok(())
 }
 
-/// `full`: beğeni sınırı yüzünden eşitlenmeyen var.
-fn note_full(tx: &Transaction<'_>, peer: &str, full: bool) -> anyhow::Result<()> {
+/// Baştan okunuyor: sınır yüzünden eşitlenmeyen olup olmadığı yeniden belli olacak.
+fn clear_full(tx: &Transaction<'_>, peer: &str) -> anyhow::Result<()> {
     tx.execute(
-        "UPDATE sync_peer SET full = ?2 WHERE peer = ?1",
-        params![peer, full],
+        "UPDATE sync_peer SET full = 0, full_at = NULL WHERE peer = ?1",
+        [peer],
     )?;
     Ok(())
+}
+
+/// Beğeni sınırı yüzünden eşitlenmeyen var. `here`: dolu olan bu cihaz; bu partiden önceki `seq`.
+fn note_full(tx: &Transaction<'_>, peer: &str, here: Option<i64>) -> anyhow::Result<()> {
+    tx.execute(
+        "UPDATE sync_peer SET full = 1, full_at = coalesce(full_at, ?2) WHERE peer = ?1",
+        params![peer, here],
+    )?;
+    Ok(())
+}
+
+/// Bu cihaz dolu olduğu için reddedilenler vardı ve o zamandan beri bir şey silinip yer açıldı.
+/// Reddedilenler tutulmaz: baştan okunur. Yeni bir silme olmadıkça yinelenmez.
+fn room_opened(conn: &Connection, peer: &str) -> anyhow::Result<bool> {
+    let at: Option<i64> = conn
+        .query_row(
+            "SELECT full_at FROM sync_peer WHERE peer = ?1",
+            [peer],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(at) = at else { return Ok(false) };
+    let removed: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_record WHERE seq > ?1 AND edit > ?1 AND deleted = 1)",
+        [at],
+        |r| r.get(0),
+    )?;
+    if !removed {
+        return Ok(false);
+    }
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?;
+    Ok(n < i64::try_from(Store::MAX_MIRROR_LIKES)?)
 }
 
 fn is_full(conn: &Connection, peer: &str) -> anyhow::Result<bool> {
@@ -364,28 +397,47 @@ impl Store {
     }
 }
 
-/// İleri bir damganın çekilebileceği en küçük değer: hiçbir eş bundan büyüğünü almış olamaz.
+/// Saat düzeltilince ileri bir damganın çekildiği değer. Bir eşte bulunabilecek damganın altına inmez:
+/// yoksa eski sürüm sonradan bizimkini yener ve kaldırılan beğeni geri gelirdi. O damga da ilerideyse
+/// ondan sonraki düzenlemelerin sırası korunur (`CHAIN_AHEAD`'e kadar, eş o kadarını kabul eder):
+/// iki cihazın aynı sürümden sonraki sözleri eşitlenip kimliğe göre seçilmez, sonuncusu kazanır.
 fn lowered(row: &Row, now: i64) -> i64 {
-    now.max(row.known.max(row.sent).saturating_add(1))
+    let base = row.known.max(row.sent);
+    if base < now {
+        now
+    } else {
+        row.stamp
+            .clamp(base.saturating_add(1), base.saturating_add(CHAIN_AHEAD))
+    }
 }
 
-/// Saat düzeltildikten sonra kendi ileri damgalarımız şimdiye çekilir, ama bir eşte bulunabilecek
-/// damganın altına asla: yoksa eski sürüm sonradan bizimkini yener ve kaldırılan beğeni geri gelirdi.
-/// Eksi damga (saat 1970'ten geriydi) hiçbir eşin almayacağı bir damgadır; o da düzeltilir.
-fn restamp_future(tx: &Transaction<'_>, me: &SelfRow) -> anyhow::Result<()> {
+/// Eksi damga (saat 1970'ten geriydi) hiçbir eşin almayacağı bir damgadır; düzeltilir. `future`: kendi
+/// ileri damgalarımız da çekilir ([`lowered`]). Bunu bilgisayar gelenleri birleştirdikten sonra yapar,
+/// telefon ise yalnız bilgisayarın almadığı kayıtta: ikisinde de karşılaştırma özgün damgalarladır.
+fn restamp(tx: &Transaction<'_>, me: &SelfRow, future: bool) -> anyhow::Result<()> {
     let now = me.now();
-    let rows: Vec<(String, String)> = tx
+    let limit = if future {
+        now.saturating_add(MAX_AHEAD_SECS)
+    } else {
+        i64::MAX
+    };
+    let mut rows: Vec<(i64, String, String)> = tx
         .prepare_cached(
-            "SELECT kind, key FROM sync_record
-             WHERE (stamp > ?1 OR stamp < 0) AND origin = ?2
-               AND (stamp < 0 OR stamp > max(coalesce(known, 0), coalesce(sent, 0)) + 1)
-             ORDER BY seq",
+            // İki ayrı aralık, sıralama dışarıda: `OR` ya da `ORDER BY seq` ile damga dizini kullanılmaz
+            // ve her istekte bütün kayıtlar okunurdu.
+            "SELECT CAST(coalesce(seq, 0) AS INTEGER), kind, key FROM sync_record
+             WHERE stamp > ?1 AND origin = ?2
+               AND stamp > max(coalesce(known, 0), coalesce(sent, 0)) + ?3
+             UNION ALL
+             SELECT CAST(coalesce(seq, 0) AS INTEGER), kind, key FROM sync_record
+             WHERE stamp < 0 AND origin = ?2",
         )?
-        .query_map(params![now.saturating_add(MAX_AHEAD_SECS), me.uid], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+        .query_map(params![limit, me.uid, CHAIN_AHEAD], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?
         .collect::<Result<_, _>>()?;
-    for (kind_name, key) in rows {
+    rows.sort_unstable();
+    for (_, kind_name, key) in rows {
         if let Some(mut row) = row_in(tx, &kind_name, &key)? {
             row.stamp = lowered(&row, now);
             row.seq = take_seq(tx)?;
@@ -458,19 +510,21 @@ impl Store {
         };
         // Telefon bu bilgisayarın bildiğinden ilerideyse burada eski bir yedek açılmıştır; kuşak
         // başkaysa eşitleme durumu yeniden kurulmuştur; kapsam değiştiyse daha önce atlanan türler
-        // vardır. Hepsinde baştan okunur (birleştirme yinelenebilir).
+        // vardır; bu bilgisayar doluyken reddettikleri için yer açılmıştır. Hepsinde baştan okunur
+        // (birleştirme yinelenebilir).
         let fresh = req.since.state == 0 && req.pushed == 0;
         let fits = known.is_some()
             && peer.scope == scope
             && req.generation == me.uid
             && (0..=peer.pushed).contains(&req.since.state)
             && (0..=peer.pulled).contains(&req.pushed);
-        if !fresh && !fits {
+        if !fresh && (!fits || room_opened(&tx, device_id)?) {
             peer = PeerRow {
                 scope,
                 ..Default::default()
             };
             put_peer(&tx, device_id, &peer)?;
+            clear_full(&tx, device_id)?;
             tx.commit()?;
             response.reset = true;
             response.server_now_ms = wall_ms().saturating_add(me.offset_ms);
@@ -480,28 +534,34 @@ impl Store {
             }));
         }
         peer.scope = scope;
-        restamp_future(&tx, &me)?;
-
+        let before = last_seq(&tx)?;
         let mut items = Vec::new();
         let mut index = Vec::new();
+        let mut skewed = Vec::new();
         for (i, raw) in req.records.iter().enumerate().take(MAX_SYNC_RECORDS) {
             match decode(&tx, &ctx, raw, &allowed) {
                 Ok(item) => {
                     items.push(item);
                     index.push(i);
                 }
+                Err("clock_skew") => skewed.push((i, raw)),
                 Err(code) => response.rejected.push(SyncRejected {
                     i,
                     code: code.to_string(),
-                    stamp: if code == "clock_skew" {
-                        stamp_here(&tx, &ctx, raw)?
-                    } else {
-                        0
-                    },
+                    stamp: 0,
                 }),
             }
         }
         let batch = apply_batch(&tx, &ctx, device_id, &items)?;
+        restamp(&tx, &me, true)?;
+        for (i, raw) in skewed {
+            response.rejected.push(SyncRejected {
+                i,
+                code: "clock_skew".into(),
+                stamp: stamp_here(&tx, &ctx, raw)?,
+            });
+        }
+        response.rejected.sort_by_key(|r| r.i);
         let mut echo = HashSet::new();
         for ((item, i), result) in items.iter().zip(index).zip(&batch.results) {
             match result {
@@ -528,8 +588,11 @@ impl Store {
         peer.pushed = peer.pushed.max(page.next);
         put_peer(&tx, device_id, &peer)?;
         note_ok(&tx, device_id, None)?;
-        if fresh || batch.full() {
-            note_full(&tx, device_id, batch.full())?;
+        if fresh {
+            clear_full(&tx, device_id)?;
+        }
+        if batch.full() {
+            note_full(&tx, device_id, Some(before))?;
         }
         let changed = batch.added + batch.removed;
         if changed > 0 {
@@ -593,7 +656,7 @@ pub(crate) fn leave_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<bool>
     }
     put_peer(tx, host, &PeerRow::default())?;
     tx.execute(
-        "UPDATE sync_peer SET warning = NULL, full = 0 WHERE peer = ?1",
+        "UPDATE sync_peer SET warning = NULL, full = 0, full_at = NULL WHERE peer = ?1",
         [host],
     )?;
     tx.execute(
@@ -647,7 +710,7 @@ fn drop_pending(
 struct Waiting {
     kind: String,
     key: String,
-    /// Kaydın beklemeye alındığı andaki damgası.
+    /// Beklemeye alındığı anda kaydın kimliği (`Row::edit`).
     version: i64,
     stamp: i64,
     record: Option<String>,
@@ -676,15 +739,21 @@ fn pending_in(conn: &Connection, host: &str, reason: &str) -> anyhow::Result<Vec
 }
 
 /// Yanıt bekleyen hayalet beğeniler. Kullanıcı bu arada şarkıyı kendisi değiştirdiyse (kaldırdı,
-/// yeniden beğendi) artık soru konusu değildir.
+/// yeniden beğendi) artık soru konusu değildir; yeniden beğendiyse bu, bilgisayardaki silmeden sonraki
+/// sözüdür (silmenin damgası daha büyük olsa da).
 fn ghosts_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<Vec<Waiting>> {
     let mut out = Vec::new();
     for g in pending_in(tx, host, PEND_GHOST)? {
-        let same = row_in(tx, &g.kind, &g.key)?.is_some_and(|r| !r.deleted && r.stamp == g.version);
-        if same {
+        let live = row_in(tx, &g.kind, &g.key)?.filter(|r| !r.deleted);
+        if live.as_ref().is_some_and(|r| r.edit == g.version) {
             out.push(g);
-        } else {
-            drop_pending(tx, host, PEND_GHOST, &g.kind, &g.key)?;
+            continue;
+        }
+        drop_pending(tx, host, PEND_GHOST, &g.kind, &g.key)?;
+        if live.is_some_and(|r| r.stamp <= g.stamp)
+            && let Some(k) = kind(&g.kind)
+        {
+            assert_live(tx, k, &g.key, g.stamp)?;
         }
     }
     Ok(out)
@@ -696,7 +765,7 @@ fn ghosts_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<Vec<Waiting>> {
 fn outrun_clock(tx: &Transaction<'_>, host: &str, me: &SelfRow) -> anyhow::Result<()> {
     for w in pending_in(tx, host, PEND_CLOCK)? {
         let Some(mut row) =
-            row_in(tx, &w.kind, &w.key)?.filter(|r| r.stamp != w.version && r.origin == me.uid)
+            row_in(tx, &w.kind, &w.key)?.filter(|r| r.edit != w.version && r.origin == me.uid)
         else {
             continue;
         };
@@ -799,7 +868,7 @@ fn park_clock(
         return Ok(());
     }
     *used = Some(after);
-    let version = row_in(tx, k.name, &key)?.map_or(0, |r| r.stamp);
+    let version = row_in(tx, k.name, &key)?.map_or(0, |r| r.edit);
     put_pending(
         tx,
         host,
@@ -851,12 +920,11 @@ impl Store {
             leave_in(&tx, &o)?;
         }
         let me = self_in(&tx)?.context("eşitleme durumu yok")?;
-        restamp_future(&tx, &me)?;
+        restamp(&tx, &me, false)?;
         let mut peer = peer_in(&tx, host)?.unwrap_or_default();
-        if peer.merged && is_full(&tx, host)? && self.has_room(&tx)? {
-            // Sınır yüzünden eşitlenmeyenler vardı ve yer açıldı: baştan okunur ve gönderilir.
+        if peer.merged && room_opened(&tx, host)? {
             (peer.pulled, peer.pushed, peer.acked) = (0, 0, 0);
-            note_full(&tx, host, false)?;
+            clear_full(&tx, host)?;
         }
         put_peer(&tx, host, &peer)?;
         let ctx = Ctx::new(
@@ -883,7 +951,7 @@ impl Store {
             // Bekleyen bir kayıt bu arada düzenlendiyse yeni hali hemen gider.
             let mut skip: HashSet<(&'static str, String)> = HashSet::new();
             for w in pending_in(&tx, host, PEND_LATE)? {
-                if row_in(&tx, &w.kind, &w.key)?.is_some_and(|r| r.stamp == w.version) {
+                if row_in(&tx, &w.kind, &w.key)?.is_some_and(|r| r.edit == w.version) {
                     skip.extend(kind(&w.kind).map(|k| (k.name, w.key)));
                 } else {
                     drop_pending(&tx, host, PEND_LATE, &w.kind, &w.key)?;
@@ -918,12 +986,6 @@ impl Store {
             changed: due.changed(),
             held: due.held,
         }))
-    }
-
-    /// Sınıra dayanmış kitaplıkta anlamlı bir yer açıldı mı (her kaldırmada baştan okunmasın).
-    fn has_room(&self, conn: &Connection) -> anyhow::Result<bool> {
-        let n: i64 = conn.query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?;
-        Ok(n + i64::try_from(MAX_SYNC_RECORDS)? <= i64::try_from(Store::MAX_MIRROR_LIKES)?)
     }
 
     /// Bilgisayarın yanıtını uygular. Yanıt da bir eşten gelir: isteklerle aynı kurallarla
@@ -975,7 +1037,7 @@ impl Store {
             peer.acked = 0;
             peer.generation = resp.generation.clone();
             put_peer(&tx, host, &peer)?;
-            note_full(&tx, host, false)?;
+            clear_full(&tx, host)?;
             tx.commit()?;
             step.again = true;
             return Ok(step);
@@ -1033,7 +1095,7 @@ impl Store {
                             &Waiting {
                                 kind: s.kind.to_string(),
                                 key: s.key.clone(),
-                                version: row.stamp,
+                                version: row.edit,
                                 stamp: row.stamp,
                                 ..Default::default()
                             },
@@ -1071,10 +1133,10 @@ impl Store {
         } else {
             items = ghost_filter(&tx, host, items)?;
         }
+        let before = last_seq(&tx)?;
         let batch = apply_batch(&tx, &ctx, host, &items)?;
         step.held = batch.held;
         step.changed = batch.changed();
-        full |= batch.full();
         if !req.merged {
             // Sığmayan bir kayıt burada canlı değildir; notu da kalmaz.
             for (item, r) in items.iter().zip(&batch.results) {
@@ -1098,15 +1160,21 @@ impl Store {
             step.changed |= finish_first_merge(&tx, &ctx, host, wall)?;
             step.merged_now = true;
         }
+        if full {
+            note_full(&tx, host, None)?;
+        }
+        if batch.full() {
+            note_full(&tx, host, Some(before))?;
+        }
         let pushed = peer_in(&tx, host)?.map_or(0, |p| p.pushed);
-        step.again = resp.more || step.merged_now || last_seq(&tx)? > pushed;
+        step.again = resp.more
+            || step.merged_now
+            || last_seq(&tx)? > pushed
+            || peer.merged && room_opened(&tx, host)?;
         let warn = step.clock_warning
             || !pending_in(&tx, host, PEND_CLOCK)?.is_empty()
             || !pending_in(&tx, host, PEND_LATE)?.is_empty();
         note_ok(&tx, host, warn.then_some(WARN_CLOCK))?;
-        if full {
-            note_full(&tx, host, true)?;
-        }
         tx.commit()?;
         drop(conn);
         if step.changed {
@@ -1133,7 +1201,8 @@ impl Store {
         like_records_in(&self.conn(), host).unwrap_or(false)
     }
 
-    /// Gönderilmemiş yerel değişiklik ya da zamanı gelmiş bekleyen var mı. Ağ gerektirmez.
+    /// Gönderilmemiş yerel değişiklik, zamanı gelmiş bekleyen ya da reddedilmiş bir beğeniye açılan yer
+    /// var mı. Ağ gerektirmez.
     pub fn sync_client_dirty(&self, host: &str) -> bool {
         let conn = self.conn();
         let Ok(Some(p)) = peer_in(&conn, host) else {
@@ -1144,7 +1213,8 @@ impl Store {
                 || self_in(&conn)
                     .ok()
                     .flatten()
-                    .is_some_and(|me| has_due(&conn, host, me.now()).unwrap_or(false)))
+                    .is_some_and(|me| has_due(&conn, host, me.now()).unwrap_or(false))
+                || room_opened(&conn, host).unwrap_or(false))
     }
 
     /// Bilgisayar `hub_seq`'e gelmiş; bu telefonun okuyacağı bir şey var mı (ilk birleştirme dahil).
@@ -1195,7 +1265,7 @@ impl Store {
             "SELECT COUNT(*), coalesce(MAX(p.batch), 0) FROM sync_pending p
              LEFT JOIN sync_record r ON r.kind = p.kind AND r.key = p.key
              WHERE p.peer = ?1 AND p.reason = ?2
-               AND r.stamp IS p.seq AND coalesce(r.deleted, 0) = 0",
+               AND r.edit IS p.seq AND coalesce(r.deleted, 0) = 0",
             [peer, PEND_BRAKE],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -1239,7 +1309,7 @@ impl Store {
                  JOIN liked l ON l.provider || ':' || l.id = p.key
                  LEFT JOIN sync_record r ON r.kind = p.kind AND r.key = p.key
                  WHERE p.peer = ?1 AND p.reason = ?2 AND p.kind = 'like'
-                   AND r.stamp IS p.seq ORDER BY l.seq DESC",
+                   AND r.edit IS p.seq ORDER BY l.seq DESC",
             )?
             .query_map([peer, reason], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
@@ -1418,7 +1488,7 @@ fn finish_first_merge(
     let k = &like::KIND;
     let rows: Vec<(String, i64, bool)> = tx
         .prepare(
-            "SELECT key, CAST(coalesce(stamp, 0) AS INTEGER), coalesce(shared, 0) != 0
+            "SELECT key, CAST(coalesce(edit, 0) AS INTEGER), coalesce(shared, 0) != 0
              FROM sync_record WHERE kind = ?1 AND coalesce(deleted, 0) = 0",
         )?
         .query_map([k.name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -1431,7 +1501,7 @@ fn finish_first_merge(
         [host, PEND_SEEN, PEND_GONE, PEND_GHOST],
     )?;
     let batch = take_batch(tx)?;
-    for (key, stamp, shared) in rows {
+    for (key, edit, shared) in rows {
         if (k.to_wire)(ctx, &key).is_none() || !is_live(tx, k, &key)? {
             continue;
         }
@@ -1447,7 +1517,7 @@ fn finish_first_merge(
                 &Waiting {
                     kind: k.name.to_string(),
                     key: key.clone(),
-                    version: stamp,
+                    version: edit,
                     stamp: after,
                     record: None,
                     batch,

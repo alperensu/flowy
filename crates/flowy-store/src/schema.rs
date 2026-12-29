@@ -352,16 +352,6 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
         "frozen_json",
         "TEXT NOT NULL DEFAULT ''",
     ),
-    // Record sync: tables made by a build between two releases.
-    ("sync_self", "next_batch", "INTEGER"),
-    ("sync_record", "known", "INTEGER"),
-    ("sync_record", "sent", "INTEGER"),
-    ("sync_record", "by_peer", "TEXT"),
-    ("sync_peer", "full", "INTEGER"),
-    ("sync_pending", "batch", "INTEGER"),
-    ("sync_overwritten", "stamp", "INTEGER"),
-    ("sync_overwritten", "origin", "TEXT"),
-    ("sync_overwritten", "asked", "INTEGER"),
 ];
 
 /// The song of a mirrored like, as `lan_mirror_likes_song` holds it: a query uses the index only

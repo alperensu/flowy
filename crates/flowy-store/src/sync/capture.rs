@@ -102,9 +102,10 @@ fn backfill_in(tx: &Transaction<'_>, k: &Kind, uid: &str, now: i64) -> anyhow::R
     let base = last_seq(tx)?;
     tx.execute(
         &format!(
-            "INSERT INTO sync_record (kind, key, stamp, origin, deleted, seq, shared)
+            "INSERT INTO sync_record (kind, key, stamp, origin, deleted, seq, shared, edit)
              SELECT ?1, l.key, min(max(l.stamp, 0), ?2), ?3, 0,
-                    ?4 + row_number() OVER (ORDER BY l.stamp, l.key), 0
+                    ?4 + row_number() OVER (ORDER BY l.stamp, l.key), 0,
+                    ?4 + row_number() OVER (ORDER BY l.stamp, l.key)
              FROM ({}) l
              WHERE NOT EXISTS (SELECT 1 FROM sync_record r WHERE r.kind = ?1 AND r.key = l.key)",
             k.live
@@ -141,7 +142,9 @@ fn heal_in(tx: &Transaction<'_>, k: &Kind, uid: &str, now: i64) -> anyhow::Resul
         row.deleted = false;
         row.shared = false;
         row.held = None;
+        row.by_peer = None;
         row.seq = take_seq(tx)?;
+        row.edit = row.seq;
         put_row(tx, k.name, &key, &row)?;
     }
     let lost = tx.execute(
@@ -185,8 +188,10 @@ impl Store {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if self_in(&tx)?.is_none() {
             // İlk kurulum ya da bozulmuş durum: baştan. Sonraki ilk birleştirme hiçbir şey silmez.
+            // Sorular ve geri almalar eski sıra numaralarına bağlıdır, onlar da biter.
             tx.execute_batch(
-                "DELETE FROM sync_record; DELETE FROM sync_peer; DELETE FROM sync_self;",
+                "DELETE FROM sync_record; DELETE FROM sync_peer; DELETE FROM sync_self;
+                 DELETE FROM sync_pending; DELETE FROM sync_overwritten;",
             )?;
             let uid = crate::lan_outbox::uuid_in(&tx)?;
             tx.execute(
