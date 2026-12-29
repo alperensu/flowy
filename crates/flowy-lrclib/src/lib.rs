@@ -1,16 +1,20 @@
 //! LRCLib lyrics provider (https://lrclib.net).
 
+mod words;
+
 use std::time::Duration;
 
 use async_trait::async_trait;
 use flowy_plugin_api::{
     ErrorKind, Lyrics, LyricsLine, LyricsProvider, ProviderError, ProviderResult, Track,
+    with_timeout,
 };
 use serde::Deserialize;
 use url::Url;
 
 const DEFAULT_BASE: &str = "https://lrclib.net";
 const ALLOWED_HOST: &str = "lrclib.net";
+const ENRICHMENT_TIMEOUT: Duration = Duration::from_millis(350);
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum accepted response body.
 const MAX_BODY: usize = 1024 * 1024;
@@ -41,7 +45,11 @@ impl LrcLib {
 
     fn build(base: Url, base_overridden: bool) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent(concat!("Flowy/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!(
+                "Flowy/",
+                env!("CARGO_PKG_VERSION"),
+                " (https://github.com/alperensu/flowy)"
+            ))
             .timeout(TIMEOUT)
             // A redirect could leave the allowed host.
             .redirect(reqwest::redirect::Policy::none())
@@ -54,10 +62,10 @@ impl LrcLib {
         }
     }
 
-    fn request_url(&self, track: &Track) -> ProviderResult<Url> {
-        let mut url = self
+    fn endpoint(&self, path: &str) -> ProviderResult<Url> {
+        let url = self
             .base
-            .join("api/get")
+            .join(path)
             .map_err(|e| ProviderError::new(ErrorKind::Other, e.to_string()))?;
         if !self.base_overridden
             && (url.scheme() != "https" || url.host_str() != Some(ALLOWED_HOST))
@@ -67,6 +75,11 @@ impl LrcLib {
                 "izin verilmeyen sözler sunucusu",
             ));
         }
+        Ok(url)
+    }
+
+    fn request_url(&self, track: &Track) -> ProviderResult<Url> {
+        let mut url = self.endpoint("api/get")?;
         {
             let mut q = url.query_pairs_mut();
             let artist = track
@@ -80,42 +93,13 @@ impl LrcLib {
                 q.append_pair("album_name", &album.name);
             }
             if let Some(ms) = track.duration_ms {
-                q.append_pair("duration", &((ms + 500) / 1000).to_string());
+                q.append_pair("duration", &(ms.saturating_add(500) / 1000).to_string());
             }
         }
         Ok(url)
     }
-}
 
-#[derive(Deserialize)]
-struct LrcResponse {
-    #[serde(rename = "syncedLyrics")]
-    synced: Option<String>,
-    #[serde(rename = "plainLyrics")]
-    plain: Option<String>,
-}
-
-/// Picks synced lyrics when present, else plain; `None` if neither has content.
-pub fn parse_response(body: &[u8]) -> ProviderResult<Option<Lyrics>> {
-    let r: LrcResponse = serde_json::from_slice(body)
-        .map_err(|e| ProviderError::new(ErrorKind::Other, format!("geçersiz yanıt: {e}")))?;
-    if let Some(s) = r.synced.as_deref() {
-        let lines = parse_lrc(s);
-        if lines.iter().any(|l| !l.text.trim().is_empty()) {
-            return Ok(Some(Lyrics::Synced(lines)));
-        }
-    }
-    Ok(r.plain.filter(|p| !p.trim().is_empty()).map(Lyrics::Plain))
-}
-
-#[async_trait]
-impl LyricsProvider for LrcLib {
-    fn id(&self) -> &str {
-        "lrclib"
-    }
-
-    async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
-        let url = self.request_url(track)?;
+    async fn fetch(&self, url: Url) -> ProviderResult<Option<Vec<u8>>> {
         let mut resp = self.client.get(url).send().await.map_err(|e| {
             let kind = if e.is_timeout() {
                 ErrorKind::Timeout
@@ -154,7 +138,163 @@ impl LyricsProvider for LrcLib {
             }
             body.extend_from_slice(&chunk);
         }
-        parse_response(&body)
+        Ok(Some(body))
+    }
+
+    async fn sibling(&self, track: &Track, first: &Lyrics) -> ProviderResult<Option<Lyrics>> {
+        let Some((artist, duration)) = track.artists.first().zip(track.duration_ms) else {
+            return Ok(None);
+        };
+        let title = identity(&track.title);
+        let name = identity(&artist.name);
+        if title.is_empty() || name.is_empty() {
+            return Ok(None);
+        }
+        let mut url = self.endpoint("api/v2/search")?;
+        url.query_pairs_mut()
+            .append_pair("track_name", &track.title)
+            .append_pair("artist_name", &artist.name);
+        let Some(body) = self.fetch(url).await? else {
+            return Ok(None);
+        };
+        let Some(hit) = serde_json::from_slice::<Vec<Summary>>(&body)
+            .ok()
+            .into_iter()
+            .flatten()
+            .take(20)
+            .find(|h| {
+                h.has_word_sync
+                    && !h.instrumental
+                    && h.id > 0
+                    && identity(&h.track_name) == title
+                    && identity(&h.artist_name) == name
+                    && h.duration > 0.0
+                    && (h.duration * 1000.0 - duration as f64).abs() <= 2000.0
+            })
+        else {
+            return Ok(None);
+        };
+        let url = self.endpoint(&format!("api/get/{}", hit.id))?;
+        let Some(body) = self.fetch(url).await? else {
+            return Ok(None);
+        };
+        let response = decode(&body)?;
+        Ok(response
+            .word_lines()
+            .filter(|lines| agrees(first, lines))
+            .map(Lyrics::Synced))
+    }
+}
+
+fn identity(s: &str) -> String {
+    words::normalized(s).to_lowercase()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Summary {
+    id: u64,
+    track_name: String,
+    artist_name: String,
+    duration: f64,
+    #[serde(default)]
+    instrumental: bool,
+    has_word_sync: bool,
+}
+
+fn agrees(first: &Lyrics, lines: &[LyricsLine]) -> bool {
+    if !lines.iter().any(|l| !l.words.is_empty()) {
+        return false;
+    }
+    let actual = lines.iter().filter(|l| !l.text.trim().is_empty());
+    match first {
+        Lyrics::Synced(original) => {
+            let expected = original.iter().filter(|l| !l.text.trim().is_empty());
+            expected.clone().count() == actual.clone().count()
+                && expected.zip(actual).all(|(a, b)| {
+                    a.start_ms.abs_diff(b.start_ms) <= 500
+                        && words::normalized(&a.text) == words::normalized(&b.text)
+                })
+        }
+        Lyrics::Plain(text) => {
+            let joined = actual
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            words::normalized(text) == words::normalized(&joined)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LrcResponse {
+    #[serde(rename = "syncedLyrics")]
+    synced: Option<String>,
+    #[serde(rename = "plainLyrics")]
+    plain: Option<String>,
+    #[serde(rename = "hasWordSync", default)]
+    has_word_sync: serde_json::Value,
+    #[serde(default)]
+    lyricsfile: serde_json::Value,
+}
+
+fn decode(body: &[u8]) -> ProviderResult<LrcResponse> {
+    if body.len() > MAX_BODY {
+        return Err(ProviderError::new(ErrorKind::Other, "yanıt çok büyük"));
+    }
+    serde_json::from_slice(body)
+        .map_err(|e| ProviderError::new(ErrorKind::Other, format!("geçersiz yanıt: {e}")))
+}
+
+impl LrcResponse {
+    fn word_lines(&self) -> Option<Vec<LyricsLine>> {
+        if self.has_word_sync.as_bool() != Some(true) {
+            return None;
+        }
+        words::parse(self.lyricsfile.as_str()?)
+    }
+
+    fn lyrics(self) -> Option<Lyrics> {
+        if let Some(lines) = self.word_lines() {
+            return Some(Lyrics::Synced(lines));
+        }
+        if let Some(s) = self.synced.as_deref() {
+            let lines = parse_lrc(s);
+            if lines.iter().any(|l| !l.text.trim().is_empty()) {
+                return Some(Lyrics::Synced(lines));
+            }
+        }
+        self.plain
+            .filter(|p| !p.trim().is_empty())
+            .map(Lyrics::Plain)
+    }
+}
+
+pub fn parse_response(body: &[u8]) -> ProviderResult<Option<Lyrics>> {
+    Ok(decode(body)?.lyrics())
+}
+
+#[async_trait]
+impl LyricsProvider for LrcLib {
+    fn id(&self) -> &str {
+        "lrclib"
+    }
+
+    async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
+        let Some(body) = self.fetch(self.request_url(track)?).await? else {
+            return Ok(None);
+        };
+        let response = decode(&body)?;
+        let has_word_sync = response.has_word_sync.as_bool() == Some(true);
+        let Some(first) = response.lyrics() else {
+            return Ok(None);
+        };
+        if has_word_sync {
+            return Ok(Some(first));
+        }
+        // Çekirdek tek sonuç bekliyor. İki ek istek aynı süreyi paylaşır.
+        let enriched = with_timeout(ENRICHMENT_TIMEOUT, self.sibling(track, &first)).await;
+        Ok(Some(enriched.ok().flatten().unwrap_or(first)))
     }
 }
 
@@ -200,6 +340,7 @@ pub fn parse_lrc(s: &str) -> Vec<LyricsLine> {
             out.push(LyricsLine {
                 start_ms: ms,
                 text: text.clone(),
+                words: Vec::new(),
             });
         }
     }

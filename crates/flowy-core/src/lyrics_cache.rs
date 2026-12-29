@@ -80,6 +80,7 @@ mod tests {
         let lyrics = Lyrics::Synced(vec![LyricsLine {
             start_ms: 500,
             text: "la".into(),
+            words: Vec::new(),
         }]);
         assert_eq!(load(&store, &track("a")), None);
         save(&store, &track("a"), Some(&lyrics));
@@ -88,6 +89,39 @@ mod tests {
         assert!(load(&store, &track("a")).is_some());
         now.store(1_000 + FOUND_TTL_SECS, Ordering::SeqCst);
         assert_eq!(load(&store, &track("a")), None);
+    }
+
+    #[test]
+    fn legacy_lines_remain_available_until_their_original_expiry() {
+        let now = Arc::new(AtomicI64::new(100));
+        let store = store_at(now.clone());
+        let track = track("old");
+        store
+            .cache_put(
+                &key(&track),
+                r#"{"Synced":[{"start_ms":200,"text":"İz"}]}"#,
+                60,
+            )
+            .unwrap();
+        now.store(159, Ordering::SeqCst);
+        let Some(Some(Lyrics::Synced(lines))) = load(&store, &track) else {
+            panic!()
+        };
+        assert!(lines[0].words.is_empty());
+        now.store(160, Ordering::SeqCst);
+        assert_eq!(load(&store, &track), None);
+        let enriched = Lyrics::Synced(vec![LyricsLine {
+            start_ms: 200,
+            text: "İz".into(),
+            words: vec![flowy_plugin_api::LyricWord {
+                start_char: 0,
+                end_char: 2,
+                start_ms: 200,
+                end_ms: 500,
+            }],
+        }]);
+        save(&store, &track, Some(&enriched));
+        assert_eq!(load(&store, &track), Some(Some(enriched)));
     }
 
     #[test]

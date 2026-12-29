@@ -42,12 +42,12 @@ pub struct AlbumSummary {
     pub artists: Vec<ArtistRef>,
     pub year: Option<u16>,
     pub thumbnails: Vec<Thumbnail>,
-    /// Yayın türü (sağlayıcı vermiyorsa ya da eski önbellekte `None`).
+    /// YayÄ±n tÃ¼rÃ¼ (saÄŸlayÄ±cÄ± vermiyorsa ya da eski Ã¶nbellekte `None`).
     #[serde(default)]
     pub kind: Option<AlbumKind>,
 }
 
-/// Albüm, EP ya da single.
+/// AlbÃ¼m, EP ya da single.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlbumKind {
@@ -57,25 +57,25 @@ pub enum AlbumKind {
 }
 
 impl AlbumKind {
-    /// Kartlarda gösterilen ad.
+    /// Kartlarda gÃ¶sterilen ad.
     pub fn label(self) -> &'static str {
         match self {
-            AlbumKind::Album => "Albüm",
+            AlbumKind::Album => "AlbÃ¼m",
             AlbumKind::Ep => "EP",
             AlbumKind::Single => "Single",
         }
     }
 }
 
-/// Bir sanatçının yayınlarının tek sayfası (diskografi).
+/// Bir sanatÃ§Ä±nÄ±n yayÄ±nlarÄ±nÄ±n tek sayfasÄ± (diskografi).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReleasePage {
-    /// Kaynağın verdiği sırayla yayınlar.
+    /// KaynaÄŸÄ±n verdiÄŸi sÄ±rayla yayÄ±nlar.
     pub releases: Vec<AlbumSummary>,
-    /// Sonraki sayfanın sağlayıcıya özel anahtarı; `None`: başka sayfa yok.
+    /// Sonraki sayfanÄ±n saÄŸlayÄ±cÄ±ya Ã¶zel anahtarÄ±; `None`: baÅŸka sayfa yok.
     #[serde(default)]
     pub next: Option<String>,
-    /// Kaynak yayınları tarihe göre (yeniden eskiye) sıraladı mı.
+    /// Kaynak yayÄ±nlarÄ± tarihe gÃ¶re (yeniden eskiye) sÄ±raladÄ± mÄ±.
     #[serde(default)]
     pub ordered: bool,
 }
@@ -105,7 +105,7 @@ pub struct Artist {
     pub singles: Vec<AlbumSummary>,
     pub related: Vec<ArtistSummary>,
     pub radio_seed: Option<String>,
-    /// Sanatçının yer aldığı listeler ve karışımlar (sağlayıcı vermiyorsa boş).
+    /// SanatÃ§Ä±nÄ±n yer aldÄ±ÄŸÄ± listeler ve karÄ±ÅŸÄ±mlar (saÄŸlayÄ±cÄ± vermiyorsa boÅŸ).
     #[serde(default)]
     pub playlists: Vec<PlaylistSummary>,
 }
@@ -172,6 +172,18 @@ pub struct AudioStream {
 pub struct LyricsLine {
     pub start_ms: u64,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<LyricWord>,
+}
+
+/// Satır metnindeki Unicode kod noktaları, başlangıç dahil ve bitiş hariç.
+/// Zamanlar parçanın başından itibaren milisaniye cinsinden.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LyricWord {
+    pub start_char: usize,
+    pub end_char: usize,
+    pub start_ms: u64,
+    pub end_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -201,5 +213,45 @@ impl Track {
             .map(|a| a.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+#[cfg(test)]
+mod lyric_tests {
+    use super::*;
+
+    #[test]
+    fn lyrics_cache_is_compatible_in_both_directions() {
+        let old = r#"{"Synced":[{"start_ms":50,"text":"İz"}]}"#;
+        let Lyrics::Synced(mut lines) = serde_json::from_str(old).unwrap() else {
+            panic!()
+        };
+        assert!(lines[0].words.is_empty());
+        assert_eq!(
+            serde_json::to_string(&Lyrics::Synced(lines.clone())).unwrap(),
+            old
+        );
+        lines[0].words.push(LyricWord {
+            start_char: 0,
+            end_char: 2,
+            start_ms: 50,
+            end_ms: 320,
+        });
+        let lyrics = Lyrics::Synced(lines);
+        let json = serde_json::to_string(&lyrics).unwrap();
+        assert_eq!(serde_json::from_str::<Lyrics>(&json).unwrap(), lyrics);
+
+        #[derive(Deserialize)]
+        struct OldLine {
+            start_ms: u64,
+            text: String,
+        }
+        #[derive(Deserialize)]
+        enum OldLyrics {
+            Synced(Vec<OldLine>),
+        }
+        let OldLyrics::Synced(lines) = serde_json::from_str(&json).unwrap();
+        assert_eq!(lines[0].start_ms, 50);
+        assert_eq!(lines[0].text, "İz");
     }
 }
