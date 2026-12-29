@@ -987,6 +987,10 @@ msgstr "No se pudo quitar Me gusta"
 msgid "Beğeni kaydedilemedi"
 msgstr "No se pudo guardar Me gusta"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "Se alcanzó el límite de favoritas; algunas no se sincronizaron"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Canciones que te gustan de Spotify"

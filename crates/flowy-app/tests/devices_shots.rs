@@ -104,19 +104,27 @@ fn host(label: &str, level: i32, status: &str, busy: bool, confirm: bool) -> Hos
 
 /// Beğeni eşitlemesinin soruları (`Bilgisayara ekle / Telefondan kaldır`, silme onayı).
 fn sync_row(ghosts: &str, brake: &str, open: bool) -> SyncRow {
-    SyncRow {
-        peer: "d1".into(),
-        line: "Beğeniler ortak · Son eşitleme: 2026-12-19 08:40".into(),
-        warn: false,
-        ghosts: ghosts.into(),
-        brake: brake.into(),
-        songs: (1..=30)
+    let songs = |on: bool| -> slint::SharedString {
+        if !on {
+            return "".into();
+        }
+        (1..=30)
             .map(|n| format!("Örnek şarkı {n} — Örnek sanatçı"))
             .collect::<Vec<_>>()
             .join("\n")
-            .into(),
-        open,
+            .into()
+    };
+    SyncRow {
+        peer: "d1".into(),
+        line: "Beğeniler ortak · Son eşitleme: 2026-12-19 08:40".into(),
+        ghosts: ghosts.into(),
+        ghost_songs: songs(!ghosts.is_empty()),
+        ghost_open: open && !ghosts.is_empty(),
+        brake: brake.into(),
+        brake_songs: songs(!brake.is_empty()),
+        brake_open: open && !brake.is_empty(),
         undo: "Son kaldırılan 3 beğeniyi geri al".into(),
+        ..Default::default()
     }
 }
 

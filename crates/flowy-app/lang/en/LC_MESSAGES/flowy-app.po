@@ -987,6 +987,10 @@ msgstr "Couldn’t undo the like"
 msgid "Beğeni kaydedilemedi"
 msgstr "Couldn’t save the like"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "The limit for liked songs is reached; some likes were not synced"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Liked Spotify songs"

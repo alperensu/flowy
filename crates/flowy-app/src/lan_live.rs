@@ -772,6 +772,15 @@ fn sync_tick(service: &LanService, host: &str, retry_at: &mut Option<Instant>) {
     match service.receiver().sync_round(host) {
         Ok(rep) => {
             *retry_at = None;
+            if rep.broke_off || rep.more {
+                // Yapılanlar aşağıda gösterilir; kalanı sonra (yarıda kaldıysa) ya da hemen sürer.
+                SYNC_WANTED.store(true, Ordering::SeqCst);
+                if rep.broke_off {
+                    *retry_at = Some(Instant::now() + SYNC_RETRY);
+                } else {
+                    kick();
+                }
+            }
             if rep.changed {
                 if let Some(h) = handle() {
                     h.send(AppCommand::RefreshLiked);
@@ -801,6 +810,21 @@ fn sync_tick(service: &LanService, host: &str, retry_at: &mut Option<Instant>) {
     crate::pages::devices::live_changed();
 }
 
+/// Eşitleme bakımı (süresi dolan yedek ve geri alma kayıtları); eşleşme gerekmez, kendi aralığı vardır.
+fn sync_upkeep(store: &flowy_store::Store) {
+    if let Err(e) = store.sync_upkeep() {
+        crate::warn(format!("eşitleme bakımı yapılamadı: {e:#}"));
+    }
+}
+
+/// Geçmiş temizlendi ama ilk eşitlemeden önceki yedek silinemedi (dosya başka bir programda açık):
+/// silme bakımda yeniden denenir.
+pub(crate) fn note_undeleted_backup(store: &flowy_store::Store) {
+    if store.sync_backup_undeleted() {
+        crate::warn("eşitleme öncesi yedek silinemedi; yeniden denenecek");
+    }
+}
+
 /// Bekleyen işlemleri ortak hesap bilgisayarına yollar. Uygulama kapanırken yarıda kalanlar
 /// (`sending`) açılışta yeniden `pending` olur; ana bilgisayar işlem kimliğiyle tekrarı eler.
 fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
@@ -819,6 +843,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
                 .unwrap_or_else(|e| e.into_inner());
             *g = false;
         }
+        sync_upkeep(&store);
         let Some(host) = crate::account_edit::home_host(&store) else {
             continue;
         };
@@ -1255,6 +1280,7 @@ pub fn start(service: Arc<LanService>) {
                 if let Err(e) = store.sync_prepare() {
                     crate::warn(format!("beğeni eşitlemesi hazırlanamadı: {e:#}"));
                 }
+                note_undeleted_backup(&store);
             })
             .ok();
     }

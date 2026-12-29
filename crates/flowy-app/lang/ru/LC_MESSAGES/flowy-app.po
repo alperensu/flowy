@@ -994,6 +994,10 @@ msgstr "Не удалось убрать лайк"
 msgid "Beğeni kaydedilemedi"
 msgstr "Не удалось сохранить лайк"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "Достигнут лимит любимых треков; некоторые не синхронизированы"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Понравившиеся треки Spotify"

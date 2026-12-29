@@ -980,6 +980,10 @@ msgstr "いいねを取り消せませんでした"
 msgid "Beğeni kaydedilemedi"
 msgstr "いいねを保存できませんでした"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "「いいね」の上限に達しました。一部は同期されていません"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Spotify のお気に入りの曲"

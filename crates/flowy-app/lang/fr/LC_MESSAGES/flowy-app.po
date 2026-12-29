@@ -987,6 +987,10 @@ msgstr "Impossible d’annuler le J’aime"
 msgid "Beğeni kaydedilemedi"
 msgstr "Impossible d’enregistrer le J’aime"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "La limite de titres aimés est atteinte ; certains n’ont pas été synchronisés"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Titres likés sur Spotify"

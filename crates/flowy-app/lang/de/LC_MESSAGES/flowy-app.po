@@ -987,6 +987,10 @@ msgstr "Like konnte nicht rückgängig gemacht werden"
 msgid "Beğeni kaydedilemedi"
 msgstr "Like konnte nicht gespeichert werden"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "Das Limit für Lieblingstitel ist erreicht; einige wurden nicht abgeglichen"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Mit „Gefällt mir“ markierte Spotify-Songs"

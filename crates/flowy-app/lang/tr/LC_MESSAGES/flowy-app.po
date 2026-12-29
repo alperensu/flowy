@@ -980,6 +980,10 @@ msgstr "Beğeni geri alınamadı"
 msgid "Beğeni kaydedilemedi"
 msgstr "Beğeni kaydedilemedi"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Beğenilen Spotify şarkıları"

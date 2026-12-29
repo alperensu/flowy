@@ -77,7 +77,8 @@ struct DevCtl {
     forget_confirm: Option<String>,
     discard_confirm: Option<String>,
     /// "Listeyi gör" açık olan eş.
-    sync_open: Option<String>,
+    /// (eş, silme sorusunun listesi mi; değilse hayaletlerinki).
+    sync_open: Option<(String, bool)>,
     /// Son okunan eşitleme durumları (bilgisayardaki cihazlar).
     device_sync: HashMap<String, SyncFacts>,
     pairing: Option<Pairing>,
@@ -397,7 +398,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_set_accept_control(|on| with_ctl(|c| c.set_accept_control(on)));
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
     s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
-    s.on_sync_act(|peer, act| with_ctl(|c| c.sync_act(peer.as_str(), act)));
+    s.on_sync_act(|peer, act, shown| with_ctl(|c| c.sync_act(peer.as_str(), act, shown.as_str())));
     s.on_restore_backup(|id| with_ctl(|c| c.restore_backup(i64::from(id))));
     s.on_clear_backups(|| with_ctl(|c| c.ask_clear_backups()));
     s.on_confirm_clear_backups(|| with_ctl(|c| c.clear_backups()));
@@ -932,8 +933,9 @@ struct SyncFacts {
     status: flowy_store::SyncStatus,
     /// Bilgisayardaki Flowy kayıt eşitlemesini bilmiyor.
     too_old: bool,
-    /// Soruya konu şarkılar ("Listeyi gör").
-    songs: Vec<String>,
+    /// İki sorunun şarkıları ("Listeyi gör"); ikisi aynı anda bekleyebilir.
+    ghost_songs: Vec<String>,
+    brake_songs: Vec<String>,
 }
 
 /// "Listeyi gör"de en çok bu kadar şarkı yazılır.
@@ -942,34 +944,37 @@ const SYNC_LIST_MAX: usize = 200;
 impl SyncFacts {
     fn read(store: &Store, peer: &str, too_old: bool) -> Self {
         let status = store.sync_status(peer);
-        let tracks = if status.ghosts > 0 {
-            store.sync_ghosts(peer)
-        } else if status.brake > 0 {
-            store.sync_brake_tracks(peer)
-        } else {
-            Ok(Vec::new())
+        let names = |tracks: anyhow::Result<Vec<Track>>| {
+            tracks
+                .unwrap_or_default()
+                .iter()
+                .take(SYNC_LIST_MAX)
+                .map(|t| {
+                    let title = flowy_store::safe_text(&t.title, 80);
+                    match t.artists.first() {
+                        Some(a) => format!("{} — {title}", flowy_store::safe_text(&a.name, 60)),
+                        None => title,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let (mut ghost_songs, mut brake_songs) = (Vec::new(), Vec::new());
+        if status.ghosts > 0 {
+            ghost_songs = names(store.sync_ghosts(peer));
         }
-        .unwrap_or_default();
-        let songs = tracks
-            .iter()
-            .take(SYNC_LIST_MAX)
-            .map(|t| {
-                let title = flowy_store::safe_text(&t.title, 80);
-                match t.artists.first() {
-                    Some(a) => format!("{} — {title}", flowy_store::safe_text(&a.name, 60)),
-                    None => title,
-                }
-            })
-            .collect();
+        if status.brake > 0 {
+            brake_songs = names(store.sync_brake_tracks(peer));
+        }
         SyncFacts {
             status,
             too_old,
-            songs,
+            ghost_songs,
+            brake_songs,
         }
     }
 
-    /// `label`: karşı cihazın adı; `on_phone`: soru telefonda gösteriliyor.
-    fn row(&self, peer: &str, label: &str, open: bool) -> crate::SyncRow {
+    /// `label`: karşı cihazın adı; `open`: açık şarkı listesi (`Ctl::sync_open`).
+    fn row(&self, peer: &str, label: &str, open: Option<&(String, bool)>) -> crate::SyncRow {
         let s = &self.status;
         let mut line = String::new();
         if self.too_old {
@@ -978,6 +983,8 @@ impl SyncFacts {
         } else if s.clock_warning {
             line =
                 t("Saat ayarı yanlış görünüyor; iki cihazın tarih ve saatini denetle").to_string();
+        } else if s.full {
+            line = t("Beğeni sınırı doldu; bazı beğeniler eşitlenmedi").to_string();
         } else if s.on && s.last_ok.is_some() {
             line = format!("{} · {}", t("Beğeniler ortak"), synced_text(s.last_ok));
             if s.waiting > 0 {
@@ -986,10 +993,14 @@ impl SyncFacts {
             }
         }
         let who = flowy_store::safe_text(label, 40);
+        let open_list = open.filter(|o| o.0 == peer).map(|o| o.1);
         crate::SyncRow {
             peer: peer.into(),
             line: line.as_str().into(),
-            warn: self.too_old || s.clock_warning,
+            warn: self.too_old || s.clock_warning || s.full,
+            ghosts_id: s.ghosts_id.to_string().into(),
+            brake_id: s.brake_id.to_string().into(),
+            undo_id: s.undo_id.to_string().into(),
             ghosts: if s.ghosts > 0 {
                 tn(
                     "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil",
@@ -1011,8 +1022,10 @@ impl SyncFacts {
             } else {
                 SharedString::new()
             },
-            songs: crate::pages::ui_text(&self.songs.join("\n")),
-            open: open && !self.songs.is_empty(),
+            ghost_songs: crate::pages::ui_text(&self.ghost_songs.join("\n")),
+            ghost_open: open_list == Some(false) && !self.ghost_songs.is_empty(),
+            brake_songs: crate::pages::ui_text(&self.brake_songs.join("\n")),
+            brake_open: open_list == Some(true) && !self.brake_songs.is_empty(),
             undo: if s.undoable > 0 && s.brake == 0 {
                 tn("Son kaldırılan {n} beğeniyi geri al", s.undoable)
             } else {
@@ -2342,11 +2355,7 @@ impl DevCtl {
                         .device_sync
                         .get(&d.device_id)
                         .unwrap_or(&SyncFacts::default())
-                        .row(
-                            &d.device_id,
-                            &d.label,
-                            self.sync_open.as_deref() == Some(d.device_id.as_str()),
-                        ),
+                        .row(&d.device_id, &d.label, self.sync_open.as_ref()),
                     now: crate::pages::ui_text(&now),
                     playing,
                     can_send: can_send && !now.is_empty(),
@@ -2631,11 +2640,7 @@ impl DevCtl {
                     confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
                     unsent: self.unsent_text(&h.host_id, *unsent).as_str().into(),
                     stranded: stranded_text(h, *waiting).as_str().into(),
-                    sync: sync.row(
-                        &h.host_id,
-                        &h.label,
-                        self.sync_open.as_deref() == Some(h.host_id.as_str()),
-                    ),
+                    sync: sync.row(&h.host_id, &h.label, self.sync_open.as_ref()),
                     discard_confirm: self.discard_confirm.as_deref() == Some(h.host_id.as_str()),
                 }
             })
@@ -2758,28 +2763,42 @@ impl DevCtl {
     }
 
     /// Eşitleme sorularının yanıtı. `act`: 0 hayaletleri bilgisayara ekle, 1 telefondan kaldır,
-    /// 2 listeyi aç/kapat, 3 silmeleri uygula, 4 silmeleri geri çevir, 5 son silinenleri geri al.
-    fn sync_act(&mut self, peer: &str, act: i32) {
+    /// 2 hayaletlerin listesini aç/kapat, 3 silmeleri uygula, 4 silmeleri geri çevir, 5 son
+    /// silinenleri geri al, 6 silmelerin listesini aç/kapat. `shown`: gösterilen kümenin kimliği;
+    /// yanıt yalnız kullanıcının gördüklerine uygulanır, sonradan gelenler yeniden sorulur.
+    fn sync_act(&mut self, peer: &str, act: i32, shown: &str) {
+        /// Yanıtı uygulanmakta olan eşler: o sırada ikinci dokunuş yok sayılır.
+        static BUSY: Mutex<std::collections::BTreeSet<String>> =
+            Mutex::new(std::collections::BTreeSet::new());
         let Some(service) = self.service.clone() else {
             return;
         };
         let peer = peer.to_string();
-        if act == 2 {
-            self.sync_open = (self.sync_open.as_deref() != Some(peer.as_str())).then_some(peer);
+        if act == 2 || act == 6 {
+            let want = (peer, act == 6);
+            self.sync_open = (self.sync_open.as_ref() != Some(&want)).then_some(want);
             self.reload_devices();
             self.reload_hosts();
+            return;
+        }
+        let Ok(shown) = shown.parse::<i64>() else {
+            return;
+        };
+        let busy = || BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if !busy().insert(peer.clone()) {
             return;
         }
         std::thread::spawn(move || {
             let store = service.receiver().store();
             let res = match act {
-                0 => store.sync_answer_ghosts(&peer, true),
-                1 => store.sync_answer_ghosts(&peer, false),
-                3 => store.sync_answer_brake(&peer, true),
-                4 => store.sync_answer_brake(&peer, false),
-                5 => store.sync_undo_deletions(&peer),
+                0 => store.sync_answer_ghosts(&peer, shown, true),
+                1 => store.sync_answer_ghosts(&peer, shown, false),
+                3 => store.sync_answer_brake(&peer, shown, true),
+                4 => store.sync_answer_brake(&peer, shown, false),
+                5 => store.sync_undo_deletions(&peer, shown),
                 _ => Ok(0),
             };
+            busy().remove(&peer);
             if let Err(e) = res {
                 crate::warn(format!("eşitleme yanıtı uygulanamadı: {e:#}"));
             }

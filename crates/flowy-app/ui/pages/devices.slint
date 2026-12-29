@@ -31,10 +31,16 @@ export struct SyncRow {
     line: string,
     warn: bool,
     ghosts: string,
+    // Gösterilen kümelerin kimlikleri: yanıtla geri verilir.
+    ghosts-id: string,
+    ghost-songs: string,
+    ghost-open: bool,
     brake: string,
-    songs: string,
-    open: bool,
+    brake-id: string,
+    brake-songs: string,
+    brake-open: bool,
     undo: string,
+    undo-id: string,
 }
 
 // Eşleşmiş cihaz (bu bilgisayarı kullanabilen).
@@ -213,7 +219,7 @@ export global DevicesState {
     callback refresh-host(int);
     // 0 bilgisayara ekle, 1 telefondan kaldır, 2 listeyi aç/kapat, 3 silmeleri uygula,
     // 4 beğenileri koru, 5 son silinenleri geri al.
-    callback sync-act(string, int);
+    callback sync-act(string, int, string);
     callback ask-discard(int);
     callback confirm-discard(int);
     callback cancel-discard();
@@ -601,6 +607,32 @@ component RemoteBar inherits VerticalLayout {
     }
 }
 
+// Bir eşitleme sorusunun şarkıları: "Listeyi gör" düğmesi ve açılan liste.
+component SyncSongs inherits VerticalLayout {
+    in property <string> songs;
+    in property <bool> open;
+    callback toggle();
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: start;
+        PillButton {
+            text: root.open ? @tr("Listeyi gizle") : @tr("Listeyi gör");
+            clicked => { root.toggle(); }
+        }
+    }
+    if root.open: Flickable {
+        height: min(list.preferred-height, 220px);
+        content-height: list.preferred-height;
+        list := Text {
+            width: parent.width;
+            text: root.songs;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+}
+
 // Beğeni eşitlemesinin bir eşle durumu ve yanıt bekleyen soruları.
 component SyncPanel inherits VerticalLayout {
     in property <SyncRow> s;
@@ -626,13 +658,18 @@ component SyncPanel inherits VerticalLayout {
             PillButton {
                 text: @tr("Bilgisayara ekle");
                 primary: true;
-                clicked => { DevicesState.sync-act(root.s.peer, 0); }
+                clicked => { DevicesState.sync-act(root.s.peer, 0, root.s.ghosts-id); }
             }
             PillButton {
                 text: @tr("Telefondan kaldır");
-                clicked => { DevicesState.sync-act(root.s.peer, 1); }
+                clicked => { DevicesState.sync-act(root.s.peer, 1, root.s.ghosts-id); }
             }
         }
+    }
+    if root.s.ghost-songs != "": SyncSongs {
+        songs: root.s.ghost-songs;
+        open: root.s.ghost-open;
+        toggle => { DevicesState.sync-act(root.s.peer, 2, ""); }
     }
     if root.s.brake != "": Text {
         text: root.s.brake;
@@ -648,38 +685,25 @@ component SyncPanel inherits VerticalLayout {
             spacing: 6px;
             PillButton {
                 text: @tr("Burada da kaldır");
-                clicked => { DevicesState.sync-act(root.s.peer, 3); }
+                clicked => { DevicesState.sync-act(root.s.peer, 3, root.s.brake-id); }
             }
             PillButton {
                 text: @tr("Beğenileri koru");
                 primary: true;
-                clicked => { DevicesState.sync-act(root.s.peer, 4); }
+                clicked => { DevicesState.sync-act(root.s.peer, 4, root.s.brake-id); }
             }
         }
     }
-    if root.s.songs != "": HorizontalLayout {
-        alignment: start;
-        PillButton {
-            text: root.s.open ? @tr("Listeyi gizle") : @tr("Listeyi gör");
-            clicked => { DevicesState.sync-act(root.s.peer, 2); }
-        }
-    }
-    if root.s.open: Flickable {
-        height: min(songs.preferred-height, 220px);
-        content-height: songs.preferred-height;
-        songs := Text {
-            width: parent.width;
-            text: root.s.songs;
-            font-size: Theme.fs-12;
-            color: Theme.text-2;
-            wrap: word-wrap;
-        }
+    if root.s.brake-songs != "": SyncSongs {
+        songs: root.s.brake-songs;
+        open: root.s.brake-open;
+        toggle => { DevicesState.sync-act(root.s.peer, 6, ""); }
     }
     if root.s.undo != "": HorizontalLayout {
         alignment: start;
         PillButton {
             text: root.s.undo;
-            clicked => { DevicesState.sync-act(root.s.peer, 5); }
+            clicked => { DevicesState.sync-act(root.s.peer, 5, root.s.undo-id); }
         }
     }
 }

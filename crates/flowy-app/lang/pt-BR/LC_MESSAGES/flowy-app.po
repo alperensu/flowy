@@ -987,6 +987,10 @@ msgstr "Não foi possível desfazer a curtida"
 msgid "Beğeni kaydedilemedi"
 msgstr "Não foi possível salvar a curtida"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "O limite de curtidas foi atingido; algumas não foram sincronizadas"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
 msgstr "Músicas curtidas do Spotify"
