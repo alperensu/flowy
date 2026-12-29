@@ -910,6 +910,7 @@ fn a_late_wide_picture_does_not_fill_the_small_picture_cache() {
 #[test]
 fn a_fallback_photo_does_not_hide_a_later_large_photo_in_the_ui_cache() {
     let mut r = Rig::open(true);
+    r.p.art.set_limit(1 << 20);
     let mut old = thumb_result(crate::images::PHONE_CARD_REQUEST_PX, true);
     old.url = crate::images::photo_key("https://lh3.googleusercontent.com/sanatci=w160-h160");
     let key = (old.url.clone(), old.px);
