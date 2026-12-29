@@ -510,6 +510,25 @@ impl LanHost {
                 let _ = a.join();
             }
         }
+        // The tasks that would have told about these ended with the runtime.
+        let waiting: Vec<SyncEdits> = self
+            .shared
+            .sync_edits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .map(|(_, e)| e)
+            .collect();
+        if !waiting.is_empty() {
+            let shared = self.shared.clone();
+            let _ = std::thread::Builder::new()
+                .name("flowy-lan-edits".into())
+                .spawn(move || {
+                    for e in waiting {
+                        tell_sync(&shared, &e.summary);
+                    }
+                });
+        }
     }
 
     /// Opens a pairing window and returns the code and, when running, the string to show
@@ -2550,7 +2569,11 @@ fn note_sync(shared: &Arc<Shared>, device: String, summary: LibraryEditSummary) 
     let now = Instant::now();
     {
         let mut all = shared.sync_edits.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = all.get_mut(&device) {
+        // An entry far past its time has lost its task: it must not silence the later ones.
+        if let Some(e) = all
+            .get_mut(&device)
+            .filter(|e| e.first.elapsed() < 2 * SYNC_TELL_EVERY)
+        {
             e.last = now;
             e.summary.likes_changed |= summary.likes_changed;
             e.summary.deletions_held += summary.deletions_held;
@@ -2578,15 +2601,16 @@ fn note_sync(shared: &Arc<Shared>, device: String, summary: LibraryEditSummary) 
             }
         };
         let Some(summary) = summary else { return };
-        let _ = tokio::task::spawn_blocking(move || {
-            if changed_library(&summary) {
-                // Counted like a write of the desktop itself: the account revision moves.
-                observe_library(&sh);
-            }
-            after_ops(&sh, &summary);
-        })
-        .await;
+        let _ = tokio::task::spawn_blocking(move || tell_sync(&sh, &summary)).await;
     });
+}
+
+fn tell_sync(shared: &Shared, summary: &LibraryEditSummary) {
+    if changed_library(summary) {
+        // Counted like a write of the desktop itself: the account revision moves.
+        observe_library(shared);
+    }
+    after_ops(shared, summary);
 }
 
 fn sync_error(e: SyncRefused) -> ApiErr {

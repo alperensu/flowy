@@ -6179,17 +6179,48 @@ mod record_sync {
         assert_eq!(ids(&fx.recv_store).len(), 3);
     }
 
+    struct Told(std::sync::atomic::AtomicUsize);
+
+    impl flowy_lan::LibraryEditHandler for Told {
+        fn on_library_edit(&self, _: &flowy_store::LibraryEditSummary) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The server stops while the news of a round still waits: neither that news nor any later
+    /// one of the same phone is lost.
+    #[test]
+    fn a_restarted_server_still_tells_about_new_likes() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        let told = Arc::new(Told(Default::default()));
+        fx.host.set_library_edit_handler(told.clone());
+        let count = || told.0.load(std::sync::atomic::Ordering::SeqCst);
+        let wait_for = |n: usize, what: &str| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while count() < n {
+                assert!(Instant::now() < end, "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        fx.recv_store.like(&song(1)).unwrap();
+        fx.receiver.sync_round(hid).unwrap();
+        fx.host.stop().unwrap();
+        fx.host.start(LOCALHOST, None).unwrap();
+        wait_for(1, "durdurulurken bekleyen haber kayboldu");
+        fx.recv_store.like(&song(2)).unwrap();
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(fx.host_store.is_liked("ytmusic", &song(2).id).unwrap());
+        wait_for(2, "yeniden başlayan sunucu haber vermiyor");
+    }
+
     /// The whole allowance over the real HTTP path: one phone brings 50,000 likes, a second one
     /// takes them, each in one round. Prints the times (`--nocapture`).
     #[test]
     #[ignore = "uzun: 50.000 beğeni iki kez taşınır"]
     fn fifty_thousand_likes_in_one_go() {
-        struct Told(std::sync::atomic::AtomicUsize);
-        impl flowy_lan::LibraryEditHandler for Told {
-            fn on_library_edit(&self, _: &flowy_store::LibraryEditSummary) {
-                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
-        }
         const ALL: u32 = 50_000;
         let fx = fixture(0);
         fx.host.set_publish_likes(true).unwrap();
