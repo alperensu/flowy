@@ -1830,7 +1830,10 @@ mod tests {
         let (result, ()) = tokio::join!(yt.logout(), async {
             assert_eq!(caps(&yt), (false, false));
             assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
-            web_login(&yt, "yeni").await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), web_login(&yt, "yeni"))
+                .await
+                .expect("giriş sunucu iptalini beklemez")
+                .unwrap();
             // Eski oturumun geç hatası, geç yazımı.
             expire(&old);
             old.storage.write(BOTH);
@@ -1989,6 +1992,32 @@ mod tests {
         yt.logout().await.unwrap();
         assert_eq!(yt.capabilities(), AccountCaps::default());
         assert!(yt.secrets.refresh().is_empty());
+
+        // Depo düzelince giriş de yeniden siler: önce çıkış gerekmez.
+        refuse(true);
+        assert_eq!(yt.logout().await.unwrap_err().message, SESSION_UNCONFIRMED);
+        refuse(false);
+        yt.ready_to_sign_in().await.unwrap();
+        web_login(&yt, "yeni").await.unwrap();
+        assert_eq!(caps(&yt), (false, true));
+        assert!(!yt.capabilities().sign_out_pending);
+    }
+
+    /// Kod beklerken çıkılıp başka hesapla girildi: geç kod girişi yeni oturuma dokunmaz.
+    #[tokio::test]
+    async fn a_late_code_login_leaves_the_next_session_alone() {
+        let (_dir, yt) = yt_with(WEB);
+        let start = yt.session();
+        yt.logout().await.unwrap();
+        web_login(&yt, "yeni").await.unwrap();
+        let before = raw_secret(&yt);
+        let err = yt
+            .complete_code_login(&start, Ok(token()), std::pin::pin!(std::future::pending()))
+            .await
+            .unwrap_err();
+        assert_eq!(err, login_cancelled());
+        assert_eq!(raw_secret(&yt), before);
+        assert_eq!(caps(&yt), (false, true));
     }
 
     /// Kayıt, giriş beklerken (süren bir belirteç yazımında) kaybolur.
