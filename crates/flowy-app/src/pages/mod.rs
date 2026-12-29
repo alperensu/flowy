@@ -16,6 +16,7 @@ pub mod import;
 pub mod library;
 pub mod local_music;
 mod lyrics;
+pub use lyrics::line_fill;
 pub mod now_panel;
 pub mod personal;
 mod playlist;

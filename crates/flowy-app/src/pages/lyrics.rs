@@ -31,9 +31,112 @@ pub(super) fn lyric_seek_position(start: u64, offset: i64) -> i32 {
     start.saturating_add_signed(offset).min(i32::MAX as u64) as i32
 }
 
+/// Satırdaki dolgunun kesirli Unicode kod noktası konumu.
+/// Tüm zamanlar sözlerin zaman çizelgesinde, ofset uygulanmadan verilir.
+pub fn line_fill(
+    line: &LyricsLine,
+    position_ms: u64,
+    next_start_ms: Option<u64>,
+    duration_ms: u64,
+) -> f64 {
+    let chars = line.text.chars().count();
+    if line.words.is_empty() {
+        // Karaoke.fraction ile aynı satır tahmini.
+        let span = next_start_ms
+            .map(|next| next.saturating_sub(line.start_ms))
+            .unwrap_or_else(|| {
+                if duration_ms > line.start_ms {
+                    duration_ms - line.start_ms
+                } else {
+                    4000
+                }
+            })
+            .min((chars as u64 * 85).max(1200))
+            .max(1);
+        let elapsed = position_ms.saturating_sub(line.start_ms).min(span);
+        return chars as f64 * (elapsed as f64 / span as f64);
+    }
+
+    let mut filled = 0;
+    for word in &line.words {
+        if position_ms < word.start_ms {
+            break;
+        }
+        let start = word.start_char.clamp(filled, chars);
+        let end = word.end_char.clamp(start, chars);
+        if position_ms < word.end_ms {
+            let fraction =
+                (position_ms - word.start_ms) as f64 / (word.end_ms - word.start_ms) as f64;
+            return start as f64 + (end - start) as f64 * fraction;
+        }
+        filled = end;
+    }
+    if position_ms >= line.words.last().unwrap().end_ms {
+        return chars as f64;
+    }
+    filled as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_uses_the_same_span_as_karaoke() {
+        let mut line = LyricsLine {
+            start_ms: 1000,
+            text: "İz🌱a".into(),
+            words: vec![],
+        };
+        let fill = |pos, next, duration| line_fill(&line, pos, next, duration);
+        assert_eq!(fill(999, None, 0), 0.0);
+        assert_eq!(fill(1600, None, 0), 2.0);
+        assert_eq!(fill(1100, Some(1200), 0), 2.0);
+        assert_eq!(fill(1100, None, 1200), 2.0);
+        assert_eq!(fill(1001, Some(1000), 0), 4.0);
+        assert_eq!(fill(u64::MAX, None, u64::MAX), 4.0);
+        line.text = "x".repeat(100);
+        assert_eq!(line_fill(&line, 3000, None, 1000), 50.0);
+        assert_eq!(line_fill(&line, 5250, Some(20_000), 0), 50.0);
+        line.text.clear();
+        assert_eq!(line_fill(&line, 3000, None, 0), 0.0);
+    }
+
+    #[test]
+    fn fill_interpolates_words_and_holds_through_gaps() {
+        use flowy_plugin_api::LyricWord;
+        let line = LyricsLine {
+            start_ms: 1000,
+            text: "İz  🌱e\u{301}".into(),
+            words: vec![
+                LyricWord {
+                    start_char: 0,
+                    end_char: 2,
+                    start_ms: 1100,
+                    end_ms: 1500,
+                },
+                LyricWord {
+                    start_char: 4,
+                    end_char: 7,
+                    start_ms: 1700,
+                    end_ms: 2000,
+                },
+            ],
+        };
+        let fill = |pos| line_fill(&line, pos, Some(1800), 0);
+        assert_eq!(fill(1050), 0.0);
+        assert_eq!(fill(1200), 0.5);
+        assert_eq!(fill(1600), 2.0);
+        assert_eq!(fill(1850), 5.5);
+        assert_eq!(fill(2000), 7.0);
+        assert_eq!(fill(u64::MAX), 7.0);
+        let mut previous = 0.0;
+        for pos in 0..=2100 {
+            let value = fill(pos);
+            assert!((previous..=7.0).contains(&value));
+            previous = value;
+        }
+    }
 
     #[test]
     fn seek_and_highlight_follow_the_same_offset() {
@@ -41,10 +144,12 @@ mod tests {
             LyricsLine {
                 start_ms: 0,
                 text: "a".into(),
+                words: Vec::new(),
             },
             LyricsLine {
                 start_ms: 1000,
                 text: "b".into(),
+                words: Vec::new(),
             },
         ];
         assert_eq!(adjusted_active_line(&lines, 499, 500), -1);
