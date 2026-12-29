@@ -284,13 +284,13 @@ impl DisplayPrefs {
         if !map.keys().all(|k| known.get(k).is_some()) {
             return false;
         }
-        if let Some(choices) = map.get("choices") {
-            if !choices.as_object().is_some_and(|m| {
+        if let Some(choices) = map.get("choices")
+            && !choices.as_object().is_some_and(|m| {
                 m.keys()
                     .all(|k| matches!(k.as_str(), "kind" | "modes" | "poster_from_cover"))
-            }) {
-                return false;
-            }
+            })
+        {
+            return false;
         }
         if let Some(anim) = map.get("animations") {
             let Some(anim_map) = anim.as_object() else {
