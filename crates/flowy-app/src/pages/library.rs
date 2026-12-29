@@ -996,8 +996,8 @@ mod tests {
     fn library_artist_photos_use_the_sidebar_key_but_album_covers_keep_their_url() {
         let url = "https://lh3.googleusercontent.com/sanatci=w160-h160";
         let pins = [
-            (PinKind::Artist, "UCa".into()),
-            (PinKind::Album, "MPREb".into()),
+            (PinKind::Artist, "UCa".to_string()),
+            (PinKind::Album, "MPREb".to_string()),
         ];
         let meta = pins
             .iter()
