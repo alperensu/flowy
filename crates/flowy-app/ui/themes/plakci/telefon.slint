@@ -1,0 +1,1159 @@
+import { Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, AudioState, CardItem, HomeState, NowState, OptionSheet, Page, Pages, MenuState, SaveSheet, SettingsState, SidebarItem } from "../../state.slint";
+import { HandoffState } from "../../components/handoff.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { ListView } from "../../components/autoscroll.slint";
+import { SaveButton } from "../../components/save_button.slint";
+import { SwipeDeck } from "../../components/swipe.slint";
+import { Onboarding } from "../../pages/home.slint";
+import { Malzeme, Plak, Kol, Tus, Konum, BaglantiEtiketi } from "parcalar.slint";
+import { Karton } from "sandik.slint";
+import { BosSandik } from "ana.slint";
+import { BosTabla } from "pikap.slint";
+import { Plakci, Sirt } from "durum.slint";
+
+// --- Alt gezinme ---
+
+component Sekme inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                width: 24px;
+                height: 24px;
+                source: root.icon;
+                colorize: root.active ? Theme.accent-text : Theme.text-2;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.fs-12;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.accent-text : Theme.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component TelGezinme inherits Rectangle {
+    in property <bool> rail: false;
+    // Sistem gezinme alanı da raf rengindedir.
+    in property <length> alt-bosluk;
+    property <[{icon: image, label: string, page: Page}]> sekmeler: [
+        { icon: @image-url("../../icons/house.svg"), label: @tr("Ana sayfa"), page: Page.home },
+        { icon: @image-url("../../icons/search.svg"), label: @tr("Ara"), page: Page.search },
+        { icon: @image-url("../../icons/library-big.svg"), label: @tr("Kütüphane"), page: Page.library },
+        { icon: @image-url("../../icons/settings.svg"), label: @tr("Ayarlar"), page: Page.settings },
+    ];
+    height: Phone.nav-h;
+    Rectangle {
+        y: 0;
+        height: root.height + root.alt-bosluk;
+        background: Theme.surface;
+        TouchArea { }
+    }
+    if !root.rail: HorizontalLayout {
+        for t in root.sekmeler: Sekme {
+            width: root.width / 4;
+            icon: t.icon;
+            label: t.label;
+            active: AppState.page == t.page;
+            clicked => { AppState.navigate(t.page, ""); }
+        }
+    }
+    if root.rail: VerticalLayout {
+        alignment: center;
+        for t in root.sekmeler: Sekme {
+            height: 64px;
+            icon: t.icon;
+            label: t.label;
+            active: AppState.page == t.page;
+            clicked => { AppState.navigate(t.page, ""); }
+        }
+    }
+}
+
+// --- Ortak parçalar ---
+
+component Kaydet inherits SaveButton {
+    colors: Theme.bar-controls;
+    size: 48px;
+    icon-size: 28px;
+    saved: AppState.now.liked;
+    clicked => {
+        if !AppState.now.liked { AppState.toggle-like(); }
+        SaveSheet.open-now();
+    }
+}
+
+component EmayeDugme inherits IconButton {
+    colors: Theme.bar-controls;
+    size: 48px;
+    icon-size: 24px;
+}
+
+// Ad ve sanatçı; kaydırırken iki kopya yan yana akar.
+component AdYuzu inherits Rectangle {
+    in property <string> title;
+    in property <string> artist;
+    in property <length> buyuk: Theme.fs-15;
+    in property <length> kucuk: Theme.fs-13 + 1px;
+    in property <int> agirlik: 600;
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.title;
+            font-size: root.buyuk;
+            font-weight: root.agirlik;
+            color: Theme.bar-text;
+            overflow: elide;
+        }
+        Text {
+            text: root.artist;
+            font-size: root.kucuk;
+            color: Theme.bar-text-2;
+            overflow: elide;
+        }
+    }
+}
+
+// --- Mini çalar ---
+
+export component TelMini inherits Rectangle {
+    height: Phone.mini-h;
+    background: Theme.bar-bg;
+    border-radius: Theme.r-panel;
+    border-width: Malzeme.ince-kenar;
+    border-color: Theme.glass-border;
+    drop-shadow-blur: Malzeme.golge;
+    drop-shadow-offset-y: Theme.lite ? 0px : 4px;
+    drop-shadow-color: Theme.shadow;
+    property <length> lift: 0px;
+    property <length> btns-w: 104px;
+    property <length> yuz-w: root.width - root.btns-w;
+    animate lift { duration: deck.dragging ? 0ms : Motion.base; easing: Motion.spring; }
+    accessible-role: groupbox;
+    accessible-label: @tr("Şimdi çalıyor") + ": " + AppState.now.title;
+
+    deck := SwipeDeck {
+        width: root.width;
+        height: root.height;
+        span: root.yuz-w;
+        art-px: 128;
+        tapped => { Phone.now-open = true; }
+        v-move(dy) => { root.lift = max(-24px, min(0px, dy / 2)); }
+        v-end(dy, vy) => {
+            root.lift = 0px;
+            if dy < -48px || vy < -0.5 { Phone.now-open = true; }
+        }
+    }
+    Rectangle {
+        x: 0;
+        y: root.lift;
+        width: root.yuz-w;
+        height: root.height;
+        clip: true;
+        Plak {
+            x: 8px + deck.dx;
+            y: 7px;
+            width: 50px;
+        }
+        AdYuzu {
+            x: 70px + deck.dx;
+            width: root.yuz-w - 70px;
+            title: deck.holding ? deck.hold-title : AppState.now.title;
+            artist: deck.holding ? deck.hold-artist : AppState.now.artist;
+        }
+        if deck.dx != 0px: AdYuzu {
+            x: 70px + deck.dx + (deck.dx < 0px ? root.yuz-w : -root.yuz-w);
+            width: root.yuz-w - 70px;
+            title: deck.dx < 0px ? deck.next-title : deck.prev-title;
+            artist: deck.dx < 0px ? deck.next-artist : "";
+        }
+    }
+    HorizontalLayout {
+        x: root.width - root.btns-w;
+        y: root.lift + 8px;
+        width: root.btns-w;
+        height: 48px;
+        Kaydet { icon-size: 26px; }
+        EmayeDugme {
+            icon-size: 26px;
+            icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+            label: AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
+            clicked => { AppState.toggle-play(); }
+        }
+    }
+    Rectangle {
+        x: 14px;
+        y: root.height - 5px;
+        width: root.width - 28px;
+        height: 2px;
+        background: #20292a40;
+        Rectangle {
+            x: 0;
+            width: parent.width * (AppState.now.duration-ms > 0 ? clamp(AppState.position-ms / AppState.now.duration-ms, 0, 1) : 0);
+            background: Malzeme.kiremit;
+        }
+    }
+}
+
+// --- Ana sayfa ---
+
+// Kısayol: yatık duran bir sırt.
+component Kisayol inherits Rectangle {
+    in property <Sirt> s;
+    property <SidebarItem> it: AppState.library[root.s.index];
+    property <bool> caliyor: Plakci.caliyor(root.it);
+    property <image> art: root.it.art;
+    property <string> url: root.it.art-url;
+    function iste() {
+        if root.url != "" && root.it.art.width == 0 { Pages.want-art-sticky(root.url, 96); }
+    }
+    init => { root.iste(); }
+    changed url => { root.iste(); }
+    changed art => { Plakci.kapak-geldi(root.s.index); }
+    height: 50px;
+    border-radius: Theme.r-cover-s;
+    background: root.s.zemin;
+    opacity: root.s.soluk ? 0.45 : ta.pressed ? 0.85 : 1;
+    accessible-role: button;
+    accessible-label: root.s.ad + (root.s.alt != "" ? ", " + root.s.alt : "") + (root.it.pinned ? @tr(", sabitlendi") : "");
+    accessible-action-default => { Plakci.ac(root.it); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: root.caliyor ? 18px : 10px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.s.ad;
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: root.s.murekkep;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.caliyor: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("../../icons/audio-lines.svg");
+                colorize: root.s.murekkep;
+            }
+        }
+    }
+    if root.caliyor: Rectangle {
+        x: parent.width - 7px;
+        width: 7px;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        clicked => { Plakci.ac(root.it); }
+        // Uzun basış ortak kart menüsünü açar.
+        property <bool> uzun: false;
+        Timer {
+            interval: 500ms;
+            running: ta.pressed && !ta.uzun;
+            triggered => {
+                ta.uzun = true;
+                Plakci.menu(root.it, root.absolute-position.x + 16px, root.absolute-position.y + root.height, false);
+            }
+        }
+        changed pressed => { if !self.pressed { self.uzun = false; } }
+    }
+}
+
+// Bir ana sayfa rafı: üst üste duran kapaklar ve ahşap ön yüz. Yatay kaydırma yereldir; plaklar
+// adım adım öne gelir, arada yarım kalan plak olmaz.
+component TelSandik inherits Rectangle {
+    in property <string> title;
+    in property <[CardItem]> items;
+    property <int> n: root.items.length;
+    property <length> kapak: clamp(208px + (min(Phone.landscape ? 360px : root.width, 430px) - 360px) * 0.686, 208px, 256px);
+    property <length> adim: 110px;
+    property <int> sec: clamp(round(-kay.content-x / root.adim), 0, max(0, root.n - 1));
+    property <CardItem> on: root.items[root.sec];
+    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist";
+    property <bool> bu-caliyor: AppState.now.playing && root.on.kind != "" && Pages.playing-card-kind == root.on.kind && (root.on.kind == "liked" || Pages.playing-card-id == root.on.id);
+    property <float> konum: root.sec;
+    animate konum { duration: !Motion.ambient || Theme.lite ? 0ms : Motion.cards; easing: Motion.ease; }
+    property <int> taban: floor(root.konum + 0.0001);
+    // Öndeki kapağın sağından kaç kapak görünür: geniş ekranda daha çok.
+    property <int> adet: root.width >= 600px ? 5 : 3;
+    property <[float]> yer: [0, 232, 300, 356, 400, 430, 450];
+    property <[float]> egim: [0, 3, -4, 3, -3, 4, -3];
+    property <[float]> los: [0, 0.18, 0.3, 0.38, 0.45, 0.5, 0.55];
+    height: 40px + root.kapak - 14px + 84px + 16px;
+
+    function git(i: int) {
+        kay.scroll-to({ x: clamp(i, 0, max(0, root.n - 1)) * root.adim, y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
+    }
+    function cal() {
+        if root.calinir { Pages.play-card(root.on); } else { Pages.open-card(root.on); }
+    }
+    for j in root.adet + 2: Rectangle {
+        property <int> i: root.sec + j - 1;
+        property <CardItem> it: root.items[self.i];
+        property <string> url: self.i >= 0 && self.i < root.n && self.it.art.width == 0 ? self.it.art-url : "";
+        function iste() { if self.url != "" { Pages.want-art(self.url, 512); } }
+        init => { self.iste(); }
+        changed url => { self.iste(); }
+        width: 0px;
+        height: 0px;
+    }
+    HorizontalLayout {
+        x: 16px;
+        y: 0;
+        width: root.width - 32px;
+        height: 36px;
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            font-size: Theme.fs-20 + 1px;
+            font-weight: Theme.w-display;
+            color: Theme.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.n > 1: Text {
+            text: (root.sec + 1) + " / " + root.n;
+            font-size: Theme.fs-15;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+    kay := Flickable {
+        x: 0;
+        y: 40px;
+        width: root.width;
+        height: root.kapak - 14px;
+        content-width: root.width + max(0, root.n - 1) * root.adim;
+        content-height: self.height;
+        mouse-drag-pan-enabled: false;
+        Rectangle {
+            // Sahne yerinde durur; kayan yalnız içeriğin konumudur.
+            x: -kay.content-x;
+            y: 0;
+            width: kay.width;
+            height: kay.height;
+            clip: true;
+            for j in root.adet + 1: yuva := Rectangle {
+                property <int> i: root.taban + root.adet - 1 - j + (root.konum > root.taban + 0.001 ? 1 : 0);
+                property <float> d: self.i - root.konum;
+                property <int> d0: clamp(floor(max(0, self.d)), 0, 5);
+                property <float> dk: max(0, self.d) - self.d0;
+                property <bool> var: self.i >= 0 && self.i < root.n && self.d > -0.999 && self.d < root.adet - 0.001;
+                pure function ara(t: [float]) -> float {
+                    return t[self.d0] + (t[self.d0 + 1] - t[self.d0]) * self.dk;
+                }
+                visible: self.var;
+                x: 28px + self.ara(root.yer) * 1px * (root.kapak / 228px) + (self.d < 0 ? self.d * 90px : 0px);
+                y: self.d <= 0 ? 6px - self.d * 140px : 6px + 14px * min(1, self.d);
+                width: root.kapak;
+                height: root.kapak;
+                opacity: self.d < 0 ? 1 + self.d : 1;
+                if yuva.var: Karton {
+                    width: 100%;
+                    height: 100%;
+                    item: root.items[yuva.i];
+                    karart: yuva.ara(root.los);
+                    transform-rotation: Theme.lite ? 0deg : yuva.d < 0 ? yuva.d * 10deg : yuva.ara(root.egim) * 1deg;
+                }
+                TouchArea {
+                    enabled: yuva.var;
+                    clicked => {
+                        if yuva.i == root.sec { Pages.open-card(root.on); } else { root.git(yuva.i); }
+                    }
+                }
+            }
+        }
+    }
+    kutu := Rectangle {
+        x: 12px;
+        y: 40px + root.kapak - 14px;
+        width: root.width - 24px;
+        height: 84px;
+        border-radius: Theme.r-cover-s;
+        background: Malzeme.ahsap;
+        border-width: Malzeme.ince-kenar;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: Malzeme.golge;
+        drop-shadow-offset-y: Theme.lite ? 0px : 8px;
+        drop-shadow-color: Theme.shadow;
+        accessible-role: slider;
+        accessible-label: root.on.title + (root.on.subtitle != "" ? ", " + root.on.subtitle : "");
+        accessible-value: (root.sec + 1) + " / " + root.n;
+        accessible-value-minimum: 1;
+        accessible-value-maximum: root.n;
+        accessible-value-step: 1;
+        accessible-action-default => { Pages.open-card(root.on); }
+        accessible-action-increment => { root.git(root.sec + 1); }
+        accessible-action-decrement => { root.git(root.sec - 1); }
+        TouchArea { clicked => { Pages.open-card(root.on); } }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 10px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.on.title;
+                    font-size: Theme.fs-17 + 1px;
+                    font-weight: Theme.w-display;
+                    color: Malzeme.ahsap-yazi;
+                    overflow: elide;
+                    accessible-role: AccessibleRole.none;
+                }
+                Text {
+                    text: root.on.subtitle;
+                    font-size: Theme.fs-15;
+                    color: Malzeme.ahsap-yazi;
+                    overflow: elide;
+                    accessible-role: AccessibleRole.none;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tus {
+                    icon: @image-url("../../icons/ellipsis.svg");
+                    label: @tr("Diğer seçenekler");
+                    clicked => {
+                        MenuState.keyboard = false;
+                        Pages.card-menu(root.on, self.absolute-position.x, self.absolute-position.y + self.height);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tus {
+                    min-width: 56px;
+                    birincil: true;
+                    icon: !root.calinir ? @image-url("../../icons/chevron-right.svg") : root.bu-caliyor ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                    label: !root.calinir ? @tr("Aç") : root.bu-caliyor ? @tr("Duraklat") : @tr("Çal");
+                    clicked => { root.cal(); }
+                }
+            }
+        }
+    }
+}
+
+component TelUst inherits Rectangle {
+    in property <int> sutun: 2;
+    property <int> n: Plakci.kisayol.length;
+    property <int> satir: ceil(root.n / root.sutun);
+    property <length> w: (root.width - 32px - (root.sutun - 1) * 6px) / root.sutun;
+    height: 54px + (root.n > 0 ? root.satir * 56px + 8px : 0px);
+    Image {
+        x: 16px;
+        y: 10px;
+        height: 28px;
+        width: self.height * 1713 / 523;
+        source: Theme.light ? @image-url("../../brand/flowy-lockup-mark-light.svg") : @image-url("../../brand/flowy-lockup-mark.svg");
+    }
+    Image {
+        x: 16px;
+        y: 10px;
+        height: 28px;
+        width: self.height * 1713 / 523;
+        source: @image-url("../../brand/flowy-lockup-word.svg");
+        colorize: Theme.text;
+        accessible-role: AccessibleRole.none;
+    }
+    if Pages.offline: BaglantiEtiketi { x: 124px; y: 12px; }
+    IconButton {
+        x: root.width - 56px;
+        y: 0;
+        size: 48px;
+        icon-size: 23px;
+        icon: @image-url("../../icons/history.svg");
+        label: @tr("İstatistikler");
+        clicked => { AppState.navigate(Page.statistics, ""); }
+    }
+    for s[i] in Plakci.kisayol: Kisayol {
+        x: 16px + mod(i, root.sutun) * (root.w + 6px);
+        y: 54px + floor(i / root.sutun) * 56px;
+        width: root.w;
+        s: s;
+    }
+}
+
+export component TelAna inherits Rectangle {
+    property <string> kosul: (Pages.offline ? "1" : "0") + "|" + AppState.library.length;
+    init => { Plakci.kisayol-kur(); }
+    changed kosul => { Plakci.kisayol-kur(); }
+    ListView {
+        width: 100%;
+        height: 100%;
+        for i in max(1, HomeState.shelves.length): VerticalLayout {
+            if i == 0: TelUst {
+                width: root.width;
+                sutun: Phone.landscape ? 4 : 2;
+            }
+            if i == 0 && HomeState.status == 4: HorizontalLayout {
+                padding: 16px;
+                Onboarding { }
+            }
+            if i == 0 && HomeState.shelves.length == 0 && (HomeState.status == 2 || HomeState.status == 3): HorizontalLayout {
+                padding: 12px;
+                BosSandik { height: 320px; }
+            }
+            if i == 0 && HomeState.shelves.length == 0 && HomeState.status == 0: HorizontalLayout {
+                padding-left: 28px;
+                padding-top: 40px;
+                alignment: start;
+                Rectangle {
+                    width: 228px;
+                    height: 228px;
+                    border-radius: Theme.r-cover-s;
+                    background: Theme.surface;
+                    accessible-role: text;
+                    accessible-label: @tr("Yükleniyor…");
+                }
+            }
+            if i < HomeState.shelves.length: TelSandik {
+                width: root.width;
+                title: HomeState.shelves[i].title;
+                items: HomeState.shelves[i].items;
+            }
+        }
+    }
+}
+
+// --- Şimdi çalıyor ---
+
+component TelTuslar inherits Rectangle {
+    property <float> k: min(1, root.width / 336px);
+    property <bool> has: AppState.now.has-track;
+    HorizontalLayout {
+        // Konumu elle verilir: tuş genişliği bu satırın genişliğine bağlıdır, ölçüsü yukarı taşmaz.
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        alignment: space-between;
+        VerticalLayout {
+            alignment: center;
+            Tus {
+                width: 52px * root.k;
+                height: 56px;
+                icon-size: 26px;
+                icon: @image-url("../../icons/shuffle.svg");
+                enabled: root.has;
+                isaretli: true;
+                acik: AppState.now.shuffle-mode > 0;
+                label: AppState.now.shuffle-mode == 2 ? @tr("Akıllı karıştır") : AppState.now.shuffle-mode == 1 ? @tr("Karıştırma açık") : @tr("Karıştırma kapalı");
+                clicked => { AppState.toggle-shuffle(); }
+                if AppState.now.shuffle-mode == 2: Image {
+                    x: parent.width - 18px;
+                    y: 5px;
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("../../icons/sparkles.svg");
+                    colorize: Malzeme.kiremit;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tus {
+                width: 64px * root.k;
+                height: 56px;
+                icon-size: 26px;
+                icon: @image-url("../../icons/skip-back-fill.svg");
+                label: @tr("Önceki");
+                clicked => { AppState.prev(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tus {
+                width: 88px * root.k;
+                height: 64px;
+                icon-size: 32px;
+                birincil: true;
+                icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+                clicked => { AppState.toggle-play(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tus {
+                width: 64px * root.k;
+                height: 56px;
+                icon-size: 26px;
+                icon: @image-url("../../icons/skip-forward-fill.svg");
+                label: @tr("Sonraki");
+                clicked => { AppState.next(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tus {
+                width: 52px * root.k;
+                height: 56px;
+                icon-size: 24px;
+                icon: @image-url("../../icons/moon.svg");
+                isaretli: true;
+                acik: AppState.sleep-active;
+                label: AppState.sleep-active ? @tr("Uyku zamanlayıcısı ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı");
+                clicked => { OptionSheet.show-sleep(); }
+            }
+        }
+    }
+}
+
+// Cihaz, hız, tekrar, öneri, paylaş, sıra.
+component TelAlt inherits Rectangle {
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        // Son satır ("Cihaz ayarları") Cihazlarım ayarına gider.
+        if OptionSheet.pick-owner == "handoff" {
+            if HandoffState.sheet-pick(OptionSheet.pick-index) {
+                Phone.now-open = false;
+                SettingsState.phone-section = 14;
+                AppState.navigate(Page.settings, "");
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: space-between;
+        EmayeDugme {
+            icon: @image-url("../../icons/monitor-smartphone.svg");
+            label: @tr("Cihazlar");
+            clicked => { HandoffState.open-sheet(); }
+        }
+        EmayeDugme {
+            icon: @image-url("../../icons/gauge.svg");
+            label: @tr("Hız, efekt ve döngü");
+            active: AudioState.tuned || AudioState.loop-active;
+            clicked => { AudioState.tune-open = true; }
+        }
+        EmayeDugme {
+            icon: AppState.now.repeat == 2 ? @image-url("../../icons/repeat-1.svg") : @image-url("../../icons/repeat.svg");
+            enabled: AppState.now.has-track;
+            active: AppState.now.repeat > 0;
+            label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
+            clicked => { AppState.cycle-repeat(); }
+        }
+        if AppState.now.recommended: EmayeDugme {
+            icon: @image-url("../../icons/sparkles.svg");
+            label: @tr("Öneri");
+            clicked => { OptionSheet.show("now-recommendation", @tr("Öneri"), [AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle"), @tr("Bu öneriyi kaldır")], -1); }
+        }
+        EmayeDugme {
+            icon: @image-url("../../icons/share-2.svg");
+            label: @tr("Paylaş");
+            clicked => { NowState.share-now(); }
+        }
+        EmayeDugme {
+            icon: @image-url("../../icons/list-music.svg");
+            label: @tr("Kuyruk");
+            clicked => { Phone.now-open = false; AppState.queue-open = true; }
+        }
+    }
+}
+
+component TelBaslikSatiri inherits Rectangle {
+    in property <length> menu-x;
+    in property <length> menu-y;
+    height: 48px;
+    HorizontalLayout {
+        EmayeDugme {
+            icon-size: 26px;
+            icon: @image-url("../../icons/chevron-down.svg");
+            label: @tr("Kapat");
+            clicked => { Phone.now-open = false; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: Theme.bar-text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        EmayeDugme {
+            icon: @image-url("../../icons/ellipsis.svg");
+            label: @tr("Diğer seçenekler");
+            clicked => { Pages.now-menu(root.menu-x, root.menu-y); }
+        }
+    }
+}
+
+component TelKonum inherits VerticalLayout {
+    property <bool> has: AppState.now.has-track && AppState.now.duration-ms > 0;
+    Konum { sureler: false; height: 34px; }
+    HorizontalLayout {
+        Text {
+            horizontal-stretch: 1;
+            text: AppState.position-text;
+            font-size: Theme.fs-13 + 1px;
+            font-weight: 600;
+            color: Theme.bar-text;
+        }
+        Text {
+            text: root.has ? "−" + Plakci.sure(AppState.now.duration-ms - AppState.position-ms) : AppState.now.duration-text;
+            font-size: Theme.fs-13 + 1px;
+            font-weight: 600;
+            color: Theme.bar-text;
+        }
+    }
+}
+
+// Söylenen satır; dokununca sözler tam ekran açılır.
+component SoylenenSatir inherits Rectangle {
+    border-radius: Theme.r-row;
+    background: Theme.screen-bg;
+    property <string> satir: NowState.lyrics-kind == 1 && NowState.current >= 0 && NowState.current < NowState.lines.length ? NowState.lines[NowState.current] : "";
+    accessible-role: button;
+    accessible-label: @tr("Şarkı sözlerini göster");
+    accessible-action-default => { NowState.set-fullscreen(true); }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("../../icons/mic-vocal.svg");
+                colorize: #8f3d06;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.satir != "" ? root.satir : @tr("Şarkı sözlerini göster");
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: #8f3d06;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { clicked => { NowState.set-fullscreen(true); } }
+}
+
+component ZarfKart inherits Rectangle {
+    in property <string> baslik;
+    background: Theme.screen-bg;
+    border-radius: Theme.r-card;
+    border-width: Malzeme.ince-kenar;
+    border-color: Theme.glass-border;
+    accessible-role: groupbox;
+    accessible-label: root.baslik;
+    Text {
+        x: 18px;
+        y: 14px;
+        width: parent.width - 36px;
+        height: 28px;
+        text: root.baslik;
+        font-size: Theme.fs-17 + 1px;
+        font-weight: Theme.w-display;
+        color: Theme.screen-text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component TelCalan inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <length> left-inset;
+    in property <length> right-inset;
+    in property <bool> landscape;
+    in-out property <length> pull;
+    callback dismiss(length);
+    property <length> ic-w: root.width - root.left-inset - root.right-inset;
+    property <length> peek: 64px;
+    property <length> page-h: root.height - root.top-inset - 56px - root.bottom-inset - root.peek;
+    property <length> scroll: 0px;
+    property <length> scroll-start;
+    property <int> vmode: 0;
+    property <bool> touch-scroll: false;
+    property <length> max-scroll: root.landscape || !cards-box.visible ? 0px : max(0px, cards.preferred-height + 24px - root.peek);
+    animate scroll { duration: root.touch-scroll ? 0ms : Motion.slow; easing: Motion.ease; }
+    animate pull { duration: deck.dragging || root.vmode == 2 ? 0ms : Motion.base; easing: Motion.spring; }
+    clip: true;
+    background: Theme.bar-bg;
+    accessible-role: groupbox;
+    accessible-label: @tr("Şimdi çalıyor");
+
+    function open-artist(id: string) {
+        if id != "" {
+            Phone.now-open = false;
+            AppState.navigate(Page.artist, id);
+        }
+    }
+
+    // Ortak hareketler: plaktan yatay kaydırma şarkıyı değiştirir, aşağı çekmek kapatır.
+    deck := SwipeDeck {
+        width: root.width;
+        height: root.height;
+        span: root.landscape ? root.width * 0.4 : root.width;
+        art-px: 128;
+        zone-top: root.landscape ? 0px : root.top-inset + 56px - root.scroll;
+        zone-bottom: root.landscape ? root.height : self.zone-top + plak-yeri.height;
+        v-move(dy) => {
+            if root.vmode == 0 {
+                root.vmode = (root.scroll <= 0.5px && dy > 0px) || root.max-scroll <= 0px ? 2 : 1;
+                root.scroll-start = root.scroll;
+                root.touch-scroll = true;
+            }
+            if root.vmode == 2 {
+                root.pull = max(0px, dy);
+            } else {
+                root.scroll = max(0px, min(root.max-scroll, root.scroll-start - dy));
+            }
+        }
+        v-end(dy, vy) => {
+            root.touch-scroll = false;
+            if root.vmode == 2 {
+                if root.pull > 110px || vy > 0.6 { root.dismiss(root.pull); } else { root.pull = 0px; }
+            } else if root.vmode == 1 {
+                root.scroll = max(0px, min(root.max-scroll, root.scroll - vy * 320px));
+            }
+            root.vmode = 0;
+        }
+    }
+
+    // --- Dikey ---
+    if !root.landscape: TelBaslikSatiri {
+        x: root.left-inset + 6px;
+        y: root.top-inset + 4px - root.scroll;
+        width: root.ic-w - 12px;
+        opacity: 1 - clamp(root.scroll / 220px, 0, 1);
+        menu-x: root.width - 24px;
+        menu-y: root.top-inset + 52px;
+    }
+    sayfa := VerticalLayout {
+        visible: !root.landscape;
+        x: root.left-inset;
+        y: root.top-inset + 56px - root.scroll;
+        width: root.ic-w;
+        height: root.page-h;
+        spacing: 10px;
+        plak-yeri := Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            preferred-height: 2000px;
+            property <length> cap: max(0px, min(self.width - 68px, self.height - 16px, 480px));
+            property <length> sol: min(14px + (self.width - 68px - self.cap) / 2, self.width);
+            if sayfa.visible: Plak {
+                x: plak-yeri.sol + deck.dx;
+                y: (plak-yeri.height - self.height) / 2;
+                width: plak-yeri.cap;
+            }
+            if sayfa.visible && deck.dx != 0px: Plak {
+                x: plak-yeri.sol + deck.dx + (deck.dx < 0px ? root.width : -root.width);
+                y: (plak-yeri.height - self.height) / 2;
+                width: plak-yeri.cap;
+                gobek: @image-url("");
+                doner: false;
+            }
+            Kol {
+                x: plak-yeri.sol + plak-yeri.cap * 1.037;
+                y: (plak-yeri.height - plak-yeri.cap) / 2 + plak-yeri.cap * 0.1;
+                olcek: plak-yeri.cap / 322px;
+                uzunluk: plak-yeri.cap * 0.87;
+                bas: 19deg;
+                bit: 42deg;
+            }
+            if Pages.offline: BaglantiEtiketi { x: 16px; y: 0; }
+        }
+        if NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            height: 44px;
+            SoylenenSatir { }
+        }
+        adlar := Rectangle {
+            height: 60px * max(1, Settings.text-scale);
+            Rectangle {
+                x: 20px;
+                width: parent.width - 88px;
+                clip: true;
+                AdYuzu {
+                    x: deck.dx;
+                    width: parent.width;
+                    buyuk: Theme.fs-24 + 2px;
+                    kucuk: Theme.fs-17;
+                    agirlik: Theme.w-display;
+                    title: deck.holding ? deck.hold-title : AppState.now.title;
+                    artist: deck.holding ? deck.hold-artist : AppState.now.artist;
+                }
+                if deck.dx != 0px: AdYuzu {
+                    x: deck.dx + (deck.dx < 0px ? parent.width : -parent.width);
+                    width: parent.width;
+                    buyuk: Theme.fs-24 + 2px;
+                    kucuk: Theme.fs-17;
+                    agirlik: Theme.w-display;
+                    title: deck.dx < 0px ? deck.next-title : deck.prev-title;
+                    artist: deck.dx < 0px ? deck.next-artist : "";
+                }
+            }
+            Kaydet {
+                x: parent.width - 60px;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            height: 56px;
+            TelKonum { }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            height: 66px;
+            TelTuslar { }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            height: 52px;
+            TelAlt { }
+        }
+    }
+
+    // --- Yatay ---
+    if root.landscape: Rectangle {
+        x: root.left-inset + 16px;
+        y: root.top-inset + 8px;
+        width: root.ic-w - 32px;
+        height: root.height - root.top-inset - root.bottom-inset - 16px;
+        property <length> cap: min(self.height - 32px, self.width * 0.4);
+        Plak {
+            x: deck.dx;
+            y: (parent.height - self.height) / 2;
+            width: parent.cap;
+        }
+        Kol {
+            x: parent.cap * 1.037;
+            y: (parent.height - parent.cap) / 2 + parent.cap * 0.1;
+            olcek: parent.cap / 322px;
+            uzunluk: parent.cap * 0.87;
+            bas: 19deg;
+            bit: 42deg;
+        }
+        VerticalLayout {
+            x: parent.cap * 1.12 + 16px;
+            width: parent.width - self.x;
+            alignment: space-between;
+            TelBaslikSatiri {
+                menu-x: root.width - 24px;
+                menu-y: root.top-inset + 52px;
+            }
+            HorizontalLayout {
+                height: 52px * max(1, Settings.text-scale);
+                spacing: 8px;
+                AdYuzu {
+                    horizontal-stretch: 1;
+                    buyuk: Theme.fs-20;
+                    agirlik: Theme.w-display;
+                    title: AppState.now.title;
+                    artist: AppState.now.artist;
+                }
+                VerticalLayout { alignment: center; Kaydet { } }
+            }
+            TelKonum { }
+            TelTuslar { height: 66px; }
+            TelAlt { height: 48px; }
+        }
+    }
+
+    // --- Zarf kartları ---
+    cards-box := Rectangle {
+        visible: !root.landscape;
+        cards := VerticalLayout {
+            x: root.left-inset + 16px;
+            y: root.top-inset + 56px + root.page-h + 12px - root.scroll;
+            width: root.ic-w - 32px;
+            spacing: 12px;
+            padding-bottom: 24px + root.bottom-inset;
+            if NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2: sozler := ZarfKart {
+                property <[string]> src: NowState.lyrics-kind == 1 ? NowState.lines : NowState.plain-lines;
+                property <int> first: NowState.lyrics-kind == 1 ? max(0, NowState.current) : 0;
+                baslik: @tr("Sözler");
+                height: 48px + 4 * 38px + 12px + 44px + 18px;
+                for i in 4: Text {
+                    x: 18px;
+                    y: 48px + i * 38px;
+                    width: parent.width - 36px;
+                    height: 36px;
+                    text: sozler.first + i < sozler.src.length ? sozler.src[sozler.first + i] : "";
+                    font-size: Theme.fs-20;
+                    font-weight: i == 0 && NowState.lyrics-kind == 1 ? Theme.w-display : 600;
+                    color: i == 0 && NowState.lyrics-kind == 1 ? Theme.screen-text : Theme.screen-text-2;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Tus {
+                    x: 18px;
+                    y: parent.height - 62px;
+                    width: min(self.dogal, parent.width - 36px);
+                    text: @tr("Şarkı sözlerini göster");
+                    clicked => { NowState.set-fullscreen(true); }
+                }
+            }
+            if AppState.now.artists.length > 0: ZarfKart {
+                baslik: @tr("Sanatçı");
+                height: 56px + AppState.now.artists.length * 60px;
+                for a[i] in AppState.now.artists: Rectangle {
+                    x: 0;
+                    y: 48px + i * 60px;
+                    width: parent.width;
+                    height: 60px;
+                    background: ata.pressed ? Theme.screen-text.with-alpha(0.1) : transparent;
+                    accessible-role: button;
+                    accessible-label: a.name;
+                    accessible-action-default => { root.open-artist(a.id); }
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: a.name; font-size: Theme.fs-17; font-weight: 600; color: Theme.screen-text; overflow: elide; }
+                            Text {
+                                text: i == 0 && NowState.about-id == a.id && NowState.about-line != "" ? NowState.about-line : @tr("Sanatçı sayfasını aç");
+                                font-size: Theme.fs-13;
+                                color: Theme.screen-text-2;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Image { width: 18px; height: 18px; source: @image-url("../../icons/chevron-right.svg"); colorize: Theme.screen-text-2; }
+                        }
+                    }
+                    ata := TouchArea { clicked => { root.open-artist(a.id); } }
+                }
+            }
+            if NowState.related.length > 0: ZarfKart {
+                baslik: @tr("Benzer");
+                height: 56px + 190px;
+                Flickable {
+                    x: 0;
+                    y: 50px;
+                    width: parent.width;
+                    height: 184px;
+                    content-width: NowState.related.length * 136px + 28px;
+                    mouse-drag-pan-enabled: false;
+                    for r[i] in NowState.related: Rectangle {
+                        x: 18px + i * 136px;
+                        y: 0;
+                        width: 124px;
+                        height: 176px;
+                        accessible-role: button;
+                        accessible-label: r.title + ", " + r.artist;
+                        accessible-action-default => { NowState.play-related(i); }
+                        Rectangle {
+                            y: 0;
+                            height: 124px;
+                            background: Malzeme.zarf-alt;
+                            Image { width: 100%; height: 100%; source: r.art; image-fit: cover; }
+                        }
+                        Text { y: 130px; width: 100%; height: 20px; text: r.title; font-size: Theme.fs-13; font-weight: 600; color: Theme.screen-text; overflow: elide; }
+                        Text { y: 150px; width: 100%; height: 20px; text: r.artist; font-size: Theme.fs-12; color: Theme.screen-text-2; overflow: elide; }
+                        TouchArea { clicked => { NowState.play-related(i); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // Aşağı kaydırınca üstte kalan dar şerit.
+    Rectangle {
+        property <bool> stuck: !root.landscape && sayfa.y + adlar.y + adlar.height <= self.height;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.top-inset + 64px;
+        opacity: self.stuck ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        background: #dde1da;
+        TouchArea { }
+        HorizontalLayout {
+            x: root.left-inset + 20px;
+            y: root.top-inset + 8px;
+            width: root.ic-w - 28px;
+            height: 48px;
+            AdYuzu {
+                horizontal-stretch: 1;
+                title: AppState.now.title;
+                artist: AppState.now.artist;
+            }
+            Kaydet { icon-size: 26px; }
+            EmayeDugme {
+                icon-size: 26px;
+                icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                label: AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
+                clicked => { AppState.toggle-play(); }
+            }
+        }
+    }
+}
+
+// Mini çalardan yukarı kayarak açılır, aşağı çekince parmağı izler ve mini çalara çöker
+// (ui/phone.slint `PhoneNowHost` ile aynı davranış).
+export component TelCalanSayfa inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <length> left-inset;
+    in property <length> right-inset;
+    in property <bool> landscape;
+    property <bool> open: Phone.now-open;
+    property <float> p: 0;
+    property <bool> instant: false;
+    animate p { duration: root.instant ? 0ms : Motion.panels; easing: root.open ? Motion.enter : Motion.exit; }
+    changed open => { root.p = root.open ? 1 : 0; }
+    init => { root.p = root.open ? 1 : 0; }
+    visible: root.p > 0.001;
+    if root.visible: Rectangle {
+        property <float> frac: clamp(np.pull / max(1px, root.height), 0, 1);
+        y: (1 - root.p) * root.height + np.pull;
+        width: root.width;
+        height: root.height;
+        opacity: min(1, root.p * 1.6) * (1 - 0.3 * self.frac);
+        transform-scale: (0.94 + 0.06 * root.p) * (1 - 0.06 * self.frac);
+        np := TelCalan {
+            width: parent.width;
+            height: parent.height;
+            top-inset: root.top-inset;
+            bottom-inset: root.bottom-inset;
+            left-inset: root.left-inset;
+            right-inset: root.right-inset;
+            landscape: root.landscape;
+            dismiss(pull) => {
+                np.pull = 0px;
+                root.instant = true;
+                root.p = 1 - pull / max(1px, root.height);
+                root.instant = false;
+                Phone.now-open = false;
+            }
+        }
+    }
+}
