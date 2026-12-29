@@ -477,7 +477,7 @@ component AccountBlock inherits VerticalLayout {
             label: @tr("Telefonda ya da tarayıcıda kod girerek giriş yap");
             clicked => { AccountState.sign-in(); }
         }
-        if AccountState.signed-in && !AccountState.signing-in && !AccountState.signing-out: PillButton {
+        if (AccountState.signed-in || AccountState.sign-out-pending) && !AccountState.signing-in && !AccountState.signing-out: PillButton {
             text: @tr("Çıkış yap");
             clicked => { AccountState.sign-out(); }
         }

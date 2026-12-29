@@ -3037,10 +3037,6 @@ msgstr "Güncelsin. Yüklü sürüm: {v}"
 msgid "Günlük kayıt"
 msgstr "Günlük kayıt"
 
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "Güvenli depodaki oturum silinemedi."
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
 msgstr "Güçlü"
@@ -4741,12 +4737,16 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Oturum açıldığında Flowy’yi çalıştır."
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Oturum kapandı. Önbellek temizlenemedi."
-msgstr "Oturum kapandı. Önbellek temizlenemedi."
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Önbellek temizlenemedi."
-msgstr "Önbellek temizlenemedi."
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı. Önbellek temizlenemedi."
+msgstr "Oturum kapandı. Önbellek temizlenemedi."
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
@@ -7874,6 +7874,10 @@ msgstr "Önbellek boyutu"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Önbellek temizlendi ({size})"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Önbellek temizlenemedi."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"

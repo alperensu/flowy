@@ -3049,10 +3049,6 @@ msgstr "You’re up to date. Installed version: {v}"
 msgid "Günlük kayıt"
 msgstr "Daily save"
 
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "The session in secure storage could not be deleted."
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
 msgstr "Strong"
@@ -4756,12 +4752,16 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Run Flowy when you sign in."
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Oturum kapandı. Önbellek temizlenemedi."
-msgstr "Session closed. Cache could not be cleared."
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Signed out, but access could not be removed from the Google account."
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Önbellek temizlenemedi."
-msgstr "Could not clear the cache."
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "Signed out, but something left in secure storage could not be deleted."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı. Önbellek temizlenemedi."
+msgstr "Session closed. Cache could not be cleared."
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
@@ -7952,6 +7952,10 @@ msgstr "Cache size"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Cache cleared ({size})"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Could not clear the cache."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"

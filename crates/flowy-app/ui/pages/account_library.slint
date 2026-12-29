@@ -9,6 +9,8 @@ export global AccountState {
     in-out property <bool> signed-in;
     in-out property <bool> tv-signed-in;
     in-out property <bool> web-signed-in;
+    // Güvenli depoda silinemeyen bir şey kaldı: oturum yokken de çıkış yeniden denenebilir.
+    in-out property <bool> sign-out-pending;
     // Bu sistemde YouTube Music giriş penceresi var mı (yalnız Windows).
     in-out property <bool> web-available;
     in-out property <bool> web-signing-in;

@@ -3037,10 +3037,6 @@ msgstr "最新の状態です。インストール済みのバージョン: {v}"
 msgid "Günlük kayıt"
 msgstr "日次の保存"
 
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "安全なストレージのセッションを削除できませんでした。"
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
 msgstr "強"
@@ -4741,12 +4737,16 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "サインイン時に Flowy を起動します。"
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Oturum kapandı. Önbellek temizlenemedi."
-msgstr "ログアウトしました。キャッシュを削除できませんでした。"
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "ログアウトしましたが、Google アカウントのアクセス権を削除できませんでした。"
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Önbellek temizlenemedi."
-msgstr "キャッシュを削除できませんでした。"
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "ログアウトしましたが、セキュアストレージに残ったデータを削除できませんでした。"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı. Önbellek temizlenemedi."
+msgstr "ログアウトしました。キャッシュを削除できませんでした。"
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
@@ -7874,6 +7874,10 @@ msgstr "キャッシュサイズ"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "キャッシュを削除しました（{size}）"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "キャッシュを削除できませんでした。"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"

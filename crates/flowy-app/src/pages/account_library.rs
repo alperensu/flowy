@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use flowy_plugin_api::{ErrorKind, PlaylistSummary, ProviderError};
-use flowy_ytmusic::auth::{CommitGate, validate_verification_url};
+use flowy_ytmusic::auth::{CommitGate, DeviceCode, validate_verification_url};
 use flowy_ytmusic::{AccountCaps, TvLibraryState};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::oneshot;
@@ -70,6 +70,80 @@ impl Cancel {
             let _ = tx.send(());
         }
     }
+}
+
+/// Süren kod girişi. Arayüze değil sürece aittir: Android, kullanıcı tarayıcıdayken etkinliği
+/// yıkıp yeniden kurabilir; giriş sürer ve yeni arayüz kodu gösterip iptal edebilir.
+struct CodeLogin {
+    /// `None`: iptal istendi.
+    stop: Option<oneshot::Sender<()>>,
+    code: Option<DeviceCode>,
+}
+
+static CODE_LOGIN: Mutex<Option<CodeLogin>> = Mutex::new(None);
+
+fn code_login() -> std::sync::MutexGuard<'static, Option<CodeLogin>> {
+    CODE_LOGIN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Giriş görevinin sahipliği: görev nasıl biterse bitsin süren giriş kaydı kalkar.
+struct CodeLoginTask;
+
+impl CodeLoginTask {
+    fn start() -> (Self, oneshot::Receiver<()>) {
+        let (stop, rx) = oneshot::channel();
+        *code_login() = Some(CodeLogin {
+            stop: Some(stop),
+            code: None,
+        });
+        (Self, rx)
+    }
+}
+
+impl Drop for CodeLoginTask {
+    fn drop(&mut self) {
+        code_login().take();
+        #[cfg(target_os = "android")]
+        crate::android_entry::code_login_ended();
+    }
+}
+
+/// Kod girişi sürüyor mu (Android: etkinlik yokken de çekirdek açık kalmalı).
+#[cfg(target_os = "android")]
+pub(crate) fn code_login_active() -> bool {
+    code_login().is_some()
+}
+
+fn cancel_code_login() {
+    if let Some(stop) = code_login().as_mut().and_then(|login| login.stop.take()) {
+        let _ = stop.send(());
+    }
+}
+
+/// Yeni kurulan arayüze süren kod girişini gösterir.
+fn show_code_login(state: &AccountState) {
+    let login = code_login();
+    let Some(login) = login.as_ref() else { return };
+    state.set_signing_in(true);
+    state.set_cancelling(login.stop.is_none());
+    if login.stop.is_some()
+        && let Some(code) = &login.code
+    {
+        state.set_code_copied(false);
+        state.set_code(safe_text(&code.user_code, 32).into());
+        state.set_verification_url(code.verification_url.as_str().into());
+    }
+}
+
+/// `f`'i iş başlarkenki değil, o anda açık olan arayüzde çalıştırır.
+fn on_current_ui(f: impl FnOnce(&AppWindow) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let mut ui = None;
+        with_pages(|p| ui = p.ui());
+        if let Some(ui) = ui {
+            f(&ui);
+        }
+    });
 }
 
 /// Okunan çalma listeleri ve pencerede gösterilecek açıklama.
@@ -241,6 +315,7 @@ pub(super) fn set_caps(ui: &AppWindow, caps: AccountCaps) {
     state.set_tv_signed_in(caps.authenticated_playback);
     state.set_web_signed_in(caps.library);
     state.set_signed_in(caps.authenticated_playback || caps.library);
+    state.set_sign_out_pending(caps.sign_out_pending);
 }
 
 fn meta() -> Option<Meta> {
@@ -251,7 +326,6 @@ fn meta() -> Option<Meta> {
 
 /// `cache`: uygulamanın önbellek klasörü (web girişinin geçici profilleri altında açılır).
 pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>, cache: Option<&Path>) {
-    let login_cancel = Rc::new(Cancel::default());
     let web_stop = Rc::new(WebStop::default());
     let offer = Offer::new(store.clone());
     let profiles = cache
@@ -269,13 +343,13 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>, cache: Option<&Pa
     let (resumed, store_for_offer) = (offer.clone(), store.clone());
     let close_cache = liked_cache.clone();
     let account = ui.global::<AccountState>();
+    show_code_login(&account);
     let library = ui.global::<AccountLibraryState>();
 
     let weak = ui.as_weak();
-    let cancel = login_cancel.clone();
     account.on_sign_in(move || {
         if let Some(ui) = weak.upgrade() {
-            sign_in(&ui, &cancel);
+            sign_in(&ui);
         }
     });
     let weak = ui.as_weak();
@@ -302,7 +376,7 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>, cache: Option<&Pa
             state.set_cancelling(true);
             state.set_code("".into());
             state.set_verification_url("".into());
-            login_cancel.request();
+            cancel_code_login();
             web_stop.request();
         }
     });
@@ -465,7 +539,7 @@ fn clear_dialog(dialog: &AccountLibraryState) {
     dialog.set_offer_web(false);
 }
 
-fn sign_in(ui: &AppWindow, cancel: &Cancel) {
+fn sign_in(ui: &AppWindow) {
     let state = ui.global::<AccountState>();
     if state.get_signing_in() || state.get_signing_out() || state.get_tv_signed_in() {
         return;
@@ -477,8 +551,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
     state.set_message("".into());
     state.set_code_copied(false);
     state.set_signing_in(true);
-    let mut stop = cancel.start();
-    let weak = ui.as_weak();
+    let (task, mut stop) = CodeLoginTask::start();
     let yt = meta.yt.clone();
     meta.spawn(async move {
         let started = tokio::select! {
@@ -488,19 +561,14 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
         };
         let result = match started {
             None => None,
-            Some(Err(e)) => Some(WebResult::Failed(account_error(
-                e.kind,
-                t("Giriş kodu alınamadı."),
-            ))),
+            Some(Err(e)) => Some(login_issue(&e).unwrap_or_else(|| {
+                WebResult::Failed(account_error(e.kind, t("Giriş kodu alınamadı.")))
+            })),
             Some(Ok(code)) => {
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    let state = ui.global::<AccountState>();
-                    if !state.get_cancelling() {
-                        state.set_code_copied(false);
-                        state.set_code(safe_text(&code.user_code, 32).into());
-                        state.set_verification_url(code.verification_url.into());
-                    }
-                });
+                if let Some(login) = code_login().as_mut() {
+                    login.code = Some(code);
+                }
+                on_current_ui(|ui| show_code_login(&ui.global::<AccountState>()));
                 yt.finish_login_cancellable(async {
                     let _ = stop.await;
                 })
@@ -510,13 +578,15 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             }
         };
         let caps = yt.capabilities();
-        let _ = weak.upgrade_in_event_loop(move |ui| {
+        // Bundan sonra kurulan arayüz sonucu yeteneklerden görür.
+        drop(task);
+        on_current_ui(move |ui| {
             let state = ui.global::<AccountState>();
             let cancelled = state.get_cancelling();
             state.set_code("".into());
             state.set_code_copied(false);
             state.set_verification_url("".into());
-            set_caps(&ui, caps);
+            set_caps(ui, caps);
             state.set_message("".into());
             state.set_signing_in(false);
             state.set_cancelling(false);
@@ -578,27 +648,41 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
     state.set_signing_in(true);
     let gate = stop.start();
     let language = crate::i18n::active();
-    let (done, wait) = oneshot::channel();
-    // Kendi iş parçacığı: uygulama kapanırken beklenmez, süreç bitince pencere de kapanır.
-    let window = gate.clone();
-    std::thread::spawn(move || {
-        let _ = done.send(web_login::run(&root, language, || window.is_cancelled()));
-    });
     let weak = ui.as_weak();
     let yt = meta.yt.clone();
     meta.spawn(async move {
-        let result = match wait.await.unwrap_or(Outcome::Failed(Failure::Window)) {
-            // İptal doğrulama sırasında da kazanabilir: o zaman hiçbir şey saklanmaz.
-            Outcome::Cookies(cookies) => match yt.import_cookie(cookies.as_text(), &gate).await {
-                Ok(()) => WebResult::SignedIn,
-                Err(e) => login_issue(&e).unwrap_or_else(|| WebResult::Failed(account_error(
+        let failed = |e: ProviderError| {
+            login_issue(&e).unwrap_or_else(|| {
+                WebResult::Failed(account_error(
                     e.kind,
                     t("Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."),
-                ))),
-            },
-            Outcome::Cancelled => WebResult::Cancelled,
-            Outcome::Failed(Failure::Runtime) => WebResult::NoRuntime,
-            Outcome::Failed(why) => WebResult::Failed(web_failure(why)),
+                ))
+            })
+        };
+        // Saklanamayacak bir giriş için pencere açılmaz.
+        let result = match yt.ready_to_sign_in().await {
+            Err(e) => failed(e),
+            Ok(()) => {
+                let (done, wait) = oneshot::channel();
+                // Kendi iş parçacığı: uygulama kapanırken beklenmez, süreç bitince pencere de
+                // kapanır.
+                let window = gate.clone();
+                std::thread::spawn(move || {
+                    let _ = done.send(web_login::run(&root, language, || window.is_cancelled()));
+                });
+                match wait.await.unwrap_or(Outcome::Failed(Failure::Window)) {
+                    // İptal doğrulama sırasında da kazanabilir: o zaman hiçbir şey saklanmaz.
+                    Outcome::Cookies(cookies) => {
+                        match yt.import_cookie(cookies.as_text(), &gate).await {
+                            Ok(()) => WebResult::SignedIn,
+                            Err(e) => failed(e),
+                        }
+                    }
+                    Outcome::Cancelled => WebResult::Cancelled,
+                    Outcome::Failed(Failure::Runtime) => WebResult::NoRuntime,
+                    Outcome::Failed(why) => WebResult::Failed(web_failure(why)),
+                }
+            }
         };
         let caps = yt.capabilities();
         let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -637,35 +721,52 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
     });
 }
 
+const UNCONFIRMED: &str =
+    mark("Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir.");
+
 fn unconfirmed_session(state: &AccountState) {
     with_pages(|p| p.home_account_changed());
-    let message =
-        t("Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir.");
+    let message = t(UNCONFIRMED);
     state.set_message(message.into());
     with_shell(|sh| sh.show_toast(message));
 }
 
-fn show_sign_out_result(state: &AccountState, error: Option<&ProviderError>, cache_cleared: bool) {
+/// Çıkıştan sonra gösterilecek ileti; boşsa her şey temizlendi.
+fn sign_out_message(error: Option<&ProviderError>, cache_cleared: bool) -> String {
+    use flowy_ytmusic::auth::{REVOKE_FAILED, SESSION_UNCONFIRMED};
     let message = match error {
-        Some(e) if e.message == flowy_ytmusic::auth::SESSION_UNCONFIRMED => {
-            unconfirmed_session(state);
-            state.get_message().to_string()
+        Some(e) if e.message == SESSION_UNCONFIRMED => t(UNCONFIRMED),
+        Some(e) if e.kind == ErrorKind::Internal => t("Oturum kapatılamadı. Tekrar dene."),
+        Some(e) if e.message == REVOKE_FAILED => {
+            t("Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı.")
         }
-        Some(e) if e.kind == ErrorKind::Internal => {
-            t("Oturum kapatılamadı. Tekrar dene.").to_string()
-        }
-        Some(_) => t("Güvenli depodaki oturum silinemedi.").to_string(),
-        None if !cache_cleared => t("Oturum kapandı. Önbellek temizlenemedi.").to_string(),
-        None => String::new(),
+        Some(_) => t("Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."),
+        None if !cache_cleared => return t("Oturum kapandı. Önbellek temizlenemedi.").to_string(),
+        None => return String::new(),
     };
-    // Oturum hatası önbellek hatasını gizlemesin.
-    let message = if error.is_some() && !cache_cleared {
-        format!("{message} {}", t("Önbellek temizlenemedi."))
+    if cache_cleared {
+        message.to_string()
     } else {
-        message
-    };
+        // Oturum hatası önbellek hatasını gizlemesin.
+        format!("{message} {}", t("Önbellek temizlenemedi."))
+    }
+}
+
+fn show_sign_out_result(state: &AccountState, error: Option<&ProviderError>, cache_cleared: bool) {
+    let message = sign_out_message(error, cache_cleared);
+    if matches!(error, Some(e) if e.message == flowy_ytmusic::auth::SESSION_UNCONFIRMED) {
+        with_shell(|sh| sh.show_toast(&message));
+    }
     state.set_message(message.into());
+    if still_signed_in(error) {
+        return;
+    }
     with_pages(|p| p.home_account_changed());
+}
+
+/// Çıkış, yerel oturuma dokunmadan mı başarısız oldu?
+fn still_signed_in(error: Option<&ProviderError>) -> bool {
+    matches!(error, Some(e) if e.kind == ErrorKind::Internal)
 }
 
 fn session_lost(state: &AccountState) {
@@ -776,7 +877,7 @@ pub(crate) fn launch_browser(url: &str) -> bool {
 
 fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
     let state = ui.global::<AccountState>();
-    if !state.get_signed_in()
+    if !(state.get_signed_in() || state.get_sign_out_pending())
         || state.get_signing_out()
         || state.get_signing_in()
         || ui.global::<AccountLibraryState>().get_open()
@@ -794,8 +895,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
     meta.spawn(async move {
         let logout = yt.logout().await;
         let caps = yt.capabilities();
-        let cache_cleared = if matches!(&logout, Err(e) if e.kind == ErrorKind::Internal) {
-            // İstemci hazırlığı başarısız oldu; oturum hâlâ açık.
+        let cache_cleared = if still_signed_in(logout.as_ref().err()) {
             true
         } else {
             let (done, wait) = oneshot::channel();
@@ -1298,6 +1398,10 @@ mod tests {
 
     fn window() -> AppWindow {
         i_slint_backend_testing::init_no_event_loop();
+        new_window()
+    }
+
+    fn new_window() -> AppWindow {
         let ui = AppWindow::new().unwrap();
         // Çeviriler ilk bileşenle kaydolur.
         slint::select_bundled_translation("tr").unwrap();
@@ -1323,6 +1427,84 @@ mod tests {
         assert!(message.ends_with("Önbellek temizlenemedi."));
         show_sign_out_result(&state, None, true);
         assert!(state.get_message().is_empty());
+        let other = |message: &str| ProviderError::new(ErrorKind::Other, message);
+        let residue = sign_out_message(Some(&other(flowy_ytmusic::auth::SESSION_RESIDUE)), true);
+        assert!(residue.contains("kalıntı"));
+        let kept = sign_out_message(Some(&other(flowy_ytmusic::auth::REVOKE_FAILED)), false);
+        assert!(kept.contains("Google hesabındaki") && kept.ends_with("Önbellek temizlenemedi."));
+        assert!(still_signed_in(Some(&ProviderError::new(
+            ErrorKind::Internal,
+            "hazırlanamadı"
+        ))));
+        assert!(!still_signed_in(None) && !still_signed_in(Some(&other("x"))));
+    }
+
+    /// Android etkinliği kod girişi sürerken yeniden kurar.
+    #[test]
+    fn a_rebuilt_window_takes_over_the_running_code_login() {
+        i_slint_backend_testing::init_no_event_loop();
+        let build = || {
+            let ui = new_window();
+            let (tx, _rx) = crossbeam_channel::unbounded::<StoreJob>();
+            install(&ui, tx, None);
+            ui
+        };
+        let first = build();
+        assert!(!first.global::<AccountState>().get_signing_in());
+        let (task, mut stop) = CodeLoginTask::start();
+        code_login().as_mut().unwrap().code = Some(DeviceCode {
+            user_code: "ABCD-EFGH".into(),
+            verification_url: "https://www.google.com/device".into(),
+            expires_in_s: 1800,
+        });
+        drop(first);
+        assert_eq!(
+            stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty),
+            "arayüzün kapanması girişi iptal etmez"
+        );
+        let second = build();
+        let state = second.global::<AccountState>();
+        assert!(state.get_signing_in() && !state.get_cancelling());
+        assert_eq!(state.get_code(), "ABCD-EFGH");
+        assert_eq!(
+            state.get_verification_url(),
+            "https://www.google.com/device"
+        );
+        state.invoke_cancel_login();
+        assert_eq!(stop.try_recv(), Ok(()));
+        let third = build();
+        assert!(third.global::<AccountState>().get_cancelling());
+        assert!(third.global::<AccountState>().get_code().is_empty());
+        drop(task);
+        assert!(!build().global::<AccountState>().get_signing_in());
+    }
+
+    /// Kaydı silinemeyen oturum görünmez, ama çıkış düğmesi yeniden denemek için kalır.
+    #[test]
+    fn an_unfinished_sign_out_keeps_its_button() {
+        use i_slint_backend_testing::ElementHandle;
+        let ui = window();
+        ui.window().set_size(slint::LogicalSize::new(1280.0, 831.0));
+        ui.show().unwrap();
+        ui.global::<crate::AppState>()
+            .set_page(crate::Page::Settings);
+        let button = || {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+            ElementHandle::find_by_accessible_label(&ui, "Çıkış yap")
+                .next()
+                .is_some()
+        };
+        assert!(!button());
+        set_caps(
+            &ui,
+            AccountCaps {
+                sign_out_pending: true,
+                ..Default::default()
+            },
+        );
+        assert!(!ui.global::<AccountState>().get_signed_in());
+        assert!(button());
     }
 
     #[test]
@@ -1362,6 +1544,7 @@ mod tests {
     const TV_ONLY: AccountCaps = AccountCaps {
         authenticated_playback: true,
         library: false,
+        sign_out_pending: false,
     };
 
     #[test]

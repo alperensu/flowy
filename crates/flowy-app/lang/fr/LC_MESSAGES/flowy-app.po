@@ -3049,10 +3049,6 @@ msgstr "Tu es à jour. Version installée : {v}"
 msgid "Günlük kayıt"
 msgstr "Sauvegarde quotidienne"
 
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "Impossible de supprimer la session du trousseau sécurisé."
-
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
 msgstr "Fort"
@@ -4756,12 +4752,16 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Lancer Flowy à l’ouverture de session."
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Oturum kapandı. Önbellek temizlenemedi."
-msgstr "Session fermée. Impossible de vider le cache."
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Session fermée, mais l’accès n’a pas pu être retiré du compte Google."
 
 #: crates/flowy-app/src/pages/account_library.rs
-msgid "Önbellek temizlenemedi."
-msgstr "Impossible de vider le cache."
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "Session fermée, mais un reste n’a pas pu être supprimé du stockage sécurisé."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı. Önbellek temizlenemedi."
+msgstr "Session fermée. Impossible de vider le cache."
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
@@ -7952,6 +7952,10 @@ msgstr "Taille du cache"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Cache vidé ({size})"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Impossible de vider le cache."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"
