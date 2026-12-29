@@ -329,6 +329,14 @@ mod tests {
     }
 
     #[test]
+    fn the_offer_expires_at_the_window_s_own_instant() {
+        let p = Pairing::new(Duration::from_secs(60));
+        let offer = p.open();
+        let window = p.window.lock().unwrap();
+        assert_eq!(window.as_ref().map(|w| w.expires), Some(offer.expires));
+    }
+
+    #[test]
     fn closing_by_code_never_touches_a_newer_window() {
         let p = Pairing::new(Duration::from_secs(60));
         let old = p.open();
