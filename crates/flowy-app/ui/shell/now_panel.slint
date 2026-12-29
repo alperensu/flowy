@@ -234,7 +234,7 @@ export component NowPanel inherits GlassPanel {
             // Söz önizlemesi: kapak renginden boyalı kart; tıklayınca sözler açılır.
             lyric-card := Rectangle {
                 border-radius: Theme.r-card;
-                background: Theme.kind != 0 ? Theme.screen-bg : @linear-gradient(145deg, Theme.source-accent.with-alpha(Theme.light ? 0.42 : 0.55) 0%, Theme.source-accent.darker(0.5).with-alpha(Theme.light ? 0.30 : 0.42) 100%);
+                background: !Theme.cover-tint ? Theme.screen-bg : @linear-gradient(145deg, Theme.source-accent.with-alpha(Theme.light ? 0.42 : 0.55) 0%, Theme.source-accent.darker(0.5).with-alpha(Theme.light ? 0.30 : 0.42) 100%);
                 border-width: Theme.border-w;
                 border-color: Theme.source-accent.with-alpha(0.35);
                 height: lyric-col.preferred-height + 2 * Theme.sp-16;
@@ -468,7 +468,7 @@ export component NowPanel inherits GlassPanel {
             y: root.height * 0.4;
             height: root.height * 0.2;
             border-radius: Theme.corner(1px);
-            background: Theme.accent;
+            background: Theme.control-fill;
             opacity: handle-ta.has-hover || handle-ta.pressed ? 0.8 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
         }

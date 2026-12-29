@@ -393,7 +393,7 @@ export component ArtistPage inherits Rectangle {
     // Durum çubuğunun arkası sayfanın üst kenarıyla aynı renktedir.
     property <color> tint: DetailState.tint.alpha == 0 ? Theme.bg.mix(Theme.text, 0.88) : Theme.light ? DetailState.tint.mix(Theme.bg, 0.55) : DetailState.tint.darker(0.6);
     // Geniş görselin üstünde renk şeridi durmasın: görsel sayfa zeminine doğru erir.
-    property <color> hue: Theme.kind != 0 ? Theme.bg : DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
+    property <color> hue: !Theme.cover-tint ? Theme.bg : DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
     property <color> edge-color: DiscoState.view != 0 || DetailState.status != 1 ? transparent
         : root.bar-solid ? Theme.bg.mix(root.hue, 0.7)
         : Theme.lite && !DiscoState.hero ? DetailState.tint.with-alpha(0.14 * max(0, 1 - root.scrolled / root.hero-h))

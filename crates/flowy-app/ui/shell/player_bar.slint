@@ -14,7 +14,7 @@ component TimeLabel inherits Text {
     width: 44px;
     font-family: Theme.font-text;
     font-size: Theme.fs-12;
-    color: Theme.kind == 0 ? Theme.text-3 : Theme.bar-text-2;
+    color: Theme.bar-time;
     vertical-alignment: center;
 }
 
@@ -298,7 +298,7 @@ export component PlayerBar inherits GlassPanel {
                     fill: Theme.bar-progress;
                     rail-color: Theme.bar-track;
                     knob-color: Theme.bar-text;
-                    wave-color: Theme.kind == 0 ? Theme.text : Theme.bar-text-2;
+                    wave-color: Theme.bar-wave;
                     inactive-fill: Theme.bar-controls.muted;
                     height: max(12px, Theme.track-h);
                     immediate: !Phone.active;
@@ -472,7 +472,7 @@ export component PlayerBar inherits GlassPanel {
                 key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
                 percent-max: Phone.enabled ? 200 : 100;
                 detent: Phone.enabled ? 0.5 : -1;
-                fill: Theme.kind == 0 ? Theme.bar-text-2 : Theme.bar-progress;
+                fill: Theme.bar-volume;
                 rail-color: Theme.bar-track;
                 knob-color: Theme.bar-text;
                 label: @tr("Ses");
@@ -556,12 +556,12 @@ export component PlayerBar inherits GlassPanel {
             width: 4px;
             height: parent.height - 24px;
             border-radius: Theme.corner(2px);
-            background: Theme.track;
+            background: Theme.control-track;
             Rectangle {
                 y: parent.height * (1 - AppState.volume);
                 height: parent.height * AppState.volume;
                 width: parent.width;
-                background: Theme.accent;
+                background: Theme.control-fill;
                 border-radius: Theme.corner(2px);
             }
             Rectangle {
@@ -570,7 +570,7 @@ export component PlayerBar inherits GlassPanel {
                 height: 12px;
                 x: -4px;
                 border-radius: Theme.corner(6px);
-                background: Theme.kind == 0 ? Theme.bar-text : Theme.text;
+                background: Theme.text;
             }
         }
         volume-area := TouchArea {

@@ -127,7 +127,7 @@ export component Card inherits Rectangle {
             animate y { duration: Motion.cards == 0ms ? 0ms : Motion.short-3; easing: Motion.enter; }
             animate opacity { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
             border-radius: Theme.corner(18px);
-            background: Theme.accent;
+            background: Theme.control-fill;
             drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(12px);
             drop-shadow-offset-y: Theme.lite ? 0px : Theme.offset-y(4px);
             drop-shadow-color: Theme.shadow-80;

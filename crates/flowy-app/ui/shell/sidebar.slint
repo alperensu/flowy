@@ -40,7 +40,7 @@ component NavItem inherits Rectangle {
         width: 3px;
         height: root.active ? 16px : 0px;
         border-radius: Theme.corner(1.5px);
-        background: Theme.accent;
+        background: Theme.control-fill;
         animate height { duration: Motion.sidebar; easing: Motion.ease; }
     }
 
@@ -128,7 +128,7 @@ component LibraryRowBody inherits Rectangle {
         width: 3px;
         height: root.active ? root.thumb * 0.5 : 0px;
         border-radius: Theme.corner(1.5px);
-        background: Theme.accent;
+        background: Theme.control-fill;
         opacity: root.active ? 1 : 0;
         animate height { duration: Motion.sidebar; easing: Motion.spring; }
         animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }

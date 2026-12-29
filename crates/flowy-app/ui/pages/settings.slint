@@ -90,7 +90,7 @@ component PresetCard inherits Rectangle {
                 height: 8px + 18px * self.wave;
                 y: parent.height - 12px - self.height;
                 border-radius: Theme.corner(2px);
-                background: root.selected ? Theme.accent : Theme.text-2;
+                background: root.selected ? Theme.control-fill : Theme.text-2;
             }
 
             // Kayan kart: seviye yükseldikçe daha uzun ve yumuşak yol alır.
@@ -128,7 +128,7 @@ component PresetCard inherits Rectangle {
                 border-radius: Theme.corner(8px);
                 border-width: root.selected ? 0px : 1.5px;
                 border-color: Theme.text.with-alpha(0.251);
-                background: root.selected ? Theme.accent : transparent;
+                background: root.selected ? Theme.control-fill : transparent;
                 animate background { duration: Motion.fast; easing: Motion.ease; }
                 Rectangle {
                     width: root.selected ? 6px : 0px;
@@ -358,7 +358,7 @@ component EqBand inherits Rectangle {
                     y: min(root.frac, root.zero-frac) == root.frac ? parent.height * (1 - root.zero-frac) : parent.height * (1 - root.frac);
                     height: parent.height * abs(root.frac - root.zero-frac);
                     width: 100%;
-                    background: Theme.accent;
+                    background: Theme.control-fill;
                 }
             }
             // 0 dB işareti
@@ -924,7 +924,7 @@ export component SettingsPage inherits Rectangle {
                         width: 3px;
                         height: 18px;
                         border-radius: Theme.corner(1.5px);
-                        background: Theme.accent;
+                        background: Theme.control-fill;
                         opacity: root.searching ? 0 : 1;
                         animate y { duration: Motion.pages; easing: Motion.spring; }
                         animate opacity { duration: Motion.quick(Motion.pages); easing: Motion.ease; }
@@ -1783,7 +1783,7 @@ export component SettingsPage inherits Rectangle {
                                 viewbox-width: 400;
                                 viewbox-height: 80;
                                 commands: AudioState.curve;
-                                stroke: Theme.accent;
+                                stroke: Theme.control-fill;
                                 stroke-width: 2px;
                                 fill: transparent;
                             }

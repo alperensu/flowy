@@ -240,7 +240,7 @@ component CheckRow inherits Rectangle {
             border-radius: Theme.corner(5px);
             border-width: 1.5px;
             border-color: root.r.on ? Theme.accent-label : Theme.text.with-alpha(0.32);
-            background: root.r.on ? Theme.accent : transparent;
+            background: root.r.on ? Theme.control-fill : transparent;
             animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
             if root.r.on: Path {
                 width: 12px;
@@ -319,7 +319,7 @@ component AdapterChoice inherits Rectangle {
                 x: 3.25px;
                 y: 3.25px;
                 border-radius: Theme.corner(4px);
-                background: Theme.accent;
+                background: Theme.control-fill;
                 visible: root.r.selected;
             }
         }
@@ -1454,7 +1454,7 @@ export component MigrationDialog inherits Rectangle {
                             width: parent.width * max(0, min(DevicesState.mig-percent, 100)) / 100;
                             height: parent.height;
                             border-radius: Theme.corner(3px);
-                            background: Theme.accent;
+                            background: Theme.control-fill;
                         }
                     }
                     HorizontalLayout {

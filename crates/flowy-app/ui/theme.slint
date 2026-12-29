@@ -198,10 +198,12 @@ export global Theme {
         : kind == 3 ? (light ? #c44a08 : #ff8a45)
         : kind == 4 ? ink
         : kind == 5 ? #c7256f : klasik-accent;
-    out property <color> accent-text: kind == 1 ? (light ? #503100 : #f2b63c)
+    out property <color> accent-text: kind == 1 ? (light ? #503100 : #ffd27a)
         : kind == 3 ? (light ? #461600 : #ffa36e)
         : kind == 4 ? ink
-        : kind == 5 ? (light ? #8a104a : #ff9cc6) : accent;
+        : kind == 5 ? (light ? #8a104a : #ff9cc6)
+        // Sinema vurgusu kapaktan gelir; yazıda beyaza açılır ki seçili satır plakasında okunsun.
+        : kind == 2 ? accent.mix(#ffffff, 0.55) : accent;
     out property <color> on-accent: kind == 1 ? #33200d
         : kind == 2 ? #241238
         : kind == 3 ? (light ? #ffffff : #1b1d1e)
@@ -274,7 +276,7 @@ export global Theme {
         : kind == 5 ? (light ? #5535ba : #c3b2ff) : text;
     out property <color> button-edge: kind == 1 ? #9aa19b : kind == 3 ? (light ? #7d837f : #101213) : kind == 4 ? ink : transparent;
     out property <color> row-active-bg: kind == 2 ? #ffffff24 : kind == 3 ? #8ff5dc : kind == 4 ? ink : kind == 5 ? surface : hover;
-    out property <color> row-active-text: kind == 1 ? accent-text : kind == 3 ? #06211c : kind == 4 ? paper : kind == 5 ? accent-text : accent;
+    out property <color> row-active-text: kind == 1 || kind == 2 ? accent-text : kind == 3 ? #06211c : kind == 4 ? paper : kind == 5 ? accent-text : accent;
     out property <color> screen-bg: kind == 1 ? #e3ebe2 : kind == 2 ? bg : kind == 3 ? #071211 : kind == 4 ? paper : surface;
     out property <color> screen-text: kind == 1 ? #17302f : kind == 3 ? #8ff5dc : kind == 4 ? ink : text;
     out property <color> screen-text-2: kind == 1 ? #4b5f5b : kind == 2 ? text-3 : kind == 3 ? #6fc4b1 : kind == 4 ? ink : text-2;
@@ -332,12 +334,33 @@ export global Theme {
     out property <color> quick-scrim: kind == 0 ? #0000007a : scrim;
     out property <color> faint-fill: kind == 0 ? #ffffff0f : hover;
     out property <color> line-strong: kind == 0 ? #ffffff14 : glass-border;
-    out property <color> focus-border: kind == 0 ? #ffffff3d : accent;
+    out property <color> focus-border: kind == 0 ? #ffffff3d : accent-text;
     out property <color> overlay: #000000;
     out property <color> cover-plate: #ffffff;
     out property <color> on-danger: kind == 4 ? paper : kind == 0 || light ? #ffffff : #191923;
-    out property <color> accent-foreground: kind == 0 ? bg : on-accent;
     out property <color> accent-label: kind == 0 ? accent : accent-text;
+    // Durum gösteren dolgular (anahtar, onay kutusu, kaydırıcı) zeminden 3:1 ayrılır; üstlerine zemin rengi yazılır.
+    out property <color> control-fill: accent-label;
+    out property <color> accent-foreground: bg;
+    out property <color> control-track: kind == 0 ? track : text-3;
+    // Klasik'in kapaktan renk alan yüzeyleri; diğer temalar düz tema yüzeyi kullanır.
+    out property <bool> cover-tint: kind == 0;
+    out property <color> bar-time: kind == 0 ? text-3 : bar-text-2;
+    out property <color> bar-wave: kind == 0 ? text : bar-text-2;
+    out property <color> bar-volume: kind == 0 ? bar-text-2 : bar-progress;
+    out property <color> chord-now: kind == 0 ? text.mix(accent, 0.82) : text;
+    out property <color> lyric-hi: kind == 0 ? screen-text.mix(accent, 0.82) : screen-text;
+    out property <color> screen-muted: kind == 0 ? text-3 : screen-text-2;
+    out property <float> lyric-past-opacity: kind == 0 && !light ? 0.55 : 1;
+    out property <color> lyric-pick: accent.with-alpha(kind == 0 ? 0.22 : 0.06);
+    out property <color> row-selected-bg: accent.transparentize(kind == 0 ? 0.78 : 0.95);
+    out property <brush> lyrics-panel-bg: kind == 0 ? transparent : screen-bg;
+    public pure function chip-active-bg(pressed: bool) -> color {
+        return accent.with-alpha(kind != 0 ? 0.05 : pressed ? 0.34 : 0.24);
+    }
+    public pure function wave-idle(base: color, hot: bool) -> color {
+        return kind == 0 ? base.with-alpha(hot ? 0.38 : 0.28) : base;
+    }
     out property <color> overlay-text: kind == 0 ? #ffffff : text;
     out property <color> highlight: kind == 0 ? #ffffff00 : text.with-alpha(0);
     out property <color> warning: kind == 0 ? #e6b980 : accent-text;
@@ -370,6 +393,8 @@ export global Theme {
     out property <color> cover-shade-59: kind == 0 ? #0e0f1359 : bg.with-alpha(0.35);
     out property <color> cover-shade-99: kind == 0 ? #0e0f1399 : bg.with-alpha(0.60);
     out property <color> cover-shade-cc: kind == 0 ? #0e0f13cc : bg.with-alpha(0.80);
+    // Klasik'in oynat düğmesi metin renginde; diğer temalarda vurgu dolgusu.
+    out property <bool> accent-play: kind != 0;
     out property <brush> play-bg: kind == 5 ? @linear-gradient(180deg, #d13376 0%, #cd2b73 50%, #c7256f 100%) : accent;
     out property <color> play-text: kind == 0 ? bg : on-accent;
     out property <color> option-bg: kind == 0 ? #ffffff10 : hover;

@@ -204,7 +204,7 @@ export component ModeButton inherits Rectangle {
         width: 11px;
         height: 11px;
         border-radius: Theme.corner(5.5px);
-        background: Theme.accent;
+        background: Theme.control-fill;
         opacity: root.badge-on ? 1 : 0;
         transform-scale: root.badge-on ? 1 : 0.1;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
@@ -371,7 +371,7 @@ export component PlayButton inherits Rectangle {
     width: 40px;
     height: 40px;
     border-radius: Theme.button-radius(self.height);
-    background: Theme.kind != 0 && root.enabled ? Theme.play-bg : !root.enabled ? Theme.text.with-alpha(0.251) : (ta.has-hover ? Theme.inverse-hover : Theme.text);
+    background: Theme.accent-play && root.enabled ? Theme.play-bg : !root.enabled ? Theme.text.with-alpha(0.251) : (ta.has-hover ? Theme.inverse-hover : Theme.text);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? (Phone.active ? 0.9 : 1.0) : (ta.has-hover && root.enabled ? (Phone.active ? 1.05 : 1.04) : 1.0);
     animate transform-scale { duration: Phone.active ? Motion.buttons : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }

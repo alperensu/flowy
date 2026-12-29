@@ -576,13 +576,13 @@ component DialogRowItem inherits Rectangle {
                 border-radius: root.single ? 9px : Theme.corner(4px);
                 border-width: Theme.border-w;
                 border-color: root.item.checked ? Theme.accent-label : Theme.glass-border;
-                background: root.item.checked && !root.single ? Theme.accent : transparent;
+                background: root.item.checked && !root.single ? Theme.control-fill : transparent;
                 animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                 if root.single: Rectangle {
                     width: 8px;
                     height: 8px;
                     border-radius: Theme.corner(4px);
-                    background: Theme.accent;
+                    background: Theme.control-fill;
                     opacity: root.item.checked ? 1 : 0;
                     visible: self.opacity > 0.01;
                     animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
@@ -756,7 +756,7 @@ export component Dialog inherits Rectangle {
                                 border-radius: Theme.corner(4px);
                                 border-width: Theme.border-w;
                                 border-color: DialogState.checked ? Theme.accent-label : Theme.glass-border;
-                                background: DialogState.checked ? Theme.accent : transparent;
+                                background: DialogState.checked ? Theme.control-fill : transparent;
                                 animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                                 Text {
                                     text: "✓";

@@ -23,8 +23,8 @@ component WaveBars inherits Rectangle {
 export component Slider inherits Rectangle {
     in property <float> value;
     in property <bool> enabled: true;
-    in property <brush> fill: Theme.accent;
-    in property <color> rail-color: Theme.track;
+    in property <brush> fill: Theme.control-fill;
+    in property <color> rail-color: Theme.control-track;
     in property <color> knob-color: Theme.text;
     in property <color> wave-color: Theme.text;
     in property <color> inactive-fill: Theme.text-3;
@@ -86,7 +86,7 @@ export component Slider inherits Rectangle {
             peaks: root.wave;
             width: root.width;
             height: root.height;
-            bar-color: Theme.kind == 0 ? root.wave-color.with-alpha(root.hot ? 0.38 : 0.28) : root.wave-color;
+            bar-color: Theme.wave-idle(root.wave-color, root.hot);
         }
         Rectangle {
             x: 0;

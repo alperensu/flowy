@@ -206,7 +206,7 @@ export component DropLine inherits Rectangle {
         width: parent.width * (root.grown ? 1 : 0.35);
         height: Phone.active ? (root.grown ? 3px : 1px) : 2px;
         border-radius: self.height / 2;
-        background: Theme.accent;
+        background: Theme.control-fill;
         animate width, height { duration: Motion.drag; easing: Motion.spring; }
     }
     accessible-role: none;
@@ -323,7 +323,7 @@ export component DragGhost inherits Rectangle {
         width: badge-text.preferred-width + 12px;
         height: 18px;
         border-radius: Theme.corner(9px);
-        background: Theme.accent;
+        background: Theme.control-fill;
         badge-text := Text {
             text: Drag.count;
             font-size: Theme.fs-12;

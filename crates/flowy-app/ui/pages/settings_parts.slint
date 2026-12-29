@@ -13,7 +13,7 @@ export component Toggle inherits Rectangle {
     width: 40px;
     height: 22px;
     border-radius: Theme.corner(11px);
-    background: root.on ? Theme.accent : Theme.text.with-alpha(0.141);
+    background: root.on ? Theme.control-fill : Theme.text.with-alpha(0.141);
     border-width: Theme.kind == 0 ? 0px : 1px;
     border-color: Theme.text-2;
     animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }

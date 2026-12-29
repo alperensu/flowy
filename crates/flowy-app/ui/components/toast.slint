@@ -74,7 +74,7 @@ export component Toast inherits Rectangle {
             y: parent.height - 3px;
             height: 2px;
             border-radius: Theme.corner(1px);
-            background: Theme.accent;
+            background: Theme.control-fill;
             opacity: 0.7;
             width: (pill.width - 40px) * clamp(1 - (animation-tick() - root.started) / 3500ms, 0, 1);
         }

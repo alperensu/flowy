@@ -48,7 +48,7 @@ export component DetailHeader inherits Rectangle {
     // Eylem satırı sarılırsa başlık da onunla büyür.
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
     property <bool> gradient: !Phone.active && DetailState.kind != "artist";
-    background: root.gradient ? @linear-gradient(180deg, (Theme.kind != 0 ? Theme.bg : Theme.light ? Theme.cover-plate : Theme.overlay).mix(DetailState.tint, Theme.kind == 0 ? 0.85 : 0.97) 0%, Theme.bg 100%) : transparent;
+    background: root.gradient ? @linear-gradient(180deg, (!Theme.cover-tint ? Theme.bg : Theme.light ? Theme.cover-plate : Theme.overlay).mix(DetailState.tint, Theme.cover-tint ? 0.85 : 0.97) 0%, Theme.bg 100%) : transparent;
     border-radius: Theme.r-panel;
 
 

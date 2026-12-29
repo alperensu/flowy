@@ -64,7 +64,7 @@ component ScanBar inherits Rectangle {
     Rectangle {
         height: 100%;
         border-radius: Theme.corner(2px);
-        background: Theme.accent;
+        background: Theme.control-fill;
         x: root.indeterminate ? (root.width + 0.35 * root.width) * root.phase - 0.35 * root.width : 0px;
         width: root.indeterminate ? 0.35 * root.width : root.width * max(0.02, min(1.0, root.progress));
         animate width { duration: Motion.fast; easing: Motion.ease; }

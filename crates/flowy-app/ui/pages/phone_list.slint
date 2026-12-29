@@ -131,7 +131,7 @@ export component ActionChip inherits Rectangle {
     Rectangle {
         height: 36px;
         border-radius: Theme.chip-radius(self.height);
-        background: root.active ? Theme.accent.with-alpha(Theme.kind != 0 ? 0.05 : ta.pressed ? 0.34 : 0.24) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
+        background: root.active ? Theme.chip-active-bg(ta.pressed) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
         animate background { duration: Motion.fast; easing: Motion.ease; }
         row := HorizontalLayout {
             padding-left: 14px;
@@ -661,10 +661,10 @@ export component PhoneTrackList inherits Rectangle {
     // Vurgu rengi açıktır (okunur olsun diye); zeminde aynı tonun koyusu kullanılır.
     property <color> hue: root.liked-tile ? #7b6cf0 : DetailState.tint;
     property <color> tint: !root.has-tint ? Theme.text : Theme.light ? root.hue : root.hue.darker(0.6);
-    property <float> tint-a: Theme.kind != 0 ? 0.03 : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
+    property <float> tint-a: !Theme.cover-tint ? 0.03 : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
     animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
     property <length> tint-h: root.reveal + (root.play-end < 100000px ? root.play-end : root.height * 0.75);
-    property <color> bar-color: Theme.kind != 0 ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
+    property <color> bar-color: !Theme.cover-tint ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
     // Durum çubuğunun arkası (app.slint) sayfanın üst kenarıyla aynı renktedir.
     property <color> edge: root.bar-solid ? root.bar-color : root.tint.with-alpha(root.tint-a * max(0, 1 - root.scrolled / root.tint-h));
     changed edge => { DetailState.edge-color = root.edge; }

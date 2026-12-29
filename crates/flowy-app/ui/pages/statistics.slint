@@ -261,7 +261,7 @@ export component StatisticsPage inherits Rectangle {
                                 y: parent.height - self.height;
                                 width: parent.width;
                                 border-radius: Theme.corner(3px);
-                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? Theme.overlay : Theme.cover-plate, 0.2) : Theme.accent;
+                                background: bar-ta.has-hover ? Theme.control-fill.mix(Theme.light ? Theme.overlay : Theme.cover-plate, 0.2) : Theme.control-fill;
                                 animate height { delay: i * Motion.stagger; duration: Motion.base; easing: Motion.spring; }
                                 animate background { duration: Motion.fast; easing: Motion.ease; }
                             }

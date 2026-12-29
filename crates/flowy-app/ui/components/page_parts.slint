@@ -872,7 +872,7 @@ component TrackRowBody inherits Rectangle {
     property <bool> active-row: root.playing && Theme.kind != 0;
     property <ControlColors> colors: root.active-row ? Theme.active-controls : Theme.controls;
     background: root.active-row ? Theme.row-active-bg
-        : root.selected ? Theme.accent.transparentize(Theme.kind == 0 ? 0.78 : 0.95)
+        : root.selected ? Theme.row-selected-bg
         : Drag.active ? transparent : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
     animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: list-item;

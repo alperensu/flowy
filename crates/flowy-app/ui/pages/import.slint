@@ -172,7 +172,7 @@ component Radio inherits Rectangle {
     border-radius: Theme.corner(9px);
     border-width: root.on ? 0px : 1.5px;
     border-color: Theme.text-3;
-    background: root.on ? Theme.accent : transparent;
+    background: root.on ? Theme.control-fill : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     Rectangle {
         width: 6px;
@@ -301,7 +301,7 @@ component Check inherits Rectangle {
     border-radius: Theme.corner(5px);
     border-width: root.on ? 0px : 1.5px;
     border-color: Theme.text-3;
-    background: root.on ? Theme.accent : transparent;
+    background: root.on ? Theme.control-fill : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     Text {
         text: "✓";
@@ -744,7 +744,7 @@ component Notice inherits Rectangle {
         width: 3px;
         height: parent.height - 2 * Theme.sp-12;
         border-radius: Theme.corner(1.5px);
-        background: root.tone == 1 ? Theme.danger : Theme.accent;
+        background: root.tone == 1 ? Theme.danger : Theme.control-fill;
     }
     t := Text {
         x: Theme.sp-16 + 3px + Theme.sp-12;
@@ -1312,7 +1312,7 @@ component ImportBody inherits VerticalLayout {
                                 x: 0;
                                 height: parent.height;
                                 border-radius: Theme.corner(3px);
-                                background: Theme.accent;
+                                background: Theme.control-fill;
                                 width: ImportState.total > 0 ? parent.width * ImportState.done / ImportState.total : 0px;
                                 animate width { duration: Motion.base; easing: Motion.ease; }
                             }
