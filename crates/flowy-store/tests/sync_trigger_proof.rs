@@ -106,7 +106,7 @@ END;"
 fn install(db: &Connection) {
     db.execute_batch(&format!(
         "BEGIN IMMEDIATE; {TABLES} {EVENTS} {LIKES} {}
-         INSERT OR REPLACE INTO sync_self VALUES(1,'test-device',1,0,0); COMMIT;",
+         INSERT OR REPLACE INTO sync_self(id,device_uid,next_seq,clock_offset_ms,applying) VALUES(1,'test-device',1,0,0); COMMIT;",
         later_triggers()
     ))
     .unwrap();
@@ -800,7 +800,7 @@ fn missing_row_is_silent_and_missing_table_fails() {
     let (_dir, db, s) = fixture();
     db.execute_batch("DELETE FROM sync_self;").unwrap();
     s.like(&track("c")).unwrap();
-    db.execute_batch("INSERT INTO sync_self VALUES(1,'device',1,0,1);")
+    db.execute_batch("INSERT INTO sync_self(id,device_uid,next_seq,clock_offset_ms,applying) VALUES(1,'device',1,0,1);")
         .unwrap();
     s.like(&track("stale")).unwrap();
     assert_eq!(number(&db, "SELECT count(*) FROM sync_record"), 0);
