@@ -511,6 +511,81 @@ fn a_wrong_clock_is_refused_and_repaired_by_the_sender() {
     assert!(!p.s.sync_status(HOST).clock_warning);
 }
 
+/// Bağlantı kaldırılıp yeniden eşleşilince arada bilgisayarda kaldırılan beğeni ne sessizce silinir
+/// ne de geri eklenir: sorulur.
+#[test]
+fn pairing_again_asks_about_what_was_removed_meanwhile() {
+    let hub = computer();
+    let p = pair(&hub, 1);
+    hub.like_new(&songs(0..3)).unwrap();
+    round(&p, &hub);
+    p.s.lan_host_remove(HOST).unwrap();
+    hub.lan_revoke_device(&p.dev).unwrap();
+    assert_eq!(
+        likes(&p.s).len(),
+        3,
+        "ayrılınca iki taraf da verisini korur"
+    );
+    unlike(&hub, 1);
+    unlike(&p.s, 2);
+    let p = pair_store(&hub, p.s, 2);
+    round(&p, &hub);
+    assert_eq!(p.s.sync_status(HOST).ghosts, 1);
+    assert!(has(&p.s, 1) && !has(&hub, 1));
+    assert!(!has(&hub, 2), "ayrıyken telefonda kaldırılan da geçer");
+    p.s.sync_answer_ghosts(HOST, false).unwrap();
+    round(&p, &hub);
+    assert_eq!(likes(&hub).len(), 1);
+    settled(&hub, &[&p]);
+}
+
+/// Hesap evi başka bir bilgisayara geçince eski ev kayıt modundan çıkar, telefonun beğenileri kalır
+/// ve yeni bilgisayarda olmayanlar sorulmadan eklenmez.
+#[test]
+fn another_account_home_starts_its_own_first_merge() {
+    const OTHER: &str = "22222222-2222-4222-8222-222222222222";
+    let hub = computer();
+    let p = pair(&hub, 1);
+    hub.like_new(&songs(0..3)).unwrap();
+    round(&p, &hub);
+    let other = Store::open_in_memory().unwrap();
+    other.lan_host_state(OTHER).unwrap();
+    other.like(&song(7)).unwrap();
+    other
+        .lan_add_device_with_perms(&p.dev, "Telefon", &[9; 32], true, true, None)
+        .unwrap();
+    let mut rec = p.s.lan_hosts().unwrap().remove(0);
+    rec.host_id = OTHER.into();
+    p.s.lan_host_put(&rec).unwrap();
+    p.s.lan_set_account_home(OTHER).unwrap();
+    assert!(!p.s.sync_likes_by_records(HOST));
+    assert!(!p.s.sync_likes_by_records(OTHER));
+    let go = || {
+        for _ in 0..20 {
+            let req = p.s.sync_client_request(OTHER, &ENV).unwrap().unwrap();
+            let out = other
+                .sync_hub(&p.dev, OTHER, &wire(&req.body), &ENV)
+                .unwrap()
+                .unwrap();
+            let step =
+                p.s.sync_client_response(OTHER, &req, &wire(&out.response), &ENV)
+                    .unwrap();
+            if !step.again {
+                return;
+            }
+        }
+        panic!("tur bitmiyor");
+    };
+    go();
+    assert!(p.s.sync_likes_by_records(OTHER));
+    assert_eq!((likes(&p.s).len(), likes(&other).len()), (4, 1));
+    assert_eq!(p.s.sync_status(OTHER).ghosts, 3);
+    p.s.sync_answer_ghosts(OTHER, true).unwrap();
+    go();
+    assert_eq!(likes(&other), likes(&p.s));
+    assert_eq!(likes(&hub).len(), 3, "eski bilgisayara dokunulmaz");
+}
+
 /// Saati düzeltilen silme, aynı saniyede bilgisayara gitmiş beğeniyle aynı damgaya düşerse iki
 /// taraf ayrı kalmaz.
 #[test]
