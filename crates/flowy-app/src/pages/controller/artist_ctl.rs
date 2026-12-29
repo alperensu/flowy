@@ -125,8 +125,7 @@ impl ArtistCtl {
         }
     }
 
-    /// Piksel ve yayın aynı konumdan alınır. Pencere 80 px'de bir güncellense de
-    /// kaydırma her değişimde bildirilir.
+    /// Piksel ve yayın aynı konumdan alınır.
     fn position(layout: &Layout, releases: &[AlbumSummary], y: f32) -> Return {
         let Layout { order, tops, .. } = layout;
         let at = tops[..order.len()]
@@ -137,6 +136,14 @@ impl ArtistCtl {
                 down: y - tops[i],
             });
         Return { y, at }
+    }
+
+    /// Pencere 80 px'de bir güncellenir, kaydırma her değişimde Slint'e yazılır.
+    fn observe_visible(&mut self, d: &DiscoState) {
+        if d.get_restored_seq() == d.get_restore_seq() {
+            let h = d.get_disco_h();
+            self.observe(d.get_disco_y(), if h > 0.0 { h } else { self.h });
+        }
     }
 
     /// Büyüyen pencerenin alt sınırda yaptığı kırpma, kullanıcı kaydırması sayılmaz.
@@ -244,6 +251,9 @@ impl PagesCtl {
         let a = &mut self.artist;
         // Ana sayfa ve beğenilenler diskografinin yerini değiştirmez.
         let disco = if a.view == ArtistView::Discography {
+            if !a.layout.order.is_empty() {
+                a.observe_visible(&d);
+            }
             a.returning.take().unwrap_or_else(|| {
                 ArtistCtl::position(&a.layout, &a.disc.releases, d.get_disco_y().max(0.0))
             })
@@ -797,11 +807,7 @@ impl PagesCtl {
             // Pencere 80 px'de bir yenilenir. Boş listenin sıfırı kalınan yer sayılmaz.
             if !layout.order.is_empty() {
                 placed = true;
-                if d.get_restored_seq() == d.get_restore_seq() {
-                    // Liste henüz kurulmadıysa yükseklik bilinmez.
-                    let h = d.get_disco_h();
-                    a.observe(d.get_disco_y(), if h > 0.0 { h } else { a.h });
-                }
+                a.observe_visible(&d);
                 to = a.y;
             }
             same = layout.order == order

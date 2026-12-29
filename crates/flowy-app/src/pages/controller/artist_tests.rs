@@ -12,6 +12,8 @@ use super::*;
 
 const ID: &str = "UCsanatci";
 
+type Notice = Option<(f32, f32)>;
+
 struct Rig {
     ui: AppWindow,
     p: PagesCtl,
@@ -19,7 +21,7 @@ struct Rig {
     /// `connect` ile kurulan, hiç sürülmeyen çalışma zamanı.
     _net: Option<(tokio::runtime::Runtime, tempfile::TempDir)>,
     /// Listenin bildirimleri, geliş sırasıyla (`None`: ızgara ölçüleri); `run` işler.
-    told: std::rc::Rc<std::cell::RefCell<Vec<Option<f32>>>>,
+    told: std::rc::Rc<std::cell::RefCell<Vec<Notice>>>,
 }
 
 fn release(i: usize, year: u16, kind: AlbumKind) -> AlbumSummary {
@@ -106,10 +108,10 @@ impl Rig {
         let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
         // Ağ istemcisi yok; şarkı istekleri depoya düşer ve yanıtları elle verilir.
         p.dl.offline = true;
-        let told = std::rc::Rc::<std::cell::RefCell<Vec<Option<f32>>>>::default();
+        let told = std::rc::Rc::<std::cell::RefCell<Vec<Notice>>>::default();
         let tell = told.clone();
         ui.global::<DiscoState>()
-            .on_viewport(move |_, h| tell.borrow_mut().push(Some(h)));
+            .on_viewport(move |y, h| tell.borrow_mut().push(Some((y, h))));
         let tell = told.clone();
         ui.global::<DiscoState>()
             .on_measured(move || tell.borrow_mut().push(None));
@@ -207,12 +209,7 @@ impl Rig {
             let told: Vec<_> = self.told.borrow_mut().drain(..).collect();
             for told in told {
                 match told {
-                    // Uygulamada bildirim anında işlenir: araya giren dizilişin yazdığı
-                    // konum eski değerle ezilmez.
-                    Some(h) => {
-                        let y = self.d().get_disco_y();
-                        self.p.artist_viewport(y, h);
-                    }
+                    Some((y, h)) => self.p.artist_viewport(y, h),
                     None => self.p.artist_rearrange(true),
                 }
             }
@@ -1553,6 +1550,39 @@ fn scrolling_while_waiting_for_a_later_page_cancels_the_return() {
     r.releases(false, Ok(page(100, 20, None)));
     r.run();
     assert_eq!(r.d().get_disco_y(), y);
+    assert!(r.p.artist.returning.is_none());
+}
+
+#[test]
+fn leaving_for_an_album_between_notifications_keeps_the_new_position() {
+    let mut r = saved_grid(false);
+    r.wheel(27.0 * r.d().get_cell_h());
+    r.releases(true, Ok(page(0, 100, Some("2"))));
+    r.run();
+    assert!(r.p.artist.returning.is_some());
+    let before = r.p.artist.y;
+    let down = if before % 80.0 >= 20.0 { -20.0 } else { 20.0 };
+    r.wheel(down);
+    let y = r.d().get_disco_y();
+    assert_eq!(y, before + down);
+    assert_eq!(r.p.artist.y, before);
+    let seen = r.on_screen();
+    let s = r.ui.global::<AppState>();
+    s.set_page(Page::Album);
+    let album = r
+        .d()
+        .get_items()
+        .iter()
+        .find(|i| i.card.title == seen[0].0)
+        .unwrap();
+    s.set_route_id(album.card.id);
+    s.set_nav_back(false);
+    r.p.route_changed();
+    r.run();
+    r.view(ArtistView::Discography, true);
+    r.run();
+    assert_eq!(r.d().get_disco_y(), y);
+    assert_eq!(r.on_screen(), seen);
     assert!(r.p.artist.returning.is_none());
 }
 
