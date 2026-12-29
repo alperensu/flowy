@@ -685,6 +685,20 @@ const SEC_MESSAGE: &str = "=== ileti ===";
 const SEC_BACKTRACE: &str = "=== yığın ===";
 const SEC_LOG: &str = "=== son günlük ===";
 
+/// İletiyi yazar. Bölüm başlığına benzeyen satır bir boşlukla girintilenir; yoksa dış metin
+/// yığın ya da günlük bölümü gibi okunurdu. Tahsis yapmaz (panik kancası da kullanır).
+fn write_message(w: &mut impl std::fmt::Write, message: &str) {
+    for line in message.split('\n') {
+        if matches!(
+            line.trim_end_matches('\r'),
+            SEC_MESSAGE | SEC_BACKTRACE | SEC_LOG
+        ) {
+            let _ = w.write_char(' ');
+        }
+        let _ = writeln!(w, "{line}");
+    }
+}
+
 impl Report {
     /// Okunabilir metin (kullanıcı "Raporu göster" ile açar; gönderilen bu alanlardır).
     pub fn to_text(&self, extra: &[(&str, String)]) -> String {
@@ -696,7 +710,8 @@ impl Report {
         for (k, v) in extra {
             let _ = writeln!(t, "{k}: {}", v.replace('\n', " "));
         }
-        let _ = writeln!(t, "{SEC_MESSAGE}\n{}", self.message.trim_end());
+        let _ = writeln!(t, "{SEC_MESSAGE}");
+        write_message(&mut t, self.message.trim_end());
         let _ = writeln!(t, "{SEC_BACKTRACE}\n{}", self.backtrace.trim_end());
         let _ = writeln!(t, "{SEC_LOG}\n{}", self.log_tail.trim_end());
         t
@@ -986,11 +1001,12 @@ fn write_crash_record(ctx: &HookCtx, info: &std::panic::PanicHookInfo<'_>) {
         "Flowy cokme raporu\ntür: cokme\nsürüm: {version}\nos: {os}\nzaman: "
     );
     let _ = write_timestamp(&mut b, now);
-    let _ = writeln!(
-        b,
-        "\nmodül tabanı: {:#x}\n{SEC_MESSAGE}\n{payload:.1500}",
-        ctx.base
-    );
+    let _ = writeln!(b, "\nmodül tabanı: {:#x}\n{SEC_MESSAGE}", ctx.base);
+    let end = payload
+        .char_indices()
+        .nth(1500)
+        .map_or(payload.len(), |(i, _)| i);
+    write_message(&mut b, &payload[..end]);
     if let Some(l) = info.location() {
         let _ = writeln!(b, "konum: {}:{}", l.file(), l.line());
     }
@@ -1741,6 +1757,26 @@ mod tests {
         let text = r.to_text(&[("zaman", "t".into())]);
         assert_eq!(Report::parse(&text), Some(r));
         assert_eq!(Report::parse("çöp"), None);
+    }
+
+    #[test]
+    fn a_message_cannot_imitate_a_section_header() {
+        let r = Report {
+            kind: Kind::Crash,
+            version: "1".into(),
+            os: "w".into(),
+            message: "a\n=== yığın ===\nb\n=== son günlük ===\r\n=== ileti ===".into(),
+            backtrace: "0: gerçek".into(),
+            log_tail: "asıl".into(),
+        };
+        let parsed = Report::parse(&r.to_text(&[])).unwrap();
+        assert_eq!(
+            (parsed.backtrace.as_str(), parsed.log_tail.as_str()),
+            ("0: gerçek", "asıl")
+        );
+        assert!(parsed.message.contains("\n === son günlük ===\n"));
+        // Yeniden yazım aynı kalır.
+        assert_eq!(Report::parse(&parsed.to_text(&[])), Some(parsed));
     }
 
     #[test]
