@@ -203,7 +203,7 @@ export global Theme {
         : kind == 4 ? ink
         : kind == 5 ? (light ? #8a104a : #ff9cc6)
         // Sinema vurgusu kapaktan gelir; yazıda beyaza açılır ki seçili satır plakasında okunsun.
-        : kind == 2 ? accent.mix(#ffffff, 0.55) : accent;
+        : kind == 2 ? accent.mix(#ffffff, 0.45) : accent;
     out property <color> on-accent: kind == 1 ? #33200d
         : kind == 2 ? #241238
         : kind == 3 ? (light ? #ffffff : #1b1d1e)
