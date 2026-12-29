@@ -24,6 +24,19 @@ const HISTORY_GENERATION_KEY: &str = "lists.history_generation";
 /// A release first seen further ahead of now than this was noted by a wrong clock.
 const CLOCK_SLACK_S: i64 = 86_400;
 
+/// What [`Store::listens_after`] read.
+#[derive(Debug, Clone)]
+pub struct ListenBatch {
+    pub generation: i64,
+    pub notes: Vec<ListenNote>,
+    /// Highest row id looked at, whether or not its row qualified.
+    pub last_id: i64,
+    /// Rows looked at.
+    pub scanned: usize,
+    /// `(started_at, id)` of the oldest listen still stored: retention deleted all before it.
+    pub floor: (i64, i64),
+}
+
 /// One listen as the skip and version rules of the lists need it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListenNote {
@@ -191,20 +204,60 @@ impl Store {
     }
 
     /// The listens recorded after `after_id`, in id order, without those from before the
-    /// history was cleared. Reads by row id, so the cost is that of the new rows.
-    pub fn listens_after(&self, after_id: i64) -> anyhow::Result<Vec<ListenNote>> {
-        let cleared: i64 = self.get(HISTORY_CLEARED_AT_KEY).unwrap_or(0);
-        let conn = self.conn();
-        // `+started_at` keeps the planner on the row id.
-        let mut stmt = conn.prepare(
+    /// history was cleared. Reads by row id, so the cost is that of the new rows. With a
+    /// `generation` other than the current one the whole history is read again.
+    pub fn listens_after(
+        &self,
+        after_id: i64,
+        generation: Option<i64>,
+    ) -> anyhow::Result<ListenBatch> {
+        let mut conn = self.conn();
+        // One snapshot: the generation, the rows and the floor belong together.
+        let tx = conn.transaction()?;
+        let now_generation = read_generation(&tx)?;
+        let after_id = if generation == Some(now_generation) {
+            after_id
+        } else {
+            0
+        };
+        let cleared: i64 = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [HISTORY_CLEARED_AT_KEY],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or(0);
+        let mut batch = ListenBatch {
+            generation: now_generation,
+            notes: Vec::new(),
+            last_id: after_id,
+            scanned: 0,
+            floor: tx
+                .query_row(
+                    "SELECT started_at, id FROM listen_events ORDER BY started_at, id LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .unwrap_or((i64::MAX, i64::MAX)),
+        };
+        let mut stmt = tx.prepare(
             "SELECT id, provider, track_id, title, artists_json, started_at, counted, taste_off,
                     ended_reason, listened_ms
-             FROM listen_events WHERE id > ?1 AND +started_at >= ?2 ORDER BY id",
+             FROM listen_events WHERE id > ?1 ORDER BY id",
         )?;
-        let rows = stmt.query_map(params![after_id, cleared], |r| {
+        let mut rows = stmt.query([after_id])?;
+        while let Some(r) = rows.next()? {
+            batch.last_id = r.get(0)?;
+            batch.scanned += 1;
+            if r.get::<_, i64>(5)? < cleared {
+                continue;
+            }
             let counted: bool = r.get(6)?;
             let taste_off: bool = r.get(7)?;
-            Ok(ListenNote {
+            batch.notes.push(ListenNote {
                 id: r.get(0)?,
                 track: Track {
                     provider: r.get(1)?,
@@ -228,9 +281,9 @@ impl Store {
                 early_skip: !counted
                     && r.get::<_, String>(8)? == "skipped"
                     && r.get::<_, i64>(9)? < EARLY_SKIP_MS,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+            });
+        }
+        Ok(batch)
     }
 
     /// The "Bunu önerme" songs whose metadata is known: noted when rejected, else from a play
@@ -400,7 +453,7 @@ impl Store {
     ) -> anyhow::Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if read_generation(&tx)? != generation {
+        if !allowed(&tx, generation)? {
             return Ok(false);
         }
         tx.execute(
@@ -439,7 +492,7 @@ impl Store {
     ) -> anyhow::Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if read_generation(&tx)? != generation {
+        if !allowed(&tx, generation)? {
             return Ok(());
         }
         let changed = tx.execute(
@@ -460,9 +513,45 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete_generated_list(&self, list_id: &str) -> anyhow::Result<()> {
-        self.conn()
-            .execute("DELETE FROM gen_lists WHERE list_id = ?1", [list_id])?;
+    /// Drops a list that no longer exists. Nothing happens unless the lists may still be
+    /// written (`generation`).
+    pub fn delete_generated_list(&self, list_id: &str, generation: i64) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if allowed(&tx, generation)? {
+            tx.execute("DELETE FROM gen_lists WHERE list_id = ?1", [list_id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether what was derived from the history at `generation` may still be used: nothing
+    /// was cleared since and listening statistics are on. Asked before every request and
+    /// inside every write.
+    pub fn lists_allowed(&self, generation: i64) -> anyhow::Result<bool> {
+        Ok(allowed(&self.conn(), generation)?)
+    }
+
+    /// Forgets the releases seen for artists outside `keep`. An artist that comes back is
+    /// looked at as for the first time, so none of its releases counts as new.
+    pub fn retain_release_artists(&self, keep: &[String], generation: i64) -> anyhow::Result<()> {
+        let keep: HashSet<&str> = keep.iter().map(String::as_str).collect();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !allowed(&tx, generation)? {
+            return Ok(());
+        }
+        let known: Vec<String> = tx
+            .prepare("SELECT DISTINCT artist_id FROM gen_release_seen")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for artist in known.iter().filter(|a| !keep.contains(a.as_str())) {
+            tx.execute(
+                "DELETE FROM gen_release_seen WHERE artist_id = ?1",
+                [artist],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -476,9 +565,10 @@ impl Store {
         generation: i64,
     ) -> anyhow::Result<Option<HashMap<String, i64>>> {
         let now = self.now();
+        let page = &release_ids[..release_ids.len().min(MAX_SEEN_PER_ARTIST as usize)];
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if read_generation(&tx)? != generation {
+        if !allowed(&tx, generation)? {
             return Ok(None);
         }
         // Sightings dated by a clock that ran ahead would count as new for too long.
@@ -503,7 +593,7 @@ impl Store {
                 "SELECT first_seen FROM gen_release_seen
                  WHERE artist_id = ?1 AND release_id = ?2",
             )?;
-            for id in release_ids {
+            for id in page {
                 insert.execute(params![artist_id, id, first])?;
                 out.insert(
                     id.clone(),
@@ -511,15 +601,41 @@ impl Store {
                 );
             }
         }
-        tx.execute(
-            "DELETE FROM gen_release_seen WHERE artist_id = ?1 AND release_id NOT IN (
-                 SELECT release_id FROM gen_release_seen WHERE artist_id = ?1
-                 ORDER BY first_seen DESC, release_id LIMIT ?2)",
-            params![artist_id, MAX_SEEN_PER_ARTIST],
-        )?;
+        // Over the bound, releases the artist no longer lists go first: one that is still
+        // listed would come back as new.
+        let all: Vec<String> = tx
+            .prepare(
+                "SELECT release_id FROM gen_release_seen WHERE artist_id = ?1
+                 ORDER BY first_seen, release_id",
+            )?
+            .query_map([artist_id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let excess = all.len().saturating_sub(MAX_SEEN_PER_ARTIST as usize);
+        let listed: HashSet<&String> = page.iter().collect();
+        for id in all.iter().filter(|id| !listed.contains(id)).take(excess) {
+            tx.execute(
+                "DELETE FROM gen_release_seen WHERE artist_id = ?1 AND release_id = ?2",
+                params![artist_id, id],
+            )?;
+        }
         tx.commit()?;
         Ok(Some(out))
     }
+}
+
+/// See [`Store::lists_allowed`].
+pub(crate) fn allowed(conn: &rusqlite::Connection, generation: i64) -> rusqlite::Result<bool> {
+    let stats: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [crate::STATS_ENABLED_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let on = stats
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or(true);
+    Ok(on && read_generation(conn)? == generation)
 }
 
 /// Parses the artists of the last song of `out` from its newest row.
@@ -792,5 +908,51 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tables, 4);
+    }
+
+    #[test]
+    fn nothing_is_written_while_statistics_are_off() {
+        let (s, _now) = store();
+        let g = s.history_generation().unwrap();
+        assert!(
+            s.save_generated_list("x", 1, 0, 1, "kept", 1, true, g)
+                .unwrap()
+        );
+        s.set(crate::STATS_ENABLED_KEY, &false).unwrap();
+        assert!(!s.lists_allowed(g).unwrap());
+        assert!(
+            !s.save_generated_list("x", 2, 0, 2, "new", 2, true, g)
+                .unwrap()
+        );
+        s.mark_generated_list_failed("x", 2, 2, g).unwrap();
+        s.delete_generated_list("x", g).unwrap();
+        assert!(
+            s.note_releases("UC", &["r".to_string()], g)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            s.create_playlist_from_lists("Kopya", &[track("a")], g)
+                .unwrap()
+                .is_none()
+        );
+        let kept = s.latest_generated_lists().unwrap();
+        assert_eq!((kept.len(), kept[0].period, kept[0].failed), (1, 1, false));
+        s.set(crate::STATS_ENABLED_KEY, &true).unwrap();
+        assert!(s.lists_allowed(g).unwrap());
+    }
+
+    #[test]
+    fn trimming_the_seen_releases_never_drops_a_listed_one() {
+        let (s, _now) = store();
+        let g = s.history_generation().unwrap();
+        let mut page: Vec<String> = (0..500).map(|i| format!("r{i:03}")).collect();
+        s.note_releases("UC", &page, g).unwrap();
+        // One release left the page and a new one came: the gone one makes room.
+        page.remove(0);
+        page.insert(0, "new".to_string());
+        s.note_releases("UC", &page, g).unwrap();
+        let seen = s.note_releases("UC", &page, g).unwrap().unwrap();
+        assert_eq!(seen.values().filter(|&&at| at > 0).count(), 1);
     }
 }

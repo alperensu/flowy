@@ -46,7 +46,7 @@ pub use audio_cache::{
     DOWNLOADS_QUALITY_KEY,
 };
 pub use auto_download::*;
-pub use auto_lists::{Excluded, ListenNote, SNOOZE_SECS, SongHistory, StoredList};
+pub use auto_lists::{Excluded, ListenBatch, ListenNote, SNOOZE_SECS, SongHistory, StoredList};
 pub use downloads::{
     Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
     LOCAL_COLLECTION_PREFIX,

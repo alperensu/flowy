@@ -378,6 +378,27 @@ impl Store {
         Ok(id)
     }
 
+    /// [`Store::create_playlist_with_tracks`] for songs taken from a generated list:
+    /// `None`, and nothing written, if since `generation` the history was cleared or if
+    /// listening statistics are off.
+    pub fn create_playlist_from_lists(
+        &self,
+        name: &str,
+        tracks: &[Track],
+        generation: i64,
+    ) -> anyhow::Result<Option<i64>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !crate::auto_lists::allowed(&tx, generation)? {
+            return Ok(None);
+        }
+        let id = create_playlist_in(&tx, name, None, now)?;
+        add_to_playlist_in(&tx, id, tracks, now)?;
+        tx.commit()?;
+        Ok(Some(id))
+    }
+
     pub fn rename_playlist(&self, id: i64, name: &str) -> anyhow::Result<()> {
         rename_playlist_in(&self.conn(), id, name, self.now())
     }

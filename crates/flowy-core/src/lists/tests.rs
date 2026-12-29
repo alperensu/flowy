@@ -12,6 +12,8 @@ use super::*;
 const DAY: i64 = 20_816;
 const NOW_MS: i64 = (DAY * 86_400 + 9 * 3600 + 1800) * 1000;
 const DAY_MS: i64 = 86_400_000;
+/// Requests the engine has running at once.
+const PARALLEL: usize = 3;
 
 #[derive(Default)]
 struct Fake {
@@ -1071,4 +1073,177 @@ async fn fifty_thousand_listens() {
     assert!(views.iter().any(|v| v.state == ListState::Ready));
     assert!(worst < round / 2, "{worst:?} / {round:?}");
     assert!(read < Duration::from_secs(5) && cold < Duration::from_secs(10));
+    // Old plays after a history clear: looked at once, not on every read.
+    w.store.clear_history().unwrap();
+    let start = std::time::Instant::now();
+    fresh.lists().unwrap();
+    let cleared = start.elapsed();
+    let rows = fresh.history_rows_read();
+    let start = std::time::Instant::now();
+    fresh.lists().unwrap();
+    println!(
+        "50k: temizlemeden sonra ilk okuma {cleared:?}, ikinci okuma {:?}",
+        start.elapsed()
+    );
+    assert_eq!(fresh.history_rows_read(), rows);
+}
+
+/// What a user can do to take the history away from the lists.
+fn withdraw(store: &Store, clear: bool) {
+    if clear {
+        store.clear_listen_events().unwrap();
+    } else {
+        store.set(flowy_store::STATS_ENABLED_KEY, &false).unwrap();
+    }
+}
+
+fn stored(w: &World, id: ListId) -> Vec<(i64, String)> {
+    w.store
+        .generated_list_history(&id.key())
+        .unwrap()
+        .into_iter()
+        .map(|l| (l.period, l.content))
+        .collect()
+}
+
+/// Security findings 2 and 3: no request goes out once the history is cleared or the
+/// statistics are off, and switching them off deletes no stored list.
+#[tokio::test]
+async fn clearing_or_switching_statistics_off_ends_the_round() {
+    for (clear, during) in [
+        (true, "radio"),
+        (false, "radio"),
+        (true, "releases"),
+        (false, "releases"),
+    ] {
+        let w = World::filled();
+        w.round().await;
+        w.forward(7);
+        let before = [ListId::DailyMix(1), ListId::NewReleases].map(|id| stored(&w, id));
+        w.fake.asked.lock().unwrap().clear();
+        let store = w.store.clone();
+        *w.fake.during.lock().unwrap() = Some((during, Box::new(move || withdraw(&store, clear))));
+        w.round().await;
+        assert!(w.fake.during.lock().unwrap().is_none());
+        let asked = w.fake.asked.lock().unwrap().clone();
+        let count = |kind: &str| asked.iter().filter(|a| a.starts_with(kind)).count();
+        assert!(
+            count(during) <= PARALLEL && count("album") == 0,
+            "{clear} {during}: {asked:?}"
+        );
+        if during == "radio" {
+            assert_eq!(count("releases"), 0, "{clear}: {asked:?}");
+        }
+        if !clear {
+            assert_eq!(stored(&w, ListId::NewReleases), before[1], "{during}");
+            if during == "radio" {
+                assert_eq!(stored(&w, ListId::DailyMix(1)), before[0]);
+            }
+        }
+    }
+}
+
+/// Security finding 3: an answer that arrives after the switch is not written.
+#[tokio::test]
+async fn an_answer_after_statistics_went_off_is_not_written() {
+    let w = World::filled();
+    w.round().await;
+    w.forward(7);
+    let before = stored(&w, ListId::ArtistMix);
+    let store = w.store.clone();
+    *w.fake.during.lock().unwrap() = Some(("radio", Box::new(move || withdraw(&store, false))));
+    w.engine
+        .refresh_now(ListId::ArtistMix, Conditions::default())
+        .await
+        .unwrap();
+    assert_eq!(stored(&w, ListId::ArtistMix), before);
+    assert!(!w.store.latest_generated_lists().unwrap()[0].failed);
+}
+
+/// Security finding 4: a copy that was on its way does not bring the songs back.
+#[tokio::test]
+async fn a_copy_started_before_a_clearing_is_not_written() {
+    for case in ["history", "statistics", "off"] {
+        let w = World::filled();
+        w.round().await;
+        let store = w.store.clone();
+        w.engine.before_copy(move || match case {
+            "history" => store.clear_history().unwrap(),
+            "statistics" => store.clear_listen_events().unwrap(),
+            _ => withdraw(&store, false),
+        });
+        let playlists = w.store.playlists().unwrap().len();
+        assert!(
+            w.engine
+                .save_copy(ListId::WeeklyDiscovery, None, "Kopya")
+                .is_err(),
+            "{case}"
+        );
+        assert_eq!(w.store.playlists().unwrap().len(), playlists, "{case}");
+    }
+}
+
+/// Security finding 5: rows from before a clearing are looked at once.
+#[test]
+fn a_cleared_history_is_not_scanned_again() {
+    let w = World::filled();
+    w.engine.lists().unwrap();
+    w.forward(1);
+    w.store.clear_history().unwrap();
+    w.engine.lists().unwrap();
+    let read = w.engine.history_rows_read();
+    assert_eq!(read, 240);
+    w.engine.lists().unwrap();
+    assert_eq!(w.engine.history_rows_read(), read);
+}
+
+/// Security finding 6: a running process forgets what retention deleted, like a new one.
+#[test]
+fn listens_deleted_by_retention_leave_the_index() {
+    let w = World::filled();
+    w.engine.lists().unwrap();
+    w.forward(6 * 366);
+    w.listen(&known(0, 0), 0, 0);
+    let fresh = ListEngine::with_clock(&w.store, w.fake.clone(), w.engine_clock());
+    for engine in [&w.engine, &fresh] {
+        assert_eq!(
+            engine.lists().unwrap()[0].state,
+            ListState::NeedMoreHistory {
+                counted: 1,
+                needed: MIN_COUNTED_LISTENS
+            }
+        );
+    }
+}
+
+/// Security finding 7: releases are remembered for the listened artists only.
+#[tokio::test]
+async fn releases_of_artists_no_longer_listened_to_are_forgotten() {
+    let w = World::filled();
+    let note = |artist: &str, id: &str| {
+        let generation = w.store.history_generation().unwrap();
+        w.store
+            .note_releases(artist, &[id.to_string()], generation)
+            .unwrap()
+            .unwrap()[id]
+    };
+    note("UC-Gone", "old");
+    w.round().await;
+    // Forgotten: looked at as for the first time, so nothing counts as new.
+    assert_eq!(note("UC-Gone", "other"), 0);
+    // Remembered: what was not there before is new.
+    assert!(note("UC-Artist0", "later") > 0);
+}
+
+/// Security report: undoing a snooze in a private session leaves lasting ones alone.
+#[test]
+fn a_private_unsnooze_keeps_the_lasting_snooze() {
+    let w = World::filled();
+    let song = known(0, 0);
+    w.engine.snooze(&song, false).unwrap();
+    w.engine.snooze(&song, true).unwrap();
+    w.engine.unsnooze(&song, true).unwrap();
+    assert_eq!(w.store.snoozed_tracks().unwrap().len(), 1);
+    w.engine.unsnooze(&song, false).unwrap();
+    assert!(w.store.snoozed_tracks().unwrap().is_empty());
 }

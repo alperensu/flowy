@@ -1,7 +1,7 @@
 //! What may be shown: the one rule used when a list is generated and when a stored one is read,
 //! copied or turned into a radio, so the two cannot differ.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flowy_plugin_api::Track;
 use flowy_store::{Excluded, Store, artist_match_name, hidden_artist_key};
@@ -10,42 +10,63 @@ use super::build::song_key;
 use crate::queue::track_key;
 use crate::smart::artist_hidden;
 
-/// What the rules need of the whole history, kept in memory and fed only the new listens.
+/// What the rules need of the whole history, kept in memory, fed the new listens and emptied
+/// of what retention deleted, so it always says what a fresh read would.
 #[derive(Default)]
 pub(super) struct HistoryIndex {
     generation: Option<i64>,
     cursor: i64,
-    /// `provider:id` to song key of every listened track.
-    keys: HashMap<String, String>,
+    /// `provider:id` to song key and newest listen of every listened track.
+    keys: HashMap<String, (String, i64)>,
     /// Per song key: start of its newest listen and whether that one was skipped early.
     newest: HashMap<String, (i64, bool)>,
-    /// Counted listens that may steer taste.
-    pub counted: usize,
-    /// Rows read from the store so far (tests: nothing is read twice).
+    /// `(started_at, id)` of the counted listens that may steer taste.
+    counted: BTreeSet<(i64, i64)>,
+    /// Oldest stored listen at the last sync.
+    floor: (i64, i64),
+    /// Rows looked at so far (tests: nothing is read twice).
     pub rows_read: usize,
 }
 
 impl HistoryIndex {
+    pub(super) fn counted(&self) -> usize {
+        self.counted.len()
+    }
+
     pub(super) fn sync(&mut self, store: &Store) -> anyhow::Result<()> {
-        let generation = store.history_generation()?;
-        if self.generation != Some(generation) {
+        let batch = store.listens_after(self.cursor, self.generation)?;
+        if self.generation != Some(batch.generation) {
             *self = HistoryIndex {
-                generation: Some(generation),
+                generation: Some(batch.generation),
                 rows_read: self.rows_read,
                 ..HistoryIndex::default()
             };
         }
-        for note in store.listens_after(self.cursor)? {
-            self.cursor = self.cursor.max(note.id);
-            self.rows_read += 1;
-            self.counted += usize::from(note.counted);
+        self.cursor = batch.last_id;
+        self.rows_read += batch.scanned;
+        for note in batch.notes {
+            if note.counted {
+                self.counted.insert((note.started_at_ms, note.id));
+            }
             let song = song_key(&note.track);
             let newest = self.newest.entry(song.clone()).or_insert((i64::MIN, false));
             if note.started_at_ms >= newest.0 {
                 *newest = (note.started_at_ms, note.early_skip);
             }
-            self.keys.insert(track_key(&note.track), song);
+            let key = self
+                .keys
+                .entry(track_key(&note.track))
+                .or_insert((String::new(), i64::MIN));
+            *key = (song, key.1.max(note.started_at_ms));
         }
+        // Retention deletes the oldest listens: whatever is older than the oldest one left.
+        if batch.floor > self.floor {
+            let oldest = batch.floor.0;
+            self.counted = self.counted.split_off(&batch.floor);
+            self.newest.retain(|_, (at, _)| *at >= oldest);
+            self.keys.retain(|_, (_, at)| *at >= oldest);
+        }
+        self.floor = batch.floor;
         Ok(())
     }
 }
@@ -69,7 +90,7 @@ impl Gate {
             excluded
                 .keys
                 .iter()
-                .filter_map(|k| history.keys.get(k).cloned()),
+                .filter_map(|k| history.keys.get(k).map(|(song, _)| song.clone())),
         );
         // The most recent listen of a song decides whether it counts as skipped.
         songs.extend(

@@ -30,6 +30,8 @@ const PARALLEL_REQUESTS: usize = 3;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Artists whose discography "new releases" looks at.
 const RELEASE_ARTISTS: usize = 15;
+/// Artists whose seen releases are remembered: the listened ones, in rank order.
+const RELEASE_ARTISTS_KEPT: usize = 100;
 const TRACKS_PER_RELEASE: usize = 3;
 /// Local day of the last background round.
 const ROUND_DAY_KEY: &str = "lists.round_day";
@@ -105,6 +107,9 @@ struct Inner {
     /// Snoozed during a private session: never written to disk.
     private_snoozed: Mutex<Vec<Track>>,
     history: Mutex<HistoryIndex>,
+    /// Runs between `save_copy`'s read and its write.
+    #[cfg(test)]
+    before_copy: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// What a read may show now: why personal lists have nothing, and which songs stay out.
@@ -181,6 +186,8 @@ impl ListEngine {
                 round: tokio::sync::Mutex::new(()),
                 private_snoozed: Mutex::default(),
                 history: Mutex::default(),
+                #[cfg(test)]
+                before_copy: Mutex::default(),
             }),
         }
     }
@@ -192,6 +199,15 @@ impl ListEngine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .rows_read
+    }
+
+    #[cfg(test)]
+    pub(super) fn before_copy(&self, run: impl FnOnce() + Send + 'static) {
+        *self
+            .inner
+            .before_copy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(run));
     }
 
     fn private(&self) -> MutexGuard<'_, Vec<Track>> {
@@ -267,7 +283,7 @@ impl ListEngine {
         if !self.store().get(STATS_ENABLED_KEY).unwrap_or(true) {
             return Ok(Some(ListState::HistoryOff));
         }
-        let counted = self.history()?.counted;
+        let counted = self.history()?.counted();
         Ok(
             (counted < MIN_COUNTED_LISTENS).then_some(ListState::NeedMoreHistory {
                 counted,
@@ -466,6 +482,8 @@ impl ListEngine {
 
     /// Saves a list (of `period`, or the current one) as an ordinary playlist named `name`.
     pub fn save_copy(&self, id: ListId, period: Option<i64>, name: &str) -> anyhow::Result<i64> {
+        // Read first: a clearing from here on makes the copy unwritable.
+        let generation = self.store().history_generation()?;
         let visible = self.visibility()?;
         let history = self.store().generated_list_history(&id.key())?;
         let stored = history
@@ -474,8 +492,19 @@ impl ListEngine {
             .ok_or_else(|| anyhow::anyhow!("liste henüz oluşturulmadı"))?;
         let tracks = visible.content(id, &stored.content).tracks;
         anyhow::ensure!(!tracks.is_empty(), "liste boş");
+        #[cfg(test)]
+        if let Some(run) = self
+            .inner
+            .before_copy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            run();
+        }
         self.store()
-            .create_playlist_with_tracks(name, None, &tracks)
+            .create_playlist_from_lists(name, &tracks, generation)?
+            .ok_or_else(|| anyhow::anyhow!("geçmiş temizlendi ya da istatistik kapalı"))
     }
 
     /// Keeps a song out of every recommendation for 30 days. In a private session it is only
@@ -489,9 +518,16 @@ impl ListEngine {
         }
     }
 
-    pub fn unsnooze(&self, track: &Track) -> anyhow::Result<()> {
+    /// Takes a snooze back. In a private session only that session's own snooze is lifted: a
+    /// lasting one stays, as the session changes nothing on disk. To end a lasting snooze on
+    /// the user's explicit request (a list of snoozed songs), pass `false`.
+    pub fn unsnooze(&self, track: &Track, private_session: bool) -> anyhow::Result<()> {
         self.private().retain(|t| track_key(t) != track_key(track));
-        self.store().unsnooze_track(&track.provider, &track.id)
+        if private_session {
+            Ok(())
+        } else {
+            self.store().unsnooze_track(&track.provider, &track.id)
+        }
     }
 
     pub fn end_private_session(&self) {
@@ -546,7 +582,15 @@ impl ListEngine {
     /// Asks the provider once per key, at most three at a time. A panic, an error or a
     /// timeout is `None` (or a missing key); "not found" is an answer. Dropping the future
     /// aborts the requests and frees their slots.
-    async fn ask<T, F, Fut>(&self, keys: &[String], call: F) -> HashMap<String, Answer<T>>
+    ///
+    /// Every request first checks [`Store::lists_allowed`] for `generation`, once it has its
+    /// slot. `None`: that failed for one of them and the round is over.
+    async fn ask<T, F, Fut>(
+        &self,
+        keys: &[String],
+        generation: i64,
+        call: F,
+    ) -> Option<HashMap<String, Answer<T>>>
     where
         T: Send + 'static,
         F: Fn(Arc<dyn MetadataProvider>, String) -> Fut + Send + Sync + 'static,
@@ -558,9 +602,17 @@ impl ListEngine {
         for key in keys.iter().filter(|k| asked.insert(k.as_str())) {
             let (call, key) = (call.clone(), key.clone());
             let (meta, slots) = (self.inner.meta.clone(), self.inner.slots.clone());
+            let engine = self.clone();
             tasks.spawn(async move {
+                let slot = slots.acquire_owned().await;
+                let allowed = engine
+                    .blocking(move |e| e.store().lists_allowed(generation))
+                    .await;
+                if !allowed.unwrap_or(false) {
+                    return (key, None);
+                }
                 let answer = async {
-                    let _slot = slots.acquire_owned().await.ok()?;
+                    let _slot = slot.ok()?;
                     match with_timeout(REQUEST_TIMEOUT, call(meta, key.clone())).await {
                         Ok(found) => Some(Some(found)),
                         Err(e) => {
@@ -571,16 +623,21 @@ impl ListEngine {
                     }
                 }
                 .await;
-                (key, answer)
+                (key, Some(answer))
             });
         }
         let mut out = HashMap::new();
+        let mut stopped = false;
         while let Some(done) = tasks.join_next().await {
-            if let Ok((key, answer)) = done {
-                out.insert(key, answer);
+            match done {
+                Ok((key, Some(answer))) => {
+                    out.insert(key, answer);
+                }
+                Ok((_, None)) => stopped = true,
+                Err(_) => {}
             }
         }
-        out
+        (!stopped).then_some(out)
     }
 
     /// The one background round of the day: the local lists always, the network lists that are
@@ -704,16 +761,18 @@ impl ListEngine {
         // The whole set of mixes, not one the user asked for.
         let all_mixes = nonce.is_none() && targets.contains(&ListId::DailyMix(1));
         let provider = self.inner.meta.id().to_string();
-        let (profile, plans, release_artists) = self
+        let (profile, plans, kept_artists) = self
             .blocking(move |e| e.plan(&targets, nonce, &provider, now))
             .await?;
         let seeds: Vec<String> = plans.iter().flat_map(|p| p.seeds.iter().cloned()).collect();
-        let radios = self
-            .ask(
-                &seeds,
-                |meta, id| async move { meta.radio_anonymous(&id).await },
-            )
-            .await;
+        let Some(radios) = self
+            .ask(&seeds, profile.generation, |meta, id| async move {
+                meta.radio_anonymous(&id).await
+            })
+            .await
+        else {
+            return Ok((0, 0));
+        };
         let (profile, (mut refreshed, mut failed)) = self
             .blocking(move |e| {
                 let done = e.finish_radio_lists(&profile, plans, &radios, all_mixes, now)?;
@@ -721,15 +780,12 @@ impl ListEngine {
             })
             .await?;
         // Without an artist to ask about there is nothing to replace the list with.
-        if releases && !release_artists.is_empty() {
+        if releases && !kept_artists.is_empty() {
             let nonce = nonce.unwrap_or(0);
-            match self
-                .new_releases(profile, release_artists, nonce, now)
-                .await?
-            {
+            match self.new_releases(profile, kept_artists, nonce, now).await? {
                 Some(true) => refreshed += 1,
                 Some(false) => failed += 1,
-                // The history was cleared meanwhile.
+                // The history was cleared or the statistics were switched off meanwhile.
                 None => {}
             }
         }
@@ -747,6 +803,7 @@ impl ListEngine {
     ) -> anyhow::Result<(Profile, Vec<Plan>, Vec<(String, usize)>)> {
         let profile = self.profile()?;
         let mut plans = Vec::new();
+        // In rank order: the first `RELEASE_ARTISTS` are asked, all are remembered.
         let mut release_artists = Vec::new();
         let n = nonce.unwrap_or(0);
         for &target in targets {
@@ -789,7 +846,7 @@ impl ListEngine {
                         .enumerate()
                         .filter(|(_, a)| a.is_habit())
                         .filter_map(|(rank, a)| Some((a.id.clone()?, rank)))
-                        .take(RELEASE_ARTISTS)
+                        .take(RELEASE_ARTISTS_KEPT)
                         .collect();
                 }
                 _ => {}
@@ -903,30 +960,36 @@ impl ListEngine {
             let clusters = profile.clusters(&artists);
             for gone in clusters.len() as u8 + 1..=MAX_DAILY_MIXES {
                 self.store()
-                    .delete_generated_list(&ListId::DailyMix(gone).key())?;
+                    .delete_generated_list(&ListId::DailyMix(gone).key(), profile.generation)?;
             }
         }
         Ok((refreshed, failed))
     }
 
     /// Discographies of the listened artists, then the songs of the releases picked from them.
-    /// `Some(false)`: it failed and the old list stays. `None`: the history was cleared.
+    /// `Some(false)`: it failed and the old list stays. `None`: the round is over, see
+    /// [`Store::lists_allowed`].
     async fn new_releases(
         &self,
         profile: Profile,
-        artists: Vec<(String, usize)>,
+        mut artists: Vec<(String, usize)>,
         nonce: u32,
         now: LocalNow,
     ) -> anyhow::Result<Option<bool>> {
+        let kept: Vec<String> = artists.iter().map(|(id, _)| id.clone()).collect();
+        artists.truncate(RELEASE_ARTISTS);
         let ids: Vec<String> = artists.iter().map(|(id, _)| id.clone()).collect();
-        let pages = self
-            .ask(&ids, |meta, id| async move {
+        let generation = profile.generation;
+        let Some(pages) = self
+            .ask(&ids, generation, |meta, id| async move {
                 meta.artist_releases(&id, None).await
             })
-            .await;
+            .await
+        else {
+            return Ok(None);
+        };
         let year = period::year_of(period::local_day(now.unix_ms, now.utc_offset_min));
         let answered = ids.iter().all(|id| matches!(pages.get(id), Some(Some(_))));
-        let generation = profile.generation;
         let Some((albums, recent)) = self
             .blocking(move |e| {
                 let mut found = Vec::new();
@@ -944,6 +1007,7 @@ impl ListEngine {
                         artist_rank: *rank,
                     }));
                 }
+                e.store().retain_release_artists(&kept, generation)?;
                 Ok(Some(build::pick_releases(found, now.unix_ms / 1000, year)))
             })
             .await?
@@ -951,9 +1015,14 @@ impl ListEngine {
             return Ok(None);
         };
         let album_ids: Vec<String> = albums.iter().map(|a| a.id.clone()).collect();
-        let songs = self
-            .ask(&album_ids, |meta, id| async move { meta.album(&id).await })
-            .await;
+        let Some(songs) = self
+            .ask(&album_ids, generation, |meta, id| async move {
+                meta.album(&id).await
+            })
+            .await
+        else {
+            return Ok(None);
+        };
         let complete = answered
             && album_ids
                 .iter()

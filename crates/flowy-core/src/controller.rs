@@ -331,6 +331,9 @@ pub struct Controller {
     last_pos: u64,
     listened_ms: u64,
     recorded: bool,
+    /// The current play was private at some moment: it never enters the history, also after
+    /// private mode is switched off again.
+    private_play: bool,
     near_end_seen: bool,
     preload_targets: [Option<String>; 2],
     resolved_ahead: [Option<(String, AudioStream)>; 2],
@@ -537,6 +540,8 @@ struct PreviewSnapshot {
     /// The saved queue was restored at startup and not yet played: ending the preview re-arms
     /// the no-autoplay latch.
     restored_awaiting_play: bool,
+    /// See `Controller::private_play`, for the play the preview interrupted.
+    private_play: bool,
 }
 
 struct Wiring {
@@ -815,6 +820,7 @@ impl Controller {
             last_pos: 0,
             listened_ms: 0,
             recorded: false,
+            private_play: false,
             near_end_seen: false,
             preload_targets: Default::default(),
             resolved_ahead: Default::default(),
@@ -1634,6 +1640,7 @@ impl Controller {
                         queue: self.queue.clone(),
                         position_ms: self.snapshot_position(),
                         restored_awaiting_play: self.restored_awaiting_play,
+                        private_play: self.private_play,
                     });
                 }
                 // The preview itself plays; the restored queue stays unplayed (see `end_preview`).
@@ -1701,8 +1708,11 @@ impl Controller {
                         }
                     }
                 }
-                if on && let Some(s) = &mut self.listen {
-                    s.private = true;
+                if on {
+                    self.private_play = true;
+                    if let Some(s) = &mut self.listen {
+                        s.private = true;
+                    }
                 }
                 self.emit_now_playing();
             }
@@ -2253,6 +2263,12 @@ impl Controller {
             return;
         };
         self.enter_current(false);
+        if snap.private_play {
+            self.private_play = true;
+            if let Some(s) = &mut self.listen {
+                s.private = true;
+            }
+        }
         // A saved position inside a segment is where the user left off: not skipped.
         if snap.position_ms > 0 {
             self.skipper.note_manual_seek(snap.position_ms);
@@ -3749,6 +3765,7 @@ impl Controller {
         self.last_pos = 0;
         self.listened_ms = 0;
         self.recorded = false;
+        self.private_play = self.private_session;
         self.duration_ms = track.duration_ms;
         self.near_end_seen = false;
         self.reset_preload();
@@ -5204,7 +5221,7 @@ impl Controller {
     }
 
     fn maybe_record(&mut self) {
-        if self.recorded || self.private_session || self.preview.is_some() {
+        if self.recorded || self.private_session || self.private_play || self.preview.is_some() {
             return;
         }
         if crate::listen::listen_complete(self.listened_ms, self.duration_ms) {
