@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { TextField } from "../components/page_parts.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Animations, Phone } from "../theme.slint";
@@ -238,6 +239,11 @@ export component LibraryPage inherits Rectangle {
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;
 
+    // Akışkan seçim hapları (yerleşimin altında; yalnız geçişte görünür).
+    filter-pill := LiquidPill { }
+    sort-pill := LiquidPill { }
+    density-pill := LiquidPill { }
+
     VerticalLayout {
         padding-left: Phone.active ? 12px : Theme.sp-32;
         padding-right: Theme.sp-16;
@@ -314,36 +320,57 @@ export component LibraryPage inherits Rectangle {
                 Chip {
                     text: @tr("Tümü");
                     selected: LibraryState.filter == 0;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(0); }
                 }
                 Chip {
                     text: @tr("Listeler");
                     selected: LibraryState.filter == 1;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
                 }
                 Chip {
                     text: @tr("Sanatçılar");
                     selected: LibraryState.filter == 2;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
                 }
                 Chip {
                     text: @tr("Albümler");
                     selected: LibraryState.filter == 3;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
                 }
                 Chip {
                     text: @tr("İndirilenler");
                     selected: LibraryState.filter == 4;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
                 }
                 Chip {
                     text: @tr("Etiketler");
                     selected: LibraryState.filter == 5;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
                 }
                 Chip {
                     text: @tr("Cihazlarımdan");
                     selected: LibraryState.filter == 6;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -356,26 +383,41 @@ export component LibraryPage inherits Rectangle {
                 if LibraryState.filter < 4: Chip {
                     text: @tr("Son çalınanlar");
                     selected: LibraryState.sort == 0;
+                    liquid: true;
+                    gliding: sort-pill.moving;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(0); }
                 }
                 if LibraryState.filter < 4: Chip {
                     text: @tr("Alfabetik");
                     selected: LibraryState.sort == 1;
+                    liquid: true;
+                    gliding: sort-pill.moving;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(1); }
                 }
                 if LibraryState.filter < 4: Chip {
                     text: @tr("Oluşturulma");
                     selected: LibraryState.sort == 2;
+                    liquid: true;
+                    gliding: sort-pill.moving;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(2); }
                 }
                 if LibraryState.filter < 4: Chip {
                     text: @tr("Oluşturan");
                     selected: LibraryState.sort == 3;
+                    liquid: true;
+                    gliding: sort-pill.moving;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(3); }
                 }
                 if LibraryState.filter < 4: Chip {
                     text: @tr("Özel sıra");
                     selected: LibraryState.sort == 4;
+                    liquid: true;
+                    gliding: sort-pill.moving;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(4); }
                 }
 
@@ -435,36 +477,57 @@ export component LibraryPage inherits Rectangle {
                 Chip {
                     text: @tr("Tümü");
                     selected: LibraryState.filter == 0;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(0); }
                 }
                 Chip {
                     text: @tr("Listeler");
                     selected: LibraryState.filter == 1;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
                 }
                 Chip {
                     text: @tr("Sanatçılar");
                     selected: LibraryState.filter == 2;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
                 }
                 Chip {
                     text: @tr("Albümler");
                     selected: LibraryState.filter == 3;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
                 }
                 Chip {
                     text: @tr("İndirilenler");
                     selected: LibraryState.filter == 4;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
                 }
                 Chip {
                     text: @tr("Etiketler");
                     selected: LibraryState.filter == 5;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
                 }
                 Chip {
                     text: @tr("Cihazlarımdan");
                     selected: LibraryState.filter == 6;
+                    liquid: true;
+                    gliding: filter-pill.moving;
+                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
                 }
             }
@@ -580,6 +643,9 @@ export component LibraryPage inherits Rectangle {
             for label[i] in [@tr("Kompakt liste"), @tr("Liste"), @tr("Kompakt ızgara"), @tr("Izgara")]: Chip {
                 text: label;
                 selected: LibraryState.density == i;
+                liquid: true;
+                gliding: density-pill.moving;
+                place(s, x, y, w, h) => { density-pill.place(s, x, y, w, h); }
                 clicked => { LibraryState.density = i; LibraryState.density-committed(i); }
             }
         }

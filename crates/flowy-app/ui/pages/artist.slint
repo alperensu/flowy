@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { AppState, DetailState, MenuState, Page, Pages } from "../state.slint";
@@ -430,6 +431,9 @@ export component ArtistPage inherits Rectangle {
         act => { DetailState.retry(); }
     }
 
+    // Diskografi çiplerinin akışkan seçim hapı.
+    release-pill := LiquidPill { }
+
     if DiscoState.view == 0 && DetailState.status == 1: AutoFlickable {
         width: 100%;
         height: 100%;
@@ -649,6 +653,8 @@ export component ArtistPage inherits Rectangle {
                     }
                 }
                 ReleaseChips {
+                    gliding: release-pill.moving;
+                    place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
                     selected: DiscoState.preview-filter;
                     pick(i) => {
                         DiscoState.preview-filter = i;

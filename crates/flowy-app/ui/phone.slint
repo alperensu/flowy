@@ -1,3 +1,4 @@
+import { LiquidPill } from "components/liquid.slint";
 import { Theme, Motion, Settings, Phone, Animations } from "theme.slint";
 import { AppState, NowState, Page, SettingsState, SaveSheet, Pages, OptionSheet, AudioState } from "state.slint";
 import { HandoffState } from "components/handoff.slint";
@@ -12,6 +13,9 @@ component NavTab inherits Rectangle {
     in property <string> label;
     in property <bool> active;
     callback clicked;
+    // Akışkan seçim: yalnız geçiş sırasında simgenin arkasında görünen hap.
+    callback place(bool, length, length, length, length);
+    changed active => { root.place(root.active, glyph.absolute-position.x - 16px, glyph.absolute-position.y - 3px, 56px, 30px); }
     accessible-role: tab;
     accessible-label: root.label;
     accessible-checked: root.active;
@@ -20,7 +24,7 @@ component NavTab inherits Rectangle {
         spacing: 2px;
         HorizontalLayout {
             alignment: center;
-            Image {
+            glyph := Image {
                 source: root.icon;
                 colorize: root.active ? Theme.accent-label : Theme.text-2;
                 width: 24px;
@@ -61,8 +65,13 @@ export component PhoneNav inherits Rectangle {
         { icon: @image-url("icons/library-big.svg"), label: @tr("Kütüphane"), page: Page.library },
         { icon: @image-url("icons/settings.svg"), label: @tr("Ayarlar"), page: Page.settings },
     ];
+    nav-pill := LiquidPill {
+        fill: Theme.accent.with-alpha(0.18);
+        fade: true;
+    }
     if !root.rail: HorizontalLayout {
         for t in root.tabs: NavTab {
+            place(s, x, y, w, h) => { nav-pill.place(s, x, y, w, h); }
             width: root.w;
             icon: t.icon;
             label: t.label;
@@ -73,6 +82,7 @@ export component PhoneNav inherits Rectangle {
     if root.rail: VerticalLayout {
         alignment: center;
         for t in root.tabs: NavTab {
+            place(s, x, y, w, h) => { nav-pill.place(s, x, y, w, h); }
             height: 64px;
             icon: t.icon;
             label: t.label;
