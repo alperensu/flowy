@@ -67,6 +67,8 @@ pub(crate) struct AccountQuery {
     pub limit: usize,
     /// Incremental refresh: the `scan` token of the previous refresh.
     pub inc: Option<String>,
+    /// The phone gets the likes by record sync: none are sent.
+    pub no_likes: bool,
     /// The host's publish revision now (part of the `scan` token).
     pub pub_rev: i64,
     /// The host's clock, in seconds.
@@ -242,7 +244,7 @@ pub(crate) fn account_page(
                         }
                     }
                 }
-                (!full(&rows)).then_some(Pos::Likes(0))
+                (!full(&rows) && !q.no_likes).then_some(Pos::Likes(0))
             }
             // Likes, newest first.
             Pos::Likes(before) => {
