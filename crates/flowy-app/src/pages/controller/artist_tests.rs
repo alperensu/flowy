@@ -1407,6 +1407,47 @@ fn a_clipped_restore_reports_the_visible_position() {
 }
 
 #[test]
+fn a_restore_past_the_end_from_the_end_reports_the_visible_position() {
+    let mut r = saved_grid(false);
+    r.wheel(100_000.0);
+    let end = r.d().get_disco_y();
+    r.d().set_disco_target(50000.0);
+    r.d().set_restore_seq(r.d().get_restore_seq() + 1);
+    r.run();
+    assert_eq!(r.d().get_disco_y(), end);
+}
+
+/// Sütun sayısı değişince liste kısalır. Kaydırma alanı Rust'ın yeni yerini uygulamadan önce
+/// kendi alt sınırını bildirebilir: bu, kullanıcının kaydırması değildir.
+fn a_clamp_reported_before_the_new_place_is_applied(grown: f32) {
+    let mut r = saved_grid(false);
+    r.wheel(27.0 * r.d().get_cell_h());
+    r.releases(true, Ok(page(0, 40, Some("2"))));
+    r.run();
+    assert!(r.p.artist.returning.is_some());
+    let (y, h) = (r.d().get_disco_y(), r.p.artist.h);
+    r.d().set_cols(r.d().get_cols() + 3);
+    r.p.artist_rearrange(true);
+    let h = h + grown;
+    let max = r.d().get_content_h() + 80.0 - h;
+    assert!(max < y);
+    r.p.artist_viewport(max, h);
+    assert!(r.p.artist.returning.is_some(), "kimse kaydırmadı");
+    r.run();
+    assert!(r.p.artist.returning.is_some(), "yeni yer uygulandı");
+}
+
+#[test]
+fn a_clamp_before_the_new_place_keeps_the_return_at_the_same_height() {
+    a_clamp_reported_before_the_new_place_is_applied(0.0);
+}
+
+#[test]
+fn a_clamp_before_the_new_place_keeps_the_return_in_a_taller_window() {
+    a_clamp_reported_before_the_new_place_is_applied(350.0);
+}
+
+#[test]
 fn reconnecting_on_the_same_discography_keeps_the_pending_return() {
     let (mut r, seen) = leave_and_come_back(false, true);
     r.connect();

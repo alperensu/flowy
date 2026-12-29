@@ -797,9 +797,11 @@ impl PagesCtl {
             // Pencere 80 px'de bir yenilenir. Boş listenin sıfırı kalınan yer sayılmaz.
             if !layout.order.is_empty() {
                 placed = true;
-                // Liste henüz kurulmadıysa yükseklik bilinmez.
-                let h = d.get_disco_h();
-                a.observe(d.get_disco_y(), if h > 0.0 { h } else { a.h });
+                if d.get_restored_seq() == d.get_restore_seq() {
+                    // Liste henüz kurulmadıysa yükseklik bilinmez.
+                    let h = d.get_disco_h();
+                    a.observe(d.get_disco_y(), if h > 0.0 { h } else { a.h });
+                }
                 to = a.y;
             }
             same = layout.order == order
@@ -861,11 +863,16 @@ impl PagesCtl {
 
     /// Görünür aralık: `y` kaydırma, `h` görünür yükseklik.
     fn artist_viewport(&mut self, y: f32, h: f32) {
+        // Liste istenen yere daha gitmedi: bildirdiği kendi kırpmasıdır, kaydırma değil.
+        let stale = self.ui().is_some_and(|ui| {
+            let d = ui.global::<DiscoState>();
+            d.get_restored_seq() != d.get_restore_seq()
+        });
         let a = &mut self.artist;
         // Liste daha gelmedi: boş sayfanın sıfırı kalınan yerin yerine geçmez.
         if a.layout.order.is_empty() {
             a.h = h;
-        } else {
+        } else if !stale {
             a.observe(y, h);
         }
         self.artist_window(false);

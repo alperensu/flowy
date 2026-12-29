@@ -43,6 +43,8 @@ export global DiscoState {
     // kendiliğinden kırpabilir, istenen konum bundan etkilenmemeli.
     in-out property <length> disco-target;
     in-out property <int> restore-seq;
+    // Diskografi listesinin en son uyguladığı istek; gerideyse bildirdiği konum eskidir.
+    in-out property <int> restored-seq;
 
     // Sanatçı sayfası
     in-out property <bool> hero;
@@ -425,6 +427,7 @@ export component DiscographyPage inherits Rectangle {
         }
         function restore() {
             self.content-y = AutoScroll.clamp-y(-DiscoState.disco-target, self.height, self.content-height);
+            DiscoState.restored-seq = DiscoState.restore-seq;
             self.tell();
         }
         // Pencere her karede değil, 80 px'de bir güncellenir (pay zaten kurulu).
