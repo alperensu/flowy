@@ -13,6 +13,7 @@ pub mod keys {
     pub const AUDIO_SKIP_SILENCE: &str = "audio.skip_silence";
     /// `bool`, default off: the equalizer curve is kept per output device and switches with it.
     pub const AUDIO_EQ_PER_DEVICE: &str = "audio.eq_per_device";
+    pub const AUDIO_OUTPUT_DEVICE: &str = "audio.output_device";
     /// `flowy_audio::DeviceEqs`: per-device 10-band curves, which device owns the live one,
     /// and per-device headphone correction profiles (`DeviceEqs::headphones`, ignored by older
     /// app versions).
