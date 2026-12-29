@@ -5860,6 +5860,8 @@ mod account {
 /// Record sync (`POST /v2/sync`) between two devices over the real transport.
 mod record_sync {
     use super::*;
+    use std::time::Instant;
+
     use flowy_lan::SyncReport;
     use flowy_lan::wire::{CAP_SYNC_RECORDS, MAX_SYNC_RECORDS, SyncRequest};
     use flowy_store::{LanHostRecord, LibraryOp, OpTrack, SyncSince};
@@ -6065,6 +6067,171 @@ mod record_sync {
         assert!(!fx.recv_store.sync_likes_by_records(hid));
         assert_eq!(fx.receiver.liked_tracks(hid).unwrap().len(), 3);
         assert_eq!(ids(&fx.host_store).len(), 3);
+    }
+
+    /// Clearing what a finished step did because a later one failed would leave the screen stale.
+    #[test]
+    fn a_round_that_breaks_off_reports_what_it_did() {
+        let fx = Arc::new(fixture(400));
+        fx.host_store.like_new(&songs(0..700)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || fx.receiver.sync_round(&hid))
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        while ids(&fx.recv_store).is_empty() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fx.host.revoke_device(&rec.device_id).unwrap();
+        let report = running.join().unwrap().unwrap();
+        assert!(report.changed && report.broke_off, "{report:?}");
+        assert!(!report.merged_now);
+    }
+
+    #[test]
+    fn a_folder_taken_back_during_a_round_cuts_the_answer() {
+        let fx = Arc::new(fixture(600));
+        let file = fx.published[0].0.clone();
+        let track = fx.host_store.local_track(&file).unwrap().unwrap();
+        fx.host_store.like(&track.to_track()).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || fx.receiver.sync_round(&hid))
+        };
+        std::thread::sleep(Duration::from_millis(250));
+        fx.host.set_root_published(&fx.pub_root_id, false).unwrap();
+        assert!(running.join().unwrap().is_err(), "yanıt kesilmedi");
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 0);
+    }
+
+    /// The like of a file that comes back (a drive, a scan) goes out without an edit.
+    #[test]
+    fn a_file_that_is_available_again_tells_the_phones() {
+        let fx = fixture(0);
+        let file = fx.published[0].0.clone();
+        let track = fx.host_store.local_track(&file).unwrap().unwrap();
+        fx.host_store.like(&track.to_track()).unwrap();
+        let scan = fx.host_store.local_begin_scan(&fx.pub_root_id).unwrap();
+        fx.host_store
+            .local_commit_scan(
+                &fx.pub_root_id,
+                scan,
+                &[],
+                &[],
+                std::slice::from_ref(&file),
+                &|| false,
+            )
+            .unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 0);
+        let client = fx.receiver.client(hid).unwrap();
+        let first = client.poll_events(0, 1).unwrap();
+        fx.host_store.local_upsert_tracks(&[track]).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut since = first.seq;
+        loop {
+            let r = client.poll_events(since, 2).unwrap();
+            since = r.seq;
+            if fx.recv_store.sync_client_behind(hid, r.sync_seq.unwrap()) {
+                break;
+            }
+            assert!(Instant::now() < end, "telefon haber almadı");
+        }
+        fx.receiver.sync_round(hid).unwrap();
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 1);
+    }
+
+    /// A computer that went back to a version without `/v2/sync`: the phone stops asking and
+    /// takes the likes from the catalog again.
+    #[test]
+    fn a_computer_without_the_records_is_remembered_as_such() {
+        let fx = fixture(0);
+        fx.host_store.like_new(&songs(0..3)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(fx.recv_store.sync_likes_by_records(hid));
+        fx.host.refuse_v2_for_tests(true);
+        assert_eq!(fx.receiver.hello(hid).unwrap_err(), LanError::NotFound);
+        let caps = fx.recv_store.lan_host_caps(hid);
+        assert!(!caps.is_empty() && !caps.iter().any(|c| c == CAP_SYNC_RECORDS));
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        fx.host.refuse_v2_for_tests(false);
+        fx.receiver.hello(hid).unwrap();
+        assert!(fx.receiver.sync_round(hid).unwrap().merged_now);
+        // Only the sync route is gone.
+        fx.host.refuse_v2_for_tests(true);
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(
+            !fx.recv_store
+                .lan_host_caps(hid)
+                .iter()
+                .any(|c| c == CAP_SYNC_RECORDS)
+        );
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        assert_eq!(ids(&fx.recv_store).len(), 3);
+    }
+
+    /// The whole allowance over the real HTTP path: one phone brings 50,000 likes, a second one
+    /// takes them, each in one round. Prints the times (`--nocapture`).
+    #[test]
+    #[ignore = "uzun: 50.000 beğeni iki kez taşınır"]
+    fn fifty_thousand_likes_in_one_go() {
+        struct Told(std::sync::atomic::AtomicUsize);
+        impl flowy_lan::LibraryEditHandler for Told {
+            fn on_library_edit(&self, _: &flowy_store::LibraryEditSummary) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        const ALL: u32 = 50_000;
+        let fx = fixture(0);
+        fx.host.set_publish_likes(true).unwrap();
+        let told = Arc::new(Told(Default::default()));
+        fx.host.set_library_edit_handler(told.clone());
+        let named = |text: &str| flowy_plugin_api::ArtistRef {
+            id: None,
+            name: text.into(),
+        };
+        let all: Vec<Track> = (0..ALL)
+            .map(|n| Track {
+                id: format!("abcde{n:06}"),
+                title: format!("Örnek Şarkı Adı {n} (Canlı Kayıt, Uzun Sürüm)"),
+                artists: vec![named("Örnek Sanatçı"), named("Konuk Örnek Sanatçı")],
+                ..song(0)
+            })
+            .collect();
+        fx.recv_store.like_new(&all).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let at = Instant::now();
+        let first = fx.receiver.sync_round(&rec.host_id).unwrap();
+        let up = at.elapsed();
+        assert!(
+            first.merged_now && !first.broke_off && !first.more,
+            "{first:?}"
+        );
+        assert_eq!(fx.host_store.liked_count().unwrap(), ALL as usize);
+        let (store, second) = second_phone(&fx);
+        let rec = join(&fx, &second);
+        let at = Instant::now();
+        let r = second.sync_round(&rec.host_id).unwrap();
+        let down = at.elapsed();
+        assert!(r.merged_now && !r.broke_off && !r.more, "{r:?}");
+        assert_eq!(ids(&store), ids(&fx.host_store));
+        assert_eq!(
+            fx.receiver.sync_round(&rec.host_id).unwrap(),
+            SyncReport::default()
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        let told = told.0.load(std::sync::atomic::Ordering::SeqCst);
+        println!("50.000 beğeni: gönderme {up:?}, alma {down:?}, bildirim {told}");
+        assert!(told as u64 <= up.as_secs() / 4 + 3, "{told} bildirim");
     }
 
     #[test]

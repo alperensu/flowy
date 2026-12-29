@@ -73,6 +73,9 @@ pub type PresenceCallback = Arc<dyn Fn(&str) + Send + Sync>;
 /// settle before the catalog revision is recomputed.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(500);
+/// A sync round is over when its device was quiet this long; a long one is told this often.
+const SYNC_QUIET: Duration = Duration::from_millis(1200);
+const SYNC_TELL_EVERY: Duration = Duration::from_secs(5);
 /// A device that polled this recently is reachable for a command.
 const ONLINE_WITHIN: Duration = Duration::from_secs(45);
 /// The watcher only works while some device polled this recently.
@@ -192,6 +195,10 @@ struct Shared {
     /// applied: whoever looks at the library waits for the batch and its new stamp.
     last_stamp: Mutex<Option<u64>>,
     edit_handler: Mutex<Option<Arc<dyn LibraryEditHandler>>>,
+    /// Test aid: answers like a version without `/v2`.
+    no_v2: AtomicBool,
+    /// Record sync edits the desktop was not told about yet, by device ([`note_sync`]).
+    sync_edits: Mutex<HashMap<String, SyncEdits>>,
     on_presence: Mutex<Option<PresenceCallback>>,
     /// Wakes the library watcher at once.
     kick: Notify,
@@ -269,6 +276,8 @@ impl LanHost {
                 write_store,
                 last_stamp: Mutex::new(None),
                 edit_handler: Mutex::new(None),
+                no_v2: AtomicBool::new(false),
+                sync_edits: Mutex::default(),
                 on_presence: Mutex::new(None),
                 kick: Notify::new(),
                 cmd_session: uuid::Uuid::new_v4().to_string(),
@@ -292,6 +301,12 @@ impl LanHost {
 
     fn start_lock(&self) -> std::sync::MutexGuard<'_, ()> {
         self.start_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Test aid: every `/v2` route is unknown, as on an old version.
+    #[doc(hidden)]
+    pub fn refuse_v2_for_tests(&self, on: bool) {
+        self.shared.no_v2.store(on, Ordering::SeqCst);
     }
 
     /// Test aid: `pause` runs in the middle of every later `start` (slow disk or database).
@@ -1070,6 +1085,7 @@ async fn route(
         return pair(shared, peer, req).await;
     }
     let v2_method = match path.as_str() {
+        _ if shared.no_v2.load(Ordering::SeqCst) => None,
         "/v2/hello" | "/v2/events" => Some(Method::GET),
         "/v2/presence" | "/v2/remote" | "/v2/handoff" | "/v2/handoff/result"
         | "/v2/library/ops" | "/v2/sync" => Some(Method::POST),
@@ -1848,7 +1864,7 @@ async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String
             .body(HostBody::Guarded {
                 bytes: Some(Bytes::from(body)),
                 cancel: flag,
-                scope: (scope_epoch, epoch),
+                scopes: vec![(scope_epoch, epoch)],
             })
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),
@@ -2309,7 +2325,7 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
         .body(HostBody::Guarded {
             bytes: Some(Bytes::from(body)),
             cancel: fin.flag,
-            scope: (shared.perm_epoch.clone(), fin.epoch),
+            scopes: vec![(shared.perm_epoch.clone(), fin.epoch)],
         })
         .expect("static response")
 }
@@ -2460,15 +2476,20 @@ async fn sync_route(shared: Arc<Shared>, device: String, req: Request<Incoming>)
     {
         return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
     }
+    let sync_device = device.clone();
     let work = {
         let sh = shared.clone();
         tokio::task::spawn_blocking(move || {
-            // The answer carries the library: a permission that moves from here on cuts it.
-            let (flag, epoch) = {
+            // The answer carries the library: a permission or a shared folder that moves from
+            // here on cuts it.
+            let (flag, epochs) = {
                 let _gate = sh.gate.lock().unwrap_or_else(|e| e.into_inner());
                 (
                     device_flag(&sh, &device),
-                    sh.perm_epoch.load(Ordering::SeqCst),
+                    (
+                        sh.perm_epoch.load(Ordering::SeqCst),
+                        sh.scope_epoch.load(Ordering::SeqCst),
+                    ),
                 )
             };
             let env = OpEnv {
@@ -2480,32 +2501,92 @@ async fn sync_route(shared: Arc<Shared>, device: String, req: Request<Incoming>)
                 .sync_hub(&device, &sh.host_id, &body, &env)
                 .map_err(internal_err)?
                 .map_err(sync_error)?;
-            if changed_library(&out.summary) {
-                // Counted like a write of the desktop itself: the account revision moves.
-                observe_library(&sh);
-            }
-            after_ops(&sh, &out.summary);
             if !sh.cfg.admit_delay.is_zero() {
                 std::thread::sleep(sh.cfg.admit_delay);
             }
             let body = serde_json::to_vec(&out.response).map_err(internal_err)?;
-            Ok::<_, ApiErr>((body, flag, epoch))
+            Ok::<_, ApiErr>((body, flag, epochs, out.summary))
         })
         .await
     };
+    let work = work.map(|r| {
+        r.map(|(body, flag, epochs, summary)| {
+            note_sync(&shared, sync_device, summary);
+            (body, flag, epochs)
+        })
+    });
     match work {
-        Ok(Ok((body, flag, epoch))) => base_builder(StatusCode::OK)
+        Ok(Ok((body, flag, epochs))) => base_builder(StatusCode::OK)
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::CONTENT_LENGTH, body.len())
             .body(HostBody::Guarded {
                 bytes: Some(Bytes::from(body)),
                 cancel: flag,
-                scope: (shared.perm_epoch.clone(), epoch),
+                scopes: vec![
+                    (shared.perm_epoch.clone(), epochs.0),
+                    (shared.scope_epoch.clone(), epochs.1),
+                ],
             })
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),
         Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     }
+}
+
+/// What the record sync of one device changed since the desktop last heard of it.
+struct SyncEdits {
+    summary: LibraryEditSummary,
+    first: Instant,
+    last: Instant,
+}
+
+/// The follow-up work of a sync step (hashing the whole catalog, telling the desktop and every
+/// device) is done once per round, not once per step: when the device has been quiet for a
+/// moment, or at the latest every few seconds of a long round.
+fn note_sync(shared: &Arc<Shared>, device: String, summary: LibraryEditSummary) {
+    if !changed_library(&summary) && summary.deletions_held == 0 {
+        return;
+    }
+    let now = Instant::now();
+    {
+        let mut all = shared.sync_edits.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = all.get_mut(&device) {
+            e.last = now;
+            e.summary.likes_changed |= summary.likes_changed;
+            e.summary.deletions_held += summary.deletions_held;
+            return;
+        }
+        all.insert(
+            device.clone(),
+            SyncEdits {
+                summary,
+                first: now,
+                last: now,
+            },
+        );
+    }
+    let sh = shared.clone();
+    tokio::spawn(async move {
+        let summary = loop {
+            tokio::time::sleep(SYNC_QUIET / 2).await;
+            let mut all = sh.sync_edits.lock().unwrap_or_else(|e| e.into_inner());
+            let settled = all.get(&device).is_none_or(|e| {
+                e.last.elapsed() >= SYNC_QUIET || e.first.elapsed() >= SYNC_TELL_EVERY
+            });
+            if settled {
+                break all.remove(&device).map(|e| e.summary);
+            }
+        };
+        let Some(summary) = summary else { return };
+        let _ = tokio::task::spawn_blocking(move || {
+            if changed_library(&summary) {
+                // Counted like a write of the desktop itself: the account revision moves.
+                observe_library(&sh);
+            }
+            after_ops(&sh, &summary);
+        })
+        .await;
+    });
 }
 
 fn sync_error(e: SyncRefused) -> ApiErr {
@@ -2857,6 +2938,7 @@ async fn watch_library(shared: Arc<Shared>, mut shutdown: watch::Receiver<bool>)
         if !w.primed {
             w.changes = sh.store.lan_total_changes();
             w.stamp = sh.store.lan_library_stamp().ok();
+            let _ = sh.write_store.sync_release_private();
             // The first look after the host started counts as a change of the account.
             observe_library(sh);
             w.rev = current_revision(sh, true).ok();
@@ -2877,6 +2959,8 @@ async fn watch_library(shared: Arc<Shared>, mut shutdown: watch::Receiver<bool>)
         (w, check)
     }
     fn recompute(sh: &Shared, mut w: Watch) -> (Watch, Option<i64>) {
+        // Files that can be shared now (a folder, a drive that is back): their likes go out.
+        let _ = sh.write_store.sync_release_private();
         *sh.revision.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let Ok(rev) = current_revision(sh, true) else {
             return (w, None);
@@ -3334,7 +3418,7 @@ async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
             .body(HostBody::Guarded {
                 bytes: Some(Bytes::from(data)),
                 cancel: flag,
-                scope: (scope_epoch, epoch),
+                scopes: vec![(scope_epoch, epoch)],
             })
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),

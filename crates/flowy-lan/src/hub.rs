@@ -32,8 +32,9 @@ pub(crate) const POLLS_PER_MIN: usize = 300;
 pub(crate) const PRESENCE_PER_MIN: usize = 120;
 pub(crate) const OPS_BATCHES_PER_MIN: usize = 30;
 pub(crate) const OPS_PER_MIN: usize = 300;
-/// Record sync steps: a first merge of a large library is some dozens of them.
-pub(crate) const SYNCS_PER_MIN: usize = 240;
+/// Record sync steps: a first merge of a full library (50,000 likes) with long names is some
+/// hundreds of them, one right after the other.
+pub(crate) const SYNCS_PER_MIN: usize = 1200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RateKind {

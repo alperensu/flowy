@@ -161,10 +161,19 @@ pub struct SyncReport {
     pub merged_now: bool,
     /// Deletions of the computer that wait for the user's answer.
     pub held: usize,
+    /// The round broke off (network, refused) after it had already changed something: what is
+    /// above still counts, the rest is tried again later.
+    pub broke_off: bool,
+    /// The round was cut because it got too long; it goes on at once with the next one.
+    pub more: bool,
 }
 
-/// Steps of one round at most (a full library is some dozens).
-const MAX_SYNC_STEPS: usize = 400;
+/// Steps of one round at most: the host lock is free again after that ([`SyncReport::more`]).
+const MAX_SYNC_STEPS: usize = 2000;
+
+/// Written into the capabilities of a computer that has no `/v2` at all (updated back to an old
+/// version): not empty, so it is told apart from "never asked".
+const CAP_NONE: &str = "v1";
 
 /// Offline downloads in flight, by (host, track), with their "removed" flags.
 type DownloadMap = Arc<Mutex<HashMap<(String, String), Arc<AtomicBool>>>>;
@@ -918,7 +927,17 @@ impl LanReceiver {
     pub fn hello(&self, host_id: &str) -> Result<(HelloResponse, HelloOutcome), LanError> {
         let client = self.client(host_id)?;
         let client_id = self.store.lan_client_id(host_id).map_err(other)?;
-        let hello = client.hello_as(&client_id)?;
+        let hello = match client.hello_as(&client_id) {
+            Err(LanError::NotFound) => {
+                // The computer went back to a version without `/v2`: what it could do before no
+                // longer holds, and the likes come from its catalog again.
+                self.store
+                    .lan_host_caps_put(host_id, &[CAP_NONE.to_string()]);
+                self.store.sync_client_off(host_id).map_err(other)?;
+                return Err(LanError::NotFound);
+            }
+            r => r?,
+        };
         if hello.host_id != host_id {
             return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
         }
@@ -1209,25 +1228,50 @@ impl LanReceiver {
                 self.sync_left(host_id)
             };
         }
+        let mut report = SyncReport::default();
+        match self.sync_steps(host_id, &mut report) {
+            Ok(()) => Ok(report),
+            // What the finished steps did is committed: the caller must hear of it.
+            Err(_) if report != SyncReport::default() => {
+                report.broke_off = true;
+                Ok(report)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn sync_steps(&self, host_id: &str, report: &mut SyncReport) -> Result<(), LanError> {
         let env = flowy_store::OpEnv {
             valid_video_id: flowy_ytmusic::is_valid_video_id,
             video_thumbnails: flowy_ytmusic::video_thumbnails,
         };
         let client = self.client(host_id)?;
-        let mut report = SyncReport::default();
+        let mut left = false;
         for _ in 0..MAX_SYNC_STEPS {
             let Some(req) = self
                 .store
                 .sync_client_request(host_id, &env)
                 .map_err(other)?
             else {
-                return Ok(report);
+                return Ok(());
             };
+            report.changed |= req.changed;
+            report.held += req.held;
             let resp = match client.post_sync(&req.body) {
                 Ok(r) => r,
-                Err(LanError::NotFound) => return self.sync_left(host_id),
+                Err(LanError::NotFound) => {
+                    let mut caps = self.store.lan_host_caps(host_id);
+                    caps.retain(|c| c != CAP_SYNC_RECORDS);
+                    if caps.is_empty() {
+                        caps.push(CAP_NONE.to_string());
+                    }
+                    self.store.lan_host_caps_put(host_id, &caps);
+                    left = true;
+                    break;
+                }
                 Err(LanError::Refused(code)) if code == "sync_off" => {
-                    return self.sync_left(host_id);
+                    left = true;
+                    break;
                 }
                 Err(e) => return Err(e),
             };
@@ -1239,10 +1283,15 @@ impl LanReceiver {
             report.merged_now |= step.merged_now;
             report.held += step.held;
             if !step.again {
-                break;
+                return Ok(());
             }
         }
-        Ok(report)
+        if left {
+            report.changed |= self.sync_left(host_id)?.changed;
+        } else {
+            report.more = true;
+        }
+        Ok(())
     }
 
     /// The computer does not sync records (any more): its likes are shown from the mirror again.
