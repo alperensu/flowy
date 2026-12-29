@@ -864,7 +864,12 @@ pub(crate) mod tests {
                             ("popup", t.get_popup()),
                         ] {
                             // Anahtar ve onay kutusu dolgusu, kaydırıcı izi ve dolgusu.
-                            check(&format!("control-fill/{name}"), t.get_control_fill(), base, 3.);
+                            check(
+                                &format!("control-fill/{name}"),
+                                t.get_control_fill(),
+                                base,
+                                3.,
+                            );
                             check(
                                 &format!("control-track/{name}"),
                                 t.get_control_track(),
