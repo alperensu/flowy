@@ -178,12 +178,6 @@ pub(crate) fn kind(name: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.name == name)
 }
 
-/// `allow_sync` izninin bugün bir karşılığı var mı (yalnız ona bağlı bir tür). Yoksa arayüz izni
-/// sormaz: metni henüz eşitlenmeyen verileri vaat ederdi.
-pub fn sync_permission_matters() -> bool {
-    KINDS.iter().any(|k| k.needs == Needs::Sync)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Role {
     /// Bu cihaz, `host` kimlikli ev bilgisayarının istemcisi.
@@ -344,6 +338,18 @@ pub(crate) fn like_records_in(conn: &Connection, host_id: &str) -> anyhow::Resul
                             WHERE p.peer = ?1 AND p.merged = 1 AND h.account_home = 1)",
         )?
         .query_row([host_id], |r| r.get(0))?)
+}
+
+/// [`like_records_in`], hesap evi olan bilgisayar için (yoksa `false`).
+pub(crate) fn home_like_records_in(conn: &Connection) -> anyhow::Result<bool> {
+    let home: Option<String> = conn
+        .query_row(
+            "SELECT host_id FROM lan_hosts WHERE account_home = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    home.map_or(Ok(false), |h| like_records_in(conn, &h))
 }
 
 /// Kayıt modundaki evin aynasında beğeni tutulmaz (eski bir yanıt getirmiş olsa da).

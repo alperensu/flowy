@@ -122,7 +122,7 @@ pub use stats::{
 pub use sync::{
     BRAKE_LIMIT, ClientRequest, ClientStep, HubOutcome, MAX_AHEAD_SECS, MAX_SYNC_BODY,
     MAX_SYNC_RECORDS, SyncRecord, SyncRefused, SyncRejected, SyncRequest, SyncResponse, SyncSince,
-    SyncStatus, sync_permission_matters,
+    SyncStatus,
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};

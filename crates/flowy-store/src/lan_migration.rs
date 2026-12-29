@@ -247,17 +247,15 @@ impl Store {
         {
             return false;
         }
-        // (likes need no move where record sync carries them)
-        self.conn()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM liked)
-                        AND NOT EXISTS(SELECT 1 FROM sync_peer p JOIN lan_hosts h ON h.host_id = p.peer
-                                       WHERE p.merged = 1 AND h.account_home = 1)
-                     OR EXISTS(SELECT 1 FROM playlists)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(false)
+        let conn = self.conn();
+        // Likes need no move where record sync carries them.
+        let by_records = crate::sync::home_like_records_in(&conn).unwrap_or(false);
+        conn.query_row(
+            "SELECT (NOT ?1 AND EXISTS(SELECT 1 FROM liked)) OR EXISTS(SELECT 1 FROM playlists)",
+            [by_records],
+            |r| r.get(0),
+        )
+        .unwrap_or(false)
     }
 
     /// Like [`Store::lan_migration_due`], but a host the user answered "not now" for stays quiet
