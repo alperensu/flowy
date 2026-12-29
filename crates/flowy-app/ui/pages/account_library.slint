@@ -9,6 +9,8 @@ export global AccountState {
     in-out property <bool> signed-in;
     in-out property <bool> tv-signed-in;
     in-out property <bool> web-signed-in;
+    // Güvenli depoda silinemeyen bir şey kaldı: oturum yokken de çıkış yeniden denenebilir.
+    in-out property <bool> sign-out-pending;
     // Bu sistemde YouTube Music giriş penceresi var mı (yalnız Windows).
     in-out property <bool> web-available;
     in-out property <bool> web-signing-in;
@@ -277,6 +279,13 @@ export component AccountLibraryDialog inherits Rectangle {
                     text: AccountLibraryState.message;
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+
+                if AccountState.tv-signed-in && (AccountLibraryState.offer-web || AccountState.web-signing-in): Text {
+                    text: @tr("Kodla giriş yaptığın hesapla giriş yap.");
+                    color: Theme.text-2;
+                    font-size: Theme.fs-13;
                     wrap: word-wrap;
                 }
 

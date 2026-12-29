@@ -2784,6 +2784,10 @@ msgstr "Geçmişten liste oluştur"
 msgid "Giriş iptal ediliyor…"
 msgstr "Giriş iptal ediliyor…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Giriş kodu "
@@ -2871,6 +2875,10 @@ msgstr "Gizli oturumda gönderilmiyor"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Gizlilik"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Google hesabındaki erişim de kaldırılamadı."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."
@@ -3044,10 +3052,6 @@ msgstr "Güncelsin. Yüklü sürüm: {v}"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Günlük kayıt"
 msgstr "Günlük kayıt"
-
-#: crates/flowy-app/src/pages/account_library.rs
-msgid "Güvenli depodaki oturum silinemedi."
-msgstr "Güvenli depodaki oturum silinemedi."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
@@ -3328,6 +3332,10 @@ msgstr "Hesap bağlı değil"
 #: crates/flowy-app/ui/state.slint
 msgid "Hesaplanıyor…"
 msgstr "Hesaplanıyor…"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
+msgstr "Hesaplar farklı. Önceki oturum korundu. Aynı hesapla giriş yap."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
@@ -3898,6 +3906,10 @@ msgstr "Kodek"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kodla giriş"
 msgstr "Kodla giriş"
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Kodla giriş yaptığın hesapla giriş yap."
+msgstr "Kodla giriş yaptığın hesapla giriş yap."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-core/src/downloads.rs
 msgid "Koleksiyon çok büyük; en çok 5000 şarkı indirilebilir"
@@ -4741,8 +4753,20 @@ msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Oturum açıldığında Flowy’yi çalıştır."
 
 #: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+msgstr "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
+
+#: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Oturum kapandı. Önbellek temizlenemedi."
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturum kapatılamadı. Tekrar dene."
+msgstr "Oturum kapatılamadı. Tekrar dene."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum kapatılıyor…"
@@ -4771,6 +4795,10 @@ msgstr "Oturum yok ya da reddedildi. Yeniden bağlan; bekleyen dinlemeler korunu
 #: crates/flowy-app/ui/app.slint
 msgid "Oturumdan ayrıl"
 msgstr "Oturumdan ayrıl"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
+msgstr "Oturumun silindiği doğrulanamadı. Flowy’yi yeniden açınca oturum geri gelebilir."
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Oynat"
@@ -7858,6 +7886,10 @@ msgstr "Önbellek boyutu"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Önbellek temizlendi ({size})"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Önbellek temizlenemedi."
+msgstr "Önbellek temizlenemedi."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Önbelleğe alınınca görünür"

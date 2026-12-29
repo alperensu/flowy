@@ -1245,7 +1245,7 @@ impl PagesCtl {
         }
     }
 
-    fn ui(&self) -> Option<AppWindow> {
+    pub(super) fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
     }
 
