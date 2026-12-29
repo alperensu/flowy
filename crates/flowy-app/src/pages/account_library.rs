@@ -12,7 +12,7 @@ use std::time::Duration;
 use crossbeam_channel::Sender;
 use flowy_plugin_api::{ErrorKind, PlaylistSummary, ProviderError};
 use flowy_ytmusic::auth::{CommitGate, DeviceCode, validate_verification_url};
-use flowy_ytmusic::{AccountCaps, TvLibraryState};
+use flowy_ytmusic::{AccountCaps, TvLibraryState, YtMusic};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::oneshot;
 
@@ -97,6 +97,14 @@ impl CodeLoginTask {
             code: None,
         });
         (Self, rx)
+    }
+
+    /// Girişi bitirir. Dönüş: iptal istenmiş miydi. Sonuç, iptali bilmeyen yeni bir arayüze
+    /// gidebilir.
+    fn finish(self) -> bool {
+        code_login()
+            .as_ref()
+            .is_some_and(|login| login.stop.is_none())
     }
 }
 
@@ -551,54 +559,126 @@ fn sign_in(ui: &AppWindow) {
     state.set_message("".into());
     state.set_code_copied(false);
     state.set_signing_in(true);
-    let (task, mut stop) = CodeLoginTask::start();
+    let (task, stop) = CodeLoginTask::start();
     let yt = meta.yt.clone();
     meta.spawn(async move {
-        let started = tokio::select! {
-            biased;
-            _ = &mut stop => None,
-            result = yt.begin_login() => Some(result),
-        };
-        let result = match started {
-            None => None,
-            Some(Err(e)) => Some(login_issue(&e).unwrap_or_else(|| {
-                WebResult::Failed(account_error(e.kind, t("Giriş kodu alınamadı.")))
-            })),
-            Some(Ok(code)) => {
-                if let Some(login) = code_login().as_mut() {
-                    login.code = Some(code);
-                }
-                on_current_ui(|ui| show_code_login(&ui.global::<AccountState>()));
-                yt.finish_login_cancellable(async {
-                    let _ = stop.await;
-                })
-                .await
-                .err()
-                .map(tv_login_error)
-            }
-        };
+        let restored = |caps| on_current_ui(move |ui| show_restored(ui, caps));
+        let result = code_sign_in(&yt, stop, restored).await;
         let caps = yt.capabilities();
         // Bundan sonra kurulan arayüz sonucu yeteneklerden görür.
-        drop(task);
-        on_current_ui(move |ui| {
-            let state = ui.global::<AccountState>();
-            let cancelled = state.get_cancelling();
-            state.set_code("".into());
-            state.set_code_copied(false);
-            state.set_verification_url("".into());
-            set_caps(ui, caps);
-            state.set_message("".into());
-            state.set_signing_in(false);
-            state.set_cancelling(false);
-            match result {
-                Some(WebResult::SessionLost) => session_lost(&state),
-                Some(WebResult::Unconfirmed) => unconfirmed_session(&state),
-                Some(WebResult::Failed(message)) if !cancelled => state.set_message(message.into()),
-                None if state.get_tv_signed_in() => announce_sign_in(&state, cancelled),
-                _ => {}
-            }
-        });
+        let cancelled = task.finish();
+        on_current_ui(move |ui| finish_code_sign_in(ui, result, caps, cancelled));
     });
+}
+
+/// Kod girişinin arka plan işi. `None`: hata yok (giriş tamamlandı ya da vazgeçildi).
+async fn code_sign_in(
+    yt: &YtMusic,
+    mut stop: oneshot::Receiver<()>,
+    restored: impl FnOnce(AccountCaps),
+) -> Option<WebResult> {
+    let failed = |e: ProviderError| {
+        login_issue(&e)
+            .unwrap_or_else(|| WebResult::Failed(account_error(e.kind, t("Giriş kodu alınamadı."))))
+    };
+    let ready = tokio::select! {
+        biased;
+        _ = &mut stop => return None,
+        ready = reread_store(yt, restored) => ready,
+    };
+    match ready {
+        Err(e) => return Some(failed(e)),
+        // Depo okununca kod oturumu geri geldi: yeni kod istenmez.
+        Ok(caps) if caps.authenticated_playback => return Some(WebResult::Restored),
+        Ok(_) => {}
+    }
+    let started = tokio::select! {
+        biased;
+        _ = &mut stop => return None,
+        started = yt.begin_login() => started,
+    };
+    match started {
+        Err(e) => Some(failed(e)),
+        Ok(code) => {
+            if let Some(login) = code_login().as_mut() {
+                login.code = Some(code);
+            }
+            on_current_ui(|ui| show_code_login(&ui.global::<AccountState>()));
+            yt.finish_login_cancellable(async {
+                let _ = stop.await;
+            })
+            .await
+            .err()
+            .map(tv_login_error)
+        }
+    }
+}
+
+/// Kod girişinin sonucunu o an açık olan arayüze yazar. `was_cancelled`: arayüz yeniden
+/// kurulduysa iptali yalnız süren giriş kaydı bilir.
+fn finish_code_sign_in(
+    ui: &AppWindow,
+    result: Option<WebResult>,
+    caps: AccountCaps,
+    was_cancelled: bool,
+) {
+    let state = ui.global::<AccountState>();
+    let cancelled = was_cancelled || state.get_cancelling();
+    state.set_code("".into());
+    state.set_code_copied(false);
+    state.set_verification_url("".into());
+    set_caps(ui, caps);
+    state.set_message("".into());
+    state.set_signing_in(false);
+    state.set_cancelling(false);
+    match result {
+        Some(WebResult::SessionLost) => session_lost(&state),
+        Some(WebResult::Unconfirmed) => unconfirmed_session(&state),
+        Some(WebResult::Failed(message)) if !cancelled => state.set_message(message.into()),
+        None if state.get_tv_signed_in() => announce_sign_in(&state, cancelled),
+        _ => {}
+    }
+}
+
+/// Girişten önce güvenli depoyu denetler. Açılışta okunamayan oturum geri geldiyse `restored`
+/// onu bir kez arayüze verir. Dönüş: güncel yetenekler.
+async fn reread_store(
+    yt: &YtMusic,
+    restored: impl FnOnce(AccountCaps),
+) -> Result<AccountCaps, ProviderError> {
+    let accounts = |c: AccountCaps| (c.authenticated_playback, c.library);
+    let before = accounts(yt.capabilities());
+    yt.ready_to_sign_in().await?;
+    let caps = yt.capabilities();
+    if accounts(caps) != before {
+        restored(caps);
+    }
+    Ok(caps)
+}
+
+/// Geri gelen oturum yeni giriş değildir: aktarma önerilmez.
+fn show_restored(ui: &AppWindow, caps: AccountCaps) {
+    set_caps(ui, caps);
+    with_pages(|p| p.home_account_changed());
+}
+
+fn web_login_error(e: ProviderError) -> WebResult {
+    login_issue(&e).unwrap_or_else(|| {
+        WebResult::Failed(account_error(
+            e.kind,
+            t("Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."),
+        ))
+    })
+}
+
+/// Tarayıcı penceresinden önce: saklanamayacak bir giriş ya da zaten geri gelmiş kitaplık
+/// oturumu için pencere açılmaz (`Some`).
+async fn before_web_window(yt: &YtMusic, restored: impl FnOnce(AccountCaps)) -> Option<WebResult> {
+    match reread_store(yt, restored).await {
+        Err(e) => Some(web_login_error(e)),
+        Ok(caps) if caps.library => Some(WebResult::Restored),
+        Ok(_) => None,
+    }
 }
 
 fn login_issue(e: &ProviderError) -> Option<WebResult> {
@@ -650,19 +730,14 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
     let language = crate::i18n::active();
     let weak = ui.as_weak();
     let yt = meta.yt.clone();
+    let restored_ui = weak.clone();
     meta.spawn(async move {
-        let failed = |e: ProviderError| {
-            login_issue(&e).unwrap_or_else(|| {
-                WebResult::Failed(account_error(
-                    e.kind,
-                    t("Giriş tamamlanamadı. Tekrar dene ya da kodla giriş yap."),
-                ))
-            })
+        let restored = |caps| {
+            let _ = restored_ui.upgrade_in_event_loop(move |ui| show_restored(&ui, caps));
         };
-        // Saklanamayacak bir giriş için pencere açılmaz.
-        let result = match yt.ready_to_sign_in().await {
-            Err(e) => failed(e),
-            Ok(()) => {
+        let result = match before_web_window(&yt, restored).await {
+            Some(result) => result,
+            None => {
                 let (done, wait) = oneshot::channel();
                 // Kendi iş parçacığı: uygulama kapanırken beklenmez, süreç bitince pencere de
                 // kapanır.
@@ -675,7 +750,7 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
                     Outcome::Cookies(cookies) => {
                         match yt.import_cookie(cookies.as_text(), &gate).await {
                             Ok(()) => WebResult::SignedIn,
-                            Err(e) => failed(e),
+                            Err(e) => web_login_error(e),
                         }
                     }
                     Outcome::Cancelled => WebResult::Cancelled,
@@ -696,7 +771,7 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
                 WebResult::SignedIn => announce_sign_in(&state, cancelled),
                 WebResult::SessionLost => session_lost(&state),
                 WebResult::Unconfirmed => unconfirmed_session(&state),
-                WebResult::Cancelled => {}
+                WebResult::Cancelled | WebResult::Restored => {}
                 _ if cancelled => {}
                 WebResult::Failed(message) => {
                     state.set_message(message.into());
@@ -782,6 +857,8 @@ pub(super) fn show_session_lost(state: &AccountState) {
 
 enum WebResult {
     SignedIn,
+    /// Depo yeniden okununca eski oturum geri geldi; yeni giriş yapılmadı.
+    Restored,
     SessionLost,
     Unconfirmed,
     Cancelled,
@@ -1476,8 +1553,106 @@ mod tests {
         let third = build();
         assert!(third.global::<AccountState>().get_cancelling());
         assert!(third.global::<AccountState>().get_code().is_empty());
-        drop(task);
-        assert!(!build().global::<AccountState>().get_signing_in());
+        // Etkinlik, iptal edilen giriş biterken yeniden kurulur: iptali yeni arayüz bilmez.
+        let cancelled = task.finish();
+        assert!(cancelled);
+        let fourth = build();
+        let state = fourth.global::<AccountState>();
+        assert!(!state.get_signing_in() && !state.get_cancelling());
+        let offers = Rc::new(Cell::new(0));
+        let count = offers.clone();
+        state.on_signed_in_now(move || count.set(count.get() + 1));
+        let tv = AccountCaps {
+            authenticated_playback: true,
+            ..Default::default()
+        };
+        finish_code_sign_in(
+            &fourth,
+            Some(WebResult::Failed("süresi doldu")),
+            AccountCaps::default(),
+            cancelled,
+        );
+        assert!(state.get_message().is_empty());
+        finish_code_sign_in(&fourth, None, tv, cancelled);
+        assert_eq!(offers.get(), 0);
+        let (task, _stop) = CodeLoginTask::start();
+        assert!(!task.finish());
+    }
+
+    /// Açılışta okunamayan, sonra okunabilen anahtar deposu.
+    fn recovered_store(record: &str) -> (tempfile::TempDir, Arc<YtMusic>) {
+        // Parça girdileri dahil hiçbir çağrı gerçek anahtar deposuna gitmez.
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let entry = keyring::Entry::new("flowy-test", "oturum").unwrap();
+        entry.set_password(record).unwrap();
+        entry
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        let dir = tempfile::tempdir().unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+        (dir, yt)
+    }
+
+    const WEB_RECORD: &str =
+        r#"{"auth_cookie":{"cookie":"SAPISID=eski","session_index":"0","user_syncid":"123"}}"#;
+    const TV_RECORD: &str = r#"{"oauth_token":{"access_token":"a","refresh_token":"r","expires_at":"2030-01-01T00:00:00Z"}}"#;
+    #[tokio::test]
+    async fn a_recovered_key_store_is_shown_before_a_web_window() {
+        let shown = RefCell::new(Vec::new());
+        let show = |caps: AccountCaps| shown.borrow_mut().push(caps);
+
+        // Kitaplık oturumu geri geldi: pencere açılmaz.
+        let (_dir, yt) = recovered_store(WEB_RECORD);
+        assert!(matches!(
+            before_web_window(&yt, show).await,
+            Some(WebResult::Restored)
+        ));
+        assert!(shown.borrow().len() == 1 && shown.borrow()[0].library);
+
+        // Yalnız kod oturumu geri geldi: pencere açılır, ama arayüz bunu önceden bilir.
+        shown.borrow_mut().clear();
+        let (_dir, yt) = recovered_store(TV_RECORD);
+        assert!(before_web_window(&yt, show).await.is_none());
+        assert_eq!(*shown.borrow(), [TV_ONLY]);
+        // Değişiklik yoksa ana sayfa yeniden yenilenmez.
+        assert!(before_web_window(&yt, show).await.is_none());
+        assert_eq!(shown.borrow().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_recovered_key_store_ends_the_code_sign_in_without_a_new_code() {
+        let shown = Cell::new(0);
+        let (_dir, yt) = recovered_store(TV_RECORD);
+        let (_stop, rx) = oneshot::channel();
+        let result = code_sign_in(&yt, rx, |_| shown.set(shown.get() + 1)).await;
+        assert!(matches!(result, Some(WebResult::Restored)));
+        assert_eq!(shown.get(), 1);
+
+        // Yalnız web geri geldi ve kullanıcı o sırada vazgeçti: oturum yine gösterilir.
+        let (_dir, yt) = recovered_store(WEB_RECORD);
+        let (stop, rx) = oneshot::channel();
+        let mut stop = Some(stop);
+        let result = code_sign_in(&yt, rx, |caps: AccountCaps| {
+            assert!(caps.library);
+            shown.set(shown.get() + 1);
+            let _ = stop.take().map(|stop| stop.send(()));
+        })
+        .await;
+        assert!(result.is_none());
+        assert_eq!(shown.get(), 2);
+
+        // Geri gelen oturum yeni giriş sayılmaz.
+        let ui = window();
+        let state = ui.global::<AccountState>();
+        let offers = Rc::new(Cell::new(0));
+        let count = offers.clone();
+        state.on_signed_in_now(move || count.set(count.get() + 1));
+        finish_code_sign_in(&ui, Some(WebResult::Restored), TV_ONLY, false);
+        assert!(state.get_tv_signed_in() && state.get_message().is_empty());
+        assert_eq!(offers.get(), 0);
     }
 
     /// Kaydı silinemeyen oturum görünmez, ama çıkış düğmesi yeniden denemek için kalır.
