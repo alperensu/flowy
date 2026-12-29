@@ -283,6 +283,48 @@ fn first_result_is_delivered_before_slow_enrichment_ends_and_second_event_is_cac
 }
 
 #[test]
+fn restarting_a_track_joins_its_late_fetch_and_enrichment() {
+    let lyrics = ScriptedLyrics::new();
+    lyrics.set_words("a", Ok(Some(word_timed("a"))));
+    let first_gate = lyrics.gate_first("a");
+    let words_gate = lyrics.gate_words("a");
+    let r = rig_with(lyrics, FakeAudio::new(), Store::open_in_memory().unwrap());
+
+    r.play("a");
+    r.wait_event("first play", |e| matches!(e, CoreEvent::NowPlaying(_)));
+    r.wait_until("first fetch started", || {
+        r.lyrics.lyrics_calls_for("a") == 1
+    });
+    r.play("a");
+    r.wait_event("same-track restart", |e| {
+        matches!(e, CoreEvent::NowPlaying(_))
+    });
+    assert_eq!(r.lyrics.lyrics_calls_for("a"), 1);
+
+    let _ = first_gate.send(true);
+    r.wait_event(
+        "late first lyrics for restarted play",
+        |e| matches!(e, CoreEvent::Lyrics(Some(l)) if *l == line_only("a")),
+    );
+    r.wait_until("one enrichment started", || {
+        r.lyrics.word_calls_for("a") == 1
+    });
+    r.play("a");
+    r.wait_event("restart during enrichment", |e| {
+        matches!(e, CoreEvent::NowPlaying(_))
+    });
+    assert_eq!(r.lyrics.word_calls_for("a"), 1);
+
+    let _ = words_gate.send(true);
+    r.wait_event(
+        "enriched lyrics for current restart",
+        |e| matches!(e, CoreEvent::Lyrics(Some(l)) if *l == word_timed("a")),
+    );
+    assert_eq!(r.lyrics.lyrics_calls_for("a"), 1);
+    assert_eq!(r.lyrics.word_calls_for("a"), 1);
+}
+
+#[test]
 fn cached_line_only_lyrics_are_sent_immediately_and_enriched_when_online() {
     let store = Store::open_in_memory().unwrap();
     lyrics_cache::save(&store, &track("a"), Some(&line_only("a")));
@@ -432,6 +474,32 @@ fn offline_skips_enrichment_for_cached_line_only_lyrics() {
     );
     std::thread::sleep(Duration::from_millis(120));
     assert_eq!(r.lyrics.lyrics_calls_for("a"), 0);
+    assert_eq!(r.lyrics.word_calls_for("a"), 0);
+}
+
+#[test]
+fn becoming_offline_while_first_lyrics_are_pending_skips_enrichment() {
+    let lyrics = ScriptedLyrics::new();
+    let first_gate = lyrics.gate_first("a");
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::Network);
+    let r = rig_with(lyrics, audio, Store::open_in_memory().unwrap());
+
+    r.play("a");
+    r.wait_until("first lyrics request started", || {
+        r.lyrics.lyrics_calls_for("a") == 1
+    });
+    r.wait_event("offline detected during fetch", |e| {
+        matches!(e, CoreEvent::OfflineChanged(true))
+    });
+    assert!(r.handle.known_offline());
+
+    let _ = first_gate.send(true);
+    r.wait_event(
+        "late line-only lyrics",
+        |e| matches!(e, CoreEvent::Lyrics(Some(l)) if *l == line_only("a")),
+    );
+    std::thread::sleep(Duration::from_millis(100));
     assert_eq!(r.lyrics.word_calls_for("a"), 0);
 }
 

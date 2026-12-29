@@ -7140,8 +7140,18 @@ impl PagesCtl {
                 }
             }
             CoreEvent::Lyrics(l) => {
-                self.lyrics.on_event(l.clone());
-                self.apply_lyrics();
+                let defer = crate::lyric_card::should_defer_lyrics_update(
+                    crate::lyric_card::selection_or_sheet_open_for(&self.now_key),
+                    matches!(
+                        self.lyrics.view(),
+                        LyricsView::Synced(_) | LyricsView::Plain(_)
+                    ),
+                    l.is_some(),
+                );
+                if !defer {
+                    self.lyrics.on_event(l.clone());
+                    self.apply_lyrics();
+                }
             }
             CoreEvent::Position { ms, .. } => {
                 self.lyric_position = *ms;

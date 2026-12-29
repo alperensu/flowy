@@ -3,7 +3,8 @@
 mod words;
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use flowy_plugin_api::{
@@ -17,12 +18,17 @@ const ALLOWED_HOST: &str = "lrclib.net";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum accepted response body.
 const MAX_BODY: usize = 1024 * 1024;
+const RATE_LIMIT_DEFAULT: Duration = Duration::from_secs(5 * 60);
+const RATE_LIMIT_MIN: Duration = Duration::from_secs(60);
+const RATE_LIMIT_MAX: Duration = Duration::from_secs(60 * 60);
 
 pub struct LrcLib {
     client: reqwest::Client,
     base: Url,
     /// Set only by `with_base_url` (tests); relaxes the https/host lock.
     base_overridden: bool,
+    /// Monotonic pause for word-timing searches after LRCLib rate-limits the provider.
+    enrichment_paused_until: Mutex<Option<Instant>>,
 }
 
 impl Default for LrcLib {
@@ -58,6 +64,7 @@ impl LrcLib {
             client,
             base,
             base_overridden,
+            enrichment_paused_until: Mutex::new(None),
         }
     }
 
@@ -98,7 +105,26 @@ impl LrcLib {
         Ok(url)
     }
 
-    async fn fetch(&self, url: Url) -> ProviderResult<Option<Vec<u8>>> {
+    fn enrichment_pause(&self) -> Option<Duration> {
+        let now = Instant::now();
+        let mut until = self.enrichment_paused_until.lock().unwrap();
+        match *until {
+            Some(deadline) if deadline > now => Some(deadline.duration_since(now)),
+            Some(_) => {
+                *until = None;
+                None
+            }
+            None => None,
+        }
+    }
+
+    async fn fetch(&self, url: Url, enrichment: bool) -> ProviderResult<Option<Vec<u8>>> {
+        if enrichment && let Some(wait) = self.enrichment_pause() {
+            return Err(
+                ProviderError::new(ErrorKind::RateLimited, "çok fazla istek")
+                    .with_retry_after(Some(wait)),
+            );
+        }
         let mut resp = self.client.get(url).send().await.map_err(|e| {
             let kind = if e.is_timeout() {
                 ErrorKind::Timeout
@@ -112,10 +138,16 @@ impl LrcLib {
             return Ok(None);
         }
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(ProviderError::new(
-                ErrorKind::RateLimited,
-                "çok fazla istek",
-            ));
+            let wait = retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
+            let deadline = Instant::now() + wait;
+            let mut paused_until = self.enrichment_paused_until.lock().unwrap();
+            if paused_until.is_none_or(|current| deadline > current) {
+                *paused_until = Some(deadline);
+            }
+            return Err(
+                ProviderError::new(ErrorKind::RateLimited, "çok fazla istek")
+                    .with_retry_after(Some(wait)),
+            );
         }
         if !status.is_success() {
             return Err(ProviderError::new(
@@ -153,7 +185,7 @@ impl LrcLib {
         url.query_pairs_mut()
             .append_pair("track_name", &track.title)
             .append_pair("artist_name", &artist.name);
-        let Some(body) = self.fetch(url).await? else {
+        let Some(body) = self.fetch(url, true).await? else {
             return Ok(None);
         };
         let hits: Vec<Summary> = serde_json::from_slice(&body)
@@ -179,7 +211,7 @@ impl LrcLib {
             return Ok(None);
         };
         let url = self.endpoint(&format!("api/get/{}", hit.id))?;
-        let Some(body) = self.fetch(url).await? else {
+        let Some(body) = self.fetch(url, true).await? else {
             return Ok(None);
         };
         let response = decode(&body)?;
@@ -188,6 +220,86 @@ impl LrcLib {
             .filter(|lines| agrees(first, lines))
             .map(Lyrics::Synced))
     }
+}
+
+fn retry_after(value: Option<&reqwest::header::HeaderValue>) -> Duration {
+    value
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_retry_after)
+        .unwrap_or(RATE_LIMIT_DEFAULT)
+        .clamp(RATE_LIMIT_MIN, RATE_LIMIT_MAX)
+}
+
+fn parse_retry_after(value: &str) -> Option<Duration> {
+    if let Ok(seconds) = value.trim().parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let (weekday, date) = value.trim().split_once(", ")?;
+    if !matches!(
+        weekday,
+        "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"
+    ) {
+        return None;
+    }
+    let mut parts = date.split_ascii_whitespace();
+    let day = parts.next()?.parse::<u32>().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year = parts.next()?.parse::<i64>().ok()?;
+    if !(1601..=9999).contains(&year) {
+        return None;
+    }
+    let mut time = parts.next()?.split(':');
+    let hour = time.next()?.parse::<u32>().ok()?;
+    let minute = time.next()?.parse::<u32>().ok()?;
+    let second = time.next()?.parse::<u32>().ok()?;
+    if time.next().is_some() || parts.next()? != "GMT" || parts.next().is_some() {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day)?;
+    let target = i128::from(days) * 86_400
+        + i128::from(hour) * 3_600
+        + i128::from(minute) * 60
+        + i128::from(second);
+    let now = i128::from(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs());
+    Some(Duration::from_secs(target.saturating_sub(now).max(0) as u64))
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day == 0 || day > max_day {
+        return None;
+    }
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let shifted_month = i64::from(month) + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    Some(era * 146_097 + day_of_era - 719_468)
 }
 
 fn identity(s: &str) -> String {
@@ -497,7 +609,7 @@ impl LyricsProvider for LrcLib {
     }
 
     async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
-        let Some(body) = self.fetch(self.request_url(track)?).await? else {
+        let Some(body) = self.fetch(self.request_url(track)?, false).await? else {
             return Ok(None);
         };
         Ok(decode(&body)?.lyrics())
