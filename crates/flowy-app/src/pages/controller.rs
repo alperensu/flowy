@@ -1959,7 +1959,7 @@ impl PagesCtl {
         }
         let same = route == self.route;
         if self.route.0 == Page::Artist {
-            self.artist_leave(same);
+            self.artist_leave(same, view);
         }
         let prev = std::mem::replace(&mut self.route, route.clone());
         if !same {

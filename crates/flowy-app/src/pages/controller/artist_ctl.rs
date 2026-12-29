@@ -34,14 +34,13 @@ const REMEMBERED: usize = 12;
 #[derive(Debug, Clone, Default)]
 struct Place {
     main_y: f32,
-    disco_y: f32,
+    disco: Return,
     liked_y: f32,
     expanded: bool,
     preview: i32,
     filter: i32,
     sort: i32,
     query: SharedString,
-    disco_at: Option<Spot>,
 }
 
 /// Listede ekranın üstündeki yayın ve onun içinde ne kadar inildiği. Liste yeniden kurulurken
@@ -53,7 +52,7 @@ struct Spot {
 }
 
 /// Geri dönüşte yeri konacak kaydırma: liste daha gelmemiş olabilir.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Return {
     y: f32,
     at: Option<Spot>,
@@ -126,15 +125,29 @@ impl ArtistCtl {
         }
     }
 
-    /// Görünen ilk yayın.
-    fn spot(&self) -> Option<Spot> {
-        let Layout { order, tops, .. } = &self.layout;
-        let i = tops.partition_point(|&t| t <= self.y).checked_sub(1)?;
-        let release = &self.disc.releases[*order.get(i)?];
-        Some(Spot {
-            id: release.id.clone(),
-            down: self.y - tops[i],
-        })
+    /// Piksel ve yayın aynı konumdan alınır. Pencere 80 px'de bir güncellense de
+    /// kaydırma her değişimde bildirilir.
+    fn position(layout: &Layout, releases: &[AlbumSummary], y: f32) -> Return {
+        let Layout { order, tops, .. } = layout;
+        let at = tops[..order.len()]
+            .partition_point(|&t| t <= y)
+            .checked_sub(1)
+            .map(|i| Spot {
+                id: releases[order[i]].id.clone(),
+                down: y - tops[i],
+            });
+        Return { y, at }
+    }
+
+    /// Büyüyen pencerenin alt sınırda yaptığı kırpma, kullanıcı kaydırması sayılmaz.
+    fn observe(&mut self, y: f32, h: f32) {
+        let y = y.max(0.0);
+        let clipped = h > self.h && y < self.y && self.y - y <= h - self.h + 1.0;
+        if !clipped && (y - self.y).abs() > 1.0 {
+            self.returning = None;
+        }
+        self.y = y;
+        self.h = h;
     }
 
     /// Dönülecek yer şimdiki dizilişte nerede; `true`: yerine konabildi.
@@ -222,18 +235,28 @@ impl PagesCtl {
     // --- Giriş, çıkış, yer ---
 
     /// Rota değişiyor: kalınan yer saklanır, yarım kalan şarkı istekleri bırakılır.
-    pub(super) fn artist_leave(&mut self, same_artist: bool) {
+    pub(super) fn artist_leave(&mut self, same_artist: bool, view: ArtistView) {
+        if same_artist && view == self.artist.view {
+            return;
+        }
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DiscoState>();
-        // Liste gelmeden yeniden çıkılırsa dönülecek yer kaybolmaz.
-        let back = self.artist.returning.take().unwrap_or_else(|| Return {
-            y: d.get_disco_y(),
-            at: self.artist.spot(),
-        });
+        let a = &mut self.artist;
+        // Ana sayfa ve beğenilenler diskografinin yerini değiştirmez.
+        let disco = if a.view == ArtistView::Discography {
+            a.returning.take().unwrap_or_else(|| {
+                ArtistCtl::position(&a.layout, &a.disc.releases, d.get_disco_y().max(0.0))
+            })
+        } else {
+            a.places
+                .iter()
+                .find(|(k, _)| *k == a.id)
+                .map(|(_, p)| p.disco.clone())
+                .unwrap_or_default()
+        };
         let place = Place {
             main_y: d.get_main_y(),
-            disco_y: back.y,
-            disco_at: back.at,
+            disco,
             liked_y: d.get_liked_y(),
             expanded: d.get_expanded(),
             preview: d.get_preview_filter(),
@@ -241,7 +264,6 @@ impl PagesCtl {
             sort: d.get_sort(),
             query: d.get_query(),
         };
-        let a = &mut self.artist;
         let id = a.id.clone();
         a.places.retain(|(k, _)| *k != id);
         a.places.push_back((id, place));
@@ -323,8 +345,7 @@ impl PagesCtl {
                     place.filter = place.preview;
                     place.sort = 0;
                     place.query = SharedString::new();
-                    place.disco_y = 0.0;
-                    place.disco_at = None;
+                    place.disco = Return::default();
                 }
                 ArtistView::Liked => place.liked_y = 0.0,
             }
@@ -338,18 +359,15 @@ impl PagesCtl {
         d.set_sort(place.sort);
         d.set_query(place.query);
         d.set_main_y(place.main_y);
-        d.set_disco_y(place.disco_y);
-        d.set_disco_target(place.disco_y);
+        d.set_disco_y(place.disco.y);
+        d.set_disco_target(place.disco.y);
         d.set_liked_y(place.liked_y);
         d.set_view(view.index());
         d.set_restore_seq(d.get_restore_seq().wrapping_add(1));
         self.artist.view = view;
-        self.artist.y = place.disco_y;
+        self.artist.y = place.disco.y;
         self.artist.returning =
-            (view == ArtistView::Discography && place.disco_y > 0.0).then_some(Return {
-                y: place.disco_y,
-                at: place.disco_at,
-            });
+            (view == ArtistView::Discography && place.disco.y > 0.0).then_some(place.disco);
         self.artist_publish();
         self.artist_rearrange(false);
         if !opened {
@@ -776,31 +794,36 @@ impl PagesCtl {
             layout,
         }) = before
         {
-            // Liste yerini yalnız 80 pikselde bir bildirir: aradaki kaydırma geri alınmasın.
-            // (Liste boşken konum sıfıra kırpılır, o sayılmaz.)
+            // Pencere 80 px'de bir yenilenir. Boş listenin sıfırı kalınan yer sayılmaz.
             if !layout.order.is_empty() {
                 placed = true;
-                let y = d.get_disco_y().max(0.0);
-                if (y - a.y).abs() > 1.0 {
-                    a.returning = None;
-                }
-                a.y = y;
+                // Liste henüz kurulmadıysa yükseklik bilinmez.
+                let h = d.get_disco_h();
+                a.observe(d.get_disco_y(), if h > 0.0 { h } else { a.h });
+                to = a.y;
             }
             same = layout.order == order
                 && order
                     .iter()
                     .all(|&i| old.get(i).is_some_and(|r| *r == a.disc.releases[i]));
-            let ids = |order: &[usize], rel: &[AlbumSummary]| -> Vec<String> {
-                order.iter().map(|&i| rel[i].id.clone()).collect()
-            };
-            let y = anchor_y(
-                &ids(&layout.order, &old),
-                &layout.tops,
-                &ids(&order, &a.disc.releases),
-                &tops,
-                a.y,
-            );
-            to = y;
+            if placed && a.y > 0.0 && a.returning.is_none() {
+                if !same && a.fresh && a.disc.next.is_some() {
+                    // Yenilemede görünen yayın sonraki sayfada olabilir. Geri dönüşteki
+                    // gibi, bulunana kadar aynı yayın ve satır içi konum beklenir.
+                    a.returning = Some(ArtistCtl::position(&layout, &old, a.y));
+                } else {
+                    let ids = |order: &[usize], rel: &[AlbumSummary]| -> Vec<String> {
+                        order.iter().map(|&i| rel[i].id.clone()).collect()
+                    };
+                    to = anchor_y(
+                        &ids(&layout.order, &old),
+                        &layout.tops,
+                        &ids(&order, &a.disc.releases),
+                        &tops,
+                        a.y,
+                    );
+                }
+            }
             if same {
                 a.layout.items = layout.items;
                 a.layout.range = layout.range;
@@ -839,14 +862,11 @@ impl PagesCtl {
     /// Görünür aralık: `y` kaydırma, `h` görünür yükseklik.
     fn artist_viewport(&mut self, y: f32, h: f32) {
         let a = &mut self.artist;
-        a.h = h;
         // Liste daha gelmedi: boş sayfanın sıfırı kalınan yerin yerine geçmez.
-        if !a.layout.order.is_empty() {
-            let y = y.max(0.0);
-            if (y - a.y).abs() > 1.0 {
-                a.returning = None;
-            }
-            a.y = y;
+        if a.layout.order.is_empty() {
+            a.h = h;
+        } else {
+            a.observe(y, h);
         }
         self.artist_window(false);
     }

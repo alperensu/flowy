@@ -1,4 +1,4 @@
-import { AutoFlickable, ListView } from "../components/autoscroll.slint";
+import { AutoFlickable, AutoScroll, ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
 import { AppState, CardItem, DetailState, MenuState, OptionSheet, Page, Pages, TrackRow } from "../state.slint";
 import { ActionButton, ArtCard, EmptyState, SkeletonBar, SkeletonCard, TextField, TrackTableRow } from "../components/page_parts.slint";
@@ -36,6 +36,8 @@ export global DiscoState {
     // Sayfaların kaydırma konumları. Rust değeri yazıp `restore-seq`i artırınca liste oraya gider.
     in-out property <length> main-y;
     in-out property <length> disco-y;
+    // `disco-y` yazıldığı andaki görünür yükseklik: büyüyen pencerenin kırpması ayırt edilir.
+    in-out property <length> disco-h;
     in-out property <length> liked-y;
     // Rust'ın istediği diskografi konumu. `disco-y` yalnız bildirimdir: içerik kısalınca liste onu
     // kendiliğinden kırpabilir, istenen konum bundan etkilenmemeli.
@@ -414,22 +416,28 @@ export component DiscographyPage inherits Rectangle {
         public function to-top() {
             self.content-y = 0px;
             DiscoState.disco-target = 0px;
-            DiscoState.disco-y = 0px;
             self.tell();
         }
         function tell() {
-            DiscoState.viewport(-self.content-y, self.height);
+            DiscoState.disco-y = -self.content-y;
+            DiscoState.disco-h = self.height;
+            DiscoState.viewport(DiscoState.disco-y, self.height);
         }
         function restore() {
-            self.content-y = -DiscoState.disco-target;
-            DiscoState.disco-y = DiscoState.disco-target;
+            self.content-y = AutoScroll.clamp-y(-DiscoState.disco-target, self.height, self.content-height);
             self.tell();
         }
         // Pencere her karede değil, 80 px'de bir güncellenir (pay zaten kurulu).
         property <int> step: floor(-self.content-y / 80px);
         changed step => { self.tell(); }
-        changed content-y => { DiscoState.disco-y = -self.content-y; }
-        changed height => { self.tell(); }
+        changed content-y => {
+            DiscoState.disco-y = -self.content-y;
+            DiscoState.disco-h = self.height;
+        }
+        changed height => {
+            self.content-y = AutoScroll.clamp-y(self.content-y, self.height, self.content-height);
+            self.tell();
+        }
         property <int> restore-seq: DiscoState.restore-seq;
         changed restore-seq => { self.restore(); }
         init => { self.restore(); }

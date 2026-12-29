@@ -18,10 +18,8 @@ struct Rig {
     _jobs: crossbeam_channel::Receiver<crate::StoreJob>,
     /// `connect` ile kurulan, hiç sürülmeyen çalışma zamanı.
     _net: Option<(tokio::runtime::Runtime, tempfile::TempDir)>,
-    /// Listenin bildirdiği kaydırmalar; `run` uygulamadaki gibi işler.
-    told: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
-    /// Sayfa ızgara ölçülerini bildirdi (`measured`).
-    measured: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Listenin bildirimleri, geliş sırasıyla (`None`: ızgara ölçüleri); `run` işler.
+    told: std::rc::Rc<std::cell::RefCell<Vec<Option<f32>>>>,
 }
 
 fn release(i: usize, year: u16, kind: AlbumKind) -> AlbumSummary {
@@ -108,21 +106,19 @@ impl Rig {
         let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
         // Ağ istemcisi yok; şarkı istekleri depoya düşer ve yanıtları elle verilir.
         p.dl.offline = true;
-        let told = std::rc::Rc::<std::cell::RefCell<Vec<(f32, f32)>>>::default();
+        let told = std::rc::Rc::<std::cell::RefCell<Vec<Option<f32>>>>::default();
         let tell = told.clone();
         ui.global::<DiscoState>()
-            .on_viewport(move |y, h| tell.borrow_mut().push((y, h)));
-        let measured = std::rc::Rc::new(std::cell::Cell::new(false));
-        let tell = measured.clone();
+            .on_viewport(move |_, h| tell.borrow_mut().push(Some(h)));
+        let tell = told.clone();
         ui.global::<DiscoState>()
-            .on_measured(move || tell.set(true));
+            .on_measured(move || tell.borrow_mut().push(None));
         let mut r = Rig {
             ui,
             p,
             _jobs: jobs,
             _net: None,
             told,
-            measured,
         };
         r.go(ID, false);
         r
@@ -208,12 +204,17 @@ impl Rig {
     fn run(&mut self) {
         for _ in 0..8 {
             mock_elapsed_time(Duration::from_millis(60));
-            if self.measured.take() {
-                self.p.artist_rearrange(true);
-            }
             let told: Vec<_> = self.told.borrow_mut().drain(..).collect();
-            for (y, h) in told {
-                self.p.artist_viewport(y, h);
+            for told in told {
+                match told {
+                    // Uygulamada bildirim anında işlenir: araya giren dizilişin yazdığı
+                    // konum eski değerle ezilmez.
+                    Some(h) => {
+                        let y = self.d().get_disco_y();
+                        self.p.artist_viewport(y, h);
+                    }
+                    None => self.p.artist_rearrange(true),
+                }
             }
         }
     }
@@ -1355,4 +1356,163 @@ fn a_new_column_count_with_the_same_card_size_is_measured() {
     r.run();
     assert_eq!(r.d().get_cell_h(), cell);
     assert_eq!((r.d().get_cols(), r.d().get_content_h()), (4, 30.0 * cell));
+}
+
+fn saved_grid(phone: bool) -> Rig {
+    let mut r = Rig::open(phone);
+    r.saved(page(0, 120, None).releases);
+    r.shelves();
+    r.d().set_grid(true);
+    r.view(ArtistView::Discography, false);
+    r.run();
+    r
+}
+
+#[test]
+fn back_keeps_the_pixels_between_grid_notifications_on_the_desktop() {
+    back_between_grid_notifications(false);
+}
+
+#[test]
+fn back_keeps_the_pixels_between_grid_notifications_on_the_phone() {
+    back_between_grid_notifications(true);
+}
+
+fn back_between_grid_notifications(phone: bool) {
+    let mut r = saved_grid(phone);
+    r.wheel(3040.0);
+    r.wheel(70.0);
+    let seen = r.on_screen();
+    assert_eq!(r.d().get_disco_y(), 3110.0);
+    assert_eq!(r.p.artist.y, 3040.0);
+    r.go("UCbaska", false);
+    r.run();
+    r.view(ArtistView::Discography, true);
+    r.run();
+    r.saved(page(0, 120, None).releases);
+    assert_eq!(r.d().get_disco_y(), 3110.0);
+    assert_eq!(r.on_screen(), seen);
+}
+
+#[test]
+fn a_clipped_restore_reports_the_visible_position() {
+    let mut r = saved_grid(false);
+    r.d().set_disco_target(50000.0);
+    r.d().set_restore_seq(r.d().get_restore_seq() + 1);
+    r.run();
+    let end = r.d().get_content_h() + 80.0 - r.p.artist.h;
+    assert_eq!(r.d().get_disco_y(), end);
+    assert_eq!(r.p.artist.y, end);
+    assert_eq!(r.d().get_disco_target(), 50000.0);
+}
+
+#[test]
+fn reconnecting_on_the_same_discography_keeps_the_pending_return() {
+    let (mut r, seen) = leave_and_come_back(false, true);
+    r.connect();
+    assert!(r.p.artist.returning.is_some());
+    r.releases(true, Ok(page(0, 120, None)));
+    r.run();
+    assert_eq!(r.on_screen(), seen);
+}
+
+#[test]
+fn a_refresh_follows_the_visible_release_across_pages_and_resize() {
+    let mut r = saved_grid(false);
+    let y = 27.0 * r.d().get_cell_h() + 30.0;
+    r.wheel(y);
+    let seen = r.on_screen();
+    let h = r.p.artist.h;
+    r.releases(true, Ok(page(0, 100, Some("2"))));
+    r.run();
+    assert!(r.p.artist.returning.is_some());
+    assert!(r.p.artist.wants_more(false));
+    r.ui.window().set_size(LogicalSize::new(1280.0, 1181.0));
+    r.run();
+    assert!(r.p.artist.h > h);
+    assert!(r.d().get_disco_y() < 25.0 * r.d().get_cell_h() - h);
+    assert!(r.p.artist.returning.is_some());
+    r.releases(false, Ok(page(100, 20, None)));
+    r.run();
+    assert_eq!(r.d().get_disco_y(), y);
+    assert!(r.on_screen().starts_with(&seen));
+    assert!(r.p.artist.returning.is_none());
+}
+
+/// Dönülecek yayın sonraki sayfadayken pencere büyür: alt sınırdaki kırpma kaydırma sayılmaz.
+fn pending_return_survives_a_resize(phone: bool, grid: bool, size: LogicalSize) {
+    let (mut r, seen) = leave_and_come_back(phone, grid);
+    r.saved(page(0, 120, None).releases);
+    assert_eq!(r.on_screen(), seen);
+    let y = r.d().get_disco_y();
+    let id = seen[0].0.clone();
+    r.go("UCbaska", false);
+    r.run();
+    r.view(ArtistView::Discography, true);
+    r.run();
+    // Kayıtlı liste kalınan yerden kısa: liste sona yaslanır.
+    let back = r.p.artist.returning.clone().unwrap();
+    let short = if grid { 40 } else { 6 };
+    r.releases(true, Ok(page(0, short, Some("2"))));
+    r.run();
+    assert!(r.p.artist.returning.is_some());
+    assert!(r.d().get_disco_y() > 0.0 && r.d().get_disco_y() < back.y);
+    r.ui.window().set_size(size);
+    r.run();
+    assert!(r.p.artist.returning.is_some(), "kimse kaydırmadı");
+    r.releases(false, Ok(page(short, 120 - short, None)));
+    r.run();
+    if !grid {
+        assert_eq!(r.d().get_disco_y(), y);
+    }
+    assert!(r.on_screen().iter().any(|(n, _)| *n == id), "{id}");
+}
+
+#[test]
+fn a_pending_return_survives_a_taller_window() {
+    pending_return_survives_a_resize(false, false, LogicalSize::new(1280.0, 1181.0));
+}
+
+#[test]
+fn a_pending_return_survives_a_maximized_window_in_the_grid() {
+    pending_return_survives_a_resize(false, true, LogicalSize::new(1920.0, 1181.0));
+}
+
+#[test]
+fn a_pending_return_survives_a_taller_phone_screen() {
+    pending_return_survives_a_resize(true, false, LogicalSize::new(390.0, 1194.0));
+}
+
+#[test]
+fn scrolling_while_waiting_for_a_later_page_cancels_the_return() {
+    let mut r = saved_grid(false);
+    r.wheel(27.0 * r.d().get_cell_h());
+    r.releases(true, Ok(page(0, 100, Some("2"))));
+    r.run();
+    assert!(r.p.artist.returning.is_some());
+    r.wheel(-20.0);
+    let y = r.d().get_disco_y();
+    r.releases(false, Ok(page(100, 20, None)));
+    r.run();
+    assert_eq!(r.d().get_disco_y(), y);
+    assert!(r.p.artist.returning.is_none());
+}
+
+#[test]
+fn two_steps_back_through_the_artist_keep_the_release_anchor() {
+    let mut r = saved_grid(false);
+    r.wheel(10.0 * r.d().get_cell_h());
+    let top = r.top_of("Yayın 043");
+    r.view(ArtistView::Main, false);
+    r.go("UCbaska", false);
+    r.view(ArtistView::Main, true);
+    r.run();
+    r.view(ArtistView::Discography, true);
+    r.run();
+    let back = r.p.artist.returning.as_ref().unwrap();
+    assert_eq!(back.at.as_ref().unwrap().id, "MPREb43");
+    let mut now = vec![release(500, 2027, AlbumKind::Single)];
+    now.extend(page(0, 120, None).releases);
+    r.saved(now);
+    assert_eq!(r.top_of("Yayın 043"), top);
 }
