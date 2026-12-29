@@ -1740,6 +1740,10 @@ msgid "Cihazlarımdan"
 msgstr "自分のデバイスから"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
+msgstr "デバイスのアクセス権を削除できませんでした。もう一度お試しください。"
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırıldı."
 msgstr "デバイスのアクセス権を取り消しました。"
 
@@ -2491,6 +2495,10 @@ msgstr "一致する曲がありません"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Eşleşme karekodu"
 msgstr "ペアリング用 QR コード"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "誤ったコードが5回入力されたため、ペアリングコードを閉じました。もう一度試すには新しいコードを作成してください。"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
@@ -4913,12 +4921,8 @@ msgid "Paylaşım dosyasını seç"
 msgstr "共有ファイルを選択"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
-msgstr "保存済みのネットワークアドレス（{addr}）がこのコンピューターに存在しないため、共有はオフになっています。再開するにはネットワークを選んでください。"
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
-msgstr "{addr} で共有を開始できませんでした。共有をもう一度有効にしてください。"
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "共有はオフになりましたが、この設定を保存できませんでした。Flowyを再起動すると共有が再開される可能性があります。もう一度スイッチをオンにしてからオフにしてください。"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"

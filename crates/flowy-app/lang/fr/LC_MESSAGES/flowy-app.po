@@ -1750,6 +1750,10 @@ msgid "Cihazlarımdan"
 msgstr "Depuis mes appareils"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
+msgstr "Impossible de retirer l’accès de l’appareil. Réessayez."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırıldı."
 msgstr "L’accès de l’appareil a été retiré."
 
@@ -2502,6 +2506,10 @@ msgstr "Aucun titre correspondant"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Eşleşme karekodu"
 msgstr "Code QR d’association"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "Le code d’association a été fermé après 5 codes erronés. Créez un nouveau code pour réessayer."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
@@ -4928,12 +4936,8 @@ msgid "Paylaşım dosyasını seç"
 msgstr "Choisir un fichier de partage"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
-msgstr "Partage désactivé : l’adresse réseau enregistrée ({addr}) n’est plus disponible sur cet ordinateur. Choisissez un réseau pour réactiver le partage."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
-msgstr "Impossible de démarrer le partage sur {addr}. Réessayez de l’activer."
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "Le partage est désactivé, mais ce choix n’a pas pu être enregistré : il pourrait reprendre à la réouverture de Flowy. Activez puis désactivez à nouveau l’interrupteur."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"

@@ -204,6 +204,10 @@ impl PagesCtl {
 
     /// Sıralama çipleri: sıra bellekte yeniden kurulur, kayda gerek yok.
     pub(super) fn change_local_library_sort(&mut self, index: i32, descending: bool) {
+        // Sayfa gösterilemediyse geç gelen seçim eski satırları geri getirmez.
+        if !self.detail_is_shown(self.route.0, &self.route.1) {
+            return;
+        }
         let Some(view) = self.local_lib.as_mut() else {
             return;
         };

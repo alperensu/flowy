@@ -1760,6 +1760,10 @@ msgid "Cihazlarımdan"
 msgstr "С моих устройств"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
+msgstr "Не удалось отозвать доступ устройства. Попробуйте ещё раз."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırıldı."
 msgstr "Доступ для устройства отозван."
 
@@ -2513,6 +2517,10 @@ msgstr "Нет подходящих треков"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Eşleşme karekodu"
 msgstr "QR-код для привязки"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "Код сопряжения закрыт после 5 неверных вводов. Создайте новый код, чтобы попробовать снова."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
@@ -4943,12 +4951,8 @@ msgid "Paylaşım dosyasını seç"
 msgstr "Выбрать файл для обмена"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
-msgstr "Общий доступ выключен: сохранённый сетевой адрес ({addr}) больше недоступен на этом компьютере. Выберите сеть, чтобы снова включить общий доступ."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
-msgstr "Не удалось включить общий доступ по адресу {addr}. Попробуйте включить его снова."
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "Общий доступ выключен, но выбор не удалось сохранить: он может снова включиться при следующем запуске Flowy. Включите и выключите переключатель ещё раз."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"

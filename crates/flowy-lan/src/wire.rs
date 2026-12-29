@@ -22,6 +22,9 @@ pub const MAX_PAGE: usize = 200;
 pub const DEFAULT_PAGE: usize = 100;
 /// Listener limits.
 pub const MAX_CONNECTIONS: usize = 16;
+/// Of those, at most this many from one address: one peer cannot take the whole pool, and a
+/// phone's burst (long poll, two streams, parallel covers) still fits.
+pub const MAX_CONNECTIONS_PER_IP: usize = 12;
 pub const MAX_STREAMS: usize = 4;
 pub const MAX_STREAMS_PER_DEVICE: usize = 2;
 pub const MAX_HEADER_BYTES: usize = 16 * 1024;
