@@ -1994,6 +1994,7 @@ mod tests {
         assert!(yt.secrets.refresh().is_empty());
 
         // Depo düzelince giriş de yeniden siler: önce çıkış gerekmez.
+        web_login(&yt, "eski").await.unwrap();
         refuse(true);
         assert_eq!(yt.logout().await.unwrap_err().message, SESSION_UNCONFIRMED);
         refuse(false);
