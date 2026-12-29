@@ -46,6 +46,8 @@ pub mod reports;
 pub mod restart;
 mod selection;
 pub mod session_cover;
+#[cfg(feature = "theme-preview")]
+mod theme_fonts;
 pub mod titlebar;
 mod transfer;
 pub mod update;

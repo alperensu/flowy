@@ -113,9 +113,9 @@ component PresetCard inherits Rectangle {
             spacing: Theme.sp-8;
             Text {
                 text: root.title;
-                font-family: Theme.font-display;
-                font-size: Theme.fs-15;
-                font-weight: 600;
+                font-family: Theme.font-heading;
+                font-size: Theme.heading-size(Theme.fs-15);
+                font-weight: Theme.heading-weight(600);
                 color: Theme.text;
                 overflow: elide;
                 horizontal-stretch: 1;
@@ -191,7 +191,7 @@ component NavItem inherits Rectangle {
         width: parent.width - 20px;
         text: root.text;
         font-size: Theme.fs-13;
-        font-weight: root.selected ? 600 : 400;
+        font-weight: root.selected ? Theme.w-strong : Theme.w-text;
         color: root.selected ? Theme.text : Theme.text-2;
         animate color { duration: Motion.fast; easing: Motion.ease; }
         vertical-alignment: center;
@@ -242,13 +242,13 @@ component WideRow inherits Rectangle {
             if root.eyebrow != "": Text {
                 text: root.eyebrow;
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.accent;
             }
             Text {
                 text: root.label;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 wrap: word-wrap;
             }
@@ -290,7 +290,7 @@ component PresetGrid inherits Rectangle {
             x: 8px;
             text: name;
             font-size: Theme.fs-13;
-            font-weight: parent.on ? 600 : 400;
+            font-weight: parent.on ? Theme.w-strong : Theme.w-text;
             color: parent.on ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -448,9 +448,9 @@ component AccountBlock inherits VerticalLayout {
     }
     if !Phone.active: Text {
         text: @tr("Hesap");
-        font-family: Theme.font-display;
-        font-size: Theme.fs-20;
-        font-weight: 600;
+        font-family: Theme.font-heading;
+        font-size: Theme.heading-size(Theme.fs-20);
+        font-weight: Theme.heading-weight(600);
         color: Theme.text;
     }
     Row {
@@ -515,7 +515,7 @@ component AccountBlock inherits VerticalLayout {
                     read-only: true;
                     color: Theme.text;
                     font-size: Theme.fs-28;
-                    font-weight: 700;
+                    font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                     single-line: true;
                     accessible-role: text;
                     accessible-label: @tr("Giriş kodu ") + AccountState.code;
@@ -693,9 +693,9 @@ export component SettingsPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: @tr("Performans");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                 }
                 Text {
@@ -774,9 +774,9 @@ export component SettingsPage inherits Rectangle {
                 spacing: Theme.sp-16;
                 Text {
                     text: @tr("Ayrıntılı ayarlar");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -859,7 +859,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: root.p-title(id);
                                 font-size: Theme.fs-15;
-                                font-weight: 600;
+                                font-weight: Theme.w-strong;
                                 color: Theme.text;
                                 overflow: elide;
                             }
@@ -937,7 +937,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: root.searching ? (SettingsState.hit-count > 0 ? @tr("Arama sonuçları") : @tr("Sonuç yok")) : root.cats[SettingsState.category];
                             font-size: Theme.fs-15;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text;
                         }
                         Text {
@@ -1224,9 +1224,9 @@ export component SettingsPage inherits Rectangle {
 
                     if !root.searching && SettingsState.category == 0: Text {
                         text: @tr("Animasyonlar");
-                        font-family: Theme.font-display;
-                        font-size: Theme.fs-20;
-                        font-weight: 600;
+                        font-family: Theme.font-heading;
+                        font-size: Theme.heading-size(Theme.fs-20);
+                        font-weight: Theme.heading-weight(600);
                         color: Theme.text;
                     }
                     if SettingsState.shown("animations-master", 0): Row {
@@ -2295,7 +2295,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: @tr("Sürüm notları");
                                 font-size: Theme.fs-13;
-                                font-weight: 600;
+                                font-weight: Theme.w-strong;
                                 color: Theme.text;
                             }
                             // Düz metin; bağlantılar güncelleyicide zaten silinir, burada tıklanamaz.
@@ -2652,6 +2652,11 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { PhoneUpdate.set-auto(v); }
                         }
                     }
+                    if SettingsState.shown("about", 15) && SettingsState.font-notices != "": Row {
+                        sid: "about";
+                        label: "SIL Open Font License 1.1";
+                        hint: SettingsState.font-notices;
+                    }
                     if SettingsState.shown("about", 15): Row {
                         sid: "about";
                         eyebrow: root.eyebrow(14);
@@ -2695,9 +2700,9 @@ export component SettingsPage inherits Rectangle {
             }
             Text {
                 text: root.p-title(SettingsState.phone-section);
-                font-family: Theme.font-display;
-                font-size: Theme.fs-20;
-                font-weight: 600;
+                font-family: Theme.font-heading;
+                font-size: Theme.heading-size(Theme.fs-20);
+                font-weight: Theme.heading-weight(600);
                 color: Theme.text;
                 vertical-alignment: center;
                 overflow: elide;

@@ -58,7 +58,7 @@ component PaletteRow inherits Rectangle {
             Text {
                 text: root.item.title;
                 font-size: Theme.fs-13;
-                font-weight: root.selected ? 600 : 400;
+                font-weight: root.selected ? Theme.w-strong : Theme.w-text;
                 color: Theme.text;
                 overflow: elide;
             }
@@ -174,7 +174,7 @@ export component QuickSearch inherits Rectangle {
                             height: 28px;
                             text: it.kind == "Şarkı" ? @tr("Şarkılar") : it.kind == "Sanatçı" ? @tr("Sanatçılar") : it.kind == "Albüm" ? @tr("Albümler") : it.kind == "Liste" ? @tr("Listeler") : it.kind == "Aktar" ? @tr("Çalma listesi aktar") : it.kind;
                             font-size: Theme.fs-12;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text-3;
                             vertical-alignment: bottom;
                             }

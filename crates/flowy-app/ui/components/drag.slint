@@ -300,7 +300,7 @@ export component DragGhost inherits Rectangle {
         height: 16px;
         text: Drag.title;
         font-size: Theme.fs-13;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text;
         overflow: elide;
         vertical-alignment: center;
@@ -327,7 +327,7 @@ export component DragGhost inherits Rectangle {
         badge-text := Text {
             text: Drag.count;
             font-size: Theme.fs-12;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.bg;
         }
     }
@@ -338,7 +338,7 @@ export component DragGhost inherits Rectangle {
         height: 14px;
         text: root.hint;
         font-size: Theme.fs-12;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.accent;
         overflow: elide;
         vertical-alignment: center;

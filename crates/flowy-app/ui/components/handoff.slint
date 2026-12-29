@@ -45,7 +45,7 @@ component TargetRow inherits Rectangle {
             text: root.text;
             font-family: Theme.font-text;
             font-size: Theme.fs-13;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -69,7 +69,7 @@ export component HandoffSection inherits VerticalLayout {
         text: @tr("Bu cihazda devam et");
         font-family: Theme.font-text;
         font-size: Theme.fs-15;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text;
     }
     Text {

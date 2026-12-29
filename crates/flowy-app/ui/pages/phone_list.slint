@@ -147,7 +147,7 @@ export component ActionChip inherits Rectangle {
             Text {
                 text: root.text;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: root.active ? Theme.accent : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
@@ -372,9 +372,9 @@ component ListHeader inherits Rectangle {
         visible: false;
         accessible-role: none;
         text: "Ağ";
-        font-family: Theme.font-display;
+        font-family: Theme.font-heading;
         font-size: root.wide ? Theme.fs-24 : Theme.fs-28;
-        font-weight: 700;
+        font-weight: Theme.heading-weight(700);
     }
     info := VerticalLayout {
         x: root.text-x;
@@ -385,9 +385,9 @@ component ListHeader inherits Rectangle {
         spacing: 4px;
         title := Text {
             text: DetailState.title;
-            font-family: Theme.font-display;
+            font-family: Theme.font-heading;
             font-size: line.font-size;
-            font-weight: 700;
+            font-weight: Theme.heading-weight(700);
             letter-spacing: -0.4px;
             color: Theme.text;
             wrap: word-wrap;
@@ -398,7 +398,7 @@ component ListHeader inherits Rectangle {
             property <bool> link: DetailState.kind == "album" && DetailState.artist-id != "";
             text: DetailState.subtitle;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: self.link ? Theme.text : Theme.text-2;
             wrap: word-wrap;
             overflow: elide;
@@ -1014,7 +1014,7 @@ export component PhoneTrackList inherits Rectangle {
         opacity: self.shown ? 1 : 0;
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
         font-size: Theme.fs-17;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;

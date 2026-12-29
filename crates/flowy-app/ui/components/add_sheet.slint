@@ -56,7 +56,7 @@ export component TextAction inherits Rectangle {
     label := Text {
         text: root.text;
         font-size: Theme.fs-15;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.accent;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -156,7 +156,7 @@ export component AddSheetLayer inherits BottomSheet {
             Text {
                 text: @tr("Bu listeye ekle");
                 font-size: Theme.fs-17;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 overflow: elide;
             }
@@ -214,7 +214,7 @@ export component AddSheetLayer inherits BottomSheet {
                         width: parent.width - 40px;
                         text: r.section == 1 ? @tr("Son çaldıkların") : @tr("Beğenilen şarkılar");
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text-2;
                         vertical-alignment: center;
                         overflow: elide;

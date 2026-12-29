@@ -104,7 +104,7 @@ export component SaveSheetLayer inherits BottomSheet {
             width: parent.width - 40px - new-label.preferred-width - 12px;
             text: @tr("Kaydedildiği çalma listesi");
             font-size: Theme.fs-17;
-            font-weight: 700;
+            font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -122,7 +122,7 @@ export component SaveSheetLayer inherits BottomSheet {
             new-label := Text {
                 text: @tr("Yeni çalma listesi");
                 font-size: Theme.fs-15;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.accent;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -174,7 +174,7 @@ export component OptionSheetLayer inherits BottomSheet {
         width: parent.width - 40px;
         text: OptionSheet.title;
         font-size: Theme.fs-20;
-        font-weight: 700;
+        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;
@@ -209,7 +209,7 @@ export component OptionSheetLayer inherits BottomSheet {
                     width: parent.width - 80px;
                     text: o;
                     font-size: Theme.fs-17;
-                    font-weight: orow.chosen ? 600 : 400;
+                    font-weight: orow.chosen ? Theme.w-strong : Theme.w-text;
                     color: orow.chosen ? Theme.accent : Theme.text;
                     vertical-alignment: center;
                     overflow: elide;

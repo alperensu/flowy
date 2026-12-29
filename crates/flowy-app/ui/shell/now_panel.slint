@@ -14,9 +14,9 @@ import { KeyFocus } from "../components/focus.slint";
 import { KaraokeText, Karaoke } from "../components/karaoke.slint";
 
 component SectionHead inherits Text {
-    font-family: Theme.font-display;
-    font-size: Theme.fs-15;
-    font-weight: 600;
+    font-family: Theme.font-heading;
+    font-size: Theme.heading-size(Theme.fs-15);
+    font-weight: Theme.heading-weight(600);
     color: Theme.text;
 }
 
@@ -75,7 +75,7 @@ component MiniRow inherits Rectangle {
             Text {
                 text: root.title;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 overflow: elide;
             }
@@ -137,7 +137,7 @@ export component NowPanel inherits GlassPanel {
                     Text {
                         text: NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text-2;
                         overflow: elide;
                     }
@@ -191,9 +191,9 @@ export component NowPanel inherits GlassPanel {
                     spacing: 2px;
                     Marquee {
                         text: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
-                        font-family: Theme.font-display;
-                        font-size: Theme.fs-20;
-                        font-weight: 600;
+                        font-family: Theme.font-heading;
+                        font-size: Theme.heading-size(Theme.fs-20);
+                        font-weight: Theme.heading-weight(600);
                         text-color: Theme.text;
                         playing: AppState.now.playing;
                         suspended: AppState.window-minimized;
@@ -253,7 +253,7 @@ export component NowPanel inherits GlassPanel {
                     Text {
                         text: @tr("Sözler");
                         font-size: Theme.fs-12;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.lyric-secondary;
                     }
                     if root.synced: VerticalLayout {
@@ -270,7 +270,7 @@ export component NowPanel inherits GlassPanel {
                             text: NowState.lines[self.idx];
                             font-family: Theme.font-display;
                             font-size: self.live ? Theme.fs-20 : Theme.fs-15;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             base-color: self.live ? (self.ka ? Theme.lyric-live : Theme.overlay-text) : Theme.lyric-past;
                             animate base-color { duration: Motion.lyric; easing: Motion.ease; }
                         }
@@ -280,7 +280,7 @@ export component NowPanel inherits GlassPanel {
                         for i in min(3, NowState.plain-lines.length): Text {
                             text: NowState.plain-lines[i];
                             font-size: Theme.fs-15;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: i == 0 ? Theme.overlay-text : Theme.lyric-label;
                             overflow: elide;
                         }
@@ -318,7 +318,7 @@ export component NowPanel inherits GlassPanel {
                     Text {
                         text: @tr("Sanatçı hakkında");
                         font-size: Theme.fs-12;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text-2;
                     }
                     HorizontalLayout {
@@ -356,7 +356,7 @@ export component NowPanel inherits GlassPanel {
                                 text: NowState.about-name;
                                 font-family: Theme.font-display;
                                 font-size: Theme.fs-15;
-                                font-weight: 600;
+                                font-weight: Theme.w-strong;
                                 color: about-name-ta.has-hover ? Theme.accent : Theme.text;
                                 overflow: elide;
                                 about-name-ta := TouchArea {
@@ -389,7 +389,7 @@ export component NowPanel inherits GlassPanel {
                         Text {
                             text: NowState.about-following ? @tr("Takip ediliyor") : @tr("Takip et");
                             font-size: Theme.fs-13;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: NowState.about-following ? Theme.accent : Theme.text;
                         }
                         follow-ta := TouchArea {

@@ -243,7 +243,7 @@ component DraftNotice inherits Rectangle {
         Text {
             text: @tr("Yarım kalan aktarma var");
             font-size: Theme.fs-13;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
         }
         Text {
@@ -306,7 +306,7 @@ component Check inherits Rectangle {
     Text {
         text: "✓";
         font-size: 12px;
-        font-weight: 700;
+        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
         color: Theme.bg;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -396,7 +396,7 @@ component FileHeader inherits VerticalLayout {
             Text {
                 text: ImportState.file-title;
                 font-size: Theme.fs-15;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 overflow: elide;
             }
@@ -452,7 +452,7 @@ component TwoLines inherits VerticalLayout {
     Text {
         text: root.top;
         font-size: Theme.fs-13;
-        font-weight: root.strong ? 600 : 400;
+        font-weight: root.strong ? Theme.w-strong : Theme.w-text;
         color: Theme.text;
         overflow: elide;
     }
@@ -551,7 +551,7 @@ component NoneRow inherits Rectangle {
         Text {
             text: @tr("Hiçbiri");
             font-size: Theme.fs-13;
-            font-weight: root.selected ? 600 : 400;
+            font-weight: root.selected ? Theme.w-strong : Theme.w-text;
             color: root.selected ? Theme.text : Theme.text-2;
             animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
@@ -592,7 +592,7 @@ component UncertainCard inherits Rectangle {
             Text {
                 text: @tr("Kaynakta");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
@@ -600,7 +600,7 @@ component UncertainCard inherits Rectangle {
                 horizontal-stretch: 1;
                 text: root.item.title + "  ·  " + root.item.artist;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 overflow: elide;
                 vertical-alignment: center;
@@ -774,7 +774,7 @@ component StepDot inherits HorizontalLayout {
         Text {
             text: root.n + 1;
             font-size: Theme.fs-12;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: root.on ? Theme.bg : (root.past ? Theme.text : Theme.text-3);
             animate color { duration: Motion.base; easing: Motion.ease; }
         }
@@ -782,7 +782,7 @@ component StepDot inherits HorizontalLayout {
     Text {
         text: root.label;
         font-size: Theme.fs-12;
-        font-weight: root.on ? 600 : 400;
+        font-weight: root.on ? Theme.w-strong : Theme.w-text;
         color: root.on ? Theme.text : Theme.text-3;
         animate color { duration: Motion.base; easing: Motion.ease; }
         vertical-alignment: center;
@@ -816,9 +816,9 @@ component ImportBody inherits VerticalLayout {
                     Text {
                         horizontal-stretch: 1;
                         text: @tr("Çalma listesi aktar");
-                        font-family: Theme.font-display;
-                        font-size: Theme.fs-20;
-                        font-weight: 600;
+                        font-family: Theme.font-heading;
+                        font-size: Theme.heading-size(Theme.fs-20);
+                        font-weight: Theme.heading-weight(600);
                         color: Theme.text;
                         vertical-alignment: center;
                     }
@@ -1022,14 +1022,14 @@ component ImportBody inherits VerticalLayout {
                             Text {
                                 text: ImportState.src-kind;
                                 font-size: Theme.fs-12;
-                                font-weight: 600;
+                                font-weight: Theme.w-strong;
                                 color: Theme.text-3;
                             }
                             Text {
                                 text: ImportState.src-title;
-                                font-family: Theme.font-display;
-                                font-size: Theme.fs-20;
-                                font-weight: 600;
+                                font-family: Theme.font-heading;
+                                font-size: Theme.heading-size(Theme.fs-20);
+                                font-weight: Theme.heading-weight(600);
                                 color: Theme.text;
                                 overflow: elide;
                             }
@@ -1165,7 +1165,7 @@ component ImportBody inherits VerticalLayout {
                         Text {
                             text: @tr("Bağlantıyı nereden bulurum?");
                             font-size: Theme.fs-13;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text;
                         }
                         Text {
@@ -1189,7 +1189,7 @@ component ImportBody inherits VerticalLayout {
                         Text {
                             text: @tr("Dosyayla aktarma: bağlantı yerine dışa aktarılmış bir dosya seçebilirsin.");
                             font-size: Theme.fs-13;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text;
                             wrap: word-wrap;
                         }
@@ -1260,15 +1260,15 @@ component ImportBody inherits VerticalLayout {
                     if ImportState.batch-label != "": Text {
                         text: ImportState.batch-label;
                         font-size: Theme.fs-12;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text-3;
                         horizontal-alignment: center;
                     }
                     Text {
                         text: ImportState.src-title;
-                        font-family: Theme.font-display;
-                        font-size: Theme.fs-20;
-                        font-weight: 600;
+                        font-family: Theme.font-heading;
+                        font-size: Theme.heading-size(Theme.fs-20);
+                        font-weight: Theme.heading-weight(600);
                         color: Theme.text;
                         horizontal-alignment: center;
                         overflow: elide;
@@ -1292,7 +1292,7 @@ component ImportBody inherits VerticalLayout {
                         text: ImportState.total == 0 ? "" : ImportState.done + " / " + ImportState.total;
                         font-family: Theme.font-display;
                         font-size: Theme.fs-40;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         horizontal-alignment: center;
                         accessible-role: AccessibleRole.text;
@@ -1448,7 +1448,7 @@ component ImportBody inherits VerticalLayout {
                                     width: root.small ? self.preferred-width : root.col1;
                                     text: ImportState.share-file ? @tr("Paylaşılan şarkılar") : @tr("Flowy’de çalacak");
                                     font-size: Theme.fs-12;
-                                    font-weight: 600;
+                                    font-weight: Theme.w-strong;
                                     color: Theme.text-3;
                                     vertical-alignment: center;
                                 }
@@ -1456,7 +1456,7 @@ component ImportBody inherits VerticalLayout {
                                     horizontal-stretch: 1;
                                     text: @tr("Kaynaktaki şarkı");
                                     font-size: Theme.fs-12;
-                                    font-weight: 600;
+                                    font-weight: Theme.w-strong;
                                     color: Theme.text-3;
                                     vertical-alignment: center;
                                 }
@@ -1600,7 +1600,7 @@ component CloseConfirm inherits Rectangle {
                         Text {
                             text: root.title;
                             font-size: Theme.fs-15;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text;
                             wrap: word-wrap;
                         }

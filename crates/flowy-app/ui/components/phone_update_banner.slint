@@ -29,7 +29,7 @@ export component PhoneUpdateBanner inherits Rectangle {
             Text {
                 text: PhoneUpdate.message;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: PhoneUpdate.phase == 7 ? Theme.accent : Theme.text;
                 wrap: word-wrap;
             }

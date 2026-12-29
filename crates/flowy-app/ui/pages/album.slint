@@ -53,9 +53,9 @@ export component DetailHeader inherits Rectangle {
 
 
     // Genişlik ölçümü için gizli metinler (düğmelerle aynı yazı tipi).
-    probe-shuffle := Text { text: @tr("Karıştır"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
-    probe-dl := Text { text: DetailState.dl-label; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
-    probe-radio := Text { text: @tr("Sanatçı radyosu"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
+    probe-shuffle := Text { text: @tr("Karıştır"); font-size: Theme.fs-13; font-weight: Theme.w-strong; visible: false; accessible-role: none; }
+    probe-dl := Text { text: DetailState.dl-label; font-size: Theme.fs-13; font-weight: Theme.w-strong; visible: false; accessible-role: none; }
+    probe-radio := Text { text: @tr("Sanatçı radyosu"); font-size: Theme.fs-13; font-weight: Theme.w-strong; visible: false; accessible-role: none; }
 
     // Sanatçı sayfası: kenar çubuğu/kartlarla aynı sanatçı menüsü (sağ tık ve ⋯ düğmesi).
     function artist-menu(x: length, y: length, kbd: bool) {
@@ -91,14 +91,14 @@ export component DetailHeader inherits Rectangle {
             Text {
                 text: DetailState.eyebrow;
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: root.gradient ? Theme.text : Theme.text-2;
             }
             Text {
                 text: DetailState.title;
                 font-family: Theme.font-display;
                 font-size: root.compact ? Theme.fs-28 : Theme.fs-40;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 letter-spacing: -0.6px;
                 color: Theme.text;
                 overflow: elide;
@@ -113,7 +113,7 @@ export component DetailHeader inherits Rectangle {
                 Text {
                     text: DetailState.subtitle;
                     font-size: Theme.fs-15;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: root.gradient || (sub-ta.has-hover && DetailState.artist-id != "" && DetailState.kind == "album") ? Theme.text : Theme.text-2;
                     overflow: elide;
                     sub-ta := TouchArea {
@@ -604,7 +604,7 @@ export component TrackListPage inherits Rectangle {
                 text: DetailState.source-active && AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
                 clicked => { DetailState.play-all(); }
             }
-            Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; vertical-alignment: center; }
+            Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; vertical-alignment: center; }
         }
     }
 }

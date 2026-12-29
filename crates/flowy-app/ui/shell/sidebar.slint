@@ -60,7 +60,7 @@ component NavItem inherits Rectangle {
         text: root.label;
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
-        font-weight: root.active ? 600 : 400;
+        font-weight: root.active ? Theme.w-strong : Theme.w-text;
         color: root.active ? Theme.text : Theme.text-2;
         vertical-alignment: center;
         overflow: elide;
@@ -82,7 +82,7 @@ component NavItem inherits Rectangle {
 component SectionLabel inherits Text {
     font-family: Theme.font-text;
     font-size: Theme.fs-12;
-    font-weight: 600;
+    font-weight: Theme.w-strong;
     color: Theme.text-3;
 }
 
@@ -186,7 +186,7 @@ component LibraryRowBody inherits Rectangle {
             text: root.item.title;
             font-family: Theme.font-text;
             font-size: Theme.fs-13;
-            font-weight: root.active ? 600 : 400;
+            font-weight: root.active ? Theme.w-strong : Theme.w-text;
             color: root.active ? Theme.accent : Theme.text;
             animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;

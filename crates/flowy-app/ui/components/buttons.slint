@@ -210,7 +210,7 @@ export component ModeButton inherits Rectangle {
         Text {
             text: root.badge;
             font-size: 8px;
-            font-weight: 700;
+            font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
             color: Theme.bg;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -456,7 +456,7 @@ export component PillButton inherits Rectangle {
         text: root.text;
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: root.danger ? Theme.overlay-text : root.primary ? Theme.bg : Theme.button-text;
         animate color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
@@ -480,7 +480,7 @@ export component SmartBadge inherits Rectangle {
     in property <string> text: @tr("Öneri");
     in property <length> font-size: Theme.fs-12;
     in property <color> tint: Theme.accent;
-    in property <int> font-weight: 600;
+    in property <int> font-weight: Theme.w-strong;
     in property <bool> icon-only: false;
     in property <string> tip;
     width: root.font-size + (root.icon-only ? 0px : 4px + badge-text.preferred-width);

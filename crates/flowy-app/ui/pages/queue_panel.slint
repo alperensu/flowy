@@ -11,7 +11,7 @@ import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
 component SectionHead inherits Text {
     font-size: Theme.fs-12;
-    font-weight: 600;
+    font-weight: Theme.w-strong;
     color: Theme.text-3;
     height: 28px;
     vertical-alignment: center;
@@ -265,7 +265,7 @@ component QueueRow inherits Rectangle {
                             text: @tr("Misafir ekledi");
                             font-family: Theme.font-text;
                             font-size: Theme.fs-12;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.accent;
                             vertical-alignment: center;
                             accessible-role: text;
@@ -449,7 +449,7 @@ export component QueuePanel inherits VerticalLayout {
                 Text {
                     text: AppState.now.title;
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.accent;
                     overflow: elide;
                 }
@@ -486,7 +486,7 @@ export component QueuePanel inherits VerticalLayout {
             save-label := Text {
                 text: @tr("Listeye kaydet");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             save-ta := TouchArea {
@@ -511,7 +511,7 @@ export component QueuePanel inherits VerticalLayout {
             clear-label := Text {
                 text: @tr("Temizle");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             clear-ta := TouchArea {
@@ -561,7 +561,7 @@ export component QueuePanel inherits VerticalLayout {
     // öneri gelmezse sessizce normal karıştırmaya düşülür.
     if AppState.now.smart-status == 1: SmartBadge {
         text: @tr("Öneriler hazırlanıyor…");
-        font-weight: 400;
+        font-weight: Theme.w-text;
     }
     if AppState.now.smart-status == 2: Text {
         text: @tr("Öneri alınamadı, normal karıştırma");

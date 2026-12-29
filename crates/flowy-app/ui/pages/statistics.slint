@@ -47,7 +47,7 @@ component Metric inherits Rectangle {
     VerticalLayout {
         padding: Theme.sp-12;
         spacing: Theme.sp-4;
-        Text { text: root.amount; font-size: Theme.fs-28; font-weight: 700; color: Theme.text; }
+        Text { text: root.amount; font-size: Theme.fs-28; font-weight: Theme.kind == 0 ? 700 : Theme.w-strong; color: Theme.text; }
         Text { text: root.label; font-size: Theme.fs-13; color: Theme.text-2; wrap: word-wrap; }
     }
 }
@@ -157,7 +157,7 @@ export component StatisticsPage inherits Rectangle {
                 text: @tr("İstatistikler");
                 color: Theme.text;
                 font-size: Theme.fs-28;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 horizontal-stretch: 1;
             }
             if !Phone.active: PillButton {

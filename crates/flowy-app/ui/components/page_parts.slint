@@ -17,9 +17,9 @@ export component PageTitle inherits VerticalLayout {
     spacing: 2px;
     Text {
         text: root.text;
-        font-family: Theme.font-display;
+        font-family: Theme.font-heading;
         font-size: Phone.active ? Theme.fs-28 : Theme.fs-40;
-        font-weight: 600;
+        font-weight: Theme.heading-weight(600);
         letter-spacing: -0.6px;
         color: Theme.text;
         overflow: elide;
@@ -34,9 +34,9 @@ export component PageTitle inherits VerticalLayout {
 }
 
 export component SectionTitle inherits Text {
-    font-family: Theme.font-display;
-    font-size: Theme.fs-20;
-    font-weight: 600;
+    font-family: Theme.font-heading;
+    font-size: Theme.heading-size(Theme.fs-20);
+    font-weight: Theme.heading-weight(600);
     color: Theme.text;
     overflow: elide;
 }
@@ -129,7 +129,7 @@ export component ActionButton inherits Rectangle {
         if root.text != "": Text {
             text: root.text;
             font-size: Theme.fs-13;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: root.primary ? Theme.bg : Theme.text;
             animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
@@ -179,7 +179,7 @@ export component Chip inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
         font-size: Theme.fs-13;
-        font-weight: root.selected ? 600 : 400;
+        font-weight: root.selected ? Theme.w-strong : Theme.w-text;
         color: root.selected ? Theme.bg : Theme.text;
         animate color { duration: Motion.fast; easing: Motion.ease; }
     }
@@ -259,7 +259,7 @@ export component EmptyState inherits VerticalLayout {
         text: root.title;
         font-family: Theme.font-display;
         font-size: Theme.fs-20;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text;
         horizontal-alignment: center;
         wrap: word-wrap;
@@ -378,7 +378,7 @@ export component StatPill inherits Rectangle {
                 height: 100%;
                 text: root.chip.value;
                 font-size: Theme.fs-15;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
@@ -1074,7 +1074,7 @@ component TrackRowBody inherits Rectangle {
                 Text {
                     text: root.track.title;
                     font-size: root.phone-detail ? Theme.fs-15 : Theme.fs-13;
-                    font-weight: root.playing ? 600 : 400;
+                    font-weight: root.playing ? Theme.w-strong : Theme.w-text;
                     color: root.playing ? Theme.row-active-text : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
@@ -1092,7 +1092,7 @@ component TrackRowBody inherits Rectangle {
                     gone-text := Text {
                         text: @tr("Kullanılamıyor");
                         font-size: 11px;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -1109,7 +1109,7 @@ component TrackRowBody inherits Rectangle {
                     Text {
                         text: "E";
                         font-size: 10px;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text-2;
                     }
                     accessible-role: AccessibleRole.text;

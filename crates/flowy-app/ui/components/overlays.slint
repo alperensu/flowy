@@ -281,7 +281,7 @@ component MenuPanel inherits JellyPopup {
                 height: 30px;
                 text: root.title;
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-3;
                 vertical-alignment: center;
                 overflow: elide;
@@ -334,7 +334,7 @@ component PhoneMenuSheet inherits BottomSheet {
         width: parent.width - 40px;
         text: MenuState.title;
         font-size: Theme.fs-13;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text-3;
         vertical-alignment: center;
         overflow: elide;
@@ -358,7 +358,7 @@ component PhoneMenuSheet inherits BottomSheet {
             width: parent.width - 64px;
             text: root.sub-title;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -561,7 +561,7 @@ component DialogRowItem inherits Rectangle {
         vertical-alignment: bottom;
         height: parent.height - 6px;
         font-size: Theme.fs-12;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text-3;
     }
     if !root.item.header: HorizontalLayout {
@@ -716,9 +716,9 @@ export component Dialog inherits Rectangle {
                 }
                 if !root.cramped: Text {
                     text: DialogState.title;
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -1004,9 +1004,9 @@ export component FeedbackDialog inherits Rectangle {
                 spacing: Theme.sp-16;
                 Text {
                     text: FeedbackState.prompt ? @tr("Flowy deneyimin nasıl?") : @tr("Geri bildirim gönder");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     wrap: word-wrap;
                 }

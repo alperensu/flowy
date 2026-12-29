@@ -47,7 +47,7 @@ component SuggestionRow inherits Rectangle {
             Text {
                 text: root.entry.title;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: root.enrich && !root.entry.kept ? Theme.text-3 : Theme.text;
                 overflow: elide;
             }
@@ -95,9 +95,9 @@ export component EnrichPanel inherits VerticalLayout {
         }
         Text {
             text: EnrichState.enrich ? @tr("Listeyi zenginleştir") : @tr("Önerilen şarkılar");
-            font-family: Theme.font-display;
-            font-size: Theme.fs-15;
-            font-weight: 600;
+            font-family: Theme.font-heading;
+            font-size: Theme.heading-size(Theme.fs-15);
+            font-weight: Theme.heading-weight(600);
             color: Theme.text;
             vertical-alignment: center;
             horizontal-stretch: 1;

@@ -77,6 +77,7 @@ export component AppWindow inherits Window {
     background: Theme.kind == 0 && Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
     default-font-size: Theme.fs-13;
+    default-font-weight: Theme.kind == 0 ? 0 : Theme.w-text;
     icon: @image-url("brand/flowy-icon-256.png");
 
     property <bool> palette-is-light: Settings.light-theme;
@@ -754,13 +755,13 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 HorizontalLayout {
-                    Text { text: @tr("Cihazlar"); font-size: Theme.fs-20; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: @tr("Cihazlar"); font-size: Theme.fs-20; color: Theme.text; font-weight: Theme.w-strong; vertical-alignment: center; horizontal-stretch: 1; }
                     IconButton { icon: @image-url("icons/x.svg"); label: @tr("Kapat"); clicked => { AppState.devices-open = false; } }
                 }
                 // Eşleşmiş Flowy cihazlarına çalma devri (LAN).
                 HandoffSection { }
                 Rectangle { height: 1px; background: Theme.glass-border; }
-                Text { text: @tr("Çıkış aygıtı"); font-family: Theme.font-text; font-size: Theme.fs-15; color: Theme.text; font-weight: 600; }
+                Text { text: @tr("Çıkış aygıtı"); font-family: Theme.font-text; font-size: Theme.fs-15; color: Theme.text; font-weight: Theme.w-strong; }
                 for label[i] in SettingsState.output-options: PillButton {
                     text: label;
                     enabled: !device-stack.cooldown;
@@ -816,7 +817,7 @@ export component AppWindow inherits Window {
                         text: AppState.listen-together;
                         font-family: Theme.font-text;
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         overflow: elide;
                         accessible-role: text;
@@ -1230,7 +1231,7 @@ export component AppWindow inherits Window {
                             text: @tr("Klavye kısayolları");
                             color: Theme.text;
                             font-size: Theme.fs-20;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                         }
                         for entry[i] in [
                             { keys: "", action: @tr("Temel") },
@@ -1265,14 +1266,14 @@ export component AppWindow inherits Window {
                             { keys: "Alt + Shift + ←/→", action: @tr("Sağ paneli boyutlandır") },
 
                         ]: VerticalLayout {
-                            if entry.keys == "": Text { text: entry.action; font-size: Theme.fs-15; color: Theme.text; font-weight: 600; }
+                            if entry.keys == "": Text { text: entry.action; font-size: Theme.fs-15; color: Theme.text; font-weight: Theme.w-strong; }
                             if entry.keys != "": HorizontalLayout {
                             spacing: Theme.sp-12;
                             Text {
                                 text: entry.keys;
                                 width: 154px;
                                 color: Theme.text;
-                                font-weight: 600;
+                                font-weight: Theme.w-strong;
                             }
                             Text {
                                 text: entry.action;

@@ -345,16 +345,31 @@ export global Theme {
     out property <color> notice: kind == 0 ? #ffb454 : accent-text;
 
     // Tipografi
-    out property <string> font-display: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Display";
-    out property <string> font-text: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Text";
-    out property <length> fs-12: 12px * Settings.text-scale;
-    out property <length> fs-13: 13px * Settings.text-scale;
-    out property <length> fs-15: 15px * Settings.text-scale;
-    out property <length> fs-17: 17px * Settings.text-scale;
-    out property <length> fs-20: 20px * Settings.text-scale;
-    out property <length> fs-24: 24px * Settings.text-scale;
-    out property <length> fs-28: 28px * Settings.text-scale;
-    out property <length> fs-40: 40px * Settings.text-scale;
+    out property <string> font-text: Settings.japanese-font ? "Yu Gothic UI"
+        : kind == 1 ? "Commissioner Flair" : kind == 2 || kind == 4 ? "Onest"
+        : kind == 3 ? "Exo 2" : kind == 5 ? "Nunito" : "Segoe UI Variable Text";
+    out property <string> font-display: Settings.japanese-font ? "Yu Gothic UI"
+        : kind == 0 ? "Segoe UI Variable Display" : kind == 3 ? "Handjet"
+        : kind == 4 ? "Alumni Sans" : font-text;
+    out property <string> font-heading: kind == 3 ? font-text : font-display;
+    out property <int> w-text: kind == 3 ? 500 : kind == 4 || kind == 5 ? 600 : 400;
+    out property <int> w-strong: kind == 3 ? 700 : kind == 4 || kind == 5 ? 800 : 600;
+    out property <int> w-display: kind == 0 ? 700 : kind == 3 ? 500 : kind == 4 ? 900 : 800;
+    out property <float> display-scale: kind == 1 ? 1.05 : kind == 3 ? 1.25 : kind == 4 ? 1.5 : 1;
+    public pure function heading-weight(classic: int) -> int {
+        return kind == 0 ? classic : kind == 3 ? 700 : w-display;
+    }
+    public pure function heading-size(size: length) -> length {
+        return kind == 3 ? size : size * display-scale;
+    }
+    out property <length> fs-12: kind == 0 ? 12px * Settings.text-scale : max(12px, 12px * Settings.text-scale);
+    out property <length> fs-13: kind == 0 ? 13px * Settings.text-scale : max(12px, 13px * Settings.text-scale);
+    out property <length> fs-15: kind == 0 ? 15px * Settings.text-scale : max(12px, 15px * Settings.text-scale);
+    out property <length> fs-17: kind == 0 ? 17px * Settings.text-scale : max(12px, 17px * Settings.text-scale);
+    out property <length> fs-20: kind == 0 ? 20px * Settings.text-scale : max(12px, 20px * Settings.text-scale);
+    out property <length> fs-24: kind == 0 ? 24px * Settings.text-scale : max(12px, 24px * Settings.text-scale);
+    out property <length> fs-28: kind == 0 ? 28px * Settings.text-scale : max(12px, 28px * Settings.text-scale);
+    out property <length> fs-40: kind == 0 ? 40px * Settings.text-scale : max(12px, 40px * Settings.text-scale);
 
     // Boşluk
     out property <length> sp-2: 2px;

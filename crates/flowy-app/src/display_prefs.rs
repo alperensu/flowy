@@ -364,6 +364,8 @@ impl DisplayPrefs {
     fn apply_theme(self, ui: &AppWindow) {
         let s = ui.global::<SettingsState>();
         let kind = self.choices.active_kind();
+        #[cfg(feature = "theme-preview")]
+        crate::theme_fonts::prepare(ui, kind);
         s.set_saved_theme_kind(self.choices.kind);
         s.set_classic_mode(self.theme as i32);
         let modes = self.choices.modes.map(|m| m as i32);
@@ -569,6 +571,7 @@ mod tests {
         ] {
             DisplayPrefs::switch(&ui, kind);
             assert_eq!(ui.global::<Theme>().get_kind(), kind);
+            assert_eq!(state.get_font_notices().is_empty(), kind == 0);
             let slots = ui.global::<crate::LayoutSlots>();
             assert_eq!(slots.get_ana_govde(), 0);
             assert_eq!(slots.get_tel_calan(), 0);

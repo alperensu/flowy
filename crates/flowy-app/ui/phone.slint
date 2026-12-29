@@ -30,7 +30,7 @@ component NavTab inherits Rectangle {
         Text {
             text: root.label;
             font-size: 11px;
-            font-weight: root.active ? 600 : 400;
+            font-weight: root.active ? Theme.w-strong : Theme.w-text;
             color: root.active ? Theme.accent : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
@@ -106,7 +106,7 @@ component MiniFace inherits Rectangle {
         Text {
             text: root.title;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.bar-text;
             overflow: elide;
         }
@@ -236,7 +236,7 @@ component NpTitleFace inherits Rectangle {
         Text {
             text: root.title;
             font-size: Theme.fs-24;
-            font-weight: 700;
+            font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
             color: Theme.text;
             overflow: elide;
         }
@@ -497,7 +497,7 @@ export component PhoneNowPlaying inherits Rectangle {
             width: parent.width - 112px;
             text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -651,7 +651,7 @@ export component PhoneNowPlaying inherits Rectangle {
                     horizontal-stretch: 1;
                     text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı")) : NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -674,7 +674,7 @@ export component PhoneNowPlaying inherits Rectangle {
                     Text {
                         text: AppState.now.title;
                         font-size: Theme.fs-20;
-                        font-weight: 700;
+                        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                         color: Theme.text;
                         overflow: elide;
                     }
@@ -736,7 +736,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 24px;
                 text: @tr("Şarkı sözleri önizlemesi");
                 font-size: Theme.fs-15;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
             }
             for i in 4: Text {
@@ -748,7 +748,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 property <int> first: parent.first;
                 property <[string]> src: parent.src;
                 font-size: Theme.fs-20;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text.with-alpha(i == 0 && NowState.lyrics-kind == 1 ? 1.0 : 0.72);
                 overflow: elide;
                 vertical-alignment: center;
@@ -766,7 +766,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 lyr-label := Text {
                     text: @tr("Şarkı sözlerini göster");
                     font-size: Theme.fs-15;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.bg;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -784,7 +784,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 28px;
                 text: @tr("Sanatçı");
                 font-size: Theme.fs-17;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
             }
@@ -839,7 +839,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 28px;
                 text: AppState.now.artist != "" ? @tr("Keşfet") + ": " + AppState.now.artist : @tr("Keşfet");
                 font-size: Theme.fs-17;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
@@ -882,7 +882,7 @@ export component PhoneNowPlaying inherits Rectangle {
                         height: 20px;
                         text: r.title;
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         overflow: elide;
                     }
@@ -924,7 +924,7 @@ export component PhoneNowPlaying inherits Rectangle {
             height: 24px;
             text: AppState.now.title;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             overflow: elide;
         }

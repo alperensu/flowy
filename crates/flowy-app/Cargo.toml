@@ -16,7 +16,7 @@ path = "src/main.rs"
 # Yalnız ölçüm: sentetik kaydırma/sayfa değiştirme kancası. Dağıtımda kapalıdır.
 perf-probe = []
 # Yalnız geliştirme: kullanıcı arayüzünde tema seçicisi yok.
-theme-preview = []
+theme-preview = ["slint/unstable-fontique-012"]
 
 [dependencies]
 anyhow.workspace = true

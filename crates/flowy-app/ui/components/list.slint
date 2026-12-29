@@ -48,7 +48,7 @@ export component ListRow inherits Rectangle {
                 text: root.title;
                 font-family: Theme.font-text;
                 font-size: Theme.fs-13;
-                font-weight: root.active ? 600 : 400;
+                font-weight: root.active ? Theme.w-strong : Theme.w-text;
                 color: root.active ? Theme.accent : Theme.text;
                 animate color { duration: Motion.fast; easing: Motion.ease; }
                 overflow: elide;
