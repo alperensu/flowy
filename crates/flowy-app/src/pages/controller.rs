@@ -111,7 +111,8 @@ use super::library::{
     liked_playlist_name, pin_meta_key, sort_from_index,
 };
 use super::lyrics::{
-    MAX_OFFSET_MS, adjusted_active_line, lyric_seek_position, offset_label, step_offset, word_beat,
+    MAX_OFFSET_MS, adjusted_active_line, instrumental_gap, lyric_seek_position, offset_label,
+    step_offset, word_beat,
 };
 pub use super::lyrics::{lyric_prefix, lyric_slice};
 use super::playlist::{
@@ -6918,6 +6919,18 @@ impl PagesCtl {
         let beat = beat.unwrap_or_default();
         if n.get_beat() != beat {
             n.set_beat(beat);
+        }
+        let duration = ui.global::<AppState>().get_now().duration_ms.max(0) as u64;
+        let gap = instrumental_gap(
+            &self.lyric_lines,
+            index,
+            self.lyric_position,
+            self.lyric_offset,
+            duration,
+        )
+        .unwrap_or_default();
+        if n.get_gap() != gap {
+            n.set_gap(gap);
         }
     }
 

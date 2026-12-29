@@ -69,6 +69,61 @@ impl Rig {
             .parse()
             .unwrap()
     }
+
+    fn dots(&self, label: &str) {
+        let n = self.ui.global::<NowState>();
+        let app = self.ui.global::<AppState>();
+        let settings = self.ui.global::<Settings>();
+        self.line("…");
+        n.set_word_timed(false);
+        n.set_gap(LyricGap {
+            start_ms: 1000,
+            end_ms: 7000,
+            shrink_ms: 6400,
+            empty: true,
+        });
+        self.seek(1000);
+        let height = || {
+            ElementHandle::find_by_element_type_name(&self.ui, "KaraokeText")
+                .next()
+                .unwrap()
+                .size()
+                .height
+        };
+        let initial = height();
+        assert_eq!(self.property("dot-fill"), 0.0);
+        assert_eq!(self.property("dot-size"), 1.0);
+        for (i, ms) in [1000, 2000, 3500, 5500, 6400, 6700, 7000]
+            .into_iter()
+            .enumerate()
+        {
+            self.seek(ms);
+            self.frame(0, &format!("{label}-ara-{i:02}"));
+            assert_eq!(height(), initial);
+        }
+        assert_eq!(self.property("dot-size"), 0.0);
+        self.seek(6700);
+        assert_eq!(self.property("dot-size"), 0.5);
+        assert!(self.property("dot-fill") > 2.0);
+        settings.set_motion_level(0);
+        self.frame(0, "");
+        assert_eq!(self.property("dot-size"), 0.0);
+        settings.set_motion_level(2);
+        let mut now = app.get_now();
+        now.playing = false;
+        app.set_now(now.clone());
+        self.frame(0, "");
+        assert_eq!(self.property("dot-size"), 0.0);
+        now.playing = true;
+        app.set_now(now);
+        self.ui.global::<LyricCard>().set_selecting(true);
+        self.frame(0, "");
+        assert_eq!(self.property("dot-size"), 0.0);
+        self.ui.global::<LyricCard>().set_selecting(false);
+        n.set_gap(Default::default());
+        self.frame(0, "");
+        assert_eq!(height(), initial);
+    }
 }
 
 #[test]
@@ -140,5 +195,6 @@ fn lyric_motion() {
             assert_eq!(rig.property("cursor"), 0.0);
             settings.set_motion_level(2);
         }
+        rig.dots(label);
     }
 }

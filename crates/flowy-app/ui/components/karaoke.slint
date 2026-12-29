@@ -150,11 +150,19 @@ export component KaraokeText inherits Rectangle {
     in property <brush> fill-color;
     in property <float> fill: 0;
     in property <bool> timed;
+    in property <bool> dots;
+    in property <length> gap-space;
+    out property <bool> replace-ellipsis: root.dots && NowState.gap.empty;
+    property <bool> running: root.timed || root.dots;
     // Bir konum güncellemesinden öteye geçme. Atlama ve yeni satır anında yerleşir.
     property <bool> jump: AppState.position-ms == NowState.lyric-jump;
-    property <float> target: root.timed ? AppState.position-ms + (root.jump ? 0 : Motion.lyric-step / 1ms) : 0;
-    animate target { duration: root.timed && !root.jump ? Motion.lyric-step : 0ms; easing: linear; }
-    property <float> clock: root.timed ? max(AppState.position-ms, root.target) : 0;
+    property <float> target: root.running ? AppState.position-ms + (root.jump ? 0 : Motion.lyric-step / 1ms) : 0;
+    animate target { duration: root.running && !root.jump ? Motion.lyric-step : 0ms; easing: linear; }
+    property <float> clock: root.running ? max(AppState.position-ms, root.target) : 0;
+    @testable property <float> dot-fill: root.dots ? clamp(3 * (root.clock - NowState.gap.start-ms)
+        / max(1, NowState.gap.end-ms - NowState.gap.start-ms), 0, 3) : 0;
+    @testable property <float> dot-size: root.dots ? clamp((NowState.gap.end-ms - root.clock)
+        / max(1, NowState.gap.end-ms - NowState.gap.shrink-ms), 0, 1) : 0;
     property <float> progress: root.timed && NowState.beat.end-ms > NowState.beat.start-ms
         ? clamp((root.clock - NowState.beat.start-ms) / (NowState.beat.end-ms - NowState.beat.start-ms), 0, 1) : 0;
     @testable property <float> cursor: root.timed ? NowState.beat.first + (NowState.beat.last - NowState.beat.first) * root.progress : 0;
@@ -212,7 +220,7 @@ export component KaraokeText inherits Rectangle {
         font-size: root.font-size;
         font-weight: root.font-weight;
         letter-spacing: root.letter-spacing;
-        color: root.timed ? transparent : root.base-color;
+        color: root.timed || root.replace-ellipsis ? transparent : root.base-color;
         wrap: word-wrap;
         horizontal-alignment: root.alignment;
     }
@@ -228,6 +236,31 @@ export component KaraokeText inherits Rectangle {
         horizontal-alignment: root.alignment;
     }
 
+    // Aralıkta ya da boş satırın yerinde çizilir. Yerleşimde yeni satır açılmaz.
+    if root.dots: Rectangle {
+        property <length> diameter: min(Theme.sp-8, root.gap-space * 0.75);
+        width: self.diameter * 5;
+        height: self.diameter;
+        x: root.alignment == TextHorizontalAlignment.right ? root.width - self.width
+            : root.alignment == TextHorizontalAlignment.center ? (root.width - self.width) / 2 : 0px;
+        y: (root.replace-ellipsis ? base.y + base.height / 2
+            : NowState.current < 0 ? -root.gap-space / 2 : root.height + root.gap-space / 2) - self.height / 2;
+        for i in 3: Rectangle {
+            property <length> size: parent.diameter * root.dot-size;
+            x: i * 2 * parent.diameter + (parent.diameter - self.size) / 2;
+            y: (parent.height - self.size) / 2;
+            width: self.size;
+            height: self.size;
+            border-radius: Theme.chip-radius(self.size);
+            background: Theme.screen-text-2;
+            clip: true;
+            Rectangle {
+                x: 0px;
+                width: parent.width * clamp(root.dot-fill - i, 0, 1);
+                background: root.fill-color;
+            }
+        }
+    }
     if root.timed: Rectangle {
         for k in root.lines: TimedRow {
             style: { text: root.text, family: root.font-family, size: root.font-size,

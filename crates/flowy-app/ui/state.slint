@@ -627,6 +627,10 @@ export struct LyricBeat {
     first: int, last: int, start-ms: int, end-ms: int,
 }
 
+export struct LyricGap {
+    start-ms: int, end-ms: int, shrink-ms: int, empty: bool,
+}
+
 export global NowState {
     in-out property <bool> lyrics-visible: true;
     // 0 yükleniyor, 1 senkron, 2 düz, 3 bulunamadı
@@ -638,6 +642,7 @@ export global NowState {
     in-out property <int> current: -1;
     in-out property <bool> word-timed;
     in-out property <LyricBeat> beat;
+    in-out property <LyricGap> gap;
     // Atlamada eski konumdan geçiş yapılmaz.
     in-out property <int> lyric-jump: -1;
     pure callback lyric-slice(string, int, int) -> string;

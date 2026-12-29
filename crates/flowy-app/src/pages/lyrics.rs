@@ -1,4 +1,4 @@
-use crate::LyricBeat;
+use crate::{LyricBeat, LyricGap};
 use flowy_plugin_api::LyricsLine;
 use slint::SharedString;
 
@@ -100,6 +100,67 @@ pub(super) fn word_beat(line: &LyricsLine, position: u64, offset: i64) -> Option
     })
 }
 
+// Karaoke.fraction ile aynı satır tahmini. Aranın başlangıcı da bu süreyi kullanır.
+fn estimated_span(line: &LyricsLine, next_start_ms: Option<u64>, duration_ms: u64) -> u64 {
+    let chars = line.text.chars().count() as u64;
+    next_start_ms
+        .map(|next| next.saturating_sub(line.start_ms))
+        .unwrap_or_else(|| {
+            if duration_ms > line.start_ms {
+                duration_ms - line.start_ms
+            } else {
+                4000
+            }
+        })
+        .min((chars * 85).max(1200))
+        .max(1)
+}
+
+/// Ara, söz zaman çizelgesinde ölçülür. Ofset yalnız görünür aralığı kaydırır.
+pub(super) fn instrumental_gap(
+    lines: &[LyricsLine],
+    index: i32,
+    position: u64,
+    offset: i64,
+    duration: u64,
+) -> Option<LyricGap> {
+    let (start, end, empty) = if index < 0 {
+        (0, lines.first()?.start_ms, false)
+    } else {
+        let i = index as usize;
+        let line = lines.get(i)?;
+        let empty = line.text.trim().is_empty();
+        let end = match lines.get(i + 1) {
+            Some(next) => next.start_ms,
+            None if empty => duration,
+            None => return None,
+        };
+        let start = if empty {
+            line.start_ms
+        } else if let Some(last) = line.words.last() {
+            last.end_ms
+        } else {
+            line.start_ms
+                .saturating_add(estimated_span(line, Some(end), duration))
+        };
+        (start, end, empty)
+    };
+    if end.saturating_sub(start) < 6000 {
+        return None;
+    }
+    let start_ms = lyric_seek_position(start, offset);
+    let end_ms = lyric_seek_position(end, offset);
+    if !(start_ms..end_ms).contains(&lyric_seek_position(position, 0)) {
+        return None;
+    }
+    Some(LyricGap {
+        start_ms,
+        end_ms,
+        shrink_ms: lyric_seek_position(end - 600, offset),
+        empty,
+    })
+}
+
 /// Satırdaki dolgunun kesirli Unicode kod noktası konumu.
 /// Tüm zamanlar sözlerin zaman çizelgesinde, ofset uygulanmadan verilir.
 pub fn line_fill(
@@ -110,18 +171,7 @@ pub fn line_fill(
 ) -> f64 {
     let chars = line.text.chars().count();
     if line.words.is_empty() {
-        // Karaoke.fraction ile aynı satır tahmini.
-        let span = next_start_ms
-            .map(|next| next.saturating_sub(line.start_ms))
-            .unwrap_or_else(|| {
-                if duration_ms > line.start_ms {
-                    duration_ms - line.start_ms
-                } else {
-                    4000
-                }
-            })
-            .min((chars as u64 * 85).max(1200))
-            .max(1);
+        let span = estimated_span(line, next_start_ms, duration_ms);
         let elapsed = position_ms.saturating_sub(line.start_ms).min(span);
         return chars as f64 * (elapsed as f64 / span as f64);
     }
@@ -254,6 +304,54 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn gaps_follow_singing_empty_lines_and_song_changes() {
+        let mut lines = vec![
+            LyricsLine {
+                start_ms: 6000,
+                text: "İz".into(),
+                words: vec![flowy_plugin_api::LyricWord {
+                    start_char: 0,
+                    end_char: 2,
+                    start_ms: 6000,
+                    end_ms: 8000,
+                }],
+            },
+            LyricsLine {
+                start_ms: 14000,
+                text: " ".into(),
+                words: vec![],
+            },
+            LyricsLine {
+                start_ms: 20000,
+                text: "ışık".into(),
+                words: vec![],
+            },
+        ];
+        let gap = |lines: &[LyricsLine], pos, offset| {
+            let index = adjusted_active_line(lines, pos, offset);
+            instrumental_gap(lines, index, pos, offset, 30000)
+        };
+        assert_eq!(gap(&lines, 0, 0).unwrap().end_ms, 6000);
+        assert!(gap(&lines, 7999, 0).is_none());
+        let active = gap(&lines, 8250, 250).unwrap();
+        assert_eq!(
+            (active.start_ms, active.shrink_ms, active.end_ms),
+            (8250, 13650, 14250)
+        );
+        assert!(!active.empty);
+        assert!(gap(&lines, 14000, 0).unwrap().empty);
+        assert!(gap(&lines, 20000, 0).is_none());
+        lines[1].start_ms -= 1;
+        assert!(gap(&lines, 8000, 0).is_none());
+        lines[0].words.clear();
+        assert_eq!(gap(&lines, 7200, 0).unwrap().start_ms, 7200);
+        lines[0].start_ms = 5999;
+        assert!(gap(&lines, 0, 0).is_none());
+        assert!(gap(&[], 8000, 0).is_none());
+        assert!(gap(&lines[1..2], 25000, 0).unwrap().empty);
     }
 
     #[test]
