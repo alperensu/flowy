@@ -1,4 +1,5 @@
 import { AutoFlickable } from "autoscroll.slint";
+import { Lens } from "liquid.slint";
 import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations } from "../theme.slint";
 import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
 import { Card } from "cards.slint";
@@ -164,6 +165,7 @@ export component Chip inherits Rectangle {
     // Akışkan seçim grubu (`LiquidPill`): hap giderken seçili zemini o çizer.
     in property <bool> liquid;
     in property <int> glide;
+    in property <Lens> lens;
     changed glide => { if root.selected && root.glide == 2 { root.place(true, root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
     callback place(bool, length, length, length, length);
     changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
@@ -186,8 +188,30 @@ export component Chip inherits Rectangle {
         overflow: elide;
         font-size: Theme.fs-13;
         font-weight: root.selected ? Theme.w-strong : Theme.w-text;
-        color: root.selected ? Theme.bg : Theme.text;
-        animate color { duration: Motion.fast; easing: Motion.ease; }
+        color: root.selected && root.glide == 0 ? Theme.bg : Theme.text;
+        animate color { duration: root.liquid ? Motion.instant : Motion.fast; easing: Motion.ease; }
+    }
+    Rectangle {
+        visible: root.glide > 0;
+        x: root.lens.x - root.absolute-position.x;
+        y: root.lens.y - root.absolute-position.y;
+        width: root.lens.w;
+        height: root.lens.h;
+        clip: true;
+        Text {
+            x: -parent.x;
+            y: -parent.y;
+            width: root.width;
+            height: root.height;
+            text: root.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            font-size: Theme.fs-13;
+            font-weight: root.selected ? Theme.w-strong : Theme.w-text;
+            color: Theme.bg;
+            accessible-role: none;
+        }
     }
 
     ta := TouchArea {

@@ -240,8 +240,6 @@ export component LibraryPage inherits Rectangle {
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;
 
     // Akışkan seçim hapları (yerleşimin altında; yalnız geçişte görünür).
-    filter-pill := LiquidPill { }
-    sort-pill := LiquidPill { }
     density-pill := LiquidPill { }
 
     VerticalLayout {
@@ -314,6 +312,8 @@ export component LibraryPage inherits Rectangle {
             // Çipler dar pencerede sığmazsa yatay kaydırılır (kenar çubuğu açıkken sayfa dardır).
             height: 32px;
             interactive: true;
+            filter-pill := LiquidPill { }
+            sort-pill := LiquidPill { }
             HorizontalLayout {
                 spacing: Theme.sp-8;
                 padding-right: Theme.sp-16;
@@ -322,6 +322,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 0;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(0); }
                 }
@@ -330,6 +331,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 1;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
                 }
@@ -338,6 +340,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 2;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
                 }
@@ -346,6 +349,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 3;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
                 }
@@ -354,6 +358,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 4;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
                 }
@@ -362,6 +367,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 5;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
                 }
@@ -370,6 +376,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.filter == 6;
                     liquid: true;
                     glide: filter-pill.stage;
+                    lens: filter-pill.lens;
                     place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
                 }
@@ -385,6 +392,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.sort == 0;
                     liquid: true;
                     glide: sort-pill.stage;
+                    lens: sort-pill.lens;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(0); }
                 }
@@ -393,6 +401,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.sort == 1;
                     liquid: true;
                     glide: sort-pill.stage;
+                    lens: sort-pill.lens;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(1); }
                 }
@@ -401,6 +410,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.sort == 2;
                     liquid: true;
                     glide: sort-pill.stage;
+                    lens: sort-pill.lens;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(2); }
                 }
@@ -409,6 +419,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.sort == 3;
                     liquid: true;
                     glide: sort-pill.stage;
+                    lens: sort-pill.lens;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(3); }
                 }
@@ -417,6 +428,7 @@ export component LibraryPage inherits Rectangle {
                     selected: LibraryState.sort == 4;
                     liquid: true;
                     glide: sort-pill.stage;
+                    lens: sort-pill.lens;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-sort(4); }
                 }
@@ -467,6 +479,7 @@ export component LibraryPage inherits Rectangle {
         if !root.offline-view && !LibraryState.in-folder && Phone.active: Flickable {
             height: phone-chips.preferred-height;
             content-width: phone-chips.preferred-width;
+            phone-pill := LiquidPill { }
             phone-chips := HorizontalLayout {
                 spacing: 6px;
                 // Sıralama (Son / Alfabetik / Oluşturulma): alt sayfa açar.
@@ -478,56 +491,63 @@ export component LibraryPage inherits Rectangle {
                     text: @tr("Tümü");
                     selected: LibraryState.filter == 0;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(0); }
                 }
                 Chip {
                     text: @tr("Listeler");
                     selected: LibraryState.filter == 1;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
                 }
                 Chip {
                     text: @tr("Sanatçılar");
                     selected: LibraryState.filter == 2;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
                 }
                 Chip {
                     text: @tr("Albümler");
                     selected: LibraryState.filter == 3;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
                 }
                 Chip {
                     text: @tr("İndirilenler");
                     selected: LibraryState.filter == 4;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
                 }
                 Chip {
                     text: @tr("Etiketler");
                     selected: LibraryState.filter == 5;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
                 }
                 Chip {
                     text: @tr("Cihazlarımdan");
                     selected: LibraryState.filter == 6;
                     liquid: true;
-                    glide: filter-pill.stage;
-                    place(s, x, y, w, h) => { filter-pill.place(s, x, y, w, h); }
+                    glide: phone-pill.stage;
+                    lens: phone-pill.lens;
+                    place(s, x, y, w, h) => { phone-pill.place(s, x, y, w, h); }
                     clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
                 }
             }
@@ -645,6 +665,7 @@ export component LibraryPage inherits Rectangle {
                 selected: LibraryState.density == i;
                 liquid: true;
                 glide: density-pill.stage;
+                lens: density-pill.lens;
                 place(s, x, y, w, h) => { density-pill.place(s, x, y, w, h); }
                 clicked => { LibraryState.density = i; LibraryState.density-committed(i); }
             }

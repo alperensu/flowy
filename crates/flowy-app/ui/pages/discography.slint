@@ -1,4 +1,4 @@
-import { LiquidPill } from "../components/liquid.slint";
+import { LiquidPill, Lens } from "../components/liquid.slint";
 import { AutoFlickable, AutoScroll, ListView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AppState, CardItem, DetailState, MenuState, OptionSheet, Page, Pages, TrackRow } from "../state.slint";
@@ -112,6 +112,7 @@ export component FilterChip inherits Rectangle {
     callback clicked;
     // Akışkan seçim grubu (`LiquidPill`).
     in property <int> glide;
+    in property <Lens> lens;
     changed glide => { if root.selected && root.glide == 2 { root.place(true, face.absolute-position.x, face.absolute-position.y, face.width, face.height); } }
     callback place(bool, length, length, length, length);
     changed selected => { root.place(root.selected, face.absolute-position.x, face.absolute-position.y, face.width, face.height); }
@@ -131,9 +132,30 @@ export component FilterChip inherits Rectangle {
             text: root.text;
             font-size: Theme.fs-13;
             font-weight: Theme.w-strong;
-            color: root.selected ? Theme.bg : Theme.text;
+            color: root.selected && root.glide == 0 ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+        Rectangle {
+            visible: root.glide > 0;
+            x: root.lens.x - face.absolute-position.x;
+            y: root.lens.y - face.absolute-position.y;
+            width: root.lens.w;
+            height: root.lens.h;
+            clip: true;
+            Text {
+                x: -parent.x;
+                y: -parent.y;
+                width: face.width;
+                height: face.height;
+                text: root.text;
+                font-size: Theme.fs-13;
+                font-weight: Theme.w-strong;
+                color: Theme.bg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
         }
     }
     ta := TouchArea {
@@ -151,6 +173,7 @@ export component ReleaseChips inherits HorizontalLayout {
     in property <int> selected;
     callback pick(int);
     in property <int> glide;
+    in property <Lens> lens;
     callback place(bool, length, length, length, length);
     spacing: 8px;
     alignment: start;
@@ -158,6 +181,7 @@ export component ReleaseChips inherits HorizontalLayout {
         text: @tr("Tümü");
         selected: root.selected == 0;
         glide: root.glide;
+        lens: root.lens;
         place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(0); }
     }
@@ -165,6 +189,7 @@ export component ReleaseChips inherits HorizontalLayout {
         text: @tr("Albümler");
         selected: root.selected == 1;
         glide: root.glide;
+        lens: root.lens;
         place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(1); }
     }
@@ -172,6 +197,7 @@ export component ReleaseChips inherits HorizontalLayout {
         text: @tr("Single ve EP'ler");
         selected: root.selected == 2;
         glide: root.glide;
+        lens: root.lens;
         place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(2); }
     }
@@ -621,13 +647,15 @@ export component DiscographyPage inherits Rectangle {
                 height: 44px;
                 content-width: strip.preferred-width;
                 content-height: self.height;
+                strip-pill := LiquidPill { }
                 strip := HorizontalLayout {
                     padding-left: root.edge;
                     padding-right: root.edge;
                     spacing: 8px;
                     ReleaseChips {
-                        glide: release-pill.stage;
-                        place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
+                        glide: strip-pill.stage;
+                        lens: strip-pill.lens;
+                        place(s, x, y, w, h) => { strip-pill.place(s, x, y, w, h); }
                         selected: DiscoState.filter;
                         pick(i) => { root.pick-filter(i); }
                     }
@@ -695,6 +723,7 @@ export component DiscographyPage inherits Rectangle {
                 spacing: 8px;
                 ReleaseChips {
                     glide: release-pill.stage;
+                    lens: release-pill.lens;
                     place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
                     selected: DiscoState.filter;
                     pick(i) => { root.pick-filter(i); }
@@ -702,6 +731,7 @@ export component DiscographyPage inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 for s[i] in root.sorts: FilterChip {
                     glide: sort-pill.stage;
+                    lens: sort-pill.lens;
                     place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     text: s;
                     selected: DiscoState.sort == i;

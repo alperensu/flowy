@@ -71,6 +71,7 @@ export component PhoneNav inherits Rectangle {
     nav-pill := LiquidPill {
         fill: Theme.accent.with-alpha(0.18);
         fade: true;
+        springy: true;
     }
     if !root.rail: HorizontalLayout {
         for t in root.tabs: NavTab {

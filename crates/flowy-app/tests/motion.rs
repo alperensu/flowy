@@ -79,6 +79,27 @@ mod harness {
                 place(s, x, y, w, h) => { pill.place(s, x, y, w, h); }
             }
         }
+
+        export component ColumnHarness inherits Window {
+            in-out property <int> selected;
+            in property <bool> wraps;
+            out property <bool> moving: pill.moving;
+            out property <length> pill-y: pill.pill-y;
+            out property <length> pill-width: pill.pill-width;
+            out property <length> pill-height: pill.pill-height;
+            pill := LiquidPill { wraps: root.wraps; }
+            for i in [0, 1, 2, 3, 4, 5]: Chip {
+                x: 10px;
+                y: i * 40px;
+                width: 100px;
+                text: "Satır";
+                selected: root.selected == i;
+                liquid: true;
+                glide: pill.stage;
+                lens: pill.lens;
+                place(s, x, y, w, h) => { pill.place(s, x, y, w, h); }
+            }
+        }
     }
 }
 use harness::*;
@@ -267,3 +288,43 @@ fn menu_closes_towards_the_button_that_opened_it() {
     step(&window, 0);
     assert!(!ui.get_shown(), "hareket kapalıyken iz yok");
 }
+
+#[test]
+fn liquid_pill_stays_short_and_shrinks_away_between_rows() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
+    let ui = ColumnHarness::new().expect("pencere");
+    ui.global::<Settings>().set_motion_level(2);
+    ui.show().expect("göster");
+    window.set_size(PhysicalSize::new(400, 300));
+    step(&window, 0);
+    step(&window, 500);
+
+    // Dikey uzak atlama: hap 1,4 satırdan uzun olmaz.
+    ui.set_selected(5);
+    step(&window, 0);
+    let mut travelled = false;
+    for _ in 0..40 {
+        step(&window, 16);
+        assert!(ui.get_pill_height() <= 32.0 * 1.4 + 0.5, "uzun hap");
+        travelled |= ui.get_pill_y() > 20.0 && ui.get_pill_y() < 180.0;
+    }
+    assert!(travelled, "yol almadı");
+    assert!(!ui.get_moving());
+
+    // Sarılan grup: ara satırlardan geçmez, yerinde daralır ve yeni yerde büyür.
+    ui.set_wraps(true);
+    ui.set_selected(0);
+    step(&window, 0);
+    let mut narrow = false;
+    for _ in 0..60 {
+        step(&window, 16);
+        let y = ui.get_pill_y();
+        assert!(!ui.get_moving() || y == 0.0 || y == 200.0, "arada: {y}");
+        narrow |= ui.get_moving() && ui.get_pill_width() < 50.0;
+    }
+    assert!(narrow, "daralmadı");
+    assert!(!ui.get_moving());
+    assert_eq!(ui.get_pill_y(), 0.0);
+}
+
