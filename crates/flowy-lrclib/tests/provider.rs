@@ -1,5 +1,6 @@
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use flowy_lrclib::{LrcLib, parse_response};
 use flowy_plugin_api::{AlbumRef, ArtistRef, ErrorKind, Lyrics, LyricsProvider, Track};
@@ -30,12 +31,21 @@ fn serve(status: u16, body: Vec<u8>) -> (String, mpsc::Receiver<String>) {
 }
 
 fn serve_many(responses: Vec<(u16, Vec<u8>)>) -> (String, mpsc::Receiver<String>) {
+    serve_delayed(
+        responses
+            .into_iter()
+            .map(|(status, body)| (status, body, Duration::ZERO))
+            .collect(),
+    )
+}
+
+fn serve_delayed(responses: Vec<(u16, Vec<u8>, Duration)>) -> (String, mpsc::Receiver<String>) {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let base = format!("http://{}", server.server_addr().to_ip().unwrap());
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        for (status, body) in responses {
-            let Ok(Some(req)) = server.recv_timeout(std::time::Duration::from_secs(2)) else {
+        for (status, body, delay) in responses {
+            let Ok(Some(req)) = server.recv_timeout(Duration::from_secs(2)) else {
                 break;
             };
             let ua = req
@@ -45,8 +55,8 @@ fn serve_many(responses: Vec<(u16, Vec<u8>)>) -> (String, mpsc::Receiver<String>
                 .map(|h| h.value.to_string())
                 .unwrap_or_default();
             let _ = tx.send(format!("{}|{}", req.url(), ua));
-            if status == 408 {
-                thread::sleep(std::time::Duration::from_secs(1));
+            if !delay.is_zero() {
+                thread::sleep(delay);
             }
             let _ = req.respond(tiny_http::Response::from_data(body).with_status_code(status));
         }
@@ -74,6 +84,7 @@ async fn prefers_synced_and_sends_ua_and_query() {
         )),
         "{seen}"
     );
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -122,7 +133,7 @@ fn empty_lyrics_are_none() {
     );
 }
 
-const FIRST: &[u8] = br#"{"hasWordSync":false,"syncedLyrics":"[00:01]A B"}"#;
+const FIRST: &[u8] = br#"{"hasWordSync":false,"syncedLyrics":"[00:01]Lanterns glow down the road\n[00:04]Soft wind carries the night\n[00:07]Footsteps fade in the mist\n[00:10]Morning waits on the hill"}"#;
 const SEARCH: &[u8] = br#"[
     {"id":1,"trackName":"Song & Co","artistName":"An Artist","duration":202.401,"hasWordSync":true},
     {"id":2,"trackName":"Song & Co","artistName":"Another","duration":200,"hasWordSync":true},
@@ -133,31 +144,70 @@ const SEARCH: &[u8] = br#"[
     {"id":7,"trackName":"Song & Co","artistName":"An Artist","duration":200,"hasWordSync":true}
 ]"#;
 
-fn sibling(text: &str, start: u64) -> Vec<u8> {
-    let yaml = format!(
-        r#"lines: [{{text: "{text}", start_ms: {start}, words: [{{text: "{text}", start_ms: {start}}}]}}]"#
-    );
+fn word_doc(lines: &[(&str, u64)]) -> Vec<u8> {
+    let mut yaml = String::from("lines:\n");
+    for &(text, start) in lines {
+        let parts: Vec<&str> = text.split_whitespace().collect();
+        let end = start + (parts.len().max(1) as u64) * 150 + 300;
+        yaml.push_str(&format!(
+            "  - text: {}\n    start_ms: {start}\n    end_ms: {end}\n    words:\n",
+            serde_json::to_string(text).unwrap()
+        ));
+        for (i, part) in parts.iter().enumerate() {
+            let w_text = if i + 1 < parts.len() {
+                format!("{part} ")
+            } else {
+                (*part).to_string()
+            };
+            let w_start = start + (i as u64) * 150;
+            yaml.push_str(&format!(
+                "      - {{text: {}, start_ms: {w_start}}}\n",
+                serde_json::to_string(&w_text).unwrap()
+            ));
+        }
+    }
     serde_json::json!({"hasWordSync": true, "lyricsfile": yaml})
         .to_string()
         .into_bytes()
 }
 
+fn first_synced() -> Lyrics {
+    parse_response(FIRST).unwrap().unwrap()
+}
+
 #[tokio::test]
-async fn fetches_one_matching_sibling_with_same_ua_and_accepts_500_ms() {
-    let (base, rx) = serve_many(vec![
-        (200, FIRST.to_vec()),
-        (200, SEARCH.to_vec()),
-        (200, sibling("A  B", 1500)),
+async fn lyrics_returns_immediately_without_sibling_search() {
+    let (base, rx) = serve_many(vec![(200, FIRST.to_vec()), (200, SEARCH.to_vec())]);
+    let got = LrcLib::with_base_url(&base).lyrics(&track()).await.unwrap();
+    assert_eq!(got, Some(first_synced()));
+    let first_url = rx.recv().unwrap();
+    assert!(first_url.starts_with("/api/get?"), "{first_url}");
+    assert!(rx.try_recv().is_err(), "lyrics() must not search siblings");
+}
+
+#[tokio::test]
+async fn word_timed_picks_nearest_duration_sibling_with_same_ua_and_accepts_500_ms() {
+    let sibling = word_doc(&[
+        ("Lanterns glow down the road", 1_500),
+        ("Soft wind carries the night", 4_500),
+        ("Footsteps fade in the mist", 7_500),
+        ("Morning waits on the hill", 10_500),
     ]);
-    let Some(Lyrics::Synced(lines)) = LrcLib::with_base_url(&base).lyrics(&track()).await.unwrap()
+    let (base, rx) = serve_many(vec![(200, SEARCH.to_vec()), (200, sibling)]);
+    let Some(Lyrics::Synced(lines)) = LrcLib::with_base_url(&base)
+        .word_timed(&track(), &first_synced())
+        .await
+        .unwrap()
     else {
-        panic!()
+        panic!("expected word-timed lyrics")
     };
-    assert_eq!(lines[0].words.len(), 1);
+    assert_eq!(lines.len(), 4);
+    assert!(lines.iter().all(|l| !l.words.is_empty()));
     let urls: Vec<_> = rx.iter().collect();
-    assert_eq!(urls.len(), 3);
-    assert!(urls[1].starts_with("/api/v2/search?track_name=Song+%26+Co&artist_name=An+Artist|"));
-    assert!(urls[2].starts_with("/api/get/6|"));
+    assert_eq!(urls.len(), 2);
+    assert!(urls[0].starts_with("/api/v2/search?track_name=Song+%26+Co&artist_name=An+Artist|"));
+    // id 7 (200 s) is nearer to 200.4 s than id 6 (202.4 s).
+    assert!(urls[1].starts_with("/api/get/7|"), "{urls:?}");
     for url in urls {
         assert!(url.ends_with(&format!(
             "|Flowy/{} (https://github.com/alperensu/flowy)",
@@ -167,68 +217,192 @@ async fn fetches_one_matching_sibling_with_same_ua_and_accepts_500_ms() {
 }
 
 #[tokio::test]
-async fn preserves_first_result_on_mismatch_or_failure() {
-    let expected = parse_response(FIRST).unwrap();
+async fn word_timed_accepts_differently_split_lines_and_uses_sibling_lines() {
+    let sibling = word_doc(&[
+        ("Lanterns glow", 1_050),
+        ("down the road!", 2_100),
+        ("Soft wind carries the night.", 4_200),
+        ("Footsteps fade in the mist", 7_100),
+        ("Morning waits on the hill", 10_300),
+    ]);
+    let (base, _rx) = serve_many(vec![(200, SEARCH.to_vec()), (200, sibling)]);
+    let Some(Lyrics::Synced(lines)) = LrcLib::with_base_url(&base)
+        .word_timed(&track(), &first_synced())
+        .await
+        .unwrap()
+    else {
+        panic!("differently split lines should agree")
+    };
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[0].text, "Lanterns glow");
+    assert_eq!(lines[1].text, "down the road!");
+}
+
+#[tokio::test]
+async fn word_timed_rejects_mismatch_or_shift_and_propagates_errors() {
+    let shifted_3s = word_doc(&[
+        ("Lanterns glow down the road", 4_000),
+        ("Soft wind carries the night", 7_000),
+        ("Footsteps fade in the mist", 10_000),
+        ("Morning waits on the hill", 13_000),
+    ]);
+    let shifted_501ms = word_doc(&[
+        ("Lanterns glow down the road", 1_501),
+        ("Soft wind carries the night", 4_501),
+        ("Footsteps fade in the mist", 7_501),
+        ("Morning waits on the hill", 10_501),
+    ]);
+    let different_song = word_doc(&[
+        ("Crimson waves crash on the cliff", 1_000),
+        ("Stormy skies above the bay", 4_000),
+        ("Anchor drops into the deep", 7_000),
+        ("Harbor lights are far away", 10_000),
+    ]);
+    // Conclusive declines / not found -> Ok(None).
     for (status, body) in [
-        (200, sibling("A B", 1501)),
-        (200, sibling("A C", 1000)),
-        (200, b"bad".to_vec()),
-        (429, vec![]),
+        (200, shifted_3s),
+        (200, shifted_501ms),
+        (200, different_song),
         (404, vec![]),
-        (302, vec![]),
-        (200, vec![0; 1024 * 1024 + 1]),
     ] {
-        let (base, rx) = serve_many(vec![
-            (200, FIRST.to_vec()),
-            (200, SEARCH.to_vec()),
-            (status, body),
-        ]);
+        let (base, rx) = serve_many(vec![(200, SEARCH.to_vec()), (status, body)]);
         assert_eq!(
-            LrcLib::with_base_url(&base).lyrics(&track()).await.unwrap(),
-            expected
-        );
-        assert_eq!(rx.iter().count(), 3);
-    }
-    for (status, body) in [(429, b"".as_slice()), (200, b"[]"), (200, b"bad")] {
-        let (base, rx) = serve_many(vec![(200, FIRST.to_vec()), (status, body.to_vec())]);
-        assert_eq!(
-            LrcLib::with_base_url(&base).lyrics(&track()).await.unwrap(),
-            expected
+            LrcLib::with_base_url(&base)
+                .word_timed(&track(), &first_synced())
+                .await
+                .unwrap(),
+            None
         );
         assert_eq!(rx.iter().count(), 2);
     }
-}
-
-#[tokio::test]
-async fn timeout_keeps_signature_lyrics() {
-    let (base, _rx) = serve_many(vec![
-        (200, FIRST.to_vec()),
-        (200, SEARCH.to_vec()),
-        (408, vec![]),
-    ]);
-    let result = tokio::time::timeout(
-        std::time::Duration::from_millis(900),
-        LrcLib::with_base_url(&base).lyrics(&track()),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(result, parse_response(FIRST).unwrap());
-}
-
-#[tokio::test]
-async fn direct_word_sync_needs_no_search_and_plain_requires_matching_text() {
-    let (base, rx) = serve(200, sibling("İz", 1000));
-    let result = LrcLib::with_base_url(&base).lyrics(&track()).await.unwrap();
-    assert!(matches!(result, Some(Lyrics::Synced(lines)) if lines[0].words.len() == 1));
+    let (base, rx) = serve_many(vec![(200, b"[]".to_vec())]);
+    assert_eq!(
+        LrcLib::with_base_url(&base)
+            .word_timed(&track(), &first_synced())
+            .await
+            .unwrap(),
+        None
+    );
     assert_eq!(rx.iter().count(), 1);
-    for text in ["A B", "X Y"] {
-        let (base, _rx) = serve_many(vec![
-            (200, br#"{"plainLyrics":"A B"}"#.to_vec()),
-            (200, SEARCH.to_vec()),
-            (200, sibling(text, 1000)),
-        ]);
-        let result = LrcLib::with_base_url(&base).lyrics(&track()).await.unwrap();
-        assert_eq!(matches!(result, Some(Lyrics::Synced(_))), text == "A B");
+
+    // Failures -> Err (not cached as conclusive "no word timings").
+    for (status, body) in [
+        (200, b"bad".to_vec()),
+        (429, vec![]),
+        (302, vec![]),
+        (200, vec![0; 1024 * 1024 + 1]),
+    ] {
+        let (base, rx) = serve_many(vec![(200, SEARCH.to_vec()), (status, body)]);
+        assert!(
+            LrcLib::with_base_url(&base)
+                .word_timed(&track(), &first_synced())
+                .await
+                .is_err()
+        );
+        assert_eq!(rx.iter().count(), 2);
     }
+    for (status, body) in [(429, b"".as_slice()), (200, b"bad")] {
+        let (base, rx) = serve_many(vec![(status, body.to_vec())]);
+        assert!(
+            LrcLib::with_base_url(&base)
+                .word_timed(&track(), &first_synced())
+                .await
+                .is_err()
+        );
+        assert_eq!(rx.iter().count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn word_timed_is_not_cut_off_at_350_ms() {
+    let sibling = word_doc(&[
+        ("Lanterns glow down the road", 1_000),
+        ("Soft wind carries the night", 4_000),
+        ("Footsteps fade in the mist", 7_000),
+        ("Morning waits on the hill", 10_000),
+    ]);
+    let (base, _rx) = serve_delayed(vec![
+        (200, SEARCH.to_vec(), Duration::from_millis(200)),
+        (200, sibling, Duration::from_millis(300)),
+    ]);
+    let result = LrcLib::with_base_url(&base)
+        .word_timed(&track(), &first_synced())
+        .await
+        .unwrap();
+    assert!(matches!(result, Some(Lyrics::Synced(lines)) if lines.len() == 4));
+}
+
+#[tokio::test]
+async fn direct_word_sync_skips_search_and_plain_uses_text_rule() {
+    let direct = word_doc(&[("İz sürer gece", 1_000)]);
+    let (base, rx) = serve(200, direct);
+    let provider = LrcLib::with_base_url(&base);
+    let first = provider.lyrics(&track()).await.unwrap().unwrap();
+    assert!(first.has_words());
+    assert_eq!(rx.iter().count(), 1);
+
+    // Calling word_timed on already word-timed lyrics makes no HTTP request at all.
+    let (unused_base, unused_rx) = serve(500, vec![]);
+    assert_eq!(
+        LrcLib::with_base_url(&unused_base)
+            .word_timed(&track(), &first)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(unused_rx.try_recv().is_err());
+
+    let plain = Lyrics::Plain("Silver road ahead\nQuiet stars above".into());
+    for (lines, want) in [
+        (
+            vec![("Silver road ahead", 1_000), ("Quiet stars above", 4_000)],
+            true,
+        ),
+        (
+            vec![
+                ("Totally other song", 1_000),
+                ("Different words here", 4_000),
+            ],
+            false,
+        ),
+    ] {
+        let (base, _rx) = serve_many(vec![(200, SEARCH.to_vec()), (200, word_doc(&lines))]);
+        let result = LrcLib::with_base_url(&base)
+            .word_timed(&track(), &plain)
+            .await
+            .unwrap();
+        assert_eq!(matches!(result, Some(Lyrics::Synced(_))), want);
+    }
+}
+
+#[tokio::test]
+async fn search_inspects_at_most_20_hits() {
+    let mut hits: Vec<serde_json::Value> = (1..=20)
+        .map(|id| {
+            serde_json::json!({
+                "id": id,
+                "trackName": "Song & Co",
+                "artistName": "An Artist",
+                "duration": 200.4,
+                "hasWordSync": false
+            })
+        })
+        .collect();
+    hits.push(serde_json::json!({
+        "id": 21,
+        "trackName": "Song & Co",
+        "artistName": "An Artist",
+        "duration": 200.4,
+        "hasWordSync": true
+    }));
+    let body = serde_json::to_vec(&hits).unwrap();
+    let (base, rx) = serve_many(vec![(200, body)]);
+    assert_eq!(
+        LrcLib::with_base_url(&base)
+            .word_timed(&track(), &first_synced())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(rx.iter().count(), 1);
 }

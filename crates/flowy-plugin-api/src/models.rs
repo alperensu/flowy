@@ -192,6 +192,13 @@ pub enum Lyrics {
     Plain(String),
 }
 
+impl Lyrics {
+    /// Herhangi bir satırda kelime zamanlaması var mı.
+    pub fn has_words(&self) -> bool {
+        matches!(self, Lyrics::Synced(lines) if lines.iter().any(|l| !l.words.is_empty()))
+    }
+}
+
 /// Picks the smallest thumbnail whose width and height both satisfy `min_px`;
 /// falls back to the largest one if none does.
 pub fn best_thumbnail(thumbs: &[Thumbnail], min_px: u32) -> Option<&Thumbnail> {

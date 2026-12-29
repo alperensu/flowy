@@ -2,19 +2,18 @@
 
 mod words;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use flowy_plugin_api::{
     ErrorKind, Lyrics, LyricsLine, LyricsProvider, ProviderError, ProviderResult, Track,
-    with_timeout,
 };
 use serde::Deserialize;
 use url::Url;
 
 const DEFAULT_BASE: &str = "https://lrclib.net";
 const ALLOWED_HOST: &str = "lrclib.net";
-const ENRICHMENT_TIMEOUT: Duration = Duration::from_millis(350);
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum accepted response body.
 const MAX_BODY: usize = 1024 * 1024;
@@ -157,20 +156,25 @@ impl LrcLib {
         let Some(body) = self.fetch(url).await? else {
             return Ok(None);
         };
-        let Some(hit) = serde_json::from_slice::<Vec<Summary>>(&body)
-            .ok()
+        let hits: Vec<Summary> = serde_json::from_slice(&body)
+            .map_err(|e| ProviderError::new(ErrorKind::Other, format!("geçersiz yanıt: {e}")))?;
+        let duration_ms = duration as f64;
+        let Some(hit) = hits
             .into_iter()
-            .flatten()
             .take(20)
-            .find(|h| {
-                h.has_word_sync
+            .filter_map(|h| {
+                let hit_ms = h.duration.filter(|d| d.is_finite() && *d > 0.0)? * 1000.0;
+                let diff = (hit_ms - duration_ms).abs();
+                (h.has_word_sync
                     && !h.instrumental
                     && h.id > 0
                     && identity(&h.track_name) == title
                     && identity(&h.artist_name) == name
-                    && h.duration > 0.0
-                    && (h.duration * 1000.0 - duration as f64).abs() <= 2000.0
+                    && diff <= 2000.0)
+                    .then_some((h, diff))
             })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(h, _)| h)
         else {
             return Ok(None);
         };
@@ -193,37 +197,249 @@ fn identity(s: &str) -> String {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    #[serde(default)]
     id: u64,
+    #[serde(default)]
     track_name: String,
+    #[serde(default)]
     artist_name: String,
-    duration: f64,
+    #[serde(default)]
+    duration: Option<f64>,
     #[serde(default)]
     instrumental: bool,
+    #[serde(default)]
     has_word_sync: bool,
 }
 
+const MAX_AGREE_TOKENS: usize = 3_000;
+/// 17 / 20 = 85%.
+const AGREE_NUM: usize = 17;
+const AGREE_DEN: usize = 20;
+const MAX_MEDIAN_DIFF_MS: u64 = 500;
+const MIN_TIME_ANCHORS: usize = 3;
+
 fn agrees(first: &Lyrics, lines: &[LyricsLine]) -> bool {
-    if !lines.iter().any(|l| !l.words.is_empty()) {
+    let mut non_empty = 0usize;
+    let mut with_words = 0usize;
+    for line in lines {
+        if !line.text.trim().is_empty() {
+            non_empty += 1;
+            if !line.words.is_empty() {
+                with_words += 1;
+            }
+        }
+    }
+    if non_empty == 0 || with_words * 2 < non_empty {
         return false;
     }
-    let actual = lines.iter().filter(|l| !l.text.trim().is_empty());
+
+    let first_texts: Vec<&str> = match first {
+        Lyrics::Synced(original) => original
+            .iter()
+            .map(|l| l.text.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .collect(),
+        Lyrics::Plain(text) => text.lines().filter(|t| !t.trim().is_empty()).collect(),
+    };
+    let other_texts: Vec<&str> = lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+
+    let char_mode = !has_internal_space(&first_texts) && !has_internal_space(&other_texts);
+    let (Some(a_tokens), Some(b_tokens)) = (
+        collect_tokens(&first_texts, char_mode),
+        collect_tokens(&other_texts, char_mode),
+    ) else {
+        return false;
+    };
+    if a_tokens.is_empty() || b_tokens.is_empty() {
+        return false;
+    }
+    let longer = a_tokens.len().max(b_tokens.len());
+    let target = (longer * AGREE_NUM).div_ceil(AGREE_DEN);
+    if !lcs_at_least(&a_tokens, &b_tokens, target) {
+        return false;
+    }
+
     match first {
-        Lyrics::Synced(original) => {
-            let expected = original.iter().filter(|l| !l.text.trim().is_empty());
-            expected.clone().count() == actual.clone().count()
-                && expected.zip(actual).all(|(a, b)| {
-                    a.start_ms.abs_diff(b.start_ms) <= 500
-                        && words::normalized(&a.text) == words::normalized(&b.text)
-                })
-        }
-        Lyrics::Plain(text) => {
-            let joined = actual
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            words::normalized(text) == words::normalized(&joined)
+        Lyrics::Synced(original) => line_times_agree(original, lines, char_mode),
+        Lyrics::Plain(_) => true,
+    }
+}
+
+fn has_internal_space(lines: &[&str]) -> bool {
+    lines
+        .iter()
+        .any(|line| line.trim().chars().any(char::is_whitespace))
+}
+
+fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
+}
+
+fn is_apostrophe(c: char) -> bool {
+    matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{02BC}')
+}
+
+fn is_no_space_script(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3040}'..='\u{309F}'
+            | '\u{30A0}'..='\u{30FF}'
+            | '\u{31F0}'..='\u{31FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF66}'..='\u{FF9F}'
+            | '\u{20000}'..='\u{2FA1F}'
+    )
+}
+
+fn push_line_tokens(line: &str, char_mode: bool, out: &mut Vec<String>) {
+    let mut word = String::new();
+    for c in line.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            if char_mode || is_no_space_script(c) {
+                if !word.is_empty() {
+                    out.push(std::mem::take(&mut word));
+                }
+                out.push(c.to_string());
+            } else {
+                word.push(c);
+            }
+        } else if !char_mode && (is_combining_mark(c) || is_apostrophe(c)) {
+            // Combining marks (such as U+0307 from `'İ'.to_lowercase()`) and apostrophes
+            // inside contractions are dropped without splitting the word.
+        } else if !word.is_empty() {
+            out.push(std::mem::take(&mut word));
         }
     }
+    if !word.is_empty() {
+        out.push(word);
+    }
+}
+
+fn collect_tokens(lines: &[&str], char_mode: bool) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for &line in lines {
+        push_line_tokens(line, char_mode, &mut out);
+        if out.len() > MAX_AGREE_TOKENS {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn normalized_line(text: &str, char_mode: bool) -> String {
+    let mut tokens = Vec::new();
+    push_line_tokens(text, char_mode, &mut tokens);
+    tokens.join(" ")
+}
+
+/// Banded LCS check: returns whether `LCS(a, b) >= target`.
+/// Any common subsequence of length `>= target` can skip at most `a.len() - target` tokens on `a`
+/// and `b.len() - target` tokens on `b`, so its DP path stays inside that diagonal band.
+fn lcs_at_least(a: &[String], b: &[String], target: usize) -> bool {
+    let n = a.len();
+    let m = b.len();
+    if target == 0 {
+        return true;
+    }
+    if n < target || m < target {
+        return false;
+    }
+    let mut ids: HashMap<&str, u32> = HashMap::with_capacity(n.min(m));
+    let mut next_id = 0u32;
+    let a_ids: Vec<u32> = a
+        .iter()
+        .map(|s| {
+            *ids.entry(s.as_str()).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
+            })
+        })
+        .collect();
+    let b_ids: Vec<u32> = b
+        .iter()
+        .map(|s| {
+            *ids.entry(s.as_str()).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
+            })
+        })
+        .collect();
+
+    let max_skip_a = n - target;
+    let max_skip_b = m - target;
+    let mut prev = vec![0u16; m + 1];
+    let mut curr = vec![0u16; m + 1];
+    for (idx, &av) in a_ids.iter().enumerate() {
+        let i = idx + 1;
+        let j_lo = i.saturating_sub(max_skip_a).max(1);
+        let j_hi = (i + max_skip_b).min(m);
+        let prev_hi = (idx + max_skip_b).min(m);
+        if j_hi > prev_hi {
+            prev[j_hi] = 0;
+        }
+        curr[j_lo - 1] = 0;
+        for j in j_lo..=j_hi {
+            curr[j] = if av == b_ids[j - 1] {
+                prev[j - 1] + 1
+            } else {
+                prev[j].max(curr[j - 1])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    usize::from(prev[m]) >= target
+}
+
+fn line_times_agree(original: &[LyricsLine], other: &[LyricsLine], char_mode: bool) -> bool {
+    let first_unique = unique_line_times(original, char_mode);
+    let other_unique = unique_line_times(other, char_mode);
+    let mut diffs: Vec<u64> = first_unique
+        .iter()
+        .filter_map(|(text, &a)| {
+            let a = a?;
+            let b = (*other_unique.get(text)?)?;
+            Some(a.abs_diff(b))
+        })
+        .collect();
+    if diffs.len() < MIN_TIME_ANCHORS {
+        return false;
+    }
+    diffs.sort_unstable();
+    let mid = diffs.len() / 2;
+    if diffs.len() % 2 == 1 {
+        diffs[mid] <= MAX_MEDIAN_DIFF_MS
+    } else {
+        u128::from(diffs[mid - 1]) + u128::from(diffs[mid]) <= u128::from(MAX_MEDIAN_DIFF_MS) * 2
+    }
+}
+
+fn unique_line_times(lines: &[LyricsLine], char_mode: bool) -> HashMap<String, Option<u64>> {
+    let mut map: HashMap<String, Option<u64>> = HashMap::new();
+    for line in lines {
+        let key = normalized_line(&line.text, char_mode);
+        if key.is_empty() {
+            continue;
+        }
+        map.entry(key)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(line.start_ms));
+    }
+    map
 }
 
 #[derive(Deserialize)]
@@ -284,17 +500,14 @@ impl LyricsProvider for LrcLib {
         let Some(body) = self.fetch(self.request_url(track)?).await? else {
             return Ok(None);
         };
-        let response = decode(&body)?;
-        let has_word_sync = response.has_word_sync.as_bool() == Some(true);
-        let Some(first) = response.lyrics() else {
+        Ok(decode(&body)?.lyrics())
+    }
+
+    async fn word_timed(&self, track: &Track, first: &Lyrics) -> ProviderResult<Option<Lyrics>> {
+        if first.has_words() {
             return Ok(None);
-        };
-        if has_word_sync {
-            return Ok(Some(first));
         }
-        // Çekirdek tek sonuç bekliyor. İki ek istek aynı süreyi paylaşır.
-        let enriched = with_timeout(ENRICHMENT_TIMEOUT, self.sibling(track, &first)).await;
-        Ok(Some(enriched.ok().flatten().unwrap_or(first)))
+        self.sibling(track, first).await
     }
 }
 
@@ -375,4 +588,188 @@ fn parse_timestamp(tag: &str) -> Option<u64> {
     min.checked_mul(60_000)?
         .checked_add(sec.checked_mul(1000)?)?
         .checked_add(frac_ms)
+}
+
+#[cfg(test)]
+mod agree_tests {
+    use flowy_plugin_api::LyricWord;
+
+    use super::*;
+
+    fn plain_line(start_ms: u64, text: &str) -> LyricsLine {
+        LyricsLine {
+            start_ms,
+            text: text.into(),
+            words: Vec::new(),
+        }
+    }
+
+    fn word_line(start_ms: u64, text: &str) -> LyricsLine {
+        let len = text.chars().count();
+        LyricsLine {
+            start_ms,
+            text: text.into(),
+            words: if len == 0 {
+                Vec::new()
+            } else {
+                vec![LyricWord {
+                    start_char: 0,
+                    end_char: len,
+                    start_ms,
+                    end_ms: start_ms + 400,
+                }]
+            },
+        }
+    }
+
+    #[test]
+    fn differently_split_and_punctuated_lines_agree() {
+        let first = Lyrics::Synced(vec![
+            plain_line(1_000, "Walking down the quiet street tonight"),
+            plain_line(4_000, "Lanterns glow along the rain"),
+            plain_line(7_000, "Don't look back, the morning comes"),
+            plain_line(10_000, "İstanbul'da rüzgar eser"),
+            plain_line(13_000, "Hold the melody inside"),
+        ]);
+        let sibling = vec![
+            word_line(1_100, "Walking down the"),
+            word_line(2_500, "quiet street tonight!"),
+            word_line(4_300, "Lanterns glow along the rain."),
+            word_line(7_200, "Dont look back the morning comes"),
+            word_line(9_800, "istanbulda rüzgar eser"),
+            word_line(13_400, "Hold the melody inside"),
+        ];
+        assert!(agrees(&first, &sibling));
+    }
+
+    #[test]
+    fn japanese_without_spaces_agrees_on_characters() {
+        let first = Lyrics::Synced(vec![
+            plain_line(1_000, "静かな夜に星が降る"),
+            plain_line(4_000, "風の音が遠く響く"),
+            plain_line(7_000, "君の声を探していた"),
+            plain_line(10_000, "朝が来るまで歩こう"),
+        ]);
+        let sibling = vec![
+            word_line(1_200, "静かな夜に、星が降る。"),
+            word_line(4_100, "風の音が遠く響く"),
+            word_line(7_300, "君の声を 探していた"),
+            word_line(10_000, "朝が来るまで"),
+            word_line(11_500, "歩こう"),
+        ];
+        assert!(agrees(&first, &sibling));
+    }
+
+    #[test]
+    fn rejects_different_song_and_three_second_shift() {
+        let first = Lyrics::Synced(vec![
+            plain_line(1_000, "Silver river meets the bay"),
+            plain_line(4_000, "Paper boats drift far away"),
+            plain_line(7_000, "Shadows stretch across the pier"),
+            plain_line(10_000, "Calling out so you can hear"),
+        ]);
+        let other_song = vec![
+            word_line(1_000, "Thunder rolls across the plain"),
+            word_line(4_000, "Heavy clouds bring summer rain"),
+            word_line(7_000, "Footsteps echo down the hall"),
+            word_line(10_000, "Nothing left here after all"),
+        ];
+        assert!(!agrees(&first, &other_song));
+
+        let shifted = vec![
+            word_line(4_000, "Silver river meets the bay"),
+            word_line(7_000, "Paper boats drift far away"),
+            word_line(10_000, "Shadows stretch across the pier"),
+            word_line(13_000, "Calling out so you can hear"),
+        ];
+        assert!(!agrees(&first, &shifted));
+    }
+
+    #[test]
+    fn median_time_handles_outliers_and_requires_three_unique_lines() {
+        let first = Lyrics::Synced(vec![
+            plain_line(1_000, "Chorus line"),
+            plain_line(3_000, "Unique alpha line"),
+            plain_line(6_000, "Chorus line"),
+            plain_line(9_000, "Unique beta line"),
+            plain_line(12_000, "Unique gamma line"),
+            plain_line(15_000, "Unique delta line"),
+        ]);
+        // 4 unique anchors with diffs [100, 400, 600, 2000] -> median 500 ms -> accepts.
+        let ok = vec![
+            word_line(1_000, "Chorus line"),
+            word_line(3_100, "Unique alpha line"),
+            word_line(6_000, "Chorus line"),
+            word_line(9_400, "Unique beta line"),
+            word_line(12_600, "Unique gamma line"),
+            word_line(17_000, "Unique delta line"),
+        ];
+        assert!(agrees(&first, &ok));
+
+        // 4 unique anchors with diffs [100, 401, 600, 2000] -> median 500.5 ms -> declines.
+        let too_far = vec![
+            word_line(1_000, "Chorus line"),
+            word_line(3_100, "Unique alpha line"),
+            word_line(6_000, "Chorus line"),
+            word_line(9_401, "Unique beta line"),
+            word_line(12_600, "Unique gamma line"),
+            word_line(17_000, "Unique delta line"),
+        ];
+        assert!(!agrees(&first, &too_far));
+
+        // Only 2 unique lines -> declines even when texts and times match.
+        let two_unique = Lyrics::Synced(vec![
+            plain_line(1_000, "Repeated hook"),
+            plain_line(3_000, "Repeated hook"),
+            plain_line(5_000, "Only one unique"),
+            plain_line(7_000, "Only two unique"),
+        ]);
+        let two_sibling = vec![
+            word_line(1_000, "Repeated hook"),
+            word_line(3_000, "Repeated hook"),
+            word_line(5_000, "Only one unique"),
+            word_line(7_000, "Only two unique"),
+        ];
+        assert!(!agrees(&two_unique, &two_sibling));
+    }
+
+    #[test]
+    fn requires_at_least_half_non_empty_lines_with_words() {
+        let first = Lyrics::Plain("one two\nthree four\nfive six".into());
+        let one_of_three = vec![
+            word_line(1_000, "one two"),
+            plain_line(2_000, "three four"),
+            plain_line(3_000, "five six"),
+            plain_line(4_000, "   "),
+        ];
+        assert!(!agrees(&first, &one_of_three));
+
+        let two_of_three = vec![
+            word_line(1_000, "one two"),
+            word_line(2_000, "three four"),
+            plain_line(3_000, "five six"),
+            plain_line(4_000, "   "),
+        ];
+        assert!(agrees(&first, &two_of_three));
+    }
+
+    #[test]
+    fn declines_more_than_3000_tokens_and_checks_85_percent_threshold() {
+        let big_text: String = (0..3_001)
+            .map(|i| format!("w{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let big_first = Lyrics::Plain(big_text.clone());
+        let big_sibling = vec![word_line(1_000, &big_text)];
+        assert!(!agrees(&big_first, &big_sibling));
+
+        let twenty: Vec<String> = (0..20).map(|i| format!("tok{i}")).collect();
+        let plain_twenty = Lyrics::Plain(twenty.join(" "));
+        // 17 / 20 = 85% -> agrees.
+        let seventeen = vec![word_line(1_000, &twenty[..17].join(" "))];
+        assert!(agrees(&plain_twenty, &seventeen));
+        // 16 / 20 = 80% -> declines.
+        let sixteen = vec![word_line(1_000, &twenty[..16].join(" "))];
+        assert!(!agrees(&plain_twenty, &sixteen));
+    }
 }

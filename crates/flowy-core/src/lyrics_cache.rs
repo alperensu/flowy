@@ -11,12 +11,29 @@ use flowy_store::Store;
 pub const FOUND_TTL_SECS: i64 = 30 * 24 * 3600;
 /// How long a "no lyrics" answer stays cached.
 pub const NOT_FOUND_TTL_SECS: i64 = 3 * 24 * 3600;
+/// How long a conclusive "no word timings" answer stays cached.
+pub const NO_WORDS_TTL_SECS: i64 = 7 * 24 * 3600;
 
 const NOT_FOUND_MARK: &str = "none";
 
 /// `response_cache` key of a track's lyrics.
 pub fn key(track: &Track) -> String {
     format!("lyrics:v1:{}:{}", track.provider, track.id)
+}
+
+/// `response_cache` key marking a conclusive "no word timings" answer for a track.
+pub fn words_key(track: &Track) -> String {
+    format!("lyrics-words:v1:{}:{}", track.provider, track.id)
+}
+
+/// Whether a conclusive "no word timings" answer is still fresh in the cache.
+pub fn words_checked(store: &Store, track: &Track) -> bool {
+    store.cache_get(&words_key(track)).as_deref() == Some(NOT_FOUND_MARK)
+}
+
+/// Remembers a conclusive "no word timings" answer for a week.
+pub fn mark_no_words(store: &Store, track: &Track) {
+    let _ = store.cache_put(&words_key(track), NOT_FOUND_MARK, NO_WORDS_TTL_SECS);
 }
 
 /// `Some(None)`: cached "not found". `Some(Some(_))`: cached lyrics. `None`: nothing usable
@@ -153,5 +170,28 @@ mod tests {
             .cache_put(&key(&track("d")), "{not json", 100)
             .unwrap();
         assert_eq!(load(&store, &track("d")), None);
+    }
+
+    #[test]
+    fn no_words_mark_uses_separate_key_and_expires_after_7_days() {
+        let now = Arc::new(AtomicI64::new(1_000));
+        let store = store_at(now.clone());
+        let t = track("e");
+        assert_eq!(words_key(&t), "lyrics-words:v1:ytmusic:e");
+        assert_ne!(words_key(&t), key(&t));
+        assert!(!words_checked(&store, &t));
+
+        save(&store, &t, Some(&Lyrics::Plain("line".into())));
+        mark_no_words(&store, &t);
+        assert!(words_checked(&store, &t));
+        assert_eq!(load(&store, &t), Some(Some(Lyrics::Plain("line".into()))));
+
+        now.store(1_000 + NO_WORDS_TTL_SECS - 1, Ordering::SeqCst);
+        assert!(words_checked(&store, &t));
+
+        now.store(1_000 + NO_WORDS_TTL_SECS, Ordering::SeqCst);
+        assert!(!words_checked(&store, &t));
+        // The main lyrics entry still lives for its 30-day TTL.
+        assert_eq!(load(&store, &t), Some(Some(Lyrics::Plain("line".into()))));
     }
 }

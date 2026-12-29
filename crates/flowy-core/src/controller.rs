@@ -84,6 +84,7 @@ const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 /// The "disk full" notice is shown at most this often.
 const DISK_FULL_NOTICE_EVERY: Duration = Duration::from_secs(600);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(25);
+const LYRICS_WORDS_TIMEOUT: Duration = Duration::from_secs(10);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
 /// After a smart-shuffle batch that brought nothing, wait this long before asking again.
@@ -4337,8 +4338,25 @@ impl Controller {
         if let Some(cached) = crate::lyrics_cache::load(&self.store, &track) {
             let _ = self.internal_tx.send(Internal::Lyrics {
                 epoch,
-                lyrics: cached,
+                lyrics: cached.clone(),
             });
+            if let Some(first) = cached
+                && !first.has_words()
+                && !self.known_offline()
+                && !crate::lyrics_cache::words_checked(&self.store, &track)
+            {
+                let p = self.lyrics.clone();
+                let tx = self.internal_tx.clone();
+                let store = self.store.clone();
+                let playback_gen = self.playback_gen.clone();
+                let play_gen = playback_gen.load(AtomicOrdering::SeqCst);
+                tokio::spawn(async move {
+                    if playback_gen.load(AtomicOrdering::SeqCst) != play_gen {
+                        return;
+                    }
+                    enrich_lyrics(p, store, tx, epoch, track, first).await;
+                });
+            }
             return;
         }
         if self.known_offline() {
@@ -4351,8 +4369,11 @@ impl Controller {
         let p = self.lyrics.clone();
         let tx = self.internal_tx.clone();
         let store = self.store.clone();
+        let playback_gen = self.playback_gen.clone();
+        let play_gen = playback_gen.load(AtomicOrdering::SeqCst);
         tokio::spawn(async move {
             let fetched = guarded({
+                let p = p.clone();
                 let track = track.clone();
                 async move { with_timeout(LYRICS_TIMEOUT, p.lyrics_checked(&track)).await }
             })
@@ -4369,7 +4390,20 @@ impl Controller {
                 }
                 Err(_) => None,
             };
-            let _ = tx.send(Internal::Lyrics { epoch, lyrics });
+            let _ = tx.send(Internal::Lyrics {
+                epoch,
+                lyrics: lyrics.clone(),
+            });
+            let Some(first) = lyrics else {
+                return;
+            };
+            if first.has_words()
+                || playback_gen.load(AtomicOrdering::SeqCst) != play_gen
+                || crate::lyrics_cache::words_checked(&store, &track)
+            {
+                return;
+            }
+            enrich_lyrics(p, store, tx, epoch, track, first).await;
         });
     }
 
@@ -5617,6 +5651,34 @@ impl Controller {
             },
             Internal::Recommendations { epoch, answers } => self.on_recommendations(epoch, answers),
         }
+    }
+}
+
+async fn enrich_lyrics(
+    p: Arc<dyn LyricsProvider>,
+    store: Store,
+    tx: UnboundedSender<Internal>,
+    epoch: u64,
+    track: Track,
+    first: Lyrics,
+) {
+    let enriched = guarded({
+        let track = track.clone();
+        async move { with_timeout(LYRICS_WORDS_TIMEOUT, p.word_timed(&track, &first)).await }
+    })
+    .await;
+    match enriched {
+        Ok(Some(lyrics)) => {
+            crate::lyrics_cache::save(&store, &track, Some(&lyrics));
+            let _ = tx.send(Internal::Lyrics {
+                epoch,
+                lyrics: Some(lyrics),
+            });
+        }
+        Ok(None) => {
+            crate::lyrics_cache::mark_no_words(&store, &track);
+        }
+        Err(_) => {}
     }
 }
 
