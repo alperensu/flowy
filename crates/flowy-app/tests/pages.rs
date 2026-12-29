@@ -420,6 +420,7 @@ fn lines() -> Vec<LyricsLine> {
         .map(|(ms, t)| LyricsLine {
             start_ms: *ms,
             text: (*t).into(),
+            words: Vec::new(),
         })
         .collect()
 }

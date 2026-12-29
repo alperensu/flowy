@@ -61,4 +61,10 @@ pub trait LyricsProvider: Send + Sync {
     async fn lyrics_checked(&self, track: &Track) -> ProviderResult<(Option<Lyrics>, bool)> {
         Ok((self.lyrics(track).await?, true))
     }
+
+    /// Looks for a word-timed version of `first` (line-synced or plain lyrics already fetched for
+    /// `track`). Providers without word timings need not override it.
+    async fn word_timed(&self, _track: &Track, _first: &Lyrics) -> ProviderResult<Option<Lyrics>> {
+        Ok(None)
+    }
 }
