@@ -486,7 +486,8 @@ impl ListEngine {
                     let _slot = slots.acquire_owned().await.ok()?;
                     with_timeout(REQUEST_TIMEOUT, call(meta, task_key))
                         .await
-                        .inspect_err(|e| warn("sağlayıcı isteği", e))
+                        // The kind only: a provider's message may name what was asked for.
+                        .inspect_err(|e| warn("sağlayıcı isteği", &format!("{:?}", e.kind)))
                         .ok()
                 });
                 (key, task)

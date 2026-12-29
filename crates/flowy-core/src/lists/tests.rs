@@ -695,8 +695,16 @@ async fn fifty_thousand_listens() {
     let start = std::time::Instant::now();
     let views = w.engine.lists().unwrap();
     let read = start.elapsed();
-    println!("50k: tur {round:?}, okuma {read:?}, en uzun iş parçacığı beklemesi {worst:?}");
+    // The next day the local lists are generated again inside this read.
+    w.forward(1);
+    let start = std::time::Instant::now();
+    w.engine.lists().unwrap();
+    let cold = start.elapsed();
+    println!(
+        "50k: tur {round:?}, okuma {read:?}, yeniden üretimli okuma {cold:?}, \
+         en uzun iş parçacığı beklemesi {worst:?}"
+    );
     assert!(views.iter().any(|v| v.state == ListState::Ready));
     assert!(worst < round / 2, "{worst:?} / {round:?}");
-    assert!(read < Duration::from_secs(5));
+    assert!(read < Duration::from_secs(5) && cold < Duration::from_secs(10));
 }
