@@ -243,14 +243,30 @@ impl Store {
                 .optional()?
                 .unwrap_or((i64::MAX, i64::MAX)),
         };
-        let mut stmt = tx.prepare(
-            "SELECT id, provider, track_id, title, artists_json, started_at, counted, taste_off,
-                    ended_reason, listened_ms
-             FROM listen_events WHERE id > ?1 ORDER BY id",
-        )?;
-        let mut rows = stmt.query([after_id])?;
+        let (sql, param) = if after_id == 0 && cleared > 0 {
+            batch.last_id =
+                tx.query_row("SELECT COALESCE(MAX(id), 0) FROM listen_events", [], |r| {
+                    r.get(0)
+                })?;
+            (
+                "SELECT id, provider, track_id, title, artists_json, started_at, counted,
+                        taste_off, ended_reason, listened_ms
+                 FROM listen_events WHERE started_at >= ?1 ORDER BY id",
+                cleared,
+            )
+        } else {
+            (
+                "SELECT id, provider, track_id, title, artists_json, started_at, counted,
+                        taste_off, ended_reason, listened_ms
+                 FROM listen_events WHERE id > ?1 ORDER BY id",
+                after_id,
+            )
+        };
+        let mut stmt = tx.prepare(sql)?;
+        let mut rows = stmt.query([param])?;
         while let Some(r) = rows.next()? {
-            batch.last_id = r.get(0)?;
+            let id: i64 = r.get(0)?;
+            batch.last_id = batch.last_id.max(id);
             batch.scanned += 1;
             if r.get::<_, i64>(5)? < cleared {
                 continue;
@@ -258,7 +274,7 @@ impl Store {
             let counted: bool = r.get(6)?;
             let taste_off: bool = r.get(7)?;
             batch.notes.push(ListenNote {
-                id: r.get(0)?,
+                id,
                 track: Track {
                     provider: r.get(1)?,
                     id: r.get(2)?,
@@ -482,18 +498,19 @@ impl Store {
     }
 
     /// Notes a failed refresh: the newest snapshot stays as it is; a list without one gets an
-    /// empty placeholder for `period`. Nothing is written after a clearing (`generation`).
+    /// empty placeholder for `period`. `false`: nothing was written, the history was cleared
+    /// since `generation` or statistics are off.
     pub fn mark_generated_list_failed(
         &self,
         list_id: &str,
         period: i64,
         now_ms: i64,
         generation: i64,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !allowed(&tx, generation)? {
-            return Ok(());
+            return Ok(false);
         }
         let changed = tx.execute(
             "UPDATE gen_lists SET state = 'failed', attempted_at = ?2
@@ -510,7 +527,7 @@ impl Store {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     /// Drops a list that no longer exists. Nothing happens unless the lists may still be
@@ -802,7 +819,7 @@ mod tests {
                 !s.save_generated_list("l", 1, 0, 0, "[]", 1, true, before)
                     .unwrap()
             );
-            s.mark_generated_list_failed("m", 1, 0, before).unwrap();
+            assert!(!s.mark_generated_list_failed("m", 1, 0, before).unwrap());
             assert!(
                 s.note_releases("UC", &["r".to_string()], before)
                     .unwrap()
@@ -865,7 +882,7 @@ mod tests {
                     s.save_generated_list("l", 1, 0, 0, "[]", 1, true, generation)
                         .unwrap(),
                 ),
-                _ => s.mark_generated_list_failed("l", 1, 0, generation).unwrap(),
+                _ => drop(s.mark_generated_list_failed("l", 1, 0, generation).unwrap()),
             }
             other = commit.join().unwrap();
         }
@@ -924,7 +941,7 @@ mod tests {
             !s.save_generated_list("x", 2, 0, 2, "new", 2, true, g)
                 .unwrap()
         );
-        s.mark_generated_list_failed("x", 2, 2, g).unwrap();
+        assert!(!s.mark_generated_list_failed("x", 2, 2, g).unwrap());
         s.delete_generated_list("x", g).unwrap();
         assert!(
             s.note_releases("UC", &["r".to_string()], g)
@@ -956,5 +973,51 @@ mod tests {
             let seen = s.note_releases(artist, &page, g).unwrap().unwrap();
             assert_eq!(seen.values().filter(|&&at| at > 0).count(), 1, "{artist}");
         }
+    }
+
+    #[test]
+    fn listens_after_skips_pre_clear_rows_on_cold_read() {
+        let (s, now) = store();
+        for i in 0..5 {
+            listen(
+                &s,
+                &format!("old{i}"),
+                100 + i,
+                60_000,
+                EndedReason::Stopped,
+            );
+        }
+        let max_before = s.listens_after(0, None).unwrap().last_id;
+        assert_eq!(max_before, 5);
+        s.clear_history().unwrap();
+
+        let cold = s.listens_after(0, None).unwrap();
+        assert_eq!(cold.scanned, 0);
+        assert!(cold.notes.is_empty());
+        assert_eq!(cold.last_id, max_before);
+
+        now.store(NOW + 10, Ordering::Relaxed);
+        let ev = ListenEvent::from_track(
+            &track("fresh"),
+            60_000,
+            (NOW + 10) * 1000,
+            EndedReason::Stopped,
+            180,
+        );
+        assert!(s.record_listen(ev).unwrap());
+
+        let inc = s
+            .listens_after(cold.last_id, Some(cold.generation))
+            .unwrap();
+        assert_eq!(inc.scanned, 1);
+        assert_eq!(inc.notes.len(), 1);
+        assert_eq!(inc.notes[0].track.id, "fresh");
+
+        // Simulating a restart after a post-clear listen: still skips the pre-clear rows.
+        let restart = s.listens_after(0, None).unwrap();
+        assert_eq!(restart.scanned, 1);
+        assert_eq!(restart.notes.len(), 1);
+        assert_eq!(restart.notes[0].track.id, "fresh");
+        assert_eq!(restart.last_id, inc.last_id);
     }
 }

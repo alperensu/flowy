@@ -110,11 +110,15 @@ struct Inner {
     /// Runs between `save_copy`'s read and its write.
     #[cfg(test)]
     before_copy: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs between `shortage()` and `profile()`.
+    #[cfg(test)]
+    before_profile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// What a read may show now: why personal lists have nothing, and which songs stay out.
 struct Visibility {
     shortage: Option<ListState>,
+    generation: i64,
     gate: Gate,
 }
 
@@ -188,6 +192,8 @@ impl ListEngine {
                 history: Mutex::default(),
                 #[cfg(test)]
                 before_copy: Mutex::default(),
+                #[cfg(test)]
+                before_profile: Mutex::default(),
             }),
         }
     }
@@ -206,6 +212,15 @@ impl ListEngine {
         *self
             .inner
             .before_copy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(run));
+    }
+
+    #[cfg(test)]
+    pub(super) fn before_profile(&self, run: impl FnOnce() + Send + 'static) {
+        *self
+            .inner
+            .before_profile
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(run));
     }
@@ -244,10 +259,18 @@ impl ListEngine {
         Ok(Gate::new(&excluded, &*self.history()?, hidden))
     }
 
-    fn profile(&self) -> anyhow::Result<Profile> {
+    fn profile(&self, generation: i64) -> anyhow::Result<Profile> {
+        #[cfg(test)]
+        if let Some(run) = self
+            .inner
+            .before_profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            run();
+        }
         let store = self.store();
-        // Read first: a clearing during the load makes the result unwritable.
-        let generation = store.history_generation()?;
         let played: Vec<Track> = store
             .recent_plays(10_000)?
             .into_iter()
@@ -272,24 +295,32 @@ impl ListEngine {
             excluded.keys.insert(track_key(track));
             excluded.tracks.push(track.clone());
         }
+        let (shortage, generation) = match self.shortage()? {
+            Ok(generation) => (None, generation),
+            Err(state) => (Some(state), 0),
+        };
         Ok(Visibility {
-            shortage: self.shortage()?,
+            shortage,
+            generation,
             gate: self.gate(excluded)?,
         })
     }
 
-    /// Why personal lists cannot be made now, if they cannot.
-    fn shortage(&self) -> anyhow::Result<Option<ListState>> {
+    /// History generation observed alongside the shortage check, or why personal lists cannot
+    /// be made now.
+    fn shortage(&self) -> anyhow::Result<Result<i64, ListState>> {
         if !self.store().get(STATS_ENABLED_KEY).unwrap_or(true) {
-            return Ok(Some(ListState::HistoryOff));
+            return Ok(Err(ListState::HistoryOff));
         }
-        let counted = self.history()?.counted();
-        Ok(
-            (counted < MIN_COUNTED_LISTENS).then_some(ListState::NeedMoreHistory {
+        let history = self.history()?;
+        let counted = history.counted();
+        if counted < MIN_COUNTED_LISTENS {
+            return Ok(Err(ListState::NeedMoreHistory {
                 counted,
                 needed: MIN_COUNTED_LISTENS,
-            }),
-        )
+            }));
+        }
+        Ok(Ok(history.generation()))
     }
 
     fn latest(&self) -> anyhow::Result<HashMap<ListId, StoredList>> {
@@ -333,7 +364,8 @@ impl ListEngine {
     /// The one rule of the network lists: a refresh replaces the stored list only when it
     /// succeeded, that is every request was answered and it did not come out empty over a
     /// list that has songs. A first list may be partial; it stays marked for a retry.
-    /// Returns whether it succeeded.
+    /// Returns whether it succeeded, or `None` when the write was refused (the history was
+    /// cleared or statistics are off).
     fn publish(
         &self,
         id: ListId,
@@ -342,7 +374,7 @@ impl ListEngine {
         complete: bool,
         now: LocalNow,
         generation: i64,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<bool>> {
         let has_old = self
             .store()
             .generated_list_history(&id.key())?
@@ -351,16 +383,19 @@ impl ListEngine {
         let empty = content.tracks.is_empty();
         let success = complete && !(empty && has_old);
         if success || (!has_old && !empty) {
-            let saved = self.save(id, nonce, content, now, success, generation)?;
-            return Ok(success && saved);
+            return Ok(self
+                .save(id, nonce, content, now, success, generation)?
+                .then_some(success));
         }
-        self.store().mark_generated_list_failed(
-            &id.key(),
-            id.cadence().period(now),
-            now.unix_ms,
-            generation,
-        )?;
-        Ok(false)
+        Ok(self
+            .store()
+            .mark_generated_list_failed(
+                &id.key(),
+                id.cadence().period(now),
+                now.unix_ms,
+                generation,
+            )?
+            .then_some(false))
     }
 
     fn local_content(&self, profile: &Profile, id: ListId, now: LocalNow) -> ListContent {
@@ -382,14 +417,18 @@ impl ListEngine {
 
     /// Makes the local-history lists whose period turned. Needs no network.
     pub fn refresh_local(&self) -> anyhow::Result<()> {
-        if self.shortage()?.is_none() {
-            self.make_due_local(&self.latest()?)?;
+        if let Ok(generation) = self.shortage()? {
+            self.make_due_local(&self.latest()?, generation)?;
         }
         Ok(())
     }
 
     /// Whether anything was made.
-    fn make_due_local(&self, stored: &HashMap<ListId, StoredList>) -> anyhow::Result<bool> {
+    fn make_due_local(
+        &self,
+        stored: &HashMap<ListId, StoredList>,
+        generation: i64,
+    ) -> anyhow::Result<bool> {
         let now = self.now();
         let due: Vec<ListId> = [
             ListId::Moment,
@@ -407,10 +446,12 @@ impl ListEngine {
         if due.is_empty() {
             return Ok(false);
         }
-        let profile = self.profile()?;
+        let profile = self.profile(generation)?;
         for id in due {
             let content = self.local_content(&profile, id, now);
-            self.save(id, 0, content, now, true, profile.generation)?;
+            if !self.save(id, 0, content, now, true, profile.generation)? {
+                break;
+            }
         }
         Ok(true)
     }
@@ -441,7 +482,7 @@ impl ListEngine {
     pub fn lists(&self) -> anyhow::Result<Vec<ListView>> {
         let visible = self.visibility()?;
         let mut stored = self.latest()?;
-        if visible.shortage.is_none() && self.make_due_local(&stored)? {
+        if visible.shortage.is_none() && self.make_due_local(&stored, visible.generation)? {
             stored = self.latest()?;
         }
         let mut ids = vec![ListId::Moment, ListId::OnRepeat];
@@ -544,7 +585,7 @@ impl ListEngine {
             // The user's own tags, not history: no shortage applies.
             pool.familiar = self.store().tracks_with_tags(&[mood])?;
         } else if visible.shortage.is_none() {
-            let profile = self.profile()?;
+            let profile = self.profile(visible.generation)?;
             pool.familiar = profile.familiar();
             for list in self.store().latest_generated_lists()? {
                 let Some(id) = ListId::parse(&list.list_id).filter(|id| id.uses_network()) else {
@@ -627,17 +668,16 @@ impl ListEngine {
             });
         }
         let mut out = HashMap::new();
-        let mut stopped = false;
         while let Some(done) = tasks.join_next().await {
             match done {
                 Ok((key, Some(answer))) => {
                     out.insert(key, answer);
                 }
-                Ok((_, None)) => stopped = true,
+                Ok((_, None)) => return None,
                 Err(_) => {}
             }
         }
-        (!stopped).then_some(out)
+        Some(out)
     }
 
     /// The one background round of the day: the local lists always, the network lists that are
@@ -664,19 +704,20 @@ impl ListEngine {
         if let Some(why) = postponed {
             return Ok(RoundOutcome::Postponed(why));
         }
-        let targets = match self.blocking(|e| e.start_round()).await? {
-            Ok(targets) => targets,
+        let (targets, generation) = match self.blocking(|e| e.start_round()).await? {
+            Ok(plan) => plan,
             Err(outcome) => return Ok(outcome),
         };
-        let (refreshed, failed) = self.generate_network(targets, None).await?;
+        let (refreshed, failed) = self.generate_network(targets, None, generation).await?;
         Ok(RoundOutcome::Done { refreshed, failed })
     }
 
     /// The network lists today's round has to make, noting that it runs; or why it does not.
-    fn start_round(&self) -> anyhow::Result<Result<Vec<ListId>, RoundOutcome>> {
-        if self.shortage()?.is_some() {
+    #[allow(clippy::type_complexity)]
+    fn start_round(&self) -> anyhow::Result<Result<(Vec<ListId>, i64), RoundOutcome>> {
+        let Ok(generation) = self.shortage()? else {
             return Ok(Err(RoundOutcome::NothingDue));
-        }
+        };
         let now = self.now();
         let today = period::local_day(now.unix_ms, now.utc_offset_min);
         let stored = self.latest()?;
@@ -704,7 +745,7 @@ impl ListEngine {
         }
         // Noted before asking: a provider that keeps failing is not asked again today.
         self.store().set(ROUND_DAY_KEY, &today)?;
-        Ok(Ok(targets))
+        Ok(Ok((targets, generation)))
     }
 
     /// The user's "refresh": not bound by the daily round, metered networks or game mode.
@@ -714,21 +755,21 @@ impl ListEngine {
         conditions: Conditions,
     ) -> anyhow::Result<Refreshed> {
         let _round = self.inner.round.lock().await;
-        let (shortage, nonce) = self
+        let (generation, nonce) = self
             .blocking(move |e| {
                 // At least 1, so an automatic refresh (0) never replaces the user's.
                 let nonce = e.latest()?.get(&id).map_or(1, |l| l.nonce + 1);
-                Ok((e.shortage()?, nonce))
+                Ok((e.shortage()?.ok(), nonce))
             })
             .await?;
-        if shortage.is_some() {
+        let Some(generation) = generation else {
             return Ok(Refreshed::Unavailable);
-        }
+        };
         if !id.uses_network() {
             let saved = self
                 .blocking(move |e| {
                     let now = e.now();
-                    let profile = e.profile()?;
+                    let profile = e.profile(generation)?;
                     let content = e.local_content(&profile, id, now);
                     e.save(id, nonce, content, now, true, profile.generation)
                 })
@@ -742,11 +783,16 @@ impl ListEngine {
         if !conditions.online {
             return Ok(Refreshed::Offline);
         }
-        Ok(match self.generate_network(vec![id], Some(nonce)).await? {
-            (0, 0) => Refreshed::Unavailable,
-            (_, 0) => Refreshed::Updated,
-            _ => Refreshed::Failed,
-        })
+        Ok(
+            match self
+                .generate_network(vec![id], Some(nonce), generation)
+                .await?
+            {
+                (0, 0) => Refreshed::Unavailable,
+                (_, 0) => Refreshed::Updated,
+                _ => Refreshed::Failed,
+            },
+        )
     }
 
     /// Makes the given network lists. A [`ListId::DailyMix`] with `nonce == None` stands for
@@ -755,6 +801,7 @@ impl ListEngine {
         &self,
         targets: Vec<ListId>,
         nonce: Option<u32>,
+        generation: i64,
     ) -> anyhow::Result<(usize, usize)> {
         let now = self.now();
         let releases = targets.contains(&ListId::NewReleases);
@@ -762,7 +809,7 @@ impl ListEngine {
         let all_mixes = nonce.is_none() && targets.contains(&ListId::DailyMix(1));
         let provider = self.inner.meta.id().to_string();
         let (profile, plans, kept_artists) = self
-            .blocking(move |e| e.plan(&targets, nonce, &provider, now))
+            .blocking(move |e| e.plan(&targets, nonce, &provider, now, generation))
             .await?;
         let seeds: Vec<String> = plans.iter().flat_map(|p| p.seeds.iter().cloned()).collect();
         let Some(radios) = self
@@ -773,12 +820,15 @@ impl ListEngine {
         else {
             return Ok((0, 0));
         };
-        let (profile, (mut refreshed, mut failed)) = self
+        let (profile, done) = self
             .blocking(move |e| {
                 let done = e.finish_radio_lists(&profile, plans, &radios, all_mixes, now)?;
                 Ok((profile, done))
             })
             .await?;
+        let Some((mut refreshed, mut failed)) = done else {
+            return Ok((0, 0));
+        };
         // Without an artist to ask about there is nothing to replace the list with.
         if releases && !kept_artists.is_empty() {
             let nonce = nonce.unwrap_or(0);
@@ -786,7 +836,7 @@ impl ListEngine {
                 Some(true) => refreshed += 1,
                 Some(false) => failed += 1,
                 // The history was cleared or the statistics were switched off meanwhile.
-                None => {}
+                None => return Ok((0, 0)),
             }
         }
         Ok((refreshed, failed))
@@ -800,8 +850,9 @@ impl ListEngine {
         nonce: Option<u32>,
         provider: &str,
         now: LocalNow,
+        generation: i64,
     ) -> anyhow::Result<(Profile, Vec<Plan>, Vec<(String, usize)>)> {
-        let profile = self.profile()?;
+        let profile = self.profile(generation)?;
         let mut plans = Vec::new();
         // In rank order: the first `RELEASE_ARTISTS` are asked, all are remembered.
         let mut release_artists = Vec::new();
@@ -917,7 +968,7 @@ impl ListEngine {
         radios: &HashMap<String, Answer<Vec<Track>>>,
         all_mixes: bool,
         now: LocalNow,
-    ) -> anyhow::Result<(usize, usize)> {
+    ) -> anyhow::Result<Option<(usize, usize)>> {
         let (mut refreshed, mut failed, mut mixes_failed) = (0, 0, 0);
         for plan in &plans {
             let mut complete = true;
@@ -936,7 +987,7 @@ impl ListEngine {
             } else {
                 content
             };
-            if self.publish(
+            match self.publish(
                 plan.id,
                 plan.nonce,
                 content,
@@ -944,10 +995,12 @@ impl ListEngine {
                 now,
                 profile.generation,
             )? {
-                refreshed += 1;
-            } else {
-                failed += 1;
-                mixes_failed += usize::from(matches!(plan.id, ListId::DailyMix(_)));
+                Some(true) => refreshed += 1,
+                Some(false) => {
+                    failed += 1;
+                    mixes_failed += usize::from(matches!(plan.id, ListId::DailyMix(_)));
+                }
+                None => return Ok(None),
             }
         }
         // Mixes that no longer exist go only once the new set is in place.
@@ -963,7 +1016,7 @@ impl ListEngine {
                     .delete_generated_list(&ListId::DailyMix(gone).key(), profile.generation)?;
             }
         }
-        Ok((refreshed, failed))
+        Ok(Some((refreshed, failed)))
     }
 
     /// Discographies of the listened artists, then the songs of the releases picked from them.
@@ -1054,7 +1107,6 @@ impl ListEngine {
                 now,
                 generation,
             )
-            .map(Some)
         })
         .await
     }

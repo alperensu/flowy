@@ -16,10 +16,10 @@ use crate::smart::artist_hidden;
 pub(super) struct HistoryIndex {
     generation: Option<i64>,
     cursor: i64,
-    /// `provider:id` to song key and newest listen of every listened track.
-    keys: HashMap<String, (String, i64)>,
-    /// Per song key: start of its newest listen and whether that one was skipped early.
-    newest: HashMap<String, (i64, bool)>,
+    /// `provider:id` to song key and `(started_at, id)` of the track's newest listen.
+    keys: HashMap<String, (String, (i64, i64))>,
+    /// Per song key: `(started_at, id)` of its newest listen and whether it was skipped early.
+    newest: HashMap<String, ((i64, i64), bool)>,
     /// `(started_at, id)` of the counted listens that may steer taste.
     counted: BTreeSet<(i64, i64)>,
     /// Oldest stored listen at the last sync.
@@ -29,6 +29,10 @@ pub(super) struct HistoryIndex {
 }
 
 impl HistoryIndex {
+    pub(super) fn generation(&self) -> i64 {
+        self.generation.unwrap_or(0)
+    }
+
     pub(super) fn counted(&self) -> usize {
         self.counted.len()
     }
@@ -45,26 +49,31 @@ impl HistoryIndex {
         self.cursor = batch.last_id;
         self.rows_read += batch.scanned;
         for note in batch.notes {
+            let at = (note.started_at_ms, note.id);
             if note.counted {
-                self.counted.insert((note.started_at_ms, note.id));
+                self.counted.insert(at);
             }
             let song = song_key(&note.track);
-            let newest = self.newest.entry(song.clone()).or_insert((i64::MIN, false));
-            if note.started_at_ms >= newest.0 {
-                *newest = (note.started_at_ms, note.early_skip);
+            let newest = self
+                .newest
+                .entry(song.clone())
+                .or_insert(((i64::MIN, i64::MIN), false));
+            if at >= newest.0 {
+                *newest = (at, note.early_skip);
             }
             let key = self
                 .keys
                 .entry(track_key(&note.track))
-                .or_insert((String::new(), i64::MIN));
-            *key = (song, key.1.max(note.started_at_ms));
+                .or_insert((String::new(), (i64::MIN, i64::MIN)));
+            if at >= key.1 {
+                *key = (song, at);
+            }
         }
         // Retention deletes the oldest listens: whatever is older than the oldest one left.
         if batch.floor > self.floor {
-            let oldest = batch.floor.0;
             self.counted = self.counted.split_off(&batch.floor);
-            self.newest.retain(|_, (at, _)| *at >= oldest);
-            self.keys.retain(|_, (_, at)| *at >= oldest);
+            self.newest.retain(|_, (at, _)| *at >= batch.floor);
+            self.keys.retain(|_, (_, at)| *at >= batch.floor);
         }
         self.floor = batch.floor;
         Ok(())

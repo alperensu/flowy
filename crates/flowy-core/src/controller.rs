@@ -1452,7 +1452,7 @@ impl Controller {
             }
             AppCommand::SnapshotHandoff(reply) => {
                 // A preview shows another queue than the one it plays: nothing is handed over.
-                let snap = if self.private_session || self.preview.is_some() {
+                let snap = if self.private_session || self.private_play || self.preview.is_some() {
                     None
                 } else {
                     self.snapshot_queue()
@@ -1470,7 +1470,11 @@ impl Controller {
                 private_epoch,
                 reply,
             } => {
-                let _ = reply.send(!self.private_session && self.private_epoch == private_epoch);
+                let _ = reply.send(
+                    !self.private_session
+                        && !self.private_play
+                        && self.private_epoch == private_epoch,
+                );
             }
             AppCommand::PauseIfHandedOff {
                 start_gen,
@@ -1479,6 +1483,7 @@ impl Controller {
                 if self.track_gen == start_gen
                     && self.private_epoch == private_epoch
                     && !self.private_session
+                    && !self.private_play
                 {
                     self.on_command(AppCommand::Pause);
                 }
@@ -2141,6 +2146,7 @@ impl Controller {
                     snap.queue.clear_current();
                     snap.queue.skip();
                     snap.position_ms = 0;
+                    snap.private_play = false;
                 }
                 let current_blocked = self.queue.prune_track(&key);
                 let audible = self
@@ -4012,7 +4018,11 @@ impl Controller {
         // The metadata behind the "Çevrimdışı hazır" list is history like any other: a private
         // session or a preview leaves none, nor does a request started in one. It is written
         // when the file is complete (it goes with the cached file when that is deleted).
-        if !self.private_session && self.preview.is_none() && origin == self.private_epoch {
+        if !self.private_session
+            && !self.private_play
+            && self.preview.is_none()
+            && origin == self.private_epoch
+        {
             if m.lookup(track).is_some() {
                 let _ = self.store.remember_cache_track(track);
             } else {
@@ -4364,9 +4374,9 @@ impl Controller {
     }
 
     fn snapshot_queue(&self) -> Option<crate::state::QueueSnapshot> {
-        let (queue, position_ms) = match &self.preview {
-            Some(snap) => (&snap.queue, snap.position_ms),
-            None => (&self.queue, self.snapshot_position()),
+        let (queue, position_ms, private_play) = match &self.preview {
+            Some(snap) => (&snap.queue, snap.position_ms, snap.private_play),
+            None => (&self.queue, self.snapshot_position(), self.private_play),
         };
         let current = queue.current()?.clone();
         let mut tracks = vec![current];
@@ -4380,6 +4390,12 @@ impl Controller {
                 .filter(|(_, rec)| !rec)
                 .map(|(t, _)| t),
         );
+        // Gizli çalınmış parçanın konumu saklanmaz; yeniden açılışta baştan normal çalma olur.
+        let position_ms = if self.private_session || private_play {
+            0
+        } else {
+            position_ms
+        };
         Some(crate::state::QueueSnapshot {
             tracks,
             source: queue.source().cloned().unwrap_or(QueueSource::Single),

@@ -53,7 +53,7 @@ impl Fake {
         let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         let _running = Running(&self.running);
         self.peak.fetch_max(running, Ordering::SeqCst);
-        let during = {
+        let during = if !self.hang.load(Ordering::SeqCst) || running == PARALLEL {
             let mut slot = self.during.lock().unwrap();
             match slot.take() {
                 Some((prefix, run)) if what.starts_with(prefix) => Some(run),
@@ -62,11 +62,12 @@ impl Fake {
                     None
                 }
             }
+        } else {
+            None
         };
         if let Some(run) = during {
             run();
-        }
-        if self.hang.load(Ordering::SeqCst) {
+        } else if self.hang.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_secs(600)).await;
         }
         tokio::time::sleep(Duration::from_millis(3)).await;
@@ -1152,10 +1153,13 @@ async fn an_answer_after_statistics_went_off_is_not_written() {
     let before = stored(&w, ListId::ArtistMix);
     let store = w.store.clone();
     *w.fake.during.lock().unwrap() = Some(("radio", Box::new(move || withdraw(&store, false))));
-    w.engine
-        .refresh_now(ListId::ArtistMix, Conditions::default())
-        .await
-        .unwrap();
+    assert_eq!(
+        w.engine
+            .refresh_now(ListId::ArtistMix, Conditions::default())
+            .await
+            .unwrap(),
+        Refreshed::Unavailable
+    );
     assert_eq!(stored(&w, ListId::ArtistMix), before);
     assert!(!w.store.latest_generated_lists().unwrap()[0].failed);
 }
@@ -1183,7 +1187,7 @@ async fn a_copy_started_before_a_clearing_is_not_written() {
     }
 }
 
-/// Security finding 5: rows from before a clearing are looked at once.
+/// Security finding 5: rows from before a clearing are skipped via the started_at index.
 #[test]
 fn a_cleared_history_is_not_scanned_again() {
     let w = World::filled();
@@ -1192,9 +1196,15 @@ fn a_cleared_history_is_not_scanned_again() {
     w.store.clear_history().unwrap();
     w.engine.lists().unwrap();
     let read = w.engine.history_rows_read();
-    assert_eq!(read, 240);
+    assert_eq!(read, 120);
     w.engine.lists().unwrap();
     assert_eq!(w.engine.history_rows_read(), read);
+    let fresh = ListEngine::with_clock(&w.store, w.fake.clone(), w.engine_clock());
+    fresh.lists().unwrap();
+    assert_eq!(fresh.history_rows_read(), 0);
+    w.listen(&known(0, 0), 0, 0);
+    fresh.lists().unwrap();
+    assert_eq!(fresh.history_rows_read(), 1);
 }
 
 /// Security finding 6: a running process forgets what retention deleted, like a new one.
@@ -1246,4 +1256,151 @@ fn a_private_unsnooze_keeps_the_lasting_snooze() {
     assert_eq!(w.store.snoozed_tracks().unwrap().len(), 1);
     w.engine.unsnooze(&song, false).unwrap();
     assert!(w.store.snoozed_tracks().unwrap().is_empty());
+}
+
+/// Second review finding 1: a clearing between shortage() and profile() writes no local lists.
+#[tokio::test]
+async fn a_clearing_between_shortage_and_profile_writes_no_local_lists() {
+    for kind in ["lists", "refresh_local", "refresh_now"] {
+        let w = World::filled();
+        w.store.like(&song("liked", "Liked", "Artist0")).unwrap();
+        let store = w.store.clone();
+        w.engine
+            .before_profile(move || store.clear_history().unwrap());
+        match kind {
+            "lists" => {
+                w.engine.lists().unwrap();
+            }
+            "refresh_local" => {
+                w.engine.refresh_local().unwrap();
+            }
+            _ => {
+                assert_eq!(
+                    w.engine
+                        .refresh_now(ListId::OnRepeat, Conditions::default())
+                        .await
+                        .unwrap(),
+                    Refreshed::Unavailable
+                );
+            }
+        }
+        assert!(
+            w.store.latest_generated_lists().unwrap().is_empty(),
+            "{kind}"
+        );
+    }
+}
+
+/// Second review finding 2: ask() aborts its JoinSet as soon as lists_allowed fails.
+#[tokio::test]
+async fn disabling_statistics_aborts_in_flight_requests_immediately() {
+    let w = World::filled();
+    w.fake.hang.store(true, Ordering::SeqCst);
+    let store = w.store.clone();
+    *w.fake.during.lock().unwrap() = Some(("radio", Box::new(move || withdraw(&store, false))));
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(2),
+        w.engine
+            .refresh_now(ListId::WeeklyDiscovery, Conditions::default()),
+    )
+    .await
+    .expect("ask() must abort hanging requests instead of waiting");
+    assert_eq!(outcome.unwrap(), Refreshed::Unavailable);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(w.fake.running.load(Ordering::SeqCst), 0);
+    assert_eq!(w.fake.calls(), PARALLEL);
+}
+
+/// Second review finding 5: a blocked write ends the round and reports Unavailable, not Failed.
+#[tokio::test]
+async fn a_blocked_write_ends_the_round_as_unavailable() {
+    for (id, during, fail) in [
+        (ListId::ArtistMix, "radio", false),
+        (ListId::ArtistMix, "radio", true),
+        (ListId::NewReleases, "album", false),
+    ] {
+        let w = World::empty();
+        for i in 0..20 {
+            w.listen(&known(0, i % 4), 1, i as i64);
+        }
+        w.round().await;
+        let before = stored(&w, id);
+        w.fake.fail.store(fail, Ordering::SeqCst);
+        let store = w.store.clone();
+        *w.fake.during.lock().unwrap() = Some((during, Box::new(move || withdraw(&store, false))));
+        assert_eq!(
+            w.engine
+                .refresh_now(id, Conditions::default())
+                .await
+                .unwrap(),
+            Refreshed::Unavailable,
+            "{id:?} fail={fail}"
+        );
+        assert!(w.fake.during.lock().unwrap().is_none(), "{id:?}");
+        assert_eq!(stored(&w, id), before, "{id:?} fail={fail}");
+        assert!(!w.view(id).refresh_failed, "{id:?} fail={fail}");
+    }
+}
+
+/// Second review finding 6: retention pruning breaks ties by id, and an older import does
+/// not overwrite a track's newer song key.
+#[test]
+fn history_index_handles_retention_timestamp_ties_and_older_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flowy.db");
+    let store = Store::open(&path)
+        .unwrap()
+        .with_clock(Arc::new(|| NOW_MS / 1000));
+    let t_ms = NOW_MS - DAY_MS;
+    let skipped = song("x", "Skipped", "Artist0");
+    let kept = song("y", "Kept", "Artist1");
+    assert!(
+        store
+            .record_listen(ListenEvent::from_track(
+                &skipped,
+                8_000,
+                t_ms,
+                EndedReason::Skipped,
+                180,
+            ))
+            .unwrap()
+    );
+    assert!(
+        store
+            .record_listen(ListenEvent::from_track(
+                &kept,
+                60_000,
+                t_ms,
+                EndedReason::Stopped,
+                180,
+            ))
+            .unwrap()
+    );
+    let mut index = super::gate::HistoryIndex::default();
+    index.sync(&store).unwrap();
+    let empty = flowy_store::Excluded::default();
+    assert!(!super::gate::Gate::new(&empty, &index, Default::default()).admits(&skipped));
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("DELETE FROM listen_events WHERE track_id = 'x'", [])
+        .unwrap();
+    index.sync(&store).unwrap();
+    assert!(super::gate::Gate::new(&empty, &index, Default::default()).admits(&skipped));
+
+    let w = World::filled();
+    let newer = song("meta", "New Title", "Artist0");
+    let twin = song("meta-live", "New Title (Live)", "Artist0");
+    w.listen(&newer, 1, 0);
+    for d in 1..=4 {
+        w.listen(&twin, d, 1);
+    }
+    assert!(w.ids(ListId::OnRepeat).contains(&twin.id));
+    w.event(
+        &song("meta", "Old Title", "Artist0"),
+        NOW_MS - 30 * DAY_MS,
+        120_000,
+        EndedReason::Stopped,
+    );
+    w.store.block_recommendation("ytmusic", "meta").unwrap();
+    assert!(!w.ids(ListId::OnRepeat).contains(&twin.id));
 }

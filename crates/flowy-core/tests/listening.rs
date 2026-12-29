@@ -555,3 +555,43 @@ fn a_play_that_was_private_is_never_recorded() {
         );
     }
 }
+
+/// Blocking a previously private track saved in the preview snapshot must not taint the
+/// next normal track that replaces it on EndPreview.
+#[test]
+fn blocking_a_private_track_during_preview_does_not_taint_the_next_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.handle.send(AppCommand::SetPrivateSession(false));
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.wait_now_playing("p");
+    r.handle.send(AppCommand::TrackBlockChanged {
+        track: track("a"),
+        blocked: true,
+    });
+    r.handle.send(AppCommand::EndPreview);
+    r.wait_now_playing("b");
+    r.sink.wait_for("load b", |c| {
+        matches!(c, PlayerCommand::Load { autoplay: false, stream, .. }
+            if stream.url.ends_with("/b.m4a"))
+    });
+    r.state(PlaybackState::Playing);
+    for ms in (0..=40_000).step_by(1_000) {
+        r.engine(PlayerEvent::Buffering(false), ms);
+    }
+    r.advance(60_000);
+    r.play(&["c"]);
+    r.sink.wait_for(
+        "load c",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/c.m4a")),
+    );
+    let played = r.store.played_since(0).unwrap();
+    assert!(
+        played.contains("fake:b") && !played.contains("fake:a"),
+        "{played:?}"
+    );
+    let st = r.stats();
+    assert_eq!((st.total_events, st.counted_plays), (1, 1));
+}
