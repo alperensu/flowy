@@ -44,6 +44,14 @@ pub struct Selection {
     picked: Vec<usize>,
 }
 
+pub(crate) fn should_defer_lyrics_update(
+    selection_or_sheet_open: bool,
+    displayed_lyrics: bool,
+    incoming_lyrics: bool,
+) -> bool {
+    selection_or_sheet_open && displayed_lyrics && incoming_lyrics
+}
+
 impl Selection {
     pub fn toggle(&mut self, i: usize, lines: &[String]) -> Toggle {
         if let Some(at) = self.picked.iter().position(|p| *p == i) {
@@ -242,6 +250,15 @@ fn release_wave() {
     }
 }
 
+pub(crate) fn selection_or_sheet_open_for(key: &str) -> bool {
+    let selecting = STATE.with_borrow(|s| s.key == key && !s.lines.is_empty());
+    selecting
+        || SHOWN.with_borrow(|s| {
+            s.as_ref()
+                .is_some_and(|shown| shown.key == key && card_sheet::is_open(&shown.source))
+        })
+}
+
 fn begin(ui: &crate::AppWindow) {
     let n = ui.global::<crate::NowState>();
     let timed = n.get_lyrics_kind() == 1;
@@ -375,6 +392,14 @@ mod tests {
 
     fn lines(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn lyrics_updates_are_deferred_only_after_display_while_selecting_or_showing_a_card() {
+        assert!(should_defer_lyrics_update(true, true, true));
+        assert!(!should_defer_lyrics_update(true, false, true));
+        assert!(!should_defer_lyrics_update(false, true, true));
+        assert!(!should_defer_lyrics_update(true, true, false));
     }
 
     #[test]

@@ -64,6 +64,40 @@ fn serve_delayed(responses: Vec<(u16, Vec<u8>, Duration)>) -> (String, mpsc::Rec
     (base, rx)
 }
 
+fn serve_rate_limited_then_signature(
+    retry_after: Option<&'static str>,
+) -> (String, mpsc::Receiver<String>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for i in 0..2 {
+            let Ok(Some(req)) = server.recv_timeout(Duration::from_secs(2)) else {
+                break;
+            };
+            let _ = tx.send(req.url().to_owned());
+            let response = if i == 0 {
+                let mut response =
+                    tiny_http::Response::from_data(b"x".to_vec()).with_status_code(429);
+                if let Some(after) = retry_after {
+                    response.add_header(
+                        tiny_http::Header::from_bytes(
+                            b"Retry-After".to_vec(),
+                            after.as_bytes().to_vec(),
+                        )
+                        .unwrap(),
+                    );
+                }
+                response
+            } else {
+                tiny_http::Response::from_data(FIRST.to_vec()).with_status_code(200)
+            };
+            let _ = req.respond(response);
+        }
+    });
+    (base, rx)
+}
+
 #[tokio::test]
 async fn prefers_synced_and_sends_ua_and_query() {
     let body = br#"{"syncedLyrics":"[00:01.00]hi","plainLyrics":"hi"}"#.to_vec();
@@ -116,6 +150,47 @@ async fn rate_limit_and_server_errors_are_errors() {
     assert_eq!(e.kind, ErrorKind::RateLimited);
     let (base, _rx) = serve(500, b"x".to_vec());
     assert!(LrcLib::with_base_url(&base).lyrics(&track()).await.is_err());
+}
+
+#[tokio::test]
+async fn rate_limit_pauses_enrichment_but_not_signature_lyrics_requests() {
+    for (header, expected) in [
+        (Some("120"), Duration::from_secs(120)),
+        (Some("1"), Duration::from_secs(60)),
+        (Some("7200"), Duration::from_secs(60 * 60)),
+        (
+            Some("Sun, 06 Nov 1994 08:49:37 GMT"),
+            Duration::from_secs(60),
+        ),
+        (None, Duration::from_secs(5 * 60)),
+    ] {
+        let (base, rx) = serve_rate_limited_then_signature(header);
+        let provider = LrcLib::with_base_url(&base);
+        let error = provider
+            .word_timed(&track(), &first_synced())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::RateLimited);
+        assert_eq!(error.retry_after, Some(expected));
+        assert!(rx.try_recv().is_ok(), "the first search reaches the server");
+
+        assert!(
+            provider
+                .word_timed(&track(), &first_synced())
+                .await
+                .is_err()
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "enrichment made a request in cooldown"
+        );
+
+        assert_eq!(
+            provider.lyrics(&track()).await.unwrap(),
+            Some(first_synced())
+        );
+        assert_eq!(rx.iter().count(), 1);
+    }
 }
 
 #[tokio::test]
