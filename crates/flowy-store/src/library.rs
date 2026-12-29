@@ -1069,10 +1069,16 @@ pub(crate) fn like_in(
     track: &Track,
     now: i64,
 ) -> anyhow::Result<bool> {
-    let n = tx.execute(
-        "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
-        params![track.provider, track.id, serde_json::to_string(track)?, now],
-    )?;
+    let n = tx
+        .prepare_cached(
+            "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute(params![
+            track.provider,
+            track.id,
+            serde_json::to_string(track)?,
+            now
+        ])?;
     Ok(n == 1)
 }
 
@@ -1082,10 +1088,9 @@ pub(crate) fn unlike_in(
     provider: &str,
     id: &str,
 ) -> anyhow::Result<bool> {
-    let n = tx.execute(
-        "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
-        params![provider, id],
-    )?;
+    let n = tx
+        .prepare_cached("DELETE FROM liked WHERE provider = ?1 AND id = ?2")?
+        .execute(params![provider, id])?;
     Ok(n > 0)
 }
 

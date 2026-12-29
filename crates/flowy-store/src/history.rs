@@ -119,9 +119,11 @@ impl Store {
                     (self.now().saturating_mul(1000)).to_string()
                 ],
             )?;
+            // The copy made before the first sync must not keep what was just cleared. Written with
+            // the clearing itself; a copy that cannot be deleted now is deleted later.
+            crate::sync::mark_backup_stale_in(&tx)?;
             tx.commit()?;
         }
-        // The copy made before the first sync must not keep what was just cleared.
         self.sync_drop_backup();
         self.invalidate_taste();
         Ok(())

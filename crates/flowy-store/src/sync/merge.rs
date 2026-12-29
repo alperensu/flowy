@@ -5,8 +5,9 @@ use std::cmp::Ordering;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{
-    BRAKE_LIMIT, BRAKE_WINDOW_SECS, Ctx, Kind, PEND_BRAKE, Role, Row, SyncRecord, Written,
-    applying, kind, last_seq, put_row, row_in, self_in, take_seq, touch, wall_ms,
+    BRAKE_LIMIT, BRAKE_WINDOW_SECS, Ctx, Kind, MAX_FOREIGN_TOMBSTONES, MAX_HELD, MAX_HELD_BYTES,
+    PEND_BRAKE, Role, Row, SyncRecord, Written, applying, kind, last_seq, put_row, row_in, self_in,
+    take_batch, take_seq, touch, wall_ms,
 };
 use crate::Store;
 
@@ -23,8 +24,10 @@ pub(super) enum Merged {
     Same { changed: bool },
     /// Yereldeki sürüm (ya da bir parçası) daha iyi: eşe gönderilmeli.
     Resend { changed: bool },
-    /// Tablo dolu, uygulanmadı.
+    /// Beğeni sınırı dolu, uygulanmadı.
     Full,
+    /// Burada hiç olmamış bir şarkının mezar taşı ve bu eşin kotası dolu: saklanmadı.
+    Refused,
 }
 
 impl Merged {
@@ -37,7 +40,7 @@ impl Merged {
 }
 
 pub(super) fn is_live(conn: &Connection, k: &Kind, key: &str) -> anyhow::Result<bool> {
-    Ok((k.backup)(conn, key)?.is_some())
+    (k.exists)(conn, key)
 }
 
 /// Saat düzeltilirken bir cihazın iki sözü aynı saniyeye düşebilir (`restamp_future`): o zaman
@@ -55,6 +58,76 @@ pub(super) fn would_delete(tx: &Transaction<'_>, i: &Incoming) -> anyhow::Result
         && is_live(tx, i.kind, &i.key)?)
 }
 
+/// Bir eşin sildiği satır, geri alınabilsin diye. Bir şarkının yalnız son silmesi geri alınabilir.
+pub(crate) struct Removal<'a> {
+    pub peer: &'a str,
+    pub kind: &'static str,
+    pub key: &'a str,
+    pub saved: &'a str,
+    /// Silmenin sürümü; `None`: eşitleme henüz kurulu değil.
+    pub version: Option<(i64, &'a str)>,
+    pub asked: bool,
+}
+
+pub(crate) fn remember_removal_in(tx: &Transaction<'_>, r: &Removal<'_>) -> anyhow::Result<()> {
+    tx.prepare_cached("DELETE FROM sync_overwritten WHERE kind = ?1 AND key = ?2")?
+        .execute([r.kind, r.key])?;
+    tx.prepare_cached(
+        "INSERT INTO sync_overwritten (at, peer, kind, key, value_json, stamp, origin, asked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?
+    .execute(params![
+        wall_ms() / 1000,
+        r.peer,
+        r.kind,
+        r.key,
+        r.saved,
+        r.version.map(|v| v.0),
+        r.version.map(|v| v.1),
+        r.asked
+    ])?;
+    Ok(())
+}
+
+/// Bu eşten bir yabancı mezar taşı daha alınabilir mi.
+fn tombstone_fits(tx: &Transaction<'_>, ctx: &Ctx<'_>, peer: &str) -> anyhow::Result<bool> {
+    let n: i64 = match ctx.counts.tombstones.get() {
+        Some(n) => n,
+        None => tx.query_row(
+            "SELECT COUNT(*) FROM sync_record WHERE by_peer = ?1 AND deleted = 1",
+            [peer],
+            |r| r.get(0),
+        )?,
+    };
+    let fits = n < MAX_FOREIGN_TOMBSTONES;
+    ctx.counts.tombstones.set(Some(n + i64::from(fits)));
+    Ok(fits)
+}
+
+/// Bu eşten gösterilemeyen `bytes` baytlık bir kayıt daha saklanabilir mi.
+fn held_fits(
+    tx: &Transaction<'_>,
+    ctx: &Ctx<'_>,
+    peer: &str,
+    bytes: usize,
+) -> anyhow::Result<bool> {
+    let (n, used): (i64, i64) = match ctx.counts.held.get() {
+        Some(c) => c,
+        None => tx.query_row(
+            "SELECT COUNT(*), coalesce(SUM(length(CAST(held AS BLOB))), 0) FROM sync_record
+             WHERE by_peer = ?1 AND held IS NOT NULL",
+            [peer],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+    };
+    let after = used.saturating_add(i64::try_from(bytes)?);
+    let fits = n < MAX_HELD && after <= MAX_HELD_BYTES;
+    ctx.counts
+        .held
+        .set(Some(if fits { (n + 1, after) } else { (n, used) }));
+    Ok(fits)
+}
+
 /// Bir kaydı uygular. Tetikleyiciler susturulmuş olmalıdır ([`applying`]). Aynı sürümü ikinci kez
 /// uygulamak hiçbir şey yazmaz.
 pub(super) fn merge_in(
@@ -70,9 +143,11 @@ pub(super) fn merge_in(
         // Eşin daha yeni sözü, onay bekleyen eski silmenin yerini alır.
         tx.prepare_cached(
             "DELETE FROM sync_pending WHERE reason = 'brake' AND kind = ?1 AND key = ?2
-               AND stamp < ?3",
+               AND (stamp < ?3 OR stamp = ?3 AND
+                    (json_extract(record_json, '$.origin') < ?4
+                     OR json_extract(record_json, '$.origin') = ?4 AND ?5))",
         )?
-        .execute(params![k.name, key, rec.stamp])?;
+        .execute(params![k.name, key, rec.stamp, rec.origin, rec.deleted])?;
     }
     let mut next = Row {
         stamp: rec.stamp,
@@ -82,17 +157,33 @@ pub(super) fn merge_in(
         shared: true,
         from_computer: row.as_ref().is_some_and(|r| r.from_computer),
         held: None,
+        known: row.as_ref().map_or(0, |r| r.known).max(rec.stamp),
+        sent: row.as_ref().map_or(0, |r| r.sent),
+        by_peer: None,
     };
     match (order, &rec.value) {
         (Ordering::Greater, _) if rec.deleted => {
             let saved = (k.backup)(tx, key)?;
             if let Some(json) = &saved {
-                tx.prepare_cached(
-                    "INSERT INTO sync_overwritten (at, peer, kind, key, value_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                )?
-                .execute(params![wall_ms() / 1000, peer, k.name, key, json])?;
+                remember_removal_in(
+                    tx,
+                    &Removal {
+                        peer,
+                        kind: k.name,
+                        key,
+                        saved: json,
+                        version: Some((rec.stamp, &rec.origin)),
+                        asked: ctx.asked,
+                    },
+                )?;
                 (k.remove)(tx, key)?;
+                ctx.counts.likes.set(None);
+            } else if let Some(r) = &row {
+                next.by_peer = r.by_peer.clone();
+            } else if tombstone_fits(tx, ctx, peer)? {
+                next.by_peer = Some(peer.to_string());
+            } else {
+                return Ok(Merged::Refused);
             }
             next.seq = take_seq(tx)?;
             put_row(tx, k.name, key, &next)?;
@@ -108,7 +199,17 @@ pub(super) fn merge_in(
             let wrote = (k.write)(tx, ctx, key, value)?;
             match wrote {
                 Written::Full => return Ok(Merged::Full),
-                Written::Held => next.held = Some(value.to_string()),
+                Written::Held => {
+                    let text = value.to_string();
+                    let had = row.as_ref().is_some_and(|r| r.held.is_some());
+                    if had {
+                        ctx.counts.held.set(None);
+                    } else if !held_fits(tx, ctx, peer, text.len())? {
+                        return Ok(Merged::Full);
+                    }
+                    next.held = Some(text);
+                    next.by_peer = Some(peer.to_string());
+                }
                 Written::Kept => next.shared = false,
                 Written::Exact | Written::Better => {}
             }
@@ -135,8 +236,11 @@ pub(super) fn merge_in(
             if resend || wrote == Written::Better {
                 touch(tx, k.name, key)?;
             }
-            tx.prepare_cached("UPDATE sync_record SET shared = ?3 WHERE kind = ?1 AND key = ?2")?
-                .execute(params![k.name, key, !resend])?;
+            tx.prepare_cached(
+                "UPDATE sync_record SET shared = ?3, known = max(coalesce(known, 0), ?4)
+                 WHERE kind = ?1 AND key = ?2",
+            )?
+            .execute(params![k.name, key, !resend, rec.stamp])?;
             let changed = wrote == Written::Better;
             Ok(if resend {
                 Merged::Resend { changed }
@@ -156,6 +260,33 @@ fn pending_brakes(conn: &Connection, peer: &str) -> anyhow::Result<usize> {
     Ok(usize::try_from(n)?)
 }
 
+/// Soru açıkken burada değişen şarkılar artık sorunun konusu değildir: burada beğeniliyse beğeni
+/// kullanıcının sonraki sözüdür (silmenin damgası daha büyük olsa da), kaldırılmışsa soracak bir
+/// şey kalmamıştır.
+pub(super) fn settle_edited(tx: &Transaction<'_>, peer: &str) -> anyhow::Result<()> {
+    let rows: Vec<(String, String, i64)> = tx
+        .prepare_cached(
+            "SELECT p.kind, p.key, coalesce(p.stamp, 0) FROM sync_pending p
+             LEFT JOIN sync_record r ON r.kind = p.kind AND r.key = p.key
+             WHERE p.peer = ?1 AND p.reason = 'brake'
+               AND (r.stamp IS NOT p.seq OR coalesce(r.deleted, 0) != 0)",
+        )?
+        .query_map([peer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (kind_name, key, stamp) in rows {
+        tx.execute(
+            "DELETE FROM sync_pending WHERE peer = ?1 AND reason = ?2 AND kind = ?3 AND key = ?4",
+            [peer, PEND_BRAKE, &kind_name, &key],
+        )?;
+        if let Some(k) = kind(&kind_name)
+            && is_live(tx, k, &key)?
+        {
+            assert_live(tx, k, &key, stamp)?;
+        }
+    }
+    Ok(())
+}
+
 /// Bir partide olanlar.
 #[derive(Debug, Default)]
 pub(super) struct Batch {
@@ -163,13 +294,23 @@ pub(super) struct Batch {
     pub results: Vec<Option<Merged>>,
     pub added: usize,
     pub removed: usize,
-    /// Bu partide frene takılan silme sayısı.
+    /// Bu partide frene yeni takılan silme sayısı.
     pub held: usize,
+}
+
+impl Batch {
+    pub fn changed(&self) -> bool {
+        self.added + self.removed > 0
+    }
+
+    pub fn full(&self) -> bool {
+        self.results.contains(&Some(Merged::Full))
+    }
 }
 
 /// Bir partiyi uygular. Bir turda (son [`BRAKE_WINDOW_SECS`] içinde, sayfalar birlikte)
 /// [`BRAKE_LIMIT`]'ten fazla silme olursa bu partinin silmeleri uygulanmaz, kullanıcıya sorulur;
-/// yanıt gelene kadar o eşin sonraki silmeleri de bekler.
+/// yanıt gelene kadar o eşin sonraki silmeleri de bekler. Kullanıcının onayladıkları sayılmaz.
 pub(super) fn apply_batch(
     tx: &Transaction<'_>,
     ctx: &Ctx<'_>,
@@ -177,6 +318,7 @@ pub(super) fn apply_batch(
     items: &[Incoming],
 ) -> anyhow::Result<Batch> {
     let mut out = Batch::default();
+    settle_edited(tx, peer)?;
     if items.is_empty() {
         return Ok(out);
     }
@@ -187,29 +329,40 @@ pub(super) fn apply_batch(
     }
     let brake = deletions > 0 && {
         let recent: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM sync_overwritten WHERE peer = ?1 AND at > ?2",
+            "SELECT COUNT(*) FROM sync_overwritten
+             WHERE peer = ?1 AND at > ?2 AND coalesce(asked, 0) = 0",
             params![peer, now - BRAKE_WINDOW_SECS],
             |r| r.get(0),
         )?;
         pending_brakes(tx, peer)? > 0 || deletions + usize::try_from(recent)? > BRAKE_LIMIT
     };
+    let batch = if brake { take_batch(tx)? } else { 0 };
     applying(tx, true)?;
     for i in items {
         if brake && would_delete(tx, i)? {
-            tx.prepare_cached(
-                "INSERT OR REPLACE INTO sync_pending
-                     (peer, reason, kind, key, seq, stamp, record_json, at)
-                 VALUES (?1, 'brake', ?2, ?3, 0, ?4, ?5, ?6)",
-            )?
-            .execute(params![
-                peer,
-                i.kind.name,
-                i.key,
-                i.rec.stamp,
-                serde_json::to_string(&i.rec)?,
-                now
-            ])?;
-            out.held += 1;
+            // Aynı silme yeniden gelirse ilk sorulduğu haliyle kalır.
+            let new = tx
+                .prepare_cached(
+                    "INSERT INTO sync_pending
+                         (peer, reason, kind, key, seq, stamp, record_json, at, batch)
+                     VALUES (?1, 'brake', ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT (peer, reason, kind, key) DO UPDATE SET
+                         seq = excluded.seq, stamp = excluded.stamp,
+                         record_json = excluded.record_json, at = excluded.at,
+                         batch = excluded.batch
+                     WHERE excluded.record_json IS NOT sync_pending.record_json",
+                )?
+                .execute(params![
+                    peer,
+                    i.kind.name,
+                    i.key,
+                    row_in(tx, i.kind.name, &i.key)?.map(|r| r.stamp),
+                    i.rec.stamp,
+                    serde_json::to_string(&i.rec)?,
+                    now,
+                    batch
+                ])?;
+            out.held += new;
             out.results.push(None);
             continue;
         }
@@ -253,15 +406,15 @@ pub(super) fn assert_live(
             seq: take_seq(tx)?,
             shared: false,
             from_computer: cur.as_ref().is_some_and(|r| r.from_computer),
+            known: cur.as_ref().map_or(0, |r| r.known).max(after),
+            sent: cur.as_ref().map_or(0, |r| r.sent),
+            by_peer: None,
             held: cur.and_then(|r| r.held),
         },
     )
 }
 
-fn restore_in(
-    tx: &Transaction<'_>,
-    rows: Vec<(i64, String, String, String)>,
-) -> anyhow::Result<usize> {
+fn restore_in(tx: &Transaction<'_>, rows: Vec<Removed>) -> anyhow::Result<usize> {
     let mut n = 0;
     for (id, kind_name, key, json) in rows {
         // Tetikleyiciler açık: geri alma kullanıcının yeni sözüdür ve öbür cihazlara da gider.
@@ -280,72 +433,100 @@ fn restore_in(
     Ok(n)
 }
 
-/// Bir eşin son turda sildikleri.
-fn last_deleted_in(
+/// `sync_overwritten` satırı: sıra, tür, anahtar, saklanan değer.
+type Removed = (i64, String, String, String);
+
+/// Bir eşin `from`'dan sonra sildiklerinden hâlâ silinmiş duranlar: kayıt o silmeden beri
+/// değişmemiştir. Burada yeniden kaldırılan ya da yeniden beğenilen bir şarkı geri alınmaz.
+fn removed_since(
     conn: &Connection,
     peer: &str,
-) -> anyhow::Result<Vec<(i64, String, String, String)>> {
-    let last: Option<i64> = conn
-        .query_row(
-            "SELECT MAX(at) FROM sync_overwritten WHERE peer = ?1",
-            [peer],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(last) = last else {
-        return Ok(Vec::new());
-    };
-    Ok(conn
-        .prepare(
-            "SELECT id, kind, key, value_json FROM sync_overwritten
-             WHERE peer = ?1 AND at > ?2 ORDER BY id",
+    from: i64,
+    asked_too: bool,
+) -> anyhow::Result<Vec<Removed>> {
+    let rows: Vec<Removed> = conn
+        .prepare_cached(
+            "SELECT o.id, o.kind, o.key, o.value_json FROM sync_overwritten o
+             LEFT JOIN sync_record r ON r.kind = o.kind AND r.key = o.key
+             WHERE o.peer = ?1 AND o.at > ?2 AND (?3 OR coalesce(o.asked, 0) = 0)
+               AND (r.deleted = 1 AND r.stamp = o.stamp AND r.origin = o.origin
+                    OR o.stamp IS NULL AND r.key IS NULL)
+             ORDER BY o.id",
         )?
-        .query_map(params![peer, last - BRAKE_WINDOW_SECS], |r| {
+        .query_map(params![peer, from, asked_too], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<_, _>>()?;
+    let mut out = Vec::new();
+    for r in rows {
+        if let Some(k) = kind(&r.1)
+            && !is_live(conn, k, &r.2)?
+        {
+            out.push(r);
+        }
+    }
+    Ok(out)
 }
 
-pub(super) fn undoable_in(conn: &Connection, peer: &str) -> anyhow::Result<usize> {
-    Ok(last_deleted_in(conn, peer)?.len())
+/// Bir eşin son turda sildikleri.
+fn last_deleted_in(conn: &Connection, peer: &str) -> anyhow::Result<Vec<Removed>> {
+    let all = removed_since(conn, peer, i64::MIN, true)?;
+    let Some(last) = all.last().map(|r| r.0) else {
+        return Ok(all);
+    };
+    let at: i64 = conn.query_row(
+        "SELECT coalesce(at, 0) FROM sync_overwritten WHERE id = ?1",
+        [last],
+        |r| r.get(0),
+    )?;
+    removed_since(conn, peer, at - BRAKE_WINDOW_SECS, true)
+}
+
+/// Geri alınabilecekler: kaç şarkı ve kümenin kimliği.
+pub(super) fn undoable_in(conn: &Connection, peer: &str) -> anyhow::Result<(usize, i64)> {
+    let rows = last_deleted_in(conn, peer)?;
+    Ok((rows.len(), rows.last().map_or(0, |r| r.0)))
 }
 
 impl Store {
-    /// Kullanıcının frene yanıtı. `apply`: bekleyen silmeler uygulanır. Değilse hiçbiri
+    /// Kullanıcının frene yanıtı. `upto`: gösterilen kümenin kimliği (`SyncStatus::brake_id`); ondan
+    /// sonra gelen silmeler yeniden sorulur. `apply`: bekleyen silmeler uygulanır. Değilse hiçbiri
     /// uygulanmaz, aynı turda frenden önce silinenler de geri gelir ve öbür cihazda da geri yüklenir.
     /// Değişen şarkı sayısını döndürür.
-    pub fn sync_answer_brake(&self, peer: &str, apply: bool) -> anyhow::Result<usize> {
+    pub fn sync_answer_brake(&self, peer: &str, upto: i64, apply: bool) -> anyhow::Result<usize> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let rows: Vec<(String, String, String)> = tx
+        settle_edited(&tx, peer)?;
+        let rows: Vec<(String, String, String, i64)> = tx
             .prepare(
-                "SELECT kind, key, record_json FROM sync_pending
-                 WHERE peer = ?1 AND reason = ?2",
+                "SELECT kind, key, record_json, coalesce(at, 0) FROM sync_pending
+                 WHERE peer = ?1 AND reason = ?2 AND coalesce(batch, 0) <= ?3",
             )?
-            .query_map([peer, PEND_BRAKE], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            .query_map(params![peer, PEND_BRAKE, upto], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<Result<_, _>>()?;
-        if rows.is_empty() {
+        let Some(first_at) = rows.iter().map(|r| r.3).min() else {
+            tx.commit()?;
             return Ok(0);
-        }
+        };
         tx.execute(
-            "DELETE FROM sync_pending WHERE peer = ?1 AND reason = ?2",
-            [peer, PEND_BRAKE],
+            "DELETE FROM sync_pending WHERE peer = ?1 AND reason = ?2 AND coalesce(batch, 0) <= ?3",
+            params![peer, PEND_BRAKE, upto],
         )?;
         let mut n = 0;
         if !apply {
-            n += restore_in(&tx, last_deleted_in(&tx, peer)?)?;
+            // Yalnız bu turun frenden önce silinenleri; daha eskiler kullanıcının sorusu değildir.
+            let same_round = removed_since(&tx, peer, first_at - BRAKE_WINDOW_SECS, false)?;
+            n += restore_in(&tx, same_round)?;
         }
         applying(&tx, true)?;
-        for (kind_name, key, json) in rows {
+        for (kind_name, key, json, _) in rows {
             let (Some(k), Ok(rec)) = (kind(&kind_name), serde_json::from_str::<SyncRecord>(&json))
             else {
                 continue;
             };
             let i = Incoming { kind: k, key, rec };
-            // Beklerken burada değişmiş bir şarkı artık bu silmenin konusu değildir.
             if !would_delete(&tx, &i)? {
                 continue;
             }
@@ -375,11 +556,18 @@ impl Store {
         Ok(n)
     }
 
-    /// Bu eşin son turda sildiklerini geri yükler; kaç şarkının döndüğünü söyler.
-    pub fn sync_undo_deletions(&self, peer: &str) -> anyhow::Result<usize> {
+    /// Bu eşin son turda sildiklerini geri yükler; kaç şarkının döndüğünü söyler. `shown`:
+    /// gösterilen kümenin kimliği (`SyncStatus::undo_id`). O küme geri alınmışsa hiçbir şey olmaz:
+    /// ikinci dokunuş daha eski bir kümeyi geri getirmez. Sonradan gelen silmeler yeniden sorulur.
+    pub fn sync_undo_deletions(&self, peer: &str, shown: i64) -> anyhow::Result<usize> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let n = restore_in(&tx, last_deleted_in(&tx, peer)?)?;
+        let mut rows = last_deleted_in(&tx, peer)?;
+        if !rows.iter().any(|r| r.0 == shown) {
+            return Ok(0);
+        }
+        rows.retain(|r| r.0 <= shown);
+        let n = restore_in(&tx, rows)?;
         tx.commit()?;
         drop(conn);
         self.invalidate_taste();
@@ -393,13 +581,14 @@ fn merge_deletion_in(tx: &Transaction<'_>, peer: &str, i: &Incoming) -> anyhow::
         valid_video_id: |_| false,
         video_thumbnails: |_| Vec::new(),
     };
-    let ctx = Ctx {
-        role: super::Role::Client {
+    let mut ctx = Ctx::new(
+        Role::Client {
             host: String::new(),
         },
-        env: &env,
-        now: 0,
-    };
+        &env,
+        0,
+    );
+    ctx.asked = true;
     merge_in(tx, &ctx, peer, i)?;
     debug_assert!(last_seq(tx)? > 0);
     Ok(())

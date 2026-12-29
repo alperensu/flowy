@@ -448,18 +448,24 @@ impl Store {
     // ----- host: what is published -----
 
     pub fn lan_set_root_published(&self, root_id: &str, published: bool) -> anyhow::Result<()> {
-        let conn = self.conn();
+        {
+            let conn = self.conn();
+            if published {
+                conn.execute(
+                    "INSERT OR IGNORE INTO lan_published_roots (root_id) VALUES (?1)",
+                    [root_id],
+                )
+                .context("klasör yayınlanamadı (kayıtlı değil)")?;
+            } else {
+                conn.execute(
+                    "DELETE FROM lan_published_roots WHERE root_id = ?1",
+                    [root_id],
+                )?;
+            }
+        }
         if published {
-            conn.execute(
-                "INSERT OR IGNORE INTO lan_published_roots (root_id) VALUES (?1)",
-                [root_id],
-            )
-            .context("klasör yayınlanamadı (kayıtlı değil)")?;
-        } else {
-            conn.execute(
-                "DELETE FROM lan_published_roots WHERE root_id = ?1",
-                [root_id],
-            )?;
+            // The likes of its files were kept back until now.
+            self.sync_release_private()?;
         }
         Ok(())
     }
@@ -1042,9 +1048,23 @@ impl Store {
 
     // ----- receiver: hosts -----
 
-    /// Adds or re-pairs a host: connection fields are replaced, the mirror is kept.
+    /// Adds or re-pairs a host: connection fields are replaced, the mirror is kept. A new pairing
+    /// (another device id) starts the record sync over with a first merge: what was removed on the
+    /// computer meanwhile is asked, not deleted.
     pub fn lan_host_put(&self, h: &LanHostRecord) -> anyhow::Result<()> {
-        self.conn().execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before: Option<String> = tx
+            .query_row(
+                "SELECT device_id FROM lan_hosts WHERE host_id = ?1",
+                [&h.host_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if before.is_some_and(|id| id != h.device_id) {
+            crate::sync::leave_in(&tx, &h.host_id)?;
+        }
+        tx.execute(
             "INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(host_id) DO UPDATE SET label = excluded.label, address = excluded.address,
@@ -1060,6 +1080,7 @@ impl Store {
                 h.paired_at
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

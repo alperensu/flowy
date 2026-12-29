@@ -21,7 +21,7 @@ use crate::lan::is_uuid_like;
 use crate::library::{
     EntryMove, EntryRemoval, add_entries_with_uids_in, create_playlist_with_id_in,
     delete_playlist_in, insert_entries_at_in, like_in, move_entry_in, playlist_by_public_in,
-    playlist_has_track_in, remove_entry_by_uid_in, unlike_in,
+    playlist_has_track_in, remove_entry_by_uid_in,
 };
 use crate::list_tools::{SnapshotReason, current_json, current_uids_json};
 use crate::local_library::LOCAL_PROVIDER;
@@ -686,6 +686,7 @@ enum Done {
 }
 
 struct BatchState {
+    device_id: String,
     snapshotted: HashSet<(i64, &'static str)>,
     summary: LibraryEditSummary,
     /// `playlist_create`: the id the answer reports.
@@ -732,7 +733,7 @@ fn run_op(
         }
         LibraryOp::LikeUnset { track } => {
             let (provider, id) = key_pair(track);
-            if unlike_in(tx, provider, id)? {
+            if crate::sync::remote_unlike_in(tx, &st.device_id, provider, id)? {
                 st.summary.likes_changed = true;
                 audit_in(tx, now, key, label, Audit::code("like_unset", 1))?;
                 Done::Applied {
@@ -1365,6 +1366,7 @@ impl Store {
         before_op: &mut dyn FnMut(usize),
     ) -> anyhow::Result<OpsOutcome> {
         let mut st = BatchState {
+            device_id: req.device_id.to_string(),
             snapshotted: HashSet::new(),
             summary: LibraryEditSummary::default(),
             mapped: None,

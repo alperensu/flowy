@@ -6,6 +6,9 @@
 //!   saati, ama her zaman o kaydın önceki damgasından büyük.
 //! - `seq` yalnız "nereye kadar gönderdim" imlecidir; kimin kazandığını belirlemez.
 //! - Silme bir kayıttır (mezar taşı); uzun süre uzak kalan bir cihaz silineni diriltemez.
+//! - İleri bir damga zararsızdır: her düzenleme kaydın kendi damgasını geçer ve öbür cihaz, elindeki
+//!   sürümün hemen ardılını saatinden bağımsız kabul eder. Saat düzeltilince yalnız hiçbir eşe
+//!   ulaşmamış olabilecek damgalar geri çekilir (`sync_record.known`).
 //! - Eşten gelen kayıt uygulanırken `sync_self.applying = 1`: tetikleyiciler susar.
 //!
 //! Yeni bir tür eklemek: [`KINDS`] tablosuna bir satır.
@@ -17,9 +20,12 @@ mod peer;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use capture::mark_backup_stale_in;
 pub(crate) use peer::leave_in;
 pub use peer::{ClientRequest, ClientStep, HubOutcome, SyncRefused};
 
@@ -33,6 +39,12 @@ pub const MAX_SYNC_BODY: usize = 256 * 1024;
 const RECORDS_BUDGET: usize = 220 * 1024;
 /// Alıcının saatinden bu kadar ileri damga reddedilir.
 pub const MAX_AHEAD_SECS: i64 = 600;
+/// Alıcının elindeki sürümün en çok bu kadar üstündeki damga, saatten ileri olsa da onun ardılıdır.
+const CHAIN_AHEAD: i64 = 60;
+/// 9999 yılının sonu: bundan büyük damga ve saat hiçbir koşulda alınmaz.
+const MAX_STAMP: i64 = 253_402_300_799;
+/// Bundan küçük bir bilgisayar saati (1 Ocak 2020) ayarlanmamış demektir.
+const MIN_SERVER_MS: i64 = 1_577_836_800_000;
 /// Bir turda bundan fazla silme sorulmadan uygulanmaz.
 pub const BRAKE_LIMIT: usize = 50;
 /// Aynı turun parçaları sayılan süre (parça parça gelen silmeler birlikte sayılır).
@@ -40,6 +52,19 @@ const BRAKE_WINDOW_SECS: i64 = 600;
 const KEEP_OVERWRITTEN_SECS: i64 = 30 * 86_400;
 const KEEP_BACKUP_SECS: i64 = 30 * 86_400;
 const MAX_TOMBSTONES: i64 = 100_000;
+/// Bir eşten, burada hiç olmamış şarkılar için saklanan en çok mezar taşı. `MAX_TOMBSTONES` ile aynı:
+/// yeni bir bilgisayara geçen telefonun yıllar içinde biriken bütün silmeleri sığar.
+const MAX_FOREIGN_TOMBSTONES: i64 = MAX_TOMBSTONES;
+/// Bir eşten, burada gösterilemeyen en çok kayıt (tam bir kitaplık) ve baytı.
+const MAX_HELD: i64 = 50_000;
+const MAX_HELD_BYTES: i64 = 32 * 1024 * 1024;
+/// Bir bilgisayardan, saati bekleyen en çok kayıt ve baytı.
+const MAX_CLOCK_WAITING: i64 = 50_000;
+const MAX_CLOCK_BYTES: i64 = 32 * 1024 * 1024;
+/// Bir eşin silmelerinden geri alınabilir tutulan en çok satır.
+const MAX_UNDO: i64 = 50_000;
+/// Bakım en çok bu aralıkla çalışır.
+const TIDY_EVERY_SECS: i64 = 3600;
 
 /// `sync_pending.reason`.
 const PEND_GHOST: &str = "ghost";
@@ -95,6 +120,15 @@ pub struct SyncRejected {
     /// `records` içindeki sıra.
     pub i: usize,
     pub code: String,
+    /// `clock_skew`: bilgisayarın bu kayıt için elindeki damga (yoksa 0). Telefon kendi damgasını
+    /// bunun altına indirmeden düzeltir.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stamp: i64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -105,7 +139,6 @@ pub struct SyncResponse {
     /// şey uygulanmadı, telefon baştan başlar.
     #[serde(default)]
     pub reset: bool,
-    pub accepted_seq: i64,
     #[serde(default)]
     pub rejected: Vec<SyncRejected>,
     #[serde(default)]
@@ -142,6 +175,8 @@ pub(crate) struct Kind {
     pub read: fn(&Connection, &Ctx<'_>, &str) -> anyhow::Result<Read>,
     /// Gelen değer bu türün sınırlarına uyuyor mu.
     pub valid: fn(&serde_json::Value) -> bool,
+    /// Canlı satır var mı (değeri okumadan).
+    pub exists: fn(&Connection, &str) -> anyhow::Result<bool>,
     /// Değeri yazar (satır varsa birleştirir).
     pub write: fn(&Transaction<'_>, &Ctx<'_>, &str, &serde_json::Value) -> anyhow::Result<Written>,
     /// Satırı siler.
@@ -191,6 +226,32 @@ pub(crate) struct Ctx<'a> {
     pub env: &'a crate::OpEnv,
     /// Eşitlenmiş saat (saniye).
     pub now: i64,
+    /// Kullanıcı bu silmeleri onayladı (`sync_answer_brake`).
+    pub asked: bool,
+    pub counts: Counts,
+}
+
+/// Bir işlem boyunca bir kez sayılıp elde güncellenen satır sayıları (satır başına COUNT yok).
+#[derive(Default)]
+pub(crate) struct Counts {
+    /// `liked`.
+    pub likes: Cell<Option<i64>>,
+    /// Bu eşin yabancı mezar taşları.
+    pub tombstones: Cell<Option<i64>>,
+    /// Bu eşin gösterilemeyen kayıtları ve baytları.
+    pub held: Cell<Option<(i64, i64)>>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(role: Role, env: &'a crate::OpEnv, now: i64) -> Self {
+        Ctx {
+            role,
+            env,
+            now,
+            asked: false,
+            counts: Counts::default(),
+        }
+    }
 }
 
 /// `sync_self` satırı.
@@ -227,7 +288,10 @@ pub(crate) fn self_in(conn: &Connection) -> anyhow::Result<Option<SelfRow>> {
 impl SelfRow {
     /// Eşitlenmiş saat. `Store` saati değil: tetikleyiciler de duvar saatini yazar.
     pub fn now(&self) -> i64 {
-        wall_ms().saturating_add(self.offset_ms).div_euclid(1000)
+        wall_ms()
+            .saturating_add(self.offset_ms)
+            .div_euclid(1000)
+            .max(0)
     }
 }
 
@@ -235,6 +299,16 @@ impl SelfRow {
 pub(crate) fn take_seq(tx: &Transaction<'_>) -> anyhow::Result<i64> {
     Ok(tx.query_row(
         "UPDATE sync_self SET next_seq = next_seq + 1 WHERE id = 1 RETURNING next_seq - 1",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Kullanıcıya birlikte sorulacak bir kümenin kimliği; hep artar.
+pub(crate) fn take_batch(tx: &Transaction<'_>) -> anyhow::Result<i64> {
+    Ok(tx.query_row(
+        "UPDATE sync_self SET next_batch = coalesce(next_batch, 0) + 1 WHERE id = 1
+         RETURNING next_batch",
         [],
         |r| r.get(0),
     )?)
@@ -262,6 +336,12 @@ pub(crate) struct Row {
     /// Telefonda: bu şarkı yalnız bilgisayardan geldi (`auto_download`).
     pub from_computer: bool,
     pub held: Option<String>,
+    /// Bir eşte olduğu bilinen en büyük damga.
+    pub known: i64,
+    /// Gönderilip yanıtı gelmemiş en büyük damga.
+    pub sent: i64,
+    /// Burada hiç olmamış bir şarkının kaydını getiren eş.
+    pub by_peer: Option<String>,
 }
 
 pub(crate) fn row_in(conn: &Connection, kind: &str, key: &str) -> anyhow::Result<Option<Row>> {
@@ -269,7 +349,9 @@ pub(crate) fn row_in(conn: &Connection, kind: &str, key: &str) -> anyhow::Result
         .prepare_cached(
             "SELECT CAST(coalesce(stamp, 0) AS INTEGER), CAST(coalesce(origin, '') AS TEXT),
                     coalesce(deleted, 0) != 0, CAST(coalesce(seq, 0) AS INTEGER),
-                    coalesce(shared, 0) != 0, CAST(held AS TEXT), coalesce(from_computer, 0) != 0
+                    coalesce(shared, 0) != 0, CAST(held AS TEXT), coalesce(from_computer, 0) != 0,
+                    CAST(coalesce(known, 0) AS INTEGER), CAST(by_peer AS TEXT),
+                    CAST(coalesce(sent, 0) AS INTEGER)
              FROM sync_record WHERE kind = ?1 AND key = ?2",
         )?
         .query_row(params![kind, key], |r| {
@@ -281,6 +363,9 @@ pub(crate) fn row_in(conn: &Connection, kind: &str, key: &str) -> anyhow::Result
                 shared: r.get(4)?,
                 held: r.get(5)?,
                 from_computer: r.get(6)?,
+                known: r.get(7)?,
+                by_peer: r.get(8)?,
+                sent: r.get(9)?,
             })
         })
         .optional()?)
@@ -294,8 +379,8 @@ pub(crate) fn put_row(
 ) -> anyhow::Result<()> {
     tx.prepare_cached(
         "INSERT OR REPLACE INTO sync_record (kind, key, stamp, origin, deleted, seq, shared, held,
-                                             from_computer)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                             from_computer, known, by_peer, sent)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?
     .execute(params![
         kind,
@@ -306,7 +391,10 @@ pub(crate) fn put_row(
         row.seq,
         row.shared,
         row.held,
-        row.from_computer
+        row.from_computer,
+        row.known,
+        row.by_peer,
+        row.sent
     ])?;
     Ok(())
 }
@@ -368,6 +456,37 @@ pub(crate) fn forget_peer_in(conn: &Connection, peer: &str) -> anyhow::Result<()
     Ok(())
 }
 
+/// Eski sürüm bir telefonun `like_unset` işlemi. Fren bu yolda yoktur; silinen satır geri alınabilsin
+/// diye saklanır.
+pub(crate) fn remote_unlike_in(
+    tx: &Transaction<'_>,
+    device_id: &str,
+    provider: &str,
+    id: &str,
+) -> anyhow::Result<bool> {
+    let key = format!("{provider}:{id}");
+    let saved = (like::KIND.backup)(tx, &key)?;
+    if !crate::library::unlike_in(tx, provider, id)? {
+        return Ok(false);
+    }
+    // Tetikleyici kurulu değilse (eşitleme henüz hazırlanmadı) silmenin sürümü yoktur.
+    let row = row_in(tx, like::NAME, &key)?.filter(|r| r.deleted);
+    if let Some(saved) = saved {
+        merge::remember_removal_in(
+            tx,
+            &merge::Removal {
+                peer: device_id,
+                kind: like::NAME,
+                key: &key,
+                saved: &saved,
+                version: row.as_ref().map(|r| (r.stamp, r.origin.as_str())),
+                asked: false,
+            },
+        )?;
+    }
+    Ok(true)
+}
+
 /// Arayüzün bir eş için gösterdikleri.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncStatus {
@@ -376,12 +495,17 @@ pub struct SyncStatus {
     pub last_ok: Option<i64>,
     /// Bu cihazdan henüz gitmemiş değişiklikler.
     pub waiting: usize,
-    /// Yanıt bekleyen hayalet beğeniler.
+    /// Yanıt bekleyen hayalet beğeniler ve gösterilen kümenin kimliği (yanıtla geri verilir).
     pub ghosts: usize,
-    /// Onay bekleyen silmeler.
+    pub ghosts_id: i64,
+    /// Onay bekleyen silmeler ve kümenin kimliği.
     pub brake: usize,
-    /// Son turda silinip geri alınabilecekler (bu eşten).
+    pub brake_id: i64,
+    /// Son turda silinip geri alınabilecekler (bu eşten) ve kümenin kimliği.
     pub undoable: usize,
+    pub undo_id: i64,
+    /// Beğeni sınırı dolu: eşitlenmeyen beğeniler var.
+    pub full: bool,
     /// Saat ayarı yanlış görünüyor.
     pub clock_warning: bool,
 }

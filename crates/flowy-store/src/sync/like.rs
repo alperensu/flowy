@@ -23,6 +23,7 @@ pub(super) const KIND: Kind = Kind {
     to_local,
     read,
     valid: |v| parse(v).is_some(),
+    exists,
     write,
     remove,
     backup,
@@ -122,6 +123,15 @@ fn row_of(conn: &Connection, key: &str) -> anyhow::Result<Option<(String, i64)>>
         .optional()?)
 }
 
+fn exists(conn: &Connection, key: &str) -> anyhow::Result<bool> {
+    let Some((provider, id)) = key.split_once(':') else {
+        return Ok(false);
+    };
+    Ok(conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2)")?
+        .query_row([provider, id], |r| r.get(0))?)
+}
+
 fn read(conn: &Connection, ctx: &Ctx<'_>, key: &str) -> anyhow::Result<Read> {
     let Some((json, liked_at)) = row_of(conn, key)? else {
         return Ok(Read::Gone);
@@ -215,13 +225,19 @@ fn write(tx: &Transaction<'_>, ctx: &Ctx<'_>, key: &str, value: &Value) -> anyho
                 params![provider, id, liked_at],
             )?;
         }
-        return Ok(match mine.cmp(&liked_at) {
-            std::cmp::Ordering::Less => Written::Kept,
-            std::cmp::Ordering::Equal => Written::Exact,
-            std::cmp::Ordering::Greater => Written::Better,
+        return Ok(if mine.min(liked_at) < v.liked_at {
+            Written::Kept
+        } else if liked_at < mine {
+            Written::Better
+        } else {
+            Written::Exact
         });
     }
-    let n: i64 = tx.query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?;
+    let n = match ctx.counts.likes.get() {
+        Some(n) => n,
+        None => tx.query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?,
+    };
+    ctx.counts.likes.set(Some(n));
     if n >= i64::try_from(crate::Store::MAX_MIRROR_LIKES)? {
         return Ok(Written::Full);
     }
@@ -229,11 +245,15 @@ fn write(tx: &Transaction<'_>, ctx: &Ctx<'_>, key: &str, value: &Value) -> anyho
         return Ok(Written::Held);
     };
     crate::library::like_in(tx, &track, liked_at)?;
-    tx.execute(
-        "DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2",
-        params![provider, id],
-    )?;
-    Ok(Written::Exact)
+    ctx.counts.likes.set(Some(n + 1));
+    tx.prepare_cached("DELETE FROM auto_download_skipped WHERE provider = ?1 AND track_id = ?2")?
+        .execute(params![provider, id])?;
+    // Saatten ileri bir zaman kısıldıysa eş de bunu öğrenir; yoksa sıralar ayrı kalırdı.
+    Ok(if liked_at < v.liked_at {
+        Written::Kept
+    } else {
+        Written::Exact
+    })
 }
 
 fn remove(tx: &Transaction<'_>, key: &str) -> anyhow::Result<()> {

@@ -7,6 +7,8 @@ use flowy_plugin_api::Track;
 use super::*;
 use crate::{LanHostRecord, LibraryOp, LocalTrackRecord, OpEnv, OpTrack, OpsRequest, RawOp, Store};
 
+mod regress;
+
 const HOST: &str = "11111111-1111-4111-8111-111111111111";
 const FILE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -354,7 +356,11 @@ fn ghost_likes_wait_for_the_answer() {
         assert!(!has(&hub, 1));
         // Kullanıcı birini kendisi kaldırırsa soru konusu olmaktan çıkar.
         unlike(&p.s, 2);
-        assert_eq!(p.s.sync_answer_ghosts(HOST, keep).unwrap(), 1);
+        assert_eq!(
+            p.s.sync_answer_ghosts(HOST, p.s.sync_status(HOST).ghosts_id, keep)
+                .unwrap(),
+            1
+        );
         round(&p, &hub);
         assert_eq!((has(&hub, 1), has(&p.s, 1)), (keep, keep));
         assert!(!has(&hub, 2) && !has(&p.s, 2));
@@ -418,7 +424,8 @@ fn mass_deletion_waits_and_can_be_refused() {
             assert_eq!(round(&p, &hub).held, 1);
             assert!(has(dst, 80) && has(dst, 500));
             assert_eq!(dst.sync_brake_tracks(peer).unwrap().len(), 41);
-            dst.sync_answer_brake(peer, apply).unwrap();
+            dst.sync_answer_brake(peer, dst.sync_status(peer).brake_id, apply)
+                .unwrap();
             round(&p, &hub);
             assert_eq!(likes(&hub).len(), if apply { 40 } else { 121 });
             assert_eq!(dst.sync_status(peer).brake, 0);
@@ -439,7 +446,10 @@ fn deletions_can_be_undone() {
     }
     round(&p, &hub);
     assert_eq!(hub.sync_status(&p.dev).undoable, 4);
-    assert_eq!(hub.sync_undo_deletions(&p.dev).unwrap(), 4);
+    let shown = hub.sync_status(&p.dev).undo_id;
+    assert_eq!(hub.sync_undo_deletions(&p.dev, shown).unwrap(), 4);
+    // İkinci dokunuş hiçbir şey yapmaz.
+    assert_eq!(hub.sync_undo_deletions(&p.dev, shown).unwrap(), 0);
     round(&p, &hub);
     assert_eq!(likes(&p.s), before);
     assert_eq!(hub.sync_status(&p.dev).undoable, 0);
@@ -533,7 +543,8 @@ fn pairing_again_asks_about_what_was_removed_meanwhile() {
     assert_eq!(p.s.sync_status(HOST).ghosts, 1);
     assert!(has(&p.s, 1) && !has(&hub, 1));
     assert!(!has(&hub, 2), "ayrıyken telefonda kaldırılan da geçer");
-    p.s.sync_answer_ghosts(HOST, false).unwrap();
+    p.s.sync_answer_ghosts(HOST, p.s.sync_status(HOST).ghosts_id, false)
+        .unwrap();
     round(&p, &hub);
     assert_eq!(likes(&hub).len(), 1);
     settled(&hub, &[&p]);
@@ -580,7 +591,8 @@ fn another_account_home_starts_its_own_first_merge() {
     assert!(p.s.sync_likes_by_records(OTHER));
     assert_eq!((likes(&p.s).len(), likes(&other).len()), (4, 1));
     assert_eq!(p.s.sync_status(OTHER).ghosts, 3);
-    p.s.sync_answer_ghosts(OTHER, true).unwrap();
+    p.s.sync_answer_ghosts(OTHER, p.s.sync_status(OTHER).ghosts_id, true)
+        .unwrap();
     go();
     assert_eq!(likes(&other), likes(&p.s));
     assert_eq!(likes(&hub).len(), 3, "eski bilgisayara dokunulmaz");
@@ -991,7 +1003,8 @@ fn likes_that_came_from_the_computer_are_known_as_such() {
     // Bilgisayar silip geri alırsa bilgi kaybolmaz; telefonda beğenen sahiplenir.
     unlike(&hub, 0);
     round(&p, &hub);
-    p.s.sync_undo_deletions(HOST).unwrap();
+    p.s.sync_undo_deletions(HOST, p.s.sync_status(HOST).undo_id)
+        .unwrap();
     assert_eq!(from(&p.s), [key(0), key(1), key(4)]);
     unlike(&p.s, 1);
     p.s.like(&song(1)).unwrap();
@@ -1017,7 +1030,7 @@ fn the_backup_comes_first_and_goes_with_the_history() {
     let p = pair_store(&hub, Store::open(&path).unwrap(), 1);
     p.s.like(&song(1)).unwrap();
     // Yedek yazılamıyor: eşitleme açılmaz, beğeniler çalışır.
-    let blocker = dir.path().join("t.db.esitleme-oncesi.yeni");
+    let blocker = dir.path().join("t.db.esitleme-oncesi");
     std::fs::create_dir(&blocker).unwrap();
     assert!(!p.s.sync_prepare().unwrap());
     assert!(p.s.sync_client_request(HOST, &ENV).unwrap().is_none());
@@ -1065,11 +1078,7 @@ fn equal_versions_are_idempotent() {
     hub.like(&song(1)).unwrap();
     let mut conn = hub.conn();
     let tx = conn.transaction().unwrap();
-    let ctx = Ctx {
-        role: Role::Hub { host: HOST.into() },
-        env: &ENV,
-        now: wall_ms() / 1000,
-    };
+    let ctx = Ctx::new(Role::Hub { host: HOST.into() }, &ENV, wall_ms() / 1000);
     let row = row_in(&tx, "like", "ytmusic:song0000001").unwrap().unwrap();
     let i = merge::Incoming {
         kind: kind("like").unwrap(),

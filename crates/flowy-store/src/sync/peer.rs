@@ -10,10 +10,12 @@ use serde_json::Value;
 
 use super::merge::{Batch, Incoming, Merged, apply_batch, assert_live, is_live, undoable_in};
 use super::{
-    Ctx, HELD_PRIVATE, KINDS, Kind, MAX_AHEAD_SECS, MAX_SYNC_RECORDS, Needs, PEND_CLOCK,
-    PEND_GHOST, PEND_GONE, PEND_LATE, PEND_SEEN, RECORDS_BUDGET, Read, Role, SelfRow, SyncRecord,
-    SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus, applying, kind, last_seq, like,
-    like_records_in, merge, put_row, row_in, self_in, take_seq, touch, wall_ms,
+    CHAIN_AHEAD, Ctx, HELD_PRIVATE, KINDS, Kind, MAX_AHEAD_SECS, MAX_CLOCK_BYTES,
+    MAX_CLOCK_WAITING, MAX_STAMP, MAX_SYNC_RECORDS, MIN_SERVER_MS, Needs, PEND_BRAKE, PEND_CLOCK,
+    PEND_GHOST, PEND_GONE, PEND_LATE, PEND_SEEN, RECORDS_BUDGET, Read, Role, Row, SelfRow,
+    SyncRecord, SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus, applying, kind,
+    last_seq, like, like_records_in, merge, put_row, row_in, self_in, take_batch, take_seq, touch,
+    wall_ms,
 };
 use crate::Store;
 use crate::lan::{is_uuid_like, lan_track_id};
@@ -53,12 +55,17 @@ pub struct ClientRequest {
     merged: bool,
     /// İstek kurulurken `sync_peer.pushed_seq`.
     from: i64,
+    /// İstek kurulurken zamanı gelen bekleyenler uygulandı: beğeniler değişti / silmeler onay
+    /// bekliyor. Tur yarıda kalsa da geçerlidir.
+    pub changed: bool,
+    pub held: usize,
 }
 
 struct Sent {
     kind: &'static str,
     key: String,
     seq: i64,
+    stamp: i64,
 }
 
 /// Telefonun bir yanıtla yaptıkları.
@@ -134,8 +141,30 @@ fn note_ok(tx: &Transaction<'_>, peer: &str, warning: Option<&str>) -> anyhow::R
     Ok(())
 }
 
+/// `full`: beğeni sınırı yüzünden eşitlenmeyen var.
+fn note_full(tx: &Transaction<'_>, peer: &str, full: bool) -> anyhow::Result<()> {
+    tx.execute(
+        "UPDATE sync_peer SET full = ?2 WHERE peer = ?1",
+        params![peer, full],
+    )?;
+    Ok(())
+}
+
+fn is_full(conn: &Connection, peer: &str) -> anyhow::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_peer WHERE peer = ?1 AND full = 1)",
+        [peer],
+        |r| r.get(0),
+    )?)
+}
+
 /// Gelen bir öğeyi çözer ve doğrular. Hata kodu yalnız o öğeyi düşürür.
-fn decode(ctx: &Ctx<'_>, raw: &Value, allowed: &[&'static Kind]) -> Result<Incoming, &'static str> {
+fn decode(
+    conn: &Connection,
+    ctx: &Ctx<'_>,
+    raw: &Value,
+    allowed: &[&'static Kind],
+) -> Result<Incoming, &'static str> {
     if serde_json::to_string(raw).map_or(usize::MAX, |s| s.len()) > MAX_RECORD_BYTES {
         return Err("too_large");
     }
@@ -144,19 +173,35 @@ fn decode(ctx: &Ctx<'_>, raw: &Value, allowed: &[&'static Kind]) -> Result<Incom
     if !allowed.iter().any(|a| a.name == k.name) {
         return Err("forbidden");
     }
-    if rec.key.len() > 200 || !is_uuid_like(&rec.origin) || rec.stamp < 0 {
+    if rec.key.len() > 200 || !is_uuid_like(&rec.origin) || !(0..=MAX_STAMP).contains(&rec.stamp) {
         return Err("bad_record");
     }
-    if rec.stamp > ctx.now.saturating_add(MAX_AHEAD_SECS) {
-        return Err("clock_skew");
-    }
     let key = (k.to_local)(ctx, &rec.key).ok_or("bad_record")?;
+    if rec.stamp > ctx.now.saturating_add(MAX_AHEAD_SECS) {
+        // Saat düzeltildikten sonra, ileri damgalı bir kaydın düzenlemesi: eldekinin ardılıdır.
+        let mine = row_in(conn, k.name, &key).map_err(|_| "bad_record")?;
+        if mine.is_none_or(|r| rec.stamp > r.stamp.saturating_add(CHAIN_AHEAD)) {
+            return Err("clock_skew");
+        }
+    }
     if rec.deleted {
         rec.value = None;
     } else if !rec.value.as_ref().is_some_and(k.valid) {
         return Err("bad_record");
     }
     Ok(Incoming { kind: k, key, rec })
+}
+
+/// Gelen (alınmayan) bir kaydın buradaki damgası.
+fn stamp_here(conn: &Connection, ctx: &Ctx<'_>, raw: &Value) -> anyhow::Result<i64> {
+    let text = |name: &str| raw.get(name).and_then(Value::as_str);
+    let (Some(k), Some(wire)) = (text("kind").and_then(kind), text("key")) else {
+        return Ok(0);
+    };
+    let Some(key) = (k.to_local)(ctx, wire) else {
+        return Ok(0);
+    };
+    Ok(row_in(conn, k.name, &key)?.map_or(0, |r| r.stamp))
 }
 
 struct Page {
@@ -201,7 +246,7 @@ fn collect(
         if let Some(k) = known
             && !skip.contains(&(k.name, key.clone()))
             && let Some(wire) = (k.to_wire)(ctx, &key)
-            && let Some(rec) = record_of(tx, ctx, k, &key, wire)?
+            && let Some((rec, sent)) = record_of(tx, ctx, k, &key, wire)?
         {
             let v = serde_json::to_value(&rec)?;
             let len = v.to_string().len() + 1;
@@ -211,10 +256,15 @@ fn collect(
             }
             used += len;
             page.records.push(v);
+            if sent < rec.stamp {
+                tx.prepare_cached("UPDATE sync_record SET sent = ?3 WHERE kind = ?1 AND key = ?2")?
+                    .execute(params![k.name, key, rec.stamp])?;
+            }
             page.sent.push(Sent {
                 kind: k.name,
                 key,
                 seq,
+                stamp: rec.stamp,
             });
         }
         page.next = seq;
@@ -226,13 +276,14 @@ fn collect(
     Ok(page)
 }
 
+/// Gönderilecek kayıt ve daha önce gönderilmiş en büyük damgası.
 fn record_of(
     tx: &Transaction<'_>,
     ctx: &Ctx<'_>,
     k: &Kind,
     key: &str,
     wire: String,
-) -> anyhow::Result<Option<SyncRecord>> {
+) -> anyhow::Result<Option<(SyncRecord, i64)>> {
     let Some(row) = row_in(tx, k.name, key)? else {
         return Ok(None);
     };
@@ -254,55 +305,92 @@ fn record_of(
             }
         }
     };
-    Ok(Some(SyncRecord {
+    let rec = SyncRecord {
         kind: k.name.to_string(),
         key: wire,
         stamp: row.stamp,
         origin: row.origin,
         deleted: row.deleted,
         value,
-    }))
+    };
+    Ok(Some((rec, row.sent)))
 }
 
-/// Daha önce gösterilemeyen (paylaşılmayan) kayıtlardan artık gösterilebilenler yeniden gönderilir.
-fn release_private(tx: &Transaction<'_>, ctx: &Ctx<'_>) -> anyhow::Result<()> {
-    let rows: Vec<(String, String)> = tx
-        .prepare_cached("SELECT kind, key FROM sync_record WHERE held = '-'")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    for (kind_name, key) in rows {
-        if let Some(k) = kind(&kind_name)
-            && matches!((k.read)(tx, ctx, &key)?, Read::Value(_))
-        {
-            tx.execute(
-                "UPDATE sync_record SET held = NULL WHERE kind = ?1 AND key = ?2",
-                params![k.name, key],
-            )?;
-            touch(tx, k.name, &key)?;
+impl Store {
+    /// Daha önce gösterilemeyen (paylaşılmayan) kayıtlardan artık gösterilebilenler yeniden
+    /// gönderilir ve sıra ilerler: bağlı telefonlar olay yanıtından öğrenir.
+    pub fn sync_release_private(&self) -> anyhow::Result<usize> {
+        let mut conn = self.conn();
+        let any: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sync_record WHERE held = '-')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !any {
+            return Ok(0);
         }
+        let env = OpEnv {
+            valid_video_id: |_| false,
+            video_thumbnails: |_| Vec::new(),
+        };
+        // Yalnız "bilgisayar mıyım" sorulur; kimlik okumada kullanılmaz.
+        let ctx = Ctx::new(
+            Role::Hub {
+                host: String::new(),
+            },
+            &env,
+            0,
+        );
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<(String, String)> = tx
+            .prepare_cached("SELECT kind, key FROM sync_record WHERE held = '-'")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut n = 0;
+        for (kind_name, key) in rows {
+            if let Some(k) = kind(&kind_name)
+                && matches!((k.read)(&tx, &ctx, &key)?, Read::Value(_))
+            {
+                tx.execute(
+                    "UPDATE sync_record SET held = NULL WHERE kind = ?1 AND key = ?2",
+                    params![k.name, key],
+                )?;
+                touch(&tx, k.name, &key)?;
+                n += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
     }
-    Ok(())
 }
 
-/// Saat düzeltildikten sonra kendi ileri damgalarımız: hiçbir eşin almadığı kayıt şimdiye çekilir.
-/// Alınmış olanın damgası değişmez, yoksa cihazlar ayrışır.
+/// İleri bir damganın çekilebileceği en küçük değer: hiçbir eş bundan büyüğünü almış olamaz.
+fn lowered(row: &Row, now: i64) -> i64 {
+    now.max(row.known.max(row.sent).saturating_add(1))
+}
+
+/// Saat düzeltildikten sonra kendi ileri damgalarımız şimdiye çekilir, ama bir eşte bulunabilecek
+/// damganın altına asla: yoksa eski sürüm sonradan bizimkini yener ve kaldırılan beğeni geri gelirdi.
+/// Eksi damga (saat 1970'ten geriydi) hiçbir eşin almayacağı bir damgadır; o da düzeltilir.
 fn restamp_future(tx: &Transaction<'_>, me: &SelfRow) -> anyhow::Result<()> {
     let now = me.now();
     let rows: Vec<(String, String)> = tx
         .prepare_cached(
             "SELECT kind, key FROM sync_record
-             WHERE stamp > ?1 AND origin = ?2 AND coalesce(shared, 0) = 0 ORDER BY seq",
+             WHERE (stamp > ?1 OR stamp < 0) AND origin = ?2
+               AND (stamp < 0 OR stamp > max(coalesce(known, 0), coalesce(sent, 0)) + 1)
+             ORDER BY seq",
         )?
-        .query_map(params![now + MAX_AHEAD_SECS, me.uid], |r| {
+        .query_map(params![now.saturating_add(MAX_AHEAD_SECS), me.uid], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?
         .collect::<Result<_, _>>()?;
     for (kind_name, key) in rows {
-        let seq = take_seq(tx)?;
-        tx.execute(
-            "UPDATE sync_record SET stamp = ?3, seq = ?4 WHERE kind = ?1 AND key = ?2",
-            params![kind_name, key, now, seq],
-        )?;
+        if let Some(mut row) = row_in(tx, &kind_name, &key)? {
+            row.stamp = lowered(&row, now);
+            row.seq = take_seq(tx)?;
+            put_row(tx, &kind_name, &key, &row)?;
+        }
     }
     Ok(())
 }
@@ -354,13 +442,13 @@ impl Store {
             return Ok(Err(SyncRefused::Off));
         }
         let me = self_in(&tx)?.context("eşitleme durumu yok")?;
-        let ctx = Ctx {
-            role: Role::Hub {
+        let ctx = Ctx::new(
+            Role::Hub {
                 host: own_host_id.to_string(),
             },
             env,
-            now: me.now(),
-        };
+            me.now(),
+        );
         let scope = allowed.iter().map(|k| k.name).collect::<Vec<_>>().join(",");
         let known = peer_in(&tx, device_id)?;
         let mut peer = known.clone().unwrap_or_default();
@@ -393,12 +481,11 @@ impl Store {
         }
         peer.scope = scope;
         restamp_future(&tx, &me)?;
-        release_private(&tx, &ctx)?;
 
         let mut items = Vec::new();
         let mut index = Vec::new();
         for (i, raw) in req.records.iter().enumerate().take(MAX_SYNC_RECORDS) {
-            match decode(&ctx, raw, &allowed) {
+            match decode(&tx, &ctx, raw, &allowed) {
                 Ok(item) => {
                     items.push(item);
                     index.push(i);
@@ -406,6 +493,11 @@ impl Store {
                 Err(code) => response.rejected.push(SyncRejected {
                     i,
                     code: code.to_string(),
+                    stamp: if code == "clock_skew" {
+                        stamp_here(&tx, &ctx, raw)?
+                    } else {
+                        0
+                    },
                 }),
             }
         }
@@ -416,6 +508,14 @@ impl Store {
                 Some(Merged::Full) => response.rejected.push(SyncRejected {
                     i,
                     code: "quota".into(),
+                    stamp: 0,
+                }),
+                // Telefon silmesini kendinde tutar: şarkı buraya başka bir cihazdan gelirse
+                // telefon ilk turda silmeyi yeniden yollar.
+                Some(Merged::Refused) => response.rejected.push(SyncRejected {
+                    i,
+                    code: "limit".into(),
+                    stamp: 0,
                 }),
                 Some(Merged::Same { .. }) | None => {
                     echo.insert((item.kind.name, item.key.clone()));
@@ -428,11 +528,13 @@ impl Store {
         peer.pushed = peer.pushed.max(page.next);
         put_peer(&tx, device_id, &peer)?;
         note_ok(&tx, device_id, None)?;
+        if fresh || batch.full() {
+            note_full(&tx, device_id, batch.full())?;
+        }
         let changed = batch.added + batch.removed;
         if changed > 0 {
             crate::library_ops::audit_sync_in(&tx, wall, &client_key, &label, changed)?;
         }
-        response.accepted_seq = peer.pulled;
         response.next = page.next;
         response.more = page.more;
         response.records = page.records;
@@ -442,6 +544,7 @@ impl Store {
         if changed > 0 {
             self.invalidate_taste();
         }
+        self.sync_upkeep()?;
         Ok(Ok(HubOutcome {
             response,
             summary: LibraryEditSummary {
@@ -490,6 +593,10 @@ pub(crate) fn leave_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<bool>
     }
     put_peer(tx, host, &PeerRow::default())?;
     tx.execute(
+        "UPDATE sync_peer SET warning = NULL, full = 0 WHERE peer = ?1",
+        [host],
+    )?;
+    tx.execute(
         "DELETE FROM sync_pending WHERE peer = ?1 AND reason != ?2",
         [host, PEND_GHOST],
     )?;
@@ -504,8 +611,9 @@ pub(crate) fn leave_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<bool>
 
 fn put_pending(tx: &Transaction<'_>, host: &str, reason: &str, w: &Waiting) -> anyhow::Result<()> {
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO sync_pending (peer, reason, kind, key, seq, stamp, record_json, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT OR REPLACE INTO sync_pending
+             (peer, reason, kind, key, seq, stamp, record_json, at, batch)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         host,
@@ -515,7 +623,8 @@ fn put_pending(tx: &Transaction<'_>, host: &str, reason: &str, w: &Waiting) -> a
         w.version,
         w.stamp,
         w.record,
-        wall_ms() / 1000
+        wall_ms() / 1000,
+        w.batch
     ])?;
     Ok(())
 }
@@ -534,6 +643,7 @@ fn drop_pending(
     Ok(())
 }
 
+#[derive(Default)]
 struct Waiting {
     kind: String,
     key: String,
@@ -541,12 +651,15 @@ struct Waiting {
     version: i64,
     stamp: i64,
     record: Option<String>,
+    /// Kullanıcıya gösterilen kümenin kimliği (yalnız sorular).
+    batch: i64,
 }
 
 fn pending_in(conn: &Connection, host: &str, reason: &str) -> anyhow::Result<Vec<Waiting>> {
     Ok(conn
         .prepare_cached(
-            "SELECT kind, key, coalesce(seq, 0), coalesce(stamp, 0), record_json
+            "SELECT kind, key, coalesce(seq, 0), coalesce(stamp, 0), record_json,
+                    coalesce(batch, 0)
              FROM sync_pending WHERE peer = ?1 AND reason = ?2 ORDER BY key",
         )?
         .query_map([host, reason], |r| {
@@ -556,6 +669,7 @@ fn pending_in(conn: &Connection, host: &str, reason: &str) -> anyhow::Result<Vec
                 version: r.get(2)?,
                 stamp: r.get(3)?,
                 record: r.get(4)?,
+                batch: r.get(5)?,
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -576,29 +690,129 @@ fn ghosts_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<Vec<Waiting>> {
     Ok(out)
 }
 
+/// Bilgisayarın ileri damgalı bir kaydı beklerken burada düzenlenen şarkılar: kullanıcının sözü
+/// bekleyen kayıttan sonradır, o yüzden damgası onu geçer ve bekleyen kalkar. Yoksa zamanı gelen
+/// kayıt, burada kaldırılmış bir beğeniyi geri getirirdi.
+fn outrun_clock(tx: &Transaction<'_>, host: &str, me: &SelfRow) -> anyhow::Result<()> {
+    for w in pending_in(tx, host, PEND_CLOCK)? {
+        let Some(mut row) =
+            row_in(tx, &w.kind, &w.key)?.filter(|r| r.stamp != w.version && r.origin == me.uid)
+        else {
+            continue;
+        };
+        drop_pending(tx, host, PEND_CLOCK, &w.kind, &w.key)?;
+        if row.stamp <= w.stamp {
+            row.known = row.known.max(w.stamp);
+            row.stamp = w.stamp.saturating_add(1);
+            row.shared = false;
+            row.seq = take_seq(tx)?;
+            put_row(tx, &w.kind, &w.key, &row)?;
+        }
+    }
+    Ok(())
+}
+
+/// Bekleyenlerden zamanı gelen var mı.
+fn has_due(conn: &Connection, host: &str, now: i64) -> anyhow::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_pending
+                        WHERE peer = ?1 AND reason IN (?2, ?3) AND stamp <= ?4)",
+        params![
+            host,
+            PEND_CLOCK,
+            PEND_LATE,
+            now.saturating_add(MAX_AHEAD_SECS)
+        ],
+        |r| r.get(0),
+    )?)
+}
+
 /// Saati gelen bekleyenler: bilgisayarın ileri damgalı kayıtları uygulanır, bilgisayarın almadığı
 /// kayıtlar yeniden sıraya girer.
 fn due_in(tx: &Transaction<'_>, ctx: &Ctx<'_>, host: &str) -> anyhow::Result<Batch> {
-    let limit = ctx.now.saturating_add(MAX_AHEAD_SECS);
     let mut items = Vec::new();
-    for w in pending_in(tx, host, PEND_CLOCK)? {
-        if w.stamp > limit {
-            continue;
+    if has_due(tx, host, ctx.now)? {
+        let limit = ctx.now.saturating_add(MAX_AHEAD_SECS);
+        let all: Vec<&'static Kind> = KINDS.iter().collect();
+        for w in pending_in(tx, host, PEND_CLOCK)? {
+            if w.stamp > limit {
+                continue;
+            }
+            drop_pending(tx, host, PEND_CLOCK, &w.kind, &w.key)?;
+            if let Some(raw) = w.record.and_then(|r| serde_json::from_str(&r).ok())
+                && let Ok(i) = decode(tx, ctx, &raw, &all)
+            {
+                items.push(i);
+            }
         }
-        drop_pending(tx, host, PEND_CLOCK, &w.kind, &w.key)?;
-        if let Some(raw) = w.record.and_then(|r| serde_json::from_str(&r).ok())
-            && let Ok(i) = decode(ctx, &raw, &KINDS.iter().collect::<Vec<_>>())
-        {
-            items.push(i);
+        for w in pending_in(tx, host, PEND_LATE)? {
+            if w.stamp <= limit {
+                drop_pending(tx, host, PEND_LATE, &w.kind, &w.key)?;
+                touch(tx, &w.kind, &w.key)?;
+            }
         }
-    }
-    for w in pending_in(tx, host, PEND_LATE)? {
-        if w.stamp <= limit {
-            drop_pending(tx, host, PEND_LATE, &w.kind, &w.key)?;
-            touch(tx, &w.kind, &w.key)?;
-        }
+        items = ghost_filter(tx, host, items)?;
     }
     apply_batch(tx, ctx, host, &items)
+}
+
+/// Bilgisayarın ileri damgalı kaydı zamanını bekler. Yeri doluysa düşer.
+fn park_clock(
+    tx: &Transaction<'_>,
+    ctx: &Ctx<'_>,
+    host: &str,
+    raw: &Value,
+    used: &mut Option<(i64, i64)>,
+) -> anyhow::Result<()> {
+    let Ok(rec) = serde_json::from_value::<SyncRecord>(raw.clone()) else {
+        return Ok(());
+    };
+    let Some(k) = kind(&rec.kind) else {
+        return Ok(());
+    };
+    let Some(key) = (k.to_local)(ctx, &rec.key) else {
+        return Ok(());
+    };
+    // Yalnız bilinen alanlar saklanır.
+    let text = serde_json::to_string(&rec)?;
+    let same: bool = tx
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM sync_pending WHERE peer = ?1 AND reason = ?2
+                            AND kind = ?3 AND key = ?4 AND record_json = ?5)",
+        )?
+        .query_row(params![host, PEND_CLOCK, k.name, key, text], |r| r.get(0))?;
+    if same {
+        return Ok(());
+    }
+    let (n, bytes) = match *used {
+        Some(u) => u,
+        None => tx.query_row(
+            "SELECT COUNT(*), coalesce(SUM(length(CAST(record_json AS BLOB))), 0)
+             FROM sync_pending WHERE peer = ?1 AND reason = ?2",
+            [host, PEND_CLOCK],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+    };
+    let after = (n + 1, bytes.saturating_add(i64::try_from(text.len())?));
+    if after.0 > MAX_CLOCK_WAITING || after.1 > MAX_CLOCK_BYTES {
+        *used = Some((n, bytes));
+        return Ok(());
+    }
+    *used = Some(after);
+    let version = row_in(tx, k.name, &key)?.map_or(0, |r| r.stamp);
+    put_pending(
+        tx,
+        host,
+        PEND_CLOCK,
+        &Waiting {
+            kind: k.name.to_string(),
+            key,
+            version,
+            stamp: rec.stamp,
+            record: Some(text),
+            batch: 0,
+        },
+    )
 }
 
 impl Store {
@@ -638,15 +852,20 @@ impl Store {
         }
         let me = self_in(&tx)?.context("eşitleme durumu yok")?;
         restamp_future(&tx, &me)?;
-        let peer = peer_in(&tx, host)?.unwrap_or_default();
+        let mut peer = peer_in(&tx, host)?.unwrap_or_default();
+        if peer.merged && is_full(&tx, host)? && self.has_room(&tx)? {
+            // Sınır yüzünden eşitlenmeyenler vardı ve yer açıldı: baştan okunur ve gönderilir.
+            (peer.pulled, peer.pushed, peer.acked) = (0, 0, 0);
+            note_full(&tx, host, false)?;
+        }
         put_peer(&tx, host, &peer)?;
-        let ctx = Ctx {
-            role: Role::Client {
+        let ctx = Ctx::new(
+            Role::Client {
                 host: host.to_string(),
             },
             env,
-            now: me.now(),
-        };
+            me.now(),
+        );
         let mut body = SyncRequest {
             client_id,
             generation: peer.generation.clone(),
@@ -656,14 +875,25 @@ impl Store {
             records: Vec::new(),
         };
         let mut sent = Vec::new();
+        let mut due = Batch::default();
         // İlk birleştirmede önce bilgisayardakilerin hepsi okunur; hiçbir şey gönderilmez.
         if peer.merged {
-            due_in(&tx, &ctx, host)?;
-            let skip: HashSet<(&'static str, String)> = ghosts_in(&tx, host)?
-                .into_iter()
-                .chain(pending_in(&tx, host, PEND_LATE)?)
-                .filter_map(|w| Some((kind(&w.kind)?.name, w.key)))
-                .collect();
+            outrun_clock(&tx, host, &me)?;
+            due = due_in(&tx, &ctx, host)?;
+            // Bekleyen bir kayıt bu arada düzenlendiyse yeni hali hemen gider.
+            let mut skip: HashSet<(&'static str, String)> = HashSet::new();
+            for w in pending_in(&tx, host, PEND_LATE)? {
+                if row_in(&tx, &w.kind, &w.key)?.is_some_and(|r| r.stamp == w.version) {
+                    skip.extend(kind(&w.kind).map(|k| (k.name, w.key)));
+                } else {
+                    drop_pending(&tx, host, PEND_LATE, &w.kind, &w.key)?;
+                }
+            }
+            skip.extend(
+                ghosts_in(&tx, host)?
+                    .into_iter()
+                    .filter_map(|w| Some((kind(&w.kind)?.name, w.key))),
+            );
             let page = collect(
                 &tx,
                 &ctx,
@@ -676,12 +906,24 @@ impl Store {
             sent = page.sent;
         }
         tx.commit()?;
+        drop(conn);
+        if due.changed() {
+            self.invalidate_taste();
+        }
         Ok(Some(ClientRequest {
             body,
             sent,
             merged: peer.merged,
             from: peer.pushed,
+            changed: due.changed(),
+            held: due.held,
         }))
+    }
+
+    /// Sınıra dayanmış kitaplıkta anlamlı bir yer açıldı mı (her kaldırmada baştan okunmasın).
+    fn has_room(&self, conn: &Connection) -> anyhow::Result<bool> {
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?;
+        Ok(n + i64::try_from(MAX_SYNC_RECORDS)? <= i64::try_from(Store::MAX_MIRROR_LIKES)?)
     }
 
     /// Bilgisayarın yanıtını uygular. Yanıt da bir eşten gelir: isteklerle aynı kurallarla
@@ -714,8 +956,10 @@ impl Store {
         }
         let mut me = self_in(&tx)?.context("eşitleme durumu yok")?;
         // Referans saat bilgisayarınki. Küçük oynamalar yazılmaz.
+        // Ayarlanmamış bir saat (1970) alınmaz: yeni beğeniler hiçbir eşin almayacağı bir damga taşırdı.
         let offset = resp.server_now_ms.saturating_sub(wall_ms());
-        if resp.server_now_ms > 0 && (offset - me.offset_ms).abs() > 2_000 {
+        let plausible = (MIN_SERVER_MS..=MAX_STAMP * 1000).contains(&resp.server_now_ms);
+        if plausible && (offset - me.offset_ms).abs() > 2_000 {
             me.offset_ms = offset;
             tx.execute(
                 "UPDATE sync_self SET clock_offset_ms = ?1 WHERE id = 1",
@@ -731,37 +975,57 @@ impl Store {
             peer.acked = 0;
             peer.generation = resp.generation.clone();
             put_peer(&tx, host, &peer)?;
+            note_full(&tx, host, false)?;
             tx.commit()?;
             step.again = true;
             return Ok(step);
         }
         peer.generation = resp.generation.clone();
-        let ctx = Ctx {
-            role: Role::Client {
+        let ctx = Ctx::new(
+            Role::Client {
                 host: host.to_string(),
             },
             env,
-            now: me.now(),
-        };
+            me.now(),
+        );
 
         // Gönderdiklerimiz.
-        let refused: HashMap<usize, &str> = resp
+        let mut full = false;
+        let refused: HashMap<usize, (&str, i64)> = resp
             .rejected
             .iter()
-            .map(|r| (r.i, r.code.as_str()))
+            .map(|r| (r.i, (r.code.as_str(), r.stamp.clamp(0, MAX_STAMP))))
             .collect();
         for (i, s) in req.sent.iter().enumerate() {
-            let Some(mut row) = row_in(&tx, s.kind, &s.key)?.filter(|r| r.seq == s.seq) else {
-                continue; // bu arada yine değişti; yeni hali ayrıca gidecek
+            let Some(mut row) = row_in(&tx, s.kind, &s.key)? else {
+                continue;
             };
+            match refused.get(&i) {
+                None => row.known = row.known.max(s.stamp),
+                // Bilgisayar bu damgayı almadı; elindeki de belli: saat düzeltmesi ona kadar inebilir.
+                Some(&("clock_skew", theirs)) => {
+                    row.known = row.known.max(theirs);
+                    row.sent = 0;
+                }
+                Some(_) => {}
+            }
+            put_row(&tx, s.kind, &s.key, &row)?;
+            if row.seq != s.seq {
+                continue; // bu arada yine değişti; yeni hali ayrıca gidecek
+            }
             match refused.get(&i) {
                 None => {
                     row.shared = true;
                     put_row(&tx, s.kind, &s.key, &row)?;
                 }
-                Some(&"clock_skew") => {
+                Some(&("clock_skew", theirs)) => {
                     step.clock_warning = true;
-                    if row.shared || row.origin != me.uid {
+                    let lower = lowered(&row, ctx.now);
+                    let taken = ctx
+                        .now
+                        .saturating_add(MAX_AHEAD_SECS)
+                        .max(theirs.saturating_add(CHAIN_AHEAD));
+                    if row.origin != me.uid || lower > taken || lower >= row.stamp {
                         put_pending(
                             &tx,
                             host,
@@ -771,15 +1035,16 @@ impl Store {
                                 key: s.key.clone(),
                                 version: row.stamp,
                                 stamp: row.stamp,
-                                record: None,
+                                ..Default::default()
                             },
                         )?;
                     } else {
-                        row.stamp = ctx.now;
+                        row.stamp = lower;
                         row.seq = take_seq(&tx)?;
                         put_row(&tx, s.kind, &s.key, &row)?;
                     }
                 }
+                Some(&("quota", _)) => full = true,
                 Some(_) => {}
             }
         }
@@ -789,28 +1054,13 @@ impl Store {
         // Gelenler.
         let all: Vec<&'static Kind> = KINDS.iter().collect();
         let mut items = Vec::new();
+        let mut parked = None;
         for raw in &resp.records {
-            match decode(&ctx, raw, &all) {
+            match decode(&tx, &ctx, raw, &all) {
                 Ok(i) => items.push(i),
                 Err("clock_skew") => {
                     step.clock_warning = true;
-                    if let Ok(rec) = serde_json::from_value::<SyncRecord>(raw.clone())
-                        && let Some(k) = kind(&rec.kind)
-                        && let Some(key) = (k.to_local)(&ctx, &rec.key)
-                    {
-                        put_pending(
-                            &tx,
-                            host,
-                            PEND_CLOCK,
-                            &Waiting {
-                                kind: k.name.to_string(),
-                                key: key.clone(),
-                                version: 0,
-                                stamp: rec.stamp,
-                                record: Some(raw.to_string()),
-                            },
-                        )?;
-                    }
+                    park_clock(&tx, &ctx, host, raw, &mut parked)?;
                 }
                 Err(_) => {}
             }
@@ -823,7 +1073,16 @@ impl Store {
         }
         let batch = apply_batch(&tx, &ctx, host, &items)?;
         step.held = batch.held;
-        step.changed = batch.added + batch.removed > 0;
+        step.changed = batch.changed();
+        full |= batch.full();
+        if !req.merged {
+            // Sığmayan bir kayıt burada canlı değildir; notu da kalmaz.
+            for (item, r) in items.iter().zip(&batch.results) {
+                if *r == Some(Merged::Full) {
+                    drop_pending(&tx, host, PEND_SEEN, item.kind.name, &item.key)?;
+                }
+            }
+        }
         peer.pulled = resp.next;
         if req.merged && nothing_waits {
             // Az önce alınanlar geri gönderilmez; yalnız bizde daha iyi olanlar gider.
@@ -845,13 +1104,16 @@ impl Store {
             || !pending_in(&tx, host, PEND_CLOCK)?.is_empty()
             || !pending_in(&tx, host, PEND_LATE)?.is_empty();
         note_ok(&tx, host, warn.then_some(WARN_CLOCK))?;
+        if full {
+            note_full(&tx, host, true)?;
+        }
         tx.commit()?;
         drop(conn);
         if step.changed {
             self.invalidate_taste();
         }
         if !step.again {
-            self.sync_tidy()?;
+            self.sync_upkeep()?;
         }
         Ok(step)
     }
@@ -877,7 +1139,12 @@ impl Store {
         let Ok(Some(p)) = peer_in(&conn, host) else {
             return false;
         };
-        p.merged && last_seq(&conn).is_ok_and(|s| s > p.pushed)
+        p.merged
+            && (last_seq(&conn).is_ok_and(|s| s > p.pushed)
+                || self_in(&conn)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|me| has_due(&conn, host, me.now()).unwrap_or(false)))
     }
 
     /// Bilgisayar `hub_seq`'e gelmiş; bu telefonun okuyacağı bir şey var mı (ilk birleştirme dahil).
@@ -896,16 +1163,24 @@ impl Store {
     fn sync_status_of(&self, peer: &str) -> anyhow::Result<SyncStatus> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let Some(p) = peer_in(&tx, peer)? else {
-            return Ok(SyncStatus::default());
-        };
-        let (last_ok, warning): (Option<i64>, Option<String>) = tx.query_row(
-            "SELECT last_ok, warning FROM sync_peer WHERE peer = ?1",
-            [peer],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        // Eski sürüm bir telefonun `sync_peer` satırı yoktur, ama kaldırdıkları geri alınabilir.
+        let p = peer_in(&tx, peer)?.unwrap_or_default();
+        let (last_ok, warning): (Option<i64>, Option<String>) = tx
+            .query_row(
+                "SELECT last_ok, warning FROM sync_peer WHERE peer = ?1",
+                [peer],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
         let client = is_home(&tx, peer)?;
-        let ghosts = ghosts_in(&tx, peer)?.len();
+        let allowed: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM lan_devices WHERE device_id = ?1 AND state = 'active'
+                            AND (allow_edit != 0 OR allow_sync != 0))",
+            [peer],
+            |r| r.get(0),
+        )?;
+        let asked = ghosts_in(&tx, peer)?;
         let waiting: i64 = if client && p.merged {
             tx.query_row(
                 "SELECT COUNT(*) FROM sync_record WHERE seq > ?1",
@@ -915,20 +1190,29 @@ impl Store {
         } else {
             0
         };
-        let brake: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM sync_pending WHERE peer = ?1 AND reason = 'brake'",
-            [peer],
-            |r| r.get(0),
+        // Bu arada burada düzenlenenler sorulmaz (`merge::settle_edited`).
+        let (brake, brake_id): (i64, i64) = tx.query_row(
+            "SELECT COUNT(*), coalesce(MAX(p.batch), 0) FROM sync_pending p
+             LEFT JOIN sync_record r ON r.kind = p.kind AND r.key = p.key
+             WHERE p.peer = ?1 AND p.reason = ?2
+               AND r.stamp IS p.seq AND coalesce(r.deleted, 0) = 0",
+            [peer, PEND_BRAKE],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let undoable = undoable_in(&tx, peer)?;
+        let (undoable, undo_id) = undoable_in(&tx, peer)?;
+        let full = is_full(&tx, peer)?;
         tx.commit()?;
         Ok(SyncStatus {
-            on: p.merged || !client,
+            on: p.merged || allowed,
             last_ok,
             waiting: usize::try_from(waiting)?,
-            ghosts,
+            ghosts: asked.len(),
+            ghosts_id: asked.iter().map(|g| g.batch).max().unwrap_or(0),
             brake: usize::try_from(brake)?,
+            brake_id,
             undoable,
+            undo_id,
+            full,
             clock_warning: warning.as_deref() == Some(WARN_CLOCK),
         })
     }
@@ -953,7 +1237,9 @@ impl Store {
             .prepare(
                 "SELECT l.json FROM sync_pending p
                  JOIN liked l ON l.provider || ':' || l.id = p.key
-                 WHERE p.peer = ?1 AND p.reason = ?2 AND p.kind = 'like' ORDER BY l.seq DESC",
+                 LEFT JOIN sync_record r ON r.kind = p.kind AND r.key = p.key
+                 WHERE p.peer = ?1 AND p.reason = ?2 AND p.kind = 'like'
+                   AND r.stamp IS p.seq ORDER BY l.seq DESC",
             )?
             .query_map([peer, reason], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
@@ -963,11 +1249,13 @@ impl Store {
             .collect())
     }
 
-    /// Hayalet beğeni sorusunun yanıtı. `keep`: bilgisayara eklenir; değilse telefondan kaldırılır.
-    pub fn sync_answer_ghosts(&self, host: &str, keep: bool) -> anyhow::Result<usize> {
+    /// Hayalet beğeni sorusunun yanıtı. `upto`: gösterilen kümenin kimliği (`SyncStatus::ghosts_id`).
+    /// `keep`: bilgisayara eklenir; değilse telefondan kaldırılır.
+    pub fn sync_answer_ghosts(&self, host: &str, upto: i64, keep: bool) -> anyhow::Result<usize> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let ghosts = ghosts_in(&tx, host)?;
+        let mut ghosts = ghosts_in(&tx, host)?;
+        ghosts.retain(|g| g.batch <= upto);
         for g in &ghosts {
             let Some(k) = kind(&g.kind) else { continue };
             if keep {
@@ -1013,9 +1301,8 @@ fn first_merge_filter(
                 &Waiting {
                     kind: i.kind.name.to_string(),
                     key: i.key.clone(),
-                    version: 0,
                     stamp: i.rec.stamp,
-                    record: None,
+                    ..Default::default()
                 },
             )?;
             continue;
@@ -1031,9 +1318,8 @@ fn first_merge_filter(
                 &Waiting {
                     kind: i.kind.name.to_string(),
                     key: i.key.clone(),
-                    version: 0,
                     stamp: i.rec.stamp,
-                    record: None,
+                    ..Default::default()
                 },
             )?;
         }
@@ -1049,24 +1335,21 @@ fn ghost_filter(
     host: &str,
     items: Vec<Incoming>,
 ) -> anyhow::Result<Vec<Incoming>> {
-    let mut ghosts: HashMap<(String, String), i64> = ghosts_in(tx, host)?
+    let mut ghosts: HashMap<(String, String), Waiting> = ghosts_in(tx, host)?
         .into_iter()
-        .map(|g| ((g.kind, g.key), g.version))
+        .map(|g| ((g.kind.clone(), g.key.clone()), g))
         .collect();
     let mut out = Vec::new();
     for i in items {
-        if let Some(version) = ghosts.remove(&(i.kind.name.to_string(), i.key.clone())) {
+        if let Some(ghost) = ghosts.remove(&(i.kind.name.to_string(), i.key.clone())) {
             if i.rec.deleted {
                 put_pending(
                     tx,
                     host,
                     PEND_GHOST,
                     &Waiting {
-                        kind: i.kind.name.to_string(),
-                        key: i.key.clone(),
-                        version,
                         stamp: i.rec.stamp,
-                        record: None,
+                        ..ghost
                     },
                 )?;
                 continue;
@@ -1093,14 +1376,28 @@ fn finish_first_merge(
             format!("{provider}:{id}")
         }
     };
-    let seen: HashSet<String> = pending_in(tx, host, PEND_SEEN)?
+    let mut seen: HashSet<String> = pending_in(tx, host, PEND_SEEN)?
         .into_iter()
         .map(|w| w.key)
         .collect();
-    let gone: HashMap<String, i64> = pending_in(tx, host, PEND_GONE)?
+    let mut gone: HashMap<String, i64> = pending_in(tx, host, PEND_GONE)?
         .into_iter()
         .map(|w| (w.key, w.stamp))
         .collect();
+    // İleri damgalı olduğu için bekleyenler de bilgisayarda vardır (ya da orada silinmiştir).
+    for w in pending_in(tx, host, PEND_CLOCK)? {
+        let deleted = w
+            .record
+            .as_deref()
+            .and_then(|r| serde_json::from_str::<SyncRecord>(r).ok())
+            .is_some_and(|r| r.deleted);
+        if deleted {
+            drop_pending(tx, host, PEND_CLOCK, &w.kind, &w.key)?;
+            gone.insert(w.key, w.stamp);
+        } else {
+            seen.insert(w.key);
+        }
+    }
     let asked: HashSet<String> = pending_in(tx, host, PEND_GHOST)?
         .into_iter()
         .map(|w| w.key)
@@ -1133,6 +1430,7 @@ fn finish_first_merge(
         "DELETE FROM sync_pending WHERE peer = ?1 AND reason IN (?2, ?3, ?4)",
         [host, PEND_SEEN, PEND_GONE, PEND_GHOST],
     )?;
+    let batch = take_batch(tx)?;
     for (key, stamp, shared) in rows {
         if (k.to_wire)(ctx, &key).is_none() || !is_live(tx, k, &key)? {
             continue;
@@ -1152,6 +1450,7 @@ fn finish_first_merge(
                     version: stamp,
                     stamp: after,
                     record: None,
+                    batch,
                 },
             )?;
         } else if let Some(after) = gone.get(&key).filter(|_| missing) {
@@ -1159,20 +1458,27 @@ fn finish_first_merge(
         }
     }
     // Bilgisayarda bulunmayan her sürüm gider (silmeler de).
-    let unsent: Vec<(String, String)> = tx
-        .prepare(
-            "SELECT kind, key FROM sync_record WHERE coalesce(shared, 0) = 0 AND seq <= ?1
-             ORDER BY seq",
-        )?
-        .query_map([peer.pushed], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    for (kind_name, key) in unsent {
-        touch(tx, &kind_name, &key)?;
-    }
+    let unsent = tx.execute(
+        "UPDATE sync_record SET seq = ?1 + n.i
+         FROM (SELECT kind AS k, key AS y, row_number() OVER (ORDER BY seq) AS i
+               FROM sync_record WHERE coalesce(shared, 0) = 0 AND seq <= ?1) AS n
+         WHERE kind = n.k AND key = n.y",
+        [peer.pushed],
+    )?;
+    tx.execute(
+        "UPDATE sync_self SET next_seq = max(next_seq, ?1) WHERE id = 1",
+        [peer.pushed + i64::try_from(unsent)? + 1],
+    )?;
     peer.merged = true;
     put_peer(tx, host, &peer)?;
     // Tek doğru artık `liked`: aynanın beğenileri ve taşımanın beğeni adımı biter.
-    tx.execute("DELETE FROM lan_mirror_likes WHERE host_id = ?1", [host])?;
+    if tx.execute("DELETE FROM lan_mirror_likes WHERE host_id = ?1", [host])? > 0 {
+        // Aynanın beğenilerini hiçbir tetikleyici saymaz; arama kitaplığı yeniden okumalı.
+        tx.execute(
+            "UPDATE library_revision SET n = n + 1 WHERE source = 'mirror'",
+            [],
+        )?;
+    }
     tx.execute(
         "UPDATE lan_migration_jobs SET likes_cursor_seq = -1 WHERE host_id = ?1",
         [host],
