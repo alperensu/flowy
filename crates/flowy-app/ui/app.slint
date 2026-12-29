@@ -44,6 +44,7 @@ import { TunePanel } from "shell/tune_panel.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { NowPanel } from "shell/now_panel.slint";
 import { Flight } from "components/flight.slint";
+export { Flight }
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscroll.slint";
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
@@ -1001,6 +1002,8 @@ export component AppWindow inherits Window {
             changed panel-width => { self.snapshot(); }
             changed panel-height => { self.snapshot(); }
             function snapshot() {
+                menu-exit.origin-x = self.panel-origin-x;
+                menu-exit.origin-y = self.panel-origin-y;
                 menu-exit.panel-x = self.panel-x;
                 menu-exit.panel-y = self.panel-y;
                 menu-exit.panel-width = self.panel-width;
@@ -1132,11 +1135,16 @@ export component AppWindow inherits Window {
         }
 
         // Kapak uçuşu: kart kapağı, açılan albüm/liste sayfasının başlık kapağına uçar.
-        if Flight.phase == 2: Rectangle {
+        if Flight.phase == 2 || Flight.phase == 4: Rectangle {
             // Katman doğarken 0'dır, ilk karede 1'e akar (Hareket kapalıyken zaten hiç doğmaz).
             property <float> t: 0;
             init => { self.t = 1; }
             animate t { duration: Flight.total; easing: Motion.enter; }
+            // Pencere boyu değişirse konumlar geçersizdir: uçuş temiz biter.
+            property <length> win-w: root.width;
+            property <length> win-h: root.height;
+            changed win-w => { Flight.finish(); }
+            changed win-h => { Flight.finish(); }
             x: Flight.src-x + (Flight.dst-x - Flight.src-x) * self.t;
             y: Flight.src-y + (Flight.dst-y - Flight.src-y) * self.t;
             width: Flight.src-w + (Flight.dst-w - Flight.src-w) * self.t;
@@ -1157,8 +1165,14 @@ export component AppWindow inherits Window {
         }
         // Uçuş bitince (ya da hedef hiç gelmezse) katman kaldırılır; sayfa geçişi olduğu gibi kalır.
         Timer {
-            interval: Flight.total + 60ms;
-            running: Flight.phase == 2;
+            interval: Flight.total + Motion.flight-settle;
+            running: Flight.phase == 2 || Flight.phase == 4;
+            triggered => { Flight.finish(); }
+        }
+        // Geri dönüşte beklenen kart görünmedi: hiçbir şey uçmaz.
+        Timer {
+            interval: max(Motion.frame, Motion.flight-wait);
+            running: Flight.phase == 3;
             triggered => { Flight.finish(); }
         }
         Timer {

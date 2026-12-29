@@ -234,7 +234,11 @@ export component TunePanel inherits Rectangle {
         }
     }
 
-    exit := PopupExit { open: root.open && !Phone.active; }
+    exit := PopupExit {
+        open: root.open && !Phone.active;
+        origin-x: self.panel-width - 24px;
+        origin-y: self.panel-height;
+    }
     if root.open && !Phone.active: Rectangle {
         width: root.width;
         height: root.height;

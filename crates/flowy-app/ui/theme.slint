@@ -550,7 +550,7 @@ export global Motion {
         return span == 0ms ? 0ms : span * 1.2 + 20ms;
     }
     // Kapak geri uçuşunda kaynak kartı bekleme ve bitiş payı.
-    out property <duration> flight-wait: Animations.pages-ms == 0 ? 0ms : 120ms;
+    out property <duration> flight-wait: Animations.pages-ms == 0 ? 0ms : 300ms;
     out property <duration> flight-settle: Animations.pages-ms == 0 ? 0ms : 60ms;
 
 }
