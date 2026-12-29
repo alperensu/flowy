@@ -138,6 +138,11 @@ fn log_line(tag: &str, msg: impl std::fmt::Display, profile: Option<&str>) -> St
         timestamp(SystemTime::now()),
         redact(&text, profile)
     );
+    escape(line)
+}
+
+/// Satırı bozabilecek karakterleri görünür yazar (bkz. `needs_escape`).
+fn escape(line: String) -> String {
     if !line.chars().any(needs_escape) {
         return line;
     }
@@ -694,7 +699,12 @@ impl Report {
             kind: self.kind,
             version: self.version.clone(),
             os: redact(&self.os, profile),
-            message: redact(&self.message, profile),
+            // İleti çok satırlı olabilir; her satırı günlük gibi kaçışlanır.
+            message: redact(&self.message, profile)
+                .lines()
+                .map(|line| escape(line.into()))
+                .collect::<Vec<_>>()
+                .join("\n"),
             backtrace: redact(&self.backtrace, profile),
             log_tail: redact(&self.log_tail, profile),
         }
@@ -1901,7 +1911,7 @@ mod tests {
             kind: Kind::Crash,
             version: "0.2.3".into(),
             os: "w".into(),
-            message: "cookie: SAPISID=zzzz".into(),
+            message: "cookie: SAPISID=zzzz\nikinci\u{1b}[31m\u{202e}satır".into(),
             backtrace: String::new(),
             log_tail: "password=hunter2".into(),
         };
@@ -1911,6 +1921,9 @@ mod tests {
             !text.contains("zzzz") && !text.contains("hunter2"),
             "{text}"
         );
+        // İletideki denetim karakterleri günlükteki gibi görünür yazılır, satırlar korunur.
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text}");
+        assert!(text.contains("\nikinci"), "{text}");
     }
 
     #[test]
