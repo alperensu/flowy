@@ -1,4 +1,6 @@
+use crate::LyricBeat;
 use flowy_plugin_api::LyricsLine;
+use slint::SharedString;
 
 const STEP_MS: i64 = 100;
 pub(super) const MAX_OFFSET_MS: i64 = i32::MAX as i64 / STEP_MS * STEP_MS;
@@ -29,6 +31,73 @@ pub(super) fn adjusted_active_line(lines: &[LyricsLine], position: u64, offset: 
 
 pub(super) fn lyric_seek_position(start: u64, offset: i64) -> i32 {
     start.saturating_add_signed(offset).min(i32::MAX as u64) as i32
+}
+
+/// Slint'te ölçülecek parçanın sınırları bayt değil Unicode kod noktasıdır.
+pub fn lyric_slice(text: SharedString, first: i32, last: i32) -> SharedString {
+    let start = first.max(0) as usize;
+    let count = last.max(first).max(0) as usize - start;
+    text.chars()
+        .skip(start)
+        .take(count)
+        .collect::<String>()
+        .into()
+}
+
+/// Satır sonunu ölçerken bir sözcüğün ortasında kesmek, sözcüğü bir önceki
+/// satıra sığdırabilir. Boşlukla ayrılan sözcüğü tamamla, Japonca gibi
+/// karakterler arasından doğal olarak kırılan yazılarda sınırı koru.
+pub fn lyric_prefix(text: SharedString, end: i32) -> SharedString {
+    let end = end.max(0) as usize;
+    let mut chars = text.chars();
+    let mut prefix = chars.by_ref().take(end).collect::<String>();
+    if prefix.ends_with(|c: char| c.is_alphanumeric() && c < '\u{3000}') {
+        prefix.extend(chars.take_while(|c| !c.is_whitespace() && *c < '\u{3000}'));
+    }
+    prefix.into()
+}
+
+/// Gösterilen metin kırpılmış ve temizlenmiş olabilir. Zaman damgalarını
+/// özgün satırdan, ölçüm sınırlarını ekrandaki metinden al.
+fn displayed_index(line: &LyricsLine, index: usize) -> i32 {
+    let leading = line.text.chars().count() - line.text.trim_start().chars().count();
+    line.text
+        .trim()
+        .chars()
+        .take(index.saturating_sub(leading))
+        .filter(|c| !super::is_unsafe_char(*c))
+        .take(super::PLAIN_LYRICS_MAX_LINE_CHARS)
+        .count() as i32
+}
+
+pub(super) fn word_beat(line: &LyricsLine, position: u64, offset: i64) -> Option<LyricBeat> {
+    let last = line.words.last()?;
+    let pos = position.saturating_add_signed(-offset);
+    let index = line.words.partition_point(|w| w.start_ms <= pos);
+    if let Some(word) = index.checked_sub(1).and_then(|i| line.words.get(i))
+        && pos < word.end_ms
+    {
+        let first = displayed_index(line, word.start_char);
+        return Some(LyricBeat {
+            first,
+            last: displayed_index(line, word.end_char).max(first),
+            start_ms: (word.start_ms.min(i32::MAX as u64) as i64 + offset)
+                .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            end_ms: lyric_seek_position(word.end_ms, offset),
+        });
+    }
+    let held = if pos >= last.end_ms {
+        displayed_index(line, usize::MAX)
+    } else if index > 0 {
+        displayed_index(line, line.words[index - 1].end_char)
+    } else {
+        0
+    };
+    Some(LyricBeat {
+        first: held,
+        last: held,
+        ..Default::default()
+    })
 }
 
 /// Satırdaki dolgunun kesirli Unicode kod noktası konumu.
@@ -136,6 +205,55 @@ mod tests {
             assert!((previous..=7.0).contains(&value));
             previous = value;
         }
+    }
+
+    #[test]
+    fn word_at_seek_uses_displayed_characters_and_offset() {
+        let line = LyricsLine {
+            start_ms: 1000,
+            text: "  İşığı  夜明け  ".into(),
+            words: vec![
+                flowy_plugin_api::LyricWord {
+                    start_char: 2,
+                    end_char: 7,
+                    start_ms: 1000,
+                    end_ms: 2000,
+                },
+                flowy_plugin_api::LyricWord {
+                    start_char: 9,
+                    end_char: 12,
+                    start_ms: 2500,
+                    end_ms: 3000,
+                },
+            ],
+        };
+        let beat = word_beat(&line, 1750, 250).unwrap();
+        assert_eq!(
+            (beat.first, beat.last, beat.start_ms, beat.end_ms),
+            (0, 5, 1250, 2250)
+        );
+        assert_eq!(line_fill(&line, 1500, None, 0), 4.5);
+        let beat = word_beat(&line, 2400, 250).unwrap();
+        assert_eq!((beat.first, beat.last), (5, 5));
+        let beat = word_beat(&line, 2250, -500).unwrap();
+        assert_eq!((beat.first, beat.last), (7, 10));
+        assert_eq!(
+            lyric_slice("İşığı  夜明け".into(), beat.first, beat.last),
+            "夜明け"
+        );
+        assert_eq!(lyric_prefix("İşığı  夜明け".into(), 2), "İşığı");
+        assert_eq!(lyric_prefix("İşığı  夜明け".into(), 8), "İşığı  夜");
+        assert!(
+            word_beat(
+                &LyricsLine {
+                    words: vec![],
+                    ..line
+                },
+                2250,
+                0
+            )
+            .is_none()
+        );
     }
 
     #[test]

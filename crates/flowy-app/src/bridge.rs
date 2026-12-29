@@ -1107,6 +1107,7 @@ impl Shell {
         self.position_throttle.reset();
         self.position_throttle.should_update(ms as u64);
         self.position_second = Some(ms as u64 / 1000);
+        crate::pages::controller::with_pages(|p| p.seek_lyrics(ms as u64));
         self.state(|s| {
             s.set_position_ms(ms);
             s.set_position_text(format_ms(ms as u64));
