@@ -35,6 +35,8 @@ const TABLO: [[u8; 3]; 12] = [
     [0xc9, 0x9b, 0xb0],
     [0x1f, 0x6b, 0x75],
 ];
+/// Beğenilenler her zaman sarı etiket rengindedir.
+const BEGENILEN: [u8; 3] = [0xf2, 0xb6, 0x3c];
 const ACIK_YAZI: [u8; 3] = [0xff, 0xff, 0xff];
 const KOYU_YAZI: [u8; 3] = [0x20, 0x16, 0x0c];
 
@@ -126,6 +128,10 @@ fn kimlik_rengi(id: &str) -> [u8; 3] {
     });
     TABLO[(h % TABLO.len() as u64) as usize]
 }
+
+/// Alçak penceredeki kısa sırt: ad yatay yazılır, genişlik ada yeter.
+const KISA_SIRT: f32 = 100.0;
+const KISA_GENIS: f32 = 104.0;
 
 /// Sırt genişliği: şarkı sayısının logaritmasından 40–62 px; sayı bilinmiyorsa orta.
 fn genislik(sayi: i32, olcek: f32) -> f32 {
@@ -304,6 +310,14 @@ pub fn wire(ui: &AppWindow) {
             kisayol_kur(&ui);
         }
     });
+    g.on_karton_rengi(|id| {
+        let (zemin, murekkep) = sirt_rengi(kimlik_rengi(&id));
+        Sirt {
+            zemin: rgb(zemin),
+            murekkep: rgb(murekkep),
+            ..Default::default()
+        }
+    });
     g.on_harf_bul(|items, harf, simdi| harf_bul(&items, &harf, simdi));
 }
 
@@ -357,6 +371,9 @@ fn renk(it: &SidebarItem) -> [u8; 3] {
     let bilinen = HAL.with_borrow(|h| h.renkler.get(it.art_url.as_str()).copied());
     if let Some(c) = bilinen {
         return c;
+    }
+    if it.kind == "liked" {
+        return BEGENILEN;
     }
     if !it.art_url.is_empty()
         && let Some(px) = it.art.to_rgba8()
@@ -431,7 +448,11 @@ fn kur(ui: &AppWindow, g: Girdi) {
                     ad: it.title.clone(),
                     alt: it.subtitle.clone(),
                     klasor: it.folder,
-                    genis: genislik(it.count, g.olcek),
+                    genis: if g.boy < KISA_SIRT {
+                        (KISA_GENIS * g.olcek).round()
+                    } else {
+                        genislik(it.count, g.olcek)
+                    },
                     boy: g.boy - sapma(&it.id, 10) * 2.0 * (g.boy / 176.0).min(1.0),
                     zemin: rgb(zemin),
                     murekkep: rgb(murekkep),
@@ -450,7 +471,7 @@ fn kur(ui: &AppWindow, g: Girdi) {
         s.sol = sol;
         sol += s.genis + ARALIK;
         // Önceki kurulumda çizilmiş ad hemen gelir; yoksa sırt görününce istenir.
-        if s.tur != 1 {
+        if s.tur != 1 && g.boy >= KISA_SIRT {
             serit_koy(ui, &mut s, g.olcek);
         }
         out.push(s);
@@ -743,7 +764,8 @@ mod tests {
             card("şimdi"),
         ]));
         assert_eq!(harf_bul(&m, "ş", 0), 2);
-        assert_eq!(harf_bul(&m, "s", 2), 0);
+        assert_eq!(harf_bul(&m, "Ş", 2), 0);
+        assert_eq!(harf_bul(&m, "d", 2), 1);
         assert_eq!(harf_bul(&m, "q", 0), -1);
         assert_eq!(harf_bul(&m, "\u{f702}", 0), -1);
         assert_eq!(harf_bul(&ModelRc::default(), "a", 0), -1);

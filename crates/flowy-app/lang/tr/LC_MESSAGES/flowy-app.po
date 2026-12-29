@@ -1171,7 +1171,7 @@ msgstr "Bir ya da birkaç etiket seç; hepsine sahip şarkılar burada listeleni
 msgid "Bir yukarı taşı"
 msgstr "Bir yukarı taşı"
 
-#: crates/flowy-app/ui/components/song_motion.slint
+#: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/themes/plakci/calan.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "Bir şarkı seçtiğinde burada görünür"
 
@@ -6259,7 +6259,7 @@ msgstr "Telefonundan bu karekodu Flowy → Ayarlar → Cihazlar → “QR kodu o
 msgid "Tema"
 msgstr "Tema"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema düzeni"
 msgstr "Tema düzeni"
 

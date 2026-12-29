@@ -1181,7 +1181,7 @@ msgstr "Wähle einen oder mehrere Tags; Titel mit allen Tags erscheinen hier."
 msgid "Bir yukarı taşı"
 msgstr ""
 
-#: crates/flowy-app/ui/components/song_motion.slint
+#: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/themes/plakci/calan.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "Wähle einen Titel aus, damit er hier erscheint"
 
@@ -6277,7 +6277,7 @@ msgstr "Scanne diesen QR-Code am Smartphone mit Flowy → Einstellungen → Ger�
 msgid "Tema"
 msgstr "Design"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema düzeni"
 msgstr "Theme-Layout"
 

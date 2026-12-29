@@ -1181,7 +1181,7 @@ msgstr "Escolha uma ou mais etiquetas; as faixas que têm todas elas aparecem aq
 msgid "Bir yukarı taşı"
 msgstr ""
 
-#: crates/flowy-app/ui/components/song_motion.slint
+#: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/themes/plakci/calan.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "Escolha uma música e ela aparecerá aqui"
 
@@ -6277,7 +6277,7 @@ msgstr "No celular, leia este código QR em Flowy → Configurações → Dispos
 msgid "Tema"
 msgstr "Tema"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema düzeni"
 msgstr "Layout do tema"
 

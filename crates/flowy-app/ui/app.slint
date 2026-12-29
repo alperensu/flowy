@@ -954,6 +954,8 @@ export component AppWindow inherits Window {
         }
         if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 1: TelGezinme {
             rail: true;
+            ust-bosluk: root.safe-top;
+            alt-bosluk: root.safe-bottom;
             x: root.safe-left;
             y: root.safe-top;
             width: Phone.rail-w;

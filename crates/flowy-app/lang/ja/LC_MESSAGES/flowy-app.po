@@ -1171,7 +1171,7 @@ msgstr "タグを1つ以上選ぶと、そのすべてを持つ曲がここに�
 msgid "Bir yukarı taşı"
 msgstr ""
 
-#: crates/flowy-app/ui/components/song_motion.slint
+#: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/themes/plakci/calan.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "曲を選ぶとここに表示されます"
 
@@ -6259,7 +6259,7 @@ msgstr "スマートフォンの Flowy →「設定 → デバイス → QRコ�
 msgid "Tema"
 msgstr "テーマ"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Tema düzeni"
 msgstr "テーマのレイアウト"
 

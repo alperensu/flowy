@@ -349,7 +349,7 @@ export global Theme {
     out property <color> bar-wave: kind == 0 ? text : bar-text-2;
     out property <color> bar-volume: kind == 0 ? bar-text-2 : bar-progress;
     out property <color> chord-now: kind == 0 ? text.mix(accent, 0.82) : text;
-    out property <color> lyric-hi: kind == 0 ? screen-text.mix(accent, 0.82) : screen-text;
+    out property <color> lyric-hi: kind == 0 ? screen-text.mix(accent, 0.82) : kind == 1 ? #8f3d06 : screen-text;
     out property <color> screen-muted: kind == 0 ? text-3 : screen-text-2;
     out property <float> lyric-past-opacity: kind == 0 && !light ? 0.55 : 1;
     out property <color> lyric-pick: accent.with-alpha(kind == 0 ? 0.22 : 0.06);

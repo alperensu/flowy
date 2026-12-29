@@ -52,6 +52,8 @@ export component TelGezinme inherits Rectangle {
     in property <bool> rail: false;
     // Sistem gezinme alanı da raf rengindedir.
     in property <length> alt-bosluk;
+    // Yatay rayda durum çubuğunun altı.
+    in property <length> ust-bosluk;
     property <[{icon: image, label: string, page: Page}]> sekmeler: [
         { icon: @image-url("../../icons/house.svg"), label: @tr("Ana sayfa"), page: Page.home },
         { icon: @image-url("../../icons/search.svg"), label: @tr("Ara"), page: Page.search },
@@ -60,8 +62,8 @@ export component TelGezinme inherits Rectangle {
     ];
     height: Phone.nav-h;
     Rectangle {
-        y: 0;
-        height: root.height + root.alt-bosluk;
+        y: -root.ust-bosluk;
+        height: root.height + root.ust-bosluk + root.alt-bosluk;
         background: Theme.surface;
         TouchArea { }
     }

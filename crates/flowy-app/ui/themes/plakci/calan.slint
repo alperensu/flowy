@@ -74,6 +74,8 @@ export component PlakciCalan inherits Rectangle {
     property <int> sekme: 0;
     property <bool> iki: root.kasa-w < 600px;
     property <length> taban: root.iki ? 44px : 0px;
+    // Ad ve sanatçı satırı yazı ölçeğiyle büyür.
+    property <length> ad-h: 60px + 80px * (max(1, Settings.text-scale) - 1);
 
     function bildir() {
         Plakci.zarf-x = zarf-yer.absolute-position.x;
@@ -99,7 +101,7 @@ export component PlakciCalan inherits Rectangle {
         drop-shadow-color: Theme.shadow;
         accessible-role: groupbox;
         accessible-label: @tr("Çalar");
-        property <length> cap: max(110px, min(self.height - 256px - root.taban, self.width * 0.712));
+        property <length> cap: max(110px, min(self.height - 198px - root.ad-h - root.taban, self.width * 0.712));
         property <length> px: max(12px, min(32px, (self.width - self.cap * 1.27) / 2));
         property <length> ic: self.width < 400px ? 16px : 32px;
 
@@ -122,7 +124,7 @@ export component PlakciCalan inherits Rectangle {
             bit: 44deg;
         }
         // Hız: kolun altındaki devir ayarı.
-        if kasa.width >= 600px && kasa.cap >= 380px: VerticalLayout {
+        if root.has && kasa.width >= 600px && kasa.cap >= 380px: VerticalLayout {
             x: min(kasa.px + kasa.cap * 1.1745 + 12px, kasa.width - 60px);
             y: 26px + kasa.cap * 0.77;
             width: 44px;
@@ -139,15 +141,15 @@ export component PlakciCalan inherits Rectangle {
 
         HorizontalLayout {
             x: kasa.ic;
-            y: kasa.height - 208px - root.taban;
+            y: kasa.height - 152px - root.ad-h - root.taban;
             width: kasa.width - 2 * kasa.ic + 8px;
-            height: 56px;
+            height: root.ad-h;
             spacing: 4px;
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 SongIdentity {
-                    height: 56px * max(1, Settings.text-scale);
+                    height: root.ad-h;
                     colors: Theme.bar-controls;
                     title-size: kasa.width < 400px ? Theme.fs-20 : Theme.fs-28;
                     title-weight: Theme.w-display;
@@ -249,14 +251,14 @@ export component PlakciCalan inherits Rectangle {
                     }
                 }
             }
-            if kasa.width < 600px || kasa.cap < 380px: VerticalLayout {
+            if !root.has || kasa.width < 600px || kasa.cap < 380px: VerticalLayout {
                 alignment: center;
                 HizDugme { }
             }
             Araclar {
                 horizontal-stretch: 1;
                 calan: true;
-                ses-surgusu: kasa.width >= 400px || !root.zarf-var;
+                ses-surgusu: true;
                 ses-genislik: root.iki ? 0px : 76px;
             }
         }
@@ -321,9 +323,17 @@ export component PlakciCalan inherits Rectangle {
             y: 62px;
             width: parent.width - 48px;
             height: parent.height - 62px;
-            LyricsPanel {
+            if root.has: LyricsPanel {
                 width: 100%;
                 height: 100%;
+            }
+            if !root.has: Text {
+                y: 12px;
+                width: 100%;
+                text: @tr("Bir şarkı seçtiğinde burada görünür");
+                font-size: Theme.fs-15;
+                color: Theme.screen-text-2;
+                wrap: word-wrap;
             }
         }
         if !AppState.queue-open && root.sekme == 1: AutoFlickable {

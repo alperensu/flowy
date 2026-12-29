@@ -370,6 +370,16 @@ impl Sahne {
             .is_some()
     }
 
+    fn bas(&self, etiket: &str) {
+        ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label(etiket)
+            .find_first()
+            .unwrap_or_else(|| panic!("denetim yok: {etiket}"))
+            .invoke_accessible_default_action();
+        self.otur();
+    }
+
     fn cek(&mut self, ad: &str, w: u32, h: u32) {
         if self.suz.as_ref().is_some_and(|s| !ad.contains(s.as_str())) {
             return;
@@ -429,6 +439,7 @@ fn plakci_shots() {
     app.set_library(model(raf(16)));
     app.set_library_pinned(2);
     app.set_library_fixed(1);
+    flowy_app::plakci::raf_tazele(&s.ui);
     let ev = s.ui.global::<HomeState>();
     ev.set_status(1);
     let raflar = |kapakli: bool| {
@@ -487,6 +498,39 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     ] {
         assert!(s.var(ad), "ana sayfada yok: {ad}");
     }
+    // Sandık, bölme, ızgara ve klasör denetimleri gerçekten iş görür.
+    s.boyut(1280, 800);
+    s.otur();
+    let g = |s: &Sahne| {
+        let p = s.ui.global::<Plakci>();
+        (
+            p.get_bolme(),
+            p.get_sira(),
+            p.get_acik_klasor(),
+            p.get_hepsi(),
+        )
+    };
+    assert_eq!(g(s), (0, 11, 0, false));
+    s.bas("Sonraki plak");
+    assert_eq!(g(s), (0, 12, 0, false));
+    s.bas("Önceki plak");
+    s.bas("Yolculuk, 2 liste");
+    assert_eq!(g(s), (0, 11, 3, false));
+    s.bas("Yolculuk, 2 liste");
+    s.bas("Yeni çıkanlar");
+    assert_eq!(g(s), (1, 0, 0, false));
+    s.bas("Hepsini göster");
+    assert_eq!(g(s), (1, 0, 0, true));
+    s.bas("Sandığa dön");
+    s.ui.global::<Plakci>().set_bolme(0);
+    s.ui.global::<Plakci>().set_sira(11);
+    let acilan = Rc::new(std::cell::RefCell::new(String::new()));
+    let kayit = acilan.clone();
+    s.ui.global::<AppState>()
+        .on_navigate(move |_, id| *kayit.borrow_mut() = id.to_string());
+    s.bas("Rock, 124 şarkı");
+    assert_eq!(*acilan.borrow(), "local:Rock");
+
     s.ui.global::<Settings>().set_light_theme(true);
     s.cek("masa-ana-acik", 1280, 800);
     s.ui.global::<Settings>().set_light_theme(false);
@@ -530,6 +574,12 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.ui.global::<Plakci>().set_panel_acik(true);
     s.cek("masa-liste-640-panel", 640, 800);
     s.ui.global::<Plakci>().set_panel_acik(false);
+    s.boyut(640, 800);
+    s.otur();
+    s.bas("Diğer araçlar");
+    assert!(s.var("Mini oynatıcıyı aç"));
+    s.cek("masa-liste-640-araclar", 640, 800);
+    s.bas("Diğer araçlar");
     s.cek("masa-liste-900", 900, 800);
     s.cek("masa-liste-1920", 1920, 1080);
     s.liste("Pazar sabahları evde çalan uzun adlı eski şarkılar listesi");
@@ -570,6 +620,8 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.cek("masa-ayarlar", 1280, 800);
     s.sayfa(Page::Home);
 
+    s.ui.global::<AppState>().set_panel_open(false);
+
     // Diller: üst sıra ve pikap taşmaz.
     for dil in ["en", "es", "de", "pt-BR", "fr", "ru", "ja"] {
         i18n::select(dil).expect("dil");
@@ -600,6 +652,7 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.bosalt();
     s.ui.global::<AppState>().set_library(model(raf(1)));
     s.ui.global::<AppState>().set_library_pinned(1);
+    flowy_app::plakci::raf_tazele(&s.ui);
     s.ui.global::<HomeState>().set_status(4);
     s.cek("masa-bos", 1280, 800);
     assert!(s.var("Tür ve sanatçı seç"));
@@ -612,6 +665,7 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
 
     s.ui.global::<AppState>().set_library(app);
     s.ui.global::<AppState>().set_library_pinned(2);
+    flowy_app::plakci::raf_tazele(&s.ui);
     s.ui.global::<HomeState>().set_status(1);
     s.ui.global::<HomeState>().set_shelves(raflar(true));
     s.calan(0);
@@ -668,6 +722,7 @@ fn telefon(s: &mut Sahne) {
         .set_message("Bağlantı kurulamadı. (örnek ileti)".into());
     s.cek("tel-ana-hata", 390, 844);
     s.ui.global::<AppState>().set_library(model(raf(1)));
+    flowy_app::plakci::raf_tazele(&s.ui);
     s.ui.global::<HomeState>().set_status(4);
     s.cek("tel-bos", 390, 844);
 }

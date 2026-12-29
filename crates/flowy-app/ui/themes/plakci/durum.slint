@@ -73,6 +73,8 @@ export global Plakci {
     callback kapak-geldi(int);
     // (kapak, liste başlığı için mi)
     callback gobek-iste(image, bool);
+    // Kapaksız kartonun rengi: yalnız `zemin` ve `murekkep` dolu.
+    pure callback karton-rengi(string) -> Sirt;
     // Sandıkta harfle atlama: (bölme, harf, şimdiki sıra) -> bulunan sıra ya da -1.
     pure callback harf-bul([CardItem], string, int) -> int;
 

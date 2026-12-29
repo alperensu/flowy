@@ -1,4 +1,4 @@
-import { Theme, Motion, Phone } from "../../theme.slint";
+import { Theme, Motion, Phone, Settings } from "../../theme.slint";
 import { AppState, Pages, NowState, AudioState } from "../../state.slint";
 import { SongIdentity } from "../../components/song_motion.slint";
 import { KeyFocus } from "../../components/focus.slint";
@@ -26,7 +26,10 @@ export component Pikap inherits Rectangle {
     // Dar pikapta araçlardan söz, sıra, ses ve ⋮ kalır.
     property <bool> az: root.width < 420px;
     // Denetimlerin yüksekliği sabittir; kalan yer plağındır.
-    property <length> cap: max(120px, min(root.height - 188px, root.width * 0.62));
+    // Ad ve sanatçı satırı yazı ölçeğiyle büyür (Japonca satırlar da daha uzundur).
+    property <length> ad-h: 50px + 60px * (max(1, Settings.text-scale) - 1);
+    property <length> yer: root.height - 141px - root.ad-h;
+    property <length> cap: max(120px, min(root.yer, root.width * 0.62));
     property <float> k: root.cap / 270px;
     border-radius: Theme.r-panel;
     background: Theme.bar-bg;
@@ -41,7 +44,7 @@ export component Pikap inherits Rectangle {
 
     ust := Rectangle {
         x: 24px;
-        y: 20px;
+        y: 20px + max(0px, (root.yer - root.cap) / 2);
         width: root.width - 48px;
         height: root.cap;
         if root.has: Plak {
@@ -82,16 +85,16 @@ export component Pikap inherits Rectangle {
     }
     kimlik := HorizontalLayout {
         x: 24px;
-        y: root.height - 158px;
+        y: root.height - 113px - root.ad-h;
         width: root.width - 44px;
-        height: 44px;
+        height: root.ad-h;
         spacing: 4px;
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
             SongIdentity {
                 horizontal-stretch: 1;
-                height: 44px;
+                height: root.ad-h;
                 colors: Theme.bar-controls;
                 title-size: Theme.fs-20;
                 title-weight: Theme.w-display;

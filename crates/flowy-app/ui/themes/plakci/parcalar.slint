@@ -78,6 +78,8 @@ export component Tus inherits Rectangle {
 
     height: 44px;
     min-width: max(48px, ic.preferred-width);
+    // Yanındaki yazı genişler, tuş kendi ölçüsünde kalır.
+    horizontal-stretch: 0;
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.label;
@@ -445,6 +447,7 @@ export component Tuslar inherits HorizontalLayout {
 
 // Beğen ya da öneriyi kabul/ret ve şarkı seçenekleri.
 export component SarkiIslem inherits HorizontalLayout {
+    horizontal-stretch: 0;
     in property <bool> secenek: true;
     in property <bool> paylas: false;
     property <bool> has: AppState.now.has-track;
@@ -609,7 +612,7 @@ export component Araclar inherits HorizontalLayout {
             if root.tasma: Rectangle {
                 x: min(0px, parent.width - self.width);
                 y: -self.height - 6px;
-                width: 5 * 36px + 16px;
+                width: 5 * 36px + 16px + (root.ses-surgusu ? 0px : 104px);
                 height: 48px;
                 border-radius: Theme.r-button;
                 background: Theme.bar-bg;
@@ -629,6 +632,11 @@ export component Araclar inherits HorizontalLayout {
                     PanelDugme { }
                     CihazDugme { }
                     MiniDugme { }
+                    if !root.ses-surgusu: VerticalLayout {
+                        alignment: center;
+                        padding-left: 6px;
+                        SesSurgusu { width: 90px; }
+                    }
                 }
             }
         }

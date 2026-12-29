@@ -34,6 +34,13 @@ pub fn onizle(ui: &AppWindow) {
     ui.global::<crate::Theme>().set_kind(1);
 }
 
+/// Sınamalarda kitaplık doğrudan yazılınca rafı da yeniler (uygulamada `set_sidebar` yapar).
+#[doc(hidden)]
+#[cfg(feature = "theme-preview")]
+pub fn raf_tazele(ui: &AppWindow) {
+    raf_yenile(ui);
+}
+
 thread_local! {
     /// Son istenen göbekler (çalan, liste): geç biten eski görsel yenisinin üstüne yazmaz.
     static GOBEK_SIRA: [Cell<u64>; 2] = const { [Cell::new(0), Cell::new(0)] };

@@ -8,8 +8,10 @@ import { Plak, Tuslar, Konum, SarkiIslem, Araclar, BaglantiEtiketi } from "parca
 export component AltCubuk inherits Rectangle {
     property <bool> has: AppState.now.has-track;
     property <bool> az: root.width < 1100px;
-    property <length> araclar-w: root.az ? 4 * 36px + 76px : 8 * 36px + 76px;
-    property <length> kimlik-w: root.width < 760px ? 110px : root.width < 1100px ? 140px : root.width < 1500px ? 176px : 300px;
+    // En dar pencerede ses kaydırıcısı ⋯ kutusuna taşınır.
+    property <bool> dar: root.width < 760px;
+    property <length> araclar-w: root.dar ? 4 * 36px : root.az ? 4 * 36px + 76px : 8 * 36px + 76px;
+    property <length> kimlik-w: root.dar ? 76px : root.width < 1100px ? 140px : root.width < 1500px ? 176px : 300px;
     background: Theme.bar-bg;
     accessible-role: groupbox;
     accessible-label: @tr("Çalar");
@@ -30,9 +32,9 @@ export component AltCubuk inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 14px;
+        padding-left: root.dar ? 10px : 16px;
+        padding-right: root.dar ? 10px : 16px;
+        spacing: root.dar ? 8px : 14px;
         VerticalLayout {
             alignment: center;
             plak := Rectangle {
@@ -67,14 +69,15 @@ export component AltCubuk inherits Rectangle {
             alignment: center;
             spacing: 2px;
             Tuslar {
-                tus-w: root.width < 860px ? 40px : 48px;
-                cal-w: root.width < 860px ? 56px : 78px;
+                tus-w: root.dar ? 36px : root.width < 860px ? 40px : 48px;
+                cal-w: root.dar ? 52px : root.width < 860px ? 56px : 78px;
             }
             Konum { sureler: root.width >= 760px; }
         }
         Araclar {
             width: root.araclar-w;
             az: root.az;
+            ses-surgusu: !root.dar;
             ses-genislik: 70px;
         }
     }

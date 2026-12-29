@@ -180,7 +180,7 @@ component SirtGovde inherits Rectangle {
     property <image> art: root.satir.art;
     function iste() {
         if root.s.tur != 1 {
-            Plakci.serit-iste(root.s.index);
+            if !root.yalniz-ad { Plakci.serit-iste(root.s.index); }
             if root.satir.art-url != "" && root.satir.art.width == 0 {
                 Pages.want-art-sticky(root.satir.art-url, 96);
             }
@@ -204,7 +204,21 @@ component SirtGovde inherits Rectangle {
         Rectangle {
             background: @linear-gradient(90deg, #00000033 0%, #ffffff22 30%, #00000033 100%);
         }
-        Image {
+        if root.yalniz-ad: Text {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            height: parent.height - 12px;
+            text: root.s.ad;
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: root.s.murekkep;
+            wrap: word-wrap;
+            overflow: elide;
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.none;
+        }
+        if !root.yalniz-ad: Image {
             x: (parent.width - self.width) / 2;
             y: 14px;
             width: root.s.serit-w;
@@ -230,7 +244,7 @@ component SirtGovde inherits Rectangle {
         height: 7px;
         background: Theme.accent;
     }
-    if root.caliyor: Rectangle {
+    if root.caliyor && !root.yalniz-ad: Rectangle {
         y: parent.height - 34px;
         width: 26px;
         height: 26px;
@@ -277,8 +291,10 @@ export component Raf inherits Rectangle {
     in property <length> kenar: 40px;
     // İçerik bu genişlikle sınırlı ve ortalıdır; tahta kenara uzanır.
     property <length> yan: max(root.kenar, (root.width - 1680px) / 2);
-    property <length> alan-h: root.height - 18px - 48px;
-    property <length> sirt-h: root.alan-h - 28px;
+    property <length> baslik-h: root.kisa ? 44px : 48px;
+    property <length> alan-h: root.height - 18px - root.baslik-h;
+    // 100 px'ten kısa sırt geniş durur ve adı yatay yazılır (`raf.rs`).
+    property <length> sirt-h: root.alan-h - (root.kisa ? 14px : 28px);
     property <int> odak: 0;
     property <int> odak-tik: 0;
     background: Theme.surface;
@@ -331,6 +347,7 @@ export component Raf inherits Rectangle {
         VerticalLayout {
             alignment: center;
             DuvarDugme {
+                size: 32px;
                 icon: @image-url("../../icons/search.svg");
                 active: AppState.sidebar-filter-open;
                 label: @tr("Kitaplığı filtrele");
@@ -356,7 +373,7 @@ export component Raf inherits Rectangle {
 
     kay := Flickable {
         x: root.yan - 4px;
-        y: 48px;
+        y: root.baslik-h;
         width: root.width - 2 * root.yan + 8px;
         height: root.alan-h;
         content-width: max(self.width, Plakci.raf-genislik + 8px);
@@ -469,7 +486,7 @@ export component Raf inherits Rectangle {
 
     if Plakci.raf.length == 0 || (AppState.library.length <= 1 && AppState.sidebar-query == "" && Plakci.suzgec == 0): HorizontalLayout {
         x: root.yan + max(0px, Plakci.raf-genislik) + 28px;
-        y: 48px;
+        y: root.baslik-h;
         width: max(0px, root.width - root.yan - self.x);
         height: root.alan-h;
         spacing: 18px;
@@ -544,7 +561,7 @@ export component YatikRaf inherits Rectangle {
         spacing: 10px;
         ust := HorizontalLayout {
             height: 36px;
-            padding-right: 10px;
+            padding-right: 6px;
             spacing: 0px;
             // Sığmayan süzgeçler yana kayar.
             Flickable {
@@ -560,6 +577,7 @@ export component YatikRaf inherits Rectangle {
                 }
             }
             DuvarDugme {
+                size: 32px;
                 icon: @image-url("../../icons/search.svg");
                 active: AppState.sidebar-filter-open;
                 label: @tr("Kitaplığı filtrele");
@@ -569,6 +587,7 @@ export component YatikRaf inherits Rectangle {
                 }
             }
             DuvarDugme {
+                size: 32px;
                 icon: @image-url("../../icons/arrow-down-up.svg");
                 active: Plakci.sirala == 1;
                 label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
@@ -576,6 +595,7 @@ export component YatikRaf inherits Rectangle {
                 clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
             }
             DuvarDugme {
+                size: 32px;
                 icon: @image-url("../../icons/plus.svg");
                 label: @tr("Oluştur");
                 clicked => { olustur2.show(); }
