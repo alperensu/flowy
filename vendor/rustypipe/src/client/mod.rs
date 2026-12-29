@@ -1453,12 +1453,23 @@ impl RustyPipe {
 
     /// Log out the user and remove the OAuth token from the cache
     pub async fn user_auth_logout(&self) -> Result<(), Error> {
-        #[derive(Serialize)]
-        struct RevokeRequest<'a> {
-            token: &'a str,
-        }
+        self.user_auth_logout_with(|refresh_token| async move {
+            self.user_auth_revoke(&refresh_token).await
+        })
+        .await
+    }
 
-        let cache_token = self
+    /// Flowy: iptal isteği dışarıdan verilir (yarış testi ağa çıkmadan sınar). Oturum bittiyse de
+    /// eldeki belirteci okur: biten oturumun belirtecinin kalan tek kullanımı budur.
+    #[doc(hidden)]
+    pub async fn user_auth_logout_with<F>(
+        &self,
+        revoke: impl FnOnce(String) -> F,
+    ) -> Result<(), Error>
+    where
+        F: std::future::Future<Output = Result<(), Error>>,
+    {
+        let token = self
             .inner
             .cache
             .oauth_token
@@ -1466,8 +1477,20 @@ impl RustyPipe {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or(Error::Auth(AuthError::NoLogin))?;
+        revoke(token.refresh_token).await?;
+        self.user_auth_remove_token().await;
+        Ok(())
+    }
+
+    /// Flowy: belirteci sunucuda iptal eder.
+    async fn user_auth_revoke(&self, refresh_token: &str) -> Result<(), Error> {
+        #[derive(Serialize)]
+        struct RevokeRequest<'a> {
+            token: &'a str,
+        }
+
         let revoke_request = RevokeRequest {
-            token: &cache_token.refresh_token,
+            token: refresh_token,
         };
 
         let resp = self
@@ -1497,19 +1520,13 @@ impl RustyPipe {
                 return Err(estatus.into());
             }
         }
-        self.user_auth_remove_token().await;
         Ok(())
     }
 
     /// Flowy: oturum bittiyse (bkz. [`CacheStorage::session_ended`]) bu örnek ve kopyaları
     /// kimliksizdir.
     fn live<T: Clone>(&self, credential: &RwLock<Option<T>>) -> Option<T> {
-        if self
-            .inner
-            .storage
-            .as_ref()
-            .is_some_and(|s| s.session_ended())
-        {
+        if self.session_ended() {
             return None;
         }
         credential
@@ -1518,8 +1535,20 @@ impl RustyPipe {
             .clone()
     }
 
-    /// Flowy: yeni belirteci saklar. İstek sürerken oturum bittiyse belirteç kullanılmaz.
+    fn session_ended(&self) -> bool {
+        self.inner
+            .storage
+            .as_ref()
+            .is_some_and(|s| s.session_ended())
+    }
+
+    /// Flowy: yeni belirteci saklar. İstek sürerken oturum bittiyse belirteç kullanılmaz; eldeki
+    /// belirteç silinmez, sunucu iptali onu okur ([`RustyPipe::user_auth_logout`]). Bitmiş
+    /// oturumda başka kimse alamaz ([`Self::live`]) ve depo yazmaz.
     async fn keep_token(&self, token: OauthToken) -> Result<(), Error> {
+        if self.session_ended() {
+            return Err(Error::Auth(AuthError::NoLogin));
+        }
         *self
             .inner
             .cache
@@ -1527,17 +1556,10 @@ impl RustyPipe {
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Some(token);
         self.store_cache().await;
-        match self.live(&self.inner.cache.oauth_token) {
-            Some(_) => Ok(()),
-            None => {
-                *self
-                    .inner
-                    .cache
-                    .oauth_token
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner()) = None;
-                Err(Error::Auth(AuthError::NoLogin))
-            }
+        if self.session_ended() {
+            Err(Error::Auth(AuthError::NoLogin))
+        } else {
+            Ok(())
         }
     }
 

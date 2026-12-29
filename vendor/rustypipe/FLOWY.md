@@ -23,8 +23,9 @@ Açılmış gövde 8 MiB ile sınırlıdır; baştaki UTF-8 BOM atılır. Deği�
 
 `CacheStorage::session_ended` `true` dönünce istemci ve bütün kopyaları belirteci ve çerezi
 kullanmaz (`RustyPipe::live`), süren yenilemenin getirdiği belirteç de atılır (`keep_token`).
-Yalnız `user_auth_logout` (sunucu iptali) kimliği okumaya devam eder.
-`user_auth_access_token_with` yenileme isteğini testte dışarıdan alır.
+Yalnız `user_auth_logout` (sunucu iptali) kimliği okumaya devam eder; bunun için `keep_token`
+bitmiş oturumda eldeki belirteci silmez. `user_auth_access_token_with` yenileme,
+`user_auth_logout_with` iptal isteğini testte dışarıdan alır.
 
 ## Kod yoklaması
 

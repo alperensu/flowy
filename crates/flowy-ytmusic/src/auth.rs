@@ -1392,18 +1392,28 @@ impl YtMusic {
         )
     }
 
-    /// Testler ağa çıkmaz: yanıtı (varsa) test verir.
+    /// Testler ağa çıkmaz: yanıtı (varsa) test verir. Belirtecin okunması gerçek yoldandır.
     #[cfg(test)]
-    async fn revoke(&self, _rp: &rustypipe::client::RustyPipe) -> bool {
+    async fn revoke(&self, rp: &rustypipe::client::RustyPipe) -> bool {
         let reply = self
             .revoke_reply
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        match reply {
-            Some(reply) => reply.await.unwrap_or(false),
-            None => true,
-        }
+        let sent = rp
+            .user_auth_logout_with(|_| async move {
+                let accepted = match reply {
+                    Some(reply) => reply.await.unwrap_or(false),
+                    None => true,
+                };
+                if accepted {
+                    Ok(())
+                } else {
+                    Err(RpError::Other("iptal reddedildi".into()))
+                }
+            })
+            .await;
+        matches!(sent, Ok(()) | Err(RpError::Auth(AuthError::NoLogin)))
     }
 
     /// Beğenilen şarkılar. TV oturumunda şarkı listesi yoksa beğenilen videolar döner.
@@ -1878,6 +1888,39 @@ mod tests {
         assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
         assert_eq!(stored_cookie(&yt), "SAPISID=yeni");
         assert_eq!(caps(&yt), (false, true));
+    }
+
+    /// Yenileme, çıkışın oturumu bitirmesiyle sunucu iptali arasında biter: belirteç yalnız
+    /// iptal için kalır, başarısız iptal de kullanıcıya bildirilir.
+    #[tokio::test]
+    async fn a_refresh_that_ends_after_sign_out_keeps_the_token_for_the_revoke() {
+        let (_dir, yt) = yt_with(&TOKEN.replace("2030", "2020"));
+        let old = yt.session();
+        let result = old
+            .rp
+            .user_auth_access_token_with(|_| async {
+                old.end();
+                Ok(serde_json::from_value(token()).unwrap())
+            })
+            .await;
+        assert!(result.is_err());
+        assert!(old.rp.user_auth_access_token().await.is_err());
+        assert!(!old.caps().authenticated_playback);
+        let mut sent = None;
+        let refused = old
+            .rp
+            .user_auth_logout_with(|refresh| {
+                sent = Some(refresh);
+                async { Err(RpError::Other("ağ".into())) }
+            })
+            .await;
+        assert!(refused.is_err());
+        assert_eq!(sent.as_deref(), Some("r"));
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        *yt.revoke_reply.lock().unwrap() = Some(wait);
+        reply.send(false).unwrap();
+        assert_eq!(yt.logout().await.unwrap_err().message, REVOKE_FAILED);
+        assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
     }
 
     #[tokio::test]
