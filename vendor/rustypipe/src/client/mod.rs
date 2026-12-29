@@ -1065,6 +1065,15 @@ impl Default for RustyPipe {
     }
 }
 
+/// Flowy: istek hesap kimliği (yetkilendirme ya da onay çerezinden başka çerez) taşıyor mu?
+fn carries_credentials(request: &Request) -> bool {
+    let headers = request.headers();
+    headers.contains_key(header::AUTHORIZATION)
+        || headers
+            .get(header::COOKIE)
+            .is_some_and(|cookie| cookie != CONSENT_COOKIE)
+}
+
 impl RustyPipe {
     /// Create a new RustyPipe instance with default settings.
     ///
@@ -1092,10 +1101,24 @@ impl RustyPipe {
         }
     }
 
+    /// Flowy: yeniden deneme davranışı testte doğrudan çağrılır.
+    #[doc(hidden)]
+    pub async fn http_request_retrying(
+        &self,
+        request: &Request,
+    ) -> Result<Response, reqwest::Error> {
+        self.http_request(request).await
+    }
+
     /// Execute the given http request.
     async fn http_request(&self, request: &Request) -> Result<Response, reqwest::Error> {
         let mut last_resp = None;
         for n in 0..=self.inner.n_http_retries {
+            // Flowy: kimlik taşıyan istek, oturumu beklerken bittiyse yeniden gönderilmez;
+            // eldeki son yanıt döner. Kimliksiz istekler ve sunucu iptali bundan etkilenmez.
+            if n > 0 && self.session_ended() && carries_credentials(request) {
+                break;
+            }
             let resp = self.inner.http.execute(request.try_clone().unwrap()).await;
 
             let err = match resp {

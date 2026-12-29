@@ -58,6 +58,20 @@ pub const ACCOUNT_MISMATCH: &str = "giriş hesapları farklı";
 pub const SESSION_RESIDUE: &str = "çıkış tamamlandı: anahtar deposunda bir kalıntı silinemedi";
 /// Yerel oturum kapandı; Google tarafındaki erişim kaldırılamadı.
 pub const REVOKE_FAILED: &str = "çıkış tamamlandı: sunucudaki erişim kaldırılamadı";
+/// Başka bir hatanın iletisine eklenir: sunucudaki erişim de kaldırılamadı.
+const UNREVOKED: &str = " (+sunucu erişimi)";
+
+/// İletiyi asıl hata ve "sunucudaki erişim de kaldırılamadı" bilgisine ayırır.
+pub fn split_unrevoked(message: &str) -> (&str, bool) {
+    message
+        .strip_suffix(UNREVOKED)
+        .map_or((message, false), |base| (base, true))
+}
+
+fn unrevoked(mut error: ProviderError) -> ProviderError {
+    error.message.push_str(UNREVOKED);
+    error
+}
 
 const CODE_TIMEOUT: Duration = Duration::from_secs(15);
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1163,11 +1177,20 @@ impl YtMusic {
         .await
         .and_then(|()| capture.get().ok_or_else(login_incomplete));
         let result = self.complete_code_login(&start, polled, cancel).await;
-        if result.is_err() && crate::guard::auth_caps(&rp).0 {
-            // Belirteç saklanmadı; sunucuda da iptali dene.
-            self.revoke(&rp).await;
+        self.revoke_unsaved(&rp, result).await
+    }
+
+    /// Kod girişi başarısızsa alınmış belirteç saklanmamıştır; sunucuda da iptal edilir,
+    /// edilemezse hata bunu da söyler.
+    async fn revoke_unsaved(
+        &self,
+        rp: &rustypipe::client::RustyPipe,
+        result: ProviderResult<()>,
+    ) -> ProviderResult<()> {
+        match result {
+            Err(e) if crate::guard::auth_caps(rp).0 && !self.revoke(rp).await => Err(unrevoked(e)),
+            result => result,
         }
-        result
     }
 
     /// Yoklamanın verdiği belirteci denetler ve ancak sonra kalıcılaştırır.
@@ -1366,14 +1389,16 @@ impl YtMusic {
         };
         drop(auth);
         let revoked = self.revoke(&old.rp).await;
-        if unconfirmed {
-            Err(session_unconfirmed())
-        } else if !cleared {
-            Err(ProviderError::new(ErrorKind::Other, SESSION_RESIDUE))
-        } else if !revoked {
-            Err(ProviderError::new(ErrorKind::Other, REVOKE_FAILED))
+        let local = if unconfirmed {
+            Some(session_unconfirmed())
         } else {
-            Ok(())
+            (!cleared).then(|| ProviderError::new(ErrorKind::Other, SESSION_RESIDUE))
+        };
+        match (local, revoked) {
+            (None, true) => Ok(()),
+            (None, false) => Err(ProviderError::new(ErrorKind::Other, REVOKE_FAILED)),
+            (Some(e), true) => Err(e),
+            (Some(e), false) => Err(unrevoked(e)),
         }
     }
 
@@ -1921,6 +1946,98 @@ mod tests {
         reply.send(false).unwrap();
         assert_eq!(yt.logout().await.unwrap_err().message, REVOKE_FAILED);
         assert!(yt.secrets.stored(OAUTH_KEY).unwrap().is_none());
+    }
+
+    /// Her isteğe 503 döner, gelen istekleri sayar; `on_request` yanıttan önce çalışır.
+    fn busy_server(
+        on_request: impl Fn() + Send + 'static,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                count.fetch_add(1, Ordering::SeqCst);
+                on_request();
+                let _ = stream
+                    .write_all(b"HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        (url, hits)
+    }
+
+    /// Yeniden deneme uyurken çıkış yapılırsa kimlikli istek bir daha gönderilmez.
+    #[tokio::test]
+    async fn a_retry_never_resends_credentials_after_the_session_ends() {
+        let (_dir, yt) = yt_with(WEB);
+        let send = async |cookie: &str, header: &str| {
+            let old = yt.session();
+            let ending = old.clone();
+            let (url, hits) = busy_server(move || ending.end());
+            let request = reqwest::Client::new()
+                .get(url)
+                .header(
+                    header.parse::<reqwest::header::HeaderName>().unwrap(),
+                    cookie,
+                )
+                .build()
+                .unwrap();
+            let response = old.rp.http_request_retrying(&request).await.unwrap();
+            assert_eq!(response.status(), 503);
+            hits.load(Ordering::SeqCst)
+        };
+        assert_eq!(send("SAPISID=eski", "cookie").await, 1);
+        assert_eq!(send("Bearer eski", "authorization").await, 1);
+        // Kimliksiz istek (yalnız onay çerezi) denemelerini sürdürür.
+        assert_eq!(send("SOCS=CAISAiAD", "cookie").await, 3);
+    }
+
+    fn refuse_revoke(yt: &YtMusic) {
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        reply.send(false).unwrap();
+        *yt.revoke_reply.lock().unwrap() = Some(wait);
+    }
+
+    /// Sunucu iptali başarısızsa iptal, uyuşmazlık ve depo hataları bunu da taşır.
+    #[tokio::test]
+    async fn a_failed_revoke_is_not_hidden_by_another_outcome() {
+        let (_dir, yt) = yt_with(TOKEN);
+        let rp = yt.session().rp;
+        for error in [
+            login_cancelled(),
+            ProviderError::new(ErrorKind::Auth, ACCOUNT_MISMATCH),
+        ] {
+            let base = error.message.clone();
+            refuse_revoke(&yt);
+            let out = yt.revoke_unsaved(&rp, Err(error)).await.unwrap_err();
+            assert_eq!(split_unrevoked(&out.message), (base.as_str(), true));
+        }
+        // Çıkış: doğrulanamayan silme ve depo kalıntısı.
+        yt.secrets.lock().fail_base_deletes = true;
+        yt.secrets.lock().fail_invalidation = true;
+        refuse_revoke(&yt);
+        let out = yt.logout().await.unwrap_err();
+        assert_eq!(split_unrevoked(&out.message), (SESSION_UNCONFIRMED, true));
+
+        let (_dir, yt) = yt_with(TOKEN);
+        {
+            let mut core = yt.secrets.lock();
+            core.fail_invalidation = true;
+            let extra = core.extra(1).unwrap();
+            extra.set_secret(b"sir").unwrap();
+            extra
+                .get_credential()
+                .downcast_ref::<keyring::mock::MockCredential>()
+                .unwrap()
+                .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        }
+        refuse_revoke(&yt);
+        let out = yt.logout().await.unwrap_err();
+        assert_eq!(split_unrevoked(&out.message), (SESSION_RESIDUE, true));
     }
 
     #[tokio::test]

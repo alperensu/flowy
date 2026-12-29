@@ -2787,6 +2787,10 @@ msgstr "Create playlist from history"
 msgid "Giriş iptal ediliyor…"
 msgstr "Canceling sign-in…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "The sign-in was not saved, but access could not be removed from the Google account."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Sign-in code "
@@ -2874,6 +2878,10 @@ msgstr "Sharing paused during private session"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Privacy"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Access could not be removed from the Google account either."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."

@@ -2776,6 +2776,10 @@ msgstr "履歴からリストを作成"
 msgid "Giriş iptal ediliyor…"
 msgstr "ログインをキャンセル中…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "ログインは保存されませんでしたが、Google アカウントのアクセス権を削除できませんでした。"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "ログインコード "
@@ -2863,6 +2867,10 @@ msgstr "プライベートセッション中のため送信停止中"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "プライバシー"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Google アカウントのアクセス権も削除できませんでした。"
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."

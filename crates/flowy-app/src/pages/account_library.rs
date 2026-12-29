@@ -631,12 +631,30 @@ fn finish_code_sign_in(
     state.set_message("".into());
     state.set_signing_in(false);
     state.set_cancelling(false);
+    let (result, unrevoked) = match result {
+        Some(WebResult::Unrevoked(issue)) => (Some(*issue), true),
+        result => (result, false),
+    };
     match result {
         Some(WebResult::SessionLost) => session_lost(&state),
         Some(WebResult::Unconfirmed) => unconfirmed_session(&state),
         Some(WebResult::Failed(message)) if !cancelled => state.set_message(message.into()),
         None if state.get_tv_signed_in() => announce_sign_in(&state, cancelled),
         _ => {}
+    }
+    // İptal edilen girişte de söylenir: Google tarafındaki yetki duruyor.
+    if unrevoked {
+        let base = state.get_message();
+        let message = if base.is_empty() {
+            t("Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı.").to_string()
+        } else {
+            format!(
+                "{base} {}",
+                t("Google hesabındaki erişim de kaldırılamadı.")
+            )
+        };
+        state.set_message(message.as_str().into());
+        with_shell(|sh| sh.show_toast(&message));
     }
 }
 
@@ -682,7 +700,7 @@ async fn before_web_window(yt: &YtMusic, restored: impl FnOnce(AccountCaps)) -> 
 }
 
 fn login_issue(e: &ProviderError) -> Option<WebResult> {
-    match e.message.as_str() {
+    match flowy_ytmusic::auth::split_unrevoked(&e.message).0 {
         flowy_ytmusic::auth::SESSION_LOST => Some(WebResult::SessionLost),
         flowy_ytmusic::auth::SESSION_UNCONFIRMED => Some(WebResult::Unconfirmed),
         flowy_ytmusic::auth::ACCOUNT_MISMATCH => Some(WebResult::Failed(t(
@@ -693,15 +711,19 @@ fn login_issue(e: &ProviderError) -> Option<WebResult> {
 }
 
 fn tv_login_error(e: ProviderError) -> WebResult {
-    if let Some(issue) = login_issue(&e) {
-        return issue;
+    let issue = login_issue(&e).unwrap_or_else(|| {
+        WebResult::Failed(match e.kind {
+            ErrorKind::Auth | ErrorKind::Timeout => {
+                t("Kod onaylanamadı veya süresi doldu. Tekrar dene.")
+            }
+            kind => account_error(kind, t("Giriş tamamlanamadı.")),
+        })
+    });
+    if flowy_ytmusic::auth::split_unrevoked(&e.message).1 {
+        WebResult::Unrevoked(Box::new(issue))
+    } else {
+        issue
     }
-    WebResult::Failed(match e.kind {
-        ErrorKind::Auth | ErrorKind::Timeout => {
-            t("Kod onaylanamadı veya süresi doldu. Tekrar dene.")
-        }
-        kind => account_error(kind, t("Giriş tamamlanamadı.")),
-    })
 }
 
 fn announce_sign_in(state: &AccountState, cancelled: bool) {
@@ -771,7 +793,8 @@ fn web_sign_in(ui: &AppWindow, stop: &WebStop, root: PathBuf) {
                 WebResult::SignedIn => announce_sign_in(&state, cancelled),
                 WebResult::SessionLost => session_lost(&state),
                 WebResult::Unconfirmed => unconfirmed_session(&state),
-                WebResult::Cancelled | WebResult::Restored => {}
+                // Yalnız kod girişi belirteç alır.
+                WebResult::Cancelled | WebResult::Restored | WebResult::Unrevoked(_) => {}
                 _ if cancelled => {}
                 WebResult::Failed(message) => {
                     state.set_message(message.into());
@@ -808,28 +831,36 @@ fn unconfirmed_session(state: &AccountState) {
 
 /// Çıkıştan sonra gösterilecek ileti; boşsa her şey temizlendi.
 fn sign_out_message(error: Option<&ProviderError>, cache_cleared: bool) -> String {
-    use flowy_ytmusic::auth::{REVOKE_FAILED, SESSION_UNCONFIRMED};
+    use flowy_ytmusic::auth::{REVOKE_FAILED, SESSION_UNCONFIRMED, split_unrevoked};
+    let (base, unrevoked) = error.map_or(("", false), |e| split_unrevoked(&e.message));
     let message = match error {
-        Some(e) if e.message == SESSION_UNCONFIRMED => t(UNCONFIRMED),
+        Some(_) if base == SESSION_UNCONFIRMED => t(UNCONFIRMED),
         Some(e) if e.kind == ErrorKind::Internal => t("Oturum kapatılamadı. Tekrar dene."),
-        Some(e) if e.message == REVOKE_FAILED => {
+        Some(_) if base == REVOKE_FAILED => {
             t("Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı.")
         }
         Some(_) => t("Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."),
         None if !cache_cleared => return t("Oturum kapandı. Önbellek temizlenemedi.").to_string(),
         None => return String::new(),
     };
-    if cache_cleared {
-        message.to_string()
-    } else {
-        // Oturum hatası önbellek hatasını gizlemesin.
-        format!("{message} {}", t("Önbellek temizlenemedi."))
+    let mut message = message.to_string();
+    // Depo hatası sunucu iptal hatasını, oturum hatası önbellek hatasını gizlemesin.
+    if unrevoked {
+        message = format!(
+            "{message} {}",
+            t("Google hesabındaki erişim de kaldırılamadı.")
+        );
     }
+    if !cache_cleared {
+        message = format!("{message} {}", t("Önbellek temizlenemedi."));
+    }
+    message
 }
 
 fn show_sign_out_result(state: &AccountState, error: Option<&ProviderError>, cache_cleared: bool) {
     let message = sign_out_message(error, cache_cleared);
-    if matches!(error, Some(e) if e.message == flowy_ytmusic::auth::SESSION_UNCONFIRMED) {
+    use flowy_ytmusic::auth::{SESSION_UNCONFIRMED, split_unrevoked};
+    if matches!(error, Some(e) if split_unrevoked(&e.message).0 == SESSION_UNCONFIRMED) {
         with_shell(|sh| sh.show_toast(&message));
     }
     state.set_message(message.into());
@@ -864,6 +895,8 @@ enum WebResult {
     Cancelled,
     NoRuntime,
     Failed(&'static str),
+    /// Saklanmayan kod girişinde sunucudaki erişim de kaldırılamadı.
+    Unrevoked(Box<WebResult>),
 }
 
 fn web_failure(why: Failure) -> &'static str {
@@ -1514,6 +1547,39 @@ mod tests {
             "hazırlanamadı"
         ))));
         assert!(!still_signed_in(None) && !still_signed_in(Some(&other("x"))));
+    }
+
+    #[test]
+    fn a_failed_revoke_reaches_the_user_as_one_message() {
+        let unrevoked =
+            |base: &str| ProviderError::new(ErrorKind::Auth, format!("{base} (+sunucu erişimi)"));
+        let ui = window();
+        let state = ui.global::<AccountState>();
+        let finish = |error: ProviderError, cancelled| {
+            let result = Some(tv_login_error(error));
+            finish_code_sign_in(&ui, result, AccountCaps::default(), cancelled);
+            state.get_message()
+        };
+        assert_eq!(
+            finish(unrevoked("giriş iptal edildi"), true),
+            "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+        );
+        let mismatch = finish(unrevoked(flowy_ytmusic::auth::ACCOUNT_MISMATCH), false);
+        assert!(mismatch.starts_with("Hesaplar farklı"), "{mismatch}");
+        assert!(mismatch.ends_with("erişim de kaldırılamadı."), "{mismatch}");
+        let lost = finish(unrevoked(flowy_ytmusic::auth::SESSION_LOST), false);
+        assert!(lost.starts_with("Önceki oturum") && lost.ends_with("erişim de kaldırılamadı."));
+
+        for base in [
+            flowy_ytmusic::auth::SESSION_UNCONFIRMED,
+            flowy_ytmusic::auth::SESSION_RESIDUE,
+        ] {
+            let plain = sign_out_message(Some(&ProviderError::new(ErrorKind::Other, base)), true);
+            assert_eq!(
+                sign_out_message(Some(&unrevoked(base)), true),
+                format!("{plain} Google hesabındaki erişim de kaldırılamadı.")
+            );
+        }
     }
 
     /// Android etkinliği kod girişi sürerken yeniden kurar.

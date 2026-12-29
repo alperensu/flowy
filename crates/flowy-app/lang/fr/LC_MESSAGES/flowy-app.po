@@ -2787,6 +2787,10 @@ msgstr "Créer une playlist depuis l’historique"
 msgid "Giriş iptal ediliyor…"
 msgstr "Annulation de la connexion…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "La connexion n’a pas été enregistrée, mais l’accès n’a pas pu être retiré du compte Google."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Code de connexion "
@@ -2874,6 +2878,10 @@ msgstr "Partage suspendu en session privée"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Confidentialité"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "L’accès n’a pas non plus pu être retiré du compte Google."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."

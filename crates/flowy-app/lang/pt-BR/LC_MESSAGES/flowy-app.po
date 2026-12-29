@@ -2787,6 +2787,10 @@ msgstr "Criar lista a partir do histórico"
 msgid "Giriş iptal ediliyor…"
 msgstr "Cancelando login…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "O login não foi salvo, mas não foi possível remover o acesso da Conta do Google."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Código de login "
@@ -2874,6 +2878,10 @@ msgstr "Envio pausado na sessão privada"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Privacidade"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Também não foi possível remover o acesso da Conta do Google."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."

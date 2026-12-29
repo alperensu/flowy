@@ -2798,6 +2798,10 @@ msgstr "Создать плейлист из истории"
 msgid "Giriş iptal ediliyor…"
 msgstr "Отмена входа…"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Giriş kaydedilmedi, ancak Google hesabındaki erişim kaldırılamadı."
+msgstr "Вход не сохранён, но отозвать доступ в аккаунте Google не удалось."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Giriş kodu "
 msgstr "Код входа "
@@ -2885,6 +2889,10 @@ msgstr "Отправка приостановлена в приватном се
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Конфиденциальность"
+
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "Google hesabındaki erişim de kaldırılamadı."
+msgstr "Отозвать доступ в аккаунте Google также не удалось."
 
 #: crates/flowy-app/src/backend.rs
 msgid "Grafik sürücüsü OpenGL'i başlatamadı; hafif çizim moduna geçildi."

@@ -27,6 +27,10 @@ Yalnız `user_auth_logout` (sunucu iptali) kimliği okumaya devam eder; bunun i�
 bitmiş oturumda eldeki belirteci silmez. `user_auth_access_token_with` yenileme,
 `user_auth_logout_with` iptal isteğini testte dışarıdan alır.
 
+`http_request` kimlik taşıyan bir isteği oturum bittikten sonra yeniden göndermez
+(`http_request_retrying` yalnız test içindir). API çağrılarının denemeleri her seferinde isteği
+`live()` üzerinden yeniden kurar.
+
 ## Kod yoklaması
 
 `user_auth_login` hata gövdesini durum kodundan bağımsız okur ve `slow_down` yanıtını
