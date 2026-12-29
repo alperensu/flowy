@@ -611,7 +611,8 @@ export component Araclar inherits HorizontalLayout {
             // Taşan araçlar düğmenin üstünde tek sıra emaye kutuda açılır.
             if root.tasma: Rectangle {
                 x: min(0px, parent.width - self.width);
-                y: -self.height - 6px;
+                // Çubuğun üst kenarını da aşar: çalma tuşlarını örtmez.
+                y: -self.height - 30px;
                 width: 5 * 36px + 16px + (root.ses-surgusu ? 0px : 104px);
                 height: 48px;
                 border-radius: Theme.r-button;

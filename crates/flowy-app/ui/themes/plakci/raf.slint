@@ -150,7 +150,7 @@ component KlasorKutu inherits Rectangle {
                     horizontal-alignment: center;
                     overflow: elide;
                 }
-                Text {
+                if root.height >= 100px: Text {
                     text: @tr("{n} liste" | "{n} liste" % root.s.sayi);
                     font-size: Theme.fs-12;
                     font-weight: 600;
