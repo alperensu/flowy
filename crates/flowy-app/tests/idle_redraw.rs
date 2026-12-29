@@ -50,6 +50,7 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     }))
     .unwrap();
     let ui = AppWindow::new().unwrap();
+    slint::select_bundled_translation("tr").unwrap();
     ui.show().unwrap();
     window.set_size(PhysicalSize::new(1280, 800));
     let a = ui.global::<AppState>();
@@ -204,17 +205,23 @@ fn idle_cpu_samples_with_and_without_jelly() {
         Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
     }
 
+    let start = std::time::Instant::now();
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform {
         window: window.clone(),
     }))
     .unwrap();
     let ui = AppWindow::new().unwrap();
+    slint::select_bundled_translation("tr").unwrap();
     ui.show().unwrap();
     window.set_size(PhysicalSize::new(1280, 800));
     ui.global::<HomeState>().set_status(1);
     let a = ui.global::<Animations>();
     let mut pixels = vec![Rgb8Pixel::default(); 1280 * 800];
+    assert!(window.draw_if_needed(|r| {
+        r.render(&mut pixels, 1280);
+    }));
+    println!("İlk başsız kare: {:?}", start.elapsed());
 
     for enabled in [false, true] {
         a.set_enabled(enabled);

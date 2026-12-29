@@ -12,9 +12,10 @@ use flowy_app::audio_ui::{band_label, curve_path, format_db, preset_names};
 use flowy_app::i18n;
 use flowy_app::pages::detail::audience_text;
 use flowy_app::{
-    AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, HomeState, NowPlayingView,
-    NowState, Page, Pages, PaletteItem, PaletteState, QueueItem, SeedChip, Settings, SettingsState,
-    Shelf, SidebarItem, StatChip, Theme, TrackRow, UpdateState,
+    AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, HomeState, LibraryState,
+    NowPlayingView, NowState, Page, Pages, PaletteItem, PaletteState, Phone, QueueItem,
+    SearchState, SeedChip, Settings, SettingsState, Shelf, SidebarItem, StatChip, Theme, TrackRow,
+    UpdateState,
 };
 use flowy_audio::{EQ_BANDS, EQ_PRESETS};
 use i_slint_backend_testing::ElementQuery;
@@ -750,7 +751,12 @@ fn coklu_dil_bas_siz() {
 #[test]
 fn readme_shots() {
     // Boş ya da yalnız boşluktan oluşan değer de "verilmedi" sayılır: test sessizce geçer.
-    let dir = match std::env::var("FLOWY_README_DIR") {
+    let klasik = std::env::var_os("FLOWY_KLASIK_DIR").is_some_and(|d| !d.is_empty());
+    let dir = match std::env::var(if klasik {
+        "FLOWY_KLASIK_DIR"
+    } else {
+        "FLOWY_README_DIR"
+    }) {
         Ok(d) if !d.trim().is_empty() => PathBuf::from(d),
         _ => return,
     };
@@ -762,69 +768,22 @@ fn readme_shots() {
     let st = ui.global::<Settings>();
     st.set_motion_level(0);
     st.set_titlebar(true);
+    if klasik {
+        slint::select_bundled_translation("tr").expect("Türkçe çeviri");
+        ui.global::<flowy_app::Animations>().set_enabled(false);
+    }
     // Güncelleme bildirimi ekran görüntülerine girmesin diye ilk çekimden önce kapatılır.
     ui.global::<UpdateState>().set_banner(false);
     ui.show().expect("göster");
+    prepare(&ui, &window, &dir, klasik);
+    if klasik {
+        klasik_shots(&ui, &window, &dir);
+        return;
+    }
     let app = ui.global::<AppState>();
-    app.set_library(model(sidebar_items()));
-    app.set_library_pinned(2);
-    app.set_core_ready(true);
-    ui.global::<SettingsState>().set_version("0.2.4".into());
-
-    // 1) Ana sayfa.
-    set_now(&ui, 0, 0, true);
     let home = ui.global::<HomeState>();
-    home.set_shelves(model(shelves()));
-    home.set_status(1);
-    page(&ui, Page::Home, "");
-    shoot(&window, &dir, "home");
-
-    // 2) Yerel çalma listesi.
     let det = ui.global::<DetailState>();
-    det.set_kind("playlist".into());
-    det.set_status(1);
-    det.set_eyebrow("Çalma listen".into());
-    det.set_title("Gece Vardiyası".into());
-    det.set_meta("12 şarkı • 43 dk".into());
-    det.set_art(mosaic([0, 3, 1, 4], 192));
-    det.set_has_art(true);
-    det.set_local(true);
-    det.set_selectable(true);
-    det.set_reorderable(true);
-    det.set_has_album(true);
-    det.set_can_radio(true);
-    det.set_source_active(true);
-    det.set_dl_visible(true);
-    det.set_dl_state(0);
-    det.set_tint(accent_of(0).with_alpha(0.0));
-    det.set_tracks(model(
-        SONGS
-            .iter()
-            .enumerate()
-            .map(|(i, s)| track_row(i, s))
-            .collect(),
-    ));
-    det.set_selected(model(vec![false; 12]));
-    page(&ui, Page::Playlist, "local:1");
-    shoot(&window, &dir, "playlist");
-
-    // 3) Çalıyor + senkron sözler.
     let now = ui.global::<NowState>();
-    now.set_lyrics_kind(1);
-    now.set_lines(model(LYRICS.iter().map(|l| (*l).into()).collect()));
-    now.set_line_times(model(vec![
-        8_000, 17_000, 27_000, 36_000, 47_000, 58_000, 68_000, 78_000, 90_000, 101_000, 113_000,
-        124_000,
-    ]));
-    now.set_current(5);
-    now.set_offset_ready(true);
-    now.set_art(cover(0, 400));
-    now.set_has_art(true);
-    now.set_album("Sessiz Saatler".into());
-    now.set_stats_line("YouTube: 1,2 Mn · Flowy: 340 · Sen: 12".into());
-    page(&ui, Page::NowPlaying, "");
-    shoot(&window, &dir, "now-playing");
-
     // 4) Akor ve enstrüman paneli (Am üzerinde, gitar).
     now.set_chords_enabled(true);
     now.set_panel_tab(1);
@@ -982,4 +941,141 @@ fn readme_shots() {
     home.set_status(4);
     page(&ui, Page::Home, "");
     shoot(&window, &dir, "onboarding");
+}
+
+fn prepare(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path, klasik: bool) {
+    let app = ui.global::<AppState>();
+    app.set_library(model(sidebar_items()));
+    app.set_library_pinned(2);
+    app.set_core_ready(true);
+    ui.global::<SettingsState>().set_version("0.2.4".into());
+
+    // 1) Ana sayfa.
+    set_now(ui, 0, 0, true);
+    let home = ui.global::<HomeState>();
+    home.set_shelves(model(shelves()));
+    home.set_status(1);
+    if !klasik {
+        page(ui, Page::Home, "");
+        shoot(window, dir, "home");
+    }
+
+    // 2) Yerel çalma listesi.
+    let det = ui.global::<DetailState>();
+    det.set_kind("playlist".into());
+    det.set_status(1);
+    det.set_eyebrow("Çalma listen".into());
+    det.set_title("Gece Vardiyası".into());
+    det.set_meta("12 şarkı • 43 dk".into());
+    det.set_art(mosaic([0, 3, 1, 4], 192));
+    det.set_has_art(true);
+    det.set_local(true);
+    det.set_selectable(true);
+    det.set_reorderable(true);
+    det.set_has_album(true);
+    det.set_can_radio(true);
+    det.set_source_active(true);
+    det.set_dl_visible(true);
+    det.set_dl_state(0);
+    det.set_tint(accent_of(0).with_alpha(0.0));
+    det.set_tracks(model(
+        SONGS
+            .iter()
+            .enumerate()
+            .map(|(i, s)| track_row(i, s))
+            .collect(),
+    ));
+    det.set_selected(model(vec![false; 12]));
+    if !klasik {
+        page(ui, Page::Playlist, "local:1");
+        shoot(window, dir, "playlist");
+    }
+
+    // 3) Çalıyor + senkron sözler.
+    let now = ui.global::<NowState>();
+    now.set_lyrics_kind(1);
+    now.set_lines(model(LYRICS.iter().map(|l| (*l).into()).collect()));
+    now.set_line_times(model(vec![
+        8_000, 17_000, 27_000, 36_000, 47_000, 58_000, 68_000, 78_000, 90_000, 101_000, 113_000,
+        124_000,
+    ]));
+    now.set_current(5);
+    now.set_offset_ready(true);
+    now.set_art(cover(0, 400));
+    now.set_has_art(true);
+    now.set_album("Sessiz Saatler".into());
+    now.set_stats_line("YouTube: 1,2 Mn · Flowy: 340 · Sen: 12".into());
+    if !klasik {
+        page(ui, Page::NowPlaying, "");
+        shoot(window, dir, "now-playing");
+    }
+}
+
+/// FLOWY_KLASIK_DIR ile iki kabuğu ve iki renk kipini aynı örnek verilerle çizer.
+/// FLOWY_KLASIK_REF verilirse her PNG'yi referansın RGB pikselleriyle karşılaştırır.
+fn klasik_shots(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path) {
+    let library = ui.global::<LibraryState>();
+    library.set_status(1);
+    library.set_items(model(
+        SONGS
+            .iter()
+            .enumerate()
+            .map(|(i, s)| card("album", i, s.album, s.artist, cover(s.style, 192), false))
+            .collect(),
+    ));
+    let search = ui.global::<SearchState>();
+    search.set_text("Mor Liman".into());
+    search.set_result_query("Mor Liman".into());
+    search.set_status(2);
+    search.set_tab(5);
+    search.set_tracks(ui.global::<DetailState>().get_tracks());
+    search.set_tab_counts(model(vec![12, 0, 0, 0]));
+    let phone = ui.global::<Phone>();
+    let settings = ui.global::<Settings>();
+    let reference = std::env::var_os("FLOWY_KLASIK_REF").map(PathBuf::from);
+    let mut total = 0;
+    for (device, w, h) in [("masaustu", 1280, 800), ("telefon", 390, 844)] {
+        let mobile = device == "telefon";
+        phone.set_enabled(mobile);
+        phone.set_active(mobile);
+        settings.set_titlebar(!mobile);
+        window.set_size(PhysicalSize::new(w, h));
+        assert_eq!(phone.get_active(), mobile);
+        for (mode, light) in [("koyu", false), ("acik", true)] {
+            settings.set_light_theme(light);
+            for (name, target, route) in [
+                ("ana", Page::Home, ""),
+                ("kitaplik", Page::Library, ""),
+                ("arama", Page::Search, ""),
+                ("liste", Page::Playlist, "local:1"),
+                ("calan", Page::NowPlaying, ""),
+                ("ayarlar", Page::Settings, ""),
+            ] {
+                let overlay = mobile && target == Page::NowPlaying;
+                phone.set_now_open(overlay);
+                page(ui, if overlay { Page::Home } else { target }, route);
+                for _ in 0..2 {
+                    update_timers_and_animations();
+                    draw_sized(window, w, h);
+                }
+                let name = format!("{device}-{mode}-{name}");
+                let buf = draw_sized(window, w, h);
+                save(&buf, w, h, dir, &name);
+                if let Some(base) = &reference {
+                    let img = image::open(base.join(format!("{name}.png")))
+                        .unwrap()
+                        .into_rgb8();
+                    assert_eq!(img.dimensions(), (w, h));
+                    let changed = img
+                        .pixels()
+                        .zip(&buf)
+                        .filter(|(a, b)| a.0 != [b.r, b.g, b.b])
+                        .count();
+                    println!("{name}: {changed} piksel");
+                    total += changed;
+                }
+            }
+        }
+    }
+    assert_eq!(total, 0, "Klasik piksel farkı");
 }
