@@ -131,8 +131,8 @@ export component PhoneMini inherits Rectangle {
     border-width: Theme.border-w;
     border-color: Theme.glass-border;
     clip: true;
-    drop-shadow-blur: Theme.lite ? 0px : 16px;
-    drop-shadow-offset-y: Theme.lite ? 0px : 4px;
+    drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(16px);
+    drop-shadow-offset-y: Theme.lite ? 0px : Theme.offset-y(4px);
     drop-shadow-color: Theme.shadow;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
     property <length> lift: 0px;
