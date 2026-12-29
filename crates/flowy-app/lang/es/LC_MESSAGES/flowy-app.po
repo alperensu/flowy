@@ -1753,6 +1753,10 @@ msgstr "De mis dispositivos"
 msgid "Cihazın erişimi kaldırıldı."
 msgstr "Se ha quitado el acceso del dispositivo."
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
+msgstr "No se pudo quitar el acceso del dispositivo. Vuelve a intentarlo."
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
 msgstr "Añádelo al archivo de ajustes MCP de aplicaciones como Claude Desktop o Cursor. La clave no está en este texto; el agente se conecta por su cuenta."

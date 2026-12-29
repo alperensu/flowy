@@ -219,7 +219,7 @@ pub struct LanHost {
     /// Test aid: runs inside `start`, after the socket is bound and before it is published.
     start_pause: Mutex<Option<StartPause>>,
     /// Test aid: the next `stop` cannot save "off".
-    fail_off_save: AtomicBool,
+    fail_off_save: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 type StartPause = Arc<dyn Fn() + Send + Sync>;
@@ -277,7 +277,7 @@ impl LanHost {
             run: Mutex::new(None),
             start_lock: Mutex::new(()),
             start_pause: Mutex::new(None),
-            fail_off_save: AtomicBool::new(false),
+            fail_off_save: Mutex::new(None),
         })
     }
 
@@ -336,6 +336,12 @@ impl LanHost {
             let ip = IpAddr::from([192, 0, 2, i]);
             self.shared.pairing.attempt(ip, "yanlış");
         }
+    }
+
+    /// Test aid: the open window now closes `after` from now; returns that instant.
+    #[doc(hidden)]
+    pub fn expire_pairing_for_tests(&self, after: Duration) -> Instant {
+        self.shared.pairing.expire_for_tests(after)
     }
 
     /// Test aid: ends the listener thread the way a crash would, without telling the host.
@@ -445,16 +451,23 @@ impl LanHost {
     pub fn stop(&self) -> anyhow::Result<()> {
         let _one = self.start_lock();
         self.shutdown_locked();
-        if self.fail_off_save.swap(false, Ordering::SeqCst) {
+        let fail = self
+            .fail_off_save
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(during) = fail {
+            during();
             bail!("LAN paylaşımı ayarı kaydedilemedi (deneme)");
         }
         self.shared.store.lan_set_host_enabled(false)
     }
 
-    /// Test aid: the next [`LanHost::stop`] closes the listener but fails to save.
+    /// Test aid: the next [`LanHost::stop`] closes the listener, runs `during` and fails to
+    /// save.
     #[doc(hidden)]
-    pub fn fail_next_off_save_for_tests(&self) {
-        self.fail_off_save.store(true, Ordering::SeqCst);
+    pub fn fail_next_off_save_for_tests(&self, during: impl FnOnce() + Send + 'static) {
+        *self.fail_off_save.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(during));
     }
 
     /// Like [`LanHost::stop`] but leaves the persisted enabled flag (app exit).

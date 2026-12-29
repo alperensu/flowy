@@ -1133,7 +1133,15 @@ impl DevCtl {
             Listener::Running(addr) => Some(addr),
             _ => None,
         };
-        self.waiting = waiting.filter(|_| self.running.is_none());
+        self.waiting = match listener {
+            Listener::Running(_) => None,
+            // Ölen dinleyici kapalı değildir: ağ denetimi yeniden başlatana dek beklemedir.
+            Listener::Died(SocketAddr::V4(dead)) => waiting.or(Some(ShareWait {
+                addr: *dead.ip(),
+                bind_failed: true,
+            })),
+            _ => waiting,
+        };
         if let Some(addr) = self.share_address() {
             self.selected = Some(addr);
         }
@@ -1584,7 +1592,7 @@ impl DevCtl {
                 );
                 s.set_pairing_open(true);
                 self.pairing = Some(Pairing {
-                    deadline: Instant::now() + offer.view.valid_for,
+                    deadline: offer.view.expires,
                     code: offer.view.code.clone(),
                 });
                 self.sync_ticker();
@@ -2251,16 +2259,26 @@ impl DevCtl {
         self.revoke_confirm = None;
         std::thread::spawn(move || {
             // Ağ beklenirken son cihaz da kaldırıldıysa beklenecek kimse kalmaz.
-            if let Err(e) = service.revoke_device(&id) {
-                crate::warn(format!("erişim kaldırılamadı: {e:#}"));
-            }
+            let res = service.revoke_device(&id).map_err(|e| format!("{e:#}"));
             let off = service.is_off();
-            post_ctl(move |c| {
-                c.share_ended_by_revoke(off);
-                c.reload_devices();
-                c.notice(t("Cihazın erişimi kaldırıldı.").to_string(), false);
-            });
+            post_ctl(move |c| c.device_revoked(res.map(drop), off));
         });
+    }
+
+    /// Yazılamayan iptal "kaldırıldı" demez: cihazın belirteci hâlâ geçer ve listede kalır.
+    fn device_revoked(&mut self, res: Result<(), String>, off: bool) {
+        self.share_ended_by_revoke(off);
+        self.reload_devices();
+        match res {
+            Ok(()) => self.notice(t("Cihazın erişimi kaldırıldı.").to_string(), false),
+            Err(e) => {
+                crate::warn(format!("erişim kaldırılamadı: {e}"));
+                self.notice(
+                    t("Cihazın erişimi kaldırılamadı. Yeniden dene.").to_string(),
+                    true,
+                );
+            }
+        }
     }
 
     /// Son cihazın kaldırılması beklemeyi ya da ölmüş dinleyiciyi kapattıysa ekran da kapanır.
@@ -3489,12 +3507,63 @@ mod tests {
     fn a_failed_off_save_is_told_to_the_user() {
         let (_d, ui, svc, mut c) = sharing_page(true);
         let s = ui.global::<DevicesState>();
-        svc.host().fail_next_off_save_for_tests();
+        svc.host().fail_next_off_save_for_tests(|| {});
         let off = svc.claim_off();
         let res = svc.disable_at(off).map_err(|e| format!("{e:#}"));
         c.share_disabled(off, res);
         assert!(!s.get_share_on() && s.get_share_notice_error());
         assert!(s.get_share_notice().contains("kaydedilemedi"));
+        svc.shutdown();
+    }
+
+    /// Ölen dinleyici anahtarı kapatmaz: bekleme görünür, ağ seçimi orada başlatır.
+    #[test]
+    fn a_dead_listener_reads_as_waiting_until_it_is_restarted() {
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        svc.host().end_listener_for_tests();
+        c.settle();
+        assert!(s.get_share_waiting() && !s.get_share_on());
+        assert_eq!(c.selected, Some(Ipv4Addr::LOCALHOST));
+        c.set_adapters(vec![net([192, 168, 78, 1])]);
+        c.select_adapter(0);
+        assert!(c.busy, "seçim yalnız hatırlandı");
+        svc.shutdown();
+    }
+
+    /// Ekrandaki süre ile pencerenin süresi aynı andır: sonuç geç gelse de süre dolunca panel
+    /// kapanmaz, "süre doldu" yazar.
+    #[test]
+    fn an_expired_code_says_so_even_when_it_was_shown_late() {
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        let (ticket, res) = open_offer(&svc);
+        let mut offer = res.ok().unwrap();
+        // İki dakika beklenmez: aynı pencere kısa süreli olarak yeniden kurulur.
+        let expires = svc.host().expire_pairing_for_tests(Duration::from_secs(2));
+        offer.view.expires = expires;
+        std::thread::sleep(Duration::from_millis(500));
+        c.pairing_opened(ticket, Ok(offer));
+        assert_eq!(c.pairing.as_ref().map(|p| p.deadline), Some(expires));
+        std::thread::sleep(expires.saturating_duration_since(Instant::now()));
+        c.on_tick();
+        assert!(s.get_pairing_open() && s.get_pair_expired());
+        svc.shutdown();
+    }
+
+    /// İptal yazılamadıysa "kaldırıldı" denmez.
+    #[test]
+    fn a_failed_revoke_is_not_reported_as_done() {
+        let (_d, ui, svc, mut c) = sharing_page(true);
+        let s = ui.global::<DevicesState>();
+        c.device_revoked(Err("veritabanı kilitli".into()), false);
+        assert!(s.get_share_notice_error());
+        assert_eq!(
+            s.get_share_notice(),
+            "Cihazın erişimi kaldırılamadı. Yeniden dene."
+        );
+        c.device_revoked(Ok(()), false);
+        assert!(!s.get_share_notice_error());
         svc.shutdown();
     }
 

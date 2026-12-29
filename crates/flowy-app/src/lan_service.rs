@@ -8,7 +8,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use flowy_lan::{
@@ -63,6 +63,8 @@ pub struct PairingView {
     /// QR ve kopyalama metni (`flowy-pair:v1:…`); gizli kod içerir, günlüğe yazılmaz.
     pub text: String,
     pub valid_for: Duration,
+    /// Pencerenin kapandığı an; ekrandaki geri sayım da buna bakar.
+    pub expires: Instant,
     /// Penceredeki tek kullanımlık kod: geç gelen sonuç hâlâ açık pencerenin mi, bununla bakılır.
     pub code: String,
 }
@@ -141,8 +143,14 @@ struct Intent {
     pairing: u64,
     /// Bundan eski bir kapatma artık uygulanmaz: daha yeni bir açma uygulandı ya da kapanış oldu.
     settled: u64,
-    /// Son niyet "kapat" ve henüz kaydedilemedi.
-    off_pending: bool,
+    /// Depoya henüz yazılamamış son "kapalı"nın numarası. Değişmez: doluyken kullanıcının
+    /// geçerli durumu "kapalı"dır, depo "açık" diyor olabilir; paylaşım kendiliğinden
+    /// başlamaz ve çıkışta yazma yeniden denenir.
+    /// - Koyan: [`LanService::claim_off`] (tıklama anı) ve dinleyiciyi kapatıp ayarı
+    ///   yazamayan, sonra da başlatamayan bir ağ değişikliği.
+    /// - Silen: "kapalı"nın depoya yazılması ya da bundan yeni bir açmanın gerçekten
+    ///   başlaması. Yalnız niyet ([`LanService::claim_on`]) ya da hata silmez.
+    unsaved_off: Option<u64>,
 }
 
 /// Uygulama veri klasörü altındaki LAN klasörleri.
@@ -441,6 +449,14 @@ impl LanService {
         ) else {
             return self.waiting().map_or(Restore::Off, Restore::Waiting);
         };
+        // Kaydedilememiş "kapalı" depodaki "açık"tan yenidir.
+        if self.intent().unsaved_off.is_some() {
+            if self.store.lan_set_host_enabled(false).is_ok() {
+                self.intent().unsaved_off = None;
+            }
+            self.set_waiting(None);
+            return Restore::Off;
+        }
         // Bekleme ancak gerçekten çıkılınca silinir: ağ işi sürerken arayüz "kapalı" okumasın.
         if !state.enabled {
             self.set_waiting(None);
@@ -490,23 +506,32 @@ impl LanService {
         self.boot.lock().unwrap_or_else(|e| e.into_inner()).closed
     }
 
-    fn claim(&self, off: bool) -> u64 {
+    fn claim(&self) -> u64 {
         let mut i = self.intent();
         i.seq += 1;
         i.pairing += 1;
-        i.off_pending = off;
         i.seq
+    }
+
+    /// Dinleyiciyi kapatır ve "kapalı"yı yazar; yazıldıysa bekleyen kapatma da biter.
+    /// `lifecycle` altında çağrılır.
+    fn save_off(&self) -> anyhow::Result<()> {
+        self.host.stop()?;
+        self.intent().unsaved_off = None;
+        Ok(())
     }
 
     /// Yeni "aç" (ya da ağ değiştir) niyeti. Niyet anında (iş parçacığı açılmadan) alınır;
     /// hiçbir ağ ya da disk işi beklemez.
     pub fn claim_on(&self) -> u64 {
-        self.claim(false)
+        self.claim()
     }
 
     /// Yeni "kapat" niyeti. Uygulanamadan çıkılırsa [`LanService::shutdown`] kaydeder.
     pub fn claim_off(&self) -> u64 {
-        self.claim(true)
+        let ticket = self.claim();
+        self.intent().unsaved_off = Some(ticket);
+        ticket
     }
 
     /// `ticket`tan sonra yeni bir aç/kapat niyeti (ya da kapanış) gelmedi.
@@ -531,16 +556,35 @@ impl LanService {
             anyhow::bail!("paylaşım için daha yeni bir istek var");
         }
         // Ölmüş dinleyici de durdurulur: başlatma başarısızsa ayar açık, hizmet yok kalmasın.
-        // Kayıt hatası burada önemsiz: başlatma ayarı zaten "açık" yazar.
+        let mut unsaved = false;
         if self.host.listener() != Listener::Stopped
             && let Err(e) = self.host.stop()
         {
             crate::warn(format!("paylaşım ayarı kaydedilemedi: {e:#}"));
+            unsaved = true;
         }
         // Başarısızsa süren bekleme (varsa) olduğu gibi kalır: kayıtlı ağ hâlâ beklenir.
-        let addr = self.host.start(address, None)?;
+        let addr = match self.host.start(address, None) {
+            Ok(addr) => addr,
+            Err(e) => {
+                // Paylaşım kapalı kaldı ama depo "açık" diyor: bir kez daha yazılır.
+                if unsaved && self.waiting().is_none() {
+                    let mut i = self.intent();
+                    i.unsaved_off = i.unsaved_off.max(Some(ticket));
+                    drop(i);
+                    if let Err(e) = self.save_off() {
+                        crate::warn(format!("paylaşımın kapatılması kaydedilemedi: {e:#}"));
+                    }
+                }
+                return Err(e);
+            }
+        };
         self.set_waiting(None);
-        self.intent().settled = ticket;
+        let mut i = self.intent();
+        i.settled = ticket;
+        if i.unsaved_off.is_some_and(|off| off < ticket) {
+            i.unsaved_off = None;
+        }
         Ok(addr)
     }
 
@@ -559,12 +603,7 @@ impl LanService {
             return Ok(());
         }
         self.set_waiting(None);
-        self.host.stop()?;
-        let mut i = self.intent();
-        if i.seq == ticket {
-            i.off_pending = false;
-        }
-        Ok(())
+        self.save_off()
     }
 
     /// Paylaşım kapalıyken seçilen ağ adresini kaydeder (bir sonraki açılışta önerilir).
@@ -635,6 +674,7 @@ impl LanService {
         Ok(PairingView {
             text,
             valid_for: offer.valid_for,
+            expires: offer.expires,
             code: offer.code,
         })
     }
@@ -643,6 +683,15 @@ impl LanService {
     pub fn shutdown(&self) {
         // Kilit sırası: önce `lifecycle`, sonra (ayrı ayrı) `boot` ve `gateway`.
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        // Bekleyen bütün istekler, yeni bir açılış `closed`ı temizlese de geçersiz kalır. Nesil
+        // `booted`dan önce ilerler: sıradaki açılışı üstlenen arayüzün isteği geçerli kalır.
+        let off = {
+            let mut i = self.intent();
+            i.seq += 1;
+            i.pairing += 1;
+            i.settled = i.seq;
+            i.unsaved_off.is_some()
+        };
         {
             let mut b = self.boot.lock().unwrap_or_else(|e| e.into_inner());
             b.generation = b.generation.wrapping_add(1);
@@ -650,21 +699,12 @@ impl LanService {
             b.closed = true;
             b.booted = false;
         }
-        // Bekleyen bütün istekler, yeni bir açılış `closed`ı temizlese de geçersiz kalır.
-        let off = {
-            let mut i = self.intent();
-            i.seq += 1;
-            i.pairing += 1;
-            i.settled = i.seq;
-            std::mem::take(&mut i.off_pending)
-        };
         self.set_waiting(None);
         if off {
             // "Kapat" uygulanamadan çıkılıyor: seçim burada kaydedilir.
-            if let Err(e) = self.host.stop() {
+            // Yazılamazsa bekleyen kapatma kalır: sonraki kapanış (ya da `Drop`) yeniden dener.
+            if let Err(e) = self.save_off() {
                 crate::warn(format!("paylaşımın kapatılması kaydedilemedi: {e:#}"));
-                // Sonraki kapanış (ya da `Drop`) yeniden dener.
-                self.intent().off_pending = true;
             }
         } else {
             self.host.shutdown();
@@ -1327,13 +1367,17 @@ mod tests {
         assert_eq!(s.running_addr(), Some(addr));
         assert!(enabled(&s));
 
-        // Kapatma niyeti yoksa çıkış ayarı korur; kapanıştan önceki kapatma yine geçmez.
-        let off = s.claim_off();
-        s.claim_on();
+        // Kapatma niyeti yoksa çıkış ayarı korur.
+        s.enable(LO).unwrap();
         s.shutdown();
         assert!(enabled(&s));
-        s.disable_at(off).unwrap();
-        assert!(enabled(&s));
+        // Başlamamış bir açma, kaydedilmemiş kapatmayı silmez.
+        assert!(s.begin_boot());
+        s.enable(LO).unwrap();
+        s.claim_off();
+        s.claim_on();
+        s.shutdown();
+        assert!(!enabled(&s));
     }
 
     /// Yazılamayan "kapalı" yutulmaz; kapanış bir kez daha dener.
@@ -1341,11 +1385,80 @@ mod tests {
     fn a_failed_off_save_is_reported_and_retried_on_exit() {
         let (_d, _st, s) = shared_before(LO, true);
         s.enable(LO).unwrap();
-        s.host.fail_next_off_save_for_tests();
+        s.host.fail_next_off_save_for_tests(|| {});
         assert!(s.disable().is_err());
         assert!(s.running_addr().is_none() && enabled(&s));
         s.shutdown();
         assert!(!enabled(&s));
+    }
+
+    /// Yazılamayan "kapalı", arkasından gelen açma da başarısız olursa unutulmaz: ne çıkışta
+    /// ne de aynı süreçteki yeni açılışta paylaşım geri gelir.
+    #[test]
+    fn a_failed_enable_does_not_forget_an_unsaved_off() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.host.fail_next_off_save_for_tests(|| {});
+        assert!(s.disable().is_err());
+        assert!(s.enable(Ipv4Addr::from(HOME)).is_err());
+        assert!(enabled(&s), "henüz yazılamadı");
+        assert_eq!(s.restore_on(&[iface([127, 0, 0, 1])]), Restore::Off);
+        assert!(s.running_addr().is_none() && !enabled(&s));
+
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.host.fail_next_off_save_for_tests(|| {});
+        assert!(s.disable().is_err());
+        assert!(s.enable(Ipv4Addr::from(HOME)).is_err());
+        s.shutdown();
+        assert!(!enabled(&s));
+
+        // Ağ değiştirirken dinleyici kapandı, yazılamadı ve yenisi de açılamadı.
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.host.fail_next_off_save_for_tests(|| {});
+        assert!(s.enable(Ipv4Addr::from(HOME)).is_err());
+        assert!(s.running_addr().is_none() && !enabled(&s));
+    }
+
+    /// Kapanışta yazılamayan "kapalı", o sırada yeni açılışı üstlenip açan kullanıcıyı ezmez.
+    #[test]
+    fn a_failed_save_on_exit_does_not_erase_a_later_on() {
+        let (_d, _st, s) = shared_before(LO, true);
+        s.enable(LO).unwrap();
+        s.claim_off();
+        let ticket = Arc::new(Mutex::new(0));
+        let (other, got) = (Arc::downgrade(&s), ticket.clone());
+        s.host.fail_next_off_save_for_tests(move || {
+            let s = other.upgrade().unwrap();
+            assert!(s.begin_boot());
+            *got.lock().unwrap() = s.claim_on();
+        });
+        s.shutdown();
+        let ticket = *ticket.lock().unwrap();
+        s.enable_at(LO, ticket).unwrap();
+        s.shutdown();
+        assert!(enabled(&s), "yeni açma ezildi");
+    }
+
+    /// Nesil `booted` sıfırlanmadan önce ilerler: sıradaki açılışı üstlenenin isteği bayat
+    /// sayılmaz.
+    #[test]
+    fn shutdown_advances_the_intent_before_the_next_boot_can_start() {
+        let (_d, _st, s) = shared_before(LO, true);
+        assert!(s.begin_boot());
+        let held = s.intent();
+        let down = {
+            let s = s.clone();
+            std::thread::spawn(move || s.shutdown())
+        };
+        for _ in 0..40 {
+            assert!(s.boot.lock().unwrap().booted, "nesilden önce sıfırlandı");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(held);
+        down.join().unwrap();
+        assert!(!s.boot.lock().unwrap().booted);
     }
 
     /// Bayat eşleşme isteği pencere açmaz: panel kapandı, aç/kapat geldi ya da hizmet kapandı.

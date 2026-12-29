@@ -159,6 +159,8 @@ struct Window {
 pub struct PairingOffer {
     pub code: String,
     pub valid_for: Duration,
+    /// The instant the window closes: whoever shows the code counts down to this one.
+    pub expires: Instant,
 }
 
 impl std::fmt::Debug for PairingOffer {
@@ -198,14 +200,16 @@ impl Pairing {
     /// Opens a window with a fresh code; an earlier window is replaced.
     pub fn open(&self) -> PairingOffer {
         let code = random_code();
+        let expires = Instant::now() + self.ttl;
         *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window {
             code: code.clone(),
-            expires: Instant::now() + self.ttl,
+            expires,
             wrong: 0,
         });
         PairingOffer {
             code,
             valid_for: self.ttl,
+            expires,
         }
     }
 
@@ -219,6 +223,20 @@ impl Pairing {
             *w = None;
         }
         w.is_some()
+    }
+
+    /// Test aid: moves the open window's end.
+    pub(crate) fn expire_for_tests(&self, after: Duration) -> Instant {
+        let expires = Instant::now() + after;
+        if let Some(w) = self
+            .window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            w.expires = expires;
+        }
+        expires
     }
 
     /// Closes the window only if it shows exactly `code`: a newer one is never touched.
