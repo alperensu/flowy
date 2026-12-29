@@ -12,8 +12,10 @@ export component Toggle inherits Rectangle {
     callback toggled(bool);
     width: 40px;
     height: 22px;
-    border-radius: 11px;
-    background: root.on ? Theme.accent : Theme.text.with-alpha(0.141);
+    border-radius: Theme.corner(11px);
+    background: root.on ? Theme.control-fill : Theme.text.with-alpha(0.141);
+    border-width: Theme.kind == 0 ? 0px : 1px;
+    border-color: Theme.text-2;
     animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     accessible-role: switch;
     accessible-label: root.label;
@@ -25,8 +27,8 @@ export component Toggle inherits Rectangle {
         animate x { duration: Motion.controls; easing: Motion.spring; }
         width: 16px;
         height: 16px;
-        border-radius: 8px;
-        background: root.on ? Theme.bg : Theme.text;
+        border-radius: Theme.corner(8px);
+        background: root.on ? Theme.accent-foreground : Theme.text;
         animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     }
     TouchArea {
@@ -66,9 +68,9 @@ export component Row inherits Rectangle {
     animate slide { duration: Motion.list; easing: Motion.spring; }
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
@@ -81,13 +83,13 @@ export component Row inherits Rectangle {
         if root.eyebrow != "": Text {
             text: root.eyebrow;
             font-size: Theme.fs-12;
-            font-weight: 600;
-            color: Theme.accent;
+            font-weight: Theme.w-strong;
+            color: Theme.accent-label;
         }
         Text {
             text: root.label;
             font-size: Theme.fs-13;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             wrap: word-wrap;
         }

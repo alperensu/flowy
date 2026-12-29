@@ -1,4 +1,4 @@
-import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { ControlColors, Theme, Motion, Animations, Phone } from "../theme.slint";
 import { AppState, NowPlayingView } from "../state.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { SmartBadge } from "buttons.slint";
@@ -72,6 +72,7 @@ export component SongCover inherits Rectangle {
 }
 
 export component SongIdentity inherits Rectangle {
+    in property <ControlColors> colors: Theme.controls;
     in property <bool> large: false;
     property <string> key: AppState.now.track-key;
     property <NowPlayingView> a;
@@ -105,7 +106,7 @@ export component SongIdentity inherits Rectangle {
         text: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
         font-family: root.large ? Theme.font-display : Theme.font-text;
         font-size: root.large ? Theme.fs-28 : Theme.fs-15;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         wrap: no-wrap;
         accessible-role: none;
     }
@@ -134,8 +135,8 @@ export component SongIdentity inherits Rectangle {
                 text: layer.data.has-track ? layer.data.title : @tr("Çalan şarkı yok");
                 font-family: root.large ? Theme.font-display : Theme.font-text;
                 font-size: root.large ? Theme.fs-28 : Theme.fs-15;
-                font-weight: 600;
-                text-color: layer.data.has-track ? Theme.text : Theme.text-2;
+                font-weight: Theme.w-strong;
+                text-color: layer.data.has-track ? root.colors.normal : root.colors.secondary;
                 playing: layer.current && AppState.now.playing;
                 suspended: AppState.window-minimized;
             }
@@ -143,6 +144,7 @@ export component SongIdentity inherits Rectangle {
                 alignment: start;
                 spacing: Theme.sp-4;
                 if layer.current && AppState.now.recommended: SmartBadge {
+                    tint: root.colors.active;
                     width: 14px;
                     height: 14px;
                     font-size: 14px;
@@ -150,6 +152,8 @@ export component SongIdentity inherits Rectangle {
                     tip: @tr("Akıllı karıştırma önerisi");
                 }
                 if layer.current: ArtistLinks {
+                    base-color: root.colors.secondary;
+                    hover-color: root.colors.normal;
                     artists: AppState.now.artists;
                     fallback: AppState.now.has-track ? AppState.now.artist : @tr("Bir şarkı seçtiğinde burada görünür");
                     font-family: Theme.font-text;
@@ -159,7 +163,7 @@ export component SongIdentity inherits Rectangle {
                     text: layer.data.artist;
                     font-family: Theme.font-text;
                     font-size: root.large ? Theme.fs-15 : Theme.fs-13;
-                    color: Theme.text-2;
+                    color: root.colors.secondary;
                     overflow: elide;
                     accessible-role: none;
                 }

@@ -1,4 +1,4 @@
-import { Phone } from "theme.slint";
+import { Phone, Theme } from "theme.slint";
 // Rust ile arayüz arasındaki paylaşılan durum. Rust (bridge.rs) yazar, arayüz okur.
 
 export enum Page { home, search, library, artist, album, playlist, now-playing, settings, statistics }
@@ -1003,7 +1003,13 @@ export global AudioState {
 }
 
 export global SettingsState {
+    // Klasik ayrı tutulur; diğer kiplerin sırası Theme.kind ile aynıdır (1–5).
+    in-out property <string> font-notices;
+    in-out property <int> saved-theme-kind;
+    in-out property <int> classic-mode;
+    in-out property <[int]> theme-modes: [0, 0, 1, 1, 1];
     in-out property <int> theme-mode;
+    callback select-theme(int);
     in-out property <int> transition-style;
     in-out property <bool> stagger-rows: true;
     in-out property <bool> ambient-background: true;
@@ -1133,7 +1139,7 @@ export global SettingsState {
     in-out property <string> first-hit;
     // Kimliği verilen ayar satırı görünsün mü: arama varsa eşleşenler, yoksa seçili kategori.
     public pure function shown(id: string, cat: int) -> bool {
-        return !Phone.hidden(id, cat) && !(Phone.active && !self.searching && (self.phone-section == -1 || self.phone-section >= 100)) && (!self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits);
+        return Theme.setting-visible(id) && !Phone.hidden(id, cat) && !(Phone.active && !self.searching && (self.phone-section == -1 || self.phone-section >= 100)) && (!self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits);
     }
     callback set-preset(int);
     callback set-motion-level(int);
@@ -1141,6 +1147,7 @@ export global SettingsState {
     callback set-cover-bg(bool);
     callback set-image-cache(int);
     callback set-accent(int);
+    callback set-poster-from-cover(bool);
     callback set-text-scale(int);
     callback set-compact(bool);
     callback set-cover-round(int);

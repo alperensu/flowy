@@ -19,10 +19,10 @@ fn theme_lite_follows_light_mode_setting() {
 #[test]
 fn window_sized_glow_and_cover_layers_are_not_built_in_light_mode() {
     // Pencere boyunda radyal degrade ve kapak katmanları yalnız normal modda kurulur.
-    assert!(BACKGROUND.contains("if !Theme.lite && !Theme.light: layers := Rectangle"));
+    assert!(BACKGROUND.contains("if (Theme.kind == 0 || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle"));
     assert_eq!(
         BACKGROUND
-            .matches("if !Theme.lite && Settings.ambient-background: Rectangle")
+            .matches("if Theme.kind == 0 && !Theme.lite && Settings.ambient-background: Rectangle")
             .count(),
         1
     );
@@ -42,12 +42,14 @@ fn row_and_card_covers_skip_rounded_clip_in_light_mode() {
     // Kartta yalnız yuvarlak (sanatçı) kapak kırpılır; ölçek ve gölge kapanır.
     assert!(CARDS.contains("clip: !Theme.lite || root.round-cover;"));
     assert!(CARDS.contains("transform-scale: Theme.lite ? 1.0 :"));
-    assert!(CARDS.contains("drop-shadow-blur: self.lift && !Theme.lite ? 20px : 0px"));
+    assert!(
+        CARDS.contains("drop-shadow-blur: self.lift && !Theme.lite ? Theme.elevation(20px) : 0px")
+    );
 }
 
 #[test]
 fn header_shadow_and_tint_gradient_are_off_in_light_mode() {
-    assert!(DETAIL_COVER.contains("drop-shadow-blur: Theme.lite ? 0px : 24px;"));
+    assert!(DETAIL_COVER.contains("drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(24px);"));
     assert!(ARTIST.contains("background: Theme.lite ? DetailState.tint.with-alpha(0.14) :"));
 }
 

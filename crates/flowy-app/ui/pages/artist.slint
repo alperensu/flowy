@@ -1,4 +1,4 @@
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { AppState, DetailState, MenuState, Page, Pages } from "../state.slint";
 import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, SkeletonBar, SkeletonCard, StatFlow, ActionButton, ArtCard, Flow, FlowPos } from "../components/page_parts.slint";
@@ -37,7 +37,7 @@ component TextButton inherits Rectangle {
     label := Text {
         text: root.text;
         font-size: Theme.fs-13;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: ta.has-hover || ta.pressed ? Theme.text : Theme.text-2;
         vertical-alignment: center;
     }
@@ -148,7 +148,6 @@ component PhoneActions inherits Rectangle {
         y: 0px;
         width: 56px;
         height: 56px;
-        border-radius: 28px;
         glyph: 22px;
         playing: ArtistHead.pausable;
         enabled: DetailState.tracks.length > 0 || DetailState.source-active;
@@ -222,9 +221,9 @@ component LatestRelease inherits Rectangle {
             spacing: 4px;
             Text {
                 text: DiscoState.latest.title;
-                font-family: Theme.font-display;
-                font-size: Theme.fs-17;
-                font-weight: 600;
+                font-family: Theme.font-heading;
+                font-size: Theme.heading-size(Theme.fs-17);
+                font-weight: Theme.heading-weight(600);
                 color: Theme.text;
                 wrap: word-wrap;
                 overflow: elide;
@@ -241,7 +240,6 @@ component LatestRelease inherits Rectangle {
             x: parent.width - self.width - 16px;
             width: 44px;
             height: 44px;
-            border-radius: 22px;
             playing: AppState.now.playing && Pages.playing-card-kind == "album" && Pages.playing-card-id == DiscoState.latest.id;
             clicked => { Pages.play-card(DiscoState.latest); }
         }
@@ -274,7 +272,7 @@ component LikedEntry inherits Rectangle {
             width: 24px;
             height: 24px;
             source: @image-url("../icons/heart-fill.svg");
-            colorize: Theme.accent;
+            colorize: Theme.accent-label;
         }
     }
     VerticalLayout {
@@ -282,7 +280,7 @@ component LikedEntry inherits Rectangle {
         width: parent.width - self.x - 32px;
         alignment: center;
         spacing: 2px;
-        Text { text: @tr("Beğendiğin parçalar"); font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+        Text { text: @tr("Beğendiğin parçalar"); font-size: Theme.fs-15; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
         Text { text: DiscoState.liked-meta; font-size: Theme.fs-13; color: Theme.text-2; overflow: elide; }
     }
     Image {
@@ -340,7 +338,7 @@ component ReleaseRow inherits Rectangle {
             width: parent.width - self.x;
             alignment: center;
             spacing: 4px;
-            Text { text: DiscoState.preview[root.index].title; font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+            Text { text: DiscoState.preview[root.index].title; font-size: Theme.fs-15; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
             Text { text: DiscoState.preview[root.index].subtitle; font-size: Theme.fs-13; color: Theme.text-2; overflow: elide; }
         }
     }
@@ -362,7 +360,7 @@ component ArtistSkeleton inherits Rectangle {
     }
     SkeletonBar { x: root.edge; y: root.hero-h - 64px; width: min(320px, root.width * 0.6); height: 36px; }
     SkeletonBar { x: root.edge; y: root.hero-h - 12px; width: 180px; height: 12px; }
-    SkeletonBar { x: root.edge; y: root.hero-h + 24px; width: 112px; height: 36px; border-radius: 18px; }
+    SkeletonBar { x: root.edge; y: root.hero-h + 24px; width: 112px; height: 36px; border-radius: Theme.corner(18px); }
     SkeletonBar { x: root.edge; y: root.hero-h + 100px; width: 140px; height: 18px; }
     SkeletonBar { x: root.edge; y: root.hero-h + 134px; width: 96px; height: 96px; }
     SkeletonBar { x: root.edge + 112px; y: root.hero-h + 162px; width: 180px; height: 14px; }
@@ -372,7 +370,7 @@ component ArtistSkeleton inherits Rectangle {
         y: root.hero-h + 264px + i * 56px;
         width: root.width - 2 * root.edge;
         height: 56px;
-        SkeletonBar { x: 0px; y: 8px; width: 40px; height: 40px; border-radius: 6px; }
+        SkeletonBar { x: 0px; y: 8px; width: 40px; height: 40px; border-radius: Theme.corner(6px); }
         SkeletonBar { x: 56px; y: 14px; width: 200px - mod(i, 3) * 34px; height: 11px; }
         SkeletonBar { x: 56px; y: 34px; width: 110px - mod(i, 2) * 26px; height: 9px; }
     }
@@ -395,7 +393,7 @@ export component ArtistPage inherits Rectangle {
     // Durum çubuğunun arkası sayfanın üst kenarıyla aynı renktedir.
     property <color> tint: DetailState.tint.alpha == 0 ? Theme.bg.mix(Theme.text, 0.88) : Theme.light ? DetailState.tint.mix(Theme.bg, 0.55) : DetailState.tint.darker(0.6);
     // Geniş görselin üstünde renk şeridi durmasın: görsel sayfa zeminine doğru erir.
-    property <color> hue: DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
+    property <color> hue: !Theme.cover-tint ? Theme.bg : DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
     property <color> edge-color: DiscoState.view != 0 || DetailState.status != 1 ? transparent
         : root.bar-solid ? Theme.bg.mix(root.hue, 0.7)
         : Theme.lite && !DiscoState.hero ? DetailState.tint.with-alpha(0.14 * max(0, 1 - root.scrolled / root.hero-h))
@@ -424,7 +422,7 @@ export component ArtistPage inherits Rectangle {
         hero-h: root.hero-h;
     }
 
-    if DiscoState.view == 0 && DetailState.status == 2: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DiscoState.view == 0 && DetailState.status == 2): EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Sanatçı yüklenemedi");
         body: DetailState.message;
@@ -516,9 +514,9 @@ export component ArtistPage inherits Rectangle {
                 text: DetailState.title;
                 property <length> size: root.phone || root.narrow ? Theme.fs-40 : 1.4 * Theme.fs-40;
                 property <float> fit: probe.preferred-width > 0px ? parent.width / probe.preferred-width : 1;
-                font-family: Theme.font-display;
+                font-family: Theme.font-heading;
                 font-size: self.fit >= 1 ? self.size : max(Theme.fs-28, self.size * max(self.fit, 0.6));
-                font-weight: 700;
+                font-weight: Theme.heading-weight(700);
                 letter-spacing: -0.8px;
                 color: Theme.text;
                 wrap: word-wrap;
@@ -537,9 +535,9 @@ export component ArtistPage inherits Rectangle {
             visible: false;
             accessible-role: none;
             text: DetailState.title;
-            font-family: Theme.font-display;
+            font-family: Theme.font-heading;
             font-size: root.phone || root.narrow ? Theme.fs-40 : 1.4 * Theme.fs-40;
-            font-weight: 700;
+            font-weight: Theme.heading-weight(700);
             letter-spacing: -0.8px;
         }
 
@@ -728,7 +726,7 @@ export component ArtistPage inherits Rectangle {
         y: 0px;
         width: root.width;
         height: 56px;
-        property <color> plate: root.bar-solid || DetailState.status != 1 ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : #00000052;
+        property <color> plate: root.bar-solid || DetailState.status != 1 ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
         Rectangle {
             opacity: root.bar-solid ? 1 : 0;
             visible: self.opacity > 0.01;
@@ -740,7 +738,7 @@ export component ArtistPage inherits Rectangle {
                 width: parent.width - 120px;
                 text: DetailState.title;
                 font-size: Theme.fs-17;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 overflow: elide;
             }

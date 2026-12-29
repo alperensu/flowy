@@ -29,7 +29,7 @@ component SuggestionRow inherits Rectangle {
     in property <bool> enrich;
     callback act;
     height: Phone.active ? 56px : 48px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
@@ -47,7 +47,7 @@ component SuggestionRow inherits Rectangle {
             Text {
                 text: root.entry.title;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: root.enrich && !root.entry.kept ? Theme.text-3 : Theme.text;
                 overflow: elide;
             }
@@ -90,14 +90,14 @@ export component EnrichPanel inherits VerticalLayout {
             height: 18px;
             y: (parent.height - self.height) / 2;
             source: @image-url("../icons/sparkles.svg");
-            colorize: Theme.accent;
+            colorize: Theme.accent-label;
             accessible-role: none;
         }
         Text {
             text: EnrichState.enrich ? @tr("Listeyi zenginleştir") : @tr("Önerilen şarkılar");
-            font-family: Theme.font-display;
-            font-size: Theme.fs-15;
-            font-weight: 600;
+            font-family: Theme.font-heading;
+            font-size: Theme.heading-size(Theme.fs-15);
+            font-weight: Theme.heading-weight(600);
             color: Theme.text;
             vertical-alignment: center;
             horizontal-stretch: 1;

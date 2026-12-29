@@ -1,5 +1,14 @@
 // Flowy görsel dili. Değerler docs/design/flowy-ui-brief.md ile aynıdır.
 
+export struct ControlColors {
+    normal: color,
+    secondary: color,
+    muted: color,
+    active: color,
+    hover: color,
+    pressed: color,
+}
+
 export global Settings {
     in-out property <bool> light-theme: false;
     in-out property <int> transition-style: 0;
@@ -107,53 +116,327 @@ export global Animations {
 }
 
 export global Theme {
+    // Rust: 0 Klasik, 1 Plakçı, 2 Sinema, 3 Hi-Fi, 4 Afiş, 5 Jöle.
+    in-out property <int> kind: 0;
+    public pure function setting-visible(id: string) -> bool {
+        return id == "theme-mode" ? kind != 2
+            : id == "accent" ? kind == 0 || kind == 2 || kind == 4
+            : id == "cover-bg" || id == "cover-round" ? kind == 0 || kind == 2
+            : id == "transparency" || id == "backdrop" || id == "animations-background" ? kind == 0
+            : true;
+    }
     // Etkin saydamlık: ayar açık ve hafif mod kapalı.
-    out property <bool> transparency: Settings.transparency && !Settings.light-mode && !Settings.light-theme;
+    out property <bool> transparency: kind == 0 && Settings.transparency && !Settings.light-mode && !Settings.light-theme;
     // Hafif mod: pahalı çizim ilkelleri (yuvarlak kırpma, gölge, ölçek) kapanır; kapaklar
     // köşeleri görsele işlenmiş olarak gelir (src/images.rs `plan_art`).
     out property <bool> lite: Settings.light-mode;
 
-    out property <bool> light: Settings.light-theme;
+    out property <bool> light: kind != 2 && Settings.light-theme;
     // Özel gün efektleri: hafif modda ve Dengeli altındaki hareket seviyelerinde kapalı; açık
     // temada da görünür (kar ve parıltı temaya uygun renkte çizilir).
     out property <bool> seasonal: Animations.snowfall || Animations.holiday-glow;
-    out property <color> popup: light ? #fffdf9 : #202127;
-    out property <color> surface: light ? #fdfbf7 : #1c1d23;
-    out property <color> inverse-hover: light ? #353845 : #ffffff;
-    out property <color> danger: light ? #9f2530 : #ff5d5d;
-    out property <color> danger-text: light ? #851f29 : #ffd2cc;
-
-    // Zemin ve metin
-    out property <color> bg: light ? #f4f1eb : #0e0f13;
-    out property <color> text: light ? #24252d : #f2f1ee;
-    out property <color> text-2: light ? #484a56 : #f2f1ee9e;
-    out property <color> text-3: light ? #545561 : #f2f1ee66;
-
-    // Yüzeyler (beyazın alfa katmanları)
-    out property <color> glass-fill: light ? surface : transparency ? #ffffff12 : #1a1b21eb;
-    out property <color> glass-border: light ? #24252d2b : #ffffff1f;
-    out property <color> hover: light ? #24252d10 : #ffffff0f;
-    out property <color> pressed: light ? #24252d1d : #ffffff1a;
-    out property <color> track: light ? #24252d32 : #ffffff24;
-
-    // Kapaktan türetilen vurgu (Rust ayarlar)
+    // 0 Klasik, 1 Plakçı, 2 Sinema, 3 Hi-Fi, 4 Afiş, 5 Jöle. Geçersiz kayıt Klasik.
     in-out property <color> source-accent: #ff8a72;
-    // Şarkı değişince Rust (bridge.rs `AccentTween`) rengi yeni kapağa doğru adım adım akıtır:
-    // düğmeler, ilerleme dolgusu ve panel tonları birlikte değişir. Küresel bileşenler animasyon
-    // taşıyamadığı için akış orada.
-    out property <color> accent: light ? source-accent.mix(#191923, 0.32) : source-accent;
+    in-out property <bool> accent-fallback: true;
+    in-out property <bool> poster-from-cover: false;
+    in-out property <color> cover-color: #ff8a72;
+    // Kapak paletinde kâğıt açık, mürekkep koyu tutulur; gece iki renk yer değiştirir.
+    property <color> poster-paper: poster-from-cover && cover-color != #ff8a72 ? cover-color.mix(#ffffff, 0.28) : #ffd21f;
+    property <color> poster-ink: poster-from-cover && cover-color != #ff8a72 ? cover-color.mix(#000000, 0.26) : #1c2bd8;
+    property <color> klasik-accent: light ? source-accent.mix(#191923, 0.32) : source-accent;
+    property <color> klasik-glass: light ? surface : transparency ? #ffffff12 : #1a1b21eb;
+    property <color> metal-fill: surface;
+    property <color> paper: light ? poster-paper : poster-ink;
+    property <color> ink: light ? poster-ink : poster-paper;
+    property <length> klasik-cover-s: Settings.cover-round == 0 ? 3px : Settings.cover-round == 2 ? 12px : 8px;
+    property <length> klasik-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 12px;
+    property <length> sinema-cover-s: klasik-cover-s;
+    property <length> sinema-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 14px;
+    property <length> klasik-row: Phone.active ? 60px : Settings.compact ? 44px : 52px;
+    property <length> hifi-row: Phone.active ? 56px : Settings.compact ? 36px : 44px;
+    property <length> afis-row: Phone.active ? 62px : Settings.compact ? 46px : 56px;
+    property <length> jole-row: Phone.active ? 64px : Settings.compact ? 48px : 60px;
+
+    // Renkler ve ölçüler. Yarım yükseklik değerini button-radius ve chip-radius çözer.
+    out property <color> bg: kind == 1 ? (light ? #bdd3ca : #153839)
+        : kind == 2 ? #0d0b14
+        : kind == 3 && Phone.active ? (light ? #c6cac6 : #2a2d2f)
+        : kind == 3 ? (light ? #999e9b : #131516)
+        : kind == 4 ? paper
+        : kind == 5 ? (light ? #e6d9ff : #2f1f4f) : (light ? #f4f1eb : #0e0f13);
+    out property <color> bg-2: kind == 1 ? (light ? #cfe0d8 : #1d4a4a)
+        : kind == 4 ? paper
+        : kind == 5 ? (light ? #cfe6ff : #241b45) : bg;
+    out property <color> bg-3: kind == 4 ? paper : kind == 5 ? (light ? #ffd9ea : #43234d) : bg;
+    out property <color> surface: kind == 1 ? (light ? #a3bfb5 : #0f2a2b)
+        : kind == 2 ? #14121e
+        : kind == 3 ? (light ? #d5d8d4 : #34383a)
+        : kind == 4 ? paper
+        : kind == 5 ? (light ? #ffffff : #3a2d63) : (light ? #fdfbf7 : #1c1d23);
+    out property <color> popup: kind == 1 ? (light ? #e6efe9 : #1b4140)
+        : kind == 2 ? #1c1828
+        : kind == 3 ? (light ? #e9ebe7 : #2a2d2f)
+        : kind == 4 ? paper
+        : kind == 5 ? (light ? #ffffff : #3a2d63) : (light ? #fffdf9 : #202127);
+    out property <color> text: kind == 1 ? (light ? #12302f : #eef3e6)
+        : kind == 2 ? #ffffff
+        : kind == 3 ? (light ? #202426 : #eceeea)
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #33285e : #f6f0ff) : (light ? #24252d : #f2f1ee);
+    out property <color> text-2: kind == 1 ? (light ? #28433f : #b4cbc2)
+        : kind == 2 ? #ffffffd9
+        : kind == 3 ? (light ? #202426 : #d0d7d5)
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #574a86 : #cfc2ee) : (light ? #484a56 : #f2f1ee9e);
+    out property <color> text-3: kind == 1 ? (light ? #28433f : #a9c3b9)
+        : kind == 2 ? #ffffffcc
+        : kind == 3 ? (light ? #202426 : #d0d7d5)
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #584b83 : #cfc2ee) : (light ? #545561 : #f2f1ee80);
+    out property <color> accent: kind == 1 ? #f2b63c
+        : kind == 2 ? (accent-fallback ? #ffe3b8 : source-accent)
+        : kind == 3 ? (light ? #c44a08 : #ff8a45)
+        : kind == 4 ? ink
+        : kind == 5 ? #c7256f : klasik-accent;
+    out property <color> accent-text: kind == 1 ? (light ? #503100 : #ffd27a)
+        : kind == 3 ? (light ? #461600 : #ffa36e)
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #8a104a : #ff9cc6)
+        // Sinema vurgusu kapaktan gelir; yazıda beyaza açılır ki seçili satır plakasında okunsun.
+        : kind == 2 ? accent.mix(#ffffff, 0.45) : accent;
+    out property <color> on-accent: kind == 1 ? #33200d
+        : kind == 2 ? #241238
+        : kind == 3 ? (light ? #ffffff : #1b1d1e)
+        : kind == 4 ? paper
+        : kind == 5 ? #ffffff : #0e0f13;
+    out property <color> glass-fill: kind == 1 ? surface
+        : kind == 2 ? #14121ee6
+        : kind == 3 ? metal-fill
+        : kind == 4 ? paper
+        : kind == 5 ? (light ? #fffffff0 : #3a2d63f0) : klasik-glass;
+    out property <color> glass-border: kind == 1 ? (light ? #12302f40 : #eef3e633)
+        : kind == 2 ? #ffffff26
+        : kind == 3 ? (light ? #00000033 : #ffffff1a)
+        : kind == 4 ? ink
+        : kind == 5 ? #ffffff00 : (light ? #24252d2b : #ffffff1f);
+    out property <color> hover: kind == 1 ? (light ? #12302f14 : #eef3e614)
+        : kind == 2 ? #ffffff1a
+        : kind == 3 ? (light ? #ffffff66 : #ffffff14)
+        : kind == 4 ? ink.with-alpha(0.05)
+        : kind == 5 ? (light ? #6a4be010 : #ffffff14) : (light ? #24252d10 : #ffffff0f);
+    out property <color> pressed: kind == 1 ? (light ? #12302f24 : #eef3e624)
+        : kind == 2 ? #ffffff2b
+        : kind == 3 ? (light ? #00000008 : #00000040)
+        : kind == 4 ? ink.with-alpha(0.06)
+        : kind == 5 ? (light ? #6a4be012 : #ffffff18) : (light ? #24252d1d : #ffffff1a);
+    out property <color> track: kind == 1 ? #20292a40
+        : kind == 2 ? #ffffff40
+        : kind == 3 ? #0f2a27
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #d9cdf8 : #5a4a8c) : (light ? #24252d32 : #ffffff24);
+    out property <color> danger: kind == 1 ? (light ? #691716 : #ffb3a6)
+        : kind == 2 ? #ffb0a8
+        : kind == 3 ? (light ? #58130e : #ffb3a6)
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #971137 : #ffb0c0) : (light ? #9f2530 : #ff5d5d);
+    out property <brush> bar-bg: kind == 1 ? @linear-gradient(180deg, #e2e5df 0%, #c3c9c3 100%)
+        : kind == 2 ? #0d1020f5
+        : kind == 3 ? (light ? @linear-gradient(180deg, #dfe2de 0%, #b9beba 100%) : @linear-gradient(180deg, #43484a 0%, #2a2d2f 100%))
+        : kind == 4 ? ink : glass-fill;
+    out property <ControlColors> controls: {
+        normal: text, secondary: text-2, muted: text-3, active: accent-label, hover: hover, pressed: pressed
+    };
+    out property <ControlColors> bar-controls: kind == 0 ? controls : {
+        normal: bar-text, secondary: bar-text-2, muted: bar-text-2, active: bar-active,
+        hover: bar-text.with-alpha(0.06), pressed: bar-text.with-alpha(0.10)
+    };
+    out property <ControlColors> active-controls: kind == 0 ? controls : {
+        normal: row-active-text, secondary: row-active-text, muted: row-active-text, active: row-active-text,
+        hover: row-active-text.with-alpha(0.06), pressed: row-active-text.with-alpha(0.10)
+    };
+    out property <color> bar-active: kind == 1 ? #793000 : kind == 3 && light ? #742300
+        : kind == 4 ? paper : kind == 5 ? accent-text : accent;
+    out property <color> bar-text: kind == 1 ? #20292a : kind == 2 ? #ffffff : kind == 4 ? paper : text;
+    out property <color> bar-text-2: kind == 1 ? #475150 : kind == 2 ? #ffffffd9 : kind == 4 ? paper : text-2;
+    out property <color> bar-track: kind == 0 ? track : bar-text-2;
+    out property <color> bar-progress: kind == 0 ? bar-fill : bar-active;
+    out property <color> bar-fill: kind == 1 ? #a8480b
+        : kind == 3 ? #8ff5dc
+        : kind == 4 ? (light ? #ff7ab0 : #d4006a)
+        : kind == 5 ? #f0569a : accent;
+    out property <color> spot: kind == 4 ? (light ? #ff7048 : #d4006a) : accent;
+    out property <brush> button-bg: kind == 1 ? #f1f3ee
+        : kind == 2 ? #ffffff1f
+        : kind == 3 ? (light ? @linear-gradient(180deg, #f4f5f2 0%, #cfd3cf 100%) : @linear-gradient(180deg, #565c5e 0%, #43484a 100%))
+        : kind == 4 ? #00000000
+        : kind == 5 ? (light ? #ffffff : #3a2d63) : hover;
+    out property <color> button-text: kind == 1 ? #20292a
+        : kind == 2 ? #ffffff
+        : kind == 4 ? ink
+        : kind == 5 ? (light ? #5535ba : #c3b2ff) : text;
+    out property <color> button-edge: kind == 1 ? #9aa19b : kind == 3 ? (light ? #7d837f : #101213) : kind == 4 ? ink : transparent;
+    out property <color> row-active-bg: kind == 2 ? #ffffff24 : kind == 3 ? #8ff5dc : kind == 4 ? ink : kind == 5 ? surface : hover;
+    out property <color> row-active-text: kind == 1 || kind == 2 ? accent-text : kind == 3 ? #06211c : kind == 4 ? paper : kind == 5 ? accent-text : accent;
+    out property <color> screen-bg: kind == 1 ? #e3ebe2 : kind == 2 ? bg : kind == 3 ? #071211 : kind == 4 ? paper : surface;
+    out property <color> screen-text: kind == 1 ? #17302f : kind == 3 ? #8ff5dc : kind == 4 ? ink : text;
+    out property <color> screen-text-2: kind == 1 ? #4b5f5b : kind == 2 ? text-3 : kind == 3 ? #6fc4b1 : kind == 4 ? ink : text-2;
+    out property <color> shadow: kind == 2 ? transparent
+        : kind == 4 ? transparent
+        : kind == 5 ? (light ? #5a3fa03d : #00000055) : #00000066;
+    out property <length> r-panel: kind == 1 ? 14px : kind == 2 ? 24px : kind == 3 ? 5px : kind == 4 ? 0px : kind == 5 ? 32px : 16px;
+    out property <length> r-card: kind == 1 ? 4px : kind == 2 ? 14px : kind == 3 ? 3px : kind == 4 ? 0px : kind == 5 ? 24px : 12px;
+    out property <length> r-cover-s: kind == 1 ? 3px
+        : kind == 2 ? sinema-cover-s
+        : kind == 3 ? 2px
+        : kind == 4 ? 0px
+        : kind == 5 ? 14px : klasik-cover-s;
+    out property <length> r-cover-l: kind == 1 ? 3px
+        : kind == 2 ? sinema-cover-l
+        : kind == 3 ? 3px
+        : kind == 4 ? 0px
+        : kind == 5 ? 28px : klasik-cover-l;
+    out property <length> r-button: kind == 1 ? 8px : kind == 3 ? 3px : kind == 4 ? 0px : -1px;
+    out property <length> r-chip: kind == 1 ? 6px : kind == 3 ? 3px : kind == 4 ? 0px : -1px;
+    out property <length> r-row: kind == 1 ? 6px : kind == 2 ? 10px : kind == 3 ? 0px : kind == 4 ? 0px : kind == 5 ? 18px : 8px;
+    out property <length> edge-h: kind == 1 ? 3px : kind == 3 ? 2px : 0px;
+    out property <length> border-w: kind == 3 ? 0px : kind == 4 ? 3px : kind == 5 ? 0px : 1px;
+    out property <length> shadow-blur: kind == 2 ? 0px : kind == 3 ? 7px : kind == 4 ? 0px : kind == 5 ? 22px : 24px;
+    out property <length> shadow-y: kind == 1 ? 10px : kind == 2 ? 0px : kind == 3 ? 3px : kind == 4 ? 0px : kind == 5 ? 10px : 8px;
+    out property <length> track-h: kind == 3 ? 14px : kind == 4 ? 14px : kind == 5 ? 8px : 4px;
+    out property <length> thumb-w: kind == 1 ? 10px : kind == 3 ? 6px : kind == 4 ? 0px : kind == 5 ? 24px : 12px;
+    out property <length> thumb-h: kind == 1 ? 18px : kind == 3 ? 20px : kind == 4 ? 0px : kind == 5 ? 24px : 12px;
+    out property <length> row-h: kind == 3 ? hifi-row : kind == 4 ? afis-row : kind == 5 ? jole-row : klasik-row;
+    out property <length> row-gap: kind == 5 ? 6px : 0px;
+    out property <length> bar-h: kind == 1 ? 84px : kind == 2 ? 84px : kind == 3 ? 0px : kind == 4 ? 94px : kind == 5 ? 104px : 72px;
+    // Hi-Fi üst ünitesi gelene dek ortak çalar alt çubukta kalır.
+    out property <length> common-bar-h: max(bar-h, 72px);
+    out property <length> bar-gap: kind == 2 ? 24px : kind == 5 ? 24px : 0px;
+    out property <color> inverse-hover: kind == 0 ? (light ? #353845 : #ffffff) : text;
+    out property <color> danger-text: kind == 0 ? (light ? #851f29 : #ffd2cc) : danger;
+    // Klasik'in farklı yüzeylerdeki ölçüleri korunur. Diğer temalar ortak
+    // panel, kart, satır ve düğme ölçülerini kullanır.
+    public pure function corner(classic: length) -> length {
+        return kind == 0 ? classic : classic >= 16px ? r-panel : classic >= 8px ? r-card : min(classic, r-card);
+    }
+    public pure function button-radius(height: length) -> length {
+        return r-button < 0px ? height / 2 : min(height / 2, r-button);
+    }
+    public pure function chip-radius(height: length) -> length {
+        return r-chip < 0px ? height / 2 : min(height / 2, r-chip);
+    }
+    public pure function elevation(classic: length) -> length {
+        return kind == 0 ? classic : lite ? 0px : shadow-blur;
+    }
+    public pure function offset-y(classic: length) -> length {
+        return kind == 0 ? classic : lite ? 0px : shadow-y;
+    }
+    out property <color> scrim: kind == 0 ? #00000080 : #00000099;
+    out property <color> quick-scrim: kind == 0 ? #0000007a : scrim;
+    out property <color> faint-fill: kind == 0 ? #ffffff0f : hover;
+    out property <color> line-strong: kind == 0 ? #ffffff14 : glass-border;
+    out property <color> focus-border: kind == 0 ? #ffffff3d : accent-text;
+    out property <color> overlay: #000000;
+    out property <color> cover-plate: #ffffff;
+    out property <color> on-danger: kind == 4 ? paper : kind == 0 || light ? #ffffff : #191923;
+    out property <color> accent-label: kind == 0 ? accent : accent-text;
+    // Durum gösteren dolgular (anahtar, onay kutusu, kaydırıcı) zeminden 3:1 ayrılır; üstlerine zemin rengi yazılır.
+    out property <color> control-fill: accent-label;
+    out property <color> accent-foreground: bg;
+    out property <color> control-track: kind == 0 ? track : text-3;
+    // Klasik'in kapaktan renk alan yüzeyleri; diğer temalar düz tema yüzeyi kullanır.
+    out property <bool> cover-tint: kind == 0;
+    out property <color> bar-time: kind == 0 ? text-3 : bar-text-2;
+    out property <color> bar-wave: kind == 0 ? text : bar-text-2;
+    out property <color> bar-volume: kind == 0 ? bar-text-2 : bar-progress;
+    out property <color> chord-now: kind == 0 ? text.mix(accent, 0.82) : text;
+    out property <color> lyric-hi: kind == 0 ? screen-text.mix(accent, 0.82) : screen-text;
+    out property <color> screen-muted: kind == 0 ? text-3 : screen-text-2;
+    out property <float> lyric-past-opacity: kind == 0 && !light ? 0.55 : 1;
+    out property <color> lyric-pick: accent.with-alpha(kind == 0 ? 0.22 : 0.06);
+    out property <color> row-selected-bg: accent.transparentize(kind == 0 ? 0.78 : 0.95);
+    out property <brush> lyrics-panel-bg: kind == 0 ? transparent : screen-bg;
+    public pure function chip-active-bg(pressed: bool) -> color {
+        return accent.with-alpha(kind != 0 ? 0.05 : pressed ? 0.34 : 0.24);
+    }
+    public pure function wave-idle(base: color, hot: bool) -> color {
+        return kind == 0 ? base.with-alpha(hot ? 0.38 : 0.28) : base;
+    }
+    out property <color> overlay-text: kind == 0 ? #ffffff : text;
+    out property <color> highlight: kind == 0 ? #ffffff00 : text.with-alpha(0);
+    out property <color> warning: kind == 0 ? #e6b980 : accent-text;
+    out property <color> success: kind == 0 ? #7fd29a : accent-text;
+    out property <color> snow: light ? #5f7396 : #f7fbff;
+    out property <color> input-selection: kind == 0 ? #ff8a7266 : accent.with-alpha(0.4);
+    out property <color> surface-overlay: kind == 0 ? #1c1d23f2 : surface;
+    out property <color> queue-bg: kind == 0 ? #1d1e24f2 : surface;
+    out property <color> import-top: kind == 0 ? #25262df2 : surface;
+    out property <color> import-bottom: kind == 0 ? #1b1c22f5 : surface;
+    out property <color> lyrics-overlay: kind == 0 ? #0e0f138c : kind == 2 ? bg.with-alpha(0.74) : screen-bg;
+    out property <color> lyrics-muted: kind == 0 ? #f2f1ee52 : screen-text-2;
+    out property <color> cover-overlay: #000000a0;
+    out property <color> plate: kind == 0 ? #00000052 : surface;
+    out property <color> key-bg: kind == 0 ? #16171c : screen-bg;
+    out property <brush> button-idle: kind == 0 ? text.with-alpha(0.039) : button-bg;
+    out property <brush> button-hover: kind == 0 ? hover : kind == 4 ? ink.with-alpha(0.05) : button-bg;
+    out property <brush> button-pressed: kind == 0 ? pressed : kind == 4 ? ink.with-alpha(0.06) : button-bg;
+    out property <color> edge-color: kind == 0 ? glass-border : button-edge;
+    out property <brush> glass-gradient: @linear-gradient(180deg, text.with-alpha(0.090) 0%, text.with-alpha(0.043) 60%, text.with-alpha(0.031) 100%);
+    out property <color> holiday: kind == 0 ? #e34d60 : accent;
+    out property <color> holiday-dark: kind == 0 ? #7a1020 : accent-text;
+    out property <color> shadow-50: kind == 0 ? #00000050 : shadow;
+    out property <color> shadow-55: kind == 0 ? #00000055 : shadow;
+    out property <color> shadow-60: kind == 0 ? #00000060 : shadow;
+    out property <color> shadow-70: kind == 0 ? #00000070 : shadow;
+    out property <color> shadow-80: kind == 0 ? #00000080 : shadow;
+    out property <color> shadow-90: kind == 0 ? #00000090 : shadow;
+    out property <color> shadow-99: kind == 0 ? #00000099 : shadow;
+    out property <color> cover-shade-59: kind == 0 ? #0e0f1359 : bg.with-alpha(0.35);
+    out property <color> cover-shade-99: kind == 0 ? #0e0f1399 : bg.with-alpha(0.60);
+    out property <color> cover-shade-cc: kind == 0 ? #0e0f13cc : bg.with-alpha(0.80);
+    // Klasik'in oynat düğmesi metin renginde; diğer temalarda vurgu dolgusu.
+    out property <bool> accent-play: kind != 0;
+    out property <brush> play-bg: kind == 5 ? @linear-gradient(180deg, #d13376 0%, #cd2b73 50%, #c7256f 100%) : accent;
+    out property <color> play-text: kind == 0 ? bg : on-accent;
+    out property <color> option-bg: kind == 0 ? #ffffff10 : hover;
+    out property <color> option-pressed: kind == 0 ? #ffffff1a : pressed;
+    out property <color> soft-overlay: kind == 0 ? #ffffff0a : hover;
+    out property <color> muted-overlay: kind == 0 ? #ffffff08 : hover;
+    out property <color> separator: kind == 0 ? #ffffff12 : glass-border;
+    out property <color> input-bg: kind == 0 ? #0000001f : surface;
+    out property <color> piano-key: kind == 0 ? #f2f1ee : screen-text;
+    out property <color> lyric-foreground: kind == 0 ? #ffffff : screen-text;
+    out property <color> lyric-live: kind == 0 ? #ffffffa6 : screen-text;
+    out property <color> lyric-past: kind == 0 ? #ffffff80 : screen-text-2;
+    out property <color> lyric-label: kind == 0 ? #ffffff99 : screen-text-2;
+    out property <color> lyric-secondary: kind == 0 ? #ffffffb3 : screen-text-2;
+    out property <color> notice: kind == 0 ? #ffb454 : accent-text;
 
     // Tipografi
-    out property <string> font-display: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Display";
-    out property <string> font-text: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Text";
-    out property <length> fs-12: 12px * Settings.text-scale;
-    out property <length> fs-13: 13px * Settings.text-scale;
-    out property <length> fs-15: 15px * Settings.text-scale;
-    out property <length> fs-17: 17px * Settings.text-scale;
-    out property <length> fs-20: 20px * Settings.text-scale;
-    out property <length> fs-24: 24px * Settings.text-scale;
-    out property <length> fs-28: 28px * Settings.text-scale;
-    out property <length> fs-40: 40px * Settings.text-scale;
+    out property <string> font-text: Settings.japanese-font ? "Yu Gothic UI"
+        : kind == 1 ? "Commissioner Flair" : kind == 2 || kind == 4 ? "Onest"
+        : kind == 3 ? "Exo 2" : kind == 5 ? "Nunito" : "Segoe UI Variable Text";
+    out property <string> font-display: Settings.japanese-font ? "Yu Gothic UI"
+        : kind == 0 ? "Segoe UI Variable Display" : kind == 3 ? "Handjet"
+        : kind == 4 ? "Alumni Sans" : font-text;
+    out property <string> font-heading: kind == 3 ? font-text : font-display;
+    out property <int> w-text: kind == 3 ? 500 : kind == 4 || kind == 5 ? 600 : 400;
+    out property <int> w-strong: kind == 3 ? 700 : kind == 4 || kind == 5 ? 800 : 600;
+    out property <int> w-display: kind == 0 ? 700 : kind == 3 ? 500 : kind == 4 ? 900 : 800;
+    out property <float> display-scale: kind == 1 ? 1.05 : kind == 3 ? 1.25 : kind == 4 ? 1.5 : 1;
+    public pure function heading-weight(classic: int) -> int {
+        return kind == 0 ? classic : kind == 3 ? 700 : w-display;
+    }
+    public pure function heading-size(size: length) -> length {
+        return kind == 3 ? size : size * display-scale;
+    }
+    out property <length> fs-12: kind == 0 ? 12px * Settings.text-scale : max(12px, 12px * Settings.text-scale);
+    out property <length> fs-13: kind == 0 ? 13px * Settings.text-scale : max(12px, 13px * Settings.text-scale);
+    out property <length> fs-15: kind == 0 ? 15px * Settings.text-scale : max(12px, 15px * Settings.text-scale);
+    out property <length> fs-17: kind == 0 ? 17px * Settings.text-scale : max(12px, 17px * Settings.text-scale);
+    out property <length> fs-20: kind == 0 ? 20px * Settings.text-scale : max(12px, 20px * Settings.text-scale);
+    out property <length> fs-24: kind == 0 ? 24px * Settings.text-scale : max(12px, 24px * Settings.text-scale);
+    out property <length> fs-28: kind == 0 ? 28px * Settings.text-scale : max(12px, 28px * Settings.text-scale);
+    out property <length> fs-40: kind == 0 ? 40px * Settings.text-scale : max(12px, 40px * Settings.text-scale);
 
     // Boşluk
     out property <length> sp-2: 2px;
@@ -167,17 +450,34 @@ export global Theme {
     out property <length> sp-24: 24px;
     out property <length> sp-32: Phone.active ? 16px : 32px;
 
-    // Yarıçap
-    out property <length> r-panel: 16px;
-    out property <length> r-card: 12px;
-    out property <length> r-cover-s: Settings.cover-round == 0 ? 3px : Settings.cover-round == 2 ? 12px : 8px;
-    out property <length> r-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 12px;
-
-    // Şarkı satırı yüksekliği (yoğunluk ayarı).
-    out property <length> row-h: Phone.active ? 60px : Settings.compact ? 44px : 52px;
-
     // Cam bulanıklığı
     out property <length> blur: transparency ? 28px : 0px;
+}
+
+
+// Yuva seçimi. Her listede yalnız o yuva için eklenmiş düzenlerin kimlikleri var.
+// Örnek: ana-govde için [true, true] → Plakçı varsa 1, yoksa ortak 0.
+// Bileşenlerin verisi ve gezinme durumu mevcut global'lerde kalır.
+export global LayoutSlots {
+    pure function pick(supported: [bool]) -> int {
+        return Theme.kind > 0 && Theme.kind < supported.length && supported[Theme.kind] ? Theme.kind : 0;
+    }
+
+    out property <int> zemin: pick([true]);
+    out property <int> gezinme: pick([true]);
+    out property <int> kitaplik-sutunu: pick([true]);
+    out property <int> oynatici: pick([true]);
+    out property <int> ana-govde: pick([true]);
+    out property <int> calan-govde: pick([true]);
+    out property <int> liste-basligi: pick([true]);
+    out property <int> satir: pick([true]);
+    out property <int> tel-gezinme: pick([true]);
+    out property <int> tel-mini: pick([true]);
+    out property <int> tel-ana: pick([true]);
+    out property <int> tel-calan: pick([true]);
+    out property <int> tel-liste-basligi: pick([true]);
+    out property <int> bos-durum: pick([true]);
+    out property <int> altin-gorsel: pick([true]);
 }
 
 // Hareket katmanı: bütün `animate` süreleri ve eğrileri buradan okunur (sabit süre yasak).

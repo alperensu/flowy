@@ -179,7 +179,7 @@ export component DropZone inherits Rectangle {
         border-radius: root.radius;
         background: root.lit ? Theme.accent.transparentize(0.86) : transparent;
         border-width: root.lit ? (Phone.active ? 1.5px : 2px) : 0px;
-        border-color: root.lit ? Theme.accent : transparent;
+        border-color: root.lit ? Theme.accent-label : transparent;
         x: self.swell ? -3px : 0px;
         y: self.swell ? -3px : 0px;
         width: root.width - 2 * self.x;
@@ -206,7 +206,7 @@ export component DropLine inherits Rectangle {
         width: parent.width * (root.grown ? 1 : 0.35);
         height: Phone.active ? (root.grown ? 3px : 1px) : 2px;
         border-radius: self.height / 2;
-        background: Theme.accent;
+        background: Theme.control-fill;
         animate width, height { duration: Motion.drag; easing: Motion.spring; }
     }
     accessible-role: none;
@@ -219,7 +219,7 @@ export component DropSplash inherits Rectangle {
     height: 32px * self.spread;
     border-radius: self.height / 2;
     border-width: 2px;
-    border-color: Theme.accent;
+    border-color: Theme.accent-label;
     opacity: Animations.jelly && Drag.departure == 1 ? 0.8 * (1 - self.spread) : 0;
     accessible-role: none;
 }
@@ -259,13 +259,13 @@ export component DragGhost inherits Rectangle {
         : !root.ready ? 1.0 : root.targeted ? 1.10 : 1.045;
     animate transform-scale { duration: Motion.drag; easing: Motion.spring; }
     transform-rotation: root.jelly && Drag.departure == 0 ? (Drag.lean * 6 + Drag.stretch * 2) * 1deg : 0deg;
-    border-radius: 10px;
-    background: #1c1d23f2;
-    border-width: 1px;
+    border-radius: Theme.corner(10px);
+    background: Theme.surface-overlay;
+    border-width: Theme.border-w;
     border-color: Drag.target != "" ? Theme.accent.transparentize(0.4) : Theme.glass-border;
-    drop-shadow-blur: Theme.lite ? 0px : 18px;
-    drop-shadow-offset-y: Theme.lite ? 0px : 6px;
-    drop-shadow-color: #00000090;
+    drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(18px);
+    drop-shadow-offset-y: Theme.lite ? 0px : Theme.offset-y(6px);
+    drop-shadow-color: Theme.shadow-90;
     opacity: Drag.departure != 0 ? 0 : 0.97;
     animate opacity { duration: Drag.departure != 0 ? Motion.drag : 0ms; easing: Motion.squash; }
     accessible-role: none;
@@ -276,9 +276,9 @@ export component DragGhost inherits Rectangle {
         y: 8px;
         width: 32px;
         height: 32px;
-        border-radius: Drag.kind == "card" && Drag.card.round ? 16px : 5px;
+        border-radius: Drag.kind == "card" && Drag.card.round ? 16px : Theme.corner(5px);
         clip: !Theme.lite;
-        background: #ffffff14;
+        background: Theme.line-strong;
         Image {
             source: @image-url("../icons/music.svg");
             width: 16px;
@@ -300,7 +300,7 @@ export component DragGhost inherits Rectangle {
         height: 16px;
         text: Drag.title;
         font-size: Theme.fs-13;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text;
         overflow: elide;
         vertical-alignment: center;
@@ -322,13 +322,13 @@ export component DragGhost inherits Rectangle {
         y: 8px;
         width: badge-text.preferred-width + 12px;
         height: 18px;
-        border-radius: 9px;
-        background: Theme.accent;
+        border-radius: Theme.corner(9px);
+        background: Theme.control-fill;
         badge-text := Text {
             text: Drag.count;
             font-size: Theme.fs-12;
-            font-weight: 600;
-            color: Theme.bg;
+            font-weight: Theme.w-strong;
+            color: Theme.accent-foreground;
         }
     }
     if Drag.target != "": Text {
@@ -338,8 +338,8 @@ export component DragGhost inherits Rectangle {
         height: 14px;
         text: root.hint;
         font-size: Theme.fs-12;
-        font-weight: 600;
-        color: Theme.accent;
+        font-weight: Theme.w-strong;
+        color: Theme.accent-label;
         overflow: elide;
         vertical-alignment: center;
     }

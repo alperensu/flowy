@@ -11,9 +11,9 @@ component BarTip inherits Rectangle {
     in property <bool> show;
     height: 26px;
     width: tip.preferred-width + 16px;
-    border-radius: 8px;
+    border-radius: Theme.r-row;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.glass-border;
     opacity: 0;
     tip := Text {
@@ -419,9 +419,9 @@ export component TitleBar inherits Rectangle {
 export component TitleBarPreview inherits Rectangle {
     in property <int> style;
     height: 30px;
-    border-radius: 8px;
+    border-radius: Theme.r-row;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.glass-border;
     clip: true;
     accessible-role: none;

@@ -13,7 +13,7 @@ component WaveBars inherits Rectangle {
         width: 2px;
         height: 3px + (root.height - 3px) * self.v;
         y: (root.height - self.height) / 2;
-        border-radius: 1px;
+        border-radius: Theme.corner(1px);
         background: root.bar-color;
     }
 }
@@ -23,8 +23,12 @@ component WaveBars inherits Rectangle {
 export component Slider inherits Rectangle {
     in property <float> value;
     in property <bool> enabled: true;
-    in property <brush> fill: Theme.accent;
-    in property <length> thickness: 4px;
+    in property <brush> fill: Theme.control-fill;
+    in property <color> rail-color: Theme.control-track;
+    in property <color> knob-color: Theme.text;
+    in property <color> wave-color: Theme.text;
+    in property <color> inactive-fill: Theme.text-3;
+    in property <length> thickness: Theme.track-h;
     in property <string> label;
     // Normalized position can represent a wider percentage range (Android volume).
     in property <int> percent-max: 100;
@@ -82,7 +86,7 @@ export component Slider inherits Rectangle {
             peaks: root.wave;
             width: root.width;
             height: root.height;
-            bar-color: Theme.text.with-alpha(root.hot ? 0.38 : 0.28);
+            bar-color: Theme.wave-idle(root.wave-color, root.hot);
         }
         Rectangle {
             x: 0;
@@ -95,7 +99,7 @@ export component Slider inherits Rectangle {
                 peaks: root.wave;
                 width: root.width;
                 height: root.height;
-                bar-color: Theme.accent;
+                bar-color: root.fill;
             }
         }
     }
@@ -105,14 +109,16 @@ export component Slider inherits Rectangle {
         height: root.hot && !root.immediate ? root.thickness + 2px : root.thickness;
         animate height { duration: root.immediate && ta.pressed ? 0ms : Motion.quick(Motion.controls); easing: Motion.ease; }
         border-radius: self.height / 2;
-        background: Theme.track;
+        background: Theme.kind == 4 ? transparent : root.rail-color;
+        border-width: Theme.kind == 4 ? Theme.border-w : 0px;
+        border-color: root.rail-color;
         clip: true;
 
         Rectangle {
             x: 0;
             width: parent.width * root.shown;
             height: 100%;
-            background: root.enabled ? root.fill : Theme.text-3;
+            background: root.enabled ? root.fill : root.inactive-fill;
         }
     }
 
@@ -120,18 +126,18 @@ export component Slider inherits Rectangle {
         x: root.width * root.detent - self.width / 2;
         width: 2px;
         height: 12px;
-        border-radius: 1px;
+        border-radius: Theme.corner(1px);
         background: Theme.text-2;
     }
 
     knob := Rectangle {
         x: root.width * root.shown - self.width / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: Theme.text;
-        drop-shadow-blur: 6px;
-        drop-shadow-color: #00000080;
+        width: Theme.thumb-w;
+        height: Theme.thumb-h;
+        border-radius: Theme.kind == 0 ? 6px : Theme.button-radius(self.height);
+        background: root.knob-color;
+        drop-shadow-blur: Theme.elevation(6px);
+        drop-shadow-color: Theme.shadow-80;
         opacity: root.hot || root.always-knob ? 1 : 0;
         transform-scale: root.immediate ? 1 : ta.pressed ? 1.25 : (root.hot || root.always-knob ? 1.0 : 0.5);
         animate opacity { duration: root.immediate && ta.pressed ? 0ms : Motion.quick(Motion.controls); easing: Motion.ease; }
@@ -143,9 +149,9 @@ export component Slider inherits Rectangle {
     // Halka: tutamağın arkasından büyüyüp söner (yalnız basılınca, hareket açıkken).
     ring := Rectangle {
         x: knob.x + (knob.width - self.width) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        width: Theme.thumb-w;
+        height: Theme.thumb-h;
+        border-radius: Theme.kind == 0 ? 6px : Theme.button-radius(self.height);
         border-width: 1.5px;
         border-color: root.fill;
         background: transparent;
@@ -158,12 +164,12 @@ export component Slider inherits Rectangle {
         y: -self.height - 8px;
         width: bubble.preferred-width + 16px;
         height: 24px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: Theme.popup;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
-        drop-shadow-blur: 12px;
-        drop-shadow-color: #00000080;
+        drop-shadow-blur: Theme.elevation(12px);
+        drop-shadow-color: Theme.shadow-80;
         opacity: ta.pressed ? 1 : 0;
         transform-scale: ta.pressed ? 1 : 0.85;
         animate opacity { duration: root.immediate && ta.pressed ? 0ms : Motion.quick(Motion.controls); easing: Motion.ease; }
@@ -171,7 +177,7 @@ export component Slider inherits Rectangle {
         bubble := Text {
             text: root.bubble-text;
             font-size: Theme.fs-12;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
         }
     }

@@ -11,7 +11,7 @@ import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
 component SectionHead inherits Text {
     font-size: Theme.fs-12;
-    font-weight: 600;
+    font-weight: Theme.w-strong;
     color: Theme.text-3;
     height: 28px;
     vertical-alignment: center;
@@ -120,7 +120,7 @@ component QueueRow inherits Rectangle {
     if Phone.active && root.swipe-dx < 0px: Rectangle {
         width: root.width;
         height: root.height;
-        border-radius: 10px;
+        border-radius: Theme.corner(10px);
         background: Theme.danger.with-alpha(0.85);
         Image {
             x: parent.width - self.width - 20px;
@@ -128,7 +128,7 @@ component QueueRow inherits Rectangle {
             width: 20px;
             height: 20px;
             source: @image-url("../icons/trash-2.svg");
-            colorize: #ffffff;
+            colorize: Theme.on-danger;
         }
     }
     body := Rectangle {
@@ -137,13 +137,13 @@ component QueueRow inherits Rectangle {
         y: root.shifted ? DragGap.size : 0px;
         animate y { duration: Phone.active || (Drag.count <= 16 && abs(Drag.gap - Drag.index) <= 16) ? Motion.drag : 0ms; easing: Motion.spring; }
         height: root.height;
-        border-radius: 10px;
+        border-radius: Theme.corner(10px);
         opacity: root.dragging ? 0.4 : 1;
         background: root.dragging ? Theme.popup
             : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover && !Drag.active ? Theme.hover : transparent;
         animate background, opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
-        drop-shadow-blur: !Theme.lite && root.dragging ? 16px : 0px;
-        drop-shadow-color: #00000080;
+        drop-shadow-blur: !Theme.lite && root.dragging ? Theme.elevation(16px) : 0px;
+        drop-shadow-color: Theme.shadow-80;
 
         row-ta := TouchArea {
             property <bool> control-click;
@@ -233,7 +233,7 @@ component QueueRow inherits Rectangle {
                     width: 36px;
                     height: 36px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: 6px;
+                    border-radius: Theme.corner(6px);
                     clip: !Theme.lite;
                     background: Theme.text.with-alpha(0.051);
                     Image {
@@ -265,8 +265,8 @@ component QueueRow inherits Rectangle {
                             text: @tr("Misafir ekledi");
                             font-family: Theme.font-text;
                             font-size: Theme.fs-12;
-                            font-weight: 600;
-                            color: Theme.accent;
+                            font-weight: Theme.w-strong;
+                            color: Theme.accent-label;
                             vertical-alignment: center;
                             accessible-role: text;
                             accessible-label: self.text;
@@ -289,8 +289,8 @@ component QueueRow inherits Rectangle {
                         x: -self.width - Theme.sp-4;
                         width: 72px;
                         height: parent.height;
-                        border-radius: self.height / 2;
-                        background: #1d1e24f2;
+                        border-radius: Theme.button-radius(self.height);
+                        background: Theme.queue-bg;
                     }
                     HorizontalLayout {
                         x: Phone.active ? 0px : -self.width - Theme.sp-4;
@@ -449,8 +449,8 @@ export component QueuePanel inherits VerticalLayout {
                 Text {
                     text: AppState.now.title;
                     font-size: Theme.fs-13;
-                    font-weight: 600;
-                    color: Theme.accent;
+                    font-weight: Theme.w-strong;
+                    color: Theme.accent-label;
                     overflow: elide;
                 }
                 ArtistLinks {
@@ -478,7 +478,7 @@ export component QueuePanel inherits VerticalLayout {
         Rectangle { horizontal-stretch: 1; }
         if AppState.queue.length > 0 || AppState.now.has-track: Rectangle {
             width: save-label.preferred-width + 20px;
-            border-radius: 14px;
+            border-radius: Theme.corner(14px);
             height: 28px;
             y: 2px;
             background: save-ta.has-hover ? Theme.hover : transparent;
@@ -486,7 +486,7 @@ export component QueuePanel inherits VerticalLayout {
             save-label := Text {
                 text: @tr("Listeye kaydet");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             save-ta := TouchArea {
@@ -503,7 +503,7 @@ export component QueuePanel inherits VerticalLayout {
         }
         if (Phone.active ? AppState.queue.length : AppState.queue-manual) > 0: Rectangle {
             width: clear-label.preferred-width + 20px;
-            border-radius: 14px;
+            border-radius: Theme.corner(14px);
             height: 28px;
             y: 2px;
             background: clear-ta.has-hover ? Theme.hover : transparent;
@@ -511,7 +511,7 @@ export component QueuePanel inherits VerticalLayout {
             clear-label := Text {
                 text: @tr("Temizle");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             clear-ta := TouchArea {
@@ -561,7 +561,7 @@ export component QueuePanel inherits VerticalLayout {
     // öneri gelmezse sessizce normal karıştırmaya düşülür.
     if AppState.now.smart-status == 1: SmartBadge {
         text: @tr("Öneriler hazırlanıyor…");
-        font-weight: 400;
+        font-weight: Theme.w-text;
     }
     if AppState.now.smart-status == 2: Text {
         text: @tr("Öneri alınamadı, normal karıştırma");

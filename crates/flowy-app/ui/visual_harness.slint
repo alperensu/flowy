@@ -1,4 +1,4 @@
-import { Theme, Settings } from "theme.slint";
+import { LayoutSlots, Theme, Settings } from "theme.slint";
 import { TrackListPage } from "pages/album.slint";
 import { ArtistPage } from "pages/artist.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -77,7 +77,7 @@ export component VisualHarness inherits Window {
         ContextMenu { }
     }
     if root.scene == 5: Rectangle {
-        EmptyState {
+        if LayoutSlots.bos-durum == 0: EmptyState {
             icon: @image-url("icons/music.svg");
             title: @tr("Bu listede şarkı yok");
             body: @tr("Şarkı eklemek için bir şarkıya sağ tıkla.");

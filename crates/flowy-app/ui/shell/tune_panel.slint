@@ -81,7 +81,7 @@ component TuneContent inherits VerticalLayout {
             text: @tr("Hız ve efektler");
             color: Theme.text;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
@@ -177,7 +177,7 @@ component TuneContent inherits VerticalLayout {
         }
         Text {
             text: AudioState.loop-text != "" ? AudioState.loop-text : @tr("Kapalı");
-            color: AudioState.loop-active ? Theme.accent : Theme.text-3;
+            color: AudioState.loop-active ? Theme.accent-label : Theme.text-3;
             font-size: Theme.fs-13;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -259,11 +259,11 @@ export component TunePanel inherits Rectangle {
             x: root.width - self.width - Theme.sp-16 + self.offset-x;
             y: root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
             border-radius: Theme.r-panel;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
             background: Theme.bg;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000066;
+            drop-shadow-blur: Theme.elevation(24px);
+            drop-shadow-color: Theme.shadow;
             accessible-role: groupbox;
             accessible-label: @tr("Hız, efekt ve döngü");
             TouchArea { }

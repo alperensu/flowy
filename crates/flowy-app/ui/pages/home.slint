@@ -1,5 +1,5 @@
 import { ListView, AutoScrollView } from "../components/autoscroll.slint";
-import { Theme, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Phone } from "../theme.slint";
 import { HomeState } from "../state.slint";
 import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle, Chip, TextField, ActionButton } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -78,7 +78,7 @@ component Onboarding inherits VerticalLayout {
         Text {
             text: @tr("Sevdiğin sanatçılar");
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
         }
         HorizontalLayout {
@@ -184,7 +184,7 @@ export component HomePage inherits Rectangle {
                         x: 0;
                         width: 180px;
                         height: 14px;
-                        border-radius: 7px;
+                        border-radius: Theme.corner(7px);
                         background: Theme.text.with-alpha(0.051);
                     }
                 }
@@ -201,7 +201,7 @@ export component HomePage inherits Rectangle {
             Rectangle { vertical-stretch: 1; }
         }
 
-        if HomeState.status == 2 || HomeState.status == 3: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (HomeState.status == 2 || HomeState.status == 3): EmptyState {
             vertical-stretch: 1;
             icon: HomeState.status == 2 ? @image-url("../icons/wifi-off.svg") : @image-url("../brand/flowy-mark-small.svg");
             brand: HomeState.status != 2;

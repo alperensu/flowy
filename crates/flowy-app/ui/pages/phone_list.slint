@@ -1,5 +1,5 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { LayoutSlots, Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState, TrackRow } from "../state.slint";
 import { EmptyState, TrackTableRow, SkeletonBar, TextField } from "../components/page_parts.slint";
 import { PlayButton } from "../components/buttons.slint";
@@ -83,26 +83,26 @@ export component RoundButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     opacity: root.enabled ? 1 : 0.4;
     Rectangle {
-        border-radius: self.height / 2;
+        border-radius: Theme.button-radius(self.height);
         background: root.plate;
         transform-scale: ta.pressed ? 0.92 : 1.0;
         animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         Rectangle {
-            border-radius: self.height / 2;
+            border-radius: Theme.button-radius(self.height);
             background: ta.pressed ? Theme.pressed : transparent;
         }
         if root.ring < 0: Image {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icon;
-            colorize: root.danger ? Theme.danger : root.active ? Theme.accent : Theme.text;
+            colorize: root.danger ? Theme.danger : root.active ? Theme.accent-label : Theme.text;
         }
         if root.ring >= 0: ProgressRing {
             width: root.icon-size;
             height: root.icon-size;
             progress: root.ring;
             indeterminate: root.ring <= 0.001;
-            tint: Theme.accent;
+            tint: Theme.accent-label;
         }
     }
     ta := TouchArea {
@@ -130,8 +130,8 @@ export component ActionChip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Rectangle {
         height: 36px;
-        border-radius: 18px;
-        background: root.active ? Theme.accent.with-alpha(ta.pressed ? 0.34 : 0.24) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
+        border-radius: Theme.chip-radius(self.height);
+        background: root.active ? Theme.chip-active-bg(ta.pressed) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
         animate background { duration: Motion.fast; easing: Motion.ease; }
         row := HorizontalLayout {
             padding-left: 14px;
@@ -142,13 +142,13 @@ export component ActionChip inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 source: root.icon;
-                colorize: root.active ? Theme.accent : Theme.text;
+                colorize: root.active ? Theme.accent-label : Theme.text;
             }
             Text {
                 text: root.text;
                 font-size: Theme.fs-13;
-                font-weight: 600;
-                color: root.active ? Theme.accent : Theme.text;
+                font-weight: Theme.w-strong;
+                color: root.active ? Theme.accent-label : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -281,10 +281,10 @@ component EditRow inherits Rectangle {
             x: 60px;
             width: 50px;
             height: 50px;
-            border-radius: 6px;
+            border-radius: Theme.corner(6px);
             clip: true;
             background: Theme.text.with-alpha(0.06);
-            if root.track.art.width == 0: Image {
+            if root.track.art.width == 0 && LayoutSlots.altin-gorsel == 0: Image {
                 width: 18px;
                 height: 18px;
                 source: @image-url("../icons/music-2.svg");
@@ -372,9 +372,9 @@ component ListHeader inherits Rectangle {
         visible: false;
         accessible-role: none;
         text: "Ağ";
-        font-family: Theme.font-display;
+        font-family: Theme.font-heading;
         font-size: root.wide ? Theme.fs-24 : Theme.fs-28;
-        font-weight: 700;
+        font-weight: Theme.heading-weight(700);
     }
     info := VerticalLayout {
         x: root.text-x;
@@ -385,9 +385,9 @@ component ListHeader inherits Rectangle {
         spacing: 4px;
         title := Text {
             text: DetailState.title;
-            font-family: Theme.font-display;
+            font-family: Theme.font-heading;
             font-size: line.font-size;
-            font-weight: 700;
+            font-weight: Theme.heading-weight(700);
             letter-spacing: -0.4px;
             color: Theme.text;
             wrap: word-wrap;
@@ -398,7 +398,7 @@ component ListHeader inherits Rectangle {
             property <bool> link: DetailState.kind == "album" && DetailState.artist-id != "";
             text: DetailState.subtitle;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: self.link ? Theme.text : Theme.text-2;
             wrap: word-wrap;
             overflow: elide;
@@ -491,7 +491,6 @@ component ListHeader inherits Rectangle {
             y: 0px;
             width: 56px;
             height: 56px;
-            border-radius: 28px;
             glyph: 22px;
             playing: PhoneList.playing;
             enabled: PhoneList.can-play;
@@ -541,14 +540,14 @@ component ListSkeleton inherits Rectangle {
     SkeletonBar { x: root.text-x; y: root.text-y; width: root.width * 0.52; height: 28px; }
     SkeletonBar { x: root.text-x; y: root.text-y + 42px; width: root.width * 0.34; height: 12px; }
     SkeletonBar { x: root.text-x; y: root.text-y + 76px; width: 32px; height: 32px; }
-    SkeletonBar { x: root.width - self.width - PhoneList.edge; y: root.text-y + 64px; width: 56px; height: 56px; border-radius: 28px; }
-    if !root.wide: SkeletonBar { x: root.text-x; y: root.text-y + 136px; width: 176px; height: 36px; border-radius: 18px; }
+    SkeletonBar { x: root.width - self.width - PhoneList.edge; y: root.text-y + 64px; width: 56px; height: 56px; border-radius: Theme.corner(28px); }
+    if !root.wide: SkeletonBar { x: root.text-x; y: root.text-y + 136px; width: 176px; height: 36px; border-radius: Theme.corner(18px); }
     for i in 6: Rectangle {
         x: PhoneList.edge;
         y: root.rows-y + i * 68px;
         width: root.width - 2 * PhoneList.edge;
         height: 68px;
-        SkeletonBar { x: 0px; y: 7px; width: 54px; height: 54px; border-radius: 6px; }
+        SkeletonBar { x: 0px; y: 7px; width: 54px; height: 54px; border-radius: Theme.corner(6px); }
         SkeletonBar { x: 66px; y: 18px; width: 190px - mod(i, 3) * 34px; height: 12px; }
         SkeletonBar { x: 66px; y: 40px; width: 110px - mod(i, 2) * 26px; height: 10px; }
     }
@@ -662,10 +661,10 @@ export component PhoneTrackList inherits Rectangle {
     // Vurgu rengi açıktır (okunur olsun diye); zeminde aynı tonun koyusu kullanılır.
     property <color> hue: root.liked-tile ? #7b6cf0 : DetailState.tint;
     property <color> tint: !root.has-tint ? Theme.text : Theme.light ? root.hue : root.hue.darker(0.6);
-    property <float> tint-a: DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
+    property <float> tint-a: !Theme.cover-tint ? 0.03 : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
     animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
     property <length> tint-h: root.reveal + (root.play-end < 100000px ? root.play-end : root.height * 0.75);
-    property <color> bar-color: Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
+    property <color> bar-color: !Theme.cover-tint ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
     // Durum çubuğunun arkası (app.slint) sayfanın üst kenarıyla aynı renktedir.
     property <color> edge: root.bar-solid ? root.bar-color : root.tint.with-alpha(root.tint-a * max(0, 1 - root.scrolled / root.tint-h));
     changed edge => { DetailState.edge-color = root.edge; }
@@ -683,7 +682,7 @@ export component PhoneTrackList inherits Rectangle {
     // --- İçerik ---
     if DetailState.status == 0: ListSkeleton { }
 
-    if DetailState.status == 2: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DetailState.status == 2): EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Yüklenemedi");
         body: DetailState.message;
@@ -702,7 +701,7 @@ export component PhoneTrackList inherits Rectangle {
         content-height: empty-column.preferred-height;
         empty-column := VerticalLayout {
             width: root.width;
-            if empty.visible: head := ListHeader {
+            if empty.visible && LayoutSlots.tel-liste-basligi == 0: head := ListHeader {
                 page-w: root.width;
                 page-h: root.height;
                 function report() {
@@ -718,7 +717,7 @@ export component PhoneTrackList inherits Rectangle {
                 padding-right: PhoneList.edge;
                 EnrichPanel { }
             }
-            if empty.visible && (!DetailState.local || EnrichState.status != 2): EmptyState {
+            if LayoutSlots.bos-durum == 0 && (empty.visible && (!DetailState.local || EnrichState.status != 2)): EmptyState {
                 icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
                 title: root.empty-title;
                 body: root.empty-body;
@@ -799,7 +798,7 @@ export component PhoneTrackList inherits Rectangle {
             height: root.height - root.reveal;
             mouse-drag-pan-enabled: true;
             for t[i] in DetailState.tracks: VerticalLayout {
-                if i == 0 && !root.searching: ListHeader {
+                if i == 0 && !root.searching && LayoutSlots.tel-liste-basligi == 0: ListHeader {
                     page-w: root.width;
                     page-h: root.height;
                     chips-shift: root.chips-shift;
@@ -886,7 +885,7 @@ export component PhoneTrackList inherits Rectangle {
         }
     }
 
-    if root.searching && root.hits == 0: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (root.searching && root.hits == 0): EmptyState {
         y: root.reveal;
         height: min(root.height - root.reveal, 260px);
         icon: @image-url("../icons/search-x.svg");
@@ -932,8 +931,8 @@ export component PhoneTrackList inherits Rectangle {
         width: root.width;
         height: 68px;
         background: Theme.popup;
-        drop-shadow-blur: Theme.lite ? 0px : 16px;
-        drop-shadow-color: #00000080;
+        drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(16px);
+        drop-shadow-color: Theme.shadow-80;
         accessible-role: none;
         EditRow {
             track: root.drag-track;
@@ -985,7 +984,7 @@ export component PhoneTrackList inherits Rectangle {
         }
     }
 
-    property <color> plate: root.bar-solid ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : #00000052;
+    property <color> plate: root.bar-solid ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
     RoundButton {
         x: 8px;
         y: 6px;
@@ -1014,7 +1013,7 @@ export component PhoneTrackList inherits Rectangle {
         opacity: self.shown ? 1 : 0;
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
         font-size: Theme.fs-17;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;
@@ -1025,7 +1024,6 @@ export component PhoneTrackList inherits Rectangle {
         y: 8px;
         width: 40px;
         height: 40px;
-        border-radius: 20px;
         glyph: 16px;
         playing: PhoneList.playing;
         enabled: self.shown && PhoneList.can-play;
@@ -1040,7 +1038,7 @@ export component PhoneTrackList inherits Rectangle {
         clicked => { DetailState.edit-songs(false); }
         Rectangle {
             z: -1;
-            border-radius: 24px;
+            border-radius: Theme.corner(24px);
             background: root.plate;
         }
     }

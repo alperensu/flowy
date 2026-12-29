@@ -1,5 +1,5 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { SearchState, Pages, CardItem } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
@@ -26,7 +26,7 @@ component SuggestionRow inherits Rectangle {
         }
     }
     height: 40px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
@@ -196,7 +196,7 @@ component TopRow inherits Rectangle {
             alignment: center;
             spacing: 2px;
             horizontal-stretch: 1;
-            Text { text: root.item.title; font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+            Text { text: root.item.title; font-size: Theme.fs-15; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
             Text {
                 text: root.item.kind == "artist" ? @tr("Sanatçı") : root.item.kind == "album" ? @tr("Albüm") + (root.item.subtitle != "" ? " · " + root.item.subtitle : "") : root.item.subtitle;
                 font-size: Theme.fs-12;
@@ -316,7 +316,7 @@ export component SearchPage inherits Rectangle {
                     clicked => { SearchState.submit(r); }
                 }
             }
-            if SearchState.recent.length == 0: EmptyState {
+            if LayoutSlots.bos-durum == 0 && (SearchState.recent.length == 0): EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../brand/flowy-mark-small.svg");
                 brand: true;
@@ -337,7 +337,7 @@ export component SearchPage inherits Rectangle {
             }
         }
 
-        if !root.typing && (SearchState.status == 3 || SearchState.status == 4): EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!root.typing && (SearchState.status == 3 || SearchState.status == 4)): EmptyState {
             vertical-stretch: 1;
             icon: SearchState.status == 4 ? @image-url("../icons/wifi-off.svg") : @image-url("../icons/search-x.svg");
             title: SearchState.status == 4 ? @tr("Arama yapılamadı") : @tr("Sonuç bulunamadı");
@@ -359,8 +359,8 @@ export component SearchPage inherits Rectangle {
                 y: 36px;
                 width: max(0px, tabs.sel-w - 28px);
                 height: 2px;
-                border-radius: 1px;
-                background: Theme.accent;
+                border-radius: Theme.corner(1px);
+                background: Theme.control-fill;
                 animate x, width { duration: Motion.pages; easing: Motion.spring; }
               }
               HorizontalLayout {
@@ -440,7 +440,7 @@ export component SearchPage inherits Rectangle {
                                         alignment: start;
                                         TopCover { width: 90px; height: 90px; item: root.top-item; }
                                     }
-                                    Text { text: root.top-item.title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; }
+                                    Text { text: root.top-item.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                                     Text { text: root.top-item.kind == "artist" ? @tr("Sanatçı") : root.top-item.subtitle; color: Theme.text-2; overflow: elide; }
                                     PillButton {
                                         text: @tr("Aç");
@@ -452,7 +452,7 @@ export component SearchPage inherits Rectangle {
                                     padding: 12px;
                                     alignment: start;
                                     Image { source: SearchState.tracks[0].art; width: 90px; height: 90px; image-fit: cover; }
-                                    Text { text: SearchState.tracks[0].title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; }
+                                    Text { text: SearchState.tracks[0].title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                                     Text { text: SearchState.tracks[0].artist; color: Theme.text-2; overflow: elide; }
                                     PillButton {
                                         text: @tr("Çal");
@@ -600,7 +600,7 @@ export component SearchPage inherits Rectangle {
                 vertical-stretch: 1;
                 items: SearchState.playlists;
             }
-            if SearchState.tab < 4 && SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
+            if LayoutSlots.bos-durum == 0 && (SearchState.tab < 4 && SearchState.tab-counts[SearchState.tab] == 0): EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../icons/search-x.svg");
                 title: @tr("Bu sekmede sonuç yok");

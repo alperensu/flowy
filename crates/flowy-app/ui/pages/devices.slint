@@ -210,8 +210,8 @@ component Dot inherits Rectangle {
     in property <int> level;
     width: 10px;
     height: 10px;
-    border-radius: 5px;
-    background: root.level == 2 ? #7fd29a : root.level == 1 || root.level == 3 ? #e6b980 : root.level == 4 ? Theme.danger : Theme.text.with-alpha(0.251);
+    border-radius: Theme.corner(5px);
+    background: root.level == 2 ? Theme.success : root.level == 1 || root.level == 3 ? Theme.warning : root.level == 4 ? Theme.danger : Theme.text.with-alpha(0.251);
 }
 
 // Onay kutusu satırı: klasör ya da liste yayında mı.
@@ -220,7 +220,7 @@ component CheckRow inherits Rectangle {
     in property <int> index;
     callback toggled(bool);
     height: 40px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: checkbox;
@@ -237,10 +237,10 @@ component CheckRow inherits Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
-            border-radius: 5px;
+            border-radius: Theme.corner(5px);
             border-width: 1.5px;
-            border-color: root.r.on ? Theme.accent : Theme.text.with-alpha(0.32);
-            background: root.r.on ? Theme.accent : transparent;
+            border-color: root.r.on ? Theme.accent-label : Theme.text.with-alpha(0.32);
+            background: root.r.on ? Theme.control-fill : transparent;
             animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
             if root.r.on: Path {
                 width: 12px;
@@ -250,7 +250,7 @@ component CheckRow inherits Rectangle {
                 viewbox-width: 12;
                 viewbox-height: 12;
                 commands: "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5";
-                stroke: Theme.bg;
+                stroke: Theme.accent-foreground;
                 stroke-width: 2px;
                 fill: transparent;
             }
@@ -291,7 +291,7 @@ component AdapterChoice inherits Rectangle {
     callback picked;
     height: 40px;
     opacity: root.locked ? 0.5 : 1;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: root.r.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.r.selected ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
@@ -310,23 +310,23 @@ component AdapterChoice inherits Rectangle {
             width: 16px;
             height: 16px;
             y: (parent.height - self.height) / 2;
-            border-radius: 8px;
+            border-radius: Theme.corner(8px);
             border-width: 1.5px;
-            border-color: root.r.selected ? Theme.accent : Theme.text.with-alpha(0.32);
+            border-color: root.r.selected ? Theme.accent-label : Theme.text.with-alpha(0.32);
             Rectangle {
                 width: 8px;
                 height: 8px;
                 x: 3.25px;
                 y: 3.25px;
-                border-radius: 4px;
-                background: Theme.accent;
+                border-radius: Theme.corner(4px);
+                background: Theme.control-fill;
                 visible: root.r.selected;
             }
         }
         Text {
             text: root.r.address;
             font-size: Theme.fs-13;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             vertical-alignment: center;
         }
@@ -358,9 +358,9 @@ component Card inherits Rectangle {
     in property <string> hint;
     in property <string> eyebrow;
     height: body.preferred-height + 28px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: Theme.text.with-alpha(0.031);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: SettingsState.searching && SettingsState.first-hit == root.sid ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
     accessible-role: groupbox;
     accessible-label: root.title;
@@ -376,13 +376,13 @@ component Card inherits Rectangle {
             if root.eyebrow != "": Text {
                 text: root.eyebrow;
                 font-size: Theme.fs-12;
-                font-weight: 600;
-                color: Theme.accent;
+                font-weight: Theme.w-strong;
+                color: Theme.accent-label;
             }
             Text {
                 text: root.title;
                 font-size: Theme.fs-13;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
                 wrap: word-wrap;
             }
@@ -401,9 +401,9 @@ component Card inherits Rectangle {
 component PairingPanel inherits Rectangle {
     property <bool> wide: root.width > 520px;
     height: lay.preferred-height + 24px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: Theme.text.with-alpha(0.04);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.text.with-alpha(0.071);
 
     lay := VerticalLayout {
@@ -418,8 +418,8 @@ component PairingPanel inherits Rectangle {
                 width: max(160px, DevicesState.pair-qr.width * 1px);
                 height: self.width;
                 y: 0px;
-                border-radius: 8px;
-                background: #ffffff;
+                border-radius: Theme.corner(8px);
+                background: Theme.cover-plate;
                 opacity: DevicesState.pair-expired ? 0.25 : 1;
                 Image {
                     width: 100%;
@@ -441,7 +441,7 @@ component PairingPanel inherits Rectangle {
                     wrap: word-wrap;
                 }
                 Rectangle {
-                    border-radius: 8px;
+                    border-radius: Theme.corner(8px);
                     background: Theme.text.with-alpha(0.063);
                     height: code.preferred-height + 16px;
                     code := Text {
@@ -479,8 +479,8 @@ component PairingPanel inherits Rectangle {
                 Text {
                     text: DevicesState.pair-expired ? @tr("Süre doldu. Yeni bir kod oluştur.") : @tr("Kalan süre: {}", DevicesState.pair-left);
                     font-size: Theme.fs-12;
-                    font-weight: 600;
-                    color: DevicesState.pair-expired ? Theme.danger : Theme.accent;
+                    font-weight: Theme.w-strong;
+                    color: DevicesState.pair-expired ? Theme.danger : Theme.accent-label;
                     wrap: word-wrap;
                 }
             }
@@ -490,8 +490,8 @@ component PairingPanel inherits Rectangle {
             Rectangle {
                 width: max(160px, DevicesState.pair-qr.width * 1px);
                 height: self.width;
-                border-radius: 8px;
-                background: #ffffff;
+                border-radius: Theme.corner(8px);
+                background: Theme.cover-plate;
                 opacity: DevicesState.pair-expired ? 0.25 : 1;
                 Image {
                     width: 100%;
@@ -509,7 +509,7 @@ component PairingPanel inherits Rectangle {
                 wrap: word-wrap;
             }
             Rectangle {
-                border-radius: 8px;
+                border-radius: Theme.corner(8px);
                 background: Theme.text.with-alpha(0.063);
                 height: code2.preferred-height + 16px;
                 code2 := Text {
@@ -547,8 +547,8 @@ component PairingPanel inherits Rectangle {
             Text {
                 text: DevicesState.pair-expired ? @tr("Süre doldu. Yeni bir kod oluştur.") : @tr("Kalan süre: {}", DevicesState.pair-left);
                 font-size: Theme.fs-12;
-                font-weight: 600;
-                color: DevicesState.pair-expired ? Theme.danger : Theme.accent;
+                font-weight: Theme.w-strong;
+                color: DevicesState.pair-expired ? Theme.danger : Theme.accent-label;
                 wrap: word-wrap;
             }
         }
@@ -566,7 +566,7 @@ component RemoteBar inherits VerticalLayout {
         text: root.now;
         font-size: Theme.fs-12;
         color: Theme.text;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         overflow: elide;
         accessible-role: text;
         accessible-label: root.now;
@@ -589,7 +589,7 @@ component DeviceCard inherits Rectangle {
     in property <DeviceRow> d;
     in property <int> index;
     height: col.preferred-height + 20px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: Theme.text.with-alpha(0.04);
     accessible-role: groupbox;
     accessible-label: root.d.label + ", " + root.d.seen;
@@ -609,7 +609,7 @@ component DeviceCard inherits Rectangle {
                 Text {
                     text: root.d.label;
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text;
                     overflow: elide;
                 }
@@ -695,7 +695,7 @@ component HostCard inherits Rectangle {
     in property <HostRow> h;
     in property <int> index;
     height: col.preferred-height + 20px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: Theme.text.with-alpha(0.04);
     accessible-role: groupbox;
     accessible-label: root.h.label + ", " + root.h.status;
@@ -719,15 +719,15 @@ component HostCard inherits Rectangle {
                 Text {
                     text: root.h.label;
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text;
                     overflow: elide;
                 }
                 Text {
                     text: root.h.status;
                     font-size: Theme.fs-12;
-                    font-weight: 600;
-                    color: root.h.level == 4 ? Theme.danger : root.h.level == 3 ? #e6b980 : Theme.text-2;
+                    font-weight: Theme.w-strong;
+                    color: root.h.level == 4 ? Theme.danger : root.h.level == 3 ? Theme.warning : Theme.text-2;
                     wrap: word-wrap;
                 }
                 Text {
@@ -765,7 +765,7 @@ component HostCard inherits Rectangle {
         if root.h.stranded != "": Text {
             text: root.h.stranded;
             font-size: Theme.fs-12;
-            color: #e6b980;
+            color: Theme.warning;
             wrap: word-wrap;
         }
         if root.h.stranded != "" && root.h.discard-confirm: Text {
@@ -892,13 +892,13 @@ export component DevicesSection inherits VerticalLayout {
             if DevicesState.publish-count != "": Text {
                 text: DevicesState.publish-count;
                 font-size: Theme.fs-15;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text;
             }
             Text {
                 text: @tr("Müzik klasörleri");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             for r[i] in DevicesState.roots: CheckRow {
@@ -915,7 +915,7 @@ export component DevicesSection inherits VerticalLayout {
             Text {
                 text: @tr("Listeler");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             for r[i] in DevicesState.playlists: CheckRow {
@@ -931,7 +931,7 @@ export component DevicesSection inherits VerticalLayout {
             Text {
                 text: @tr("Beğeniler");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             CheckRow {
@@ -962,7 +962,7 @@ export component DevicesSection inherits VerticalLayout {
             if DevicesState.devices.length > 0: Text {
                 text: @tr("Eşleşmiş cihazlar");
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-2;
             }
             for d[i] in DevicesState.devices: DeviceCard {
@@ -979,7 +979,7 @@ export component DevicesSection inherits VerticalLayout {
                 Text {
                     text: @tr("Telefon düzenleme geçmişi");
                     font-size: Theme.fs-12;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text-2;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -994,7 +994,7 @@ export component DevicesSection inherits VerticalLayout {
                 Text {
                     text: DevicesState.clear-confirm-text;
                     font-size: Theme.fs-12;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.danger;
                     wrap: word-wrap;
                 }
@@ -1048,9 +1048,9 @@ export component DevicesSection inherits VerticalLayout {
             }
             Rectangle {
                 height: 36px;
-                border-radius: 8px;
+                border-radius: Theme.corner(8px);
                 background: pair-input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
-                border-width: 1px;
+                border-width: Theme.border-w;
                 border-color: pair-input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
                 animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
                 Text {
@@ -1122,8 +1122,8 @@ export component DevicesSection inherits VerticalLayout {
             if DevicesState.connect-message != "": Text {
                 text: DevicesState.connect-message;
                 font-size: Theme.fs-12;
-                font-weight: 600;
-                color: DevicesState.connect-state == 3 ? Theme.danger : DevicesState.connect-state == 2 ? #7fd29a : Theme.accent;
+                font-weight: Theme.w-strong;
+                color: DevicesState.connect-state == 3 ? Theme.danger : DevicesState.connect-state == 2 ? Theme.success : Theme.accent-label;
                 wrap: word-wrap;
             }
         }
@@ -1159,7 +1159,7 @@ export component DeviceApprovalDialog inherits Rectangle {
         triggered => { root.sheet-in = true; }
     }
 
-    background: #00000080;
+    background: Theme.scrim;
     TouchArea { }
 
     FocusScope {
@@ -1178,13 +1178,13 @@ export component DeviceApprovalDialog inherits Rectangle {
             x: Phone.active ? 0px : (root.width - self.width) / 2;
             y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
             animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
-            border-radius: Phone.active ? 28px : Theme.r-panel;
+            border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            drop-shadow-blur: 32px;
-            drop-shadow-offset-y: 12px;
-            drop-shadow-color: #00000099;
+            drop-shadow-blur: Theme.elevation(32px);
+            drop-shadow-offset-y: Theme.offset-y(12px);
+            drop-shadow-color: Theme.shadow-99;
             accessible-role: AccessibleRole.groupbox;
             accessible-label: @tr("Cihaz eşleşmek istiyor");
 
@@ -1196,17 +1196,17 @@ export component DeviceApprovalDialog inherits Rectangle {
                 spacing: Theme.sp-16;
                 Text {
                     text: @tr("Cihaz eşleşmek istiyor");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
                 Text {
                     text: DevicesState.approval-label;
                     font-size: Theme.fs-15;
-                    font-weight: 600;
-                    color: Theme.accent;
+                    font-weight: Theme.w-strong;
+                    color: Theme.accent-label;
                     wrap: word-wrap;
                 }
                 Text {
@@ -1218,7 +1218,7 @@ export component DeviceApprovalDialog inherits Rectangle {
                 if DevicesState.approval-replaces != "": Text {
                     text: @tr("Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver.", DevicesState.approval-replaces);
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.danger;
                     wrap: word-wrap;
                 }
@@ -1239,7 +1239,7 @@ export component DeviceApprovalDialog inherits Rectangle {
                     Text {
                         text: @tr("Çalmayı yönetebilir");
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -1255,7 +1255,7 @@ export component DeviceApprovalDialog inherits Rectangle {
                     Text {
                         text: @tr("Kitaplığı düzenleyebilir (liste silme dahil)");
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -1293,7 +1293,7 @@ export component MigrationDialog inherits Rectangle {
         triggered => { root.sheet-in = true; }
     }
 
-    background: #00000080;
+    background: Theme.scrim;
     TouchArea { }
 
     FocusScope {
@@ -1312,13 +1312,13 @@ export component MigrationDialog inherits Rectangle {
             x: Phone.active ? 0px : (root.width - self.width) / 2;
             y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
             animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
-            border-radius: Phone.active ? 28px : Theme.r-panel;
+            border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            drop-shadow-blur: 32px;
-            drop-shadow-offset-y: 12px;
-            drop-shadow-color: #00000099;
+            drop-shadow-blur: Theme.elevation(32px);
+            drop-shadow-offset-y: Theme.offset-y(12px);
+            drop-shadow-color: Theme.shadow-99;
             accessible-role: AccessibleRole.groupbox;
             accessible-label: @tr("Kitaplığı hesaba taşı");
 
@@ -1330,9 +1330,9 @@ export component MigrationDialog inherits Rectangle {
                 spacing: Theme.sp-12;
                 Text {
                     text: @tr("Kitaplığı hesaba taşı");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -1349,7 +1349,7 @@ export component MigrationDialog inherits Rectangle {
                         Text {
                             text: DevicesState.mig-likes-label;
                             font-size: Theme.fs-13;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -1375,7 +1375,7 @@ export component MigrationDialog inherits Rectangle {
                                         Text {
                                             text: row.name;
                                             font-size: Theme.fs-13;
-                                            font-weight: 600;
+                                            font-weight: Theme.w-strong;
                                             color: Theme.text;
                                             overflow: elide;
                                         }
@@ -1414,8 +1414,8 @@ export component MigrationDialog inherits Rectangle {
                     Text {
                         text: DevicesState.mig-summary;
                         font-size: Theme.fs-13;
-                        font-weight: 600;
-                        color: Theme.accent;
+                        font-weight: Theme.w-strong;
+                        color: Theme.accent-label;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
@@ -1447,14 +1447,14 @@ export component MigrationDialog inherits Rectangle {
                     }
                     if DevicesState.mig-stage == 1: Rectangle {
                         height: 6px;
-                        border-radius: 3px;
+                        border-radius: Theme.corner(3px);
                         background: Theme.text.with-alpha(0.10);
                         Rectangle {
                             x: 0;
                             width: parent.width * max(0, min(DevicesState.mig-percent, 100)) / 100;
                             height: parent.height;
-                            border-radius: 3px;
-                            background: Theme.accent;
+                            border-radius: Theme.corner(3px);
+                            background: Theme.control-fill;
                         }
                     }
                     HorizontalLayout {

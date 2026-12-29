@@ -27,7 +27,7 @@ component NavItem inherits Rectangle {
 
 
     height: 36px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.active ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
@@ -39,8 +39,8 @@ component NavItem inherits Rectangle {
         x: 0px;
         width: 3px;
         height: root.active ? 16px : 0px;
-        border-radius: 1.5px;
-        background: Theme.accent;
+        border-radius: Theme.corner(1.5px);
+        background: Theme.control-fill;
         animate height { duration: Motion.sidebar; easing: Motion.ease; }
     }
 
@@ -60,7 +60,7 @@ component NavItem inherits Rectangle {
         text: root.label;
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
-        font-weight: root.active ? 600 : 400;
+        font-weight: root.active ? Theme.w-strong : Theme.w-text;
         color: root.active ? Theme.text : Theme.text-2;
         vertical-alignment: center;
         overflow: elide;
@@ -82,7 +82,7 @@ component NavItem inherits Rectangle {
 component SectionLabel inherits Text {
     font-family: Theme.font-text;
     font-size: Theme.fs-12;
-    font-weight: 600;
+    font-weight: Theme.w-strong;
     color: Theme.text-3;
 }
 
@@ -107,7 +107,7 @@ component LibraryRowBody inherits Rectangle {
 
 
     height: root.compact || root.dense ? root.thumb + 12px : 64px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
@@ -127,8 +127,8 @@ component LibraryRowBody inherits Rectangle {
         x: 0px;
         width: 3px;
         height: root.active ? root.thumb * 0.5 : 0px;
-        border-radius: 1.5px;
-        background: Theme.accent;
+        border-radius: Theme.corner(1.5px);
+        background: Theme.control-fill;
         opacity: root.active ? 1 : 0;
         animate height { duration: Motion.sidebar; easing: Motion.spring; }
         animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
@@ -147,13 +147,13 @@ component LibraryRowBody inherits Rectangle {
         if root.item.kind == "liked": LikedTile {
             width: 100%;
             height: 100%;
-            border-radius: 4px;
+            border-radius: Theme.corner(4px);
         }
         if root.item.kind != "liked": Rectangle {
-            border-radius: root.item.kind == "artist" ? self.width / 2 : 4px;
+            border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.corner(4px);
             // Hafif modda köşeler görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
             clip: !Theme.lite || root.item.kind == "artist";
-            background: #ffffff12;
+            background: Theme.separator;
             if root.item.art.width == 0: Image {
                 width: 45%;
                 height: 45%;
@@ -186,8 +186,8 @@ component LibraryRowBody inherits Rectangle {
             text: root.item.title;
             font-family: Theme.font-text;
             font-size: Theme.fs-13;
-            font-weight: root.active ? 600 : 400;
-            color: root.active ? Theme.accent : Theme.text;
+            font-weight: root.active ? Theme.w-strong : Theme.w-text;
+            color: root.active ? Theme.accent-label : Theme.text;
             animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;
         }
@@ -206,7 +206,7 @@ component LibraryRowBody inherits Rectangle {
                     width: 12px;
                     height: 12px;
                     source: @image-url("../icons/pin.svg");
-                    colorize: Theme.accent;
+                    colorize: Theme.accent-label;
                     transform-scale: Animations.jelly ? (root.item.pinned ? 1.0 : 0.5) : 1.0;
                     animate transform-scale { duration: Motion.sidebar; easing: Motion.spring; }
                     accessible-role: none;
@@ -292,7 +292,7 @@ component LibraryRow inherits Rectangle {
         y: 6px;
         width: root.width - 16px;
         height: 1px;
-        background: #ffffff14;
+        background: Theme.line-strong;
     }
 
     if root.shifted && Drag.gap == root.index: DropLine {
@@ -378,7 +378,7 @@ export component Sidebar inherits GlassPanel {
             // İşaret kendi renklerindedir (saydam boya görüntüyü değiştirmez); yalnız özel gün
             // parıltısı onu tek renge boyar.
             property <color> holiday-ink: Animations.holiday-glow && !AppState.window-minimized
-                ? #e34d60.mix(Theme.light ? #7a1020 : #ffffff, 0.35 + 0.30 * sin(AppState.ambient-phase / 0.8 * 1rad))
+                ? Theme.holiday.mix(Theme.light ? Theme.holiday-dark : Theme.overlay-text, 0.35 + 0.30 * sin(AppState.ambient-phase / 0.8 * 1rad))
                 : transparent;
             accessible-role: text;
             accessible-label: @tr("Flowy");

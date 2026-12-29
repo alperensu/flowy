@@ -50,7 +50,7 @@ export global LocalFilesState {
 component ScanBar inherits Rectangle {
     in property <float> progress;
     height: 4px;
-    border-radius: 2px;
+    border-radius: Theme.corner(2px);
     background: Theme.text.with-alpha(0.09);
     clip: true;
     accessible-role: none;
@@ -63,8 +63,8 @@ component ScanBar inherits Rectangle {
     }
     Rectangle {
         height: 100%;
-        border-radius: 2px;
-        background: Theme.accent;
+        border-radius: Theme.corner(2px);
+        background: Theme.control-fill;
         x: root.indeterminate ? (root.width + 0.35 * root.width) * root.phase - 0.35 * root.width : 0px;
         width: root.indeterminate ? 0.35 * root.width : root.width * max(0.02, min(1.0, root.progress));
         animate width { duration: Motion.fast; easing: Motion.ease; }
@@ -75,9 +75,9 @@ component RootCard inherits Rectangle {
     in property <LocalRootRow> r;
     in property <int> index;
     height: col.preferred-height + 24px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: Theme.text.with-alpha(0.031);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.text.with-alpha(0.051);
     accessible-role: groupbox;
     accessible-label: root.r.name + ", " + root.r.path;
@@ -97,7 +97,7 @@ component RootCard inherits Rectangle {
                 Text {
                     text: root.r.name;
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text;
                     overflow: elide;
                 }
@@ -111,8 +111,8 @@ component RootCard inherits Rectangle {
             if root.r.state == 1: Text {
                 text: root.r.state-text;
                 font-size: Theme.fs-12;
-                font-weight: 600;
-                color: Theme.accent;
+                font-weight: Theme.w-strong;
+                color: Theme.accent-label;
                 vertical-alignment: center;
                 horizontal-alignment: right;
             }
@@ -121,7 +121,7 @@ component RootCard inherits Rectangle {
         if root.r.state >= 2: Text {
             text: root.r.state-text;
             font-size: Theme.fs-12;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.danger;
             wrap: word-wrap;
         }
@@ -182,9 +182,9 @@ export component LocalFilesSection inherits VerticalLayout {
 
     if SettingsState.shown("local-files", 13): Rectangle {
         height: body.preferred-height + 28px;
-        border-radius: 10px;
+        border-radius: Theme.corner(10px);
         background: Theme.text.with-alpha(0.031);
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: SettingsState.searching && SettingsState.first-hit == "local-files" ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
         accessible-role: groupbox;
         accessible-label: @tr("Yerel dosyalar");
@@ -200,13 +200,13 @@ export component LocalFilesSection inherits VerticalLayout {
                 if SettingsState.searching: Text {
                     text: @tr("Kitaplık");
                     font-size: Theme.fs-12;
-                    font-weight: 600;
-                    color: Theme.accent;
+                    font-weight: Theme.w-strong;
+                    color: Theme.accent-label;
                 }
                 Text {
                     text: @tr("Yerel dosyalar");
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text;
                     wrap: word-wrap;
                 }

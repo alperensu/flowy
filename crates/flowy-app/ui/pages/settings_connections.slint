@@ -76,8 +76,8 @@ component StatusDot inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 10px;
         height: 10px;
-        border-radius: 5px;
-        background: root.level == 2 ? #7fd29a : root.level == 1 ? #e6b980 : root.level == 3 ? Theme.danger : Theme.text.with-alpha(0.251);
+        border-radius: Theme.corner(5px);
+        background: root.level == 2 ? Theme.success : root.level == 1 ? Theme.warning : root.level == 3 ? Theme.danger : Theme.text.with-alpha(0.251);
         animate background { duration: Motion.base; easing: Motion.ease; }
     }
 }
@@ -94,9 +94,9 @@ component SecretField inherits Rectangle {
 
     width: 240px;
     height: 34px;
-    border-radius: 17px;
+    border-radius: Theme.corner(17px);
     background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
@@ -128,9 +128,9 @@ component SecretField inherits Rectangle {
 }
 
 component GroupTitle inherits Text {
-    font-family: Theme.font-display;
-    font-size: Theme.fs-13;
-    font-weight: 600;
+    font-family: Theme.font-heading;
+    font-size: Theme.heading-size(Theme.fs-13);
+    font-weight: Theme.heading-weight(600);
     color: Theme.text-2;
 }
 
@@ -424,9 +424,9 @@ export component ConnectionsSection inherits VerticalLayout {
     }
     if SettingsState.shown("conn-mcp-config", 10) && ConnectionsState.mcp-on: Rectangle {
         height: mcp-snippet.preferred-height + 24px;
-        border-radius: 10px;
+        border-radius: Theme.corner(10px);
         background: Theme.text.with-alpha(0.031);
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.text.with-alpha(0.051);
         mcp-snippet := TextInput {
             x: 16px;

@@ -1,9 +1,9 @@
 //! Renk teması, görünüm ayrıntıları ve yerel takvim.
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, Model, Timer, TimerMode};
 use std::time::Duration;
 
-use crate::{Animations, AppWindow, NowState, Settings, SettingsState};
+use crate::{Animations, AppWindow, NowState, Settings, SettingsState, Theme};
 use flowy_store::Store;
 
 pub(crate) const KEY: &str = "ui.display_prefs";
@@ -15,6 +15,73 @@ pub(crate) enum ThemeMode {
     Dark,
     Light,
     System,
+}
+
+impl ThemeMode {
+    fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Light,
+            2 => Self::System,
+            _ => Self::Dark,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct ThemeChoices {
+    kind: i32,
+    modes: [ThemeMode; 5],
+    poster_from_cover: bool,
+}
+
+impl Default for ThemeChoices {
+    fn default() -> Self {
+        use ThemeMode::{Dark, Light};
+        Self {
+            kind: 0,
+            modes: [Dark, Dark, Light, Light, Light],
+            poster_from_cover: false,
+        }
+    }
+}
+
+fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
+    v.get(key)
+        .and_then(|x| serde_json::from_value(x.clone()).ok())
+        .unwrap_or(d)
+}
+
+impl ThemeChoices {
+    fn lenient(v: &serde_json::Value) -> Self {
+        let mut choices = Self::default();
+        choices.kind = field(v, "kind", choices.kind);
+        choices.poster_from_cover = field(v, "poster_from_cover", choices.poster_from_cover);
+        if let Some(modes) = v.get("modes").and_then(|m| m.as_array()) {
+            for (mode, value) in choices.modes.iter_mut().zip(modes) {
+                if let Ok(saved) = ThemeMode::deserialize(value) {
+                    *mode = saved;
+                }
+            }
+        }
+        choices.normalized()
+    }
+
+    fn normalized(mut self) -> Self {
+        if !(0..=5).contains(&self.kind) {
+            self.kind = 0;
+        }
+        self.modes[1] = ThemeMode::Dark;
+        self
+    }
+
+    fn active_kind(self) -> i32 {
+        if cfg!(feature = "theme-preview") {
+            self.kind
+        } else {
+            0
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Default, Deserialize, Serialize)]
@@ -87,11 +154,6 @@ impl AnimationPrefs {
     }
 
     fn lenient(v: &serde_json::Value) -> Self {
-        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
-            v.get(key)
-                .and_then(|x| serde_json::from_value(x.clone()).ok())
-                .unwrap_or(d)
-        }
         let d = Self::default();
         Self {
             enabled: field(v, "enabled", d.enabled),
@@ -160,7 +222,9 @@ impl AnimationPrefs {
 #[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct DisplayPrefs {
+    // Eski kayıtlardaki tema daima Klasik’in kipidir.
     pub theme: ThemeMode,
+    pub(crate) choices: ThemeChoices,
     pub transition: Transition,
     pub stagger: bool,
     pub ambient: bool,
@@ -177,6 +241,7 @@ impl Default for DisplayPrefs {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
+            choices: ThemeChoices::default(),
             transition: Transition::Slide,
             stagger: true,
             ambient: true,
@@ -201,14 +266,10 @@ impl DisplayPrefs {
     }
 
     fn lenient(v: &serde_json::Value) -> Self {
-        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
-            v.get(key)
-                .and_then(|x| serde_json::from_value(x.clone()).ok())
-                .unwrap_or(d)
-        }
         let d = Self::default();
         Self {
             theme: field(v, "theme", d.theme),
+            choices: ThemeChoices::lenient(&v["choices"]),
             transition: field(v, "transition", d.transition),
             stagger: field(v, "stagger", d.stagger),
             ambient: field(v, "ambient", d.ambient),
@@ -233,6 +294,14 @@ impl DisplayPrefs {
         if !map.keys().all(|k| known.get(k).is_some()) {
             return false;
         }
+        if let Some(choices) = map.get("choices")
+            && !choices.as_object().is_some_and(|m| {
+                m.keys()
+                    .all(|k| matches!(k.as_str(), "kind" | "modes" | "poster_from_cover"))
+            })
+        {
+            return false;
+        }
         if let Some(anim) = map.get("animations") {
             let Some(anim_map) = anim.as_object() else {
                 return false;
@@ -244,18 +313,35 @@ impl DisplayPrefs {
                 return false;
             }
         }
-        serde_json::from_value::<Self>(v.clone())
-            .is_ok_and(|d| d.animations.normalized() == d.animations)
+        serde_json::from_value::<Self>(v.clone()).is_ok_and(|d| {
+            d.animations.normalized() == d.animations && d.choices.normalized() == d.choices
+        })
     }
 
     pub fn from_ui(ui: &AppWindow) -> Self {
         let s = ui.global::<SettingsState>();
+        let mut choices = ThemeChoices {
+            kind: s.get_saved_theme_kind(),
+            poster_from_cover: ui.global::<Theme>().get_poster_from_cover(),
+            modes: s
+                .get_theme_modes()
+                .iter()
+                .map(ThemeMode::from_index)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or_else(|_| ThemeChoices::default().modes),
+        }
+        .normalized();
+        let mode = ThemeMode::from_index(s.get_theme_mode());
+        let mut theme = ThemeMode::from_index(s.get_classic_mode());
+        match choices.active_kind() {
+            0 => theme = mode,
+            2 => (),
+            kind => choices.modes[kind as usize - 1] = mode,
+        }
         Self {
-            theme: match s.get_theme_mode() {
-                1 => ThemeMode::Light,
-                2 => ThemeMode::System,
-                _ => ThemeMode::Dark,
-            },
+            theme,
+            choices,
             transition: match s.get_transition_style() {
                 1 => Transition::Fade,
                 2 => Transition::None,
@@ -276,11 +362,48 @@ impl DisplayPrefs {
         }
     }
 
+    pub(crate) fn mode(self) -> ThemeMode {
+        let kind = self.choices.active_kind();
+        if kind == 0 {
+            self.theme
+        } else {
+            self.choices.modes[kind as usize - 1]
+        }
+    }
+
+    fn apply_theme(self, ui: &AppWindow) {
+        let s = ui.global::<SettingsState>();
+        let kind = self.choices.active_kind();
+        #[cfg(feature = "theme-preview")]
+        crate::theme_fonts::prepare(ui, kind);
+        s.set_saved_theme_kind(self.choices.kind);
+        s.set_classic_mode(self.theme as i32);
+        let modes = self.choices.modes.map(|m| m as i32);
+        if !s.get_theme_modes().iter().eq(modes) {
+            s.set_theme_modes(slint::ModelRc::new(slint::VecModel::from(modes.to_vec())));
+        }
+        let mode = self.mode();
+        s.set_theme_mode(mode as i32);
+        ui.global::<Theme>()
+            .set_poster_from_cover(self.choices.poster_from_cover);
+        ui.global::<Theme>().set_kind(kind);
+        refresh_light(ui);
+    }
+
+    #[cfg(feature = "theme-preview")]
+    pub(crate) fn switch(ui: &AppWindow, kind: i32) -> Self {
+        let mut prefs = Self::from_ui(ui);
+        prefs.choices.kind = kind;
+        prefs.choices = prefs.choices.normalized();
+        prefs.apply_theme(ui);
+        prefs
+    }
+
     pub fn apply(self, ui: &AppWindow) {
         let s = ui.global::<SettingsState>();
         let g = ui.global::<Settings>();
         self.animations.apply(ui);
-        s.set_theme_mode(self.theme as i32);
+        self.apply_theme(ui);
         s.set_transition_style(self.transition as i32);
         s.set_stagger_rows(self.stagger);
         s.set_ambient_background(self.ambient);
@@ -323,7 +446,7 @@ pub fn watch(ui: &AppWindow) -> Timer {
     timer
 }
 
-fn refresh(ui: &AppWindow) {
+fn refresh_light(ui: &AppWindow) {
     let s = ui.global::<SettingsState>();
     let g = ui.global::<Settings>();
     let light = match s.get_theme_mode() {
@@ -334,6 +457,12 @@ fn refresh(ui: &AppWindow) {
     if g.get_light_theme() != light {
         g.set_light_theme(light);
     }
+}
+
+fn refresh(ui: &AppWindow) {
+    refresh_light(ui);
+    let s = ui.global::<SettingsState>();
+    let g = ui.global::<Settings>();
     let effect = if s.get_seasonal_effects() {
         seasonal_effect(local_day)
     } else {
@@ -392,8 +521,516 @@ fn windows_light_theme() -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{AnimationPrefs, DisplayPrefs, KEY, seasonal_effect};
+
+    #[test]
+    fn damaged_or_newer_choices_preserve_valid_fields() {
+        use super::ThemeMode::{Dark, Light, System};
+        for (modes, expected) in [
+            (
+                serde_json::json!(["system"]),
+                [System, Dark, Light, Light, Light],
+            ),
+            (
+                serde_json::json!(["light", "light", "future", "dark", "system", "dark"]),
+                [Light, Dark, Light, Dark, System],
+            ),
+        ] {
+            let data = serde_json::json!({"choices": {"kind": 3, "poster_from_cover": true, "modes": modes}});
+            let choices = DisplayPrefs::lenient(&data).choices;
+            assert_eq!(choices.kind, 3);
+            assert!(choices.poster_from_cover);
+            assert_eq!(choices.modes, expected);
+            assert!(!DisplayPrefs::is_valid_export(&data));
+        }
+        let data = serde_json::json!({"choices": {"kind": "bad", "poster_from_cover": true, "modes": ["light"]}});
+        let choices = DisplayPrefs::lenient(&data).choices;
+        assert_eq!(choices.kind, 0);
+        assert!(choices.poster_from_cover);
+        assert_eq!(choices.modes[0], Light);
+    }
+
+    #[test]
+    fn legacy_and_unknown_theme_keep_classic_mode() {
+        use super::ThemeMode;
+        for kind in [None, Some(-1), Some(6), Some(i32::MAX)] {
+            let mut data = serde_json::json!({"theme": "system", "stagger": false});
+            if let Some(kind) = kind {
+                data["choices"] = serde_json::json!({"kind": kind});
+            }
+            let prefs = DisplayPrefs::lenient(&data);
+            assert_eq!(prefs.choices.kind, 0);
+            assert_eq!(prefs.theme, ThemeMode::System);
+            assert_eq!(prefs.mode(), ThemeMode::System);
+            assert!(!prefs.stagger);
+        }
+    }
+
+    #[cfg(not(feature = "theme-preview"))]
+    #[test]
+    fn stored_unfinished_theme_stays_hidden() {
+        use super::ThemeMode;
+        let prefs = DisplayPrefs::lenient(&serde_json::json!({
+            "theme": "light",
+            "choices": {"kind": 3, "modes": ["dark", "dark", "dark", "dark", "dark"]},
+        }));
+        assert_eq!(prefs.choices.kind, 3);
+        assert_eq!(prefs.choices.active_kind(), 0);
+        assert_eq!(prefs.mode(), ThemeMode::Light);
+    }
+
+    pub(crate) fn test_window() -> crate::AppWindow {
+        use crate::AppWindow;
+        let window = slint::platform::software_renderer::MinimalSoftwareWindow::new(
+            slint::platform::software_renderer::RepaintBufferType::NewBuffer,
+        );
+        struct Platform(std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>);
+        impl slint::platform::Platform for Platform {
+            fn create_window_adapter(
+                &self,
+            ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError>
+            {
+                Ok(self.0.clone())
+            }
+        }
+        slint::platform::set_platform(Box::new(Platform(window))).unwrap();
+        let ui = AppWindow::new().unwrap();
+        slint::select_bundled_translation("tr").unwrap();
+        ui
+    }
+
+    #[test]
+    fn slint_mix_weights_first_color() {
+        use slint::Color;
+        let white = Color::from_rgb_u8(255, 255, 255);
+        let black = Color::from_rgb_u8(0, 0, 0);
+        assert_eq!(white.mix(&black, 0.8).red(), 204);
+        assert_eq!(black.mix(&white, 0.8).red(), 51);
+
+        // Derlenmiş Afiş jetonları: kâğıt beyaza, mürekkep siyaha yakın kalmalı.
+        use crate::{Settings, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        let theme = ui.global::<Theme>();
+        theme.set_kind(4);
+        theme.set_poster_from_cover(true);
+        theme.set_cover_color(black);
+        ui.global::<Settings>().set_light_theme(true);
+        assert_eq!(theme.get_bg().red(), 184);
+        theme.set_cover_color(white);
+        ui.global::<Settings>().set_light_theme(false);
+        assert_eq!(theme.get_bg().red(), 66);
+    }
+
+    #[test]
+    fn accent_and_poster_switch_use_separate_paths() {
+        let page = include_str!("../ui/pages/settings.slint").replace("\r\n", "\n");
+        let choose = page.split("function choose-accent").nth(1).unwrap();
+        let choose = &choose[..choose.find("\n    }").unwrap()];
+        assert!(choose.contains("set-poster-from-cover(index == 0)"));
+        assert!(choose.contains("set-accent(index)"));
+        // Vurgu ayarı (MCP `set_setting` de buradan geçer) kapak seçimine dokunmaz.
+        let controller = include_str!("pages/controller.rs").replace("\r\n", "\n");
+        let accent = controller.split("st.on_set_accent(").nth(1).unwrap();
+        let accent = &accent[..accent.find("st.on_set_text_scale(").unwrap()];
+        assert!(!accent.contains("poster"));
+    }
+
+    #[test]
+    fn theme_switch_keeps_settings_search_in_sync() {
+        use crate::{SettingsState, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        let theme = ui.global::<Theme>();
+        let settings = ui.global::<SettingsState>();
+        for kind in 0..6 {
+            theme.set_kind(kind);
+            for (id, visible) in [
+                ("theme-mode", kind != 2),
+                ("accent", matches!(kind, 0 | 2 | 4)),
+                ("cover-bg", matches!(kind, 0 | 2)),
+                ("cover-round", matches!(kind, 0 | 2)),
+                ("transparency", kind == 0),
+                ("backdrop", kind == 0),
+                ("animations-background", kind == 0),
+            ] {
+                assert_eq!(theme.invoke_setting_visible(id.into()), visible);
+                assert_eq!(settings.invoke_shown(id.into(), 0), visible);
+            }
+        }
+    }
+
+    const KLASIK_KNOWN: &str = "
+        açık bar/track
+        açık control-track/bg
+        açık control-track/bg-2
+        açık control-track/bg-3
+        açık control-track/popup
+        açık control-track/surface
+        açık focus/bg
+        açık focus/bg-2
+        açık focus/bg-3
+        açık focus/popup
+        açık focus/surface
+        koyu bar/track
+        koyu control-track/bg
+        koyu control-track/bg-2
+        koyu control-track/bg-3
+        koyu control-track/popup
+        koyu control-track/surface
+        koyu danger button
+        koyu danger/selected
+        koyu focus/bg
+        koyu focus/bg-2
+        koyu focus/bg-3
+        koyu focus/popup
+        koyu focus/surface
+        koyu lyrics/caption
+        koyu lyrics/current
+        koyu lyrics/live
+        koyu lyrics/past
+        koyu lyrics/secondary
+        koyu mini/artist
+        koyu text-3/pressed
+        koyu text-3/selected
+    ";
+
+    #[test]
+    fn shared_component_contrast() {
+        use crate::{Phone, Settings, Theme};
+        use slint::{Brush, Color, ComponentHandle, Model};
+
+        fn blend(fg: Color, bg: Color) -> Color {
+            let a = f64::from(fg.alpha()) / 255.;
+            let channel = |f: u8, b: u8| (f64::from(f) * a + f64::from(b) * (1. - a)).round() as u8;
+            Color::from_rgb_u8(
+                channel(fg.red(), bg.red()),
+                channel(fg.green(), bg.green()),
+                channel(fg.blue(), bg.blue()),
+            )
+        }
+        fn luminance(c: Color) -> f64 {
+            let linear = |v: u8| {
+                let v = f64::from(v) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue())
+        }
+        fn stops(brush: Brush) -> Vec<Color> {
+            match brush {
+                Brush::LinearGradient(g) => g.stops().map(|s| s.color).collect(),
+                _ => vec![brush.color()],
+            }
+        }
+
+        let ui = test_window();
+        let t = ui.global::<Theme>();
+        let white = Color::from_rgb_u8(255, 255, 255);
+        let black = Color::from_rgb_u8(0, 0, 0);
+        let mut failures = Vec::new();
+        let mut klasik = std::collections::BTreeSet::new();
+        // Kapaktan ya da kullanıcının paletinden gelebilecek vurgu renkleri.
+        let mut accents: Vec<Color> = [
+            [255, 0, 0],
+            [255, 255, 0],
+            [0, 255, 0],
+            [0, 255, 255],
+            [0, 0, 255],
+            [255, 0, 255],
+            [128, 40, 40],
+            [128, 128, 128],
+        ]
+        .iter()
+        .flat_map(|&[r, g, b]| {
+            let (r, g, b) = crate::images::accent_from_rgba(&[r, g, b, 255]);
+            [Color::from_rgb_u8(r, g, b)]
+        })
+        .collect();
+        accents.extend(
+            ui.global::<crate::SettingsState>()
+                .get_accent_palette()
+                .iter(),
+        );
+        for kind in 0..6 {
+            t.set_kind(kind);
+            for light in [false, true] {
+                ui.global::<Settings>().set_light_theme(light);
+                for phone in [false, true] {
+                    ui.global::<Phone>().set_active(phone);
+                    // Sinema vurguyu, Afiş kâğıt ve mürekkebi kapaktan alır.
+                    let sweep = if kind == 2 || kind == 4 {
+                        accents.as_slice()
+                    } else {
+                        &[]
+                    };
+                    for cover in std::iter::once(None).chain(sweep.iter().copied().map(Some)) {
+                        t.set_poster_from_cover(kind == 4 && cover.is_some());
+                        t.set_accent_fallback(cover.is_none());
+                        if let Some(color) = cover {
+                            t.set_cover_color(color);
+                            t.set_source_accent(color);
+                        }
+                        let mut check = |pair: &str, fg: Color, bg: Color, min: f64| {
+                            let a = luminance(blend(fg, bg)) + 0.05;
+                            let b = luminance(bg) + 0.05;
+                            let ratio = a.max(b) / a.min(b);
+                            if ratio < min {
+                                let msg = format!(
+                                    "kind={kind} light={light} phone={phone} cover={cover:?} {pair} {ratio:.2} < {min}"
+                                );
+                                if kind == 0 {
+                                    let mode = if light { "açık" } else { "koyu" };
+                                    klasik.insert(format!("{mode} {pair}"));
+                                    println!("Klasik: {msg}");
+                                } else {
+                                    failures.push(msg);
+                                }
+                            }
+                        };
+                        let bg = t.get_bg();
+                        let text = t.get_text();
+                        let sub = t.get_text_2();
+                        let muted = t.get_text_3();
+                        let accent = t.get_accent_label();
+                        for (name, base) in [
+                            ("bg", bg),
+                            ("bg-2", t.get_bg_2()),
+                            ("bg-3", t.get_bg_3()),
+                            ("surface", t.get_surface()),
+                            ("popup", t.get_popup()),
+                            ("glass", blend(t.get_glass_fill(), bg)),
+                            ("hover", blend(t.get_hover(), bg)),
+                            ("pressed", blend(t.get_pressed(), bg)),
+                            ("selected", blend(t.get_row_selected_bg(), bg)),
+                        ] {
+                            check(&format!("text/{name}"), text, base, 4.5);
+                            check(&format!("text-2/{name}"), sub, base, 4.5);
+                            check(&format!("text-3/{name}"), muted, base, 4.5);
+                            check(&format!("accent-label/{name}"), accent, base, 4.5);
+                            check(&format!("danger/{name}"), t.get_danger(), base, 4.5);
+                            let active = blend(t.get_row_active_bg(), base);
+                            check("row-active/title", t.get_row_active_text(), active, 4.5);
+                            check(
+                                "row-active/artist",
+                                t.get_active_controls().secondary,
+                                active,
+                                4.5,
+                            );
+                            check(
+                                "row-active/icon",
+                                t.get_active_controls().active,
+                                active,
+                                3.,
+                            );
+                        }
+                        for brush in [
+                            t.get_button_idle(),
+                            t.get_button_hover(),
+                            t.get_button_pressed(),
+                        ] {
+                            for color in stops(brush) {
+                                check(
+                                    "secondary button",
+                                    t.get_button_text(),
+                                    blend(color, bg),
+                                    4.5,
+                                );
+                            }
+                        }
+                        check("primary button", bg, text, 4.5);
+                        check("danger button", t.get_on_danger(), t.get_danger(), 4.5);
+                        check(
+                            "swipe",
+                            t.get_on_danger(),
+                            blend(t.get_danger().with_alpha(0.85), bg),
+                            3.,
+                        );
+                        check(
+                            "badge",
+                            t.get_accent_foreground(),
+                            t.get_control_fill(),
+                            4.5,
+                        );
+                        for (name, base) in [
+                            ("bg", bg),
+                            ("bg-2", t.get_bg_2()),
+                            ("bg-3", t.get_bg_3()),
+                            ("surface", t.get_surface()),
+                            ("popup", t.get_popup()),
+                        ] {
+                            // Anahtar ve onay kutusu dolgusu, kaydırıcı izi ve dolgusu.
+                            check(
+                                &format!("control-fill/{name}"),
+                                t.get_control_fill(),
+                                base,
+                                3.,
+                            );
+                            check(
+                                &format!("control-track/{name}"),
+                                t.get_control_track(),
+                                base,
+                                3.,
+                            );
+                            let off = blend(text.with_alpha(0.141), base);
+                            check(&format!("toggle-knob/{name}"), text, off, 3.);
+                            check(&format!("focus/{name}"), t.get_focus_border(), base, 3.);
+                        }
+                        check("QR", black, t.get_cover_plate(), 4.5);
+                        assert_eq!(t.get_cover_plate(), white);
+                        for c in stops(t.get_play_bg()) {
+                            check(
+                                "play",
+                                t.get_play_text(),
+                                if kind == 0 { text } else { c },
+                                3.,
+                            );
+                        }
+                        let bar = t.get_bar_controls();
+                        for color in stops(t.get_bar_bg()) {
+                            let base = blend(color, bg);
+                            check("bar/title", bar.normal, base, 4.5);
+                            check("bar/artist", bar.secondary, base, 4.5);
+                            check("bar/time", t.get_bar_time(), base, 4.5);
+                            check("bar/volume", t.get_bar_volume(), base, 3.);
+                            check("bar/icon", bar.active, base, 3.);
+                            check("bar/progress", t.get_bar_progress(), base, 3.);
+                            check("bar/track", t.get_bar_track(), base, 3.);
+                            check("bar/hover", bar.secondary, blend(bar.hover, base), 3.);
+                            check("bar/pressed", bar.active, blend(bar.pressed, base), 3.);
+                            check("bar/thumb", bar.normal, base, 3.);
+                        }
+                        if phone && kind == 0 {
+                            let base = t.get_source_accent().mix(&bg, 0.4);
+                            check("mini/title", bar.normal, base, 4.5);
+                            check("mini/artist", bar.secondary, base, 4.5);
+                        }
+                        let overlay = t.get_lyrics_overlay();
+                        // Klasik açık temada söz perdesi çizilmez.
+                        let underlay = if kind == 0 && light {
+                            [bg, bg]
+                        } else {
+                            [blend(overlay, white), blend(overlay, black)]
+                        };
+                        for base in [t.get_screen_bg(), underlay[0], underlay[1]] {
+                            let past = t.get_screen_muted();
+                            let past = past.with_alpha(
+                                f32::from(past.alpha()) / 255. * t.get_lyric_past_opacity(),
+                            );
+                            check("lyrics/current", t.get_screen_text(), base, 4.5);
+                            check("lyrics/live", t.get_lyric_hi(), base, 4.5);
+                            check("lyrics/secondary", t.get_screen_text_2(), base, 4.5);
+                            check("lyrics/past", past, base, 4.5);
+                            check("lyrics/caption", t.get_screen_muted(), base, 4.5);
+                        }
+                        assert!(t.get_common_bar_h() >= 72.);
+                        assert!(t.get_cover_overlay().alpha() < 255);
+                        assert!(t.get_cover_shade_cc().alpha() < 255);
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        // Klasik piksel piksel korunur; bilinen eksikleri aynen sabitlenir, yenisi yakalanır.
+        let known: std::collections::BTreeSet<String> = KLASIK_KNOWN
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect();
+        assert_eq!(klasik, known);
+    }
+
+    #[cfg(feature = "theme-preview")]
+    #[test]
+    fn theme_switch_keeps_page_playback_and_independent_modes() {
+        use crate::{AppState, NowState, Page, Settings, SettingsState, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        let prefs = DisplayPrefs::lenient(&serde_json::json!({"theme": "light"}));
+        prefs.apply(&ui);
+        let app = ui.global::<AppState>();
+        app.set_page(Page::Playlist);
+        app.set_route_id("örnek".into());
+        let mut now = app.get_now();
+        now.playing = true;
+        app.set_now(now);
+        app.set_position_ms(42_000);
+        ui.global::<NowState>().set_lyrics_visible(false);
+        let state = ui.global::<SettingsState>();
+        let settings = ui.global::<Settings>();
+        for (kind, light) in [
+            (1, false),
+            (2, false),
+            (3, true),
+            (4, true),
+            (5, true),
+            (0, true),
+        ] {
+            DisplayPrefs::switch(&ui, kind);
+            assert_eq!(ui.global::<Theme>().get_kind(), kind);
+            for owner in [
+                "Commissioner",
+                "Onest",
+                "Exo 2",
+                "Handjet",
+                "Alumni",
+                "Nunito",
+            ] {
+                assert!(state.get_font_notices().contains(owner), "{owner}");
+            }
+            let slots = ui.global::<crate::LayoutSlots>();
+            for slot in [
+                slots.get_zemin(),
+                slots.get_gezinme(),
+                slots.get_kitaplik_sutunu(),
+                slots.get_oynatici(),
+                slots.get_ana_govde(),
+                slots.get_calan_govde(),
+                slots.get_liste_basligi(),
+                slots.get_satir(),
+                slots.get_tel_gezinme(),
+                slots.get_tel_mini(),
+                slots.get_tel_ana(),
+                slots.get_tel_calan(),
+                slots.get_tel_liste_basligi(),
+                slots.get_bos_durum(),
+                slots.get_altin_gorsel(),
+            ] {
+                assert_eq!(slot, 0);
+            }
+            assert_eq!(settings.get_light_theme(), light);
+            if kind == 1 || kind == 2 {
+                state.set_theme_mode(1);
+            }
+            if kind == 3 {
+                state.set_theme_mode(0);
+            }
+            assert!(app.get_now().playing);
+            assert!(app.get_page() == Page::Playlist);
+            assert_eq!(app.get_route_id(), "örnek");
+            assert_eq!(app.get_position_ms(), 42_000);
+            assert!(!ui.global::<NowState>().get_lyrics_visible());
+        }
+        let prefs = DisplayPrefs::switch(&ui, 1);
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        store.set(KEY, &prefs).unwrap();
+        let restored = DisplayPrefs::load(&store);
+        assert_eq!(restored, prefs);
+        restored.apply(&ui);
+        assert!(settings.get_light_theme());
+        DisplayPrefs::switch(&ui, 3);
+        assert!(!settings.get_light_theme());
+        DisplayPrefs::switch(&ui, 2);
+        assert!(!settings.get_light_theme());
+        DisplayPrefs::switch(&ui, 99);
+        assert_eq!(ui.global::<Theme>().get_kind(), 0);
+        assert!(settings.get_light_theme());
+    }
 
     #[test]
     fn animation_options_survive_existing_settings_storage() {

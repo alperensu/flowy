@@ -7493,7 +7493,9 @@ impl PagesCtl {
 
     fn search_settings(&self, q: &str) {
         let Some(ui) = self.ui() else { return };
-        let hits = crate::prefs::search(q);
+        let mut hits = crate::prefs::search(q);
+        let theme = ui.global::<crate::Theme>();
+        hits.retain(|h| theme.invoke_setting_visible(h.id.into()));
         let s = ui.global::<SettingsState>();
         if s.get_query().as_str() != q {
             s.set_query(q.into());
@@ -8476,6 +8478,16 @@ fn wire(ui: &AppWindow) {
     st.set_preset_memory(std::rc::Rc::new(slint::VecModel::from(hints)).into());
     st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
     st.on_transfer_settings(|export| with_pages(|p| p.transfer_settings(export)));
+    #[cfg(feature = "theme-preview")]
+    st.on_select_theme(|kind| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let prefs = crate::display_prefs::DisplayPrefs::switch(&ui, kind);
+                p.search_settings(ui.global::<SettingsState>().get_query().as_str());
+                p.persist(crate::display_prefs::KEY, prefs);
+            }
+        });
+    });
     st.on_display_changed(|| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
@@ -8499,6 +8511,17 @@ fn wire(ui: &AppWindow) {
     });
     st.on_set_cover_bg(|on| with_pages(|p| p.set_cover_bg(on)));
     st.on_set_image_cache(|i| with_pages(|p| p.set_image_cache(ImageCacheSize::from_index(i))));
+    st.on_set_poster_from_cover(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<crate::Theme>().set_poster_from_cover(on);
+                p.persist(
+                    crate::display_prefs::KEY,
+                    crate::display_prefs::DisplayPrefs::from_ui(&ui),
+                );
+            }
+        })
+    });
     st.on_set_accent(|i| {
         with_pages(|p| {
             let value = crate::prefs::accent_setting(i);
@@ -8944,6 +8967,50 @@ mod linked_song_tests {
         assert!(p.song_link_valid(token2));
         p.cancel_song_link();
         assert!(!p.song_link_valid(token2));
+    }
+}
+
+#[cfg(test)]
+mod theme_search_tests {
+    use super::*;
+
+    #[test]
+    fn theme_hidden_rows_leave_settings_search() {
+        let ui = crate::display_prefs::tests::test_window();
+        let mut p = ctl_without_search_route();
+        p.ui = ui.as_weak();
+        let state = ui.global::<SettingsState>();
+        let theme = ui.global::<crate::Theme>();
+        for (query, id) in [
+            ("Vurgu rengi", "accent"),
+            ("Saydamlık efektleri", "transparency"),
+            ("Pencere zemini", "backdrop"),
+            ("Kapak arka planı", "cover-bg"),
+            ("Kapak köşeleri", "cover-round"),
+            ("Arka plan renk akışı", "animations-background"),
+            ("Tema", "theme-mode"),
+        ] {
+            let marker = format!("|{id}|");
+            let mut seen = [false; 2];
+            for kind in 0..6 {
+                theme.set_kind(kind);
+                p.search_settings(query);
+                let visible = theme.invoke_setting_visible(id.into());
+                assert_eq!(
+                    state.get_hits().contains(&marker),
+                    visible,
+                    "{id} kind={kind}"
+                );
+                seen[usize::from(visible)] = true;
+            }
+            // Her satır en az bir temada gizli, en az birinde görünür.
+            assert_eq!(seen, [true, true], "{id}");
+        }
+    }
+
+    fn ctl_without_search_route() -> PagesCtl {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        PagesCtl::new(slint::Weak::default(), tx, PathBuf::new(), 0)
     }
 }
 

@@ -41,13 +41,13 @@ component Metric inherits Rectangle {
     in property <string> amount;
     background: Theme.glass-fill;
     border-color: Theme.glass-border;
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-radius: Theme.r-card;
     min-height: 84px;
     VerticalLayout {
         padding: Theme.sp-12;
         spacing: Theme.sp-4;
-        Text { text: root.amount; font-size: Theme.fs-28; font-weight: 700; color: Theme.text; }
+        Text { text: root.amount; font-size: Theme.fs-28; font-weight: Theme.kind == 0 ? 700 : Theme.w-strong; color: Theme.text; }
         Text { text: root.label; font-size: Theme.fs-13; color: Theme.text-2; wrap: word-wrap; }
     }
 }
@@ -89,7 +89,7 @@ component ShareButton inherits Rectangle {
     Rectangle {
         width: 34px;
         height: 34px;
-        border-radius: 17px;
+        border-radius: Theme.corner(17px);
         background: Theme.hover;
         opacity: touch.has-hover ? 1 : 0;
         animate opacity { duration: touch.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
@@ -118,7 +118,7 @@ component Ranking inherits VerticalLayout {
     spacing: Theme.sp-12;
     HorizontalLayout {
         spacing: Theme.sp-8;
-        Text { text: root.label; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: root.label; color: Theme.text; font-size: Theme.fs-20; font-weight: Theme.kind == 0 ? 650 : Theme.w-strong; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
         if root.shareable && root.rows.length > 0: ShareButton {
             label: @tr("Listeyi kart olarak paylaş");
             clicked => { StatisticsState.share-top-list(StatisticsState.range); }
@@ -157,7 +157,7 @@ export component StatisticsPage inherits Rectangle {
                 text: @tr("İstatistikler");
                 color: Theme.text;
                 font-size: Theme.fs-28;
-                font-weight: 700;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
                 horizontal-stretch: 1;
             }
             if !Phone.active: PillButton {
@@ -244,7 +244,7 @@ export component StatisticsPage inherits Rectangle {
                 }
                 VerticalLayout {
                     spacing: Theme.sp-8;
-                    Text { text: @tr("Dinleme saatleri"); color: Theme.text; font-size: Theme.fs-20; font-weight: 650; }
+                    Text { text: @tr("Dinleme saatleri"); color: Theme.text; font-size: Theme.fs-20; font-weight: Theme.kind == 0 ? 650 : Theme.w-strong; }
                     Text { text: StatisticsState.peak; color: Theme.text-2; font-size: Theme.fs-13; }
                     bars-row := HorizontalLayout {
                         height: 78px;
@@ -254,14 +254,14 @@ export component StatisticsPage inherits Rectangle {
                         for amount[i] in StatisticsState.hours: Rectangle {
                             background: bar-ta.has-hover ? Theme.text.with-alpha(0.14) : Theme.track;
                             animate background { duration: Motion.fast; easing: Motion.ease; }
-                            border-radius: 3px;
+                            border-radius: Theme.corner(3px);
                             bar-ta := TouchArea { }
                             Rectangle {
                                 height: bars-row.bars-ready ? parent.height * amount : 0px;
                                 y: parent.height - self.height;
                                 width: parent.width;
-                                border-radius: 3px;
-                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? #000000 : #ffffff, 0.2) : Theme.accent;
+                                border-radius: Theme.corner(3px);
+                                background: bar-ta.has-hover ? Theme.control-fill.mix(Theme.light ? Theme.overlay : Theme.cover-plate, 0.2) : Theme.control-fill;
                                 animate height { delay: i * Motion.stagger; duration: Motion.base; easing: Motion.spring; }
                                 animate background { duration: Motion.fast; easing: Motion.ease; }
                             }
@@ -290,9 +290,9 @@ export component StatisticsPage inherits Rectangle {
                     if entry.day != "": Text {
                         height: 34px;
                         text: entry.day;
-                        color: Theme.accent;
+                        color: Theme.accent-label;
                         font-size: Theme.fs-15;
-                        font-weight: 650;
+                        font-weight: Theme.kind == 0 ? 650 : Theme.w-strong;
                         vertical-alignment: bottom;
                     }
                     HorizontalLayout {

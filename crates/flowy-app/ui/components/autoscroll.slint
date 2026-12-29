@@ -198,7 +198,7 @@ export component AutoFlickable inherits Flickable {
 export component AutoScrollMarker inherits Rectangle {
     width: 34px;
     height: 34px;
-    border-radius: 17px;
+    border-radius: Theme.corner(17px);
     background: Theme.popup;
     border-width: 1.5px;
     border-color: Theme.glass-border;
@@ -215,7 +215,7 @@ export component AutoScrollMarker inherits Rectangle {
         y: 2px;
         width: 14px;
         height: 14px;
-        colorize: AutoScroll.dir < 0 ? Theme.accent : Theme.text-2;
+        colorize: AutoScroll.dir < 0 ? Theme.accent-label : Theme.text-2;
         animate colorize { duration: Motion.fast; easing: Motion.ease; }
     }
     Rectangle {
@@ -223,7 +223,7 @@ export component AutoScrollMarker inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 4px;
         height: 4px;
-        border-radius: 2px;
+        border-radius: Theme.corner(2px);
         background: Theme.text-2;
     }
     Image {
@@ -232,7 +232,7 @@ export component AutoScrollMarker inherits Rectangle {
         y: parent.height - self.height - 2px;
         width: 14px;
         height: 14px;
-        colorize: AutoScroll.dir > 0 ? Theme.accent : Theme.text-2;
+        colorize: AutoScroll.dir > 0 ? Theme.accent-label : Theme.text-2;
         animate colorize { duration: Motion.fast; easing: Motion.ease; }
     }
 }

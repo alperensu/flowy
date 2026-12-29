@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, LibraryState } from "../state.slint";
 import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos, TextField } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -48,14 +48,14 @@ export component DetailHeader inherits Rectangle {
     // Eylem satırı sarılırsa başlık da onunla büyür.
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
     property <bool> gradient: !Phone.active && DetailState.kind != "artist";
-    background: root.gradient ? @linear-gradient(180deg, (Theme.light ? #ffffff : #000000).mix(DetailState.tint, 0.85) 0%, Theme.bg 100%) : transparent;
+    background: root.gradient ? @linear-gradient(180deg, (!Theme.cover-tint ? Theme.bg : Theme.light ? Theme.cover-plate : Theme.overlay).mix(DetailState.tint, Theme.cover-tint ? 0.85 : 0.97) 0%, Theme.bg 100%) : transparent;
     border-radius: Theme.r-panel;
 
 
     // Genişlik ölçümü için gizli metinler (düğmelerle aynı yazı tipi).
-    probe-shuffle := Text { text: @tr("Karıştır"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
-    probe-dl := Text { text: DetailState.dl-label; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
-    probe-radio := Text { text: @tr("Sanatçı radyosu"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
+    probe-shuffle := Text { text: @tr("Karıştır"); font-size: Theme.fs-13; font-weight: Theme.w-strong; visible: false; accessible-role: none; }
+    probe-dl := Text { text: DetailState.dl-label; font-size: Theme.fs-13; font-weight: Theme.w-strong; visible: false; accessible-role: none; }
+    probe-radio := Text { text: @tr("Sanatçı radyosu"); font-size: Theme.fs-13; font-weight: Theme.w-strong; visible: false; accessible-role: none; }
 
     // Sanatçı sayfası: kenar çubuğu/kartlarla aynı sanatçı menüsü (sağ tık ve ⋯ düğmesi).
     function artist-menu(x: length, y: length, kbd: bool) {
@@ -91,14 +91,14 @@ export component DetailHeader inherits Rectangle {
             Text {
                 text: DetailState.eyebrow;
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: root.gradient ? Theme.text : Theme.text-2;
             }
             Text {
                 text: DetailState.title;
                 font-family: Theme.font-display;
                 font-size: root.compact ? Theme.fs-28 : Theme.fs-40;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 letter-spacing: -0.6px;
                 color: Theme.text;
                 overflow: elide;
@@ -113,7 +113,7 @@ export component DetailHeader inherits Rectangle {
                 Text {
                     text: DetailState.subtitle;
                     font-size: Theme.fs-15;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: root.gradient || (sub-ta.has-hover && DetailState.artist-id != "" && DetailState.kind == "album") ? Theme.text : Theme.text-2;
                     overflow: elide;
                     sub-ta := TouchArea {
@@ -141,7 +141,7 @@ export component DetailHeader inherits Rectangle {
                 Rectangle {
                     height: 24px;
                     width: badge-text.preferred-width + 34px;
-                    border-radius: 12px;
+                    border-radius: Theme.r-card;
                     background: Theme.text.with-alpha(0.08);
                     accessible-role: AccessibleRole.text;
                     accessible-label: @tr("Bu liste zevkini etkilemiyor");
@@ -508,7 +508,7 @@ export component TrackListPage inherits Rectangle {
         compact: root.compact;
     }
 
-    if !Phone.active && DetailState.status == 2: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (!Phone.active && DetailState.status == 2): EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
         title: @tr("Yüklenemedi");
         body: DetailState.message;
@@ -520,13 +520,13 @@ export component TrackListPage inherits Rectangle {
         padding-left: Theme.sp-32;
         padding-right: Theme.sp-32;
         padding-top: Theme.sp-16;
-        DetailHeader {
+        if LayoutSlots.liste-basligi == 0: DetailHeader {
             compact: root.compact;
         }
         if DetailState.local: LocalPlaylistActions {}
         // Boş/yeni liste: öneriler satır içinde (tek dokunuşla eklenir).
         if DetailState.local && EnrichState.status != 0: EnrichPanel {}
-        if !DetailState.local || EnrichState.status != 2: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!DetailState.local || EnrichState.status != 2): EmptyState {
             vertical-stretch: 1;
             icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
             title: root.empty-title;
@@ -555,7 +555,7 @@ export component TrackListPage inherits Rectangle {
         for t[i] in DetailState.tracks: VerticalLayout {
             padding-left: Theme.sp-16;
             padding-right: Theme.sp-16;
-            if i == 0: DetailHeader {
+            if i == 0 && LayoutSlots.liste-basligi == 0: DetailHeader {
                 compact: root.compact;
                 changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }
@@ -604,7 +604,7 @@ export component TrackListPage inherits Rectangle {
                 text: DetailState.source-active && AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
                 clicked => { DetailState.play-all(); }
             }
-            Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: 600; color: Theme.text; overflow: elide; vertical-alignment: center; }
+            Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; vertical-alignment: center; }
         }
     }
 }

@@ -18,7 +18,7 @@ export component PhoneUpdateBanner inherits Rectangle {
         animate opacity { duration: Motion.toasts; easing: root.shown ? Motion.enter : Motion.exit; }
         border-radius: Theme.r-card;
         background: Theme.popup;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
         accessible-role: groupbox;
         accessible-label: PhoneUpdate.message;
@@ -29,8 +29,8 @@ export component PhoneUpdateBanner inherits Rectangle {
             Text {
                 text: PhoneUpdate.message;
                 font-size: Theme.fs-13;
-                font-weight: 600;
-                color: PhoneUpdate.phase == 7 ? Theme.accent : Theme.text;
+                font-weight: Theme.w-strong;
+                color: PhoneUpdate.phase == 7 ? Theme.accent-label : Theme.text;
                 wrap: word-wrap;
             }
             // Notlar en çok 3 satır görünür (satır sonları korunur, fazlası "…" ile kesilir).
@@ -50,13 +50,13 @@ export component PhoneUpdateBanner inherits Rectangle {
             }
             if PhoneUpdate.phase == 4: Rectangle {
                 height: 6px;
-                border-radius: 3px;
+                border-radius: Theme.corner(3px);
                 background: Theme.text.with-alpha(0.1);
                 Rectangle {
                     x: 0px;
                     width: parent.width * max(0, min(PhoneUpdate.percent, 100)) / 100;
-                    border-radius: 3px;
-                    background: Theme.accent;
+                    border-radius: Theme.corner(3px);
+                    background: Theme.control-fill;
                     animate width { duration: Motion.quick(Motion.buttons); }
                 }
             }

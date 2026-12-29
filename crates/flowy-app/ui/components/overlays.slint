@@ -31,7 +31,7 @@ component MenuItemRow inherits Rectangle {
     callback focused;
     // Telefon: dokunma hedefi en az 48 dp.
     height: Phone.active ? 52px : 40px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
     animate background { duration: Phone.active ? Motion.quick(Motion.menus) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
@@ -74,7 +74,7 @@ component MenuItemRow inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 16px;
         height: 16px;
-        colorize: root.entry.active && root.enabled ? Theme.accent : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3));
+        colorize: root.entry.active && root.enabled ? Theme.accent-label : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3));
         source: root.entry.icon == "list-plus" ? @image-url("../icons/list-plus.svg")
             : root.entry.icon == "skip-forward" ? @image-url("../icons/skip-forward.svg")
             : root.entry.icon == "plus" ? @image-url("../icons/plus.svg")
@@ -209,13 +209,13 @@ component MenuPanel inherits JellyPopup {
     callback open-sub-key(int, MenuEntry, length);
     callback close-sub-key();
 
-    border-radius: 12px;
+    border-radius: Theme.r-card;
     background: Theme.popup;
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.glass-border;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-color: #00000080;
+    drop-shadow-blur: Theme.elevation(24px);
+    drop-shadow-offset-y: Theme.offset-y(8px);
+    drop-shadow-color: Theme.shadow-80;
     // Açılış: hafif büyüyerek belirir (hareket kapalıyken anında).
 
 
@@ -281,7 +281,7 @@ component MenuPanel inherits JellyPopup {
                 height: 30px;
                 text: root.title;
                 font-size: Theme.fs-12;
-                font-weight: 600;
+                font-weight: Theme.w-strong;
                 color: Theme.text-3;
                 vertical-alignment: center;
                 overflow: elide;
@@ -334,7 +334,7 @@ component PhoneMenuSheet inherits BottomSheet {
         width: parent.width - 40px;
         text: MenuState.title;
         font-size: Theme.fs-13;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text-3;
         vertical-alignment: center;
         overflow: elide;
@@ -358,7 +358,7 @@ component PhoneMenuSheet inherits BottomSheet {
             width: parent.width - 64px;
             text: root.sub-title;
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -561,7 +561,7 @@ component DialogRowItem inherits Rectangle {
         vertical-alignment: bottom;
         height: parent.height - 6px;
         font-size: Theme.fs-12;
-        font-weight: 600;
+        font-weight: Theme.w-strong;
         color: Theme.text-3;
     }
     if !root.item.header: HorizontalLayout {
@@ -573,23 +573,23 @@ component DialogRowItem inherits Rectangle {
             Rectangle {
                 width: 18px;
                 height: 18px;
-                border-radius: root.single ? 9px : 4px;
-                border-width: 1px;
-                border-color: root.item.checked ? Theme.accent : Theme.glass-border;
-                background: root.item.checked && !root.single ? Theme.accent : transparent;
+                border-radius: root.single ? 9px : Theme.corner(4px);
+                border-width: Theme.border-w;
+                border-color: root.item.checked ? Theme.accent-label : Theme.glass-border;
+                background: root.item.checked && !root.single ? Theme.control-fill : transparent;
                 animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                 if root.single: Rectangle {
                     width: 8px;
                     height: 8px;
-                    border-radius: 4px;
-                    background: Theme.accent;
+                    border-radius: Theme.corner(4px);
+                    background: Theme.control-fill;
                     opacity: root.item.checked ? 1 : 0;
                     visible: self.opacity > 0.01;
                     animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                 }
                 if !root.single: Text {
                     text: "✓";
-                    color: Theme.bg;
+                    color: Theme.accent-foreground;
                     font-size: Theme.fs-13;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -643,7 +643,7 @@ export component Dialog inherits Rectangle {
     property <length> room: root.height - Keyboard.height - Keyboard.top-inset;
     property <bool> tight: Phone.active && Keyboard.height > 0px && root.room < 260px;
     property <bool> cramped: root.tight && root.room < 160px;
-    background: root.shown ? #00000080 : #00000000;
+    background: root.shown ? Theme.scrim : transparent;
     animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
         clicked => { DialogState.cancel(); }
@@ -688,13 +688,13 @@ export component Dialog inherits Rectangle {
             y: Phone.active
                 ? root.height - self.height - Keyboard.height + root.sink + root.slide
                 : (root.height - self.height) / 2 + self.offset-y;
-            border-radius: Phone.active ? 28px : Theme.r-panel;
+            border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            drop-shadow-blur: 32px;
-            drop-shadow-offset-y: 12px;
-            drop-shadow-color: #00000099;
+            drop-shadow-blur: Theme.elevation(32px);
+            drop-shadow-offset-y: Theme.offset-y(12px);
+            drop-shadow-color: Theme.shadow-99;
 
             TouchArea { }
 
@@ -710,15 +710,15 @@ export component Dialog inherits Rectangle {
                     Rectangle {
                         width: 32px;
                         height: 4px;
-                        border-radius: 2px;
+                        border-radius: Theme.corner(2px);
                         background: Theme.text.with-alpha(0.3);
                     }
                 }
                 if !root.cramped: Text {
                     text: DialogState.title;
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -753,14 +753,14 @@ export component Dialog inherits Rectangle {
                             Rectangle {
                                 width: 18px;
                                 height: 18px;
-                                border-radius: 4px;
-                                border-width: 1px;
-                                border-color: DialogState.checked ? Theme.accent : Theme.glass-border;
-                                background: DialogState.checked ? Theme.accent : transparent;
+                                border-radius: Theme.corner(4px);
+                                border-width: Theme.border-w;
+                                border-color: DialogState.checked ? Theme.accent-label : Theme.glass-border;
+                                background: DialogState.checked ? Theme.control-fill : transparent;
                                 animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
                                 Text {
                                     text: "✓";
-                                    color: Theme.bg;
+                                    color: Theme.accent-foreground;
                                     font-size: Theme.fs-13;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -787,7 +787,7 @@ export component Dialog inherits Rectangle {
                 if DialogState.link-label != "": Text {
                     text: DialogState.link-label;
                     font-size: Theme.fs-13;
-                    color: Theme.accent;
+                    color: Theme.accent-label;
                     accessible-role: button;
                     accessible-label: DialogState.link-label;
                     accessible-action-default => { DialogState.link(); }
@@ -810,7 +810,7 @@ export component Dialog inherits Rectangle {
                     spacing: 2px;
                     for s in DialogState.suggestions: Rectangle {
                         height: 30px;
-                        border-radius: 8px;
+                        border-radius: Theme.corner(8px);
                         background: sug-ta.pressed ? Theme.pressed : sug-ta.has-hover ? Theme.hover : transparent;
                         animate background { duration: Motion.fast; easing: Motion.ease; }
                         accessible-role: button;
@@ -884,10 +884,10 @@ component FeedbackTextArea inherits FocusScope {
     }
 
     Rectangle {
-        border-radius: 14px;
-        background: input.has-focus ? #ffffff1a : #ffffff10;
-        border-width: 1px;
-        border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+        border-radius: Theme.corner(14px);
+        background: input.has-focus ? Theme.option-pressed : Theme.option-bg;
+        border-width: Theme.border-w;
+        border-color: input.has-focus ? Theme.focus-border : Theme.glass-border;
         animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
     }
 
@@ -924,7 +924,7 @@ component FeedbackTextArea inherits FocusScope {
             text <=> root.text;
             font-size: Theme.fs-15;
             color: Theme.text;
-            selection-background-color: #ff8a7266;
+            selection-background-color: Theme.input-selection;
             selection-foreground-color: Theme.text;
             wrap: word-wrap;
             single-line: false;
@@ -966,7 +966,7 @@ export component FeedbackDialog inherits Rectangle {
         triggered => { root.sheet-in = true; }
     }
 
-    background: #00000080;
+    background: Theme.scrim;
     TouchArea {
         clicked => { FeedbackState.cancel(); }
     }
@@ -985,13 +985,13 @@ export component FeedbackDialog inherits Rectangle {
             height: Phone.active ? min(col.preferred-height + root.tail, root.height - Keyboard.top-inset - Keyboard.height + root.sink) : col.preferred-height;
             x: Phone.active ? 0px : (root.width - self.width) / 2;
             y: Phone.active ? root.height - self.height - Keyboard.height + root.sink + root.slide : (root.height - self.height) / 2;
-            border-radius: Phone.active ? 28px : Theme.r-panel;
+            border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            drop-shadow-blur: 32px;
-            drop-shadow-offset-y: 12px;
-            drop-shadow-color: #00000099;
+            drop-shadow-blur: Theme.elevation(32px);
+            drop-shadow-offset-y: Theme.offset-y(12px);
+            drop-shadow-color: Theme.shadow-99;
 
             TouchArea { }
 
@@ -1004,9 +1004,9 @@ export component FeedbackDialog inherits Rectangle {
                 spacing: Theme.sp-16;
                 Text {
                     text: FeedbackState.prompt ? @tr("Flowy deneyimin nasıl?") : @tr("Geri bildirim gönder");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-20;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-20);
+                    font-weight: Theme.heading-weight(600);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -1025,7 +1025,7 @@ export component FeedbackDialog inherits Rectangle {
                             font-size: 30px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
-                            color: i < FeedbackState.rating ? Theme.accent : (star-ta.has-hover ? Theme.text-2 : Theme.text-3);
+                            color: i < FeedbackState.rating ? Theme.accent-label : (star-ta.has-hover ? Theme.text-2 : Theme.text-3);
                             animate color { duration: Motion.fast; easing: Motion.ease; }
                         }
                         star-ta := TouchArea {
@@ -1078,7 +1078,7 @@ export component FeedbackDialog inherits Rectangle {
                         color: FeedbackState.text-points >= FeedbackState.text-max
                             ? Theme.danger
                             : FeedbackState.text-points >= FeedbackState.text-max * 0.9
-                                ? #ffb454
+                                ? Theme.notice
                                 : Theme.text-3;
                         accessible-label: @tr("Karakter sayacı: ") + FeedbackState.text-points + " / " + FeedbackState.text-max;
                     }

@@ -37,7 +37,7 @@ component SaveRowView inherits Rectangle {
             width: 56px;
             height: 56px;
             y: (parent.height - self.height) / 2;
-            border-radius: 8px;
+            border-radius: Theme.corner(8px);
             clip: true;
             background: root.item.kind == 0 ? @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%) : Theme.text.with-alpha(0.08);
             // Kapak varsa tüm kareyi kaplar; yoksa (ya da yüklenene dek) liste simgesi.
@@ -53,7 +53,7 @@ component SaveRowView inherits Rectangle {
                 width: 26px;
                 height: 26px;
                 source: root.item.kind == 0 ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/list-music.svg");
-                colorize: root.item.kind == 0 ? #ffffff : Theme.text-3;
+                colorize: root.item.kind == 0 ? Theme.cover-plate : Theme.text-3;
             }
         }
         VerticalLayout {
@@ -104,7 +104,7 @@ export component SaveSheetLayer inherits BottomSheet {
             width: parent.width - 40px - new-label.preferred-width - 12px;
             text: @tr("Kaydedildiği çalma listesi");
             font-size: Theme.fs-17;
-            font-weight: 700;
+            font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -114,7 +114,7 @@ export component SaveSheetLayer inherits BottomSheet {
             width: new-label.preferred-width + 24px;
             height: 48px;
             y: (parent.height - self.height) / 2;
-            border-radius: 24px;
+            border-radius: Theme.corner(24px);
             background: new-ta.pressed ? Theme.pressed : transparent;
             accessible-role: button;
             accessible-label: new-label.text;
@@ -122,8 +122,8 @@ export component SaveSheetLayer inherits BottomSheet {
             new-label := Text {
                 text: @tr("Yeni çalma listesi");
                 font-size: Theme.fs-15;
-                font-weight: 600;
-                color: Theme.accent;
+                font-weight: Theme.w-strong;
+                color: Theme.accent-label;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -174,7 +174,7 @@ export component OptionSheetLayer inherits BottomSheet {
         width: parent.width - 40px;
         text: OptionSheet.title;
         font-size: Theme.fs-20;
-        font-weight: 700;
+        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;
@@ -209,8 +209,8 @@ export component OptionSheetLayer inherits BottomSheet {
                     width: parent.width - 80px;
                     text: o;
                     font-size: Theme.fs-17;
-                    font-weight: orow.chosen ? 600 : 400;
-                    color: orow.chosen ? Theme.accent : Theme.text;
+                    font-weight: orow.chosen ? Theme.w-strong : Theme.w-text;
+                    color: orow.chosen ? Theme.accent-label : Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -220,7 +220,7 @@ export component OptionSheetLayer inherits BottomSheet {
                     width: 22px;
                     height: 22px;
                     source: @image-url("../icons/check.svg");
-                    colorize: Theme.accent;
+                    colorize: Theme.accent-label;
                 }
                 o-ta := TouchArea { clicked => { OptionSheet.pick(i); } }
             }

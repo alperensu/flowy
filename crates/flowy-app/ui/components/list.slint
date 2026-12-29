@@ -28,7 +28,7 @@ export component ListRow inherits Rectangle {
         if root.show-cover: Rectangle {
             width: 36px;
             height: 36px;
-            border-radius: 6px;
+            border-radius: Theme.corner(6px);
             clip: !Theme.lite;
             background: Theme.text.with-alpha(0.051);
             Image {
@@ -48,8 +48,8 @@ export component ListRow inherits Rectangle {
                 text: root.title;
                 font-family: Theme.font-text;
                 font-size: Theme.fs-13;
-                font-weight: root.active ? 600 : 400;
-                color: root.active ? Theme.accent : Theme.text;
+                font-weight: root.active ? Theme.w-strong : Theme.w-text;
+                color: root.active ? Theme.accent-label : Theme.text;
                 animate color { duration: Motion.fast; easing: Motion.ease; }
                 overflow: elide;
             }

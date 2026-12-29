@@ -11,7 +11,7 @@ component PaletteRow inherits Rectangle {
     callback hovered;
     callback pressed;
     height: 48px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.selected ? Theme.pressed : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
@@ -33,7 +33,7 @@ component PaletteRow inherits Rectangle {
             width: 36px;
             height: 36px;
             y: (parent.height - self.height) / 2;
-            border-radius: root.item.kind == "Sanatçı" ? 18px : 6px;
+            border-radius: root.item.kind == "Sanatçı" ? 18px : Theme.corner(6px);
             clip: !Theme.lite || root.item.kind == "Sanatçı";
             background: Theme.text.with-alpha(0.051);
             Image {
@@ -47,7 +47,7 @@ component PaletteRow inherits Rectangle {
                 source: @image-url("../icons/import.svg");
                 width: 18px;
                 height: 18px;
-                colorize: Theme.accent;
+                colorize: Theme.accent-label;
             }
         }
         VerticalLayout {
@@ -58,7 +58,7 @@ component PaletteRow inherits Rectangle {
             Text {
                 text: root.item.title;
                 font-size: Theme.fs-13;
-                font-weight: root.selected ? 600 : 400;
+                font-weight: root.selected ? Theme.w-strong : Theme.w-text;
                 color: Theme.text;
                 overflow: elide;
             }
@@ -75,8 +75,8 @@ component PaletteRow inherits Rectangle {
         x: 0;
         width: 2px;
         height: root.height - 16px;
-        border-radius: 1px;
-        background: Theme.accent;
+        border-radius: Theme.corner(1px);
+        background: Theme.control-fill;
         opacity: root.selected ? 1 : 0;
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
     }
@@ -93,7 +93,7 @@ export component QuickSearch inherits Rectangle {
     // Arka plan karartma solarak gelir; dışarı tıklayınca kapanır.
     property <bool> shown: false;
     init => { root.shown = true; }
-    background: root.shown ? #0000007a : #00000000;
+    background: root.shown ? Theme.quick-scrim : transparent;
     animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
         clicked => { PaletteState.close(); }
@@ -174,7 +174,7 @@ export component QuickSearch inherits Rectangle {
                             height: 28px;
                             text: it.kind == "Şarkı" ? @tr("Şarkılar") : it.kind == "Sanatçı" ? @tr("Sanatçılar") : it.kind == "Albüm" ? @tr("Albümler") : it.kind == "Liste" ? @tr("Listeler") : it.kind == "Aktar" ? @tr("Çalma listesi aktar") : it.kind;
                             font-size: Theme.fs-12;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                             color: Theme.text-3;
                             vertical-alignment: bottom;
                             }

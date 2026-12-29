@@ -1,6 +1,6 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
-import { Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
+import { LayoutSlots, Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
 import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, SaveSheet, OptionSheet } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -54,7 +54,7 @@ import { CardSheet, CardSheetOverlay, CardLook } from "components/card_sheet.sli
 export { CardCanvas, CardRuler, CanvasItem } from "components/card_canvas.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, ImportState, ImportRow, ImportCandidate }
-export { AutoScroll, Drag, Animations }
+export { AutoScroll, Drag, Animations, LayoutSlots }
 export { Phone }
 export { SaveSheet, OptionSheet, PlaylistPicker }
 export { StatisticsState, StatisticRow, HistoryRow, StoryState }
@@ -74,9 +74,10 @@ export component AppWindow inherits Window {
     preferred-height: 800px;
     min-width: 640px;
     min-height: 600px;
-    background: Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
+    background: Theme.kind == 0 && Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
     default-font-size: Theme.fs-13;
+    default-font-weight: Theme.kind == 0 ? 0 : Theme.w-text;
     icon: @image-url("brand/flowy-icon-256.png");
 
     property <bool> palette-is-light: Settings.light-theme;
@@ -120,7 +121,7 @@ export component AppWindow inherits Window {
     property <length> inset: root.phone ? 0px : Theme.sp-12;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : 72px;
+    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : Theme.common-bar-h + Theme.bar-gap;
     property <length> side-w: root.phone ? 0px : root.width < 880px ? 72px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
@@ -573,7 +574,7 @@ export component AppWindow inherits Window {
         }
     
         // Açık konum: pencerenin düzen kısıtlarına katılmasın (yoksa pencere boyutu kilitlenir).
-        Background {
+        if LayoutSlots.zemin == 0: Background {
             x: 0;
             y: 0;
             width: root.width;
@@ -609,7 +610,7 @@ export component AppWindow inherits Window {
 
             slot-home := PageSlot {
                 active: router.page == Page.home;
-                if slot-home.visible: HomePage {
+                if slot-home.visible && (root.phone ? LayoutSlots.tel-ana : LayoutSlots.ana-govde) == 0: HomePage {
                     width: 100%;
                     height: 100%;
                 }
@@ -651,7 +652,7 @@ export component AppWindow inherits Window {
             }
             slot-now := PageSlot {
                 active: router.page == Page.now-playing;
-                if slot-now.visible: NowPlayingPage {
+                if slot-now.visible && LayoutSlots.calan-govde == 0: NowPlayingPage {
                     width: 100%;
                     height: 100%;
                 }
@@ -682,7 +683,7 @@ export component AppWindow inherits Window {
             y: root.top-y + 6px;
             width: nav.width;
             height: nav.height;
-            border-radius: self.height / 2;
+            border-radius: Theme.button-radius(self.height);
             background: Theme.popup;
             opacity: AppState.can-go-back || AppState.can-go-forward ? 1 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -690,7 +691,7 @@ export component AppWindow inherits Window {
         }
 
         sidebar := Sidebar {
-            visible: !NowState.fullscreen && !root.phone;
+            visible: !NowState.fullscreen && !root.phone && (router.page == Page.home ? LayoutSlots.gezinme : LayoutSlots.kitaplik-sutunu) == 0;
             x: root.inset;
             y: root.top-y;
             width: root.side-w;
@@ -704,7 +705,7 @@ export component AppWindow inherits Window {
             width: tip-label.preferred-width + 24px;
             height: 36px;
             border-radius: Theme.r-card;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
             background: Theme.popup;
             tip-label := Text { text: AppState.sidebar-tip; color: Theme.text; font-size: Theme.fs-13; }
@@ -754,13 +755,13 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 HorizontalLayout {
-                    Text { text: @tr("Cihazlar"); font-size: Theme.fs-20; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: @tr("Cihazlar"); font-size: Theme.fs-20; color: Theme.text; font-weight: Theme.w-strong; vertical-alignment: center; horizontal-stretch: 1; }
                     IconButton { icon: @image-url("icons/x.svg"); label: @tr("Kapat"); clicked => { AppState.devices-open = false; } }
                 }
                 // Eşleşmiş Flowy cihazlarına çalma devri (LAN).
                 HandoffSection { }
                 Rectangle { height: 1px; background: Theme.glass-border; }
-                Text { text: @tr("Çıkış aygıtı"); font-family: Theme.font-text; font-size: Theme.fs-15; color: Theme.text; font-weight: 600; }
+                Text { text: @tr("Çıkış aygıtı"); font-family: Theme.font-text; font-size: Theme.fs-15; color: Theme.text; font-weight: Theme.w-strong; }
                 for label[i] in SettingsState.output-options: PillButton {
                     text: label;
                     enabled: !device-stack.cooldown;
@@ -797,13 +798,13 @@ export component AppWindow inherits Window {
                     Rectangle {
                         width: 32px;
                         height: 32px;
-                        border-radius: 16px;
+                        border-radius: Theme.r-panel;
                         background: Theme.accent.with-alpha(0.16);
                         Image {
                             width: 18px;
                             height: 18px;
                             source: AppState.listen-together-host ? @image-url("icons/user-round.svg") : @image-url("icons/audio-lines.svg");
-                            colorize: Theme.accent;
+                            colorize: Theme.control-fill;
                             accessible-role: none;
                         }
                     }
@@ -816,7 +817,7 @@ export component AppWindow inherits Window {
                         text: AppState.listen-together;
                         font-family: Theme.font-text;
                         font-size: Theme.fs-13;
-                        font-weight: 600;
+                        font-weight: Theme.w-strong;
                         color: Theme.text;
                         overflow: elide;
                         accessible-role: text;
@@ -872,24 +873,24 @@ export component AppWindow inherits Window {
 
         // Alt gezinme dikeyde altta, yatayda solda ray. Şimdi çalıyor üstüne kayarak açılır
         // (mini çalar ve gezinme altında kalır, çökerken yerine oturur).
-        if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen: PhoneNav {
+        if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 0: PhoneNav {
             x: 0;
             y: root.height - root.safe-bottom - Phone.nav-h;
             width: root.width;
         }
-        if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen: PhoneNav {
+        if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 0: PhoneNav {
             rail: true;
             x: root.safe-left;
             y: root.safe-top;
             width: Phone.rail-w;
             height: root.height - root.safe-top - root.safe-bottom;
         }
-        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track: PhoneMini {
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 0: PhoneMini {
             x: root.content-x + 8px;
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
             width: root.width - root.content-x - root.content-right - 16px;
         }
-        if root.phone && !NowState.fullscreen: PhoneNowHost {
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 0: PhoneNowHost {
             x: 0;
             y: 0;
             width: root.width;
@@ -902,9 +903,9 @@ export component AppWindow inherits Window {
         }
 
         PlayerBar {
-            visible: !NowState.fullscreen && !root.phone;
+            visible: !NowState.fullscreen && !root.phone && LayoutSlots.oynatici == 0;
             x: root.inset;
-            y: root.height - root.bar-h - root.inset;
+            y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             width: root.width - 2 * root.inset;
             narrow: root.narrow;
         }
@@ -916,7 +917,7 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.width;
             height: root.height;
-            bottom-y: root.height - root.bar-h - root.inset;
+            bottom-y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             top-inset: root.safe-top;
             bottom-inset: root.safe-bottom;
         }
@@ -924,9 +925,9 @@ export component AppWindow inherits Window {
         // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.
         if Drag.active && !NowState.fullscreen: DropZone {
             x: root.inset;
-            y: root.height - root.bar-h - root.inset;
+            y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             width: root.width - 2 * root.inset;
-            height: root.bar-h;
+            height: Theme.common-bar-h;
             radius: Theme.r-panel;
             enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
             owner: "player";
@@ -1142,10 +1143,10 @@ export component AppWindow inherits Window {
             height: self.width;
             border-radius: Flight.src-r + (Flight.dst-r - Flight.src-r) * self.t;
             clip: !Theme.lite;
-            background: #000000;
-            drop-shadow-blur: Theme.lite ? 0px : 24px;
-            drop-shadow-offset-y: Theme.lite ? 0px : 8px;
-            drop-shadow-color: #00000060;
+            background: Theme.overlay;
+            drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(24px);
+            drop-shadow-offset-y: Theme.lite ? 0px : Theme.offset-y(8px);
+            drop-shadow-color: Theme.shadow-60;
             accessible-role: none;
             Image {
                 source: Flight.art;
@@ -1187,7 +1188,7 @@ export component AppWindow inherits Window {
             init => { self.shown = true; }
             width: root.width;
             height: root.height;
-            background: self.shown ? #00000080 : #00000000;
+            background: self.shown ? Theme.scrim : transparent;
             animate background { duration: Motion.menus; easing: Motion.ease; }
             TouchArea {
                 clicked => { root.shortcuts-help-open = false; }
@@ -1211,7 +1212,7 @@ export component AppWindow inherits Window {
                     x: (root.width - self.width) / 2 + self.offset-x;
                     y: (root.height - self.height) / 2 + self.offset-y;
                     border-radius: Theme.r-panel;
-                    border-width: 1px;
+                    border-width: Theme.border-w;
                     border-color: Theme.glass-border;
                     background: Theme.bg;
                     accessible-role: groupbox;
@@ -1230,7 +1231,7 @@ export component AppWindow inherits Window {
                             text: @tr("Klavye kısayolları");
                             color: Theme.text;
                             font-size: Theme.fs-20;
-                            font-weight: 600;
+                            font-weight: Theme.w-strong;
                         }
                         for entry[i] in [
                             { keys: "", action: @tr("Temel") },
@@ -1265,14 +1266,14 @@ export component AppWindow inherits Window {
                             { keys: "Alt + Shift + ←/→", action: @tr("Sağ paneli boyutlandır") },
 
                         ]: VerticalLayout {
-                            if entry.keys == "": Text { text: entry.action; font-size: Theme.fs-15; color: Theme.text; font-weight: 600; }
+                            if entry.keys == "": Text { text: entry.action; font-size: Theme.fs-15; color: Theme.text; font-weight: Theme.w-strong; }
                             if entry.keys != "": HorizontalLayout {
                             spacing: Theme.sp-12;
                             Text {
                                 text: entry.keys;
                                 width: 154px;
                                 color: Theme.text;
-                                font-weight: 600;
+                                font-weight: Theme.w-strong;
                             }
                             Text {
                                 text: entry.action;

@@ -1,5 +1,5 @@
 import { AutoFlickable, AutoScroll, ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AppState, CardItem, DetailState, MenuState, OptionSheet, Page, Pages, TrackRow } from "../state.slint";
 import { ActionButton, ArtCard, EmptyState, SkeletonBar, SkeletonCard, TextField, TrackTableRow } from "../components/page_parts.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
@@ -118,13 +118,13 @@ export component FilterChip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Rectangle {
         height: Phone.active ? 36px : 32px;
-        border-radius: self.height / 2;
+        border-radius: Theme.chip-radius(self.height);
         background: root.selected ? Theme.text : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
         animate background { duration: Motion.instant; easing: Motion.ease; }
         label := Text {
             text: root.text;
             font-size: Theme.fs-13;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: root.selected ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -244,7 +244,7 @@ component ReleaseBlock inherits Rectangle {
                     text: root.item.card.title;
                     font-family: Theme.font-display;
                     font-size: root.phone ? Theme.fs-17 : Theme.fs-20;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: Theme.text;
                     overflow: elide;
                     accessible-role: button;
@@ -515,7 +515,7 @@ export component DiscographyPage inherits Rectangle {
             SkeletonBar { x: 128px; y: 36px; width: 120px; height: 10px; }
         }
     }
-    if DiscoState.shown == 0 && DiscoState.status != 0 && !DiscoState.loading-more: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DiscoState.shown == 0 && DiscoState.status != 0 && !DiscoState.loading-more): EmptyState {
         property <bool> cut: DiscoState.page-failed && DiscoState.total > 0;
         y: root.top-h;
         height: root.height - root.top-h;
@@ -549,7 +549,7 @@ export component DiscographyPage inherits Rectangle {
                 width: root.width - 60px - 104px;
                 height: 56px;
                 alignment: center;
-                Text { text: @tr("Diskografi"); font-size: Theme.fs-17; font-weight: 600; color: Theme.text; overflow: elide; }
+                Text { text: @tr("Diskografi"); font-size: Theme.fs-17; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                 Text { text: DetailState.title; font-size: Theme.fs-12; color: Theme.text-2; overflow: elide; }
             }
             RoundButton {
@@ -632,7 +632,7 @@ export component DiscographyPage inherits Rectangle {
                 Text {
                     text: DetailState.title;
                     font-size: Theme.fs-13;
-                    font-weight: 600;
+                    font-weight: Theme.w-strong;
                     color: artist-ta.has-hover ? Theme.text : Theme.text-2;
                     overflow: elide;
                     accessible-role: button;
@@ -647,9 +647,9 @@ export component DiscographyPage inherits Rectangle {
                 }
                 Text {
                     text: @tr("Diskografi");
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-28;
-                    font-weight: 600;
+                    font-family: Theme.font-heading;
+                    font-size: Theme.heading-size(Theme.fs-28);
+                    font-weight: Theme.heading-weight(600);
                     letter-spacing: -0.4px;
                     color: Theme.text;
                     overflow: elide;
@@ -718,9 +718,9 @@ export component ArtistLikedPage inherits Rectangle {
         spacing: 2px;
         Text {
             text: @tr("Beğendiğin parçalar");
-            font-family: Theme.font-display;
+            font-family: Theme.font-heading;
             font-size: root.phone ? Theme.fs-20 : Theme.fs-28;
-            font-weight: 600;
+            font-weight: Theme.heading-weight(600);
             color: Theme.text;
             overflow: elide;
         }
@@ -745,7 +745,6 @@ export component ArtistLikedPage inherits Rectangle {
             y: 60px;
             width: 48px;
             height: 48px;
-            border-radius: 24px;
             glyph: 20px;
             clicked => { DiscoState.play-liked(false); }
         }
@@ -793,7 +792,7 @@ export component ArtistLikedPage inherits Rectangle {
             }
         }
     }
-    if DiscoState.liked-count == 0: EmptyState {
+    if LayoutSlots.bos-durum == 0 && (DiscoState.liked-count == 0): EmptyState {
         y: root.top-h;
         height: root.height - root.top-h;
         icon: @image-url("../icons/heart.svg");

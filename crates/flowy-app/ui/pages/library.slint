@@ -1,6 +1,6 @@
 import { TextField } from "../components/page_parts.slint";
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Animations, Phone } from "../theme.slint";
 import { LibraryState, DownloadsState, DownloadItem, Pages, OptionSheet, AppState, Page } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton, TrackTableRow, TableHeader } from "../components/page_parts.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -21,7 +21,7 @@ component SpotifyImportCard inherits Rectangle {
         Text {
             text: @tr("Spotify açık — listelerini aktar");
             font-size: Theme.fs-15;
-            font-weight: 600;
+            font-weight: Theme.w-strong;
             color: Theme.text;
         }
         Text {
@@ -110,7 +110,7 @@ component DownloadRow inherits Rectangle {
             width: 40px;
             height: 40px;
             y: (parent.height - self.height) / 2;
-            border-radius: root.item.kind == "track" ? 6px : Theme.r-cover-s;
+            border-radius: root.item.kind == "track" ? Theme.corner(6px) : Theme.r-cover-s;
             clip: true;
             background: Theme.text.with-alpha(0.051);
             Image {
@@ -148,7 +148,7 @@ component DownloadRow inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 progress: root.item.state == 1 ? root.item.progress : 0;
                 indeterminate: root.item.state == 1 && root.item.progress <= 0.001;
-                tint: Theme.accent;
+                tint: Theme.accent-label;
                 opacity: root.item.state == 1 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 transform-scale: Animations.jelly ? (root.item.state == 1 ? 1.0 : 0.4) : 1.0;
@@ -160,7 +160,7 @@ component DownloadRow inherits Rectangle {
                 width: 18px;
                 height: 18px;
                 y: (parent.height - self.height) / 2;
-                colorize: Theme.accent;
+                colorize: Theme.accent-label;
                 opacity: root.item.state == 2 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 transform-scale: Animations.jelly ? (root.item.state == 2 ? 1.0 : 0.4) : 1.0;
@@ -414,7 +414,7 @@ export component LibraryPage inherits Rectangle {
                 clip-bottom: offline-lv.absolute-position.y + offline-lv.visible-height;
             }
         }
-        if root.offline-view && LibraryState.offline-status != 1: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (root.offline-view && LibraryState.offline-status != 1): EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/download.svg");
             title: LibraryState.offline-status == 0 ? @tr("Yükleniyor") : @tr("Henüz indirilen yok");
@@ -494,14 +494,14 @@ export component LibraryPage inherits Rectangle {
                 index: i;
             }
         }
-        if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 3: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 3): EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/download.svg");
             title: @tr("Henüz indirilen yok");
             body: @tr("Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin.");
         }
         // Etiketler: çipler (çoklu seçim, VE), altında seçililerin hepsine sahip şarkılar.
-        if !root.offline-view && root.tagview && LibraryState.tag-status == 3: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!root.offline-view && root.tagview && LibraryState.tag-status == 3): EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/tag.svg");
             title: @tr("Henüz etiket yok");
@@ -622,7 +622,7 @@ export component LibraryPage inherits Rectangle {
             items: LibraryState.items;
             dense: LibraryState.density == 2;
         }
-        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 3: EmptyState {
+        if LayoutSlots.bos-durum == 0 && (!root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 3): EmptyState {
             vertical-stretch: 1;
             icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 6 ? @image-url("../icons/monitor.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
             title: LibraryState.in-folder ? @tr("Bu klasör boş") : LibraryState.filter == 6 ? @tr("Henüz bağlı bilgisayar yok") : LibraryState.filter == 2 ? @tr("Henüz sanatçı yok") : @tr("Henüz albüm yok");
