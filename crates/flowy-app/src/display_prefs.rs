@@ -32,6 +32,7 @@ impl ThemeMode {
 pub(crate) struct ThemeChoices {
     kind: i32,
     modes: [ThemeMode; 5],
+    poster_from_cover: bool,
 }
 
 impl Default for ThemeChoices {
@@ -40,6 +41,7 @@ impl Default for ThemeChoices {
         Self {
             kind: 0,
             modes: [Dark, Dark, Light, Light, Light],
+            poster_from_cover: false,
         }
     }
 }
@@ -283,10 +285,10 @@ impl DisplayPrefs {
             return false;
         }
         if let Some(choices) = map.get("choices") {
-            if !choices
-                .as_object()
-                .is_some_and(|m| m.keys().all(|k| matches!(k.as_str(), "kind" | "modes")))
-            {
+            if !choices.as_object().is_some_and(|m| {
+                m.keys()
+                    .all(|k| matches!(k.as_str(), "kind" | "modes" | "poster_from_cover"))
+            }) {
                 return false;
             }
         }
@@ -310,6 +312,7 @@ impl DisplayPrefs {
         let s = ui.global::<SettingsState>();
         let mut choices = ThemeChoices {
             kind: s.get_saved_theme_kind(),
+            poster_from_cover: ui.global::<Theme>().get_poster_from_cover(),
             modes: s
                 .get_theme_modes()
                 .iter()
@@ -369,6 +372,8 @@ impl DisplayPrefs {
         }
         let mode = self.mode();
         s.set_theme_mode(mode as i32);
+        ui.global::<Theme>()
+            .set_poster_from_cover(self.choices.poster_from_cover);
         ui.global::<Theme>().set_kind(kind);
         refresh_light(ui);
     }

@@ -85,9 +85,9 @@ export component ActionButton inherits Rectangle {
     out property <length> natural: row.preferred-width;
     height: 36px;
     min-width: row.preferred-width;
-    border-radius: 18px;
+    border-radius: Theme.corner(18px);
     background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
-    border-width: root.primary ? 0px : 1px;
+    border-width: root.primary ? 0px : Theme.border-w;
     border-color: Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
     animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -165,7 +165,7 @@ export component Chip inherits Rectangle {
     out property <length> natural: label.preferred-width + 28px;
     height: 32px;
     min-width: label.preferred-width + 28px;
-    border-radius: 16px;
+    border-radius: Theme.r-panel;
     background: root.selected ? Theme.text : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
     animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
@@ -228,7 +228,7 @@ export component EmptyState inherits VerticalLayout {
         Rectangle {
             width: 56px;
             height: 56px;
-            border-radius: 28px;
+            border-radius: Theme.corner(28px);
             background: Theme.text.with-alpha(0.051);
             opacity: root.shown ? 1 : 0;
             animate opacity { duration: Motion.base; easing: Motion.enter; }
@@ -242,7 +242,7 @@ export component EmptyState inherits VerticalLayout {
                 width: 100%;
                 height: 100%;
                 border-radius: parent.border-radius;
-                border-width: 1px;
+                border-width: Theme.border-w;
                 border-color: root.brand ? Theme.accent : Theme.text-3;
                 opacity: Motion.ambient ? 0.08 + 0.18 * parent.breath : 0;
             }
@@ -303,7 +303,7 @@ export component SkeletonCard inherits Rectangle {
         Rectangle {
             x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
             width: parent.width * 0.6;
-            background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.059) 50%, #ffffff00 100%);
+            background: @linear-gradient(90deg, Theme.highlight 0%, Theme.text.with-alpha(0.059) 50%, Theme.highlight 100%);
         }
     }
     Rectangle {
@@ -311,7 +311,7 @@ export component SkeletonCard inherits Rectangle {
         y: root.width + 2px;
         width: (root.width - 16px) * 0.8;
         height: 10px;
-        border-radius: 5px;
+        border-radius: Theme.corner(5px);
         background: Theme.text.with-alpha(0.051);
     }
     Rectangle {
@@ -319,7 +319,7 @@ export component SkeletonCard inherits Rectangle {
         y: root.width + 20px;
         width: (root.width - 16px) * 0.5;
         height: 10px;
-        border-radius: 5px;
+        border-radius: Theme.corner(5px);
         background: Theme.text.with-alpha(0.031);
     }
 }
@@ -332,7 +332,7 @@ export component SkeletonBar inherits Rectangle {
     Rectangle {
         x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
         width: parent.width * 0.6;
-        background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.059) 50%, #ffffff00 100%);
+        background: @linear-gradient(90deg, Theme.highlight 0%, Theme.text.with-alpha(0.059) 50%, Theme.highlight 100%);
     }
 }
 
@@ -439,7 +439,7 @@ export component DetailSkeleton inherits VerticalLayout {
         for i in 6: HorizontalLayout {
             height: 36px;
             spacing: Theme.sp-12;
-            SkeletonBar { width: 36px; height: 36px; border-radius: 6px; }
+            SkeletonBar { width: 36px; height: 36px; border-radius: Theme.corner(6px); }
             VerticalLayout {
                 alignment: center;
                 spacing: 8px;
@@ -576,9 +576,9 @@ export component ShelfView inherits VerticalLayout {
             y: 76px;
             width: 32px;
             height: 32px;
-            border-radius: 16px;
+            border-radius: Theme.r-panel;
             background: Theme.popup;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
             opacity: frame.more-left ? 1 : 0;
             visible: self.opacity > 0.01;
@@ -606,9 +606,9 @@ export component ShelfView inherits VerticalLayout {
             y: 76px;
             width: 32px;
             height: 32px;
-            border-radius: 16px;
+            border-radius: Theme.r-panel;
             background: Theme.popup;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
             opacity: frame.more-right ? 1 : 0;
             visible: self.opacity > 0.01;
@@ -759,7 +759,7 @@ export component EqBars inherits Rectangle {
             width: 3px;
             height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
             y: root.height - self.height;
-            border-radius: 1.5px;
+            border-radius: Theme.corner(1.5px);
             background: Theme.accent;
         }
     }
@@ -771,7 +771,7 @@ export component EqBars inherits Rectangle {
             width: 2px;
             height: max(3px, root.height * (0.2 + 0.8 * root.amp * min(1.0, self.v * 1.15)));
             y: root.height - self.height;
-            border-radius: 1px;
+            border-radius: Theme.corner(1px);
             background: Theme.accent;
         }
     }
@@ -848,8 +848,8 @@ component TrackRowBody inherits Rectangle {
     // Satır TouchArea'sı içerikleri kapsar: alt düğmelerin üzerindeyken de üzerine gelinmiş sayılır.
     property <bool> hot: ta.has-hover;
 
-    height: root.phone-detail ? 68px : Theme.row-h;
-    border-radius: Theme.r-cover-s + 2px;
+    height: root.phone-detail && Theme.kind == 0 ? 68px : Theme.row-h;
+    border-radius: Theme.kind == 0 ? Theme.r-cover-s + 2px : Theme.r-row;
     // İlk 8 satır kademeli girer.
     property <bool> entered: root.index >= 8 || Motion.list == 0ms;
     opacity: root.entered ? 1 : 0;
@@ -867,6 +867,7 @@ component TrackRowBody inherits Rectangle {
     property <length> note-x;
     changed note-hot => { if !root.note-hot { root.note-tip-on = false; } }
     background: root.selected ? Theme.accent.transparentize(0.78)
+        : root.playing && Theme.kind != 0 ? Theme.row-active-bg
         : Drag.active ? transparent : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
     animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: list-item;
@@ -1036,7 +1037,7 @@ component TrackRowBody inherits Rectangle {
             width: root.phone-detail ? 54px : 36px;
             height: root.phone-detail ? 54px : 36px;
             y: (parent.height - self.height) / 2;
-            border-radius: 6px;
+            border-radius: Theme.corner(6px);
             clip: !Theme.lite;
             background: Theme.text.with-alpha(0.051);
             // Telefon: kapağı olmayan parça (yerel dosya, Cihazlarımdan) gri kare yerine nota simgesi gösterir.
@@ -1073,7 +1074,7 @@ component TrackRowBody inherits Rectangle {
                     text: root.track.title;
                     font-size: root.phone-detail ? Theme.fs-15 : Theme.fs-13;
                     font-weight: root.playing ? 600 : 400;
-                    color: root.playing ? Theme.accent : Theme.text;
+                    color: root.playing ? Theme.row-active-text : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
                     min-width: 0px;
@@ -1085,7 +1086,7 @@ component TrackRowBody inherits Rectangle {
                     height: 18px;
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
-                    border-radius: 9px;
+                    border-radius: Theme.corner(9px);
                     background: Theme.danger.with-alpha(0.22);
                     gone-text := Text {
                         text: @tr("Kullanılamıyor");
@@ -1101,7 +1102,7 @@ component TrackRowBody inherits Rectangle {
                     width: 16px;
                     height: 16px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: 3px;
+                    border-radius: Theme.corner(3px);
                     background: Theme.text.with-alpha(0.149);
                     horizontal-stretch: 0;
                     Text {
@@ -1347,9 +1348,9 @@ component TrackRowBody inherits Rectangle {
         y: (root.height - self.height) / 2;
         width: min(360px, note-tip-text.preferred-width + 20px);
         height: 26px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: Theme.bg;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
         opacity: root.note-tip-on && root.track.note != "" ? 1 : 0;
         visible: self.opacity > 0.01;
@@ -1377,9 +1378,9 @@ component TrackRowBody inherits Rectangle {
         y: (root.height - self.height) / 2;
         width: tip-text.preferred-width + 20px;
         height: 26px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: Theme.bg;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
         opacity: root.tip-on && root.dimmed ? 1 : 0;
         visible: self.opacity > 0.01;
@@ -1396,7 +1397,7 @@ component TrackRowBody inherits Rectangle {
 
     // Enter/Space çalar, Menü tuşu / Shift+F10 bağlam menüsü, oklar komşu satır, L beğenir.
     kf := KeyFocus {
-        radius: Theme.r-cover-s + 2px;
+        radius: Theme.kind == 0 ? Theme.r-cover-s + 2px : Theme.r-row;
         arrows: true;
         has-menu: true;
         activate => { root.note-press(); Pages.play-row(root.list, root.index, root.track.key); }
@@ -1460,7 +1461,7 @@ export component TrackTableRow inherits Rectangle {
     in property <length> clip-top: -100000px;
     in property <length> clip-bottom: 100000px;
     property <bool> moving: Drag.moving(root.list, root.index, root.selected);
-    height: Phone.active && root.list == "detail" ? 68px : Theme.row-h;
+    height: Phone.active && root.list == "detail" && Theme.kind == 0 ? 68px : Theme.row-h + Theme.row-gap;
 
     if root.reorderable && Drag.shifted(root.list, root.index) && Drag.gap == root.index: DropLine {
         x: Theme.sp-8;
@@ -1477,7 +1478,7 @@ export component TrackTableRow inherits Rectangle {
     Rectangle {
         y: Drag.shifted(root.list, root.index) ? DragGap.size : 0px;
         animate y { duration: Motion.drag; easing: Motion.spring; }
-        height: root.height;
+        height: root.height - Theme.row-gap;
         opacity: root.moving ? 0.4 : 1;
         TrackRowBody {
             width: 100%;
@@ -1530,9 +1531,9 @@ export component TextField inherits Rectangle {
     }
 
     height: 44px;
-    border-radius: 22px;
+    border-radius: Theme.corner(22px);
     background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 

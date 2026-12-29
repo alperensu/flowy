@@ -148,7 +148,7 @@ component PhoneActions inherits Rectangle {
         y: 0px;
         width: 56px;
         height: 56px;
-        border-radius: 28px;
+        border-radius: Theme.corner(28px);
         glyph: 22px;
         playing: ArtistHead.pausable;
         enabled: DetailState.tracks.length > 0 || DetailState.source-active;
@@ -241,7 +241,7 @@ component LatestRelease inherits Rectangle {
             x: parent.width - self.width - 16px;
             width: 44px;
             height: 44px;
-            border-radius: 22px;
+            border-radius: Theme.corner(22px);
             playing: AppState.now.playing && Pages.playing-card-kind == "album" && Pages.playing-card-id == DiscoState.latest.id;
             clicked => { Pages.play-card(DiscoState.latest); }
         }
@@ -362,7 +362,7 @@ component ArtistSkeleton inherits Rectangle {
     }
     SkeletonBar { x: root.edge; y: root.hero-h - 64px; width: min(320px, root.width * 0.6); height: 36px; }
     SkeletonBar { x: root.edge; y: root.hero-h - 12px; width: 180px; height: 12px; }
-    SkeletonBar { x: root.edge; y: root.hero-h + 24px; width: 112px; height: 36px; border-radius: 18px; }
+    SkeletonBar { x: root.edge; y: root.hero-h + 24px; width: 112px; height: 36px; border-radius: Theme.corner(18px); }
     SkeletonBar { x: root.edge; y: root.hero-h + 100px; width: 140px; height: 18px; }
     SkeletonBar { x: root.edge; y: root.hero-h + 134px; width: 96px; height: 96px; }
     SkeletonBar { x: root.edge + 112px; y: root.hero-h + 162px; width: 180px; height: 14px; }
@@ -372,7 +372,7 @@ component ArtistSkeleton inherits Rectangle {
         y: root.hero-h + 264px + i * 56px;
         width: root.width - 2 * root.edge;
         height: 56px;
-        SkeletonBar { x: 0px; y: 8px; width: 40px; height: 40px; border-radius: 6px; }
+        SkeletonBar { x: 0px; y: 8px; width: 40px; height: 40px; border-radius: Theme.corner(6px); }
         SkeletonBar { x: 56px; y: 14px; width: 200px - mod(i, 3) * 34px; height: 11px; }
         SkeletonBar { x: 56px; y: 34px; width: 110px - mod(i, 2) * 26px; height: 9px; }
     }
@@ -728,7 +728,7 @@ export component ArtistPage inherits Rectangle {
         y: 0px;
         width: root.width;
         height: 56px;
-        property <color> plate: root.bar-solid || DetailState.status != 1 ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : #00000052;
+        property <color> plate: root.bar-solid || DetailState.status != 1 ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
         Rectangle {
             opacity: root.bar-solid ? 1 : 0;
             visible: self.opacity > 0.01;

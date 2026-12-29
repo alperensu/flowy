@@ -64,7 +64,7 @@ export component BottomSheet inherits Rectangle {
     }
 
     scrim := Rectangle {
-        background: #000000;
+        background: Theme.overlay;
         property <float> base: root.entered && !root.leaving ? 0.55 : 0.0;
         opacity: self.base * (1 - clamp(root.drag-y / root.panel-h, 0, 1));
         animate opacity { duration: root.dragging ? 0ms : Motion.menus; easing: Motion.ease; }
@@ -84,7 +84,7 @@ export component BottomSheet inherits Rectangle {
         y: root.height - self.height + root.off;
         background: Theme.popup;
         // Üst köşeler yuvarlak, alt kenar ekranın dışında kalır.
-        border-radius: 28px;
+        border-radius: Theme.corner(28px);
         accessible-role: groupbox;
         accessible-label: root.label;
         clip: true;
@@ -101,7 +101,7 @@ export component BottomSheet inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     width: 32px;
                     height: 4px;
-                    border-radius: 2px;
+                    border-radius: Theme.corner(2px);
                     background: Theme.text.with-alpha(0.32);
                 }
                 handle := TouchArea {

@@ -5,14 +5,14 @@ import { Theme, Motion } from "../theme.slint";
 // 0 olur ve dolgu neredeyse opak çizilir.
 export component GlassPanel inherits Rectangle {
     in property <bool> elevated: false;
-    background: Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
-    border-width: 1px;
+    background: Theme.transparency ? Theme.glass-gradient : Theme.glass-fill;
+    border-width: Theme.border-w;
     border-color: Theme.glass-border;
     border-radius: Theme.r-panel;
     backdrop-blur: Theme.blur;
-    drop-shadow-blur: root.elevated ? 32px : 0px;
-    drop-shadow-offset-y: root.elevated ? 12px : 0px;
-    drop-shadow-color: #00000066;
+    drop-shadow-blur: root.elevated ? Theme.elevation(32px) : 0px;
+    drop-shadow-offset-y: root.elevated ? Theme.offset-y(12px) : 0px;
+    drop-shadow-color: Theme.shadow;
 
     // Üst iç parıltı: köşe yarıçapı kadar içeriden başlar, uçlarda söner.
     Rectangle {
@@ -20,7 +20,7 @@ export component GlassPanel inherits Rectangle {
         y: 1px;
         width: root.width - 2 * Theme.r-panel;
         height: 1px;
-        background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.220) 30%, Theme.text.with-alpha(0.220) 70%, #ffffff00 100%);
+        background: @linear-gradient(90deg, Theme.highlight 0%, Theme.text.with-alpha(0.220) 30%, Theme.text.with-alpha(0.220) 70%, Theme.highlight 100%);
         opacity: Theme.transparency ? 1 : 0.5;
     }
 }

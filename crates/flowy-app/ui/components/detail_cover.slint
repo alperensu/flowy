@@ -28,7 +28,7 @@ export component DetailCover inherits Rectangle {
     changed ay => { self.report(); }
     drop-shadow-blur: Theme.lite ? 0px : 24px;
     drop-shadow-offset-y: Theme.lite ? 0px : 8px;
-    drop-shadow-color: #00000060;
+    drop-shadow-color: Theme.shadow-60;
     if DetailState.kind == "liked" && !DetailState.has-art: LikedTile {
         width: 100%;
         height: 100%;

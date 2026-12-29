@@ -534,6 +534,10 @@ impl Shell {
     fn apply_accent(&self) {
         let c = self.prefs.accent_fixed.unwrap_or(self.cover_accent);
         if let Some(ui) = self.ui.upgrade() {
+            let theme = ui.global::<crate::Theme>();
+            theme.set_accent_fallback(self.prefs.accent_fixed.is_none() && c == DEFAULT_ACCENT);
+            let (r, g, b) = self.cover_accent;
+            theme.set_cover_color(slint::Color::from_rgb_u8(r, g, b));
             // Vurgu rengi yeni kapağa akar; hareket kapalıyken ya da pencere küçükken anında.
             let span = std::time::Duration::from_millis(
                 ui.global::<crate::Animations>().get_background_ms().max(0) as u64,

@@ -12,7 +12,7 @@ export component Toggle inherits Rectangle {
     callback toggled(bool);
     width: 40px;
     height: 22px;
-    border-radius: 11px;
+    border-radius: Theme.corner(11px);
     background: root.on ? Theme.accent : Theme.text.with-alpha(0.141);
     animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     accessible-role: switch;
@@ -25,7 +25,7 @@ export component Toggle inherits Rectangle {
         animate x { duration: Motion.controls; easing: Motion.spring; }
         width: 16px;
         height: 16px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: root.on ? Theme.bg : Theme.text;
         animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     }
@@ -66,9 +66,9 @@ export component Row inherits Rectangle {
     animate slide { duration: Motion.list; easing: Motion.spring; }
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 

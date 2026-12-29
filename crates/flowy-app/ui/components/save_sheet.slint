@@ -37,7 +37,7 @@ component SaveRowView inherits Rectangle {
             width: 56px;
             height: 56px;
             y: (parent.height - self.height) / 2;
-            border-radius: 8px;
+            border-radius: Theme.corner(8px);
             clip: true;
             background: root.item.kind == 0 ? @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%) : Theme.text.with-alpha(0.08);
             // Kapak varsa tüm kareyi kaplar; yoksa (ya da yüklenene dek) liste simgesi.
@@ -53,7 +53,7 @@ component SaveRowView inherits Rectangle {
                 width: 26px;
                 height: 26px;
                 source: root.item.kind == 0 ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/list-music.svg");
-                colorize: root.item.kind == 0 ? #ffffff : Theme.text-3;
+                colorize: root.item.kind == 0 ? Theme.overlay-text : Theme.text-3;
             }
         }
         VerticalLayout {
@@ -114,7 +114,7 @@ export component SaveSheetLayer inherits BottomSheet {
             width: new-label.preferred-width + 24px;
             height: 48px;
             y: (parent.height - self.height) / 2;
-            border-radius: 24px;
+            border-radius: Theme.corner(24px);
             background: new-ta.pressed ? Theme.pressed : transparent;
             accessible-role: button;
             accessible-label: new-label.text;

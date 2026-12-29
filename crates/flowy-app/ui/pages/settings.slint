@@ -45,14 +45,14 @@ component PresetCard inherits Rectangle {
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
-    border-radius: 14px;
+    border-radius: Theme.corner(14px);
     background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.text.with-alpha(0.031));
     border-width: root.selected ? 1.5px : 1px;
     border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.text.with-alpha(0.071));
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
-    drop-shadow-blur: root.hot ? 18px : 0px;
-    drop-shadow-offset-y: root.hot ? 6px : 0px;
-    drop-shadow-color: #00000055;
+    drop-shadow-blur: root.hot ? Theme.elevation(18px) : 0px;
+    drop-shadow-offset-y: root.hot ? Theme.offset-y(6px) : 0px;
+    drop-shadow-color: Theme.shadow-55;
     animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.base; easing: Motion.ease; }
     accessible-role: radio-button;
     accessible-label: root.title + ", " + root.desc;
@@ -68,10 +68,10 @@ component PresetCard inherits Rectangle {
         // Önizleme: küçük pencere; zemin, üç çubuk ve bir nokta hazır ayarın havasını gösterir.
         preview := Rectangle {
             height: 58px;
-            border-radius: 9px;
+            border-radius: Theme.corner(9px);
             clip: true;
             background: root.glass ? @linear-gradient(135deg, Theme.accent.with-alpha(0.22) 0%, Theme.text.with-alpha(0.039) 55%, Theme.text.with-alpha(0.020) 100%) : Theme.text.with-alpha(0.039);
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.text.with-alpha(0.063);
 
             if root.level >= 3: Rectangle {
@@ -79,7 +79,7 @@ component PresetCard inherits Rectangle {
                 height: 70px;
                 x: parent.width - 52px + 6px * sin(root.t * root.speed * 0.6 * 1rad);
                 y: -26px;
-                border-radius: 35px;
+                border-radius: Theme.corner(35px);
                 background: @radial-gradient(circle, Theme.accent.with-alpha(0.45) 0%, transparent 70%);
             }
 
@@ -89,7 +89,7 @@ component PresetCard inherits Rectangle {
                 width: 4px;
                 height: 8px + 18px * self.wave;
                 y: parent.height - 12px - self.height;
-                border-radius: 2px;
+                border-radius: Theme.corner(2px);
                 background: root.selected ? Theme.accent : Theme.text-2;
             }
 
@@ -100,12 +100,12 @@ component PresetCard inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 30px;
                 height: 22px;
-                border-radius: 6px;
+                border-radius: Theme.corner(6px);
                 background: root.level == 0 ? Theme.text.with-alpha(0.110) : Theme.text.with-alpha(0.180);
-                border-width: 1px;
+                border-width: Theme.border-w;
                 border-color: Theme.text.with-alpha(0.133);
-                drop-shadow-blur: root.level >= 2 ? 8px : 0px;
-                drop-shadow-color: #00000050;
+                drop-shadow-blur: root.level >= 2 ? Theme.elevation(8px) : 0px;
+                drop-shadow-color: Theme.shadow-50;
             }
         }
 
@@ -125,7 +125,7 @@ component PresetCard inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 8px;
+                border-radius: Theme.corner(8px);
                 border-width: root.selected ? 0px : 1.5px;
                 border-color: Theme.text.with-alpha(0.251);
                 background: root.selected ? Theme.accent : transparent;
@@ -178,7 +178,7 @@ component NavItem inherits Rectangle {
     callback clicked;
     callback step(int);
     height: 36px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: root.selected ? Theme.text.with-alpha(0.078) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
@@ -226,9 +226,9 @@ component WideRow inherits Rectangle {
     animate slide { duration: Motion.base; easing: Motion.spring; }
 
     height: body.preferred-height + 28px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
@@ -278,7 +278,7 @@ component PresetGrid inherits Rectangle {
         width: root.tile-w;
         height: root.tile-h;
         property <bool> on: AudioState.preset-index == i;
-        border-radius: self.height / 2;
+        border-radius: Theme.chip-radius(self.height);
         background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
         animate background { duration: Motion.fast; easing: Motion.ease; }
         accessible-role: button;
@@ -350,7 +350,7 @@ component EqBand inherits Rectangle {
             Rectangle {
                 width: 4px;
                 height: 100%;
-                border-radius: 2px;
+                border-radius: Theme.corner(2px);
                 background: Theme.track;
                 clip: true;
                 // Dolgu: 0 dB çizgisinden değere
@@ -372,10 +372,10 @@ component EqBand inherits Rectangle {
                 y: parent.height * (1 - root.frac) - self.height / 2;
                 width: 14px;
                 height: 14px;
-                border-radius: 7px;
+                border-radius: Theme.corner(7px);
                 background: Theme.text;
-                drop-shadow-blur: 6px;
-                drop-shadow-color: #00000080;
+                drop-shadow-blur: Theme.elevation(6px);
+                drop-shadow-color: Theme.shadow-80;
                 transform-scale: ta.pressed ? 1.25 : (root.hot ? 1.1 : 1.0);
                 animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
@@ -829,7 +829,7 @@ export component SettingsPage inherits Rectangle {
                 spacing: 4px;
                 for id in root.p-ids: Rectangle {
                     height: 72px;
-                    border-radius: 14px;
+                    border-radius: Theme.corner(14px);
                     background: row-ta.pressed ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.047);
                     accessible-role: button;
                     accessible-label: root.p-title(id) + ". " + root.p-desc(id);
@@ -843,7 +843,7 @@ export component SettingsPage inherits Rectangle {
                             Rectangle {
                                 width: 40px;
                                 height: 40px;
-                                border-radius: 12px;
+                                border-radius: Theme.r-card;
                                 background: Theme.accent.with-alpha(0.16);
                                 Image {
                                     source: root.p-icon(id);
@@ -914,7 +914,7 @@ export component SettingsPage inherits Rectangle {
                         y: SettingsState.category * 38px + 9px;
                         width: 3px;
                         height: 18px;
-                        border-radius: 1.5px;
+                        border-radius: Theme.corner(1.5px);
                         background: Theme.accent;
                         opacity: root.searching ? 0 : 1;
                         animate y { duration: Motion.pages; easing: Motion.spring; }
@@ -982,7 +982,7 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.seasonal-effects = v; SettingsState.display-changed(); }
                         }
                     }
-                    if SettingsState.shown("theme-mode", 0): Row {
+                    if Theme.kind != 2 && SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
@@ -993,37 +993,37 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.theme-mode = i; SettingsState.display-changed(); }
                         }
                     }
-                    if SettingsState.shown("accent", 0): Row {
+                    if (Theme.kind == 0 || Theme.kind == 2 || Theme.kind == 4) && SettingsState.shown("accent", 0): Row {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Vurgu rengi");
-                        hint: SettingsState.accent == 0 ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
+                        hint: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
                         // Kapaktan: çok renkli halka.
                         Rectangle {
                             width: 28px;
                             height: 28px;
-                            border-radius: 14px;
+                            border-radius: Theme.corner(14px);
                             transform-scale: Animations.jelly ? (sw0-ta.pressed ? 0.92 : (sw0-ta.has-hover ? 1.08 : 1.0)) : 1.0;
                             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Kapaktan al");
-                            accessible-checked: SettingsState.accent == 0;
+                            accessible-checked: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0);
                             accessible-action-default => { SettingsState.set-accent(0); }
                             Rectangle {
                                 width: 28px;
                                 height: 28px;
-                                border-radius: 14px;
+                                border-radius: Theme.corner(14px);
                                 border-width: 2px;
                                 border-color: Theme.text;
-                                opacity: SettingsState.accent == 0 ? 1 : 0;
-                                transform-scale: Animations.jelly ? (SettingsState.accent == 0 ? 1.0 : 0.7) : 1.0;
+                                opacity: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? 1 : 0;
+                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? 1.0 : 0.7) : 1.0;
                                 animate opacity { duration: Motion.controls; easing: Motion.ease; }
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }
                             Rectangle {
                                 width: 20px;
                                 height: 20px;
-                                border-radius: 10px;
+                                border-radius: Theme.corner(10px);
                                 background: @linear-gradient(135deg, #ff8a72 0%, #d79cc4 50%, #86bfe0 100%);
                                 transform-scale: Animations.jelly ? (sw0-ta.pressed ? 0.84 : 1.0) : 1.0;
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
@@ -1037,31 +1037,31 @@ export component SettingsPage inherits Rectangle {
                                 activate => { SettingsState.set-accent(0); }
                             }
                         }
-                        for c[i] in SettingsState.accent-palette: Rectangle {
+                        for c[i] in (Theme.kind == 4 ? [Theme.spot] : SettingsState.accent-palette): Rectangle {
                             width: 28px;
                             height: 28px;
-                            border-radius: 14px;
+                            border-radius: Theme.corner(14px);
                             transform-scale: Animations.jelly ? (sw-ta.pressed ? 0.92 : (sw-ta.has-hover ? 1.08 : 1.0)) : 1.0;
                             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Renk ") + (i + 1);
-                            accessible-checked: SettingsState.accent == i + 1;
+                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1);
                             accessible-action-default => { SettingsState.set-accent(i + 1); }
                             Rectangle {
                                 width: 28px;
                                 height: 28px;
-                                border-radius: 14px;
+                                border-radius: Theme.corner(14px);
                                 border-width: 2px;
                                 border-color: Theme.text;
-                                opacity: SettingsState.accent == i + 1 ? 1 : 0;
-                                transform-scale: Animations.jelly ? (SettingsState.accent == i + 1 ? 1.0 : 0.7) : 1.0;
+                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1 : 0;
+                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1.0 : 0.7) : 1.0;
                                 animate opacity { duration: Motion.controls; easing: Motion.ease; }
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }
                             Rectangle {
                                 width: 20px;
                                 height: 20px;
-                                border-radius: 10px;
+                                border-radius: Theme.corner(10px);
                                 background: c;
                                 transform-scale: Animations.jelly ? (sw-ta.pressed ? 0.84 : 1.0) : 1.0;
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
@@ -1210,7 +1210,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-compact(true); }
                         }
                     }
-                    if SettingsState.shown("cover-round", 0): Row {
+                    if (Theme.kind == 0 || Theme.kind == 2) && SettingsState.shown("cover-round", 0): Row {
                         sid: "cover-round";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Kapak köşeleri");
@@ -1763,7 +1763,7 @@ export component SettingsPage inherits Rectangle {
                         Rectangle {
                             min-height: 56px;
                             preferred-height: 56px;
-                            border-radius: 8px;
+                            border-radius: Theme.corner(8px);
                             background: Theme.text.with-alpha(0.031);
                             opacity: AudioState.eq-enabled ? 1 : 0.4;
                             animate opacity { duration: Motion.base; easing: Motion.ease; }
@@ -2284,9 +2284,9 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                     if !root.searching && SettingsState.category == 7 && UpdateState.notes != "": Rectangle {
-                        border-radius: 10px;
+                        border-radius: Theme.corner(10px);
                         background: Theme.text.with-alpha(0.031);
-                        border-width: 1px;
+                        border-width: Theme.border-w;
                         border-color: Theme.text.with-alpha(0.051);
                         height: notes.preferred-height;
                         notes := VerticalLayout {

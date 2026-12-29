@@ -26,7 +26,7 @@ component SuggestionRow inherits Rectangle {
         }
     }
     height: 40px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
@@ -359,7 +359,7 @@ export component SearchPage inherits Rectangle {
                 y: 36px;
                 width: max(0px, tabs.sel-w - 28px);
                 height: 2px;
-                border-radius: 1px;
+                border-radius: Theme.corner(1px);
                 background: Theme.accent;
                 animate x, width { duration: Motion.pages; easing: Motion.spring; }
               }

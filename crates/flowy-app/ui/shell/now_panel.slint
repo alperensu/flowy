@@ -30,7 +30,7 @@ component MiniRow inherits Rectangle {
     callback clicked;
 
     height: 48px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: button;
@@ -175,7 +175,7 @@ export component NowPanel inherits GlassPanel {
                     background: Theme.text.with-alpha(0.051);
                     drop-shadow-blur: Theme.lite ? 0px : 28px;
                     drop-shadow-offset-y: Theme.lite ? 0px : 10px;
-                    drop-shadow-color: #00000066;
+                    drop-shadow-color: Theme.shadow;
                     art: NowState.has-art ? NowState.art : AppState.cover;
                     placeholder: true;
                     track-key: AppState.now.track-key;
@@ -235,7 +235,7 @@ export component NowPanel inherits GlassPanel {
             lyric-card := Rectangle {
                 border-radius: Theme.r-card;
                 background: @linear-gradient(145deg, Theme.source-accent.with-alpha(Theme.light ? 0.42 : 0.55) 0%, Theme.source-accent.darker(0.5).with-alpha(Theme.light ? 0.30 : 0.42) 100%);
-                border-width: 1px;
+                border-width: Theme.border-w;
                 border-color: Theme.source-accent.with-alpha(0.35);
                 height: lyric-col.preferred-height + 2 * Theme.sp-16;
                 accessible-role: button;
@@ -254,7 +254,7 @@ export component NowPanel inherits GlassPanel {
                         text: @tr("Sözler");
                         font-size: Theme.fs-12;
                         font-weight: 600;
-                        color: #ffffffb3;
+                        color: Theme.lyric-secondary;
                     }
                     if root.synced: VerticalLayout {
                         spacing: 6px;
@@ -266,12 +266,12 @@ export component NowPanel inherits GlassPanel {
                                 ? Karaoke.fraction(self.idx, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, self.text.character-count) : 0;
                             animate kf { duration: Motion.short-4; easing: linear; }
                             fill: self.kf;
-                            fill-color: #ffffff;
+                            fill-color: Theme.overlay-text;
                             text: NowState.lines[self.idx];
                             font-family: Theme.font-display;
                             font-size: self.live ? Theme.fs-20 : Theme.fs-15;
                             font-weight: 600;
-                            base-color: self.live ? (self.ka ? #ffffffa6 : #ffffff) : #ffffff80;
+                            base-color: self.live ? (self.ka ? Theme.lyric-live : Theme.overlay-text) : Theme.lyric-past;
                             animate base-color { duration: Motion.lyric; easing: Motion.ease; }
                         }
                     }
@@ -281,14 +281,14 @@ export component NowPanel inherits GlassPanel {
                             text: NowState.plain-lines[i];
                             font-size: Theme.fs-15;
                             font-weight: 600;
-                            color: i == 0 ? #ffffff : #ffffff99;
+                            color: i == 0 ? Theme.overlay-text : Theme.lyric-label;
                             overflow: elide;
                         }
                     }
                     if !root.synced && NowState.lyrics-kind != 2: Text {
                         text: NowState.lyrics-kind == 0 ? @tr("Sözler aranıyor…") : @tr("Bu şarkı için söz bulunamadı.");
                         font-size: Theme.fs-13;
-                        color: #ffffffb3;
+                        color: Theme.lyric-secondary;
                         wrap: word-wrap;
                     }
                 }
@@ -306,7 +306,7 @@ export component NowPanel inherits GlassPanel {
             if NowState.about-id != "": about-card := Rectangle {
                 border-radius: Theme.r-card;
                 background: Theme.text.with-alpha(0.043);
-                border-width: 1px;
+                border-width: Theme.border-w;
                 border-color: Theme.glass-border;
                 height: about-col.preferred-height + 2 * Theme.sp-16;
                 about-col := VerticalLayout {
@@ -328,7 +328,7 @@ export component NowPanel inherits GlassPanel {
                             Rectangle {
                                 width: 56px;
                                 height: 56px;
-                                border-radius: 28px;
+                                border-radius: Theme.corner(28px);
                                 clip: true;
                                 background: Theme.text.with-alpha(0.059);
                                 Image {
@@ -378,9 +378,9 @@ export component NowPanel inherits GlassPanel {
                     }
                     if NowState.about-can-follow: Rectangle {
                         height: 32px;
-                        border-radius: 16px;
+                        border-radius: Theme.r-panel;
                         background: NowState.about-following ? Theme.accent.with-alpha(0.18) : (follow-ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.043));
-                        border-width: 1px;
+                        border-width: Theme.border-w;
                         border-color: NowState.about-following ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
                         animate background, border-color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
                         accessible-role: button;
@@ -467,7 +467,7 @@ export component NowPanel inherits GlassPanel {
             width: 2px;
             y: root.height * 0.4;
             height: root.height * 0.2;
-            border-radius: 1px;
+            border-radius: Theme.corner(1px);
             background: Theme.accent;
             opacity: handle-ta.has-hover || handle-ta.pressed ? 0.8 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }

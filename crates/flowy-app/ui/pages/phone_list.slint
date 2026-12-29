@@ -130,7 +130,7 @@ export component ActionChip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Rectangle {
         height: 36px;
-        border-radius: 18px;
+        border-radius: Theme.corner(18px);
         background: root.active ? Theme.accent.with-alpha(ta.pressed ? 0.34 : 0.24) : Theme.text.with-alpha(ta.pressed ? 0.17 : 0.10);
         animate background { duration: Motion.fast; easing: Motion.ease; }
         row := HorizontalLayout {
@@ -281,7 +281,7 @@ component EditRow inherits Rectangle {
             x: 60px;
             width: 50px;
             height: 50px;
-            border-radius: 6px;
+            border-radius: Theme.corner(6px);
             clip: true;
             background: Theme.text.with-alpha(0.06);
             if root.track.art.width == 0: Image {
@@ -491,7 +491,7 @@ component ListHeader inherits Rectangle {
             y: 0px;
             width: 56px;
             height: 56px;
-            border-radius: 28px;
+            border-radius: Theme.corner(28px);
             glyph: 22px;
             playing: PhoneList.playing;
             enabled: PhoneList.can-play;
@@ -541,14 +541,14 @@ component ListSkeleton inherits Rectangle {
     SkeletonBar { x: root.text-x; y: root.text-y; width: root.width * 0.52; height: 28px; }
     SkeletonBar { x: root.text-x; y: root.text-y + 42px; width: root.width * 0.34; height: 12px; }
     SkeletonBar { x: root.text-x; y: root.text-y + 76px; width: 32px; height: 32px; }
-    SkeletonBar { x: root.width - self.width - PhoneList.edge; y: root.text-y + 64px; width: 56px; height: 56px; border-radius: 28px; }
-    if !root.wide: SkeletonBar { x: root.text-x; y: root.text-y + 136px; width: 176px; height: 36px; border-radius: 18px; }
+    SkeletonBar { x: root.width - self.width - PhoneList.edge; y: root.text-y + 64px; width: 56px; height: 56px; border-radius: Theme.corner(28px); }
+    if !root.wide: SkeletonBar { x: root.text-x; y: root.text-y + 136px; width: 176px; height: 36px; border-radius: Theme.corner(18px); }
     for i in 6: Rectangle {
         x: PhoneList.edge;
         y: root.rows-y + i * 68px;
         width: root.width - 2 * PhoneList.edge;
         height: 68px;
-        SkeletonBar { x: 0px; y: 7px; width: 54px; height: 54px; border-radius: 6px; }
+        SkeletonBar { x: 0px; y: 7px; width: 54px; height: 54px; border-radius: Theme.corner(6px); }
         SkeletonBar { x: 66px; y: 18px; width: 190px - mod(i, 3) * 34px; height: 12px; }
         SkeletonBar { x: 66px; y: 40px; width: 110px - mod(i, 2) * 26px; height: 10px; }
     }
@@ -933,7 +933,7 @@ export component PhoneTrackList inherits Rectangle {
         height: 68px;
         background: Theme.popup;
         drop-shadow-blur: Theme.lite ? 0px : 16px;
-        drop-shadow-color: #00000080;
+        drop-shadow-color: Theme.shadow-80;
         accessible-role: none;
         EditRow {
             track: root.drag-track;
@@ -985,7 +985,7 @@ export component PhoneTrackList inherits Rectangle {
         }
     }
 
-    property <color> plate: root.bar-solid ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : #00000052;
+    property <color> plate: root.bar-solid ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
     RoundButton {
         x: 8px;
         y: 6px;
@@ -1025,7 +1025,7 @@ export component PhoneTrackList inherits Rectangle {
         y: 8px;
         width: 40px;
         height: 40px;
-        border-radius: 20px;
+        border-radius: Theme.corner(20px);
         glyph: 16px;
         playing: PhoneList.playing;
         enabled: self.shown && PhoneList.can-play;
@@ -1040,7 +1040,7 @@ export component PhoneTrackList inherits Rectangle {
         clicked => { DetailState.edit-songs(false); }
         Rectangle {
             z: -1;
-            border-radius: 24px;
+            border-radius: Theme.corner(24px);
             background: root.plate;
         }
     }

@@ -14,7 +14,7 @@ component TimeLabel inherits Text {
     width: 44px;
     font-family: Theme.font-text;
     font-size: Theme.fs-12;
-    color: Theme.text-3;
+    color: Theme.kind == 0 ? Theme.text-3 : Theme.bar-text-2;
     vertical-alignment: center;
 }
 
@@ -26,7 +26,8 @@ export component PlayerBar inherits GlassPanel {
     property <bool> has: AppState.now.has-track;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
 
-    height: 72px;
+    height: Theme.bar-h;
+    background: Theme.kind == 0 && Theme.transparency ? Theme.glass-gradient : Theme.bar-bg;
     elevated: true;
 
     // Bağlantı koptuğunda (çevrimdışı) kapak ve ilerleme çubuğu yavaşça "nefes alır"; saat yalnız
@@ -58,7 +59,7 @@ export component PlayerBar inherits GlassPanel {
             border-radius: self.width / 2;
             x: parent.width * mod(0.11 + i * 0.618, 1.0) + phase * 12px;
             y: phase * (parent.height + 4px) - 4px;
-            background: (Theme.light ? #5f7396 : #f7fbff).with-alpha((Theme.light ? 0.5 : 0.32) * sin(self.phase * 3.14159rad));
+            background: (Theme.snow).with-alpha((Theme.light ? 0.5 : 0.32) * sin(self.phase * 3.14159rad));
         }
     }
 
@@ -80,7 +81,7 @@ export component PlayerBar inherits GlassPanel {
                 height: 56px;
                 border-radius: Theme.r-cover-s;
                 clip: !Theme.lite;
-                background: Theme.text.with-alpha(0.059);
+                background: Theme.bar-text.with-alpha(0.059);
                 transform-scale: Motion.pulse ? 1 + 0.045 * AppState.audio-level : 1;
                 opacity: 1 - 0.3 * root.breath;
                 art: AppState.has-cover ? AppState.cover : root.empty-cover;
@@ -152,7 +153,7 @@ export component PlayerBar inherits GlassPanel {
                         if Animations.jelly: Rectangle {
                             width: 30px;
                             height: 30px;
-                            border-radius: 15px;
+                            border-radius: Theme.corner(15px);
                             border-width: 2px * (1 - like.p);
                             border-color: Theme.accent;
                             opacity: like.p > 0 && like.p < 1 ? 1 - like.p : 0;
@@ -163,8 +164,8 @@ export component PlayerBar inherits GlassPanel {
                             property <length> r: 8px + like.p * 14px;
                             width: 4px;
                             height: 4px;
-                            border-radius: 2px;
-                            background: mod(i, 2) == 0 ? Theme.accent : Theme.text;
+                            border-radius: Theme.corner(2px);
+                            background: mod(i, 2) == 0 ? Theme.accent : Theme.bar-text;
                             x: (like.width - self.width) / 2 + self.r * cos(self.a);
                             y: (like.height - self.height) / 2 + self.r * sin(self.a);
                             opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
@@ -286,6 +287,7 @@ export component PlayerBar inherits GlassPanel {
                     horizontal-alignment: right;
                 }
                 progress-slider := Slider {
+                    fill: Theme.bar-fill;
                     height: 12px;
                     immediate: !Phone.active;
                     value: root.progress;
@@ -345,7 +347,7 @@ export component PlayerBar inherits GlassPanel {
                             text: AppState.sleep-text;
                             font-family: Theme.font-text;
                             font-size: Theme.fs-12;
-                            color: Theme.text-2;
+                            color: Theme.bar-text-2;
                             vertical-alignment: center;
                         }
                     }
@@ -429,7 +431,7 @@ export component PlayerBar inherits GlassPanel {
                     viewbox-width: 24;
                     viewbox-height: 24;
                     commands: w == 0 ? "M16 9a5 5 0 0 1 0 6" : "M19.364 18.364a9 9 0 0 0 0-12.728";
-                    stroke: Theme.text-2;
+                    stroke: Theme.bar-text-2;
                     stroke-width: 1.75px * 0.75;
                     // Çalarken ve ritim nabzı açıkken dalgalar gerçek düzeye göre parlar ve büyür;
                     // dış dalga daha yüksek düzeyde yanar. Aksi halde ses seviyesine göre (lvl).
@@ -450,7 +452,7 @@ export component PlayerBar inherits GlassPanel {
                 key-step: Phone.enabled ? Settings.volume-step / 2 : Settings.volume-step;
                 percent-max: Phone.enabled ? 200 : 100;
                 detent: Phone.enabled ? 0.5 : -1;
-                fill: Theme.text-2;
+                fill: Theme.bar-text-2;
                 label: @tr("Ses");
                 wobble: true;
                 moved(v) => { AppState.set-volume(v); }
@@ -459,7 +461,7 @@ export component PlayerBar inherits GlassPanel {
                 if Phone.enabled: Text {
                     text: round(volume-slider.shown * 200) + "%";
                     font-size: Theme.fs-12;
-                    color: Theme.text-2;
+                    color: Theme.bar-text-2;
                     horizontal-alignment: center;
                 }
             }
@@ -472,8 +474,8 @@ export component PlayerBar inherits GlassPanel {
         y: root.height - self.height - 2px;
         width: chip-row.preferred-width + 16px;
         height: 16px;
-        border-radius: 8px;
-        background: Theme.text.with-alpha(0.075);
+        border-radius: Theme.corner(8px);
+        background: Theme.bar-text.with-alpha(0.075);
         opacity: 0.65 + 0.35 * root.breath;
         accessible-role: text;
         accessible-label: @tr("Bağlantı bekleniyor");
@@ -487,7 +489,7 @@ export component PlayerBar inherits GlassPanel {
                 Rectangle {
                     width: 6px;
                     height: 6px;
-                    border-radius: 3px;
+                    border-radius: Theme.corner(3px);
                     background: Theme.accent;
                     opacity: 0.4 + 0.6 * root.breath;
                 }
@@ -495,7 +497,7 @@ export component PlayerBar inherits GlassPanel {
             Text {
                 text: @tr("Bağlantı bekleniyor");
                 font-size: 11px;
-                color: Theme.text-2;
+                color: Theme.bar-text-2;
                 vertical-alignment: center;
             }
         }
@@ -521,7 +523,7 @@ export component PlayerBar inherits GlassPanel {
         height: 144px;
         border-radius: Theme.r-card;
         background: Theme.popup;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
         accessible-role: slider;
         accessible-label: @tr("Ses");
@@ -531,22 +533,22 @@ export component PlayerBar inherits GlassPanel {
             y: 12px;
             width: 4px;
             height: parent.height - 24px;
-            border-radius: 2px;
+            border-radius: Theme.corner(2px);
             background: Theme.track;
             Rectangle {
                 y: parent.height * (1 - AppState.volume);
                 height: parent.height * AppState.volume;
                 width: parent.width;
                 background: Theme.accent;
-                border-radius: 2px;
+                border-radius: Theme.corner(2px);
             }
             Rectangle {
                 y: parent.height * (1 - AppState.volume) - 6px;
                 width: 12px;
                 height: 12px;
                 x: -4px;
-                border-radius: 6px;
-                background: Theme.text;
+                border-radius: Theme.corner(6px);
+                background: Theme.bar-text;
             }
         }
         volume-area := TouchArea {

@@ -41,7 +41,7 @@ component Metric inherits Rectangle {
     in property <string> amount;
     background: Theme.glass-fill;
     border-color: Theme.glass-border;
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-radius: Theme.r-card;
     min-height: 84px;
     VerticalLayout {
@@ -89,7 +89,7 @@ component ShareButton inherits Rectangle {
     Rectangle {
         width: 34px;
         height: 34px;
-        border-radius: 17px;
+        border-radius: Theme.corner(17px);
         background: Theme.hover;
         opacity: touch.has-hover ? 1 : 0;
         animate opacity { duration: touch.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
@@ -254,14 +254,14 @@ export component StatisticsPage inherits Rectangle {
                         for amount[i] in StatisticsState.hours: Rectangle {
                             background: bar-ta.has-hover ? Theme.text.with-alpha(0.14) : Theme.track;
                             animate background { duration: Motion.fast; easing: Motion.ease; }
-                            border-radius: 3px;
+                            border-radius: Theme.corner(3px);
                             bar-ta := TouchArea { }
                             Rectangle {
                                 height: bars-row.bars-ready ? parent.height * amount : 0px;
                                 y: parent.height - self.height;
                                 width: parent.width;
-                                border-radius: 3px;
-                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? #000000 : #ffffff, 0.2) : Theme.accent;
+                                border-radius: Theme.corner(3px);
+                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? Theme.overlay : Theme.overlay-text, 0.2) : Theme.accent;
                                 animate height { delay: i * Motion.stagger; duration: Motion.base; easing: Motion.spring; }
                                 animate background { duration: Motion.fast; easing: Motion.ease; }
                             }

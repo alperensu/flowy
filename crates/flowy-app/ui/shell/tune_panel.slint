@@ -259,11 +259,11 @@ export component TunePanel inherits Rectangle {
             x: root.width - self.width - Theme.sp-16 + self.offset-x;
             y: root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
             border-radius: Theme.r-panel;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
             background: Theme.bg;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000066;
+            drop-shadow-blur: Theme.elevation(24px);
+            drop-shadow-color: Theme.shadow;
             accessible-role: groupbox;
             accessible-label: @tr("Hız, efekt ve döngü");
             TouchArea { }

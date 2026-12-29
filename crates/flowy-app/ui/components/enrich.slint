@@ -29,7 +29,7 @@ component SuggestionRow inherits Rectangle {
     in property <bool> enrich;
     callback act;
     height: Phone.active ? 56px : 48px;
-    border-radius: 8px;
+    border-radius: Theme.corner(8px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;

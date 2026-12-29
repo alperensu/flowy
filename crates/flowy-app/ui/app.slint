@@ -74,7 +74,7 @@ export component AppWindow inherits Window {
     preferred-height: 800px;
     min-width: 640px;
     min-height: 600px;
-    background: Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
+    background: Theme.kind == 0 && Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
     default-font-size: Theme.fs-13;
     icon: @image-url("brand/flowy-icon-256.png");
@@ -120,7 +120,7 @@ export component AppWindow inherits Window {
     property <length> inset: root.phone ? 0px : Theme.sp-12;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : 72px;
+    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : Theme.bar-h + Theme.bar-gap;
     property <length> side-w: root.phone ? 0px : root.width < 880px ? 72px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
@@ -704,7 +704,7 @@ export component AppWindow inherits Window {
             width: tip-label.preferred-width + 24px;
             height: 36px;
             border-radius: Theme.r-card;
-            border-width: 1px;
+            border-width: Theme.border-w;
             border-color: Theme.glass-border;
             background: Theme.popup;
             tip-label := Text { text: AppState.sidebar-tip; color: Theme.text; font-size: Theme.fs-13; }
@@ -797,7 +797,7 @@ export component AppWindow inherits Window {
                     Rectangle {
                         width: 32px;
                         height: 32px;
-                        border-radius: 16px;
+                        border-radius: Theme.r-panel;
                         background: Theme.accent.with-alpha(0.16);
                         Image {
                             width: 18px;
@@ -904,7 +904,7 @@ export component AppWindow inherits Window {
         PlayerBar {
             visible: !NowState.fullscreen && !root.phone;
             x: root.inset;
-            y: root.height - root.bar-h - root.inset;
+            y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             width: root.width - 2 * root.inset;
             narrow: root.narrow;
         }
@@ -916,7 +916,7 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.width;
             height: root.height;
-            bottom-y: root.height - root.bar-h - root.inset;
+            bottom-y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             top-inset: root.safe-top;
             bottom-inset: root.safe-bottom;
         }
@@ -924,7 +924,7 @@ export component AppWindow inherits Window {
         // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.
         if Drag.active && !NowState.fullscreen: DropZone {
             x: root.inset;
-            y: root.height - root.bar-h - root.inset;
+            y: root.height - root.bar-h - root.inset + Theme.bar-gap;
             width: root.width - 2 * root.inset;
             height: root.bar-h;
             radius: Theme.r-panel;
@@ -1142,10 +1142,10 @@ export component AppWindow inherits Window {
             height: self.width;
             border-radius: Flight.src-r + (Flight.dst-r - Flight.src-r) * self.t;
             clip: !Theme.lite;
-            background: #000000;
+            background: Theme.overlay;
             drop-shadow-blur: Theme.lite ? 0px : 24px;
             drop-shadow-offset-y: Theme.lite ? 0px : 8px;
-            drop-shadow-color: #00000060;
+            drop-shadow-color: Theme.shadow-60;
             accessible-role: none;
             Image {
                 source: Flight.art;
@@ -1187,7 +1187,7 @@ export component AppWindow inherits Window {
             init => { self.shown = true; }
             width: root.width;
             height: root.height;
-            background: self.shown ? #00000080 : #00000000;
+            background: self.shown ? Theme.scrim : transparent;
             animate background { duration: Motion.menus; easing: Motion.ease; }
             TouchArea {
                 clicked => { root.shortcuts-help-open = false; }
@@ -1211,7 +1211,7 @@ export component AppWindow inherits Window {
                     x: (root.width - self.width) / 2 + self.offset-x;
                     y: (root.height - self.height) / 2 + self.offset-y;
                     border-radius: Theme.r-panel;
-                    border-width: 1px;
+                    border-width: Theme.border-w;
                     border-color: Theme.glass-border;
                     background: Theme.bg;
                     accessible-role: groupbox;

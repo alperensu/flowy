@@ -8505,6 +8505,16 @@ fn wire(ui: &AppWindow) {
     st.on_set_image_cache(|i| with_pages(|p| p.set_image_cache(ImageCacheSize::from_index(i))));
     st.on_set_accent(|i| {
         with_pages(|p| {
+            if let Some(ui) = p.ui()
+                && ui.global::<crate::Theme>().get_kind() == 4
+            {
+                ui.global::<crate::Theme>().set_poster_from_cover(i == 0);
+                p.persist(
+                    crate::display_prefs::KEY,
+                    crate::display_prefs::DisplayPrefs::from_ui(&ui),
+                );
+                return;
+            }
             let value = crate::prefs::accent_setting(i);
             if let Some(ui) = p.ui() {
                 ui.global::<SettingsState>()

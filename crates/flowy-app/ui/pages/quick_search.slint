@@ -11,7 +11,7 @@ component PaletteRow inherits Rectangle {
     callback hovered;
     callback pressed;
     height: 48px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.selected ? Theme.pressed : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
@@ -75,7 +75,7 @@ component PaletteRow inherits Rectangle {
         x: 0;
         width: 2px;
         height: root.height - 16px;
-        border-radius: 1px;
+        border-radius: Theme.corner(1px);
         background: Theme.accent;
         opacity: root.selected ? 1 : 0;
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -93,7 +93,7 @@ export component QuickSearch inherits Rectangle {
     // Arka plan karartma solarak gelir; dışarı tıklayınca kapanır.
     property <bool> shown: false;
     init => { root.shown = true; }
-    background: root.shown ? #0000007a : #00000000;
+    background: root.shown ? #0000007a : transparent;
     animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
         clicked => { PaletteState.close(); }

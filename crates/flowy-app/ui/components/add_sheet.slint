@@ -48,7 +48,7 @@ export component TextAction inherits Rectangle {
     callback clicked;
     width: label.preferred-width + 24px;
     height: 48px;
-    border-radius: 24px;
+    border-radius: Theme.corner(24px);
     background: ta.pressed ? Theme.pressed : transparent;
     accessible-role: button;
     accessible-label: root.text;
@@ -90,7 +90,7 @@ component AddRowView inherits Rectangle {
             width: 50px;
             height: 50px;
             y: (parent.height - self.height) / 2;
-            border-radius: 6px;
+            border-radius: Theme.corner(6px);
             clip: true;
             background: Theme.text.with-alpha(0.08);
             if root.item.art.width == 0: Image {
@@ -233,7 +233,7 @@ export component AddSheetLayer inherits BottomSheet {
             for i in 5: Rectangle {
                 y: i * 68px;
                 height: 68px;
-                SkeletonBar { x: 20px; y: 9px; width: 50px; height: 50px; border-radius: 6px; }
+                SkeletonBar { x: 20px; y: 9px; width: 50px; height: 50px; border-radius: Theme.corner(6px); }
                 SkeletonBar { x: 82px; y: 18px; width: 180px - mod(i, 3) * 30px; height: 12px; }
                 SkeletonBar { x: 82px; y: 40px; width: 110px - mod(i, 2) * 26px; height: 10px; }
             }

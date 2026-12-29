@@ -15,7 +15,7 @@ export component LikedTile inherits Rectangle {
         source: @image-url("../icons/heart-fill.svg");
         width: root.width * root.icon-ratio;
         height: root.height * root.icon-ratio;
-        colorize: #ffffff;
+        colorize: Theme.overlay-text;
     }
 }
 
@@ -84,9 +84,9 @@ export component Card inherits Rectangle {
         clip: !Theme.lite || root.round-cover;
         background: Theme.text.with-alpha(0.051);
         transform-scale: Theme.lite ? 1.0 : self.lift && Animations.jelly ? 1.035 : 1.0;
-        drop-shadow-blur: self.lift && !Theme.lite ? 20px : 0px;
-        drop-shadow-offset-y: self.lift && !Theme.lite ? 8px : 0px;
-        drop-shadow-color: #00000070;
+        drop-shadow-blur: self.lift && !Theme.lite ? Theme.elevation(20px) : 0px;
+        drop-shadow-offset-y: self.lift && !Theme.lite ? Theme.offset-y(8px) : 0px;
+        drop-shadow-color: Theme.shadow-70;
         animate transform-scale { duration: Motion.cards; easing: Motion.spring; }
         animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
 
@@ -126,11 +126,11 @@ export component Card inherits Rectangle {
             opacity: ta.has-hover || (!Phone.active && (kf.has-focus || play-hot.has-hover || root.playing)) ? 1 : 0;
             animate y { duration: Motion.cards == 0ms ? 0ms : Motion.short-3; easing: Motion.enter; }
             animate opacity { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
-            border-radius: 18px;
+            border-radius: Theme.corner(18px);
             background: Theme.accent;
             drop-shadow-blur: Theme.lite ? 0px : 12px;
             drop-shadow-offset-y: Theme.lite ? 0px : 4px;
-            drop-shadow-color: #00000080;
+            drop-shadow-color: Theme.shadow-80;
             Image {
                 x: (parent.width - self.width) / 2 + 1px;
                 source: root.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play-fill.svg");
@@ -229,15 +229,15 @@ export component Card inherits Rectangle {
             y: 4px;
             width: 28px;
             height: 28px;
-            border-radius: 14px;
-            background: #000000a0;
+            border-radius: Theme.corner(14px);
+            background: Theme.cover-overlay;
             Image {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 16px;
                 height: 16px;
                 source: @image-url("../icons/ellipsis.svg");
-                colorize: #ffffff;
+                colorize: Theme.overlay-text;
             }
         }
         TouchArea {

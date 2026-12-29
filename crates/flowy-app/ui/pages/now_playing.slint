@@ -44,7 +44,7 @@ export component NowPlayingPage inherits Rectangle {
                 transform-scale: Motion.pulse ? 1 + 0.025 * AppState.audio-level : 1;
                 drop-shadow-blur: Theme.lite ? 0px : 40px;
                 drop-shadow-offset-y: Theme.lite ? 0px : 16px;
-                drop-shadow-color: #00000080;
+                drop-shadow-color: Theme.shadow-80;
                 art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
                 track-key: AppState.now.track-key;
             }

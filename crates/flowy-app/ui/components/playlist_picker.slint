@@ -13,10 +13,10 @@ export component PlaylistPickerPopover inherits Rectangle {
         y: PlaylistPicker.y + self.height + 12px <= root.height ? max(12px, PlaylistPicker.y) : max(12px, PlaylistPicker.y - self.height);
         background: Theme.popup;
         border-radius: Theme.r-panel;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
-        drop-shadow-blur: 20px;
-        drop-shadow-color: #00000080;
+        drop-shadow-blur: Theme.elevation(20px);
+        drop-shadow-color: Theme.shadow-80;
         TouchArea {}
         VerticalLayout {
             padding: 12px;

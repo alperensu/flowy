@@ -21,7 +21,7 @@ export component IconButton inherits Rectangle {
 
     width: root.size;
     height: root.size;
-    border-radius: self.height / 2;
+    border-radius: Theme.button-radius(self.height);
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.92 : (ta.has-hover && root.enabled && root.hover-scale ? 1.06 : 1.0);
@@ -47,7 +47,7 @@ export component IconButton inherits Rectangle {
         y: root.height - 5px;
         width: 4px;
         height: 4px;
-        border-radius: 2px;
+        border-radius: Theme.corner(2px);
         background: Theme.accent;
         opacity: root.active ? 1 : 0;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
@@ -83,12 +83,12 @@ export component IconButton inherits Rectangle {
         height: 28px;
         x: (root.width - self.width) / 2;
         y: -self.height - 8px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: Theme.bg;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
-        drop-shadow-blur: 12px;
-        drop-shadow-color: #00000066;
+        drop-shadow-blur: Theme.elevation(12px);
+        drop-shadow-color: Theme.shadow;
         tip-text := Text {
             text: root.tip;
             font-family: Theme.font-text;
@@ -116,7 +116,7 @@ export component ModeButton inherits Rectangle {
 
     width: 32px;
     height: 32px;
-    border-radius: self.height / 2;
+    border-radius: Theme.button-radius(self.height);
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.9 : 1.0;
@@ -186,7 +186,7 @@ export component ModeButton inherits Rectangle {
         y: root.height - 5px;
         width: 4px;
         height: 4px;
-        border-radius: 2px;
+        border-radius: Theme.corner(2px);
         background: Theme.accent;
         opacity: root.state > 0 && root.enabled ? 1 : 0;
         transform-scale: root.state > 0 ? 1 : 0.2;
@@ -201,7 +201,7 @@ export component ModeButton inherits Rectangle {
         y: 3px;
         width: 11px;
         height: 11px;
-        border-radius: 5.5px;
+        border-radius: Theme.corner(5.5px);
         background: Theme.accent;
         opacity: root.badge-on ? 1 : 0;
         transform-scale: root.badge-on ? 1 : 0.1;
@@ -245,7 +245,7 @@ export component ShuffleButton inherits Rectangle {
 
     width: 32px;
     height: 32px;
-    border-radius: self.height / 2;
+    border-radius: Theme.button-radius(self.height);
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.92 : 1.0;
@@ -312,7 +312,7 @@ export component ShuffleButton inherits Rectangle {
         x: (root.width - self.width) / 2;
         width: 4px;
         height: 4px;
-        border-radius: 2px;
+        border-radius: Theme.corner(2px);
         background: Theme.accent;
         opacity: root.mode > 0 ? 1 : 0;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
@@ -340,12 +340,12 @@ export component ShuffleButton inherits Rectangle {
         height: 28px;
         x: (root.width - self.width) / 2;
         y: -self.height - 8px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: Theme.bg;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
-        drop-shadow-blur: 12px;
-        drop-shadow-color: #00000066;
+        drop-shadow-blur: Theme.elevation(12px);
+        drop-shadow-color: Theme.shadow;
         tip-text := Text {
             text: root.tip;
             font-family: Theme.font-text;
@@ -367,8 +367,8 @@ export component PlayButton inherits Rectangle {
 
     width: 40px;
     height: 40px;
-    border-radius: 20px;
-    background: !root.enabled ? Theme.text.with-alpha(0.251) : (ta.has-hover ? Theme.inverse-hover : Theme.text);
+    border-radius: Theme.button-radius(self.height);
+    background: Theme.kind != 0 && root.enabled ? Theme.play-bg : !root.enabled ? Theme.text.with-alpha(0.251) : (ta.has-hover ? Theme.inverse-hover : Theme.text);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? (Phone.active ? 0.9 : 1.0) : (ta.has-hover && root.enabled ? (Phone.active ? 1.05 : 1.04) : 1.0);
     animate transform-scale { duration: Phone.active ? Motion.buttons : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
@@ -388,7 +388,7 @@ export component PlayButton inherits Rectangle {
         height: root.glyph;
         viewbox-width: 16;
         viewbox-height: 16;
-        fill: Theme.bg;
+        fill: Theme.play-text;
         // Üçgenin görsel merkezi biraz sağda.
         x: (parent.width - self.width) / 2 + 1.5px * root.t * root.glyph / 16px;
         transform-rotation: (1 - abs(root.t * 2 - 1)) * 30deg;
@@ -432,10 +432,16 @@ export component PillButton inherits Rectangle {
 
     height: Phone.active ? 44px : 32px;
     min-width: label.preferred-width + 32px;
-    border-radius: self.height / 2;
-    background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
-    border-width: root.primary ? 0px : 1px;
-    border-color: Theme.glass-border;
+    border-radius: Theme.button-radius(self.height);
+    background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.button-idle));
+    border-width: root.primary ? 0px : Theme.border-w;
+    border-color: Theme.edge-color;
+    if Theme.edge-h > 0px: Rectangle {
+        y: parent.height - Theme.edge-h;
+        height: Theme.edge-h;
+        background: Theme.button-edge;
+        border-radius: Theme.button-radius(self.height);
+    }
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
     transform-scale: ta.pressed ? 0.96 : 1.0;
     animate transform-scale { duration: Phone.active ? (ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: ta.pressed ? Motion.ease : Motion.spring; }
@@ -451,7 +457,7 @@ export component PillButton inherits Rectangle {
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
         font-weight: 600;
-        color: root.danger ? #ffffff : root.primary ? Theme.bg : Theme.text;
+        color: root.danger ? Theme.overlay-text : root.primary ? Theme.bg : Theme.button-text;
         animate color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
 
@@ -524,12 +530,12 @@ export component SmartBadge inherits Rectangle {
         height: 28px;
         x: -3px;
         y: -self.height - 8px;
-        border-radius: 8px;
+        border-radius: Theme.corner(8px);
         background: Theme.bg;
-        border-width: 1px;
+        border-width: Theme.border-w;
         border-color: Theme.glass-border;
-        drop-shadow-blur: 12px;
-        drop-shadow-color: #00000066;
+        drop-shadow-blur: Theme.elevation(12px);
+        drop-shadow-color: Theme.shadow;
         tip-text := Text {
             text: root.tip;
             font-family: Theme.font-text;

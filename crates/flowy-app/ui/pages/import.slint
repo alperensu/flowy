@@ -169,7 +169,7 @@ component Radio inherits Rectangle {
     in property <bool> on;
     width: 18px;
     height: 18px;
-    border-radius: 9px;
+    border-radius: Theme.corner(9px);
     border-width: root.on ? 0px : 1.5px;
     border-color: Theme.text-3;
     background: root.on ? Theme.accent : transparent;
@@ -177,7 +177,7 @@ component Radio inherits Rectangle {
     Rectangle {
         width: 6px;
         height: 6px;
-        border-radius: 3px;
+        border-radius: Theme.corner(3px);
         background: Theme.bg;
         opacity: root.on ? 1 : 0;
     }
@@ -190,7 +190,7 @@ component ListTextBox inherits Rectangle {
     height: 140px;
     border-radius: Theme.r-card;
     background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
     if input.text == "": Text {
@@ -230,7 +230,7 @@ component ListTextBox inherits Rectangle {
 component DraftNotice inherits Rectangle {
     border-radius: Theme.r-card;
     background: Theme.accent.with-alpha(0.08);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.accent.with-alpha(0.22);
     height: col.preferred-height + 2 * Theme.sp-12;
     accessible-role: AccessibleRole.groupbox;
@@ -298,7 +298,7 @@ component Check inherits Rectangle {
     in property <bool> on;
     width: 18px;
     height: 18px;
-    border-radius: 5px;
+    border-radius: Theme.corner(5px);
     border-width: root.on ? 0px : 1.5px;
     border-color: Theme.text-3;
     background: root.on ? Theme.accent : transparent;
@@ -419,7 +419,7 @@ component Art inherits Rectangle {
     in property <ImportCandidate> cand;
     width: 36px;
     height: 36px;
-    border-radius: 6px;
+    border-radius: Theme.corner(6px);
     clip: !Theme.lite;
     background: Theme.text.with-alpha(0.051);
     init => {
@@ -474,7 +474,7 @@ component CandRow inherits Rectangle {
     callback pick();
     callback preview();
     height: 48px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: AccessibleRole.checkbox;
@@ -530,7 +530,7 @@ component NoneRow inherits Rectangle {
     in property <bool> selected;
     callback pick();
     height: 40px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: root.selected ? Theme.text.with-alpha(0.071) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: AccessibleRole.radio-button;
@@ -576,7 +576,7 @@ component UncertainCard inherits Rectangle {
     in property <ImportRow> item;
     border-radius: Theme.r-card;
     background: Theme.text.with-alpha(0.031);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: root.item.picked == -1 ? Theme.text.with-alpha(0.078) : Theme.accent.with-alpha(0.20);
     animate border-color { duration: Motion.fast; easing: Motion.ease; }
 
@@ -636,7 +636,7 @@ component MatchedRow inherits Rectangle {
     property <ImportCandidate> c: root.item.cands[0];
     property <bool> previewing: ImportState.previewing-playing && ImportState.previewing-item == root.item.index && ImportState.previewing-cand == 0;
     height: 52px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
@@ -689,7 +689,7 @@ component MatchedRow inherits Rectangle {
 component MissingRow inherits Rectangle {
     in property <ImportRow> item;
     height: 52px;
-    border-radius: 10px;
+    border-radius: Theme.corner(10px);
     accessible-role: list-item;
     accessible-label: root.item.title + ", " + root.item.artist + ": " + root.item.note;
     HorizontalLayout {
@@ -701,7 +701,7 @@ component MissingRow inherits Rectangle {
             Rectangle {
                 width: 36px;
                 height: 36px;
-                border-radius: 6px;
+                border-radius: Theme.corner(6px);
                 background: Theme.text.with-alpha(0.031);
                 Image {
                     source: @image-url("../icons/search-x.svg");
@@ -734,7 +734,7 @@ component Notice inherits Rectangle {
     in property <int> tone;
     border-radius: Theme.r-card;
     background: root.tone == 1 ? Theme.danger.with-alpha(0.08) : Theme.accent.with-alpha(0.08);
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: root.tone == 1 ? Theme.danger.with-alpha(0.22) : Theme.accent.with-alpha(0.22);
     height: t.preferred-height + 2 * Theme.sp-12;
     accessible-role: AccessibleRole.text;
@@ -743,7 +743,7 @@ component Notice inherits Rectangle {
         x: Theme.sp-16;
         width: 3px;
         height: parent.height - 2 * Theme.sp-12;
-        border-radius: 1.5px;
+        border-radius: Theme.corner(1.5px);
         background: root.tone == 1 ? Theme.danger : Theme.accent;
     }
     t := Text {
@@ -768,7 +768,7 @@ component StepDot inherits HorizontalLayout {
         width: 20px;
         height: 20px;
         y: (parent.height - self.height) / 2;
-        border-radius: 10px;
+        border-radius: Theme.corner(10px);
         background: root.on ? Theme.text : (root.past ? Theme.text.with-alpha(0.180) : Theme.text.with-alpha(0.059));
         animate background { duration: Motion.base; easing: Motion.ease; }
         Text {
@@ -994,7 +994,7 @@ component ImportBody inherits VerticalLayout {
                             Rectangle {
                                 width: 160px;
                                 height: 10px;
-                                border-radius: 5px;
+                                border-radius: Theme.corner(5px);
                                 background: Theme.text.with-alpha(0.039);
                             }
                         }
@@ -1090,7 +1090,7 @@ component ImportBody inherits VerticalLayout {
                     if root.has-file: Rectangle {
                         vertical-stretch: 1;
                         border-radius: Theme.r-card;
-                        border-width: 1px;
+                        border-width: Theme.border-w;
                         border-color: Theme.glass-border;
                         background: Theme.hover;
                         VerticalLayout {
@@ -1303,7 +1303,7 @@ component ImportBody inherits VerticalLayout {
                         bar := Rectangle {
                             width: min(420px, root.width - 2 * Theme.sp-32 - 2 * Theme.sp-24);
                             height: 6px;
-                            border-radius: 3px;
+                            border-radius: Theme.corner(3px);
                             background: Theme.track;
                             accessible-role: AccessibleRole.progress-indicator;
                             accessible-value: ImportState.done;
@@ -1311,7 +1311,7 @@ component ImportBody inherits VerticalLayout {
                             Rectangle {
                                 x: 0;
                                 height: parent.height;
-                                border-radius: 3px;
+                                border-radius: Theme.corner(3px);
                                 background: Theme.accent;
                                 width: ImportState.total > 0 ? parent.width * ImportState.done / ImportState.total : 0px;
                                 animate width { duration: Motion.base; easing: Motion.ease; }
@@ -1434,7 +1434,7 @@ component ImportBody inherits VerticalLayout {
                     Rectangle {
                         vertical-stretch: 1;
                         border-radius: Theme.r-card;
-                        background: #0000001f;
+                        background: Theme.input-bg;
                         clip: true;
 
                         if ImportState.tab == 0 && ImportState.n-matched > 0: VerticalLayout {
@@ -1579,7 +1579,7 @@ component CloseConfirm inherits Rectangle {
 
                 property <bool> shown: Animations.menus-ms == 0;
                 init => { self.shown = true; }
-                background: self.shown ? #000000a0 : #00000000;
+                background: self.shown ? Theme.cover-overlay : transparent;
                 animate background { duration: Motion.menus; easing: Motion.ease; }
                 border-radius: root.radius;
                 TouchArea { }
@@ -1589,8 +1589,8 @@ component CloseConfirm inherits Rectangle {
                     x: (parent.width - self.width) / 2 + self.offset-x;
                     y: (parent.height - self.height) / 2 + self.offset-y;
                     background: Theme.popup;
-                    border-radius: 14px;
-                    border-width: 1px;
+                    border-radius: Theme.corner(14px);
+                    border-width: Theme.border-w;
                     border-color: Theme.text.with-alpha(0.122);
                     accessible-role: AccessibleRole.groupbox;
                     accessible-label: root.title;
@@ -1638,7 +1638,7 @@ export component ImportDialog inherits Rectangle {
     // Telefonda karartmayı alt sayfa çizer.
     in property <length> top-inset: 0px;
     in property <length> bottom-inset: 0px;
-    background: root.shown && !Phone.active ? #00000080 : #00000000;
+    background: root.shown && !Phone.active ? Theme.scrim : transparent;
     animate background { duration: Motion.menus; easing: Motion.ease; }
     property <bool> small: root.width < 1000px;
     // Eşleşenler tablosunun ilk sütunu: panel içi genişlikten sabit alanlar düşülür.
@@ -1676,7 +1676,7 @@ export component ImportDialog inherits Rectangle {
             animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : Theme.surface;
+            background: Theme.transparency ? @linear-gradient(180deg, Theme.import-top 0%, Theme.import-bottom 100%) : Theme.surface;
             property <bool> entered: Animations.menus-ms == 0;
             init => { self.entered = true; }
             opacity: self.entered ? 1 : 0;
