@@ -86,3 +86,25 @@ pub(crate) fn prepare(ui: &AppWindow, kind: i32) {
         settings.set_font_notices(SharedString::from(NOTICES));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn onest_licence_matches_the_font_name_table() {
+        let licence = include_str!("../fonts/onest-OFL.txt");
+        let copyright = licence.lines().next().unwrap().trim();
+        // TTF ad tablosundaki Windows kayıtları UTF-16BE yazılır.
+        let wide: Vec<u8> = copyright
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        for font in [
+            &include_bytes!("../fonts/Onest-Regular.ttf")[..],
+            include_bytes!("../fonts/Onest-SemiBold.ttf"),
+            include_bytes!("../fonts/Onest-ExtraBold.ttf"),
+        ] {
+            assert!(font.windows(wide.len()).any(|w| w == wide));
+        }
+        assert!(include_str!("../../../THIRD_PARTY_NOTICES.md").contains(copyright));
+    }
+}

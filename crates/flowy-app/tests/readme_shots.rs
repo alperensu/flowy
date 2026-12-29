@@ -1018,17 +1018,28 @@ fn prepare(ui: &AppWindow, window: &MinimalSoftwareWindow, dir: &Path, klasik: b
 
 fn prepare_klasik_dir(dir: &Path, reference: Option<&Path>) -> std::io::Result<()> {
     let base = reference.map(Path::canonicalize).transpose()?;
-    std::fs::create_dir_all(dir)?;
-    let output = dir.canonicalize()?;
-    if base
-        .as_ref()
-        .is_some_and(|base| output.starts_with(base) || base.starts_with(&output))
-        || std::fs::read_dir(dir)?.next().is_some()
-    {
-        return Err(std::io::Error::new(
+    let refuse = || {
+        std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             "Çıktı dizini boş ve referanstan ayrı olmalı",
-        ));
+        )
+    };
+    // Henüz olmayan bir yol, var olan en yakın üst dizinin gerçek hedefine göre denetlenir;
+    // referansın içine boş klasör bile açılmaz.
+    let dir = std::path::absolute(dir)?;
+    let existing = dir.ancestors().find(|a| a.exists()).ok_or_else(refuse)?;
+    let planned = existing
+        .canonicalize()?
+        .join(dir.strip_prefix(existing).map_err(|_| refuse())?);
+    if base
+        .as_ref()
+        .is_some_and(|base| planned.starts_with(base) || base.starts_with(&planned))
+    {
+        return Err(refuse());
+    }
+    std::fs::create_dir_all(&dir)?;
+    if std::fs::read_dir(&dir)?.next().is_some() {
+        return Err(refuse());
     }
     Ok(())
 }
@@ -1041,6 +1052,8 @@ fn klasik_rejects_shared_output_before_writing() {
     std::fs::create_dir_all(&base).unwrap();
     assert!(prepare_klasik_dir(&base, Some(&base)).is_err());
     assert!(prepare_klasik_dir(&base.join("..").join("ref"), Some(&base)).is_err());
+    assert!(prepare_klasik_dir(&base.join("sub"), Some(&base)).is_err());
+    assert!(prepare_klasik_dir(root, Some(&base)).is_err());
     assert!(std::fs::read_dir(&base).unwrap().next().is_none());
     let out = root.join("out");
     prepare_klasik_dir(&out, Some(&base)).unwrap();
@@ -1052,7 +1065,23 @@ fn klasik_rejects_shared_output_before_writing() {
         let link = root.join("link");
         std::os::unix::fs::symlink(&base, &link).unwrap();
         assert!(prepare_klasik_dir(&link, Some(&base)).is_err());
+        assert!(prepare_klasik_dir(&link.join("sub"), Some(&base)).is_err());
     }
+    #[cfg(windows)]
+    {
+        let link = root.join("junction");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&base)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "bağlantı açılamadı: {made:?}");
+        assert!(prepare_klasik_dir(&link, Some(&base)).is_err());
+        assert!(prepare_klasik_dir(&link.join("sub"), Some(&base)).is_err());
+        std::fs::remove_dir(&link).unwrap();
+    }
+    assert!(std::fs::read_dir(&base).unwrap().next().is_none());
 }
 
 /// FLOWY_KLASIK_DIR ile iki kabuğu ve iki renk kipini aynı örnek verilerle çizer.

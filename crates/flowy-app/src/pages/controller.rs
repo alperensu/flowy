@@ -8971,6 +8971,50 @@ mod linked_song_tests {
 }
 
 #[cfg(test)]
+mod theme_search_tests {
+    use super::*;
+
+    #[test]
+    fn theme_hidden_rows_leave_settings_search() {
+        let ui = crate::display_prefs::tests::test_window();
+        let mut p = ctl_without_search_route();
+        p.ui = ui.as_weak();
+        let state = ui.global::<SettingsState>();
+        let theme = ui.global::<crate::Theme>();
+        for (query, id) in [
+            ("Vurgu rengi", "accent"),
+            ("Saydamlık efektleri", "transparency"),
+            ("Pencere zemini", "backdrop"),
+            ("Kapak arka planı", "cover-bg"),
+            ("Kapak köşeleri", "cover-round"),
+            ("Arka plan renk akışı", "animations-background"),
+            ("Tema", "theme-mode"),
+        ] {
+            let marker = format!("|{id}|");
+            let mut seen = [false; 2];
+            for kind in 0..6 {
+                theme.set_kind(kind);
+                p.search_settings(query);
+                let visible = theme.invoke_setting_visible(id.into());
+                assert_eq!(
+                    state.get_hits().contains(&marker),
+                    visible,
+                    "{id} kind={kind}"
+                );
+                seen[usize::from(visible)] = true;
+            }
+            // Her satır en az bir temada gizli, en az birinde görünür.
+            assert_eq!(seen, [true, true], "{id}");
+        }
+    }
+
+    fn ctl_without_search_route() -> PagesCtl {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        PagesCtl::new(slint::Weak::default(), tx, PathBuf::new(), 0)
+    }
+}
+
+#[cfg(test)]
 mod sidebar_art_tests {
     use super::*;
 

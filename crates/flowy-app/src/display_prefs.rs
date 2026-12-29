@@ -521,7 +521,7 @@ fn windows_light_theme() -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{AnimationPrefs, DisplayPrefs, KEY, seasonal_effect};
 
     #[test]
@@ -580,9 +580,8 @@ mod tests {
         assert_eq!(prefs.mode(), ThemeMode::Light);
     }
 
-    fn test_window() -> crate::AppWindow {
+    pub(crate) fn test_window() -> crate::AppWindow {
         use crate::AppWindow;
-        use slint::ComponentHandle;
         let window = slint::platform::software_renderer::MinimalSoftwareWindow::new(
             slint::platform::software_renderer::RepaintBufferType::NewBuffer,
         );
@@ -608,6 +607,34 @@ mod tests {
         let black = Color::from_rgb_u8(0, 0, 0);
         assert_eq!(white.mix(&black, 0.8).red(), 204);
         assert_eq!(black.mix(&white, 0.8).red(), 51);
+
+        // Derlenmiş Afiş jetonları: kâğıt beyaza, mürekkep siyaha yakın kalmalı.
+        use crate::{Settings, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        let theme = ui.global::<Theme>();
+        theme.set_kind(4);
+        theme.set_poster_from_cover(true);
+        theme.set_cover_color(black);
+        ui.global::<Settings>().set_light_theme(true);
+        assert_eq!(theme.get_bg().red(), 184);
+        theme.set_cover_color(white);
+        ui.global::<Settings>().set_light_theme(false);
+        assert_eq!(theme.get_bg().red(), 66);
+    }
+
+    #[test]
+    fn accent_and_poster_switch_use_separate_paths() {
+        let page = include_str!("../ui/pages/settings.slint").replace("\r\n", "\n");
+        let choose = page.split("function choose-accent").nth(1).unwrap();
+        let choose = &choose[..choose.find("\n    }").unwrap()];
+        assert!(choose.contains("set-poster-from-cover(index == 0)"));
+        assert!(choose.contains("set-accent(index)"));
+        // Vurgu ayarı (MCP `set_setting` de buradan geçer) kapak seçimine dokunmaz.
+        let controller = include_str!("pages/controller.rs").replace("\r\n", "\n");
+        let accent = controller.split("st.on_set_accent(").nth(1).unwrap();
+        let accent = &accent[..accent.find("st.on_set_text_scale(").unwrap()];
+        assert!(!accent.contains("poster"));
     }
 
     #[test]
@@ -634,10 +661,45 @@ mod tests {
         }
     }
 
+    const KLASIK_KNOWN: &str = "
+        açık bar/track
+        açık control-track/bg
+        açık control-track/bg-2
+        açık control-track/bg-3
+        açık control-track/popup
+        açık control-track/surface
+        açık focus/bg
+        açık focus/bg-2
+        açık focus/bg-3
+        açık focus/popup
+        açık focus/surface
+        koyu bar/track
+        koyu control-track/bg
+        koyu control-track/bg-2
+        koyu control-track/bg-3
+        koyu control-track/popup
+        koyu control-track/surface
+        koyu danger button
+        koyu danger/selected
+        koyu focus/bg
+        koyu focus/bg-2
+        koyu focus/bg-3
+        koyu focus/popup
+        koyu focus/surface
+        koyu lyrics/caption
+        koyu lyrics/current
+        koyu lyrics/live
+        koyu lyrics/past
+        koyu lyrics/secondary
+        koyu mini/artist
+        koyu text-3/pressed
+        koyu text-3/selected
+    ";
+
     #[test]
     fn shared_component_contrast() {
         use crate::{Phone, Settings, Theme};
-        use slint::{Brush, Color, ComponentHandle};
+        use slint::{Brush, Color, ComponentHandle, Model};
 
         fn blend(fg: Color, bg: Color) -> Color {
             let a = f64::from(fg.alpha()) / 255.;
@@ -671,24 +733,47 @@ mod tests {
         let white = Color::from_rgb_u8(255, 255, 255);
         let black = Color::from_rgb_u8(0, 0, 0);
         let mut failures = Vec::new();
+        let mut klasik = std::collections::BTreeSet::new();
+        // Kapaktan ya da kullanıcının paletinden gelebilecek vurgu renkleri.
+        let mut accents: Vec<Color> = [
+            [255, 0, 0],
+            [255, 255, 0],
+            [0, 255, 0],
+            [0, 255, 255],
+            [0, 0, 255],
+            [255, 0, 255],
+            [128, 40, 40],
+            [128, 128, 128],
+        ]
+        .iter()
+        .flat_map(|&[r, g, b]| {
+            let (r, g, b) = crate::images::accent_from_rgba(&[r, g, b, 255]);
+            [Color::from_rgb_u8(r, g, b)]
+        })
+        .collect();
+        accents.extend(
+            ui.global::<crate::SettingsState>()
+                .get_accent_palette()
+                .iter(),
+        );
         for kind in 0..6 {
             t.set_kind(kind);
             for light in [false, true] {
                 ui.global::<Settings>().set_light_theme(light);
                 for phone in [false, true] {
                     ui.global::<Phone>().set_active(phone);
-                    for cover in [
-                        None,
-                        Some((102, 194, 255)),
-                        Some((255, 255, 255)),
-                        Some((0, 0, 0)),
-                    ] {
-                        if kind != 4 && cover.is_some() {
-                            continue;
-                        }
-                        t.set_poster_from_cover(cover.is_some());
-                        if let Some((r, g, b)) = cover {
-                            t.set_cover_color(Color::from_rgb_u8(r, g, b));
+                    // Sinema vurguyu, Afiş kâğıt ve mürekkebi kapaktan alır.
+                    let sweep = if kind == 2 || kind == 4 {
+                        accents.as_slice()
+                    } else {
+                        &[]
+                    };
+                    for cover in std::iter::once(None).chain(sweep.iter().copied().map(Some)) {
+                        t.set_poster_from_cover(kind == 4 && cover.is_some());
+                        t.set_accent_fallback(cover.is_none());
+                        if let Some(color) = cover {
+                            t.set_cover_color(color);
+                            t.set_source_accent(color);
                         }
                         let mut check = |pair: &str, fg: Color, bg: Color, min: f64| {
                             let a = luminance(blend(fg, bg)) + 0.05;
@@ -699,6 +784,8 @@ mod tests {
                                     "kind={kind} light={light} phone={phone} cover={cover:?} {pair} {ratio:.2} < {min}"
                                 );
                                 if kind == 0 {
+                                    let mode = if light { "açık" } else { "koyu" };
+                                    klasik.insert(format!("{mode} {pair}"));
                                     println!("Klasik: {msg}");
                                 } else {
                                     failures.push(msg);
@@ -719,17 +806,7 @@ mod tests {
                             ("glass", blend(t.get_glass_fill(), bg)),
                             ("hover", blend(t.get_hover(), bg)),
                             ("pressed", blend(t.get_pressed(), bg)),
-                            (
-                                "selected",
-                                blend(
-                                    t.get_accent().transparentize(if kind == 0 {
-                                        0.78
-                                    } else {
-                                        0.95
-                                    }),
-                                    bg,
-                                ),
-                            ),
+                            ("selected", blend(t.get_row_selected_bg(), bg)),
                         ] {
                             check(&format!("text/{name}"), text, base, 4.5);
                             check(&format!("text-2/{name}"), sub, base, 4.5);
@@ -773,7 +850,31 @@ mod tests {
                             blend(t.get_danger().with_alpha(0.85), bg),
                             3.,
                         );
-                        check("badge", t.get_accent_foreground(), t.get_accent(), 4.5);
+                        check(
+                            "badge",
+                            t.get_accent_foreground(),
+                            t.get_control_fill(),
+                            4.5,
+                        );
+                        for (name, base) in [
+                            ("bg", bg),
+                            ("bg-2", t.get_bg_2()),
+                            ("bg-3", t.get_bg_3()),
+                            ("surface", t.get_surface()),
+                            ("popup", t.get_popup()),
+                        ] {
+                            // Anahtar ve onay kutusu dolgusu, kaydırıcı izi ve dolgusu.
+                            check(&format!("control-fill/{name}"), t.get_control_fill(), base, 3.);
+                            check(
+                                &format!("control-track/{name}"),
+                                t.get_control_track(),
+                                base,
+                                3.,
+                            );
+                            let off = blend(text.with_alpha(0.141), base);
+                            check(&format!("toggle-knob/{name}"), text, off, 3.);
+                            check(&format!("focus/{name}"), t.get_focus_border(), base, 3.);
+                        }
                         check("QR", black, t.get_cover_plate(), 4.5);
                         assert_eq!(t.get_cover_plate(), white);
                         for c in stops(t.get_play_bg()) {
@@ -789,12 +890,8 @@ mod tests {
                             let base = blend(color, bg);
                             check("bar/title", bar.normal, base, 4.5);
                             check("bar/artist", bar.secondary, base, 4.5);
-                            check(
-                                "bar/time",
-                                if kind == 0 { muted } else { bar.secondary },
-                                base,
-                                4.5,
-                            );
+                            check("bar/time", t.get_bar_time(), base, 4.5);
+                            check("bar/volume", t.get_bar_volume(), base, 3.);
                             check("bar/icon", bar.active, base, 3.);
                             check("bar/progress", t.get_bar_progress(), base, 3.);
                             check("bar/track", t.get_bar_track(), base, 3.);
@@ -807,19 +904,23 @@ mod tests {
                             check("mini/title", bar.normal, base, 4.5);
                             check("mini/artist", bar.secondary, base, 4.5);
                         }
-                        for base in [t.get_screen_bg(), blend(t.get_lyrics_overlay(), white)] {
-                            check("lyrics/current", t.get_screen_text(), base, 4.5);
-                            check("lyrics/secondary", t.get_screen_text_2(), base, 4.5);
-                            check(
-                                "lyrics/past",
-                                if kind == 0 {
-                                    muted
-                                } else {
-                                    t.get_screen_text_2()
-                                },
-                                base,
-                                4.5,
+                        let overlay = t.get_lyrics_overlay();
+                        // Klasik açık temada söz perdesi çizilmez.
+                        let underlay = if kind == 0 && light {
+                            [bg, bg]
+                        } else {
+                            [blend(overlay, white), blend(overlay, black)]
+                        };
+                        for base in [t.get_screen_bg(), underlay[0], underlay[1]] {
+                            let past = t.get_screen_muted();
+                            let past = past.with_alpha(
+                                f32::from(past.alpha()) / 255. * t.get_lyric_past_opacity(),
                             );
+                            check("lyrics/current", t.get_screen_text(), base, 4.5);
+                            check("lyrics/live", t.get_lyric_hi(), base, 4.5);
+                            check("lyrics/secondary", t.get_screen_text_2(), base, 4.5);
+                            check("lyrics/past", past, base, 4.5);
+                            check("lyrics/caption", t.get_screen_muted(), base, 4.5);
                         }
                         assert!(t.get_common_bar_h() >= 72.);
                         assert!(t.get_cover_overlay().alpha() < 255);
@@ -829,6 +930,14 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+        // Klasik piksel piksel korunur; bilinen eksikleri aynen sabitlenir, yenisi yakalanır.
+        let known: std::collections::BTreeSet<String> = KLASIK_KNOWN
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect();
+        assert_eq!(klasik, known);
     }
 
     #[cfg(feature = "theme-preview")]
