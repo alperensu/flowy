@@ -19,20 +19,60 @@ struct Fake {
     running: AtomicUsize,
     peak: AtomicUsize,
     fail: AtomicBool,
+    fail_albums: AtomicBool,
+    /// Every second radio request fails.
+    flaky: AtomicBool,
+    radios: AtomicUsize,
+    /// Radios answer with nothing.
+    silent: AtomicBool,
+    /// Requests never answer.
+    hang: AtomicBool,
+    /// Runs once, during the next request whose description starts so.
+    #[allow(clippy::type_complexity)]
+    during: Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>,
     /// Releases an artist has beyond the first one.
     extra_releases: AtomicUsize,
     asked: Mutex<Vec<String>>,
 }
 
+/// Counts a request down however it ends, also when it is aborted.
+struct Running<'a>(&'a AtomicUsize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Fake {
     async fn request(&self, what: String) -> ProviderResult<()> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.asked.lock().unwrap().push(what);
+        self.asked.lock().unwrap().push(what.clone());
         let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        let _running = Running(&self.running);
         self.peak.fetch_max(running, Ordering::SeqCst);
+        let during = {
+            let mut slot = self.during.lock().unwrap();
+            match slot.take() {
+                Some((prefix, run)) if what.starts_with(prefix) => Some(run),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        };
+        if let Some(run) = during {
+            run();
+        }
+        if self.hang.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        }
         tokio::time::sleep(Duration::from_millis(3)).await;
-        self.running.fetch_sub(1, Ordering::SeqCst);
-        if self.fail.load(Ordering::SeqCst) {
+        let flaky = self.flaky.load(Ordering::SeqCst)
+            && what.starts_with("radio")
+            && self.radios.fetch_add(1, Ordering::SeqCst) % 2 == 1;
+        let albums = self.fail_albums.load(Ordering::SeqCst) && what.starts_with("album");
+        if self.fail.load(Ordering::SeqCst) || flaky || albums {
             Err(ProviderError::new(ErrorKind::Network, "yok"))
         } else {
             Ok(())
@@ -102,6 +142,9 @@ impl MetadataProvider for Fake {
     }
     async fn radio(&self, seed: &str) -> ProviderResult<Vec<Track>> {
         self.request(format!("radio {seed}")).await?;
+        if self.silent.load(Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
         // Six new songs per seed, then a known one, another version of a known one, and the
         // songs the exclusion tests block.
         let mut tracks: Vec<Track> = (0..6)
@@ -199,6 +242,15 @@ impl World {
             }
         }
         w
+    }
+
+    /// The engine's wall clock.
+    fn engine_clock(&self) -> Arc<dyn Fn() -> LocalNow + Send + Sync> {
+        let (now, offset) = (self.now.clone(), self.offset.clone());
+        Arc::new(move || LocalNow {
+            unix_ms: now.load(Ordering::SeqCst),
+            utc_offset_min: offset.load(Ordering::SeqCst),
+        })
     }
 
     /// A counted listen `days_ago` days before now, `min` minutes into that hour.
@@ -643,6 +695,308 @@ fn the_radio_keeps_the_asked_ratio() {
     assert!(w.engine.radio_pool(None).unwrap().familiar.len() >= 30);
 }
 
+/// Finding 1 and 5: what leaves a list at generation leaves a stored one too.
+#[tokio::test]
+async fn a_skip_or_a_rejection_after_generation_reaches_every_reader() {
+    let w = World::filled();
+    w.round().await;
+    let weekly = w.view(ListId::WeeklyDiscovery).content.tracks;
+    let (skipped, rejected) = (weekly[0].clone(), weekly[1].clone());
+    let other_version =
+        |t: &Track| song("twin", &format!("{} (CANLI)", t.title), &t.artists[0].name);
+    w.event(
+        &other_version(&skipped),
+        NOW_MS - 1000,
+        8_000,
+        EndedReason::Skipped,
+    );
+    w.store.block_recommendation_track(&rejected).unwrap();
+    let gone = [skipped.id.clone(), rejected.id.clone()];
+    let shows = |tracks: &[Track]| tracks.iter().any(|t| gone.contains(&t.id));
+    assert!(!shows(&w.view(ListId::WeeklyDiscovery).content.tracks));
+    assert!(!shows(&w.engine.radio_pool(None).unwrap().fresh));
+    let copy = w
+        .engine
+        .save_copy(ListId::WeeklyDiscovery, None, "Kopya")
+        .unwrap();
+    assert!(!shows(&w.store.playlist_tracks(copy).unwrap()));
+    w.forward(7);
+    w.round().await;
+    for past in w.engine.previous_discoveries().unwrap() {
+        assert!(!shows(&past.content.tracks));
+    }
+    // The next listen is the most recent one: no longer skipped.
+    w.listen(&other_version(&skipped), 0, 0);
+    let past = w.engine.previous_discoveries().unwrap();
+    assert!(past[0].content.tracks.iter().any(|t| t.id == skipped.id));
+}
+
+#[test]
+fn rejecting_one_version_keeps_the_others_out() {
+    let w = World::filled();
+    let (one, two) = (
+        song("one", "Twice", "Artist1"),
+        song("two", "Twice (Remastered 2011)", "Artist1"),
+    );
+    w.listen(&one, 3, 0);
+    for d in 1..6 {
+        w.listen(&two, d, 0);
+    }
+    assert!(w.ids(ListId::OnRepeat).contains(&two.id));
+    w.store.block_recommendation("ytmusic", "one").unwrap();
+    assert!(!w.ids(ListId::OnRepeat).contains(&two.id));
+    let pool = w.engine.radio_pool(None).unwrap();
+    assert!(!pool.familiar.iter().any(|t| t.id == two.id));
+}
+
+/// Finding 2: a release list is replaced only by a successful refresh.
+#[tokio::test]
+async fn failed_albums_or_no_artist_keep_the_old_releases() {
+    let w = World::filled();
+    w.round().await;
+    let before = w.view(ListId::NewReleases);
+    w.fake.fail_albums.store(true, Ordering::SeqCst);
+    assert_eq!(
+        w.engine
+            .refresh_now(ListId::NewReleases, Conditions::default())
+            .await
+            .unwrap(),
+        Refreshed::Failed
+    );
+    let after = w.view(ListId::NewReleases);
+    assert_eq!(after.content, before.content);
+    assert!(after.refresh_failed);
+    // Four months on, no artist has been listened to lately: nothing to ask about.
+    w.fake.fail_albums.store(false, Ordering::SeqCst);
+    w.forward(120);
+    assert_eq!(
+        w.engine
+            .refresh_now(ListId::NewReleases, Conditions::default())
+            .await
+            .unwrap(),
+        Refreshed::Unavailable
+    );
+    assert_eq!(w.view(ListId::NewReleases).content, before.content);
+}
+
+/// Finding 13: a partial first list is retried the next day.
+#[tokio::test]
+async fn a_partial_first_list_is_retried_the_next_day() {
+    for silent in [false, true] {
+        let w = World::filled();
+        w.fake.flaky.store(true, Ordering::SeqCst);
+        w.fake.silent.store(silent, Ordering::SeqCst);
+        w.round().await;
+        let first = w.view(ListId::WeeklyDiscovery);
+        assert!(first.refresh_failed, "silent: {silent}");
+        let expected = if silent {
+            ListState::NotGenerated
+        } else {
+            ListState::Ready
+        };
+        assert_eq!(first.state, expected);
+        w.fake.flaky.store(false, Ordering::SeqCst);
+        w.fake.silent.store(false, Ordering::SeqCst);
+        w.forward(1);
+        w.round().await;
+        let retried = w.view(ListId::WeeklyDiscovery);
+        assert!(!retried.refresh_failed && retried.state == ListState::Ready);
+    }
+}
+
+/// Finding 7: mixes that stopped existing go only when the new set is in place.
+#[tokio::test]
+async fn old_mixes_stay_until_the_new_set_succeeds() {
+    let w = World::filled();
+    w.round().await;
+    let mixes = |w: &World| {
+        w.store
+            .latest_generated_lists()
+            .unwrap()
+            .into_iter()
+            .filter(|l| l.list_id.starts_with("daily_mix"))
+            .count()
+    };
+    assert_eq!(mixes(&w), 3);
+    for a in ["Artist4", "Artist5"] {
+        w.store.hide_artist(Some(&format!("UC-{a}")), a).unwrap();
+    }
+    w.fake.fail.store(true, Ordering::SeqCst);
+    w.forward(1);
+    w.round().await;
+    assert_eq!(mixes(&w), 3);
+    w.fake.fail.store(false, Ordering::SeqCst);
+    w.engine
+        .refresh_now(ListId::DailyMix(1), Conditions::default())
+        .await
+        .unwrap();
+    assert_eq!(mixes(&w), 3);
+    w.forward(1);
+    w.round().await;
+    assert_eq!(mixes(&w), 2);
+}
+
+/// Finding 4: a clearing also discards what is still being asked for.
+#[tokio::test]
+async fn a_clearing_during_a_round_leaves_nothing_derived() {
+    for (statistics, during) in [(false, "radio"), (true, "radio"), (false, "album")] {
+        let w = World::filled();
+        w.engine.snooze(&known(5, 4), false).unwrap();
+        let store = w.store.clone();
+        *w.fake.during.lock().unwrap() = Some((
+            during,
+            Box::new(move || {
+                if statistics {
+                    store.clear_listen_events().unwrap();
+                } else {
+                    store.clear_history().unwrap();
+                }
+            }),
+        ));
+        w.round().await;
+        assert!(w.fake.during.lock().unwrap().is_none());
+        let left = w.store.latest_generated_lists().unwrap();
+        assert!(left.is_empty(), "{statistics} {during}: {left:?}");
+        let generation = w.store.history_generation().unwrap();
+        let seen = w
+            .store
+            .note_releases("UC-Artist0", &["rel-Artist0-0".to_string()], generation)
+            .unwrap()
+            .unwrap();
+        assert_eq!(seen["rel-Artist0-0"], 0);
+        assert_eq!(w.store.snoozed_tracks().unwrap().len(), 1);
+        for view in w.engine.lists().unwrap() {
+            assert!(view.content.tracks.is_empty(), "{:?}", view.id);
+        }
+    }
+}
+
+/// Finding 6: a dropped round takes its requests with it.
+#[tokio::test]
+async fn a_cancelled_refresh_frees_its_requests() {
+    let w = World::filled();
+    w.fake.hang.store(true, Ordering::SeqCst);
+    let refresh = w
+        .engine
+        .refresh_now(ListId::WeeklyDiscovery, Conditions::default());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), refresh)
+            .await
+            .is_err()
+    );
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(w.fake.running.load(Ordering::SeqCst), 0);
+    w.fake.hang.store(false, Ordering::SeqCst);
+    let refresh = w
+        .engine
+        .refresh_now(ListId::WeeklyDiscovery, Conditions::default());
+    let done = tokio::time::timeout(Duration::from_secs(5), refresh).await;
+    assert_eq!(done.unwrap().unwrap(), Refreshed::Updated);
+}
+
+/// Finding 8: a hidden artist's name does not stay in a title.
+#[tokio::test]
+async fn hiding_an_artist_removes_the_name_from_stored_mixes() {
+    let w = World::filled();
+    w.round().await;
+    let lead = w.view(ListId::ArtistMix).content.artists[0].clone();
+    w.store.hide_artist(None, &lead).unwrap();
+    let mix = w.view(ListId::ArtistMix);
+    assert!(mix.content.artists.is_empty() && mix.content.tracks.is_empty());
+    assert_eq!(mix.state, ListState::Empty);
+    assert!(
+        w.engine
+            .save_copy(ListId::ArtistMix, None, "Kopya")
+            .is_err()
+    );
+    for view in w.engine.lists().unwrap() {
+        assert!(!view.content.artists.contains(&lead), "{:?}", view.id);
+    }
+}
+
+/// Finding 10: one listen is not a habit to build on.
+#[tokio::test]
+async fn an_artist_heard_once_seeds_nothing() {
+    let w = World::filled();
+    let once = song("once", "Once", "Passing");
+    w.listen(&once, 1, 2);
+    w.round().await;
+    let asked = w.fake.asked.lock().unwrap().clone();
+    assert!(
+        !asked
+            .iter()
+            .any(|a| a == "radio once" || a == "releases UC-Passing")
+    );
+    for view in w.engine.lists().unwrap() {
+        assert!(!view.content.artists.contains(&"Passing".to_string()));
+    }
+}
+
+/// Finding 9: a read takes only the new listens from the history.
+#[test]
+fn reading_the_lists_does_not_scan_the_history_again() {
+    let w = World::filled();
+    w.engine.lists().unwrap();
+    let read = w.engine.history_rows_read();
+    assert_eq!(read, 120);
+    w.engine.lists().unwrap();
+    assert_eq!(w.engine.history_rows_read(), read);
+    w.listen(&known(0, 0), 0, 0);
+    w.engine.lists().unwrap();
+    assert_eq!(w.engine.history_rows_read(), read + 1);
+}
+
+/// Finding 9: another connection's write lock does not stall the async thread.
+#[tokio::test]
+async fn a_busy_database_does_not_stall_the_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flowy.db");
+    let w = World::on(Store::open(&path).unwrap());
+    for n in 0..24 {
+        w.listen(&known(n % 2, n % 3), 1, n as i64);
+    }
+    w.engine.lists().unwrap();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other
+        .execute_batch("BEGIN IMMEDIATE; DELETE FROM settings WHERE key = 'none';")
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let worst = Arc::new(Mutex::new(Duration::ZERO));
+    let seen = worst.clone();
+    let ticker = tokio::spawn(async move {
+        loop {
+            let before = std::time::Instant::now();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let mut worst = seen.lock().unwrap();
+            *worst = (*worst).max(before.elapsed());
+        }
+    });
+    tokio::task::yield_now().await;
+    w.round().await;
+    ticker.abort();
+    release.join().unwrap();
+    let worst = *worst.lock().unwrap();
+    assert!(worst < Duration::from_millis(400), "{worst:?}");
+}
+
+/// Finding 14: the user's refresh is not overwritten by an automatic one of the same period.
+#[tokio::test]
+async fn a_manual_refresh_outranks_the_automatic_one() {
+    let w = World::filled();
+    assert_eq!(
+        w.engine
+            .refresh_now(ListId::OnRepeat, Conditions::default())
+            .await
+            .unwrap(),
+        Refreshed::Updated
+    );
+    let stored = w.store.generated_list_history("on_repeat").unwrap();
+    assert!(stored[0].nonce >= 1);
+}
+
 /// 50,000 listens over three years: generation runs on the blocking pool while the calling
 /// (single) runtime thread stays free. Run with `--nocapture` for the times.
 #[tokio::test]
@@ -695,6 +1049,16 @@ async fn fifty_thousand_listens() {
     let start = std::time::Instant::now();
     let views = w.engine.lists().unwrap();
     let read = start.elapsed();
+    // A fresh engine reads the whole history once; after that only the new listens.
+    let fresh = ListEngine::with_clock(&w.store, w.fake.clone(), w.engine_clock());
+    let start = std::time::Instant::now();
+    fresh.lists().unwrap();
+    let first = start.elapsed();
+    w.listen(&known(0, 0), 0, 0);
+    let start = std::time::Instant::now();
+    fresh.lists().unwrap();
+    let again = start.elapsed();
+    println!("50k: ilk okuma {first:?}, bir yeni dinlemeden sonra {again:?}");
     // The next day the local lists are generated again inside this read.
     w.forward(1);
     let start = std::time::Instant::now();

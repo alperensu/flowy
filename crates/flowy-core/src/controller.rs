@@ -2808,7 +2808,7 @@ impl Controller {
                 self.rec_rejected_private.push_back(key.clone());
             }
             self.toast("Bu öneri bu gizli oturumda gösterilmeyecek");
-        } else if let Err(e) = self.store.block_recommendation(&t.provider, &t.id) {
+        } else if let Err(e) = self.store.block_recommendation_track(&t) {
             eprintln!("[uyarı] flowy-core: öneri engeli kaydedilemedi: {e:#}");
             self.toast("Öneri engeli kaydedilemedi");
         } else {

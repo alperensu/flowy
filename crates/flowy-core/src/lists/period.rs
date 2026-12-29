@@ -96,11 +96,15 @@ impl Cadence {
         }
     }
 
-    /// Whether a snapshot of period `stored` must be replaced in period `current`. A clock that
-    /// moved back a little (travel west) keeps the newer list; one that was far ahead does not
-    /// freeze it.
+    /// Whether a snapshot of period `stored` must be replaced in period `current`. A part of
+    /// the day always follows the clock. Otherwise a clock that moved back a little (travel
+    /// west spans at most two local days) keeps the newer list, and one that was further ahead
+    /// does not freeze it.
     pub fn is_due(self, stored: i64, current: i64) -> bool {
-        current > stored || stored - current > 2 * self.length()
+        match self {
+            Cadence::DayParts => stored != current,
+            _ => current > stored || stored - current > self.length().max(2),
+        }
     }
 }
 
@@ -181,6 +185,14 @@ mod tests {
         assert!(Cadence::Daily.is_due(MONDAY + 1, MONDAY + 2));
         assert!(!Cadence::Mondays.is_due(MONDAY, MONDAY - 7));
         assert!(Cadence::Mondays.is_due(MONDAY, MONDAY + 7));
+        // A part of the day follows the clock in both directions.
+        let parts = Cadence::DayParts;
+        assert!(parts.is_due(MONDAY * 4 + 3, MONDAY * 4 + 1));
+        assert!(parts.is_due(MONDAY * 4 + 1, MONDAY * 4 + 3));
+        assert!(!parts.is_due(MONDAY * 4 + 1, MONDAY * 4 + 1));
+        // A clock corrected by a few days or weeks does not freeze the list.
+        assert!(Cadence::Daily.is_due(MONDAY + 3, MONDAY));
+        assert!(Cadence::Mondays.is_due(MONDAY + 14, MONDAY));
         // A clock that was a month ahead does not freeze the list.
         assert!(Cadence::Daily.is_due(MONDAY + 30, MONDAY));
         // Daylight saving: an hour less or more, the day still turns at local midnight.

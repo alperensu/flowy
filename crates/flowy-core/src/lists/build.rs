@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use flowy_plugin_api::{AlbumSummary, Track};
-use flowy_store::{Excluded, SongHistory, artist_match_name};
+use flowy_store::{SongHistory, artist_match_name, normalize_name};
 
+use super::gate::Gate;
 use super::period::{self, DayPart};
 use super::{MAX_DAILY_MIXES, MIN_SONG_LISTENS};
 use crate::queue::track_key;
@@ -25,7 +26,8 @@ const ARTIST_MIX_OWN: usize = 20;
 /// Listens further apart than this belong to different sessions.
 const SESSION_GAP_MS: i64 = 30 * 60_000;
 
-/// Words that mark a bracketed part or a " - " suffix as another version of the same song.
+/// Words that mark a bracketed part or a " - " suffix as another version of the same song, as
+/// [`normalize_name`] folds them ("CANLI", "Canli" and "canlı" are one).
 const VERSION_WORDS: &[&str] = &[
     "official",
     "resmi",
@@ -36,7 +38,7 @@ const VERSION_WORDS: &[&str] = &[
     "audio",
     "lyric",
     "lyrics",
-    "sözleri",
+    "sozleri",
     "visualizer",
     "visualiser",
     "hd",
@@ -45,7 +47,7 @@ const VERSION_WORDS: &[&str] = &[
     "remaster",
     "remastered",
     "live",
-    "canlı",
+    "canli",
     "akustik",
     "acoustic",
     "remix",
@@ -58,7 +60,7 @@ const VERSION_WORDS: &[&str] = &[
     "stereo",
     "radio",
     "instrumental",
-    "enstrümantal",
+    "enstrumantal",
     "karaoke",
     "sped",
     "slowed",
@@ -69,13 +71,8 @@ const VERSION_WORDS: &[&str] = &[
 ];
 
 fn is_version_part(part: &str) -> bool {
-    let lowered: String = part
-        .to_lowercase()
-        .chars()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .collect();
-    lowered
-        .split(|c: char| !c.is_alphanumeric())
+    normalize_name(part)
+        .split(' ')
         .any(|w| VERSION_WORDS.contains(&w))
 }
 
@@ -187,9 +184,9 @@ pub(super) struct Profile {
     pub songs: Vec<Song>,
     /// Newest like first.
     liked: Vec<Track>,
-    /// `provider:id` and song keys that are not recommended.
-    excluded: HashSet<String>,
-    hidden: HashSet<String>,
+    gate: Gate,
+    /// The clearing count of the history this was loaded from.
+    pub generation: i64,
     /// `provider:id` and song keys of everything ever played or liked.
     heard: HashSet<String>,
 }
@@ -199,8 +196,8 @@ impl Profile {
         history: Vec<SongHistory>,
         liked: Vec<Track>,
         played: &[Track],
-        excluded: &Excluded,
-        hidden: HashSet<String>,
+        gate: Gate,
+        generation: i64,
     ) -> Profile {
         let liked_songs: HashSet<String> = liked.iter().map(song_key).collect();
         let mut by_song: HashMap<String, Vec<SongHistory>> = HashMap::new();
@@ -213,8 +210,6 @@ impl Profile {
             heard.insert(track_key(track));
             heard.insert(song_key(track));
         }
-        let mut out: HashSet<String> = excluded.keys.clone();
-        out.extend(excluded.tracks.iter().map(song_key));
         let mut songs = Vec::with_capacity(by_song.len());
         for (key, mut versions) in by_song {
             heard.insert(key.clone());
@@ -225,13 +220,7 @@ impl Profile {
                     &b.track.id,
                 ))
             });
-            let newest = versions.iter().max_by_key(|v| v.last_ms);
-            let (last_ms, skipped) = newest.map_or((0, false), |v| (v.last_ms, v.skipped));
-            // Skipped early last time: neither this version nor another one is offered.
-            if skipped {
-                out.insert(key.clone());
-                out.extend(versions.iter().map(|v| track_key(&v.track)));
-            }
+            let last_ms = versions.iter().map(|v| v.last_ms).max().unwrap_or(0);
             let mut counted: Vec<(i64, i32)> = versions
                 .iter()
                 .flat_map(|v| v.counted.iter().copied())
@@ -253,16 +242,14 @@ impl Profile {
         Profile {
             songs,
             liked,
-            excluded: out,
-            hidden,
+            gate,
+            generation,
             heard,
         }
     }
 
     pub(super) fn admits(&self, track: &Track) -> bool {
-        !self.excluded.contains(&track_key(track))
-            && !self.excluded.contains(&song_key(track))
-            && !artist_hidden(track, &self.hidden)
+        self.gate.admits(track)
     }
 
     fn never_heard(&self, track: &Track) -> bool {
@@ -362,7 +349,7 @@ impl Profile {
             let Some(first) = song.track.artists.first() else {
                 continue;
             };
-            if artist_hidden(&song.track, &self.hidden) {
+            if artist_hidden(&song.track, &self.gate.hidden) {
                 continue;
             }
             let recent: Vec<i64> = song
@@ -429,7 +416,11 @@ impl Profile {
         provider: &str,
         rng: &mut Rng,
     ) -> Vec<String> {
-        let mut pool: Vec<&Artist> = artists.iter().take(2 * DISCOVERY_SEEDS).collect();
+        let mut pool: Vec<&Artist> = artists
+            .iter()
+            .filter(|a| a.is_habit())
+            .take(2 * DISCOVERY_SEEDS)
+            .collect();
         rng.shuffle(&mut pool);
         pool.into_iter()
             .filter_map(|a| self.seed_of(a, provider, rng))
@@ -521,12 +512,12 @@ impl Profile {
             if clusters.len() == MAX_DAILY_MIXES as usize {
                 break;
             }
-            if taken[anchor] || top[anchor].listens < MIN_SONG_LISTENS {
+            if taken[anchor] || !top[anchor].is_habit() {
                 continue;
             }
             taken[anchor] = true;
             let mut near: Vec<usize> = (0..top.len())
-                .filter(|&i| !taken[i] && together[anchor][i] > 0)
+                .filter(|&i| !taken[i] && together[anchor][i] > 0 && top[i].is_habit())
                 .collect();
             near.sort_by_key(|&i| (usize::MAX - together[anchor][i], i));
             near.truncate(MIX_ARTISTS - 1);
@@ -595,7 +586,7 @@ impl Profile {
     pub(super) fn mix_artist<'a>(&self, artists: &'a [Artist], day: i64) -> Option<&'a Artist> {
         let top: Vec<&Artist> = artists
             .iter()
-            .filter(|a| a.listens >= MIN_SONG_LISTENS)
+            .filter(|a| a.is_habit())
             .take(MIX_ARTISTS)
             .collect();
         (!top.is_empty()).then(|| top[day.rem_euclid(top.len() as i64) as usize])
@@ -652,6 +643,13 @@ pub(super) struct Artist {
     songs: Vec<usize>,
 }
 
+impl Artist {
+    /// Listened often enough to build on.
+    pub(super) fn is_habit(&self) -> bool {
+        self.listens >= MIN_SONG_LISTENS
+    }
+}
+
 fn cap_per_artist(tracks: Vec<Track>, per_artist: usize, limit: usize) -> Vec<Track> {
     let mut count: HashMap<String, usize> = HashMap::new();
     tracks
@@ -703,7 +701,7 @@ pub(super) fn pick_releases(
     let released = |r: &Release| r.album.year.map(i32::from);
     let is_recent = |r: &Release| {
         r.first_seen > 0
-            && now_s - r.first_seen < 28 * 86_400
+            && (-86_400..28 * 86_400).contains(&(now_s - r.first_seen))
             && released(r).is_some_and(|y| y >= year - 1)
     };
     let recent = found.iter().any(is_recent);
@@ -734,4 +732,65 @@ pub(super) fn pick_releases(
         .take(10)
         .collect();
     (albums, recent)
+}
+
+#[cfg(test)]
+mod tests {
+    use flowy_plugin_api::{AlbumSummary, ArtistRef, Track};
+
+    use super::*;
+
+    fn song(title: &str) -> Track {
+        Track {
+            provider: "p".into(),
+            id: title.into(),
+            title: title.into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "A".into(),
+            }],
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn turkish_version_tags_fold_however_they_are_written() {
+        let plain = song_key(&song("Kış Güneşi"));
+        for tagged in [
+            "Kış Güneşi (CANLI)",
+            "Kış Güneşi (Canli)",
+            "Kış Güneşi (canlı)",
+            "Kış Güneşi - CANLI",
+            "Kış Güneşi (Enstrumantal)",
+            "Kış Güneşi [Sozleri]",
+            "Kış Güneşi (ŞARKI SÖZLERİ)",
+        ] {
+            assert_eq!(song_key(&song(tagged)), plain, "{tagged}");
+        }
+        assert_ne!(song_key(&song("Kış Güneşi (Bölüm 2)")), plain);
+    }
+
+    #[test]
+    fn a_release_dated_ahead_of_the_clock_is_not_new() {
+        let release = |first_seen| Release {
+            album: AlbumSummary {
+                provider: "p".into(),
+                id: "r".into(),
+                title: "R".into(),
+                artists: Vec::new(),
+                year: Some(2025),
+                thumbnails: Vec::new(),
+                kind: None,
+            },
+            first_seen,
+            artist_rank: 0,
+        };
+        let now = 2_000_000_000;
+        assert!(pick_releases(vec![release(now - 86_400)], now, 2026).1);
+        assert!(!pick_releases(vec![release(now + 20 * 86_400)], now, 2026).1);
+    }
 }

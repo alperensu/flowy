@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::Store;
 use crate::home::HISTORY_CLEARED_AT_KEY;
@@ -19,6 +19,44 @@ pub const SNOOZE_SECS: i64 = 30 * 86_400;
 const EARLY_SKIP_MS: i64 = 30_000;
 /// Releases remembered per artist; the oldest sightings go first.
 const MAX_SEEN_PER_ARTIST: i64 = 500;
+/// Counts the clearings of the history or the statistics (see [`Store::history_generation`]).
+const HISTORY_GENERATION_KEY: &str = "lists.history_generation";
+/// A release first seen further ahead of now than this was noted by a wrong clock.
+const CLOCK_SLACK_S: i64 = 86_400;
+
+/// One listen as the skip and version rules of the lists need it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListenNote {
+    pub id: i64,
+    /// Identity fields only: provider, id, title and artists.
+    pub track: Track,
+    pub started_at_ms: i64,
+    /// Counted and allowed to steer taste.
+    pub counted: bool,
+    /// Skipped before 30 seconds.
+    pub early_skip: bool,
+}
+
+fn read_generation(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1",
+            [HISTORY_GENERATION_KEY],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Called inside the transaction that clears the history or the statistics.
+pub(crate) fn bump_history_generation(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+        [HISTORY_GENERATION_KEY],
+    )?;
+    Ok(())
+}
 
 /// One song of the listening history with everything list generation needs.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,11 +175,85 @@ impl Store {
         };
         out.tracks
             .extend(self.snoozed_tracks()?.into_iter().map(|(t, _)| t));
+        out.tracks.extend(self.rejected_tracks()?);
         out.keys.extend(
             out.tracks
                 .iter()
                 .map(|t| format!("{}:{}", t.provider, t.id)),
         );
+        Ok(out)
+    }
+
+    /// Changes whenever the history or the statistics are cleared: what was derived from an
+    /// older value must not be written any more.
+    pub fn history_generation(&self) -> anyhow::Result<i64> {
+        Ok(read_generation(&self.conn())?)
+    }
+
+    /// The listens recorded after `after_id`, in id order, without those from before the
+    /// history was cleared. Reads by row id, so the cost is that of the new rows.
+    pub fn listens_after(&self, after_id: i64) -> anyhow::Result<Vec<ListenNote>> {
+        let cleared: i64 = self.get(HISTORY_CLEARED_AT_KEY).unwrap_or(0);
+        let conn = self.conn();
+        // `+started_at` keeps the planner on the row id.
+        let mut stmt = conn.prepare(
+            "SELECT id, provider, track_id, title, artists_json, started_at, counted, taste_off,
+                    ended_reason, listened_ms
+             FROM listen_events WHERE id > ?1 AND +started_at >= ?2 ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![after_id, cleared], |r| {
+            let counted: bool = r.get(6)?;
+            let taste_off: bool = r.get(7)?;
+            Ok(ListenNote {
+                id: r.get(0)?,
+                track: Track {
+                    provider: r.get(1)?,
+                    id: r.get(2)?,
+                    title: r.get(3)?,
+                    artists: artists_from_json(&r.get::<_, String>(4)?)
+                        .into_iter()
+                        .map(|a| ArtistRef {
+                            id: a.id,
+                            name: a.name,
+                        })
+                        .collect(),
+                    album: None,
+                    duration_ms: None,
+                    thumbnails: Vec::new(),
+                    explicit: false,
+                    view_count: None,
+                },
+                started_at_ms: r.get(5)?,
+                counted: counted && !taste_off,
+                early_skip: !counted
+                    && r.get::<_, String>(8)? == "skipped"
+                    && r.get::<_, i64>(9)? < EARLY_SKIP_MS,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The "Bunu önerme" songs whose metadata is known: noted when rejected, else from a play
+    /// or a like of it.
+    fn rejected_tracks(&self) -> anyhow::Result<Vec<Track>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT m.json FROM rec_blocked r JOIN rec_blocked_songs m
+                 ON m.provider = r.provider AND m.track_id = r.track_id
+             UNION ALL
+             SELECT p.json FROM rec_blocked r JOIN plays p
+                 ON p.provider = r.provider AND p.id = r.track_id
+             UNION ALL
+             SELECT l.json FROM rec_blocked r JOIN liked l
+                 ON l.provider = r.provider AND l.id = r.track_id",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for json in rows {
+            if let Ok(track) = track_from_json(json?) {
+                out.push(track);
+            }
+        }
         Ok(out)
     }
 
@@ -269,8 +381,12 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Stores a freshly generated snapshot and drops the periods before `oldest_kept` (and any
-    /// later than this one, left by a clock that ran ahead).
+    /// Stores a generated snapshot and drops the periods before `oldest_kept` (and any later
+    /// than this one, left by a clock that ran ahead). `ok`: the refresh succeeded; otherwise
+    /// the snapshot is a partial first one. A successful snapshot of a higher `nonce` in the
+    /// same period stays: a manual refresh wins over an automatic one. `false`: nothing was
+    /// written, the history was cleared since `generation`.
+    #[allow(clippy::too_many_arguments)]
     pub fn save_generated_list(
         &self,
         list_id: &str,
@@ -279,9 +395,14 @@ impl Store {
         now_ms: i64,
         content: &str,
         oldest_kept: i64,
-    ) -> anyhow::Result<()> {
-        let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
+        ok: bool,
+        generation: i64,
+    ) -> anyhow::Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_generation(&tx)? != generation {
+            return Ok(false);
+        }
         tx.execute(
             "DELETE FROM gen_lists WHERE list_id = ?1 AND (period < ?2 OR period > ?3)",
             params![list_id, oldest_kept.min(period), period],
@@ -289,26 +410,38 @@ impl Store {
         tx.execute(
             "INSERT INTO gen_lists
                  (list_id, period, nonce, state, generated_at, attempted_at, content)
-             VALUES (?1, ?2, ?3, 'ok', ?4, ?4, ?5)
-             ON CONFLICT(list_id, period) DO UPDATE SET nonce = excluded.nonce, state = 'ok',
-                 generated_at = excluded.generated_at, attempted_at = excluded.attempted_at,
-                 content = excluded.content",
-            params![list_id, period, nonce, now_ms, content],
+             VALUES (?1, ?2, ?3, ?6, ?4, ?4, ?5)
+             ON CONFLICT(list_id, period) DO UPDATE SET nonce = excluded.nonce,
+                 state = excluded.state, generated_at = excluded.generated_at,
+                 attempted_at = excluded.attempted_at, content = excluded.content
+             WHERE gen_lists.state <> 'ok' OR excluded.nonce >= gen_lists.nonce",
+            params![
+                list_id,
+                period,
+                nonce,
+                now_ms,
+                content,
+                if ok { "ok" } else { "failed" }
+            ],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     /// Notes a failed refresh: the newest snapshot stays as it is; a list without one gets an
-    /// empty placeholder for `period`.
+    /// empty placeholder for `period`. Nothing is written after a clearing (`generation`).
     pub fn mark_generated_list_failed(
         &self,
         list_id: &str,
         period: i64,
         now_ms: i64,
+        generation: i64,
     ) -> anyhow::Result<()> {
-        let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_generation(&tx)? != generation {
+            return Ok(());
+        }
         let changed = tx.execute(
             "UPDATE gen_lists SET state = 'failed', attempted_at = ?2
              WHERE list_id = ?1
@@ -334,15 +467,26 @@ impl Store {
     }
 
     /// Records the releases listed for an artist and returns when each was first seen (unix
-    /// seconds). 0: it was already there the first time the artist was looked at.
+    /// seconds). 0: it was already there the first time the artist was looked at. `None`:
+    /// nothing was written, the history was cleared since `generation`.
     pub fn note_releases(
         &self,
         artist_id: &str,
         release_ids: &[String],
-    ) -> anyhow::Result<HashMap<String, i64>> {
+        generation: i64,
+    ) -> anyhow::Result<Option<HashMap<String, i64>>> {
         let now = self.now();
-        let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_generation(&tx)? != generation {
+            return Ok(None);
+        }
+        // Sightings dated by a clock that ran ahead would count as new for too long.
+        tx.execute(
+            "UPDATE gen_release_seen SET first_seen = 0
+             WHERE artist_id = ?1 AND first_seen > ?2",
+            params![artist_id, now.saturating_add(CLOCK_SLACK_S)],
+        )?;
         let known: i64 = tx.query_row(
             "SELECT COUNT(*) FROM gen_release_seen WHERE artist_id = ?1",
             [artist_id],
@@ -374,7 +518,7 @@ impl Store {
             params![artist_id, MAX_SEEN_PER_ARTIST],
         )?;
         tx.commit()?;
-        Ok(out)
+        Ok(Some(out))
     }
 }
 
@@ -480,8 +624,10 @@ mod tests {
     fn a_failed_refresh_keeps_the_last_snapshot_and_old_periods_are_pruned() {
         let (s, _) = store();
         for week in 0..7 {
-            s.save_generated_list("w", week * 7, 0, week, "[]", week * 7 - 28)
-                .unwrap();
+            assert!(
+                s.save_generated_list("w", week * 7, 0, week, "[]", week * 7 - 28, true, 0)
+                    .unwrap()
+            );
         }
         let periods: Vec<i64> = s
             .generated_list_history("w")
@@ -490,12 +636,12 @@ mod tests {
             .map(|l| l.period)
             .collect();
         assert_eq!(periods, [42, 35, 28, 21, 14]);
-        s.mark_generated_list_failed("w", 49, 99).unwrap();
+        s.mark_generated_list_failed("w", 49, 99, 0).unwrap();
         let latest = s.latest_generated_lists().unwrap();
         assert_eq!(latest.len(), 1);
         assert!(latest[0].failed && latest[0].period == 42 && latest[0].content == "[]");
         assert_eq!(latest[0].generated_at_ms, Some(6));
-        s.mark_generated_list_failed("n", 49, 99).unwrap();
+        s.mark_generated_list_failed("n", 49, 99, 0).unwrap();
         let none = &s.latest_generated_lists().unwrap()[0];
         assert!(none.failed && none.generated_at_ms.is_none());
         s.clear_history().unwrap();
@@ -503,27 +649,148 @@ mod tests {
     }
 
     #[test]
+    fn a_manual_snapshot_is_not_replaced_by_an_automatic_one() {
+        let (s, _) = store();
+        let save = |nonce, content: &str, ok| {
+            s.save_generated_list("l", 1, nonce, 0, content, 1, ok, 0)
+                .unwrap();
+            s.latest_generated_lists().unwrap()[0].content.clone()
+        };
+        assert_eq!(save(1, "manual", true), "manual");
+        assert_eq!(save(0, "stale", true), "manual");
+        assert_eq!(save(2, "again", true), "again");
+        // A partial one may be replaced by the next day's retry.
+        assert_eq!(save(3, "partial", false), "partial");
+        assert_eq!(save(0, "retry", true), "retry");
+    }
+
+    #[test]
+    fn nothing_derived_is_written_after_a_clearing_and_the_users_choices_stay() {
+        for statistics in [false, true] {
+            let (s, _) = store();
+            listen(&s, "a", 100, 60_000, EndedReason::Stopped);
+            s.snooze_track(&track("sn")).unwrap();
+            s.block_recommendation_track(&track("no")).unwrap();
+            let before = s.history_generation().unwrap();
+            s.save_generated_list("l", 1, 0, 0, "[]", 1, true, before)
+                .unwrap();
+            s.note_releases("UC", &["r".to_string()], before).unwrap();
+            if statistics {
+                s.clear_listen_events().unwrap();
+            } else {
+                s.clear_history().unwrap();
+            }
+            assert_ne!(s.history_generation().unwrap(), before);
+            // Answers of requests that were still in flight.
+            assert!(
+                !s.save_generated_list("l", 1, 0, 0, "[]", 1, true, before)
+                    .unwrap()
+            );
+            s.mark_generated_list_failed("m", 1, 0, before).unwrap();
+            assert!(
+                s.note_releases("UC", &["r".to_string()], before)
+                    .unwrap()
+                    .is_none()
+            );
+            let left: i64 = s
+                .conn()
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM gen_lists)
+                          + (SELECT COUNT(*) FROM gen_release_seen)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, 0, "statistics: {statistics}");
+            let excluded = s.excluded_from_recommendations().unwrap();
+            assert!(excluded.keys.contains("ytmusic:sn") && excluded.keys.contains("ytmusic:no"));
+        }
+    }
+
+    #[test]
+    fn a_rejected_song_is_known_by_its_metadata() {
+        let (s, _) = store();
+        s.block_recommendation_track(&track("rejected")).unwrap();
+        s.block_recommendation("ytmusic", "liked-one").unwrap();
+        s.like(&track("liked-one")).unwrap();
+        let tracks = s.excluded_from_recommendations().unwrap().tracks;
+        let mut ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["liked-one", "rejected"]);
+    }
+
+    #[test]
+    fn writing_waits_for_the_other_connection_instead_of_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        let s = Store::open(&path).unwrap();
+        let mut other = rusqlite::Connection::open(&path).unwrap();
+        let generation = s.history_generation().unwrap();
+        for writer in 0..3 {
+            other
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     INSERT INTO settings (key, value) VALUES ('t', '1')
+                     ON CONFLICT(key) DO UPDATE SET value = '1';",
+                )
+                .unwrap();
+            let commit = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                other.execute_batch("COMMIT").unwrap();
+                other
+            });
+            // A deferred transaction would read first and fail at once with "busy".
+            match writer {
+                0 => drop(
+                    s.note_releases("UC", &["r".to_string()], generation)
+                        .unwrap(),
+                ),
+                1 => drop(
+                    s.save_generated_list("l", 1, 0, 0, "[]", 1, true, generation)
+                        .unwrap(),
+                ),
+                _ => s.mark_generated_list_failed("l", 1, 0, generation).unwrap(),
+            }
+            other = commit.join().unwrap();
+        }
+    }
+
+    #[test]
     fn releases_seen_at_the_first_look_are_not_new() {
         let (s, now) = store();
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(s.note_releases("UC", &ids(&["r1"])).unwrap()["r1"], 0);
+        let note = |v: &[&str]| s.note_releases("UC", &ids(v), 0).unwrap().unwrap();
+        assert_eq!(note(&["r1"])["r1"], 0);
         now.store(NOW + 10, Ordering::Relaxed);
-        let seen = s.note_releases("UC", &ids(&["r2", "r1"])).unwrap();
+        let seen = note(&["r2", "r1"]);
         assert_eq!((seen["r1"], seen["r2"]), (0, NOW + 10));
+        // Seen while the clock was two months ahead, then corrected.
+        now.store(NOW + 60 * 86_400, Ordering::Relaxed);
+        assert_eq!(note(&["r3"])["r3"], NOW + 60 * 86_400);
+        now.store(NOW + 20, Ordering::Relaxed);
+        let seen = note(&["r1", "r2", "r3"]);
+        assert_eq!((seen["r2"], seen["r3"]), (NOW + 10, 0));
     }
 
     #[test]
     fn the_new_tables_claim_no_schema_version() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
-        let version = |p: &std::path::Path| -> usize {
-            rusqlite::Connection::open(p)
-                .unwrap()
-                .pragma_query_value(None, "user_version", |r| r.get(0))
-                .unwrap()
-        };
         Store::open(&path).unwrap();
-        // 0.5.11 refuses a database whose user_version is above its own migration count.
-        assert_eq!(version(&path), crate::schema::migration_count());
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        // 0.5.11 has 12 migrations and refuses a database with a higher user_version.
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 12);
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN
+                     ('rec_snoozed', 'rec_blocked_songs', 'gen_lists', 'gen_release_seen')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 4);
     }
 }

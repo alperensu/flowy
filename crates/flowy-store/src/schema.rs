@@ -416,7 +416,11 @@ const ENSURED_INDEXES: &[&str] = &[
 const ENSURED_TABLES: &[&str] = &[
     // Automatic playlists (`auto_lists.rs`): the 30-day snooze of a song, one snapshot per list
     // and period, and the releases already seen of an artist.
-    "CREATE TABLE IF NOT EXISTS rec_snoozed (
+    "CREATE TABLE IF NOT EXISTS rec_blocked_songs (
+        provider TEXT NOT NULL, track_id TEXT NOT NULL, json TEXT NOT NULL,
+        PRIMARY KEY(provider, track_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS rec_snoozed (
         provider TEXT NOT NULL, track_id TEXT NOT NULL, until INTEGER NOT NULL,
         json TEXT NOT NULL, PRIMARY KEY(provider, track_id)
     ) WITHOUT ROWID;
@@ -1082,11 +1086,6 @@ fn backfill_collection_flags(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
         [FLAGS_BACKFILLED_KEY],
     )?;
     Ok(())
-}
-
-#[cfg(test)]
-pub(crate) fn migration_count() -> usize {
-    MIGRATIONS.len()
 }
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

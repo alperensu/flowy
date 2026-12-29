@@ -6,6 +6,7 @@
 
 mod build;
 mod engine;
+mod gate;
 mod period;
 mod radio;
 #[cfg(test)]
