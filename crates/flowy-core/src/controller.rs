@@ -331,6 +331,9 @@ pub struct Controller {
     last_pos: u64,
     listened_ms: u64,
     recorded: bool,
+    /// The current play was private at some moment: it never enters the history, also after
+    /// private mode is switched off again.
+    private_play: bool,
     near_end_seen: bool,
     preload_targets: [Option<String>; 2],
     resolved_ahead: [Option<(String, AudioStream)>; 2],
@@ -537,6 +540,8 @@ struct PreviewSnapshot {
     /// The saved queue was restored at startup and not yet played: ending the preview re-arms
     /// the no-autoplay latch.
     restored_awaiting_play: bool,
+    /// See `Controller::private_play`, for the play the preview interrupted.
+    private_play: bool,
 }
 
 struct Wiring {
@@ -815,6 +820,7 @@ impl Controller {
             last_pos: 0,
             listened_ms: 0,
             recorded: false,
+            private_play: false,
             near_end_seen: false,
             preload_targets: Default::default(),
             resolved_ahead: Default::default(),
@@ -1446,7 +1452,7 @@ impl Controller {
             }
             AppCommand::SnapshotHandoff(reply) => {
                 // A preview shows another queue than the one it plays: nothing is handed over.
-                let snap = if self.private_session || self.preview.is_some() {
+                let snap = if self.private_session || self.private_play || self.preview.is_some() {
                     None
                 } else {
                     self.snapshot_queue()
@@ -1464,7 +1470,11 @@ impl Controller {
                 private_epoch,
                 reply,
             } => {
-                let _ = reply.send(!self.private_session && self.private_epoch == private_epoch);
+                let _ = reply.send(
+                    !self.private_session
+                        && !self.private_play
+                        && self.private_epoch == private_epoch,
+                );
             }
             AppCommand::PauseIfHandedOff {
                 start_gen,
@@ -1473,6 +1483,7 @@ impl Controller {
                 if self.track_gen == start_gen
                     && self.private_epoch == private_epoch
                     && !self.private_session
+                    && !self.private_play
                 {
                     self.on_command(AppCommand::Pause);
                 }
@@ -1634,6 +1645,7 @@ impl Controller {
                         queue: self.queue.clone(),
                         position_ms: self.snapshot_position(),
                         restored_awaiting_play: self.restored_awaiting_play,
+                        private_play: self.private_play,
                     });
                 }
                 // The preview itself plays; the restored queue stays unplayed (see `end_preview`).
@@ -1701,8 +1713,11 @@ impl Controller {
                         }
                     }
                 }
-                if on && let Some(s) = &mut self.listen {
-                    s.private = true;
+                if on {
+                    self.private_play = true;
+                    if let Some(s) = &mut self.listen {
+                        s.private = true;
+                    }
                 }
                 self.emit_now_playing();
             }
@@ -2131,6 +2146,7 @@ impl Controller {
                     snap.queue.clear_current();
                     snap.queue.skip();
                     snap.position_ms = 0;
+                    snap.private_play = false;
                 }
                 let current_blocked = self.queue.prune_track(&key);
                 let audible = self
@@ -2253,6 +2269,12 @@ impl Controller {
             return;
         };
         self.enter_current(false);
+        if snap.private_play {
+            self.private_play = true;
+            if let Some(s) = &mut self.listen {
+                s.private = true;
+            }
+        }
         // A saved position inside a segment is where the user left off: not skipped.
         if snap.position_ms > 0 {
             self.skipper.note_manual_seek(snap.position_ms);
@@ -2808,7 +2830,7 @@ impl Controller {
                 self.rec_rejected_private.push_back(key.clone());
             }
             self.toast("Bu öneri bu gizli oturumda gösterilmeyecek");
-        } else if let Err(e) = self.store.block_recommendation(&t.provider, &t.id) {
+        } else if let Err(e) = self.store.block_recommendation_track(&t) {
             eprintln!("[uyarı] flowy-core: öneri engeli kaydedilemedi: {e:#}");
             self.toast("Öneri engeli kaydedilemedi");
         } else {
@@ -3749,6 +3771,7 @@ impl Controller {
         self.last_pos = 0;
         self.listened_ms = 0;
         self.recorded = false;
+        self.private_play = self.private_session;
         self.duration_ms = track.duration_ms;
         self.near_end_seen = false;
         self.reset_preload();
@@ -3995,7 +4018,11 @@ impl Controller {
         // The metadata behind the "Çevrimdışı hazır" list is history like any other: a private
         // session or a preview leaves none, nor does a request started in one. It is written
         // when the file is complete (it goes with the cached file when that is deleted).
-        if !self.private_session && self.preview.is_none() && origin == self.private_epoch {
+        if !self.private_session
+            && !self.private_play
+            && self.preview.is_none()
+            && origin == self.private_epoch
+        {
             if m.lookup(track).is_some() {
                 let _ = self.store.remember_cache_track(track);
             } else {
@@ -4347,9 +4374,9 @@ impl Controller {
     }
 
     fn snapshot_queue(&self) -> Option<crate::state::QueueSnapshot> {
-        let (queue, position_ms) = match &self.preview {
-            Some(snap) => (&snap.queue, snap.position_ms),
-            None => (&self.queue, self.snapshot_position()),
+        let (queue, position_ms, private_play) = match &self.preview {
+            Some(snap) => (&snap.queue, snap.position_ms, snap.private_play),
+            None => (&self.queue, self.snapshot_position(), self.private_play),
         };
         let current = queue.current()?.clone();
         let mut tracks = vec![current];
@@ -4363,6 +4390,12 @@ impl Controller {
                 .filter(|(_, rec)| !rec)
                 .map(|(t, _)| t),
         );
+        // Gizli çalınmış parçanın konumu saklanmaz; yeniden açılışta baştan normal çalma olur.
+        let position_ms = if self.private_session || private_play {
+            0
+        } else {
+            position_ms
+        };
         Some(crate::state::QueueSnapshot {
             tracks,
             source: queue.source().cloned().unwrap_or(QueueSource::Single),
@@ -5204,7 +5237,7 @@ impl Controller {
     }
 
     fn maybe_record(&mut self) {
-        if self.recorded || self.private_session || self.preview.is_some() {
+        if self.recorded || self.private_session || self.private_play || self.preview.is_some() {
             return;
         }
         if crate::listen::listen_complete(self.listened_ms, self.duration_ms) {
@@ -5563,6 +5596,10 @@ impl Controller {
                     // automatic continuation, which only plays what has not been heard yet).
                     let hidden = self.hidden_set();
                     tracks.retain(|t| track_key(t) != seed_key && !artist_hidden(t, &hidden));
+                    // "Bunu önerme" and snoozed songs stay out of radios too.
+                    let mut rejected = self.store.blocked_recommendations().unwrap_or_default();
+                    rejected.extend(self.rec_rejected_private.iter().cloned());
+                    tracks.retain(|t| !rejected.contains(&track_key(t)));
                     if automatic {
                         let played = self.queue.context_keys();
                         tracks.retain(|track| !played.contains(&track_key(track)));

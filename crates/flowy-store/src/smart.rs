@@ -45,6 +45,27 @@ impl Store {
         self.block_recommendation_capped(provider, track_id, MAX_BLOCKED)
     }
 
+    /// [`Store::block_recommendation`] that also keeps what the song is, so that other
+    /// versions of it stay out of the generated lists.
+    pub fn block_recommendation_track(
+        &self,
+        track: &flowy_plugin_api::Track,
+    ) -> anyhow::Result<()> {
+        self.block_recommendation(&track.provider, &track.id)?;
+        let conn = self.conn();
+        conn.execute(
+            "INSERT OR REPLACE INTO rec_blocked_songs (provider, track_id, json)
+             VALUES (?1, ?2, ?3)",
+            params![track.provider, track.id, serde_json::to_string(track)?],
+        )?;
+        conn.execute(
+            "DELETE FROM rec_blocked_songs WHERE (provider, track_id) NOT IN
+                 (SELECT provider, track_id FROM rec_blocked)",
+            [],
+        )?;
+        Ok(())
+    }
+
     fn block_recommendation_capped(
         &self,
         provider: &str,
@@ -67,7 +88,8 @@ impl Store {
         Ok(())
     }
 
-    /// `provider:id` keys of the tracks blocked from recommendations.
+    /// `provider:id` keys of the tracks blocked from recommendations, for good ("Bunu önerme")
+    /// or for now (snoozed).
     pub fn blocked_recommendations(&self) -> anyhow::Result<HashSet<String>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT provider, track_id FROM rec_blocked")?;
@@ -78,7 +100,11 @@ impl Store {
                 r.get::<_, String>(1)?
             ))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut keys: HashSet<String> = rows.collect::<Result<_, _>>()?;
+        drop(stmt);
+        drop(conn);
+        keys.extend(self.snoozed_keys()?);
+        Ok(keys)
     }
 }
 

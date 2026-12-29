@@ -100,11 +100,15 @@ impl Store {
     /// profile ignores older listens too (statistics are cleared separately).
     pub fn clear_history(&self) -> anyhow::Result<()> {
         {
-            let conn = self.conn();
-            let tx = conn.unchecked_transaction()?;
+            let mut conn = self.conn();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute("DELETE FROM plays", [])?;
             // What was picked in searches is listening history too.
             tx.execute("DELETE FROM search_choices", [])?;
+            // Generated lists are made of it as well.
+            tx.execute("DELETE FROM gen_lists", [])?;
+            tx.execute("DELETE FROM gen_release_seen", [])?;
+            crate::auto_lists::bump_history_generation(&tx)?;
             // Cache metadata left without a complete file (an interrupted prefetch) goes too.
             tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
             tx.execute(
