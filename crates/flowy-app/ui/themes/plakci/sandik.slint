@@ -1,0 +1,481 @@
+import { Theme, Motion, Phone, Settings } from "../../theme.slint";
+import { AppState, CardItem, HomeState, MenuState, Pages, Page } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Slider } from "../../components/slider.slint";
+import { LikedTile } from "../../components/cards.slint";
+import { SmartCoverOverlay } from "../../components/smart_cover.slint";
+import { Drag, DropZone } from "../../components/drag.slint";
+import { Flight } from "../../components/flight.slint";
+import { Malzeme, Tus, PlakCip } from "parcalar.slint";
+import { Plakci } from "durum.slint";
+
+// Karton kapak. Köşe kırpılmaz (3 px, dönerken kırpma FemtoVG'de katman açardı).
+export component Karton inherits Rectangle {
+    in property <CardItem> item;
+    in property <float> karart;
+    border-radius: Theme.r-cover-s;
+    background: Theme.surface;
+    drop-shadow-blur: Theme.lite ? 0px : 14px;
+    drop-shadow-offset-y: Theme.lite ? 0px : -3px;
+    drop-shadow-color: Theme.shadow;
+    // Kapaksız: karton üstünde ad.
+    if root.item.art.width == 0 && root.item.kind != "liked": Text {
+        x: 16px;
+        y: 16px;
+        width: parent.width - 32px;
+        height: parent.height - 32px;
+        text: root.item.title;
+        font-size: Theme.fs-20;
+        font-weight: Theme.w-display;
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.item.kind == "liked" && root.item.art.width == 0: LikedTile {
+        width: 100%;
+        height: 100%;
+        icon-ratio: 0.34;
+        border-radius: Theme.r-cover-s;
+    }
+    if root.item.art.width > 0: Image {
+        width: 100%;
+        height: 100%;
+        source: root.item.art;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+    if root.item.kind == "smart": SmartCoverOverlay {
+        width: 100%;
+        height: 100%;
+        list-id: root.item.id;
+        border-radius: Theme.r-cover-s;
+    }
+    if root.karart > 0.001: Rectangle {
+        border-radius: Theme.r-cover-s;
+        background: #06181a.with-alpha(root.karart);
+    }
+    if Theme.lite: Rectangle {
+        border-radius: Theme.r-cover-s;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+    }
+}
+
+// Seçili plağın bölmedeki yeri: 60'a kadar her plağa bir çentik, sonrasında sürekli kaydırıcı.
+export component Cetvel inherits Rectangle {
+    in property <int> sayi;
+    in property <int> sira;
+    callback sec(int);
+    height: 20px;
+    accessible-role: AccessibleRole.none;
+    if root.sayi <= 60: Rectangle {
+        property <length> adim: root.sayi > 1 ? (self.width - 3px) / (root.sayi - 1) : 0px;
+        for i in root.sayi: Rectangle {
+            property <bool> secili: i == root.sira;
+            x: i * parent.adim;
+            y: parent.height - self.height;
+            width: 3px;
+            height: self.secili ? 18px : mod(i, 12) == 0 ? 10px : 6px;
+            background: self.secili ? Malzeme.kiremit : Malzeme.ahsap-yazi.with-alpha(0.6);
+        }
+        ta := TouchArea {
+            function git() {
+                if parent.adim > 0px {
+                    root.sec(clamp(round(self.mouse-x / parent.adim), 0, root.sayi - 1));
+                }
+            }
+            mouse-cursor: MouseCursor.pointer;
+            moved => { if self.pressed { self.git(); } }
+            clicked => { self.git(); }
+        }
+    }
+    if root.sayi > 60: Slider {
+        height: 20px;
+        fill: Malzeme.kiremit;
+        rail-color: Malzeme.ahsap-yazi.with-alpha(0.35);
+        knob-color: Malzeme.ahsap-yazi;
+        always-knob: true;
+        label: @tr("Sandıktaki yer");
+        value: root.sira / max(1, root.sayi - 1);
+        key-step: 1 / max(1, root.sayi - 1);
+        bubble-text: (round(self.shown * (root.sayi - 1)) + 1) + " / " + root.sayi;
+        moved(v) => { root.sec(round(v * (root.sayi - 1))); }
+        released(v) => { root.sec(round(v * (root.sayi - 1))); }
+    }
+}
+
+// Sandık: seçili raf bölmesinin plakları ve ahşap ön yüz.
+export component Sandik inherits Rectangle {
+    in property <[CardItem]> items;
+    // Ekrandaki en çok kapak: dar 3, olağan 5, geniş 7.
+    in property <int> adet: 5;
+    in property <bool> yukleniyor: false;
+    property <int> n: root.items.length;
+    property <int> sec: clamp(Plakci.sira, 0, max(0, root.n - 1));
+    property <CardItem> on: root.items[root.sec];
+    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist";
+    property <bool> bu-caliyor: AppState.now.playing && root.on.kind != "" && Pages.playing-card-kind == root.on.kind && (root.on.kind == "liked" || Pages.playing-card-id == root.on.id);
+
+    // Ölçüler taslaktaki 712×468 alandan orantılanır.
+    property <length> kutu-h: root.sigar ? 124px : 88px;
+    property <bool> sigar: root.height >= 330px;
+    property <length> kutu-y: root.height - root.kutu-h;
+    property <length> kapak: max(96px, min(root.kutu-y + 28px - 14px, root.width * 0.55));
+    property <length> bosluk: max(0px, root.width - root.kapak - 14px - 14px);
+    property <[float]> yer: [0, 0.413, 0.646, 0.841, 1.0, 1.12, 1.22, 1.3, 1.36];
+    property <[float]> egim: [0, 4, -3, 3, -6, 4, -3, 3, -4];
+    property <[float]> los: [0, 0.1, 0.2, 0.32, 0.42, 0.5, 0.56, 0.6, 0.64];
+
+    // Yumuşak geçiş yalnız komşu plaklar arasında: uzağa atlarken aradakiler akmaz.
+    property <bool> atla: false;
+    property <float> konum: root.sec;
+    animate konum { duration: root.atla || !Motion.ambient || Theme.lite ? 0ms : Motion.cards; easing: Motion.ease; }
+    property <int> taban: floor(root.konum + 0.0001);
+
+    public function git(i: int) {
+        let yeni = clamp(i, 0, max(0, root.n - 1));
+        root.atla = abs(yeni - root.sec) > 2;
+        Plakci.sira = yeni;
+    }
+    function ac() {
+        if root.n == 0 { return; }
+        if root.on.kind == "album" || root.on.kind == "playlist" || root.on.kind == "local" {
+            Flight.begin(root.on.art, onde.absolute-position.x, onde.absolute-position.y, root.kapak, Theme.r-cover-s);
+        }
+        Pages.open-card(root.on);
+    }
+    function cal() {
+        if root.n == 0 { return; }
+        if root.calinir { Pages.play-card(root.on); } else { root.ac(); }
+    }
+    function menu(x: length, y: length, klavye: bool) {
+        if root.n == 0 { return; }
+        MenuState.keyboard = klavye;
+        Pages.card-menu(root.on, x, y);
+    }
+    public function odaklan() { kf.focus(); }
+
+    // Kapaklar yalnız görünen plaklar ve iki komşu için istenir.
+    for j in root.adet + 3: Rectangle {
+        property <int> i: root.sec + j - 2;
+        property <CardItem> it: root.items[self.i];
+        property <string> url: self.i >= 0 && self.i < root.n && self.it.art.width == 0 ? self.it.art-url : "";
+        function iste() { if self.url != "" { Pages.want-art(self.url, 512); } }
+        init => { self.iste(); }
+        changed url => { self.iste(); }
+        width: 0px;
+        height: 0px;
+    }
+
+    if root.yukleniyor: Rectangle {
+        for k in root.adet: Karton {
+            property <int> d: root.adet - 1 - k;
+            x: 14px + root.bosluk * (1 - root.yer[self.d] / root.yer[root.adet - 1]);
+            y: 14px + self.d * 6px;
+            width: root.kapak;
+            height: root.kapak;
+            transform-rotation: Theme.lite ? 0deg : root.egim[self.d] * 1deg;
+        }
+    }
+
+    // Arkadan öne: tekrarlayıcının sırası çizim sırasıdır.
+    if !root.yukleniyor: Rectangle {
+        clip: false;
+        for j in root.adet + 1: yuva := Rectangle {
+            property <int> i: root.taban + root.adet - 1 - j + (root.konum > root.taban + 0.001 ? 1 : 0);
+            property <float> d: self.i - root.konum;
+            property <int> d0: clamp(floor(max(0, self.d)), 0, 7);
+            property <float> dk: max(0, self.d) - self.d0;
+            property <bool> var: self.i >= 0 && self.i < root.n && self.d > -0.999 && self.d < root.adet - 0.001;
+            pure function ara(t: [float]) -> float {
+                return t[self.d0] + (t[self.d0 + 1] - t[self.d0]) * self.dk;
+            }
+            property <float> oran: min(1, self.ara(root.yer) / root.yer[root.adet - 1]);
+            visible: self.var;
+            // Öndeki kapak sola düşerek çekilir.
+            x: 14px + root.bosluk * (1 - self.oran) + (self.d < 0 ? self.d * 90px : 0px);
+            y: self.d <= 0 ? 14px - self.d * 140px : 14px + min(24px, 20px + self.d * 4px) * min(1, self.d);
+            width: root.kapak;
+            height: root.kapak;
+            opacity: self.d < 0 ? 1 + self.d : 1;
+            if yuva.var: Karton {
+                width: 100%;
+                height: 100%;
+                item: root.items[yuva.i];
+                karart: yuva.ara(root.los);
+                transform-rotation: Theme.lite ? 0deg : yuva.d < 0 ? yuva.d * 10deg : yuva.ara(root.egim) * 1deg;
+            }
+            TouchArea {
+                enabled: yuva.var && yuva.i != root.sec;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.git(yuva.i); }
+                scroll-event(e) => { teker.cevir(e.delta-y, e.delta-x) }
+            }
+        }
+    }
+
+    // Öndeki kapak: tek tık açar, çift tık çalar.
+    onde := Rectangle {
+        x: 14px + root.bosluk;
+        y: 14px;
+        width: root.kapak;
+        height: min(root.kapak, root.kutu-y - 14px);
+        visible: root.n > 0;
+        Timer {
+            interval: 260ms;
+            running: teker.bekle;
+            triggered => { teker.bekle = false; root.ac(); }
+        }
+        teker := TouchArea {
+            property <bool> bekle: false;
+            property <length> birikim;
+            enabled: root.n > 0;
+            mouse-cursor: MouseCursor.pointer;
+            // Fare tekeri bir çentikte bir plak; dokunmatik yüzey küçük adımları biriktirir.
+            function cevir(dy: length, dx: length) -> EventResult {
+                if root.n < 2 { return reject; }
+                self.birikim += abs(dy) >= abs(dx) ? dy : dx;
+                if abs(self.birikim) >= 50px {
+                    root.git(root.sec + (self.birikim < 0px ? 1 : -1));
+                    self.birikim = 0px;
+                }
+                return accept;
+            }
+            clicked => { if !Drag.blocks-click { self.bekle = true; } }
+            double-clicked => { self.bekle = false; root.cal(); }
+            scroll-event(e) => { self.cevir(e.delta-y, e.delta-x) }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && !Phone.active
+                    && (root.calinir) {
+                    Drag.arm-card(root.on);
+                }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                }
+            }
+        }
+        // Yerel listeye ya da beğenilenlere bırakma; klasörün üstünde beklemek klasörü açar.
+        if Drag.active && (root.on.kind == "local" || root.on.kind == "liked"): DropZone {
+            width: 100%;
+            height: 100%;
+            radius: Theme.r-cover-s;
+            enabled: !(Drag.kind == "card" && Drag.card.kind == root.on.kind && Drag.card.id == root.on.id);
+            owner: "card-" + root.on.kind + root.on.id;
+            target: root.on.kind == "local" ? "playlist" : "liked";
+            target-id: root.on.kind == "local" ? "local:" + root.on.id : "liked";
+            target-name: root.on.title;
+        }
+        Timer {
+            interval: 600ms;
+            running: root.on.kind == "folder" && Drag.inside(onde.absolute-position.x, onde.absolute-position.y, onde.width, onde.height);
+            triggered => { Drag.spring-route = true; Pages.open-card(root.on); }
+        }
+        accessible-role: slider;
+        accessible-label: root.on.title + (root.on.subtitle != "" ? ", " + root.on.subtitle : "");
+        accessible-value: (root.sec + 1) + " / " + root.n;
+        accessible-value-minimum: 1;
+        accessible-value-maximum: root.n;
+        accessible-value-step: 1;
+        accessible-action-default => { root.cal(); }
+        accessible-action-increment => { root.git(root.sec + 1); }
+        accessible-action-decrement => { root.git(root.sec - 1); }
+        kf := KeyFocus {
+            enabled: root.n > 0;
+            radius: Theme.r-cover-s;
+            has-menu: true;
+            activate => { root.cal(); }
+            menu => { root.menu(onde.absolute-position.x + 16px, onde.absolute-position.y + 60px, true); }
+            other(e) => {
+                if e.modifiers.alt { return reject; }
+                if e.modifiers.control {
+                    if e.text == Key.Return { root.ac(); return accept; }
+                    return reject;
+                }
+                if e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow) { return reject; }
+                if e.text == Key.RightArrow { root.git(root.sec + 1); return accept; }
+                if e.text == Key.LeftArrow { root.git(root.sec - 1); return accept; }
+                if e.text == Key.PageDown { root.git(root.sec + 10); return accept; }
+                if e.text == Key.PageUp { root.git(root.sec - 10); return accept; }
+                if e.text == Key.Home { root.git(0); return accept; }
+                if e.text == Key.End { root.git(root.n - 1); return accept; }
+                let bulunan = Plakci.harf-bul(root.items, e.text, root.sec);
+                if bulunan >= 0 { root.git(bulunan); return accept; }
+                reject
+            }
+        }
+    }
+
+    // Ahşap ön yüz.
+    kutu := Rectangle {
+        x: 0;
+        y: root.kutu-y;
+        height: root.kutu-h;
+        border-radius: Theme.r-card;
+        background: Malzeme.ahsap;
+        border-width: Malzeme.ince-kenar;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: Malzeme.golge;
+        drop-shadow-offset-y: Theme.lite ? 0px : 10px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { scroll-event(e) => { teker.cevir(e.delta-y, e.delta-x) } }
+        if root.yukleniyor: Text {
+            x: 22px;
+            text: @tr("Yükleniyor…");
+            font-size: Theme.fs-20;
+            font-weight: Theme.w-display;
+            color: Malzeme.ahsap-yazi;
+        }
+        if !root.yukleniyor && root.n > 0: VerticalLayout {
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 14px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: root.on.title;
+                        font-size: min(26px * max(1, Settings.text-scale), Theme.fs-28);
+                        font-weight: Theme.w-display;
+                        color: Malzeme.ahsap-yazi;
+                        overflow: elide;
+                        accessible-role: AccessibleRole.none;
+                    }
+                    Text {
+                        text: (root.on.subtitle != "" ? root.on.subtitle + ". " : "") + @tr("Bu bölmede {} plak, sıra {}", root.n, root.sec + 1);
+                        font-size: Theme.fs-15;
+                        color: Malzeme.ahsap-yazi;
+                        overflow: elide;
+                        accessible-role: AccessibleRole.none;
+                    }
+                }
+                if root.n > 1: VerticalLayout {
+                    alignment: center;
+                    Tus {
+                        icon: @image-url("../../icons/chevron-left.svg");
+                        label: @tr("Önceki plak");
+                        tip: self.label;
+                        enabled: root.sec > 0;
+                        clicked => { root.git(root.sec - 1); }
+                    }
+                }
+                if root.n > 1: VerticalLayout {
+                    alignment: center;
+                    Tus {
+                        icon: @image-url("../../icons/chevron-right.svg");
+                        label: @tr("Sonraki plak");
+                        tip: self.label;
+                        enabled: root.sec < root.n - 1;
+                        clicked => { root.git(root.sec + 1); }
+                    }
+                }
+                if root.width >= 420px: VerticalLayout {
+                    alignment: center;
+                    Tus {
+                        icon: @image-url("../../icons/ellipsis.svg");
+                        label: @tr("Diğer seçenekler");
+                        tip: self.label;
+                        clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height, false); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Tus {
+                        birincil: true;
+                        icon: root.calinir ? (root.bu-caliyor ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg")) : @image-url("../../icons/chevron-right.svg");
+                        icon-size: 18px;
+                        text: root.width < 520px ? "" : !root.calinir ? @tr("Aç") : root.bu-caliyor ? @tr("Duraklat") : @tr("Çal");
+                        label: !root.calinir ? @tr("Aç") : root.bu-caliyor ? @tr("Duraklat") : @tr("Çal");
+                        clicked => { root.cal(); }
+                    }
+                }
+            }
+            if root.sigar: HorizontalLayout {
+                spacing: 14px;
+                if root.n > 5: VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Cetvel {
+                        sayi: root.n;
+                        sira: root.sec;
+                        sec(i) => { root.git(i); }
+                    }
+                }
+                if root.n <= 5: Rectangle { horizontal-stretch: 1; }
+                hepsi := Rectangle {
+                    width: hl.preferred-width;
+                    height: 28px;
+                    border-radius: Theme.r-row;
+                    background: hta.has-hover ? Malzeme.ahsap-yazi.with-alpha(0.1) : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("Hepsini göster");
+                    accessible-action-default => { Plakci.hepsi = true; }
+                    hl := HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 16px;
+                                height: 16px;
+                                source: @image-url("../../icons/layout-grid.svg");
+                                colorize: Malzeme.ahsap-yazi;
+                            }
+                        }
+                        Text {
+                            text: @tr("Hepsini göster");
+                            font-size: Theme.fs-13 + 1px;
+                            font-weight: 600;
+                            color: Malzeme.ahsap-yazi;
+                            vertical-alignment: center;
+                        }
+                    }
+                    hta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { Plakci.hepsi = true; }
+                    }
+                    KeyFocus {
+                        radius: Theme.r-row;
+                        activate => { Plakci.hepsi = true; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bölme çipleri: her ana sayfa rafı bir bölmedir. Sığmazsa yana kayar.
+export component Bolmeler inherits Flickable {
+    // Başta ek çip (ilk açılış seçicisi); boşsa yok.
+    in property <string> ilk;
+    in property <bool> ilk-acik;
+    callback ilk-secildi;
+    height: 32px;
+    content-width: max(self.width, satir.preferred-width);
+    content-height: self.height;
+    satir := HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        if root.ilk != "": PlakCip {
+            text: root.ilk;
+            icon: @image-url("../../icons/sparkles.svg");
+            selected: root.ilk-acik;
+            clicked => { root.ilk-secildi(); }
+        }
+        for raf[i] in HomeState.shelves: PlakCip {
+            text: raf.title;
+            selected: !root.ilk-acik && clamp(Plakci.bolme, 0, HomeState.shelves.length - 1) == i;
+            clicked => {
+                Plakci.bolme-sec(i);
+                if root.ilk-acik { root.ilk-secildi(); }
+            }
+        }
+    }
+}
