@@ -130,9 +130,9 @@ component KlasorKutu inherits Rectangle {
         border-radius: 2px;
         Rectangle {
             x: 8px;
-            y: parent.height * 0.16;
+            y: root.height < 100px && root.s.sayi == 0 ? 2px : parent.height * 0.16;
             width: parent.width - 16px;
-            height: min(parent.height * 0.6, etiket.preferred-height + 10px);
+            height: min(parent.height - self.y - 2px, etiket.preferred-height + 10px);
             background: #ffffff;
             clip: true;
             etiket := VerticalLayout {
@@ -147,7 +147,7 @@ component KlasorKutu inherits Rectangle {
                     horizontal-alignment: center;
                     overflow: elide;
                 }
-                if root.height >= 100px: Text {
+                if root.height >= 100px || root.s.sayi == 0: Text {
                     text: @tr("{n} liste" | "{n} liste" % root.s.sayi);
                     font-size: Theme.fs-12;
                     font-weight: 600;
@@ -395,7 +395,7 @@ export component Raf inherits Rectangle {
             }
         }
         for s[i] in Plakci.raf: sirt := Rectangle {
-            property <SidebarItem> satir: AppState.library[s.index];
+            property <SidebarItem> satir: s.index >= 0 ? AppState.library[s.index] : {};
             property <bool> caliyor: s.tur != 1 && Plakci.caliyor(self.satir);
             property <bool> yakin: s.sol + s.genis + kay.content-x > -200px && s.sol + kay.content-x < kay.width + 200px;
             property <bool> kabul: s.tur != 1 && (self.satir.kind == "playlist" || self.satir.kind == "liked");
@@ -624,7 +624,7 @@ export component YatikRaf inherits Rectangle {
                 else if ust + 48px > -self.content-y + self.visible-height { self.content-y = -(ust + 48px - self.visible-height); }
             }
             for s[i] in Plakci.raf: satir := Rectangle {
-                property <SidebarItem> it: AppState.library[s.index];
+                property <SidebarItem> it: s.index >= 0 ? AppState.library[s.index] : {};
                 property <bool> caliyor: s.tur != 1 && Plakci.caliyor(self.it);
                 property <bool> acik: s.tur != 1 && Plakci.acik-sayfa(self.it);
                 property <bool> kabul: s.tur != 1 && (self.it.kind == "playlist" || self.it.kind == "liked");

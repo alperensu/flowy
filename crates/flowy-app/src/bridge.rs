@@ -1117,7 +1117,12 @@ impl Shell {
 
     /// Kenar çubuğu kitaplığı: sabitlenenler, sonra tek karışık yakın tarihli liste. Yüklü kapaklar aynı
     /// adresli satırlara taşınır (yeniden yüklemede küçük resimler sönüp yeniden gelmez).
-    pub fn set_sidebar(&self, pinned: Vec<SidebarEntry>, playlists: Vec<SidebarEntry>) {
+    pub fn set_sidebar(
+        &self,
+        pinned: Vec<SidebarEntry>,
+        playlists: Vec<SidebarEntry>,
+        folders: Vec<flowy_store::Folder>,
+    ) {
         self.state(|s| {
             let old = s.get_library();
             let mut known: std::collections::HashMap<SharedString, Image> =
@@ -1152,6 +1157,7 @@ impl Shell {
             s.set_library(ModelRc::new(VecModel::from(rows)));
         });
         if let Some(ui) = self.ui.upgrade() {
+            crate::plakci::raf_klasorleri(folders);
             crate::plakci::raf_yenile(&ui);
         }
     }
@@ -1666,6 +1672,18 @@ fn side_art(card_url: &str) -> String {
 
 /// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).
 pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<SidebarEntry>) {
+    let (pinned, lists, _) = load_sidebar_with_folders(store);
+    (pinned, lists)
+}
+
+/// Klasörler, içinde sabitlenmemiş bir liste olmasa da rafta yer alır.
+pub fn load_sidebar_with_folders(
+    store: &flowy_store::Store,
+) -> (
+    Vec<SidebarEntry>,
+    Vec<SidebarEntry>,
+    Vec<flowy_store::Folder>,
+) {
     use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
     use flowy_store::PinKind;
     // Yerel listelerin eski göreli sırası (oynatılmamışlar bu sırayla kalır).
@@ -1888,26 +1906,93 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     // Kararlı sıralama: oynatılanlar (yeni üstte), sonra eski sırası korunan oynatılmamışlar.
     mixed.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut lists: Vec<SidebarEntry> = mixed.into_iter().map(|(_, e)| e).collect();
-    let inmis: std::collections::HashSet<(flowy_store::CollectionKind, String)> = store
-        .download_collections()
-        .unwrap_or_else(|e| {
-            crate::warn(format!("indirilen listeler okunamadı: {e:#}"));
-            Vec::new()
-        })
-        .into_iter()
-        .filter(|c| c.done_count > 0)
-        .map(|c| (c.kind, c.id))
-        .collect();
-    for e in pinned.iter_mut().chain(&mut lists) {
-        use flowy_store::CollectionKind as K;
-        e.downloaded = match e.kind.as_str() {
-            "liked" => inmis.iter().any(|(k, _)| *k == K::Liked),
-            "album" => inmis.contains(&(K::Album, e.id.clone())),
-            "playlist" | "rplaylist" => inmis.contains(&(K::Playlist, e.id.clone())),
-            _ => false,
-        };
+    if let Some(inmis) = SidebarDownloads::load(store) {
+        for e in pinned.iter_mut().chain(&mut lists) {
+            e.downloaded = inmis.contains(&e.kind, &e.id);
+        }
     }
-    (pinned, lists)
+    (pinned, lists, folders)
+}
+
+/// İlk yükleme ve indirme olayları aynı koleksiyon kimliklerini kullanır.
+pub(crate) struct SidebarDownloads(
+    std::collections::HashSet<(flowy_store::CollectionKind, String)>,
+);
+
+impl SidebarDownloads {
+    pub(crate) fn load(store: &flowy_store::Store) -> Option<Self> {
+        let colls = store
+            .download_collections()
+            .map_err(|e| {
+                crate::warn(format!("indirilen listeler okunamadı: {e:#}"));
+            })
+            .ok()?;
+        Some(Self(
+            colls
+                .into_iter()
+                .filter(|c| c.done_count > 0)
+                .map(|c| (c.kind, c.id))
+                .collect(),
+        ))
+    }
+
+    fn contains(&self, kind: &str, id: &str) -> bool {
+        use flowy_store::CollectionKind as K;
+        match kind {
+            "liked" => self.0.iter().any(|(k, _)| *k == K::Liked),
+            "album" => self.0.contains(&(K::Album, id.to_owned())),
+            "playlist" | "rplaylist" => self.0.contains(&(K::Playlist, id.to_owned())),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn update(&self, model: &ModelRc<SidebarItem>) -> bool {
+        let mut changed = false;
+        for i in 0..model.row_count() {
+            let Some(mut row) = model.row_data(i) else {
+                continue;
+            };
+            let downloaded = self.contains(&row.kind, &row.id);
+            if row.downloaded != downloaded {
+                row.downloaded = downloaded;
+                model.set_row_data(i, row);
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+#[test]
+fn sidebar_downloads_update_existing_rows_after_completion_removal_and_clear() {
+    use flowy_store::CollectionKind as K;
+    let model = ModelRc::new(VecModel::from(
+        ["playlist", "album", "rplaylist", "liked", "artist"]
+            .into_iter()
+            .map(|kind| SidebarItem {
+                kind: kind.into(),
+                id: "aynı".into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    ));
+    let states = || model.iter().map(|row| row.downloaded).collect::<Vec<_>>();
+    let done = SidebarDownloads(
+        [
+            (K::Playlist, "aynı".into()),
+            (K::Album, "aynı".into()),
+            (K::Liked, "liked".into()),
+        ]
+        .into(),
+    );
+    assert!(done.update(&model));
+    assert_eq!(states(), [true, true, true, true, false]);
+    assert!(!done.update(&model));
+    let remaining = SidebarDownloads([(K::Album, "aynı".into())].into());
+    assert!(remaining.update(&model));
+    assert_eq!(states(), [false, true, false, false, false]);
+    assert!(SidebarDownloads(Default::default()).update(&model));
+    assert_eq!(states(), [false; 5]);
 }
 
 /// Kenar çubuğuna giren çalınmış albüm ve uzak liste sayısı üst sınırı.

@@ -675,8 +675,12 @@ fn page(ui: &AppWindow, p: Page, route: &str) {
     app.set_page(p);
 }
 
+// Slint'in seçili dili süreç genelinde ortaktır.
+static DIL_KILIDI: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn coklu_dil_bas_siz() {
+    let _dil = DIL_KILIDI.lock().unwrap();
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     window.set_size(PhysicalSize::new(W, H));
@@ -750,6 +754,7 @@ fn coklu_dil_bas_siz() {
 
 #[test]
 fn readme_shots() {
+    let _dil = DIL_KILIDI.lock().unwrap();
     // Boş ya da yalnız boşluktan oluşan değer de "verilmedi" sayılır: test sessizce geçer.
     let klasik = std::env::var_os("FLOWY_KLASIK_DIR").is_some_and(|d| !d.is_empty());
     let dir = match std::env::var(if klasik {

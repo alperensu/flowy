@@ -67,7 +67,12 @@ export component UstGezinme inherits Rectangle {
     property <bool> simge: root.adlar-w + 52px > root.bos;
     property <length> kalan: root.bos - (root.simge ? 4 * 44px : root.adlar-w) - 16px;
     property <length> ara-w: root.kalan >= 230px ? 230px : root.kalan >= 180px ? 180px : 36px;
-    property <bool> menu-acik: false;
+    property <bool> menu-acik: Plakci.logo-acik;
+    changed menu-acik => { if !self.menu-acik { logo-odak.focus(); } }
+    function menu-degistir() {
+        Plakci.logo-ustte = true;
+        Plakci.logo-acik = !Plakci.logo-acik;
+    }
     height: 56px;
 
     // Fareyle kullanılan aralıklar: [logo, son bağlantı] ve [arama kutusu].
@@ -103,7 +108,7 @@ export component UstGezinme inherits Rectangle {
         accessible-label: @tr("Flowy");
         accessible-expandable: true;
         accessible-expanded: root.menu-acik;
-        accessible-action-default => { root.menu-acik = !root.menu-acik; }
+        accessible-action-default => { root.menu-degistir(); }
         Image {
             height: 28px;
             width: parent.width;
@@ -118,11 +123,11 @@ export component UstGezinme inherits Rectangle {
         }
         TouchArea {
             mouse-cursor: MouseCursor.pointer;
-            clicked => { root.menu-acik = !root.menu-acik; }
+            clicked => { root.menu-degistir(); }
         }
-        KeyFocus {
+        logo-odak := KeyFocus {
             radius: Theme.r-row;
-            activate => { root.menu-acik = !root.menu-acik; }
+            activate => { root.menu-degistir(); }
         }
     }
 
@@ -218,7 +223,7 @@ export component UstGezinme inherits Rectangle {
         y: 0;
         width: root.width;
         height: root.pencere-h;
-        clicked => { root.menu-acik = false; }
+        clicked => { Plakci.logo-acik = false; }
     }
     if root.menu-acik: Rectangle {
         x: root.logo-x;
@@ -239,7 +244,7 @@ export component UstGezinme inherits Rectangle {
             icon: @image-url("../../icons/pencil.svg");
             text: @tr("Geri bildirim gönder");
             clicked => {
-                root.menu-acik = false;
+                Plakci.logo-acik = false;
                 FeedbackState.request();
             }
         }

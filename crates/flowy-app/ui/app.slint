@@ -128,10 +128,21 @@ export component AppWindow inherits Window {
     property <length> rail-w: root.phone && root.landscape ? Phone.rail-w : 0px;
     // Plakçı kabuğu: üst sıra ve kenara dayalı alt çubuk (ui/themes/plakci).
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
-    changed plakci => { if !self.plakci { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); } }
+    changed plakci => {
+        if !self.plakci {
+            Plakci.ust-alan(0px, 0px, 0px, 0px, 0px);
+            Plakci.logo-acik = false;
+            Plakci.araclar-acik = false;
+        }
+    }
+    property <bool> plakci-temasi: Theme.kind == 1;
+    changed plakci-temasi => { if !self.plakci-temasi { Plakci.seritleri-temizle(); } }
+    property <bool> logo-var: root.plakci && !NowState.fullscreen && StoryState.slide < 0;
+    changed logo-var => { if !self.logo-var { Plakci.logo-acik = false; } }
     // Pikap ana sayfaya sığınca ve şimdi çalan sayfasında alt çubuk yoktur: denetimler oradadır.
     property <bool> pikapta: root.plakci && ((router.page == Page.home && LayoutSlots.ana-govde == 1 && root.width - (root.panel-shown ? root.panel-w : 0px) >= 900px)
         || (router.page == Page.now-playing && LayoutSlots.calan-govde == 1));
+    changed pikapta => { Plakci.araclar-acik = false; }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
     property <length> inset: root.phone || root.plakci ? 0px : Theme.sp-12;
@@ -227,9 +238,13 @@ export component AppWindow inherits Window {
     // Ortam hareketi saati ve gerçek ses düzeyi. Zamanlayıcı yalnız pencere görünürken,
     // müzik çalarken ve hareket Dengeli ya da üstündeyken çalışır; durunca düzey 0'a iner.
     // Kapalıyken ne yeniden çizim ne de uyanma olur. Özellikler yalnız değer değişince çizdirir.
+    property <bool> plak-gorunur: !NowState.fullscreen && AppState.now.has-track
+        && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
+            || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
+            || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
     property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Motion.ambient && Animations.background-ms > 0 && !Theme.light)
         // Plakçı: dönen göbek gündüz de saat ister.
-        || (LayoutSlots.oynatici == 1 && Motion.ambient && !Theme.lite));
+        || (root.plak-gorunur && Motion.ambient && !Theme.lite));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
     // Spektrum yalnız görünürken (kip Spektrum, çalıyor, pencere açık, ritim nabzı açık) çözümlenir.
     property <bool> spectrum-wanted: SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;
@@ -266,6 +281,7 @@ export component AppWindow inherits Window {
     }
     property <bool> fullscreen: NowState.fullscreen;
     changed fullscreen => {
+        if self.fullscreen { Plakci.araclar-acik = false; }
         AutoScroll.cancel-session();
         Drag.cancel();
     }
@@ -452,6 +468,7 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
+                if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }
                 if !root.phone && DetailState.filter-open {
                     DetailState.filter-open = false;
@@ -1002,7 +1019,7 @@ export component AppWindow inherits Window {
             width: root.width;
             height: 84px;
         }
-        if root.plakci && !NowState.fullscreen && StoryState.slide < 0: UstGezinme {
+        if root.logo-var: UstGezinme {
             x: 0;
             y: 0;
             width: root.width;

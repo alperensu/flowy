@@ -3422,8 +3422,8 @@ impl PagesCtl {
             self.load_library(&id);
         }
         self.store(|st| {
-            let (pinned, lists) = crate::bridge::load_sidebar(st);
-            post(move |sh| sh.set_sidebar(pinned, lists));
+            let (pinned, lists, folders) = crate::bridge::load_sidebar_with_folders(st);
+            post(move |sh| sh.set_sidebar(pinned, lists, folders));
         });
     }
 

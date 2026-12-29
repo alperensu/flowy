@@ -46,6 +46,10 @@ component Sekme inherits Rectangle {
         }
     }
     TouchArea { clicked => { root.clicked(); } }
+    KeyFocus {
+        radius: Theme.r-row;
+        activate => { root.clicked(); }
+    }
 }
 
 export component TelGezinme inherits Rectangle {
@@ -277,6 +281,12 @@ component Kisayol inherits Rectangle {
         }
         changed pressed => { if !self.pressed { self.uzun = false; } }
     }
+    KeyFocus {
+        radius: Theme.r-cover-s;
+        activate => { Plakci.ac(root.it); }
+        has-menu: true;
+        menu => { Plakci.menu(root.it, root.absolute-position.x + 16px, root.absolute-position.y + root.height, true); }
+    }
 }
 
 // Bir ana sayfa rafı: üst üste duran kapaklar ve ahşap ön yüz. Yatay kaydırma yereldir; plaklar
@@ -407,6 +417,21 @@ component TelSandik inherits Rectangle {
         accessible-action-increment => { root.git(root.sec + 1); }
         accessible-action-decrement => { root.git(root.sec - 1); }
         TouchArea { clicked => { Pages.open-card(root.on); } }
+        KeyFocus {
+            enabled: root.n > 0;
+            radius: Theme.r-cover-s;
+            activate => { Pages.open-card(root.on); }
+            other(e) => {
+                if e.modifiers.alt || e.modifiers.control || e.modifiers.shift || e.modifiers.meta { return reject; }
+                if e.text == Key.RightArrow || e.text == Key.DownArrow { root.git(root.sec + 1); return accept; }
+                if e.text == Key.LeftArrow || e.text == Key.UpArrow { root.git(root.sec - 1); return accept; }
+                if e.text == Key.PageDown { root.git(root.sec + 10); return accept; }
+                if e.text == Key.PageUp { root.git(root.sec - 10); return accept; }
+                if e.text == Key.Home { root.git(0); return accept; }
+                if e.text == Key.End { root.git(root.n - 1); return accept; }
+                reject
+            }
+        }
         HorizontalLayout {
             padding-left: 16px;
             padding-right: 10px;

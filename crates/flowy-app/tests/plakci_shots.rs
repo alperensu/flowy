@@ -11,16 +11,17 @@ use std::rc::{Rc, Weak};
 use flowy_app::{
     AppState, AppWindow, ArtistLink, CardItem, DetailState, HomeState, LayoutSlots, NowPlayingView,
     NowState, Page, Pages, Phone, Plakci, QueueItem, RelatedItem, Settings, Shelf, SidebarItem,
-    TrackRow, UpdateState, i18n,
+    Theme, TrackRow, UpdateState, i18n,
 };
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
 use slint::platform::{
-    Platform, PlatformError, Renderer, WindowAdapter, WindowEvent, update_timers_and_animations,
+    Key, Platform, PlatformError, PointerEventButton, Renderer, WindowAdapter, WindowEvent,
+    update_timers_and_animations,
 };
 use slint::{
-    ComponentHandle, Image, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer, SharedString,
-    VecModel, Window, WindowSize,
+    ComponentHandle, Image, LogicalPosition, Model, ModelRc, PhysicalSize, Rgba8Pixel,
+    SharedPixelBuffer, SharedString, VecModel, Window, WindowSize,
 };
 
 struct Yuzey {
@@ -388,6 +389,35 @@ impl Sahne {
         self.otur();
     }
 
+    fn tus(&self, key: Key) {
+        let text: SharedString = key.into();
+        let window = self.ui.window();
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+        update_timers_and_animations();
+    }
+
+    fn tikla(&self, etiket: &str, arkadaki: bool) {
+        let el = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label(etiket)
+            .find_first()
+            .expect("ön kapak");
+        let pos = el.absolute_position();
+        let size = el.size();
+        let x = if arkadaki {
+            pos.x - 12.0
+        } else {
+            pos.x + size.width / 2.0
+        };
+        let position = LogicalPosition::new(x, pos.y + size.height / 2.0);
+        let button = PointerEventButton::Left;
+        let window = self.ui.window();
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+
     fn cek(&mut self, ad: &str, w: u32, h: u32) {
         if self.suz.as_ref().is_some_and(|s| !ad.contains(s.as_str())) {
             return;
@@ -425,6 +455,8 @@ fn plakci_shots() {
     ui.global::<UpdateState>().set_banner(false);
     ui.global::<AppState>().set_core_ready(true);
     ui.show().expect("göster");
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
     let dizin = std::env::var_os("FLOWY_PLAKCI_DIR").map(PathBuf::from);
     if let Some(d) = &dizin {
         std::fs::create_dir_all(d).expect("dizin");
@@ -489,6 +521,8 @@ fn plakci_shots() {
     drop((app, ev, p, pages));
 
     masaustu(&mut s, &raflar);
+    plak_saati(&s);
+    serit_siniri(&s);
     telefon(&mut s);
     assert!(s.adet > 0, "hiç görüntü çizilmedi");
 }
@@ -519,6 +553,20 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
         )
     };
     assert_eq!(g(s), (0, 11, 0, false));
+    let acilan_plak = Rc::new(std::cell::RefCell::new(String::new()));
+    let kayit = acilan_plak.clone();
+    s.ui.global::<Pages>()
+        .on_open_card(move |card| *kayit.borrow_mut() = card.id.to_string());
+    s.tikla("THE BOOK, YOASOBI", false);
+    assert_eq!(*acilan_plak.borrow(), "ornek11");
+    acilan_plak.borrow_mut().clear();
+    s.bas("THE BOOK, YOASOBI");
+    assert_eq!(*acilan_plak.borrow(), "ornek11");
+    acilan_plak.borrow_mut().clear();
+    s.tikla("THE BOOK, YOASOBI", true);
+    assert_eq!(g(s).1, 12);
+    assert!(acilan_plak.borrow().is_empty());
+    s.bas("Önceki plak");
     s.bas("Sonraki plak");
     assert_eq!(g(s), (0, 12, 0, false));
     s.bas("Önceki plak");
@@ -530,6 +578,12 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.bas("Hepsini göster");
     assert_eq!(g(s), (1, 0, 0, true));
     s.bas("Sandığa dön");
+    s.boyut(640, 660);
+    s.otur();
+    s.bas("Hepsini göster");
+    assert!(g(s).3);
+    s.bas("Sandığa dön");
+    s.boyut(1280, 800);
     s.ui.global::<Plakci>().set_bolme(0);
     s.ui.global::<Plakci>().set_sira(11);
     let acilan = Rc::new(std::cell::RefCell::new(String::new()));
@@ -590,7 +644,19 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.bas("Diğer araçlar");
     assert!(s.var("Mini oynatıcıyı aç"));
     s.cek("masa-liste-640-araclar", 640, 800);
-    s.bas("Diğer araçlar");
+    s.bas("Flowy");
+    let p = s.ui.global::<Plakci>();
+    assert!(p.get_logo_acik() && p.get_araclar_acik());
+    s.tus(Key::Escape);
+    assert!(!p.get_logo_acik() && p.get_araclar_acik());
+    s.tus(Key::Return);
+    assert!(p.get_logo_acik());
+    s.tus(Key::Escape);
+    s.tus(Key::Escape);
+    assert!(!p.get_araclar_acik());
+    s.tus(Key::Return);
+    assert!(p.get_araclar_acik());
+    s.tus(Key::Escape);
     s.cek("masa-liste-900", 900, 800);
     s.cek("masa-liste-1920", 1920, 1080);
     s.liste("Pazar sabahları evde çalan uzun adlı eski şarkılar listesi");
@@ -684,6 +750,74 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.calan(0);
 }
 
+fn plak_saati(s: &Sahne) {
+    let app = s.ui.global::<AppState>();
+    let ayar = s.ui.global::<Settings>();
+    let soz = s.ui.global::<NowState>();
+    let onceki = app.get_now();
+    let ritim = ayar.get_rhythm_pulse();
+    let zemin = ayar.get_ambient_background();
+    let mevsim = ayar.get_seasonal_effect();
+    ayar.set_rhythm_pulse(false);
+    ayar.set_ambient_background(false);
+    ayar.set_seasonal_effect(0);
+    ayar.set_motion_level(2);
+    s.otur();
+    let ilk = app.get_ambient_phase();
+    s.otur();
+    assert!(app.get_ambient_phase() > ilk);
+    let durdu = || {
+        s.otur();
+        let an = app.get_ambient_phase();
+        s.otur();
+        assert_eq!(app.get_ambient_phase(), an);
+    };
+    soz.set_fullscreen(true);
+    durdu();
+    soz.set_fullscreen(false);
+    app.set_window_minimized(true);
+    durdu();
+    app.set_window_minimized(false);
+    app.set_now(NowPlayingView {
+        playing: false,
+        ..onceki.clone()
+    });
+    durdu();
+    app.set_now(onceki);
+    ayar.set_motion_level(0);
+    durdu();
+    ayar.set_rhythm_pulse(ritim);
+    ayar.set_ambient_background(zemin);
+    ayar.set_seasonal_effect(mevsim);
+}
+
+fn serit_siniri(s: &Sahne) {
+    s.boyut(1280, 800);
+    let app = s.ui.global::<AppState>();
+    let onceki = app.get_library();
+    let p = s.ui.global::<Plakci>();
+    app.set_library(model(raf(80)));
+    flowy_app::plakci::raf_tazele(&s.ui);
+    s.otur();
+    let raf = p.get_raf();
+    for row in raf.iter().filter(|r| r.tur != 1) {
+        p.invoke_serit_iste(row.index);
+    }
+    let sayi = || raf.iter().filter(|r| r.serit.size().width > 0).count();
+    assert_eq!(sayi(), 64);
+    assert_eq!(raf.row_data(0).unwrap().serit.size().width, 0);
+    p.invoke_serit_iste(0);
+    assert!(raf.row_data(0).unwrap().serit.size().width > 0);
+    assert_eq!(sayi(), 64);
+    s.ui.global::<Theme>().set_kind(0);
+    s.otur();
+    assert_eq!(sayi(), 0);
+    app.set_library(onceki);
+    flowy_app::plakci::onizle(&s.ui);
+    s.otur();
+    assert!(p.get_raf().row_count() > 0);
+}
+
 fn telefon(s: &mut Sahne) {
     let ac = |s: &Sahne, w: u32, h: u32| {
         s.boyut(w, h);
@@ -710,6 +844,26 @@ fn telefon(s: &mut Sahne) {
     }
     ac(s, 390, 844);
     s.sayfa(Page::Home);
+    s.otur();
+    let acilan = Rc::new(std::cell::RefCell::new(String::new()));
+    let kayit = acilan.clone();
+    s.ui.global::<Pages>()
+        .on_open_card(move |card| *kayit.borrow_mut() = card.id.to_string());
+    for _ in 0..32 {
+        s.tus(Key::Tab);
+        s.tus(Key::RightArrow);
+        if s.var("Ele Güne Karşı, MFÖ") {
+            break;
+        }
+    }
+    assert!(s.var("Ele Güne Karşı, MFÖ"));
+    s.tus(Key::PageDown);
+    s.tus(Key::Return);
+    assert_eq!(*acilan.borrow(), "ornek11");
+    s.tus(Key::PageUp);
+    s.tus(Key::LeftArrow);
+    s.tus(Key::Return);
+    assert_eq!(*acilan.borrow(), "ornek0");
     s.ui.global::<Settings>().set_light_theme(true);
     s.cek("tel-ana-acik", 390, 844);
     s.ui.global::<Settings>().set_light_theme(false);

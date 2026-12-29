@@ -10,7 +10,7 @@ use image::RgbaImage;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Weak};
 
 use crate::titlebar::{Area, set_area};
-pub(crate) use raf::{dikey, yenile as raf_yenile};
+pub(crate) use raf::{dikey, klasorleri_yaz as raf_klasorleri, yenile as raf_yenile};
 
 use crate::cards::paint::{self, Painter};
 use crate::{AppWindow, Plakci};

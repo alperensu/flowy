@@ -20,6 +20,8 @@ export component IconButton inherits Rectangle {
     out property <bool> pressed: ta.pressed;
     callback clicked;
 
+    public function odaklan() { kf.focus(); }
+
     width: root.size;
     height: root.size;
     border-radius: Theme.button-radius(self.height);

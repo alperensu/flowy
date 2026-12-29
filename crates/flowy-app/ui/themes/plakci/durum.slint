@@ -62,6 +62,22 @@ export global Plakci {
     in-out property <length> zarf-h;
     // Dar pencerede yatık raf açılır panel olur.
     in-out property <bool> panel-acik;
+    // İki menü birden açıksa son açılan önce kapanır.
+    in-out property <bool> logo-acik;
+    in-out property <bool> araclar-acik;
+    in-out property <bool> logo-ustte;
+    public function menu-kapat() -> bool {
+        if self.logo-acik && (!self.araclar-acik || self.logo-ustte) {
+            self.logo-acik = false;
+            return true;
+        }
+        if self.araclar-acik {
+            self.araclar-acik = false;
+            return true;
+        }
+        return false;
+    }
+    callback seritleri-temizle();
     // Üst sıranın fareyle kullanılan aralıkları (pencere koordinatı); kalanı pencereyi sürükler.
     callback ust-alan(length, length, length, length, length);
     // Rafı yeniden üret: sırt yüksekliği ve yazı ölçeği.

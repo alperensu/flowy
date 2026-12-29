@@ -568,7 +568,7 @@ export component Araclar inherits HorizontalLayout {
     // Şimdi çalan sayfası: söz, sıra ve panel zaten zarftadır.
     in property <bool> calan: false;
     property <bool> has: AppState.now.has-track;
-    property <bool> tasma: false;
+    changed az => { if !self.az { Plakci.araclar-acik = false; } }
     if !root.calan: VerticalLayout {
         alignment: center;
         Arac {
@@ -603,13 +603,18 @@ export component Araclar inherits HorizontalLayout {
     if !root.az: VerticalLayout { alignment: center; MiniDugme { } }
     if root.az: VerticalLayout {
         alignment: center;
-        Arac {
+        diger := Arac {
             icon: @image-url("../../icons/ellipsis.svg");
-            active: root.tasma || AudioState.tuned || AudioState.loop-active || AppState.sleep-active;
+            property <bool> tasma: Plakci.araclar-acik;
+            changed tasma => { if !self.tasma { diger.odaklan(); } }
+            active: self.tasma || AudioState.tuned || AudioState.loop-active || AppState.sleep-active;
             label: @tr("Diğer araçlar");
-            clicked => { root.tasma = !root.tasma; }
+            clicked => {
+                Plakci.logo-ustte = false;
+                Plakci.araclar-acik = !Plakci.araclar-acik;
+            }
             // Taşan araçlar düğmenin üstünde tek sıra emaye kutuda açılır.
-            if root.tasma: Rectangle {
+            if diger.tasma: Rectangle {
                 x: min(0px, parent.width - self.width);
                 // Çubuğun üst kenarını da aşar: çalma tuşlarını örtmez.
                 y: -self.height - 30px;

@@ -221,20 +221,14 @@ export component Sandik inherits Rectangle {
         }
     }
 
-    // Öndeki kapak: tek tık açar, çift tık çalar.
+    // Öndeki kapak sayfayı açar. Çalma düğmesi ahşap ön yüzdedir.
     onde := Rectangle {
         x: 14px + root.bosluk;
         y: root.ust;
         width: root.kapak;
         height: min(root.kapak, root.kutu-y - root.ust);
         visible: root.n > 0;
-        Timer {
-            interval: 260ms;
-            running: teker.bekle;
-            triggered => { teker.bekle = false; root.ac(); }
-        }
         teker := TouchArea {
-            property <bool> bekle: false;
             property <length> birikim;
             enabled: root.n > 0;
             mouse-cursor: MouseCursor.pointer;
@@ -248,8 +242,7 @@ export component Sandik inherits Rectangle {
                 }
                 return accept;
             }
-            clicked => { if !Drag.blocks-click { self.bekle = true; } }
-            double-clicked => { self.bekle = false; root.cal(); }
+            clicked => { if !Drag.blocks-click { root.ac(); } }
             scroll-event(e) => { self.cevir(e.delta-y, e.delta-x) }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && !Phone.active
@@ -283,14 +276,14 @@ export component Sandik inherits Rectangle {
         accessible-value-minimum: 1;
         accessible-value-maximum: root.n;
         accessible-value-step: 1;
-        accessible-action-default => { root.cal(); }
+        accessible-action-default => { root.ac(); }
         accessible-action-increment => { root.git(root.sec + 1); }
         accessible-action-decrement => { root.git(root.sec - 1); }
         kf := KeyFocus {
             enabled: root.n > 0;
             radius: Theme.r-cover-s;
             has-menu: true;
-            activate => { root.cal(); }
+            activate => { root.ac(); }
             menu => { root.menu(onde.absolute-position.x + 16px, onde.absolute-position.y + 60px, true); }
             other(e) => {
                 if e.modifiers.alt { return reject; }
@@ -378,6 +371,15 @@ export component Sandik inherits Rectangle {
                         tip: self.label;
                         enabled: root.sec < root.n - 1;
                         clicked => { root.git(root.sec + 1); }
+                    }
+                }
+                if !root.sigar: VerticalLayout {
+                    alignment: center;
+                    Tus {
+                        icon: @image-url("../../icons/layout-grid.svg");
+                        label: @tr("Hepsini göster");
+                        tip: self.label;
+                        clicked => { Plakci.hepsi = true; }
                     }
                 }
                 if root.width >= 420px: VerticalLayout {

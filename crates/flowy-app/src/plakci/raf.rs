@@ -196,6 +196,7 @@ fn suzgecten_gecer(it: &SidebarItem, suzgec: i32) -> bool {
 /// açıkken klasör kutusu yoktur: eşleşenler doğrudan görünür.
 fn yerler(
     satirlar: &[SidebarItem],
+    klasorler: &[flowy_store::Folder],
     sabit: usize,
     g: Girdi,
     eslesir: &dyn Fn(&SidebarItem) -> bool,
@@ -246,6 +247,22 @@ fn yerler(
             }));
         }
     }
+    // Boş kutular ve yalnız sabitlenenleri içerenler, liste sırasının ardından gelir.
+    if grupla {
+        for f in klasorler {
+            let Ok(k) = i32::try_from(f.id) else {
+                continue;
+            };
+            if k > 0 && !gorulen.contains(&k) {
+                out.push(Yer::Kutu {
+                    klasor: k,
+                    ad: f.name.as_str().into(),
+                    icindekiler: Vec::new(),
+                    acik: g.acik_klasor == k,
+                });
+            }
+        }
+    }
     out
 }
 
@@ -261,6 +278,7 @@ struct SeritAnahtar {
 #[derive(Default)]
 struct Hal {
     girdi: Option<Girdi>,
+    klasorler: Vec<flowy_store::Folder>,
     model: Option<Rc<VecModel<Sirt>>>,
     /// Telefon ana sayfasının kısayolları (bir kez istendiyse).
     kisayol: Option<Rc<VecModel<Sirt>>>,
@@ -269,6 +287,8 @@ struct Hal {
     /// En eski başta.
     seritler: Vec<(SeritAnahtar, Image)>,
     bekleyen: Vec<SeritAnahtar>,
+    // Tema değişiminden önce yola çıkan çizimler yeni önbelleğe giremez.
+    nesil: u64,
 }
 
 thread_local! {
@@ -278,8 +298,29 @@ thread_local! {
 pub fn wire(ui: &AppWindow) {
     let g = ui.global::<Plakci>();
     let weak = ui.as_weak();
+    g.on_seritleri_temizle(move || {
+        let model = HAL.with_borrow_mut(|h| {
+            h.nesil += 1;
+            h.bekleyen.clear();
+            h.seritler.clear();
+            h.girdi = None;
+            h.model.take()
+        });
+        if let Some(model) = model {
+            serit_sil(&model, None);
+        }
+        if let Some(ui) = weak.upgrade() {
+            let p = ui.global::<Plakci>();
+            p.set_raf(ModelRc::default());
+            p.set_raf_genislik(0.0);
+        }
+    });
+    let weak = ui.as_weak();
     g.on_kur(move |boy, olcek| {
         let Some(ui) = weak.upgrade() else { return };
+        if ui.global::<crate::Theme>().get_kind() != 1 {
+            return;
+        }
         let p = ui.global::<Plakci>();
         let girdi = Girdi {
             suzgec: p.get_suzgec(),
@@ -319,6 +360,10 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     g.on_harf_bul(|items, harf, simdi| harf_bul(&items, &harf, simdi));
+}
+
+pub fn klasorleri_yaz(klasorler: Vec<flowy_store::Folder>) {
+    HAL.with_borrow_mut(|h| h.klasorler = klasorler);
 }
 
 /// Kitaplık yenilendi: raf ekrandaysa (en az bir kez kurulduysa) yeniden kurulur.
@@ -411,7 +456,8 @@ fn kur(ui: &AppWindow, g: Girdi) {
     let siralanir = !aramada && g.suzgec == 0 && g.sirala == 0;
     let mut sol = 0.0;
     let mut out: Vec<Sirt> = Vec::new();
-    for y in yerler(&satirlar, sabit, g, &eslesir, aramada) {
+    let yerler = HAL.with_borrow(|h| yerler(&satirlar, &h.klasorler, sabit, g, &eslesir, aramada));
+    for y in yerler {
         let s = match y {
             Yer::Kutu {
                 klasor,
@@ -541,6 +587,7 @@ fn serit_iste(ui: &AppWindow, satir: usize) {
 
 fn serit_ciz(weak: Weak<AppWindow>, anahtar: SeritAnahtar) {
     let is = anahtar.clone();
+    let nesil = HAL.with_borrow(|h| h.nesil);
     super::cizicide(
         move |p| {
             p.vertical_text(
@@ -551,7 +598,15 @@ fn serit_ciz(weak: Weak<AppWindow>, anahtar: SeritAnahtar) {
             )
         },
         move |img| {
-            HAL.with_borrow_mut(|h| h.bekleyen.retain(|a| *a != anahtar));
+            if !HAL.with_borrow_mut(|h| {
+                if h.nesil != nesil {
+                    return false;
+                }
+                h.bekleyen.retain(|a| *a != anahtar);
+                true
+            }) {
+                return;
+            }
             let (Some(ui), Some(img)) = (weak.upgrade(), img) else {
                 return;
             };
@@ -560,17 +615,33 @@ fn serit_ciz(weak: Weak<AppWindow>, anahtar: SeritAnahtar) {
     );
 }
 
-fn serit_geldi(ui: &AppWindow, anahtar: SeritAnahtar, img: Image) {
-    let (model, girdi) = HAL.with_borrow_mut(|h| {
-        h.seritler.push((anahtar.clone(), img));
-        if h.seritler.len() > SERIT_SAYISI {
-            h.seritler.remove(0);
+/// Aynı görseli paylaşan bütün sırtları temizle. Tema çıkışında tümü bırakılır.
+fn serit_sil(model: &VecModel<Sirt>, eski: Option<&Image>) {
+    for i in 0..model.row_count() {
+        if let Some(mut s) = model.row_data(i)
+            && s.serit.size().width > 0
+            && eski.is_none_or(|img| s.serit == *img)
+        {
+            s.serit = Image::default();
+            s.serit_w = 0.0;
+            s.serit_h = 0.0;
+            model.set_row_data(i, s);
         }
-        (h.model.clone(), h.girdi)
+    }
+}
+
+fn serit_geldi(ui: &AppWindow, anahtar: SeritAnahtar, img: Image) {
+    let (model, girdi, eski) = HAL.with_borrow_mut(|h| {
+        h.seritler.push((anahtar.clone(), img));
+        let eski = (h.seritler.len() > SERIT_SAYISI).then(|| h.seritler.remove(0).1);
+        (h.model.clone(), h.girdi, eski)
     });
     let (Some(model), Some(g)) = (model, girdi) else {
         return;
     };
+    if let Some(eski) = eski {
+        serit_sil(&model, Some(&eski));
+    }
     for i in 0..model.row_count() {
         if let Some(mut s) = model.row_data(i)
             && s.tur != 1
@@ -662,7 +733,7 @@ mod tests {
     };
 
     fn adlar(rows: &[SidebarItem], g: Girdi) -> Vec<String> {
-        yerler(rows, 2, g, &|_| true, false)
+        yerler(rows, &[], 2, g, &|_| true, false)
             .into_iter()
             .map(|y| match y {
                 Yer::Kutu {
@@ -724,6 +795,47 @@ mod tests {
         assert_eq!(adlar(&rows, Girdi { suzgec: 2, ..G }), ["Duman"]);
         assert_eq!(adlar(&rows, Girdi { suzgec: 3, ..G }), ["Işık"]);
         assert_eq!(adlar(&rows, Girdi { suzgec: 4, ..G }), ["Liman"]);
+    }
+
+    #[test]
+    fn empty_and_pinned_only_folders_keep_their_boxes() {
+        let rows = [satir("playlist", "Sabit", 7, true)];
+        let folders = [
+            flowy_store::Folder {
+                id: 7,
+                name: "Yolculuk".into(),
+                parent: None,
+            },
+            flowy_store::Folder {
+                id: 8,
+                name: "Boş".into(),
+                parent: None,
+            },
+        ];
+        for suzgec in [0, 1] {
+            let g = Girdi { suzgec, ..G };
+            let yer = yerler(&rows, &folders, 1, g, &|_| true, false);
+            assert_eq!(yer.len(), 3);
+            assert!(matches!(
+                yer[0],
+                Yer::Plak {
+                    satir: 0,
+                    klasorde: false
+                }
+            ));
+            for (kutu, folder) in yer[1..].iter().zip(&folders) {
+                assert!(matches!(
+                    kutu,
+                    Yer::Kutu { klasor, ad, icindekiler, .. }
+                        if i64::from(*klasor) == folder.id
+                            && ad.as_str() == folder.name.as_str()
+                            && icindekiler.is_empty()
+                ));
+            }
+            assert_eq!(yerler(&rows, &folders, 1, g, &|_| true, true).len(), 1);
+        }
+        let g = Girdi { suzgec: 4, ..G };
+        assert!(yerler(&rows, &folders, 1, g, &|_| true, false).is_empty());
     }
 
     #[test]
