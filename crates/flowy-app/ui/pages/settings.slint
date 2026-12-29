@@ -991,6 +991,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.seasonal-effects = v; SettingsState.display-changed(); }
                         }
                     }
+                    if SettingsState.theme-picker && SettingsState.shown("theme-kind", 0): Row {
+                        sid: "theme-kind";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Tema düzeni");
+                        hint: @tr("Önizleme: yerleşim, renkler ve yazı tipi birlikte değişir.");
+                        for item[i] in [@tr("Klasik"), @tr("Plakçı"), @tr("Sinema"), @tr("Hi-Fi"), @tr("Afiş"), @tr("Jöle")]: Chip {
+                            text: item;
+                            selected: Theme.kind == i;
+                            clicked => { SettingsState.select-theme(i); }
+                        }
+                    }
                     if SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);

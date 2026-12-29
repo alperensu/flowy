@@ -135,6 +135,46 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     g.set_rhythm_pulse(false);
     advance();
     assert_eq!(a.get_audio_level(), 0.0);
+
+    // Plakçı: göbek gündüz de döner; duraklatınca, küçültünce, hareket kapalıyken ve hafif
+    // modda saat de çizim de durur. Bayram süsü kapalı: hareketin tek nedeni plaktır.
+    g.set_seasonal_effect(0);
+    g.set_light_theme(true);
+    ui.global::<flowy_app::Theme>().set_kind(1);
+    now.has_track = true;
+    now.duration_ms = 200_000;
+    a.set_now(now.clone());
+    advance();
+    let _ = frame(&window);
+    advance();
+    advance();
+    let phase = a.get_ambient_phase();
+    advance();
+    assert!(a.get_ambient_phase() > phase);
+    assert!(frame(&window), "çalarken plak dönmedi");
+    let stopped = |why: &str| {
+        advance();
+        settle_frames(&window);
+        let phase = a.get_ambient_phase();
+        for _ in 0..3 {
+            advance();
+            assert!(!frame(&window), "{why}: plak yeniden çizildi");
+        }
+        assert_eq!(a.get_ambient_phase(), phase, "{why}");
+    };
+    now.playing = false;
+    a.set_now(now.clone());
+    stopped("duraklatılmış");
+    now.playing = true;
+    a.set_now(now);
+    a.set_window_minimized(true);
+    stopped("küçültülmüş");
+    a.set_window_minimized(false);
+    g.set_motion_level(0);
+    stopped("hareket kapalı (oyun modu da böyle durdurur)");
+    g.set_motion_level(2);
+    g.set_light_mode(true);
+    stopped("hafif mod");
 }
 
 #[test]
@@ -144,6 +184,40 @@ fn hot_paths_do_not_read_the_animation_clock() {
         ("background", include_str!("../ui/shell/background.slint")),
         ("player_bar", include_str!("../ui/shell/player_bar.slint")),
         ("sidebar", include_str!("../ui/shell/sidebar.slint")),
+        (
+            "plakci/parcalar",
+            include_str!("../ui/themes/plakci/parcalar.slint"),
+        ),
+        (
+            "plakci/alt_cubuk",
+            include_str!("../ui/themes/plakci/alt_cubuk.slint"),
+        ),
+        (
+            "plakci/ust_gezinme",
+            include_str!("../ui/themes/plakci/ust_gezinme.slint"),
+        ),
+        (
+            "plakci/pikap",
+            include_str!("../ui/themes/plakci/pikap.slint"),
+        ),
+        (
+            "plakci/sandik",
+            include_str!("../ui/themes/plakci/sandik.slint"),
+        ),
+        ("plakci/raf", include_str!("../ui/themes/plakci/raf.slint")),
+        ("plakci/ana", include_str!("../ui/themes/plakci/ana.slint")),
+        (
+            "plakci/calan",
+            include_str!("../ui/themes/plakci/calan.slint"),
+        ),
+        (
+            "plakci/liste_basligi",
+            include_str!("../ui/themes/plakci/liste_basligi.slint"),
+        ),
+        (
+            "plakci/telefon",
+            include_str!("../ui/themes/plakci/telefon.slint"),
+        ),
         (
             "page_parts (boş durum nefesi)",
             &include_str!("../ui/components/page_parts.slint")

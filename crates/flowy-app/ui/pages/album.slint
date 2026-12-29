@@ -7,6 +7,7 @@ import { DetailCover } from "../components/detail_cover.slint";
 import { PhoneTrackList } from "phone_list.slint";
 import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
+import { PlakciBaslik } from "../themes/plakci/liste_basligi.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
@@ -523,6 +524,9 @@ export component TrackListPage inherits Rectangle {
         if LayoutSlots.liste-basligi == 0: DetailHeader {
             compact: root.compact;
         }
+        if LayoutSlots.liste-basligi == 1: PlakciBaslik {
+            compact: root.compact;
+        }
         if DetailState.local: LocalPlaylistActions {}
         // Boş/yeni liste: öneriler satır içinde (tek dokunuşla eklenir).
         if DetailState.local && EnrichState.status != 0: EnrichPanel {}
@@ -556,6 +560,10 @@ export component TrackListPage inherits Rectangle {
             padding-left: Theme.sp-16;
             padding-right: Theme.sp-16;
             if i == 0 && LayoutSlots.liste-basligi == 0: DetailHeader {
+                compact: root.compact;
+                changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
+            }
+            if i == 0 && LayoutSlots.liste-basligi == 1: PlakciBaslik {
                 compact: root.compact;
                 changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }

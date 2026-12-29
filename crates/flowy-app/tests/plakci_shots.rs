@@ -1,0 +1,673 @@
+//! Plakçı düzenlerinin görüntüleri: pencere açılmaz, ağ ve kullanıcı verisi yoktur. Bütün adlar
+//! ve kapaklar örnektir. Yazılım çizicisi döndürme yapmadığı için Skia penceresiz çizer.
+//! `FLOWY_PLAKCI_DIR` verilirse PNG'ler oraya yazılır; `FLOWY_PLAKCI_AD` yalnız adı o parçayı
+//! içerenleri çizer. İkisi de yoksa düzenler kurulur ve denetimlerin yerinde olduğu sınanır.
+#![cfg(all(windows, feature = "theme-preview"))]
+
+use std::cell::{Cell, OnceCell};
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+
+use flowy_app::{
+    AppState, AppWindow, ArtistLink, CardItem, DetailState, HomeState, LayoutSlots, NowPlayingView,
+    NowState, Page, Pages, Phone, Plakci, QueueItem, RelatedItem, Settings, Shelf, SidebarItem,
+    TrackRow, UpdateState, i18n,
+};
+use i_slint_backend_testing::ElementQuery;
+use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
+use slint::platform::{
+    Platform, PlatformError, Renderer, WindowAdapter, WindowEvent, update_timers_and_animations,
+};
+use slint::{
+    ComponentHandle, Image, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel, Window, WindowSize,
+};
+
+struct Yuzey {
+    window: Window,
+    renderer: SkiaRenderer,
+    size: Cell<PhysicalSize>,
+}
+
+impl WindowAdapter for Yuzey {
+    fn window(&self) -> &Window {
+        &self.window
+    }
+    fn size(&self) -> PhysicalSize {
+        self.size.get()
+    }
+    fn set_size(&self, size: WindowSize) {
+        let f = self.window.scale_factor();
+        self.size.set(size.to_physical(f));
+        let size = size.to_logical(f);
+        self.window.dispatch_event(WindowEvent::Resized { size });
+    }
+    fn renderer(&self) -> &dyn Renderer {
+        &self.renderer
+    }
+}
+
+struct Zemin(Rc<OnceCell<Rc<Yuzey>>>);
+
+impl Platform for Zemin {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        let yuzey = Rc::new_cyclic(|w: &Weak<Yuzey>| Yuzey {
+            window: Window::new(w.clone()),
+            renderer: SkiaRenderer::default_software(&SkiaSharedContext::default()),
+            size: Cell::new(PhysicalSize::new(1280, 800)),
+        });
+        let _ = self.0.set(yuzey.clone());
+        Ok(yuzey)
+    }
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+/// Düz renkli, geometrik örnek kapak.
+fn kapak(i: usize, px: u32) -> Image {
+    const P: [[u32; 3]; 10] = [
+        [0xe8582c, 0xffcc14, 0x1b2460],
+        [0x2b1f4d, 0x7450c8, 0xf26b9a],
+        [0x1f8f8a, 0xf0a02c, 0xf3f0dc],
+        [0x1f2e63, 0xdd3b45, 0xe9e4d2],
+        [0xf2a3bf, 0xc2185b, 0xfff2b8],
+        [0x2a3050, 0x93a3ee, 0xffd9a0],
+        [0xffb300, 0xff6a13, 0x3a1fa8],
+        [0x9ccff5, 0x2f6aa3, 0xfdf6c8],
+        [0x2c6a4a, 0x7bb89a, 0xc3d9c9],
+        [0x17181a, 0xc62f22, 0xe9e2cf],
+    ];
+    let c = |k: usize| {
+        let v = P[i % P.len()][k];
+        Rgba8Pixel::new((v >> 16) as u8, (v >> 8) as u8, v as u8, 255)
+    };
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(px, px);
+    for (n, p) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (
+            (n as u32 % px) as f32 / px as f32,
+            (n as u32 / px) as f32 / px as f32,
+        );
+        let daire = |cx: f32, cy: f32, r: f32| (x - cx).hypot(y - cy) < r;
+        *p = match i % 5 {
+            0 if y > 0.7 => c(if (y * 20.0) as i32 % 3 == 0 && (0.2..0.8).contains(&x) {
+                1
+            } else {
+                2
+            }),
+            0 => c(usize::from(daire(0.5, 0.58, 0.3))),
+            1 if daire(0.7, 0.28, 0.13) => c(2),
+            1 => c(usize::from(y > 0.95 - (0.45 - (x - 0.4).abs()).max(0.0))),
+            2 if daire(0.5, 0.5, 0.25) => c(2),
+            2 => c(usize::from((x < 0.5) != (y < 0.5))),
+            3 if daire(0.5, 0.5, 0.24) => c(1),
+            3 => c(if (y * 12.0) as i32 % 2 == 0 { 2 } else { 0 }),
+            _ if daire(0.75, 0.75, 0.14) => c(2),
+            _ => c(usize::from(((x + y) * 3.5) as i32 % 2 == 0)),
+        };
+    }
+    Image::from_rgba8(buf)
+}
+
+const SARKI: [(&str, &str, &str, &str); 9] = [
+    ("Her Şeyi Yak", "Duman", "Belki Alışman Lazım", "4:05"),
+    ("Dönence", "Barış Manço", "Sözüm Meclisten Dışarı", "5:18"),
+    (
+        "Ele Güne Karşı Yapayalnız (Canlı, Harbiye Açıkhava Konseri, 2019 kaydı)",
+        "MFÖ",
+        "Ele Güne Karşı",
+        "3:52",
+    ),
+    ("Группа крови", "Кино", "Группа крови", "4:46"),
+    ("Geri Dön", "Sezen Aksu", "Sezen Aksu Söylüyor", "4:21"),
+    ("夜に駆ける", "YOASOBI", "THE BOOK", "4:21"),
+    ("Paramparça", "Teoman", "Teoman", "4:32"),
+    ("Sil Baştan", "Şebnem Ferah", "Can Kırıkları", "4:49"),
+    ("Yağmurlar", "Örnek Grup", "Örnek Albüm", "3:33"),
+];
+
+fn kartlar(n: usize, kapakli: bool) -> ModelRc<CardItem> {
+    let adlar = [
+        ("Belki Alışman Lazım", "Duman"),
+        ("Ele Güne Karşı", "MFÖ"),
+        ("Sezen Aksu Söylüyor", "Sezen Aksu"),
+        ("Can Kırıkları", "Şebnem Ferah"),
+        ("THE BOOK", "YOASOBI"),
+        ("Sözüm Meclisten Dışarı", "Barış Manço"),
+        ("Группа крови", "Кино"),
+    ];
+    model(
+        (0..n)
+            .map(|i| {
+                let (t, a) = adlar[i % adlar.len()];
+                CardItem {
+                    kind: "album".into(),
+                    id: format!("ornek{i}").into(),
+                    title: t.into(),
+                    subtitle: a.into(),
+                    art: if kapakli {
+                        kapak(i, 512)
+                    } else {
+                        Image::default()
+                    },
+                    ..Default::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+fn raf(n: usize) -> Vec<SidebarItem> {
+    let ad =
+        |k: &str, ad: &str, sayi: i32, art: Option<usize>, klasor: i32, sabit: bool| SidebarItem {
+            kind: k.into(),
+            id: format!("local:{ad}").into(),
+            menu_id: ad.into(),
+            title: ad.into(),
+            subtitle: format!("{sayi} şarkı").into(),
+            art: art.map(|i| kapak(i, 48)).unwrap_or_default(),
+            art_url: art.map(|i| format!("ornek:{i}")).unwrap_or_default().into(),
+            pinned: sabit,
+            count: sayi,
+            folder: klasor,
+            folder_name: if klasor > 0 { "Yolculuk" } else { "" }.into(),
+            downloaded: sayi % 2 == 0,
+            section: i32::from(!sabit),
+            ..Default::default()
+        };
+    let mut v = vec![
+        ad("liked", "Beğenilenler", 312, None, 0, true),
+        ad("playlist", "Gece yolu", 48, Some(5), 0, true),
+        ad("playlist", "Kıyı yolu", 22, None, 3, false),
+        ad("playlist", "Rock", 124, Some(9), 0, false),
+        ad("playlist", "Sabah kahvesi", 36, None, 0, false),
+        ad("playlist", "Halı saha", 64, Some(8), 0, false),
+        ad("playlist", "Uzun yol", 80, Some(2), 3, false),
+        ad("playlist", "90lar Türkçe", 210, Some(4), 0, false),
+        ad("artist", "Duman", 0, Some(0), 0, false),
+        ad("album", "Yağmur", 0, Some(7), 0, false),
+        ad("playlist", "Arabada", 91, Some(6), 0, false),
+        ad("playlist", "Anadolu rock", 57, None, 0, false),
+        ad("playlist", "Spor", 40, None, 0, false),
+        ad(
+            "playlist",
+            "Pazar sabahları evde çalan uzun adlı eski şarkılar listesi",
+            130,
+            None,
+            0,
+            false,
+        ),
+        ad("playlist", "Ders çalışırken", 75, Some(3), 0, false),
+        ad("artist", "YOASOBI", 0, Some(5), 0, false),
+    ];
+    for i in v.len()..n {
+        v.push(ad(
+            "playlist",
+            &format!("Örnek liste {i}"),
+            3 + i as i32 * 7,
+            None,
+            0,
+            false,
+        ));
+    }
+    v.truncate(n);
+    v
+}
+
+struct Sahne {
+    ui: AppWindow,
+    yuzey: Rc<Yuzey>,
+    dizin: Option<PathBuf>,
+    suz: Option<String>,
+    adet: usize,
+}
+
+impl Sahne {
+    fn calan(&self, i: usize) {
+        let (t, a, al, d) = SARKI[i];
+        let app = self.ui.global::<AppState>();
+        app.set_now(NowPlayingView {
+            has_track: true,
+            track_key: format!("ornek{i}").into(),
+            title: t.into(),
+            artist: a.into(),
+            artists: model(vec![ArtistLink {
+                name: a.into(),
+                id: "ornek-sanatci".into(),
+            }]),
+            liked: true,
+            playing: true,
+            shuffle: true,
+            shuffle_mode: 1,
+            volume: 0.6,
+            duration_ms: 245_000,
+            duration_text: d.into(),
+            ..Default::default()
+        });
+        app.set_position_ms(102_000);
+        app.set_position_text("1:42".into());
+        app.set_volume(0.6);
+        app.set_cover(kapak(i, 320));
+        app.set_has_cover(true);
+        let now = self.ui.global::<NowState>();
+        now.set_art(kapak(i, 400));
+        now.set_has_art(true);
+        now.set_album(al.into());
+        now.set_album_id("ornek".into());
+        now.set_stats_line("YouTube: 1,2 Mn, Flowy: 340, Sen: 12 (örnek)".into());
+        now.set_context_title("Gece yolu".into());
+        now.set_lyrics_kind(1);
+        now.set_lines(model(
+            [
+                "Sözler plağın zarfındadır",
+                "Çalan satır burada büyür",
+                "Söylenen satır büyük ve parlak",
+                "Sonraki satır biraz solgun",
+                "Bir sonraki daha solgun",
+                "Uzaktaki satırlar en solgun",
+                "Bu satırlar örnektir",
+            ]
+            .map(SharedString::from)
+            .to_vec(),
+        ));
+        now.set_line_times(model((0..7).map(|k| 90_000 + k * 5_000).collect()));
+        now.set_current(2);
+        now.set_about_id("ornek-sanatci".into());
+        now.set_about_name(a.into());
+        now.set_about_line("1,4 Mn aylık dinleyici (örnek)".into());
+        now.set_about_can_follow(true);
+        now.set_related(model(
+            (0..6)
+                .map(|k| RelatedItem {
+                    title: SARKI[(k + 1) % 9].0.into(),
+                    artist: SARKI[(k + 1) % 9].1.into(),
+                    art: kapak(k + 1, 72),
+                    ..Default::default()
+                })
+                .collect(),
+        ));
+    }
+
+    fn bosalt(&self) {
+        let app = self.ui.global::<AppState>();
+        app.set_now(NowPlayingView::default());
+        app.set_cover(Image::default());
+        app.set_has_cover(false);
+        self.ui.global::<NowState>().set_has_art(false);
+        self.ui.global::<NowState>().set_lyrics_kind(3);
+    }
+
+    fn liste(&self, ad: &str) {
+        let d = self.ui.global::<DetailState>();
+        d.set_kind("playlist".into());
+        d.set_status(1);
+        d.set_eyebrow("Çalma listesi".into());
+        d.set_title(ad.into());
+        d.set_meta("48 şarkı, 3 sa 12 dk".into());
+        d.set_art(kapak(5, 320));
+        d.set_has_art(true);
+        d.set_local(true);
+        d.set_selectable(true);
+        d.set_has_album(true);
+        d.set_can_pin(true);
+        d.set_pinned(true);
+        d.set_source_active(true);
+        d.set_dl_visible(true);
+        d.set_tracks(model(
+            (0..18)
+                .map(|i| {
+                    let (t, a, al, s) = SARKI[i % 9];
+                    TrackRow {
+                        key: format!("ornek{i}").into(),
+                        number: (i + 1).to_string().into(),
+                        title: t.into(),
+                        artist: a.into(),
+                        album: al.into(),
+                        duration: s.into(),
+                        liked: i % 2 == 0,
+                        art: kapak(i, 92),
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+        ));
+        d.set_selected(model(vec![false; 18]));
+    }
+
+    fn sayfa(&self, p: Page) {
+        let app = self.ui.global::<AppState>();
+        app.set_route_id(
+            if p == Page::Playlist {
+                "local:Gece yolu"
+            } else {
+                ""
+            }
+            .into(),
+        );
+        app.set_page(p);
+    }
+
+    fn boyut(&self, w: u32, h: u32) {
+        self.yuzey
+            .set_size(WindowSize::Physical(PhysicalSize::new(w, h)));
+    }
+
+    fn otur(&self) {
+        for _ in 0..6 {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            update_timers_and_animations();
+            // Yerleşim ve görünürlük olayları (kapak, sırt isteği) çizimle işler.
+            let _ = self.ui.window().take_snapshot();
+        }
+    }
+
+    fn var(&self, etiket: &str) -> bool {
+        ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label(etiket)
+            .find_first()
+            .is_some()
+    }
+
+    fn cek(&mut self, ad: &str, w: u32, h: u32) {
+        if self.suz.as_ref().is_some_and(|s| !ad.contains(s.as_str())) {
+            return;
+        }
+        self.boyut(w, h);
+        self.otur();
+        self.adet += 1;
+        let px = self.ui.window().take_snapshot().expect("görüntü");
+        assert_eq!((px.width(), px.height()), (w, h), "{ad}");
+        let ilk = px.as_slice()[0];
+        assert!(px.as_slice().iter().any(|p| *p != ilk), "{ad}: boş görüntü");
+        if let Some(d) = &self.dizin {
+            image::RgbaImage::from_raw(w, h, px.as_bytes().to_vec())
+                .expect("görüntü")
+                .save(d.join(format!("{ad}.png")))
+                .expect("png");
+        }
+    }
+}
+
+#[test]
+fn plakci_shots() {
+    let yuzey = Rc::new(OnceCell::new());
+    slint::platform::set_platform(Box::new(Zemin(yuzey.clone()))).expect("platform");
+    let ui = AppWindow::new().expect("pencere");
+    slint::select_bundled_translation("tr").expect("Türkçe");
+    flowy_app::plakci::eszamanli(true);
+    flowy_app::plakci::wire(&ui);
+    flowy_app::plakci::onizle(&ui);
+    assert_eq!(ui.global::<LayoutSlots>().get_ana_govde(), 1);
+    let ayar = ui.clone_strong();
+    let ayar = ayar.global::<Settings>();
+    ayar.set_motion_level(0);
+    ayar.set_titlebar(true);
+    ui.global::<UpdateState>().set_banner(false);
+    ui.global::<AppState>().set_core_ready(true);
+    ui.show().expect("göster");
+    let dizin = std::env::var_os("FLOWY_PLAKCI_DIR").map(PathBuf::from);
+    if let Some(d) = &dizin {
+        std::fs::create_dir_all(d).expect("dizin");
+        std::fs::write(
+            d.join("ORNEK-VERI.txt"),
+            "Bu klasördeki görüntülerin bütün verisi örnektir: adlar, sayılar, sözler ve kapaklar.\n",
+        )
+        .expect("etiket");
+    }
+    let mut s = Sahne {
+        yuzey: yuzey.get().expect("yüzey").clone(),
+        ui,
+        dizin,
+        suz: std::env::var("FLOWY_PLAKCI_AD")
+            .ok()
+            .filter(|v| !v.is_empty()),
+        adet: 0,
+    };
+    let app = s.ui.global::<AppState>();
+    app.set_library(model(raf(16)));
+    app.set_library_pinned(2);
+    app.set_library_fixed(1);
+    let ev = s.ui.global::<HomeState>();
+    ev.set_status(1);
+    let raflar = |kapakli: bool| {
+        model(
+            [
+                ("Tekrar dinle", 48),
+                ("Yeni çıkanlar", 12),
+                ("Ülkende popüler", 90),
+                ("Sana özel", 4),
+                ("Bugünün karışımı", 1),
+            ]
+            .into_iter()
+            .map(|(t, n)| Shelf {
+                title: t.into(),
+                items: kartlar(n, kapakli),
+            })
+            .collect(),
+        )
+    };
+    ev.set_shelves(raflar(true));
+    let p = s.ui.global::<Plakci>();
+    p.set_sira(11);
+    let pages = s.ui.global::<Pages>();
+    pages.set_playing_card_kind("local".into());
+    pages.set_playing_card_id("Gece yolu".into());
+    pages.set_playing_key("ornek0".into());
+    app.set_queue(model(
+        (1..9)
+            .map(|i| QueueItem {
+                title: SARKI[i].0.into(),
+                artist: SARKI[i].1.into(),
+                art: kapak(i, 48),
+                ..Default::default()
+            })
+            .collect(),
+    ));
+    s.calan(0);
+    s.liste("Gece yolu");
+    drop((app, ev, p, pages));
+
+    masaustu(&mut s, &raflar);
+    telefon(&mut s);
+    assert!(s.adet > 0, "hiç görüntü çizilmedi");
+}
+
+fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
+    s.sayfa(Page::Home);
+    s.cek("masa-ana", 1280, 800);
+    for ad in [
+        "Çalar",
+        "Kitaplığın",
+        "Duraklat",
+        "Şarkı konumu",
+        "Sıradakiler",
+        "Oluştur",
+    ] {
+        assert!(s.var(ad), "ana sayfada yok: {ad}");
+    }
+    s.ui.global::<Settings>().set_light_theme(true);
+    s.cek("masa-ana-acik", 1280, 800);
+    s.ui.global::<Settings>().set_light_theme(false);
+    s.cek("masa-ana-640", 640, 800);
+    s.cek("masa-ana-900", 900, 800);
+    s.cek("masa-ana-1920", 1920, 1080);
+    s.cek("masa-ana-alcak", 1280, 660);
+    s.ui.global::<Plakci>().set_acik_klasor(3);
+    s.cek("masa-ana-klasor", 1280, 800);
+    s.ui.global::<Plakci>().set_acik_klasor(0);
+    s.ui.global::<Plakci>().set_bolme(2);
+    s.cek("masa-ana-90plak", 1280, 800);
+    s.ui.global::<Plakci>().set_bolme(4);
+    s.ui.global::<Plakci>().set_sira(0);
+    s.cek("masa-ana-tekplak", 1280, 800);
+    s.ui.global::<Plakci>().set_bolme(0);
+    s.ui.global::<Plakci>().set_sira(11);
+    s.ui.global::<Plakci>().set_hepsi(true);
+    s.cek("masa-ana-hepsi", 1280, 800);
+    s.ui.global::<Plakci>().set_hepsi(false);
+    s.ui.global::<Settings>().set_text_scale(1.2);
+    s.cek("masa-ana-yazi120", 1280, 800);
+    s.sayfa(Page::NowPlaying);
+    s.cek("masa-calan-yazi120", 1280, 800);
+    s.sayfa(Page::Playlist);
+    s.cek("masa-liste-yazi120", 1280, 800);
+    s.ui.global::<Settings>().set_text_scale(1.0);
+
+    s.cek("masa-liste", 1280, 800);
+    for ad in [
+        "Karıştırarak çal",
+        "Diğer seçenekler",
+        "Çalma listesini dışa aktar",
+    ] {
+        assert!(s.var(ad), "listede yok: {ad}");
+    }
+    s.ui.global::<Settings>().set_light_theme(true);
+    s.cek("masa-liste-acik", 1280, 800);
+    s.ui.global::<Settings>().set_light_theme(false);
+    s.cek("masa-liste-640", 640, 800);
+    s.ui.global::<Plakci>().set_panel_acik(true);
+    s.cek("masa-liste-640-panel", 640, 800);
+    s.ui.global::<Plakci>().set_panel_acik(false);
+    s.cek("masa-liste-900", 900, 800);
+    s.cek("masa-liste-1920", 1920, 1080);
+    s.liste("Pazar sabahları evde çalan uzun adlı eski şarkılar listesi");
+    s.calan(2);
+    s.cek("masa-liste-uzunad", 1280, 800);
+    s.sayfa(Page::Home);
+    s.cek("masa-ana-uzunad", 1280, 800);
+    s.sayfa(Page::NowPlaying);
+    s.cek("masa-calan-uzunad", 1280, 800);
+    s.calan(0);
+    s.liste("Gece yolu");
+
+    s.cek("masa-calan", 1280, 800);
+    for ad in [
+        "Sözler",
+        "Sıradakiler",
+        "Sanatçı",
+        "Benzer",
+        "Paylaş: bağlantıyı kopyala",
+    ] {
+        assert!(s.var(ad), "çalan sayfasında yok: {ad}");
+    }
+    s.ui.global::<Settings>().set_light_theme(true);
+    s.cek("masa-calan-acik", 1280, 800);
+    s.ui.global::<Settings>().set_light_theme(false);
+    s.cek("masa-calan-640", 640, 800);
+    s.cek("masa-calan-900", 900, 800);
+    s.cek("masa-calan-1920", 1920, 1080);
+    s.cek("masa-calan-alcak", 1280, 660);
+    s.ui.global::<AppState>().set_queue_open(true);
+    s.cek("masa-calan-sira", 1280, 800);
+    s.ui.global::<AppState>().set_queue_open(false);
+    s.ui.global::<NowState>().set_lyrics_visible(false);
+    s.cek("masa-calan-sozsuz", 1280, 800);
+    s.ui.global::<NowState>().set_lyrics_visible(true);
+
+    s.sayfa(Page::Settings);
+    s.cek("masa-ayarlar", 1280, 800);
+    s.sayfa(Page::Home);
+
+    // Diller: üst sıra ve pikap taşmaz.
+    for dil in ["en", "es", "de", "pt-BR", "fr", "ru", "ja"] {
+        i18n::select(dil).expect("dil");
+        s.ui.global::<Settings>().set_japanese_font(dil == "ja");
+        s.sayfa(Page::Home);
+        s.cek(&format!("dil-{dil}-ana"), 1280, 800);
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("dil-{dil}-liste"), 1280, 800);
+    }
+    i18n::select("tr").expect("dil");
+    s.ui.global::<Settings>().set_japanese_font(false);
+    s.sayfa(Page::Home);
+
+    // Durumlar.
+    let app = s.ui.global::<AppState>().get_library();
+    s.ui.global::<Pages>().set_offline(true);
+    s.cek("masa-ana-cevrimdisi", 1280, 800);
+    s.ui.global::<Pages>().set_offline(false);
+    s.ui.global::<HomeState>().set_shelves(raflar(false));
+    s.cek("masa-ana-kapaksiz", 1280, 800);
+    s.ui.global::<HomeState>().set_shelves(ModelRc::default());
+    s.ui.global::<HomeState>().set_status(0);
+    s.cek("masa-ana-yukleniyor", 1280, 800);
+    s.ui.global::<HomeState>().set_status(2);
+    s.ui.global::<HomeState>()
+        .set_message("Bağlantı kurulamadı. (örnek ileti)".into());
+    s.cek("masa-ana-hata", 1280, 800);
+    s.bosalt();
+    s.ui.global::<AppState>().set_library(model(raf(1)));
+    s.ui.global::<AppState>().set_library_pinned(1);
+    s.ui.global::<HomeState>().set_status(4);
+    s.cek("masa-bos", 1280, 800);
+    assert!(s.var("Tür ve sanatçı seç"));
+    s.ui.global::<Plakci>().set_secici(true);
+    s.cek("masa-bos-secici", 1280, 800);
+    s.ui.global::<Plakci>().set_secici(false);
+    s.sayfa(Page::NowPlaying);
+    s.cek("masa-calan-bos", 1280, 800);
+    s.sayfa(Page::Home);
+
+    s.ui.global::<AppState>().set_library(app);
+    s.ui.global::<AppState>().set_library_pinned(2);
+    s.ui.global::<HomeState>().set_status(1);
+    s.ui.global::<HomeState>().set_shelves(raflar(true));
+    s.calan(0);
+}
+
+fn telefon(s: &mut Sahne) {
+    let ac = |s: &Sahne, w: u32, h: u32| {
+        s.boyut(w, h);
+        let p = s.ui.global::<Phone>();
+        p.set_enabled(true);
+        p.set_active(true);
+        p.set_landscape(w > h);
+        s.ui.global::<Settings>().set_titlebar(false);
+    };
+    for (ek, w, h) in [
+        ("", 390, 844),
+        ("-360", 360, 640),
+        ("-430", 430, 932),
+        ("-yatay", 844, 390),
+    ] {
+        ac(s, w, h);
+        s.sayfa(Page::Home);
+        s.cek(&format!("tel-ana{ek}"), w, h);
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("tel-liste{ek}"), w, h);
+        s.ui.global::<Phone>().set_now_open(true);
+        s.cek(&format!("tel-calan{ek}"), w, h);
+        s.ui.global::<Phone>().set_now_open(false);
+    }
+    ac(s, 390, 844);
+    s.sayfa(Page::Home);
+    s.ui.global::<Settings>().set_light_theme(true);
+    s.cek("tel-ana-acik", 390, 844);
+    s.ui.global::<Settings>().set_light_theme(false);
+    s.ui.global::<Settings>().set_text_scale(1.2);
+    s.cek("tel-ana-yazi120", 390, 844);
+    s.ui.global::<Phone>().set_now_open(true);
+    s.cek("tel-calan-yazi120", 390, 844);
+    s.ui.global::<Settings>().set_text_scale(1.0);
+    s.ui.global::<NowState>().set_lyrics_kind(3);
+    s.cek("tel-calan-sozsuz", 390, 844);
+    s.ui.global::<Phone>().set_now_open(false);
+    s.liste("Pazar sabahları evde çalan uzun adlı eski şarkılar listesi");
+    s.sayfa(Page::Playlist);
+    s.cek("tel-liste-uzunad", 390, 844);
+    s.sayfa(Page::Home);
+    s.ui.global::<Pages>().set_offline(true);
+    s.cek("tel-ana-cevrimdisi", 390, 844);
+    s.ui.global::<Pages>().set_offline(false);
+    s.bosalt();
+    s.ui.global::<HomeState>().set_shelves(ModelRc::default());
+    s.ui.global::<HomeState>().set_status(2);
+    s.ui.global::<HomeState>()
+        .set_message("Bağlantı kurulamadı. (örnek ileti)".into());
+    s.cek("tel-ana-hata", 390, 844);
+    s.ui.global::<AppState>().set_library(model(raf(1)));
+    s.ui.global::<HomeState>().set_status(4);
+    s.cek("tel-bos", 390, 844);
+}

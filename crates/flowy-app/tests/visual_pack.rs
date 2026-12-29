@@ -402,7 +402,7 @@ fn side_item(kind: &str, title: &str, sub: &str, art: Image, pinned: bool) -> Si
         pinned,
         menu_id: "1".into(),
         section: if pinned { 0 } else { 2 },
-        auto: false,
+        ..Default::default()
     }
 }
 
