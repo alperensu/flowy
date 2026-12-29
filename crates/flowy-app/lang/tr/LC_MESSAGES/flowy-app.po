@@ -1740,12 +1740,12 @@ msgid "Cihazlarımdan"
 msgstr "Cihazlarımdan"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Cihazın erişimi kaldırıldı."
-msgstr "Cihazın erişimi kaldırıldı."
-
-#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
 msgstr "Cihazın erişimi kaldırılamadı. Yeniden dene."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırıldı."
+msgstr "Cihazın erişimi kaldırıldı."
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
@@ -2497,6 +2497,10 @@ msgid "Eşleşme karekodu"
 msgstr "Eşleşme karekodu"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 msgstr "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 
@@ -2511,14 +2515,6 @@ msgstr "Eşleşme metni okunamadı ya da geçersiz."
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi açılamadı."
 msgstr "Eşleşme penceresi açılamadı."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
-msgstr "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
-msgstr "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
@@ -4923,6 +4919,10 @@ msgstr "Paylaşım dosyası kaydedilemedi."
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
 msgstr "Paylaşım dosyasını seç"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"

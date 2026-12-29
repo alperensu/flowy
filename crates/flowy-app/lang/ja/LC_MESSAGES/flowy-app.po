@@ -1740,12 +1740,12 @@ msgid "Cihazlarımdan"
 msgstr "自分のデバイスから"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Cihazın erişimi kaldırıldı."
-msgstr "デバイスのアクセス権を取り消しました。"
-
-#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
 msgstr "デバイスのアクセス権を削除できませんでした。もう一度お試しください。"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırıldı."
+msgstr "デバイスのアクセス権を取り消しました。"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
@@ -2497,6 +2497,10 @@ msgid "Eşleşme karekodu"
 msgstr "ペアリング用 QR コード"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "誤ったコードが5回入力されたため、ペアリングコードを閉じました。もう一度試すには新しいコードを作成してください。"
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 msgstr "ペアリングコードが正しくありません。別のコンピューターで新しいコードを作成し、テキストを貼り付け直してください。"
 
@@ -2511,14 +2515,6 @@ msgstr "ペアリング用テキストを読み取れないか、無効です。
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi açılamadı."
 msgstr "ペアリング画面を開けませんでした。"
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
-msgstr "誤ったコードが5回入力されたため、ペアリングコードを閉じました。もう一度試すには新しいコードを作成してください。"
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
-msgstr "共有はオフになりましたが、この設定を保存できませんでした。Flowyを再起動すると共有が再開される可能性があります。もう一度スイッチをオンにしてからオフにしてください。"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
@@ -4923,6 +4919,10 @@ msgstr "共有ファイルを保存できませんでした。"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
 msgstr "共有ファイルを選択"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "共有はオフになりましたが、この設定を保存できませんでした。Flowyを再起動すると共有が再開される可能性があります。もう一度スイッチをオンにしてからオフにしてください。"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"

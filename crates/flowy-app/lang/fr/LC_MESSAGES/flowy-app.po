@@ -1750,12 +1750,12 @@ msgid "Cihazlarımdan"
 msgstr "Depuis mes appareils"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Cihazın erişimi kaldırıldı."
-msgstr "L’accès de l’appareil a été retiré."
-
-#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
 msgstr "Impossible de retirer l’accès de l’appareil. Réessayez."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırıldı."
+msgstr "L’accès de l’appareil a été retiré."
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
@@ -2508,6 +2508,10 @@ msgid "Eşleşme karekodu"
 msgstr "Code QR d’association"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "Le code d’association a été fermé après 5 codes erronés. Créez un nouveau code pour réessayer."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 msgstr "Le code d’association est incorrect. Créez un nouveau code sur l’autre ordinateur et collez à nouveau le texte."
 
@@ -2522,14 +2526,6 @@ msgstr "Le texte d’association est illisible ou non valide."
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi açılamadı."
 msgstr "Impossible d’ouvrir la fenêtre d’association."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
-msgstr "Le code d’association a été fermé après 5 codes erronés. Créez un nouveau code pour réessayer."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
-msgstr "Le partage est désactivé, mais ce choix n’a pas pu être enregistré : il pourrait reprendre à la réouverture de Flowy. Activez puis désactivez à nouveau l’interrupteur."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
@@ -4938,6 +4934,10 @@ msgstr "Impossible d’enregistrer le fichier de partage."
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
 msgstr "Choisir un fichier de partage"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "Le partage est désactivé, mais ce choix n’a pas pu être enregistré : il pourrait reprendre à la réouverture de Flowy. Activez puis désactivez à nouveau l’interrupteur."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"

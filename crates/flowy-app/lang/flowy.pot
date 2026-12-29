@@ -1748,11 +1748,11 @@ msgid "Cihazlarımdan"
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Cihazın erişimi kaldırıldı."
+msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
+msgid "Cihazın erişimi kaldırıldı."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
@@ -2506,6 +2506,10 @@ msgid "Eşleşme karekodu"
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 msgstr ""
 
@@ -2519,14 +2523,6 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi açılamadı."
-msgstr ""
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
-msgstr ""
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
 msgstr ""
 
 #: crates/flowy-app/src/pages/devices.rs
@@ -4935,6 +4931,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
+msgstr ""
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs

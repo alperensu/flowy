@@ -1750,12 +1750,12 @@ msgid "Cihazlarımdan"
 msgstr "De mis dispositivos"
 
 #: crates/flowy-app/src/pages/devices.rs
-msgid "Cihazın erişimi kaldırıldı."
-msgstr "Se ha quitado el acceso del dispositivo."
-
-#: crates/flowy-app/src/pages/devices.rs
 msgid "Cihazın erişimi kaldırılamadı. Yeniden dene."
 msgstr "No se pudo quitar el acceso del dispositivo. Vuelve a intentarlo."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırıldı."
+msgstr "Se ha quitado el acceso del dispositivo."
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
@@ -2508,6 +2508,10 @@ msgid "Eşleşme karekodu"
 msgstr "Código QR de emparejamiento"
 
 #: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
+msgstr "El código de emparejamiento se cerró tras 5 códigos erróneos. Crea un código nuevo para volver a intentarlo."
+
+#: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
 msgstr "El código de emparejamiento es incorrecto. Genera uno nuevo en el otro equipo y vuelve a pegar el texto."
 
@@ -2522,14 +2526,6 @@ msgstr "No se pudo leer el texto de emparejamiento o no es válido."
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi açılamadı."
 msgstr "No se pudo abrir la ventana de emparejamiento."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Eşleşme kodu kapatıldı: 5 kez yanlış kod girildi. Yeniden denemek için yeni bir kod oluştur."
-msgstr "El código de emparejamiento se cerró tras 5 códigos erróneos. Crea un código nuevo para volver a intentarlo."
-
-#: crates/flowy-app/src/pages/devices.rs
-msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
-msgstr "El uso compartido está desactivado, pero no se pudo guardar: podría volver a iniciarse al abrir Flowy. Activa y desactiva el interruptor una vez más."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
@@ -4938,6 +4934,10 @@ msgstr "No se pudo guardar el archivo compartido."
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
 msgstr "Seleccionar un archivo compartido"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapatıldı ama bu seçim kaydedilemedi: Flowy yeniden açılınca paylaşım tekrar başlayabilir. Anahtarı bir kez daha açıp kapatmayı dene."
+msgstr "El uso compartido está desactivado, pero no se pudo guardar: podría volver a iniciarse al abrir Flowy. Activa y desactiva el interruptor una vez más."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"
