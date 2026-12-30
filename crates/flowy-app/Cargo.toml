@@ -57,6 +57,7 @@ slint = { workspace = true, features = ["backend-android-activity-06", "renderer
 log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 zbus = "5.19.0"
 
 [target.'cfg(windows)'.dependencies]

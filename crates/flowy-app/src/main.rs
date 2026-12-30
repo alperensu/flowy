@@ -1038,6 +1038,7 @@ fn main() {
         return;
     }
     // Protokol bağlantısı yalnız izin listesindeki bayraklarla birleşebilir (bkz. `launch`).
+    #[cfg(not(target_os = "linux"))]
     let deep_link = match flowy_app::launch::parse_args(std::env::args_os().skip(1)) {
         flowy_app::launch::Launch::Run(link) => link,
         flowy_app::launch::Launch::Reject => return,
@@ -1052,6 +1053,15 @@ fn main() {
         probe_home();
         return;
     }
+    #[cfg(target_os = "linux")]
+    let instance = match linux::instance::Instance::acquire() {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(e) => {
+            eprintln!("Flowy: {e}");
+            return;
+        }
+    };
     // Dosya günlüğü, panik kancası ve stderr yönlendirmesi her şeyden önce: açılıştaki
     // hatalar da `logs/` altına düşer. Panik iletisi ve yığın maskelenerek yalnız yerel rapora
     // yazılır; gönderim kullanıcının onayıyla olur (Ayarlar > Gizlilik).
@@ -1275,6 +1285,9 @@ fn main() {
     with_pages(|p| p.show_game_config(&flowy_app::game::config()));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
+    #[cfg(target_os = "linux")]
+    instance.open_initial();
+    #[cfg(not(target_os = "linux"))]
     if let Some(link) = deep_link {
         open_deep_link(link);
     }

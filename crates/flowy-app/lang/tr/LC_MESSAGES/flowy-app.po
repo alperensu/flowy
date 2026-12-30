@@ -9484,3 +9484,7 @@ msgstr "≈ {n} kb/sn (biçime göre)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} kb/sn (dosya boyundan)"
+
+#: crates/flowy-app/src/linux/startup.rs
+msgid "Başlangıç ayarı değiştirilemedi"
+msgstr "Başlangıç ayarı değiştirilemedi"

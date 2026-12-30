@@ -1,5 +1,7 @@
 //! Linux masaüstü. D-Bus ve kapak dosyası işlemleri arayüz iş parçacığından ayrıdır.
+pub mod instance;
 mod media;
+mod startup;
 mod tray;
 
 use std::path::PathBuf;
@@ -75,6 +77,7 @@ pub fn install(ui: &AppWindow, store: &Store, images: PathBuf) {
     flowy_app::window::set_close_to_tray(store.get(keys::CLOSE_TO_TRAY).unwrap_or(false));
     let enabled = store.get(keys::MEDIA_CONTROLS).unwrap_or(true);
     MEDIA.store(enabled, Ordering::Release);
+    startup::bind(ui);
     let settings = ui.global::<SettingsState>();
     settings.set_media_controls(enabled);
     let store = store.clone();

@@ -9568,3 +9568,7 @@ msgstr "≈ {n} kbit/s (nach Format)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} kbit/s (aus der Dateigröße)"
+
+#: crates/flowy-app/src/linux/startup.rs
+msgid "Başlangıç ayarı değiştirilemedi"
+msgstr "Die Autostart-Einstellung konnte nicht geändert werden"

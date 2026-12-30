@@ -873,6 +873,31 @@ fn draft_cards(st: &Store) -> Vec<DraftCard> {
 }
 
 impl ImportCtl {
+    #[cfg(target_os = "linux")]
+    pub(super) fn open_external(&mut self, path: std::path::PathBuf) {
+        let Some(ui) = self.open(false) else { return };
+        if self.flow.phase != Phase::Empty || !ui.global::<ImportState>().get_text().is_empty() {
+            return;
+        }
+        let seq = self.begin_load(&ui);
+        let cancel = self.export_cancel.clone().unwrap_or_default();
+        let started = std::thread::Builder::new()
+            .name("flowy-import-file".into())
+            .spawn(move || {
+                let loaded = if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                    load_path(&path, &cancel)
+                } else {
+                    Loaded::Failed(file_error_text(&FileError::Unreadable))
+                };
+                post_ctl(move |c| c.loaded(seq, loaded));
+            });
+        if started.is_err() {
+            self.clear_export();
+            self.flow.phase = Phase::Failed(file_error_text(&FileError::Unreadable));
+        }
+        self.render();
+    }
+
     /// "Dosyadan aktar": biçim içerikten tanınır.
     pub(super) fn pick_file(&mut self) {
         let Some(ui) = self.ui() else { return };
