@@ -112,6 +112,16 @@ pub fn platform() -> Option<Arc<dyn Platform>> {
     PLATFORM.get().cloned()
 }
 
+thread_local! {
+    static DISPLAY_WATCH: std::cell::RefCell<Option<slint::Timer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Saniyelik görünüm denetimi: arka planda durur, geri dönünce sürer.
+pub fn keep_display_watch(timer: slint::Timer) {
+    DISPLAY_WATCH.with(|t| *t.borrow_mut() = Some(timer));
+}
+
 /// Etkinliğin yaşam döngüsü (`flowy-android` olay dinleyicisi).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lifecycle {
@@ -130,8 +140,20 @@ pub fn lifecycle(state: Lifecycle) {
         Lifecycle::Resumed => {
             refresh_system_animations();
             crate::bridge::with_shell(|sh| sh.set_minimized(false));
+            DISPLAY_WATCH.with(|t| {
+                if let Some(t) = &*t.borrow() {
+                    t.restart();
+                }
+            });
         }
-        Lifecycle::Paused => crate::bridge::with_shell(|sh| sh.set_minimized(true)),
+        Lifecycle::Paused => {
+            crate::bridge::with_shell(|sh| sh.set_minimized(true));
+            DISPLAY_WATCH.with(|t| {
+                if let Some(t) = &*t.borrow() {
+                    t.stop();
+                }
+            });
+        }
         Lifecycle::Focused => refresh_system_animations(),
     }
 }

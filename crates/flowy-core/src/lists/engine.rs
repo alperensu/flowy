@@ -744,10 +744,29 @@ impl ListEngine {
             Ok(plan) => plan,
             Err(outcome) => return Ok(outcome),
         };
-        let conditions: ConditionsCheck = Arc::new(conditions);
+        // Remembers the first refusal: the network may be fine again when the round returns.
+        let cut = Arc::new(Mutex::new(None));
+        let noted = cut.clone();
+        let check: ConditionsCheck = Arc::new(move || {
+            let now = conditions();
+            if let Some(why) = now.postponed() {
+                noted
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get_or_insert(why);
+            }
+            now
+        });
         let (refreshed, failed) = self
-            .generate_network(targets, None, generation, Some(&conditions))
+            .generate_network(targets, None, generation, Some(&check))
             .await?;
+        let cut = *cut.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(why) = cut {
+            // The day's round is still owed: the lists that were not made are tried again.
+            self.blocking(|e| e.store().set(ROUND_DAY_KEY, &0_i64))
+                .await?;
+            return Ok(RoundOutcome::Postponed(why));
+        }
         Ok(RoundOutcome::Done { refreshed, failed })
     }
 

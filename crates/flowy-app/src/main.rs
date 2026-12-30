@@ -1008,7 +1008,8 @@ fn register_discord_launch(store: &Store) {
 /// Deneme derlemesi kendi klasöründe çalışır: `%LOCALAPPDATA%\Flowy Deneme`. Kurulu Flowy'nin
 /// kitaplığı, ayarları ve güncelleme klasörü açılmaz.
 fn use_trial_dir() {
-    if option_env!("FLOWY_DENEME").is_none() || std::env::var_os("FLOWY_DATA_DIR").is_some() {
+    let given = std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty());
+    if option_env!("FLOWY_DENEME").is_none() || given {
         return;
     }
     let dir = std::env::var_os("LOCALAPPDATA")

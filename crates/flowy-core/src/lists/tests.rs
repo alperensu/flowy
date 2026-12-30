@@ -1403,10 +1403,12 @@ async fn a_live_network_or_game_change_stops_the_round_at_the_next_slot() {
                     *update.lock().unwrap() = changed;
                 }),
             ));
-            w.engine
+            let outcome = w
+                .engine
                 .run_background_with(move || *state.lock().unwrap())
                 .await
                 .unwrap();
+            assert!(matches!(outcome, RoundOutcome::Postponed(_)), "{outcome:?}");
             let asked = w.fake.asked.lock().unwrap().clone();
             let count = |prefix: &str| asked.iter().filter(|a| a.starts_with(prefix)).count();
             assert!(
@@ -1419,6 +1421,11 @@ async fn a_live_network_or_game_change_stops_the_round_at_the_next_slot() {
             } else {
                 assert!(!w.ids(ListId::WeeklyDiscovery).is_empty());
             }
+            // The cut round is still owed today.
+            let before = w.fake.calls();
+            assert!(matches!(w.round().await, RoundOutcome::Done { .. }));
+            assert!(w.fake.calls() > before);
+            assert!(!w.ids(ListId::NewReleases).is_empty());
             if changed.online {
                 let before = w.fake.calls();
                 w.engine

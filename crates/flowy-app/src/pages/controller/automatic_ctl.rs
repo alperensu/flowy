@@ -374,4 +374,18 @@ mod tests {
         ));
         assert_eq!(r.p.automatic.revision, revision + 1);
     }
+
+    #[test]
+    fn a_provider_that_cannot_start_does_not_hold_the_first_setup() {
+        use slint::ComponentHandle;
+        let mut r = Rig::open(songs(1));
+        let setup = r.ui.global::<crate::SetupState>();
+        let started = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = started.clone();
+        setup.on_ready(move || seen.set(true));
+        setup.set_waiting(true);
+        r.p.set_meta_failed();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+        assert!(started.get());
+    }
 }

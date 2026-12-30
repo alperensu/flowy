@@ -1058,6 +1058,19 @@ pub(super) fn today() -> (u32, u32, i32) {
     (d, m, y)
 }
 
+/// İlk kurulum hesabın durumunu bekliyorsa artık başlayabileceğini bildirir. Sayfa denetleyicisi
+/// bu sırada ödünçte olduğundan çağrı sıradaki turda yapılır.
+fn open_waiting_setup(ui: &AppWindow) {
+    if ui.global::<crate::SetupState>().get_waiting() {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<crate::SetupState>().invoke_ready();
+            }
+        });
+    }
+}
+
 impl PagesCtl {
     pub fn install(
         ui: &AppWindow,
@@ -1472,14 +1485,7 @@ impl PagesCtl {
     pub fn set_meta(&mut self, meta: Meta) {
         if let Some(ui) = self.ui() {
             super::account_library::set_caps(&ui, meta.yt.capabilities());
-            if ui.global::<crate::SetupState>().get_waiting() {
-                let weak = ui.as_weak();
-                slint::Timer::single_shot(Duration::ZERO, move || {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.global::<crate::SetupState>().invoke_ready();
-                    }
-                });
-            }
+            open_waiting_setup(&ui);
         }
         self.meta = Some(meta);
         self.sync_automatic();
@@ -1498,6 +1504,10 @@ impl PagesCtl {
         self.meta_failed = true;
         self.route_changed();
         self.artist_core_settled();
+        // Kurulum ağsız da geçilebilir: sağlayıcı kurulamadı diye beklemede kalmaz.
+        if let Some(ui) = self.ui() {
+            open_waiting_setup(&ui);
+        }
     }
 
     /// Android: çekirdek (ses motoru ya da iş parçacığı) kurulamadı; ağ istemcisi önceden bağlanmış

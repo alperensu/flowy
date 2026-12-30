@@ -719,7 +719,7 @@ pub fn run(paths: AndroidPaths) {
     crate::android_platform::refresh_system_animations();
     settings.set_backdrop_active(false);
     apply_ui_prefs(&ui, &prefs);
-    let _display_watch = crate::display_prefs::watch(&ui);
+    crate::android_platform::keep_display_watch(crate::display_prefs::watch(&ui));
     crate::android_platform::install_system_bars(&ui);
     ui.global::<AppState>().set_volume(volume);
     Shell::install(&ui);
