@@ -253,6 +253,6 @@ mod tests {
             status(&v, false),
             t("Yenilenemedi. Önceki liste gösteriliyor.")
         );
-        assert!(updated(6 * 3600_000 + 12 * 60_000, 7 * 3600_000, 180).contains("09.12"));
+        assert!(updated(6 * 3_600_000 + 12 * 60_000, 7 * 3_600_000, 180).contains("09.12"));
     }
 }

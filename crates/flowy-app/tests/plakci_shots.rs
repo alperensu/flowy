@@ -623,7 +623,7 @@ fn automatic_shots() {
     d.set_source_active(false);
     d.set_art(cards[0].art.clone());
     d.set_subtitle(description(&weekly).into());
-    d.set_meta(updated(9 * 3600_000 + 12 * 60_000, 10 * 3600_000, 0).into());
+    d.set_meta(updated(9 * 3_600_000 + 12 * 60_000, 10 * 3_600_000, 0).into());
     drop(d);
     s.ui.global::<HomeState>().set_status(1);
     let ui = s.ui.clone_strong();

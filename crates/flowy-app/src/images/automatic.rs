@@ -93,28 +93,57 @@ fn shape(id: ListId, x: f32, y: f32) -> bool {
     }
 }
 
-// Karışım numarası, dar ekranda da okunabilen kalın çizgilerle.
-fn digit(n: u8, x: f32, y: f32) -> bool {
-    let bits = match n {
-        1 => 0b000_0110,
-        2 => 0b101_1011,
-        3 => 0b100_1111,
-        4 => 0b110_0110,
-        5 => 0b110_1101,
-        6 => 0b111_1101,
-        _ => return false,
+// Karışım numarasının çizgisi: yuvarlak uçlu, dar ekranda da okunur.
+fn digit_line(n: u8) -> Vec<(f32, f32)> {
+    let mut v = Vec::new();
+    let arc = |v: &mut Vec<(f32, f32)>, cy: f32, r: f32, from: f32, to: f32| {
+        v.extend((0..=16).map(|i| {
+            let a = (from + (to - from) * i as f32 / 16.).to_radians();
+            (r * a.cos(), cy + r * a.sin())
+        }));
     };
-    let lines = [
-        (0., -0.102, 0.055, 0.013),
-        (0.055, -0.051, 0.014, 0.052),
-        (0.055, 0.051, 0.014, 0.052),
-        (0., 0.102, 0.055, 0.013),
-        (-0.055, 0.051, 0.014, 0.052),
-        (-0.055, -0.051, 0.014, 0.052),
-        (0., 0., 0.055, 0.013),
-    ];
-    lines.iter().enumerate().any(|(i, &(cx, cy, w, h))| {
-        bits & (1 << i) != 0 && (x - cx).abs() < w && (y - cy).abs() < h
+    match n {
+        1 => v.extend([(-0.038, -0.070), (0.012, -0.105), (0.012, 0.105)]),
+        2 => {
+            arc(&mut v, -0.050, 0.055, -165., 35.);
+            v.extend([(-0.056, 0.105), (0.060, 0.105)]);
+        }
+        3 => {
+            arc(&mut v, -0.055, 0.050, -155., 90.);
+            arc(&mut v, 0.050, 0.055, -90., 155.);
+        }
+        4 => v.extend([
+            (0.026, 0.105),
+            (0.026, -0.105),
+            (-0.062, 0.042),
+            (0.062, 0.042),
+        ]),
+        5 => {
+            v.extend([(0.050, -0.105), (-0.040, -0.105)]);
+            arc(&mut v, 0.040, 0.065, -140., 145.);
+        }
+        6 => {
+            v.extend((0..=12).map(|i| {
+                let t = i as f32 / 12.;
+                let (a, b, c) = ((1. - t) * (1. - t), 2. * t * (1. - t), t * t);
+                (
+                    0.036 * a - 0.050 * b - 0.060 * c,
+                    -0.105 * a - 0.062 * b + 0.045 * c,
+                )
+            }));
+            arc(&mut v, 0.045, 0.060, 180., -180.);
+        }
+        _ => {}
+    }
+    v
+}
+
+fn on_line(line: &[(f32, f32)], x: f32, y: f32) -> bool {
+    line.windows(2).any(|s| {
+        let ((ax, ay), (bx, by)) = (s[0], s[1]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0., 1.);
+        (x - ax - t * dx).hypot(y - ay - t * dy) < 0.017
     })
 }
 
@@ -136,15 +165,18 @@ pub fn draw(id: ListId, song: Option<&RgbaImage>) -> RgbaImage {
                 imageops::FilterType::Triangle,
             )
         });
+    let line = match id {
+        ListId::DailyMix(n) => digit_line(n),
+        _ => Vec::new(),
+    };
     RgbaImage::from_fn(SIDE, SIDE, |i, j| {
         let x = (i as f32 + 0.5) / SIDE as f32 - 0.5;
         let y = (j as f32 + 0.5) / SIDE as f32 - 0.5;
         if !shape(id, x, y) {
             return base;
         }
-        if let ListId::DailyMix(n) = id
-            && digit(n, x - 0.215, y)
-        {
+        let dx = x - 0.215;
+        if dx.abs() < 0.09 && y.abs() < 0.13 && on_line(&line, dx, y) {
             return base;
         }
         if (left..left + size).contains(&i)

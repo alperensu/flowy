@@ -360,7 +360,7 @@ export component Sandik inherits Rectangle {
                         accessible-role: AccessibleRole.none;
                     }
                     Text {
-                        text: root.n == 1 ? root.on.subtitle : (root.on.subtitle != "" ? root.on.subtitle + ". " : "") + @tr("Bu bölmede {} plak, sıra {}", root.n, root.sec + 1);
+                        text: root.n == 1 ? root.on.subtitle : (root.on.subtitle != "" ? root.on.subtitle + (root.on.kind == "automatic" ? " " : ". ") : "") + @tr("Bu bölmede {} plak, sıra {}", root.n, root.sec + 1);
                         font-size: Theme.fs-15;
                         color: Malzeme.ahsap-yazi;
                         overflow: elide;
