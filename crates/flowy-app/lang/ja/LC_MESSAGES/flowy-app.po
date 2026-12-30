@@ -1724,7 +1724,7 @@ msgstr "今年の軌跡はまだ短い"
 msgid "Bu yılın yayınları"
 msgstr "今年のリリース"
 
-#: crates/flowy-core/src/controller.rs
+#: crates/flowy-app/src/bridge.rs
 msgid "Bu öneri bir daha gösterilmeyecek"
 msgstr "このおすすめは今後表示しません"
 
@@ -8475,7 +8475,7 @@ msgstr "プレイリストに変換"
 msgid "Çalma listesine ekle"
 msgstr "プレイリストに追加"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Çalma listesini dışa aktar"
 msgstr "プレイリストをエクスポート"
 

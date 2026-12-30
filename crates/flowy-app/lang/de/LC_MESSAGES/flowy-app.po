@@ -1735,7 +1735,7 @@ msgstr "Die Spur dieses Jahres ist noch kurz"
 msgid "Bu yılın yayınları"
 msgstr "Neuerscheinungen dieses Jahres"
 
-#: crates/flowy-core/src/controller.rs
+#: crates/flowy-app/src/bridge.rs
 msgid "Bu öneri bir daha gösterilmeyecek"
 msgstr "Dieser Vorschlag wird nicht mehr angezeigt"
 
@@ -8557,7 +8557,7 @@ msgstr "In Wiedergabeliste umwandeln"
 msgid "Çalma listesine ekle"
 msgstr "Zur Playlist hinzufügen"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Çalma listesini dışa aktar"
 msgstr "Playlist exportieren"
 

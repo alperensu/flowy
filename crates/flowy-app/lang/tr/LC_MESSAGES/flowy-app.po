@@ -1724,7 +1724,7 @@ msgstr "Bu yılın izi henüz kısa"
 msgid "Bu yılın yayınları"
 msgstr "Bu yılın yayınları"
 
-#: crates/flowy-core/src/controller.rs
+#: crates/flowy-app/src/bridge.rs
 msgid "Bu öneri bir daha gösterilmeyecek"
 msgstr "Bu öneri bir daha gösterilmeyecek"
 
@@ -8475,7 +8475,7 @@ msgstr "Çalma listesine dönüştür"
 msgid "Çalma listesine ekle"
 msgstr "Çalma listesine ekle"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Çalma listesini dışa aktar"
 msgstr "Çalma listesini dışa aktar"
 

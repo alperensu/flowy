@@ -1735,7 +1735,7 @@ msgstr "O traço deste ano ainda é curto"
 msgid "Bu yılın yayınları"
 msgstr "Lançamentos deste ano"
 
-#: crates/flowy-core/src/controller.rs
+#: crates/flowy-app/src/bridge.rs
 msgid "Bu öneri bir daha gösterilmeyecek"
 msgstr "Esta sugestão não será mais exibida"
 
@@ -8557,7 +8557,7 @@ msgstr "Converter em playlist"
 msgid "Çalma listesine ekle"
 msgstr "Adicionar à playlist"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Çalma listesini dışa aktar"
 msgstr "Exportar playlist"
 

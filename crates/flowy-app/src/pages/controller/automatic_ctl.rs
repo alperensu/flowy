@@ -328,7 +328,10 @@ impl PagesCtl {
 
     pub(crate) fn undo_rejection(&self, track: Track) {
         self.store(move |st| {
-            if st.unblock_recommendation(&track.provider, &track.id).is_ok() {
+            if st
+                .unblock_recommendation(&track.provider, &track.id)
+                .is_ok()
+            {
                 post_pages(|p| p.automatic_changed());
             } else {
                 toast(t("Öneri ayarı kaydedilemedi"));
@@ -367,7 +370,9 @@ mod tests {
         let mut r = Rig::open(songs(2));
         slint::select_bundled_translation("tr").unwrap();
         let revision = r.p.automatic.revision;
-        r.p.on_core_event(&flowy_core::CoreEvent::RecommendationRejected(songs(1).remove(0)));
+        r.p.on_core_event(&flowy_core::CoreEvent::RecommendationRejected(
+            songs(1).remove(0),
+        ));
         assert_eq!(r.p.automatic.revision, revision + 1);
     }
 }

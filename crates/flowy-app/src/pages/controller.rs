@@ -2411,7 +2411,11 @@ impl PagesCtl {
         let mut shelves = home_shelves(&recent, &remote, &self.home_smart);
         let automatic = self.automatic_shelf();
         let index = usize::from(!recent.is_empty());
-        h.set_automatic_index(if automatic.is_some() { index as i32 } else { -1 });
+        h.set_automatic_index(if automatic.is_some() {
+            index as i32
+        } else {
+            -1
+        });
         h.set_automatic_hint(
             automatic
                 .as_ref()
@@ -9412,7 +9416,10 @@ mod home_refetch_tests {
         let id = flowy_core::ListId::WeeklyDiscovery;
         p.automatic.views.push(flowy_core::ListView {
             id,
-            state: flowy_core::ListState::NeedMoreHistory { counted: 1, needed: 10 },
+            state: flowy_core::ListState::NeedMoreHistory {
+                counted: 1,
+                needed: 10,
+            },
             title_key: id.title_key(),
             content: Default::default(),
             period: 0,

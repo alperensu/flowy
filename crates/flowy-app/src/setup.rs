@@ -772,7 +772,10 @@ mod tests {
         drop(store);
         let store = Store::open(&path).unwrap();
         prepare(&store).unwrap();
-        assert_eq!(store.get::<Progress>(KEY), Some(Progress::Active(Box::new(s))));
+        assert_eq!(
+            store.get::<Progress>(KEY),
+            Some(Progress::Active(Box::new(s)))
+        );
     }
 
     #[test]

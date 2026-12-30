@@ -595,8 +595,18 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
         }
         _ => {}
     }
-    if f.detail_export && matches!(f.kind.as_str(), "local" | "liked" | "playlist" | "smart" | "automatic") {
-        b.push(it(t("Çalma listesini dışa aktar"), CARD_EXPORT, "download", 7));
+    if f.detail_export
+        && matches!(
+            f.kind.as_str(),
+            "local" | "liked" | "playlist" | "smart" | "automatic"
+        )
+    {
+        b.push(it(
+            t("Çalma listesini dışa aktar"),
+            CARD_EXPORT,
+            "download",
+            7,
+        ));
     }
     // Hiçbir kart ölü menü açmaz: sayfası olan her kartta "Aç" vardır.
     if f.openable && !matches!(f.kind.as_str(), "local" | "liked" | "album" | "artist") {
@@ -991,7 +1001,10 @@ impl PagesCtl {
         .map(|(kind, id)| DlTarget { kind, id, title });
         match action {
             CARD_EXPORT => {
-                if self.detail_card().is_some_and(|(k, i)| k == kind && i == id) {
+                if self
+                    .detail_card()
+                    .is_some_and(|(k, i)| k == kind && i == id)
+                {
                     self.playlist_export_menu(x, y);
                 }
             }
@@ -2022,12 +2035,30 @@ mod tests {
 
     #[test]
     fn classic_detail_export_is_available_only_for_exportable_lists() {
-        for kind in ["local", "liked", "playlist", "smart", "automatic", "album", "locallib", "lanlist", "lanlikes"] {
+        for kind in [
+            "local",
+            "liked",
+            "playlist",
+            "smart",
+            "automatic",
+            "album",
+            "locallib",
+            "lanlist",
+            "lanlikes",
+        ] {
             let mut facts = base(kind);
-            let has_export = |f: &CardFacts| card_menu_model(f).entries.iter().any(|e| e.action == CARD_EXPORT);
+            let has_export = |f: &CardFacts| {
+                card_menu_model(f)
+                    .entries
+                    .iter()
+                    .any(|e| e.action == CARD_EXPORT)
+            };
             assert!(!has_export(&facts));
             facts.detail_export = true;
-            assert_eq!(has_export(&facts), matches!(kind, "local" | "liked" | "playlist" | "smart" | "automatic"));
+            assert_eq!(
+                has_export(&facts),
+                matches!(kind, "local" | "liked" | "playlist" | "smart" | "automatic")
+            );
         }
     }
 
@@ -2036,7 +2067,12 @@ mod tests {
         let mut facts = base("automatic");
         facts.weeks = vec![("1".into(), 10), ("2".into(), 9)];
         let model = card_menu_model(&facts);
-        let action = model.entries.iter().find(|e| e.label == "2").unwrap().action;
+        let action = model
+            .entries
+            .iter()
+            .find(|e| e.label == "2")
+            .unwrap()
+            .action;
         let subs = CardSubs::from_facts(&facts);
         facts.weeks.insert(0, ("0".into(), 11));
         assert_eq!(subs.week_route(action).unwrap().period, Some(9));

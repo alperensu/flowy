@@ -113,8 +113,18 @@ fn android_back_closes_setup_overlays_before_moving_to_the_previous_step() {
         setup.set_step(setup.get_step() - 1);
     });
     let back = || {
-        event(&r, WindowEvent::KeyPressed { text: slint::platform::Key::Back.into() });
-        event(&r, WindowEvent::KeyReleased { text: slint::platform::Key::Back.into() });
+        event(
+            &r,
+            WindowEvent::KeyPressed {
+                text: slint::platform::Key::Back.into(),
+            },
+        );
+        event(
+            &r,
+            WindowEvent::KeyReleased {
+                text: slint::platform::Key::Back.into(),
+            },
+        );
         r.settle();
     };
     let picker = r.ui.global::<crate::PlaylistPicker>();
