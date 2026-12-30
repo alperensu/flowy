@@ -1118,6 +1118,9 @@ fn random_listening_clearing_and_clocks_converge() {
                     }
                 }
                 6 if rng.below(3) == 0 => {
+                    // Bütün adımlar aynı saniyede koşar; iki temizleme gerçekte öyle değildir.
+                    pass(&[&hub], 2);
+                    pass(&phones.iter().map(|p| &p.s).collect::<Vec<_>>(), 2);
                     if rng.below(2) == 0 {
                         s.clear_history().unwrap();
                     } else {
@@ -1169,6 +1172,47 @@ fn random_listening_clearing_and_clocks_converge() {
     }
     println!("silme, temizleme, yanıt, yeniden eşleşme: {met:?}");
     assert!(met.iter().all(|n| *n >= 20), "{met:?}");
+}
+
+/// Bu kadar saniye geçer; saatlerin farkı aynı kalır.
+fn pass(stores: &[&Store], secs: i64) {
+    for s in stores {
+        s.conn()
+            .execute(
+                "UPDATE sync_self SET clock_offset_ms = clock_offset_ms + ?1",
+                [secs * 1000],
+            )
+            .unwrap();
+    }
+}
+
+/// Saatler düzeltilmeyecek kadar az farklıyken de temizleme öncekileri kapsar, sonrakini kapsamaz.
+#[test]
+fn a_clear_from_a_slightly_fast_clock_covers_what_was_before_it() {
+    let hub = computer();
+    let (a, b) = (sharing(&hub, 1), sharing(&hub, 2));
+    let t = now();
+    hub.record_play(&song(1), t - 9).unwrap();
+    a.s.sync_skew_for_test(1_500);
+    a.s.record_play(&song(2), t - 8).unwrap();
+    round(&a, &hub);
+    assert_eq!(plays(&hub).len(), 2);
+    a.s.clear_history().unwrap();
+    round(&a, &hub);
+    pass(&[&hub, &a.s, &b.s], 2);
+    b.s.record_play(&song(3), t).unwrap();
+    round(&b, &hub);
+    let st = hub.sync_status(&a.dev).events;
+    assert!(st.clear_history);
+    hub.sync_answer_clear(&a.dev, st.clear_id, true).unwrap();
+    let left: Vec<_> = plays(&hub).into_iter().map(|p| p.1).collect();
+    assert_eq!(left, [song(3).id]);
+    for _ in 0..2 {
+        round(&a, &hub);
+        round(&b, &hub);
+        answer(&b.s, HOST);
+    }
+    same(&hub, &[&a, &b], "az farklı saat");
 }
 
 fn heard_maybe(s: &Store, n: usize, at: i64) {
