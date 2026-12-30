@@ -41,6 +41,10 @@ msgstr "一致度 {n}%"
 msgid "%{}"
 msgstr "{}%"
 
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "+0,1 sn"
+msgstr "+0.1 秒"
+
 #: crates/flowy-app/ui/components/overlays.slint
 msgid ", alt menü"
 msgstr ", サブメニュー"
@@ -121,7 +125,7 @@ msgstr[0] "。{n}件のプレイリストをインポートできませんでし
 msgid "0 dB"
 msgstr "0 dB"
 
-#: crates/flowy-app/ui/state.slint
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/state.slint
 msgid "0,0 sn"
 msgstr "0.0 秒"
 
@@ -616,6 +620,10 @@ msgstr "露骨な表現"
 #: crates/flowy-app/ui/app.slint
 msgid "Açık menüyü veya pencereyi kapat"
 msgstr "開いているメニューやウィンドウを閉じる"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Açık olan araç çalar çubuğunda kendi simgesiyle görünür."
+msgstr "オンのツールは再生バーに専用アイコンで表示されます。"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Açık, bu şarkıya düzeltme gerekmiyor"
@@ -2348,7 +2356,7 @@ msgstr "追加中…"
 msgid "Eklenme tarihi"
 msgstr "追加日"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/src/prefs.rs
 msgid "Ekolayzer"
 msgstr "イコライザー"
 
@@ -3483,12 +3491,20 @@ msgid "Hüzünlü"
 msgstr "切ない"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız"
+msgstr "速度"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve efektler"
 msgstr "速度とエフェクト"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve ton yalnız bu şarkı için saklanır."
 msgstr "速度とピッチはこの曲だけに保存されます。"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve tonu sıfırla"
+msgstr "速度とピッチをリセット"
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/plakci/telefon.slint
 msgid "Hız, efekt ve döngü"
@@ -3646,7 +3662,7 @@ msgstr "オフにすると新しい再生は統計に記録されません。プ
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "オフのとき、一時停止すると Discord のアクティビティが非表示になります。"
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "閉じる"
 
@@ -5610,6 +5626,10 @@ msgstr "お気に入りのアーティスト"
 msgid "Seviye"
 msgstr "レベル"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Seçenekler"
+msgstr "オプション"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçildi"
 msgstr "選択済み"
@@ -6044,6 +6064,10 @@ msgid "Sözler: LRCLib · YouTube Music"
 msgstr "歌詞：LRCLib · YouTube Music"
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "Sözler: LRCLib, YouTube Music"
+msgstr "歌詞：LRCLib、YouTube Music"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
 msgid "Sözleri 0,1 saniye geciktir"
 msgstr "歌詞を 0.1 秒遅らせる"
 
@@ -6439,6 +6463,10 @@ msgid "Teşekkürler! Geri bildirimin gönderildi."
 msgstr "ありがとうございます。フィードバックを送信しました。"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ton"
+msgstr "ピッチ"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Ton (yarım ton)"
 msgstr "ピッチ（半音）"
 
@@ -6562,7 +6590,7 @@ msgstr "睡眠"
 msgid "Uyku zamanlayıcısı"
 msgstr "スリープタイマー"
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/plakci/telefon.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/plakci/telefon.slint
 msgid "Uyku zamanlayıcısı "
 msgstr "スリープタイマー "
 
@@ -8611,7 +8639,7 @@ msgstr "評価・メモ・タグはこのパソコンにだけ保存されます
 msgid "Şarkı sayısı bilinmiyor"
 msgstr "曲数不明"
 
-#: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/src/pages/controller.rs
 msgid "Şarkı seçenekleri"
 msgstr "曲のオプション"
 
@@ -8988,6 +9016,10 @@ msgstr "↑ 昇順"
 #: crates/flowy-app/ui/pages/album.slint
 msgid "↓ Azalan"
 msgstr "↓ 降順"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "−0,1 sn"
+msgstr "−0.1 秒"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (biçime göre)"

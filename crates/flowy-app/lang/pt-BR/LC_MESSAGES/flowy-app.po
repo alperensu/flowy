@@ -41,6 +41,10 @@ msgstr "{n}% de correspondência"
 msgid "%{}"
 msgstr "{}%"
 
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "+0,1 sn"
+msgstr "+0,1 s"
+
 #: crates/flowy-app/ui/components/overlays.slint
 msgid ", alt menü"
 msgstr ", submenu"
@@ -125,7 +129,7 @@ msgstr[1] ". {n} playlists não puderam ser importadas"
 msgid "0 dB"
 msgstr "0 dB"
 
-#: crates/flowy-app/ui/state.slint
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/state.slint
 msgid "0,0 sn"
 msgstr "0,0 s"
 
@@ -620,6 +624,10 @@ msgstr "Conteúdo explícito"
 #: crates/flowy-app/ui/app.slint
 msgid "Açık menüyü veya pencereyi kapat"
 msgstr "Fechar menu ou janela aberta"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Açık olan araç çalar çubuğunda kendi simgesiyle görünür."
+msgstr "A ferramenta ativa aparece com o próprio ícone na barra de reprodução."
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Açık, bu şarkıya düzeltme gerekmiyor"
@@ -2359,7 +2367,7 @@ msgstr "Adicionando…"
 msgid "Eklenme tarihi"
 msgstr "Data de adição"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/src/prefs.rs
 msgid "Ekolayzer"
 msgstr "Equalizador"
 
@@ -3496,12 +3504,20 @@ msgid "Hüzünlü"
 msgstr "Melancólico"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız"
+msgstr "Velocidade"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve efektler"
 msgstr "Velocidade e efeitos"
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Hız ve ton yalnız bu şarkı için saklanır."
 msgstr "A velocidade e o tom ficam salvos só para esta música."
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve tonu sıfırla"
+msgstr "Redefinir velocidade e tom"
 
 #: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/plakci/telefon.slint
 msgid "Hız, efekt ve döngü"
@@ -3659,7 +3675,7 @@ msgstr "Desativada, novas reproduções não entram nas estatísticas. A sessão
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "Desativada, a atividade no Discord é ocultada quando a reprodução é pausada."
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "Fechar"
 
@@ -5627,6 +5643,10 @@ msgstr "Artistas que você gosta"
 msgid "Seviye"
 msgstr "Nível"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Seçenekler"
+msgstr "Opções"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçildi"
 msgstr "Selecionado"
@@ -6062,6 +6082,10 @@ msgid "Sözler: LRCLib · YouTube Music"
 msgstr "Letras: LRCLib · YouTube Music"
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "Sözler: LRCLib, YouTube Music"
+msgstr "Letras: LRCLib, YouTube Music"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
 msgid "Sözleri 0,1 saniye geciktir"
 msgstr "Atrasar letras em 0,1 segundo"
 
@@ -6460,6 +6484,10 @@ msgid "Teşekkürler! Geri bildirimin gönderildi."
 msgstr "Obrigado! Seu feedback foi enviado."
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ton"
+msgstr "Tom"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Ton (yarım ton)"
 msgstr "Tom (semitons)"
 
@@ -6583,7 +6611,7 @@ msgstr "Dormir"
 msgid "Uyku zamanlayıcısı"
 msgstr "Temporizador de repouso"
 
-#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/plakci/telefon.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/plakci/telefon.slint
 msgid "Uyku zamanlayıcısı "
 msgstr "Temporizador de repouso "
 
@@ -8693,7 +8721,7 @@ msgstr "Suas notas, anotações e etiquetas; guardadas só neste computador."
 msgid "Şarkı sayısı bilinmiyor"
 msgstr "Quantidade de músicas desconhecida"
 
-#: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/src/pages/controller.rs
 msgid "Şarkı seçenekleri"
 msgstr "Opções da música"
 
@@ -9072,6 +9100,10 @@ msgstr "↑ Crescente"
 #: crates/flowy-app/ui/pages/album.slint
 msgid "↓ Azalan"
 msgstr "↓ Decrescente"
+
+#: crates/flowy-app/ui/pages/lyrics_panel.slint
+msgid "−0,1 sn"
+msgstr "−0,1 s"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (biçime göre)"
