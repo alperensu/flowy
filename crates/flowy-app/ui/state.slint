@@ -468,6 +468,12 @@ export global SearchState {
     in-out property <int> focus-seq;
     callback edited(string);
     callback submit(string);
+    // Kullanıcı aramayı başlattı: telefonda klavye kapanır ki sonuçlar görünsün.
+    in-out property <int> done-seq;
+    public function run(query: string) {
+        if query != "" { self.done-seq += 1; }
+        self.submit(query);
+    }
     callback clear-recent();
     callback remove-recent(string);
 }

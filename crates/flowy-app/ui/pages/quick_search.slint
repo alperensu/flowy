@@ -142,6 +142,7 @@ export component QuickSearch inherits Rectangle {
 
                 field := TextField {
                     icon: @image-url("../icons/search.svg");
+                    clearable: true;
                     placeholder: @tr("Hızlı ara: şarkı, sanatçı, albüm");
                     text <=> PaletteState.text;
                     edited(t) => { PaletteState.edited(t); }

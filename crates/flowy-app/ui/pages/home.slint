@@ -89,6 +89,7 @@ export component Onboarding inherits VerticalLayout {
                 preferred-width: 420px;
                 min-width: 0px;
                 icon: @image-url("../icons/search.svg");
+                clearable: true;
                 placeholder: @tr("Sanatçı ara");
                 edited(t) => { HomeState.seed-search(t); }
                 accepted(t) => { HomeState.seed-search(t); }

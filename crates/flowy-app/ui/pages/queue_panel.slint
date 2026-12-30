@@ -537,6 +537,7 @@ export component QueuePanel inherits VerticalLayout {
         changed focus-tick => { self.focus-input(); }
         placeholder: @tr("Kuyrukta ara");
         icon: @image-url("../icons/search.svg");
+        clearable: true;
         edited(text) => { AppState.queue-filter(text); }
         accepted(text) => { AppState.queue-filter(text); }
     }
