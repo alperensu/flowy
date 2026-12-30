@@ -1,5 +1,5 @@
 //! Penceresiz ilk kurulum görüntüleri. Gerçek cihaz, hesap veya ağ kullanılmaz.
-#![cfg(all(windows, feature = "theme-preview"))]
+#![cfg(windows)]
 
 use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;

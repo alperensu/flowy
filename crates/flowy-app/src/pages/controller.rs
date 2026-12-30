@@ -6257,7 +6257,7 @@ impl PagesCtl {
                 self.open_dialog(
                     DialogCtx::CounterConsent,
                     t("Flowy dinlenme sayacına katkıda bulunmak ister misin?"),
-                    t("Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."),
+                    t("Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır."),
                     false,
                     "",
                     t("Evet, katıl"),

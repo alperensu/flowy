@@ -18,9 +18,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Arayüz testlerinin her biri derlenirken ~5 GB bellek ister; koşucuda 16 GB var.
+      # Arayüz testlerinin her biri derlenirken 6 GB'ı aşan bellek ister; ikisi birlikte koşucuya sığmaz.
       - run: cargo test --workspace --no-fail-fast
         env:
-          CARGO_BUILD_JOBS: 2
+          CARGO_BUILD_JOBS: 1
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_PROFILE_TEST_DEBUG: 0

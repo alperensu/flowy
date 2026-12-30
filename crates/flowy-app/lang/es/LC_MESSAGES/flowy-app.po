@@ -4011,7 +4011,7 @@ msgstr "Cambiar modo aleatorio (Desactivado, Aleatorio, Aleatorio inteligente)"
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "La solicitud para unirte caducó. Pulsa Unirse de nuevo."
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/src/pages/controller.rs
 msgid "Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır."
 msgstr "Si participas, se envía el ID del artista y, si está disponible, el de la canción. No se envía tu cuenta. Tu IP se usa para limitar solicitudes y no se guarda en la base de datos del contador. Sin tu permiso, el contador sigue apagado."
 
@@ -7162,10 +7162,6 @@ msgstr "Solo en «{a}»"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yalnız “{b}” içinde olanlar"
 msgstr "Solo en «{b}»"
-
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."
-msgstr "Solo se envían los ID de artista y canción. No se envían tu cuenta ni el nombre de la canción, ni se guarda tu dirección IP. Puedes cambiarlo en Ajustes > Privacidad."
 
 #: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Yalnızca yenileri ekle"

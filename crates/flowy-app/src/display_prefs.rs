@@ -374,7 +374,6 @@ impl DisplayPrefs {
     fn apply_theme(self, ui: &AppWindow) {
         let s = ui.global::<SettingsState>();
         let kind = self.choices.active_kind();
-        #[cfg(feature = "theme-preview")]
         crate::theme_fonts::prepare(ui, kind);
         s.set_saved_theme_kind(self.choices.kind);
         s.set_classic_mode(self.theme as i32);

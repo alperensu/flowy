@@ -157,12 +157,7 @@ impl Painter {
         yazi: f32,
         olcek: f32,
     ) -> Option<image::RgbaImage> {
-        const AILE: &str = if cfg!(feature = "theme-preview") {
-            "Commissioner Flair"
-        } else {
-            "Segoe UI Variable Text"
-        };
-        #[cfg(feature = "theme-preview")]
+        const AILE: &str = "Commissioner Flair";
         crate::theme_fonts::register(1);
         let olcek = olcek.clamp(0.5, 4.0).min(MAX_SIDE / boy.max(1.0));
         self.ruler.set_family(AILE.into());
