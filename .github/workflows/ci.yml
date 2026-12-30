@@ -3,7 +3,7 @@ name: CI
 on:
   # android dalı ve sürüm etiketleri main ile aynı commit: bir kez denenir.
   push:
-    branches-ignore: [android]
+    branches-ignore: [android, linux, "linux-*"]
   pull_request:
 
 jobs:
