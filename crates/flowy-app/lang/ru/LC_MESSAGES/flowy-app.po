@@ -4028,7 +4028,7 @@ msgstr "Переключить режим перемешивания (Выкл.,
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "Время запроса на присоединение истекло. Нажмите «Присоединиться» ещё раз."
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/src/pages/controller.rs
 msgid "Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır."
 msgstr "При участии отправляются ID исполнителя и, если есть, ID песни. Данные аккаунта не передаются. IP-адрес используется для ограничения частоты запросов и не сохраняется в базе счётчика. Без согласия счётчик выключен."
 
@@ -7199,10 +7199,6 @@ msgstr "Только в «{a}»"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yalnız “{b}” içinde olanlar"
 msgstr "Только в «{b}»"
-
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."
-msgstr "Отправляются только ID исполнителя и трека; аккаунт и название трека не передаются, IP-адрес не сохраняется. Это можно изменить в «Настройки > Конфиденциальность»."
 
 #: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Yalnızca yenileri ekle"

@@ -15,8 +15,8 @@ path = "src/main.rs"
 [features]
 # Yalnız ölçüm: sentetik kaydırma/sayfa değiştirme kancası. Dağıtımda kapalıdır.
 perf-probe = []
-# Yalnız geliştirme: Ayarlar > Görünüm'de tema seçicisi ve temaların yazı tipleri.
-theme-preview = ["slint/unstable-fontique-012"]
+# Yalnız geliştirme: bitmemiş temalar (Sinema, Hi-Fi, Afiş, Jöle) ve yazı tipleri.
+theme-preview = []
 
 [dependencies]
 anyhow.workspace = true
@@ -49,11 +49,11 @@ uuid.workspace = true
 qrcode = { version = "0.15.0", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-slint = { workspace = true, features = ["backend-winit", "renderer-skia-opengl", "renderer-skia-software", "renderer-software", "software-renderer-systemfonts", "unstable-winit-030"] }
+slint = { workspace = true, features = ["backend-winit", "renderer-skia-opengl", "renderer-skia-software", "renderer-software", "software-renderer-systemfonts", "unstable-fontique-012", "unstable-winit-030"] }
 window-vibrancy.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts"] }
+slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts", "unstable-fontique-012"] }
 log = "0.4"
 
 [target.'cfg(windows)'.dependencies]

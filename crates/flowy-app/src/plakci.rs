@@ -28,7 +28,6 @@ pub fn eszamanli(on: bool) {
 
 /// Sınamalarda temayı yazı tipleriyle birlikte açar.
 #[doc(hidden)]
-#[cfg(feature = "theme-preview")]
 pub fn onizle(ui: &AppWindow) {
     crate::theme_fonts::prepare(ui, 1);
     ui.global::<crate::Theme>().set_kind(1);
@@ -36,7 +35,6 @@ pub fn onizle(ui: &AppWindow) {
 
 /// Sınamalarda kitaplık doğrudan yazılınca rafı da yeniler (uygulamada `set_sidebar` yapar).
 #[doc(hidden)]
-#[cfg(feature = "theme-preview")]
 pub fn raf_tazele(ui: &AppWindow) {
     raf_yenile(ui);
 }

@@ -50,7 +50,6 @@ mod selection;
 pub mod session_cover;
 pub mod setup;
 pub mod sinema;
-#[cfg(feature = "theme-preview")]
 mod theme_fonts;
 pub mod titlebar;
 mod transfer;

@@ -4015,7 +4015,7 @@ msgstr "Cycle shuffle mode (Off, Shuffle, Smart shuffle)"
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "The join request timed out. Press Join again."
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/src/pages/controller.rs
 msgid "Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır."
 msgstr "If you join, Flowy sends the artist ID and, when available, the song ID. Your account stays private. Your IP address is used for rate limits and stays out of the counter database. The counter stays off unless you opt in."
 
@@ -7178,10 +7178,6 @@ msgstr "Only in “{a}”"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yalnız “{b}” içinde olanlar"
 msgstr "Only in “{b}”"
-
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."
-msgstr "Flowy sends only artist and song IDs. It leaves out your account and song name and doesn’t store your IP address. Change this anytime in Settings > Privacy."
 
 #: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Yalnızca yenileri ekle"

@@ -2,7 +2,7 @@
 //! ve kapaklar örnektir. Yazılım çizicisi döndürme yapmadığı için Skia penceresiz çizer.
 //! `FLOWY_PLAKCI_DIR` verilirse PNG'ler oraya yazılır; `FLOWY_PLAKCI_AD` yalnız adı o parçayı
 //! içerenleri çizer. İkisi de yoksa düzenler kurulur ve denetimlerin yerinde olduğu sınanır.
-#![cfg(all(windows, feature = "theme-preview"))]
+#![cfg(windows)]
 
 use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;

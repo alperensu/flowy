@@ -106,7 +106,6 @@ pub fn wire(ui: &AppWindow) {
     connect(ui, false);
 }
 
-#[cfg(feature = "theme-preview")]
 #[doc(hidden)]
 pub fn onizle(ui: &AppWindow) {
     crate::theme_fonts::prepare(ui, 2);

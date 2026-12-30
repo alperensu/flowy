@@ -1,5 +1,5 @@
 //! Sinema düzenleri, Skia yazılım yüzeyinde ve yalnız örnek verilerle.
-#![cfg(all(windows, feature = "theme-preview"))]
+#![cfg(windows)]
 
 use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;

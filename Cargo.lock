@@ -1736,7 +1736,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "flowy-android"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "android_logger",
  "flowy-app",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-app"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-audio"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-chords"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "rustfft",
  "serde",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-core"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-import"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "flowy-plugin-api",
  "flowy-ytmusic",
@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-integrations"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "crossbeam-channel",
  "flowy-audio",
@@ -1896,7 +1896,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-lan"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-local"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-lrclib"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "flowy-plugin-api",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-mcp"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-plugin-api"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -1983,7 +1983,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-readings"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "icu_normalizer",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-sponsorblock"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "reqwest",
@@ -2005,7 +2005,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-store"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "flowy-plugin-api",
@@ -2023,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-update"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -2041,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-ytmusic"
-version = "0.5.11"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
