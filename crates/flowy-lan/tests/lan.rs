@@ -5860,6 +5860,7 @@ mod account {
 /// Record sync (`POST /v2/sync`) between two devices over the real transport.
 mod record_sync {
     use super::*;
+    use std::sync::atomic::AtomicU64;
     use std::time::Instant;
 
     use flowy_lan::SyncReport;
@@ -6309,6 +6310,66 @@ mod record_sync {
         fx.host.set_device_sync(&rec.device_id, true).unwrap();
         assert_eq!(fx.receiver.sync_round(hid).unwrap().events_sent, 1);
         assert_eq!(plays(&fx.host_store), 2);
+    }
+
+    /// A computer that promises more in every answer and never sends anything: the round ends early
+    /// and says so, so the caller waits instead of asking again at once.
+    #[test]
+    fn a_computer_that_only_promises_more_is_asked_later() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        fx.receiver.sync_round(&rec.host_id).unwrap();
+        fx.recv_store.like(&song(1)).unwrap();
+
+        let id = HostIdentity::generate().unwrap();
+        let tls = id.server_config().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(AtomicU64::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming().flatten() {
+                let conn = rustls::ServerConnection::new(tls.clone()).unwrap();
+                let mut s = rustls::StreamOwned::new(conn, tcp);
+                let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+                let body: SyncRequest = loop {
+                    let n = s.read(&mut buf).unwrap();
+                    assert!(n > 0, "istek yarıda kesildi");
+                    got.extend_from_slice(&buf[..n]);
+                    let end = got.windows(4).position(|w| w == b"\r\n\r\n");
+                    if let Some(Ok(b)) = end.map(|e| serde_json::from_slice(&got[e + 4..])) {
+                        break b;
+                    }
+                };
+                count.fetch_add(1, Ordering::SeqCst);
+                let answer = serde_json::json!({
+                    "gen": "0b2f7c1e-7a53-4f6e-9a41-0123456789ab",
+                    "next": body.since.state + 1,
+                    "more": true,
+                    "server_now_ms": unix_now() * 1000,
+                })
+                .to_string();
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                s.conn.send_close_notify();
+                let _ = s.flush();
+            }
+        });
+        fx.recv_store
+            .lan_host_put(&LanHostRecord {
+                port,
+                fingerprint: id.fingerprint().to_string(),
+                ..rec.clone()
+            })
+            .unwrap();
+
+        let rep = fx.receiver.sync_round(&rec.host_id).unwrap();
+        assert!(rep.more && rep.stalled && !rep.broke_off, "{rep:?}");
+        // The first step carried the like, which is progress; then twenty empty ones.
+        assert_eq!(asked.load(Ordering::SeqCst), 21);
     }
 
     /// The narrower permission (likes) stays: only the history stops, and the answer that was on
