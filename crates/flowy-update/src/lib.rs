@@ -139,6 +139,7 @@ impl Updater {
         )
     }
 
+    /// AppImage için yeni sürüm var mı diye bakar; hiçbir şey indirmez, diske yazmaz.
     #[cfg(target_os = "linux")]
     pub fn check_appimage(&self) -> Result<CheckOutcome> {
         self.check_remote()
