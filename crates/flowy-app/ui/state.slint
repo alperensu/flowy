@@ -945,6 +945,8 @@ export global AudioState {
     // Seçicideki dizin: hazır ayarlar sırayla, en sonda "Özel".
     in-out property <int> preset-index: 0;
     in-out property <[string]> presets;
+    // Araçlar paneli Esc ile kapandı: odak düğmesine döner (fareyle kapanışta halka çizilmez).
+    in-out property <bool> tune-esc;
     in-out property <[string]> band-labels;
     in-out property <[float]> bands;
     in-out property <[string]> band-texts;

@@ -1,9 +1,10 @@
 import { Theme, Phone } from "../theme.slint";
-import { AppState, AudioState, Page, SettingsState, OptionSheet, NowState } from "../state.slint";
+import { AppState, AudioState, Page, Pages, SettingsState, OptionSheet, NowState } from "../state.slint";
+import { KeyFocus } from "../components/focus.slint";
 import { BottomSheet } from "../components/sheet.slint";
 import { JellyPopup, PopupExit } from "../components/jelly_popup.slint";
 import { Slider } from "../components/slider.slint";
-import { PillButton, IconButton } from "../components/buttons.slint";
+import { PillButton } from "../components/buttons.slint";
 import { Toggle } from "../pages/settings_parts.slint";
 import { Chip } from "../components/page_parts.slint";
 
@@ -73,61 +74,25 @@ component EffectChip inherits Chip {
 
 // Ortak ayarlar: masaüstü açılır paneli ve telefon alt sayfası.
 component TuneContent inherits VerticalLayout {
-    property <bool> classic: Theme.kind == 0 && !Phone.active;
-    property <bool> expanded;
     padding: Theme.sp-16;
     padding-bottom: Theme.sp-16;
-    spacing: root.classic ? 6px : Theme.sp-12;
+    spacing: Theme.sp-12;
     HorizontalLayout {
         Text {
-            text: root.classic ? @tr("Çalma araçları") : @tr("Hız ve efektler");
+            text: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız ve efektler");
             color: Theme.text;
             font-size: Theme.fs-15;
             font-weight: Theme.w-strong;
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
-        if root.classic: IconButton {
-            icon: @image-url("../icons/x.svg");
-            label: @tr("Kapat");
-            init => { self.odaklan(); }
-            clicked => { AudioState.tune-open = false; }
-        }
-        if AudioState.tuned && !root.classic: PillButton {
+        if AudioState.tuned: PillButton {
             text: @tr("Sıfırla");
             clicked => { AudioState.reset-tune(); }
         }
     }
-    if root.classic: PillButton {
-        text: @tr("Uyku zamanlayıcısı") + (AppState.sleep-active ? " · " + AppState.sleep-text : "");
-        clicked => { AudioState.tune-open = false; OptionSheet.show-sleep(); }
-    }
-    if root.classic: PillButton {
-        text: @tr("Şimdi çalan paneli");
-        clicked => { AudioState.tune-open = false; AppState.toggle-panel(); }
-    }
-    if root.classic: PillButton {
-        text: @tr("Mini oynatıcı");
-        clicked => { AudioState.tune-open = false; AppState.toggle-mini(); }
-    }
-    if root.classic: PillButton {
-        text: @tr("Cihazlar");
-        clicked => { AudioState.tune-open = false; AppState.queue-open = false; AppState.devices-open = !AppState.devices-open; }
-    }
-    if root.classic: PillButton {
-        text: @tr("Sözler");
-        clicked => {
-            AudioState.tune-open = false;
-            if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
-            NowState.lyrics-visible = true;
-        }
-    }
-    if root.classic: PillButton {
-        text: @tr("Hız ve efektler");
-        clicked => { root.expanded = !root.expanded; }
-    }
     // Tek dokunuşla hız + ton + efekt; seçiliyken yeniden dokunmak sıfırlar.
-    if !root.classic || root.expanded: HorizontalLayout {
+    HorizontalLayout {
         spacing: 6px;
         for t[i] in [@tr("Yavaş + reverb"), @tr("Hızlı")]: Chip {
             horizontal-stretch: 1;
@@ -152,12 +117,12 @@ component TuneContent inherits VerticalLayout {
         key-step: 1 / 12;
         moved(v) => { AudioState.set-pitch(-6 + v * 12); }
     }
-    if !root.classic || root.expanded: TuneToggle {
+    TuneToggle {
         label: @tr("Ton korunsun");
         on: AudioState.preserve-pitch;
         toggled(v) => { AudioState.set-preserve-pitch(v); }
     }
-    if (!root.classic || root.expanded) && AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
+    if AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
         spacing: 2px;
         TuneToggle {
             label: @tr("Bu şarkıda hatırla");
@@ -173,7 +138,7 @@ component TuneContent inherits VerticalLayout {
             wrap: word-wrap;
         }
     }
-    if !root.classic || root.expanded: TuneToggle {
+    TuneToggle {
         label: @tr("Hızı ve efekti hatırla");
         on: AudioState.remember-tune;
         toggled(v) => { AudioState.set-remember-tune(v); }
@@ -242,7 +207,7 @@ component TuneContent inherits VerticalLayout {
         clicked => { AudioState.clear-loop(); }
     }
     // Plakçı pikabında ekolayzere ayrı düğme yoktur: yol buradan geçer.
-    if !Phone.active && (Theme.kind == 1 || Theme.kind == 0): HorizontalLayout {
+    if !Phone.active && Theme.kind == 1: HorizontalLayout {
         alignment: start;
         PillButton {
             text: @tr("Ekolayzer ayarları");
@@ -255,15 +220,366 @@ component TuneContent inherits VerticalLayout {
             }
         }
     }
-    if root.classic: PillButton {
-        text: @tr("Sıfırla");
-        clicked => { AudioState.reset-tune(); }
-    }
-    if !Phone.active && (!root.classic || root.expanded): Text {
+    if !Phone.active: Text {
         text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır.");
         color: Theme.text-3;
         font-size: Theme.fs-12;
         wrap: word-wrap;
+    }
+}
+
+// Klasik geniş ekran "Çalma araçları": tek sütun satır. Satır açılınca seçenekleri altında belirir.
+component ToolRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> value;
+    in property <string> label: root.text;
+    in property <bool> arrow;
+    in property <bool> open;
+    callback clicked;
+    height: 44px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-expandable: root.arrow;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 18px;
+                height: 18px;
+                source: root.icon;
+                colorize: Theme.text;
+            }
+        }
+        // Dar yerde değer kısalır, ad kısalmaz.
+        Text {
+            text: root.text;
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.value;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        if root.arrow: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.open ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
+                colorize: Theme.text-2;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 8px;
+        activate => { root.clicked(); }
+    }
+}
+
+component ToolSlider inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> value;
+    in property <float> key-step;
+    callback moved(float);
+    height: 44px;
+    padding-left: Theme.sp-12;
+    padding-right: Theme.sp-12;
+    spacing: Theme.sp-12;
+    Text {
+        width: max(52px, self.preferred-width);
+        text: root.text;
+        font-size: Theme.fs-13;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Slider {
+        horizontal-stretch: 1;
+        value: root.value;
+        label: root.label;
+        always-knob: true;
+        key-step: root.key-step;
+        moved(v) => { root.moved(v); }
+        released(v) => { root.moved(v); }
+    }
+    Text {
+        width: max(40px, self.preferred-width);
+        text: root.value-text;
+        font-size: Theme.fs-13;
+        color: Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+component ToolRule inherits HorizontalLayout {
+    padding-left: Theme.sp-12;
+    padding-right: Theme.sp-12;
+    padding-top: Theme.sp-4;
+    padding-bottom: Theme.sp-4;
+    Rectangle {
+        height: 1px;
+        background: Theme.text.with-alpha(0.12);
+    }
+}
+
+component ClassicTune inherits VerticalLayout {
+    // Çubuk dar: Sözler, Cihazlar ve şarkı menüsü çubukta değil, buradadır.
+    in property <bool> short;
+    // Açık bölüm: 0 yok, 1 ses efekti, 2 A-B döngü, 3 hız seçenekleri.
+    property <int> section;
+    property <[string]> effects: [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi"), @tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")];
+    function flip(n: int) {
+        root.section = root.section == n ? 0 : n;
+    }
+    padding: Theme.sp-8;
+    padding-top: Theme.sp-16;
+    padding-bottom: Theme.sp-12;
+    spacing: 0px;
+
+    // Odak panelin içine alınır; halka yalnız Tab ile bir satıra geçilince görünür.
+    FocusScope {
+        height: 0px;
+        focus-on-click: false;
+        init => { self.focus(); }
+    }
+    HorizontalLayout {
+        padding-left: Theme.sp-12;
+        padding-bottom: Theme.sp-8;
+        Text {
+            text: @tr("Çalma araçları");
+            font-size: Theme.fs-17;
+            font-weight: 700;
+            color: Theme.text;
+        }
+    }
+    ToolSlider {
+        text: @tr("Hız");
+        label: @tr("Çalma hızı");
+        value-text: AudioState.speed-text;
+        value: (AudioState.speed - 0.5) / 1.5;
+        key-step: 0.05 / 1.5;
+        moved(v) => { AudioState.set-speed(0.5 + v * 1.5); }
+    }
+    ToolSlider {
+        text: @tr("Ton");
+        label: @tr("Ton (yarım ton)");
+        value-text: AudioState.pitch-text;
+        value: (AudioState.pitch + 6) / 12;
+        key-step: 1 / 12;
+        moved(v) => { AudioState.set-pitch(-6 + v * 12); }
+    }
+    ToolRow {
+        text: @tr("Ses efekti");
+        value: root.effects[clamp(AudioState.effect, 0, 6)];
+        arrow: true;
+        open: root.section == 1;
+        clicked => { root.flip(1); }
+    }
+    if root.section == 1: VerticalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        padding-bottom: Theme.sp-8;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            for t[i] in [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi")]: EffectChip { text: t; index: i; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for t[i] in [@tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")]: EffectChip { text: t; index: i + 3; }
+        }
+        if AudioState.effect != 0: TuneSlider {
+            label: @tr("Efekt gücü");
+            value-text: AudioState.effect-text;
+            value: AudioState.effect-amount;
+            key-step: 0.05;
+            moved(v) => { AudioState.set-effect-amount(v); }
+        }
+    }
+    ToolRow {
+        text: @tr("A-B döngü");
+        value: AudioState.loop-text != "" ? AudioState.loop-text : @tr("Kapalı");
+        arrow: true;
+        open: root.section == 2;
+        clicked => { root.flip(2); }
+    }
+    if root.section == 2: VerticalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        padding-bottom: Theme.sp-8;
+        spacing: Theme.sp-8;
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            PillButton {
+                text: @tr("A noktası");
+                enabled: AppState.now.has-track;
+                clicked => { AudioState.set-loop-a(); }
+            }
+            PillButton {
+                text: @tr("B noktası");
+                enabled: AppState.now.has-track;
+                clicked => { AudioState.set-loop-b(); }
+            }
+            if AudioState.loop-text != "": PillButton {
+                text: @tr("Döngüyü kapat");
+                clicked => { AudioState.clear-loop(); }
+            }
+        }
+        Text {
+            text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır.");
+            color: Theme.text-2;
+            font-size: Theme.fs-12;
+            wrap: word-wrap;
+        }
+    }
+    ToolRow {
+        text: @tr("Ekolayzer");
+        label: @tr("Ekolayzer ayarları");
+        value: AudioState.eq-enabled && AudioState.preset-index >= 0 && AudioState.preset-index < AudioState.presets.length
+            ? AudioState.presets[AudioState.preset-index] : @tr("Kapalı");
+        arrow: true;
+        clicked => {
+            AudioState.tune-open = false;
+            SettingsState.query = "";
+            SettingsState.search("");
+            SettingsState.category = 3;
+            AppState.navigate(Page.settings, "");
+        }
+    }
+    ToolRule { }
+    ToolRow {
+        icon: @image-url("../icons/moon.svg");
+        text: @tr("Uyku zamanlayıcısı");
+        label: AppState.sleep-active ? @tr("Uyku zamanlayıcısı ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı");
+        value: AppState.sleep-active ? AppState.sleep-text : "";
+        clicked => { AudioState.tune-open = false; OptionSheet.show-sleep(); }
+    }
+    ToolRow {
+        icon: @image-url("../icons/panel-right.svg");
+        text: @tr("Şimdi çalan paneli");
+        clicked => { AudioState.tune-open = false; AppState.toggle-panel(); }
+    }
+    ToolRow {
+        icon: @image-url("../icons/picture-in-picture.svg");
+        text: @tr("Mini oynatıcı");
+        clicked => { AudioState.tune-open = false; AppState.toggle-mini(); }
+    }
+    if root.short: ToolRow {
+        icon: @image-url("../icons/mic-vocal.svg");
+        text: @tr("Sözler");
+        clicked => {
+            AudioState.tune-open = false;
+            if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
+            NowState.lyrics-visible = true;
+        }
+    }
+    if root.short: ToolRow {
+        icon: @image-url("../icons/monitor-smartphone.svg");
+        text: @tr("Cihazlar");
+        clicked => { AudioState.tune-open = false; AppState.queue-open = false; AppState.devices-open = !AppState.devices-open; }
+    }
+    if root.short && AppState.now.has-track: ToolRow {
+        icon: @image-url("../icons/ellipsis.svg");
+        text: @tr("Şarkı seçenekleri");
+        clicked => {
+            AudioState.tune-open = false;
+            Pages.now-menu(self.absolute-position.x, self.absolute-position.y);
+        }
+    }
+    ToolRule { }
+    HorizontalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        padding-top: Theme.sp-4;
+        Text {
+            text: @tr("Açık olan araç çalar çubuğunda kendi simgesiyle görünür.");
+            color: Theme.text-2;
+            font-size: Theme.fs-12;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        padding-top: Theme.sp-4;
+        spacing: Theme.sp-8;
+        ToolRow {
+            horizontal-stretch: 1;
+            text: @tr("Hız ve tonu sıfırla");
+            clicked => { AudioState.reset-tune(); }
+        }
+        ToolRow {
+            horizontal-stretch: 0;
+            text: @tr("Seçenekler");
+            arrow: true;
+            open: root.section == 3;
+            clicked => { root.flip(3); }
+        }
+    }
+    // Hazır hız ayarları ve hatırlama seçenekleri.
+    if root.section == 3: VerticalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        padding-top: Theme.sp-8;
+        spacing: Theme.sp-12;
+        HorizontalLayout {
+            spacing: 6px;
+            for t[i] in [@tr("Yavaş + reverb"), @tr("Hızlı")]: Chip {
+                horizontal-stretch: 1;
+                text: t;
+                selected: AudioState.tune-preset == i + 1;
+                clicked => {
+                    if self.selected { AudioState.reset-tune(); } else { AudioState.apply-tune-preset(i + 1); }
+                }
+            }
+        }
+        TuneToggle {
+            label: @tr("Ton korunsun");
+            on: AudioState.preserve-pitch;
+            toggled(v) => { AudioState.set-preserve-pitch(v); }
+        }
+        if AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
+            spacing: 2px;
+            TuneToggle {
+                label: @tr("Bu şarkıda hatırla");
+                on: AudioState.song-tune;
+                toggled(v) => { AudioState.set-song-tune(v); }
+            }
+            Text {
+                text: AudioState.song-tune
+                    ? @tr("Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur.")
+                    : @tr("Hız ve ton yalnız bu şarkı için saklanır.");
+                color: Theme.text-2;
+                font-size: Theme.fs-12;
+                wrap: word-wrap;
+            }
+        }
+        TuneToggle {
+            label: @tr("Hızı ve efekti hatırla");
+            on: AudioState.remember-tune;
+            toggled(v) => { AudioState.set-remember-tune(v); }
+        }
     }
 }
 
@@ -311,11 +627,11 @@ export component TunePanel inherits Rectangle {
             changed y => { self.snapshot(); }
             changed width => { self.snapshot(); }
             changed height => { self.snapshot(); }
-            width: min(360px, root.width - 2 * Theme.sp-16);
+            width: min(Theme.kind == 0 ? 344px : 360px, root.width - 2 * Theme.sp-16);
             // Kısa pencerede içerik panelin içinde kayar.
             height: min(desktop-content.preferred-height, max(160px, root.bottom-y - 2 * Theme.sp-8));
             x: root.width - self.width - Theme.sp-16 + self.offset-x;
-            y: root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
+            y: root.bottom-y - self.height - (Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8) + self.offset-y;
             border-radius: Theme.r-panel;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
@@ -329,7 +645,11 @@ export component TunePanel inherits Rectangle {
                 interactive: self.height < desktop-content.preferred-height;
                 content-width: self.width;
                 content-height: desktop-content.preferred-height;
-                desktop-content := TuneContent { width: parent.width; }
+                desktop-content := VerticalLayout {
+                    width: parent.width;
+                    if Theme.kind == 0: ClassicTune { short: root.width < 900px; }
+                    if Theme.kind != 0: TuneContent { }
+                }
             }
         }
     }

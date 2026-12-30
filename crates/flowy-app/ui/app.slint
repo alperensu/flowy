@@ -429,6 +429,7 @@ export component AppWindow inherits Window {
                 } else if AddSheet.open {
                     AddSheet.close();
                 } else if AudioState.tune-open {
+                    AudioState.tune-esc = true;
                     AudioState.tune-open = false;
                 } else if DevicesState.mig-open {
                     DevicesState.mig-close(false);
@@ -511,6 +512,7 @@ export component AppWindow inherits Window {
                 }
 
                 if AudioState.tune-open {
+                    AudioState.tune-esc = true;
                     AudioState.tune-open = false;
                     return accept;
                 }

@@ -28,9 +28,11 @@ export component PlayerBar inherits GlassPanel {
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
 
     height: Theme.common-bar-h;
+    // Klavyeyle (Esc) kapanan araçlar paneli odağı düğmesine geri verir; fareyle kapanışta halka yok.
     property <bool> tools-open: AudioState.tune-open;
     changed tools-open => {
-        if Theme.kind == 0 && !self.tools-open && !AppState.queue-open && !AppState.devices-open {
+        if Theme.kind == 0 && !self.tools-open && AudioState.tune-esc && !AppState.queue-open && !AppState.devices-open {
+            AudioState.tune-esc = false;
             tools-btn.odaklan();
         }
     }
