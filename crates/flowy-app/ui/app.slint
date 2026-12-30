@@ -318,7 +318,7 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
         || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
@@ -932,7 +932,7 @@ export component AppWindow inherits Window {
             height: root.top-h;
         }
 
-        if !root.phone && (LayoutSlots.kitaplik-sutunu == 0 || (root.sinema && !Sinema.ray)) && (Theme.kind == 0 || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
+        if !root.phone && (LayoutSlots.kitaplik-sutunu == 0 || (root.sinema && !Sinema.ray)) && (Theme.kind == 0 || root.sinema || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
             x: root.content-x;
             y: min(AppState.sidebar-tip-y, root.height - 36px);
             width: min(root.width - self.x, tip-label.preferred-width + 24px);
@@ -1197,6 +1197,13 @@ export component AppWindow inherits Window {
             y: 0;
             width: root.width;
             pencere-h: root.height;
+        }
+        if root.sinema && !NowState.fullscreen && (Sinema.ses || Sinema.araclar): TouchArea {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            clicked => { Sinema.ses = false; Sinema.araclar = false; }
         }
         if root.sinema && !NowState.fullscreen: Dok {
             x: (root.width - self.width) / 2;

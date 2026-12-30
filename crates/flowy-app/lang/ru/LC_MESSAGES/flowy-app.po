@@ -827,7 +827,7 @@ msgstr "Ссылка"
 msgid "Bağlantı açılamadı."
 msgstr "Не удалось открыть ссылку."
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
 msgid "Bağlantı bekleniyor"
 msgstr "Ожидание подключения"
 
@@ -7620,7 +7620,7 @@ msgstr "Нажмите, чтобы установить"
 msgid "Yüklenemedi"
 msgstr "Не удалось загрузить"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/src/mini_player/view.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/src/mini_player/view.rs
 msgid "Yükleniyor"
 msgstr "Загрузка"
 
@@ -8695,6 +8695,10 @@ msgstr "Нет треков для воспроизведения: исполн�
 msgid "Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON) ve arkadaşından gelen paylaşım dosyası (.flowy-share)."
 msgstr "Поддерживаются: CSV Exportify (Spotify), XML медиатеки Apple Music / iTunes, M3U и M3U8, текстовый файл с «Исполнитель - Название» в каждой строке и архив Spotify «Скачать ваши данные» (ZIP/JSON) и файл, которым поделился друг (.flowy-share)."
 
+#: crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
+msgid "Çevrimdışı"
+msgstr "Нет сети"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Треки, сохранённые для прослушивания офлайн."
@@ -8927,7 +8931,7 @@ msgstr "Подготовка рекомендаций…"
 msgid "Öneriler için müzik servisine ulaşılamadı."
 msgstr "Не удалось связаться с музыкальным сервисом для рекомендаций."
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Öneriler yüklenemedi"
 msgstr "Не удалось загрузить рекомендации"
 
@@ -9063,7 +9067,7 @@ msgstr "Размер скачанного файла не совпадает с 
 msgid "İndirilen sürüm yüklü sürümden yeni değil; güncelleme reddedildi."
 msgstr "Скачанная версия не новее установленной; обновление отклонено."
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/src/auto_browse.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/src/auto_browse.rs
 msgid "İndirilenler"
 msgstr "Скачанные"
 

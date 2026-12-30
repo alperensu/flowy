@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, Pages, Page, NowState, HomeState, SearchState, CardItem } from "../../state.slint";
+import { AppState, Pages, Page, NowState, HomeState, SearchState, CardItem, LibraryState } from "../../state.slint";
 import { ArtCard, ActionButton } from "../../components/page_parts.slint";
 import { KaraokeText, Karaoke } from "../../components/karaoke.slint";
 import { KeyFocus } from "../../components/focus.slint";
@@ -10,6 +10,8 @@ import { Sinema } from "perde.slint";
 import { Simge } from "dok.slint";
 
 component Olcu inherits Text {
+    x: 0;
+    width: 100%;
     visible: false;
     accessible-role: none;
     font-family: Theme.font-display;
@@ -62,7 +64,8 @@ export component Soz inherits Rectangle {
     property <[string]> satirlar: root.duz ? NowState.plain-lines : NowState.lines;
     property <bool> once: !root.kisa && !root.telefon && root.sira > 0;
     property <bool> sonra: !root.kisa && root.sira + 1 < root.satirlar.length && Settings.text-scale < 1.2;
-    property <length> yer: root.height - (root.once ? onceki.height + 34px : 0px) - (root.sonra ? siradaki.height + 34px : 0px);
+    property <length> aralik: root.telefon ? 16px : 34px;
+    property <length> yer: root.height - (root.once ? onceki.height + root.aralik : 0px) - (root.sonra ? siradaki.height + root.aralik : 0px);
     property <length> yan-boy: root.telefon ? 20px : 30px;
     property <length> y0: root.duz ? 0px : max(0px, (root.height - (root.height - root.yer + simdi.height)) / 2 - (root.telefon ? 0px : 30px));
     onceki := Satir {
@@ -75,7 +78,7 @@ export component Soz inherits Rectangle {
     }
     simdi := Satir {
         x: 0;
-        y: root.y0 + (root.once ? onceki.height + 34px : 0px);
+        y: root.y0 + (root.once ? onceki.height + root.aralik : 0px);
         text: root.sira < root.satirlar.length ? root.satirlar[root.sira] : "";
         boy: root.boy;
         sinir: root.yer;
@@ -83,7 +86,7 @@ export component Soz inherits Rectangle {
     }
     siradaki := Satir {
         x: 0;
-        y: simdi.y + simdi.height + 34px;
+        y: simdi.y + simdi.height + root.aralik;
         visible: root.sonra;
         text: root.sonra ? root.satirlar[root.sira + 1] : "";
         boy: root.yan-boy;
@@ -105,6 +108,8 @@ export component Ad inherits Rectangle {
     kucuk := Olcu { text: root.text; font-size: min(root.hedef * 46 / 66, root.son / 2.5); }
     olcu := Olcu { text: root.text; font-size: root.font; }
     Text {
+        x: 0;
+        width: 100%;
         text: root.text;
         color: Theme.text;
         font-family: Theme.font-display;
@@ -191,6 +196,8 @@ export component Film inherits Rectangle {
     in property <length> kare;
     in property <bool> telefon;
     property <int> sira: clamp(Sinema.raf, 0, max(0, HomeState.shelves.length - 1));
+    property <bool> cevrimdisi: Pages.offline;
+    changed cevrimdisi => { Sinema.raf = 0; }
     property <[CardItem]> kartlar: HomeState.shelves.length > 0 ? HomeState.shelves[root.sira].items : [];
     property <length> adim: root.kare + 16px;
     property <length> sayfa: max(root.adim, floor(serit.width / root.adim) * root.adim);
@@ -207,6 +214,10 @@ export component Film inherits Rectangle {
         sekmeler := HorizontalLayout {
             alignment: start;
             spacing: 26px;
+            if root.cevrimdisi: Sekme {
+                text: @tr("İndirilenler");
+                sec => { LibraryState.set-filter(4); AppState.navigate(Page.library, ""); }
+            }
             for raf[i] in HomeState.shelves: Sekme {
                 text: raf.title;
                 etkin: i == root.sira;
@@ -257,7 +268,7 @@ export component Bos inherits Rectangle {
         alignment: center;
         spacing: 14px;
         Text {
-            text: @tr("Sahne senin");
+            text: HomeState.status == 0 ? @tr("Yükleniyor") : @tr("Sahne senin");
             color: Theme.text;
             font-size: min(60px * Settings.text-scale, root.height * 0.23);
             font-weight: 800;
@@ -269,7 +280,7 @@ export component Bos inherits Rectangle {
             font-size: Theme.fs-20;
             wrap: word-wrap;
         }
-        HorizontalLayout {
+        if HomeState.status != 0: HorizontalLayout {
             alignment: start;
             spacing: 12px;
             ActionButton {
@@ -334,13 +345,29 @@ export component Ana inherits Rectangle {
             width: min(690px, parent.width - root.kenar);
             height: root.alan;
         }
-        if HomeState.shelves.length > 0: Film {
+        if HomeState.status == 2: HorizontalLayout {
+            x: 0;
+            y: root.alan + 32px;
+            width: parent.width - root.kenar;
+            height: 46px;
+            spacing: 12px;
+            Text {
+                text: HomeState.message != "" ? HomeState.message : @tr("Öneriler yüklenemedi");
+                color: Theme.text;
+                font-size: Theme.fs-17;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            ActionButton { text: @tr("Yeniden dene"); clicked => { HomeState.retry(); } }
+        }
+        if HomeState.shelves.length > 0 && HomeState.status != 2: Film {
             x: 0;
             y: root.alan;
             width: parent.width;
             kare: root.kare;
         }
-        if HomeState.shelves.length == 0: HorizontalLayout {
+        if HomeState.shelves.length == 0 && HomeState.status != 2: HorizontalLayout {
             y: root.alan + 52px;
             height: root.kare;
             spacing: 16px;

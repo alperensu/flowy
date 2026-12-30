@@ -821,7 +821,7 @@ msgstr "Conexão"
 msgid "Bağlantı açılamadı."
 msgstr "Não foi possível abrir o link."
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
 msgid "Bağlantı bekleniyor"
 msgstr "Aguardando conexão"
 
@@ -7599,7 +7599,7 @@ msgstr "Toque para instalar"
 msgid "Yüklenemedi"
 msgstr "Não foi possível carregar"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/src/mini_player/view.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/src/mini_player/view.rs
 msgid "Yükleniyor"
 msgstr "Carregando"
 
@@ -8613,6 +8613,10 @@ msgstr "Nenhuma música para tocar: os artistas estão bloqueados"
 msgid "Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON) ve arkadaşından gelen paylaşım dosyası (.flowy-share)."
 msgstr "Arquivos compatíveis: CSV do Exportify (Spotify), XML da biblioteca do Apple Music / iTunes, M3U e M3U8, um arquivo de texto com “Artista - Música” em cada linha e o arquivo “baixar seus dados” do Spotify (ZIP/JSON) e um arquivo compartilhado por um amigo (.flowy-share)."
 
+#: crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
+msgid "Çevrimdışı"
+msgstr "Offline"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Músicas salvas para ouvir offline."
@@ -8845,7 +8849,7 @@ msgstr "Preparando recomendações…"
 msgid "Öneriler için müzik servisine ulaşılamadı."
 msgstr "Não foi possível acessar o serviço de música para sugestões."
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Öneriler yüklenemedi"
 msgstr "Não foi possível carregar as recomendações"
 
@@ -8981,7 +8985,7 @@ msgstr "O tamanho do arquivo baixado não corresponde ao esperado"
 msgid "İndirilen sürüm yüklü sürümden yeni değil; güncelleme reddedildi."
 msgstr "A versão baixada não é mais nova que a instalada; a atualização foi rejeitada."
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/src/auto_browse.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/src/auto_browse.rs
 msgid "İndirilenler"
 msgstr "Downloads"
 

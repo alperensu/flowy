@@ -1,6 +1,7 @@
-import { Theme, Phone, Settings } from "../../theme.slint";
+import { Theme, Phone, Settings, Motion } from "../../theme.slint";
 import { AppState, Page, Pages, AudioState, NowState, SettingsState, SearchState, FeedbackState } from "../../state.slint";
 import { IconButton, PlayButton, ShuffleButton, ModeButton } from "../../components/buttons.slint";
+import { ProgressRing } from "../../components/download.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { SongCover, SongIdentity } from "../../components/song_motion.slint";
 import { NavButtons } from "../../shell/titlebar.slint";
@@ -94,7 +95,7 @@ export component Ust inherits Rectangle {
         height: 30px;
         border-radius: self.height / 2;
         background: Theme.popup;
-        etiket := Text { text: @tr("Bağlantı bekleniyor"); color: Theme.text; font-size: Theme.fs-12; overflow: elide; horizontal-alignment: center; }
+        etiket := Text { text: @tr("Çevrimdışı"); color: Theme.text; font-size: Theme.fs-12; overflow: elide; horizontal-alignment: center; }
     }
     if root.dar: Rectangle {
         x: root.nav-x;
@@ -188,6 +189,13 @@ export component Calma inherits HorizontalLayout {
         playing: AppState.now.playing;
         enabled: root.var;
         clicked => { AppState.toggle-play(); }
+        if Sinema.bekliyor: ProgressRing {
+            width: parent.width - 6px;
+            height: self.width;
+            tint: Theme.on-accent;
+            indeterminate: AppState.now.playing && !Theme.lite;
+            progress: 0.25;
+        }
     }
     Simge { icon: @image-url("../../icons/skip-forward-fill.svg"); enabled: root.var; label: @tr("Sonraki"); clicked => { AppState.next(); } }
     ModeButton {

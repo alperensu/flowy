@@ -1204,7 +1204,7 @@ export component SettingsPage inherits Rectangle {
                         }
                         if Theme.kind != 0: Toggle {
                             label: @tr("Kapak arka planı");
-                            on: SettingsState.cover-bg == 2;
+                            on: Theme.kind == 2 ? SettingsState.cover-bg != 0 : SettingsState.cover-bg == 2;
                             toggled(v) => { SettingsState.set-cover-bg(v ? 2 : 0); }
                         }
                     }

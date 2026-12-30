@@ -84,7 +84,7 @@ export component TelAna inherits AutoScrollView {
                 Image { width: 100%; height: 28px; source: @image-url("../../brand/flowy-lockup-mark.svg"); }
                 Image { width: 100%; height: 28px; source: @image-url("../../brand/flowy-lockup-word.svg"); colorize: Theme.text; }
             }
-            if Pages.offline: Text { text: @tr("Bağlantı bekleniyor"); color: Theme.text; font-size: Theme.fs-12; overflow: elide; }
+            if Pages.offline: Text { text: @tr("Çevrimdışı"); color: Theme.text; font-size: Theme.fs-12; overflow: elide; }
             Rectangle { horizontal-stretch: 1; }
             Simge {
                 size: 48px;

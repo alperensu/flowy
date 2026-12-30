@@ -7,7 +7,8 @@ use std::rc::{Rc, Weak};
 
 use flowy_app::{
     AppState, AppWindow, ArtistLink, CardItem, DetailState, HomeState, LayoutSlots, NowPlayingView,
-    NowState, Page, Pages, Settings, Shelf, Sinema, UpdateState,
+    NowState, Page, Pages, Phone, QueueItem, Settings, Shelf, SidebarItem, Sinema, TrackRow,
+    UpdateState,
 };
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
@@ -200,6 +201,88 @@ impl Sahne {
             end_ms: 105_000,
         });
     }
+    fn liste(&self) {
+        let d = self.ui.global::<DetailState>();
+        d.set_kind("playlist".into());
+        d.set_status(1);
+        d.set_eyebrow("Çalma listesi".into());
+        d.set_title("Gece yolu".into());
+        d.set_meta("48 şarkı, 3 sa 12 dk".into());
+        d.set_art(kapak(5));
+        d.set_has_art(true);
+        d.set_local(true);
+        d.set_selectable(true);
+        d.set_has_album(true);
+        d.set_can_pin(true);
+        d.set_pinned(true);
+        d.set_source_active(true);
+        d.set_dl_visible(true);
+        d.set_tracks(model(
+            (0..18)
+                .map(|i| TrackRow {
+                    key: format!("ornek{i}").into(),
+                    number: (i + 1).to_string().into(),
+                    title: [
+                        "Her Şeyi Yak",
+                        "Dönence",
+                        "Ele Güne Karşı Yapayalnız",
+                        "Группа крови",
+                        "Geri Dön",
+                        "夜に駆ける",
+                        "Paramparça",
+                        "Sil Baştan",
+                    ][i % 8]
+                        .into(),
+                    artist: [
+                        "Duman",
+                        "Barış Manço",
+                        "MFÖ",
+                        "Кино",
+                        "Sezen Aksu",
+                        "YOASOBI",
+                        "Teoman",
+                        "Şebnem Ferah",
+                    ][i % 8]
+                        .into(),
+                    album: "Örnek albüm".into(),
+                    duration: "4:05".into(),
+                    liked: i % 2 == 0,
+                    art: kapak(i + 1),
+                    ..Default::default()
+                })
+                .collect(),
+        ));
+        d.set_selected(model(vec![false; 18]));
+        self.ui.global::<Pages>().set_playing_key("ornek0".into());
+        self.ui.global::<AppState>().set_library(model(
+            (0..12)
+                .map(|i| SidebarItem {
+                    id: format!("local:{i}").into(),
+                    menu_id: i.to_string().into(),
+                    kind: if i == 0 { "liked" } else { "playlist" }.into(),
+                    title: [
+                        "Beğenilenler",
+                        "Gece yolu",
+                        "Yolculuk",
+                        "Rock",
+                        "Sabah kahvesi",
+                        "Halı saha",
+                        "Yaz",
+                        "Kış",
+                    ][i % 8]
+                        .into(),
+                    subtitle: "Çalma listesi".into(),
+                    art: kapak(i + 1),
+                    pinned: i < 2,
+                    ..Default::default()
+                })
+                .collect(),
+        ));
+        self.ui.global::<AppState>().set_library_pinned(2);
+        self.ui.global::<AppState>().set_library_fixed(1);
+        flowy_app::plakci::raf_tazele(&self.ui);
+    }
+
     fn sayfa(&self, p: Page) {
         let app = self.ui.global::<AppState>();
         app.set_route_id(
@@ -330,5 +413,100 @@ fn sinema_shots() {
     s.ui.global::<Settings>().set_text_scale(1.0);
     now.set_lyrics_kind(3);
     s.cek("masa-ana-sozsuz", 1280, 800);
+    let app = s.ui.global::<AppState>();
+    let mut uzun = app.get_now();
+    uzun.title =
+        "Sabah Işığında Uzun Bir Yol ve Sonra Deniz Kenarına Doğru Yürüdüğümüz O Gün".into();
+    uzun.artist = "Büyük Ev Ablukada".into();
+    uzun.track_key = "uzun".into();
+    app.set_now(uzun);
+    s.cek("masa-uzun-ad", 1280, 800);
+    app.set_has_cover(false);
+    s.cek("masa-kapaksiz", 1280, 800);
+    for (ad, rgb) in [
+        ("parlak", [255, 255, 255]),
+        ("siyah", [0, 0, 0]),
+        ("doygun", [0, 255, 0]),
+    ] {
+        let mut px = SharedPixelBuffer::<Rgba8Pixel>::new(128, 128);
+        px.make_mut_slice()
+            .fill(Rgba8Pixel::new(rgb[0], rgb[1], rgb[2], 255));
+        app.set_cover(Image::from_rgba8(px));
+        app.set_has_cover(true);
+        s.cek(&format!("masa-ana-{ad}"), 1280, 800);
+    }
+    s.calan();
+    pages.set_offline(true);
+    s.cek("masa-cevrimdisi", 1280, 800);
+    pages.set_offline(false);
+    ev.set_shelves(model(Vec::new()));
+    ev.set_status(2);
+    ev.set_message("Örnek bağlantı hatası".into());
+    s.cek("masa-hata", 1280, 800);
+    assert!(s.var("Yeniden dene"));
+    ev.set_status(0);
+    ev.set_message("".into());
+    s.ui.global::<Sinema>().set_bekliyor(true);
+    app.set_has_cover(false);
+    s.cek("masa-yukleniyor", 1280, 800);
+    s.ui.global::<Sinema>().set_bekliyor(false);
+    app.set_now(NowPlayingView::default());
+    ev.set_status(4);
+    s.cek("masa-bos", 1280, 800);
+    s.calan();
+    ev.set_status(1);
+    ev.set_shelves(raflar());
+    app.set_queue(model(
+        (0..3)
+            .map(|i| QueueItem {
+                title: ["Geri Dön", "Paramparça", "Sil Baştan"][i].into(),
+                artist: ["Sezen Aksu", "Teoman", "Şebnem Ferah"][i].into(),
+                art: kapak(i + 2),
+                ..Default::default()
+            })
+            .collect(),
+    ));
+    now.set_offset_ready(true);
+    s.sayfa(Page::NowPlaying);
+    s.cek("masa-calan", 1280, 800);
+    assert!(s.var("Söz kartı"));
+    assert!(s.var("Tam ekran sözler"));
+    now.set_lyrics_kind(2);
+    now.set_lines(model(Vec::new()));
+    now.set_plain_lines(model(
+        ["Örnek düz söz", "İkinci satır", "Üçüncü satır"]
+            .map(SharedString::from)
+            .to_vec(),
+    ));
+    s.cek("masa-duz-soz", 1280, 800);
+    s.calan();
+    s.liste();
+    s.sayfa(Page::Playlist);
+    s.cek("masa-liste", 1280, 800);
+    s.bas("Kitaplığı aç");
+    s.cek("masa-ray", 1280, 800);
+    s.bas("Kitaplığı kapat");
+    s.cek("masa-liste-900", 900, 800);
+    s.cek("masa-liste-640", 640, 680);
+    let phone = s.ui.global::<Phone>();
+    phone.set_enabled(true);
+    phone.set_active(true);
+    s.ui.global::<Settings>().set_titlebar(false);
+    for (w, h) in [(360, 780), (390, 844), (430, 920), (844, 390)] {
+        phone.set_landscape(w > h);
+        s.sayfa(Page::Home);
+        s.cek(&format!("tel-ana-{w}"), w, h);
+        phone.set_now_open(true);
+        s.cek(&format!("tel-calan-{w}"), w, h);
+        if w == 390 {
+            s.bas("Tüm sözler ve sanatçı");
+            s.cek("tel-tum-sozler", w, h);
+            s.bas("Kapat");
+            assert!(!s.ui.global::<Sinema>().get_detay());
+        }
+        phone.set_now_open(false);
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("tel-liste-{w}"), w, h);
+    }
     println!("{} örnek görüntü", s.adet);
 }

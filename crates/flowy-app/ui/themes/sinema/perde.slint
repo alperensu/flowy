@@ -38,11 +38,12 @@ export component Perde inherits Rectangle {
     property <float> oran: root.width / max(1px, root.height);
     property <float> son-oran: 0;
     property <bool> boyutlandi;
-    property <bool> kapakli: AppState.now.has-track && AppState.has-cover && !Theme.lite && SettingsState.cover-bg != 2;
+    property <int> son-tik;
+    property <bool> kapakli: AppState.now.has-track && AppState.has-cover && SettingsState.cover-bg != 0;
     property <image> kapak: root.kapakli ? AppState.cover : @image-url("");
     property <string> anahtar: AppState.now.track-key;
-    property <bool> bekle: !root.kapakli && Sinema.bekliyor && !Theme.lite && SettingsState.cover-bg != 2;
-    property <bool> gecis: Motion.cards > 0ms && !Theme.lite && !AppState.window-minimized && AppState.now.playing;
+    property <bool> bekle: !root.kapakli && Sinema.bekliyor && SettingsState.cover-bg != 0;
+    property <bool> gecis: Motion.cards > 0ms && Motion.ambient && !Theme.lite && !AppState.window-minimized && AppState.now.playing;
 
     function yenile() {
         if root.bekle { return; }
@@ -56,15 +57,18 @@ export component Perde inherits Rectangle {
     changed bekle => { root.yenile(); }
     changed kip => { root.yenile(); }
     changed oran => {
-        if root.oran > root.son-oran * 1.15 || root.oran < root.son-oran * 0.85 {
-            root.boyutlandi = false;
-            root.boyutlandi = true;
-        }
+        root.boyutlandi = root.oran > root.son-oran * 1.15 || root.oran < root.son-oran * 0.85;
+        if root.boyutlandi { root.son-tik = animation-tick() / 1ms; }
     }
     Timer {
         running: root.boyutlandi;
         interval: 250ms;
-        triggered => { root.boyutlandi = false; root.yenile(); }
+        triggered => {
+            if animation-tick() / 1ms - root.son-tik >= 250 {
+                root.boyutlandi = false;
+                root.yenile();
+            }
+        }
     }
 
     background: @linear-gradient(135deg, Theme.bg 0%, #211c37 65%, Theme.bg 100%);
