@@ -603,11 +603,18 @@ fn take_mark(
     Ok(true)
 }
 
-/// Bir eşin yanıt bekleyen soruları kalkar (izni kapandı, cihaz kaldırıldı).
+/// Bir eşin yanıt bekleyen soruları kalkar (izni kapandı, cihaz kaldırıldı). Yanıtlanmayan silme
+/// "Burada kalsın" sayılır: bildirimler yeniden gelince (yeni eşleşme, sıfırlanan sayaç) sorulmadan
+/// uygulanamaz.
 pub(crate) fn drop_questions_in(conn: &Connection, peer: &str) -> anyhow::Result<()> {
     conn.execute(
         "UPDATE sync_clear SET asked = 0, asked_by = '' WHERE asked_by = ?1",
         [peer],
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_kept (uid, at)
+         SELECT key, seq FROM sync_pending WHERE peer = ?1 AND reason = ?2",
+        [peer, PEND_ERASE],
     )?;
     conn.execute(
         "DELETE FROM sync_pending WHERE peer = ?1 AND reason = ?2",

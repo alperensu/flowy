@@ -88,7 +88,9 @@ impl Store {
         change: impl FnOnce(&rusqlite::Transaction<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
+        // Okuyarak başlar: yazma hakkı baştan alınmazsa araya giren bir yazma bunu beklemeden düşürür.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         let was_off = crate::sync::stats_off_in(&tx)?;
         change(&tx)?;
         if was_off && !crate::sync::stats_off_in(&tx)? {

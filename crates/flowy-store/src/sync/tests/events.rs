@@ -390,6 +390,48 @@ fn a_removal_that_was_declined_never_comes_back() {
     assert_eq!(kept(), 29);
 }
 
+/// Yanıtlanmadan düşen silme sorusu "Burada kalsın" sayılır: izin kapatılıp açılınca ya da cihaz
+/// kaldırılıp yeniden eşleşince satırlar sorulmadan silinmez.
+#[test]
+fn a_removal_question_that_was_dropped_is_never_applied_unasked() {
+    for new_pairing in [false, true] {
+        let hub = computer();
+        let mut p = sharing(&hub, 1);
+        let t = now() - 1000;
+        for n in 0..80 {
+            hub.record_play(&song(n), t + n as i64).unwrap();
+        }
+        round(&p, &hub);
+        for n in 0..31 {
+            remove(&p.s, n);
+        }
+        round(&p, &hub);
+        for n in 31..61 {
+            remove(&p.s, n);
+        }
+        round(&p, &hub);
+        let st = hub.sync_status(&p.dev).events;
+        assert_eq!((plays(&hub).len(), st.erase), (49, 30));
+        if new_pairing {
+            hub.lan_revoke_device(&p.dev).unwrap();
+            p = pair_store(&hub, p.s, 9);
+            allow(&p, &hub);
+        } else {
+            hub.lan_set_device_sync(&p.dev, false).unwrap();
+            hub.lan_set_device_sync(&p.dev, true).unwrap();
+            // Telefon her şeyi baştan gönderse de.
+            hub.conn()
+                .execute("UPDATE sync_stream SET erased = 0", [])
+                .unwrap();
+            p.s.conn().execute("DELETE FROM sync_stream", []).unwrap();
+        }
+        round(&p, &hub);
+        round(&p, &hub);
+        let st = hub.sync_status(&p.dev).events;
+        assert_eq!((plays(&hub).len(), st.erase), (49, 0), "{new_pairing}");
+    }
+}
+
 /// Bildirim sınırı doluyken uygulanan bir silme de bildirimini bırakır; en eskisi unutulur.
 #[test]
 fn a_removal_leaves_its_notice_when_the_quota_is_full() {
