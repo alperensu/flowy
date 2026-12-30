@@ -465,7 +465,30 @@ export component ContextMenu inherits Rectangle {
     // Alt menü: ana panelin sağında, yer yoksa solunda; üstü açan satırla hizalı.
     property <bool> sub-left: root.px + root.w + root.sub-w - 4px > root.width - root.margin;
 
+    // Alt menüye çapraz giderken aradaki satıra değmek onu hemen kapatmaz ya da değiştirmez:
+    // kısa süre beklenir, imleç alt menüye varırsa vazgeçilir. -2: bekleyen yok, -1: kapat.
+    property <int> pending: -2;
+    property <length> pending-y;
+    pending-timer := Timer {
+        interval: 300ms;
+        running: root.pending != -2 && MenuState.open;
+        triggered => {
+            let next = root.pending;
+            root.pending = -2;
+            if MenuState.sub-open >= 0 {
+                if next >= 0 {
+                    root.open-sub(next, root.pending-y);
+                } else {
+                    MenuState.close-sub();
+                }
+            }
+        }
+    }
+    property <bool> menu-shown: MenuState.open;
+    changed menu-shown => { root.pending = -2; }
+
     function open-sub(i: int, y: length) {
+        root.pending = -2;
         MenuState.sub-y = y;
         MenuState.open-sub(i);
     }
@@ -498,12 +521,14 @@ export component ContextMenu inherits Rectangle {
             }
         }
         hovered(i, e, y) => {
-            if e.submenu {
-                if MenuState.sub-open != i {
-                    root.open-sub(i, y);
-                }
+            if e.submenu && MenuState.sub-open == i {
+                root.pending = -2;
             } else if MenuState.sub-open >= 0 {
-                MenuState.close-sub();
+                root.pending-y = y;
+                root.pending = e.submenu ? i : -1;
+                pending-timer.restart();
+            } else if e.submenu {
+                root.open-sub(i, y);
             }
         }
         open-sub-key(i, e, y) => {
@@ -526,7 +551,8 @@ export component ContextMenu inherits Rectangle {
         group: "submenu";
         searchable: MenuState.sub-search;
         reset-gen: MenuState.sub-open;
-        search(t) => { MenuState.sub-filter(t); }
+        search(t) => { root.pending = -2; MenuState.sub-filter(t); }
+        hovered(i, e, y) => { root.pending = -2; }
         chosen(i, e, y) => { MenuState.activate(e.action); }
         close-sub-key => {
             let p = MenuState.sub-open;
