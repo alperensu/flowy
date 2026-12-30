@@ -5,6 +5,8 @@
 mod perf_probe;
 #[cfg(windows)]
 mod system;
+#[cfg(target_os = "linux")]
+mod linux;
 
 use flowy_app::i18n::t;
 use std::path::PathBuf;
@@ -598,6 +600,8 @@ fn start_core(
                 let _ = slint::invoke_from_event_loop(move || {
                     #[cfg(windows)]
                     system::apply(&ev);
+                    #[cfg(target_os = "linux")]
+                    linux::apply(&ev);
                     with_shell(|sh| sh.apply(ev));
                 });
             }
@@ -976,6 +980,10 @@ fn open_deep_link(link: flowy_integrations::deep_link::DeepLink) {
 fn activate_window() {
     #[cfg(windows)]
     system::show_main_window();
+    #[cfg(target_os = "linux")]
+    if let Some(ui) = sh_ui() {
+        flowy_app::window::show_main(ui.window());
+    }
 }
 
 /// Discord "Katıl" Flowy kapalıyken uygulamayı başlatabilsin diye `discord-<kimlik>` protokolünü
@@ -1304,6 +1312,8 @@ fn main() {
             }))
         });
     }
+    #[cfg(target_os = "linux")]
+    linux::install(&ui, &store, dirs.images.clone());
     start_core(
         store.clone(),
         volume,
@@ -1380,6 +1390,10 @@ fn main() {
     {
         let store = store.clone();
         ui.window().on_close_requested(move || {
+            #[cfg(target_os = "linux")]
+            if linux::close_to_tray() {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             save_queue(&store);
             // Ana pencere kapanınca mini oynatıcı arkada uygulamayı canlı tutmasın.
             flowy_app::mini_player::close();

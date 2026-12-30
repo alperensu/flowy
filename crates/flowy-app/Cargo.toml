@@ -56,6 +56,9 @@ window-vibrancy.workspace = true
 slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts", "unstable-fontique-012"] }
 log = "0.4"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19.0"
+
 [target.'cfg(windows)'.dependencies]
 sha2.workspace = true
 url.workspace = true

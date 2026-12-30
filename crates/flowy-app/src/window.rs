@@ -74,6 +74,8 @@ pub fn show_main(window: &slint::Window) {
 #[cfg(not(windows))]
 pub fn show_main(window: &slint::Window) {
     window.set_minimized(false);
+    #[cfg(target_os = "linux")]
+    window.with_winit_window(|w| w.focus_window());
     crate::bridge::with_shell(|sh| sh.set_minimized(false));
 }
 
