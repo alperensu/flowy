@@ -19,12 +19,12 @@ impl Platform for TestPlatform {
     }
 }
 
-struct Page {
+struct Rig {
     ui: TextFieldHarness,
     window: Rc<MinimalSoftwareWindow>,
 }
 
-impl Page {
+impl Rig {
     /// `changed` işleyicilerini ve çizimi yürütür.
     fn settle(&self) {
         slint::platform::update_timers_and_animations();
@@ -80,7 +80,7 @@ fn caret_scroll_and_clear() {
     ui.show().expect("göster");
     window.set_size(PhysicalSize::new(300, 200));
     window.dispatch_event(WindowEvent::WindowActiveChanged(true));
-    let p = Page { ui, window };
+    let p = Rig { ui, window };
     p.settle();
 
     // Odaktaki boş kutuya dışarıdan metin gelir (son arama): yazılan sona eklenir.
