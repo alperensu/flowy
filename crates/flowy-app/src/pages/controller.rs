@@ -9405,8 +9405,8 @@ mod home_refetch_tests {
     fn short_history_belongs_to_the_automatic_bay_after_recent_tracks() {
         use i_slint_backend_testing::{ElementQuery, mock_elapsed_time};
         i_slint_backend_testing::init_no_event_loop();
-        slint::select_bundled_translation("tr").unwrap();
         let ui = AppWindow::new().unwrap();
+        slint::select_bundled_translation("tr").unwrap();
         ui.window().set_size(slint::LogicalSize::new(1280., 800.));
         ui.global::<crate::Theme>().set_kind(1);
         ui.global::<AppState>().set_page(Page::Home);

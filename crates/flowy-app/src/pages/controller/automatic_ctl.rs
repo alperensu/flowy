@@ -362,7 +362,6 @@ impl PagesCtl {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::pages::controller::detail_refresh_tests::{Rig, songs};
 
     #[test]

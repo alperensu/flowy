@@ -777,8 +777,8 @@ mod tests {
     #[test]
     fn first_setup_defers_automatic_checks_until_ready_or_finished() {
         i_slint_backend_testing::init_no_event_loop();
-        slint::select_bundled_translation("tr").unwrap();
         let ui = AppWindow::new().unwrap();
+        slint::select_bundled_translation("tr").unwrap();
         let setup = ui.global::<crate::SetupState>();
         setup.set_waiting(true);
         assert!(waiting_for_setup(&ui));
