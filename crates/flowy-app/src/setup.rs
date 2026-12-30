@@ -376,6 +376,9 @@ fn finish(ui: &AppWindow, tx: &Sender<StoreJob>, session: &Session) {
                     settings.invoke_set_preset(choices.preset);
                 }
                 state.set_active(false);
+                if session.fresh {
+                    crate::update::setup_finished();
+                }
                 crate::pages::controller::with_pages(|p| {
                     p.setup_finished(choices.consent == Some(true))
                 });
@@ -525,6 +528,7 @@ pub fn install(ui: &AppWindow, store: &Store, tx: &Sender<StoreJob>) {
         state.set_waiting(false);
         let account = ui.global::<crate::AccountState>();
         if account.get_signed_in() || account.get_sign_out_pending() {
+            crate::update::setup_finished();
             offer_themes(&ui, &ready_tx);
             crate::pages::controller::with_pages(|p| p.route_changed());
         } else if let Progress::Active(new) = initial(None, false, preset) {

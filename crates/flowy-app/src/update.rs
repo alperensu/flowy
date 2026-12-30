@@ -243,6 +243,7 @@ pub fn view(status: &Status, mode: Mode, has_pending: bool, on_exit: bool) -> Vi
 // --- Paylaşılan durum ---
 
 enum Cmd {
+    SetupFinished,
     CheckNow,
     SetAuto(bool),
 }
@@ -326,10 +327,23 @@ fn set_notes(n: &str) {
     }
 }
 
+pub(crate) fn waiting_for_setup(ui: &AppWindow) -> bool {
+    let state = ui.global::<crate::SetupState>();
+    state.get_waiting() || (state.get_active() && state.get_fresh())
+}
+
+pub(crate) fn setup_finished() {
+    if let Some(sh) = SHARED.get() {
+        let _ = sh.tx.send(Cmd::SetupFinished);
+    }
+    crate::android_update::setup_finished();
+}
+
 /// Arayüzü bağlar ve işçiyi başlatır. `ui` iş parçacığından bir kez çağrılır.
 pub fn start(ui: &AppWindow, store: Store, data_dir: PathBuf) {
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     let auto = load_auto(&store);
+    let waiting = waiting_for_setup(ui);
     let demo = demo_state();
     let (tx, rx) = unbounded();
     let shared = Shared {
@@ -361,7 +375,7 @@ pub fn start(ui: &AppWindow, store: Store, data_dir: PathBuf) {
     }
     let _ = std::thread::Builder::new()
         .name("flowy-update".into())
-        .spawn(move || worker(store, data_dir, rx, auto));
+        .spawn(move || worker(store, data_dir, rx, auto, waiting));
 }
 
 fn wire(ui: &AppWindow, store: Store) {
@@ -490,7 +504,7 @@ pub fn finish_shutdown() {
 
 // --- İşçi ---
 
-fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
+fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool, mut waiting: bool) {
     let Some(sh) = SHARED.get() else { return };
     if !flowy_update::signing_key_configured() {
         *lock(&sh.mode) = Mode::NotConfigured;
@@ -542,11 +556,14 @@ fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
 
     let mut at_startup = true;
     loop {
-        if policy.should_check(now_unix(), at_startup) && !installing() {
-            run_check(&updater, &store, &mut policy, portable, false);
+        if !waiting {
+            if policy.should_check(now_unix(), at_startup) && !installing() {
+                run_check(&updater, &store, &mut policy, portable, false);
+            }
+            at_startup = false;
         }
-        at_startup = false;
         match rx.recv_timeout(TICK) {
+            Ok(Cmd::SetupFinished) => waiting = false,
             Ok(Cmd::CheckNow) => run_check(&updater, &store, &mut policy, portable, true),
             Ok(Cmd::SetAuto(on)) => {
                 // Ayar arayüz iş parçacığında kaydedildi; burada yalnız zamanlama güncellenir.
@@ -756,6 +773,25 @@ fn demo_state() -> Option<(Mode, Status, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_setup_defers_automatic_checks_until_ready_or_finished() {
+        i_slint_backend_testing::init_no_event_loop();
+        slint::select_bundled_translation("tr").unwrap();
+        let ui = AppWindow::new().unwrap();
+        let setup = ui.global::<crate::SetupState>();
+        setup.set_waiting(true);
+        assert!(waiting_for_setup(&ui));
+        setup.set_waiting(false);
+        setup.set_fresh(true);
+        setup.set_active(true);
+        assert!(waiting_for_setup(&ui));
+        setup.set_active(false);
+        assert!(!waiting_for_setup(&ui));
+        setup.set_fresh(false);
+        setup.set_active(true);
+        assert!(!waiting_for_setup(&ui));
+    }
 
     #[test]
     fn status_texts_are_turkish_and_formatted() {

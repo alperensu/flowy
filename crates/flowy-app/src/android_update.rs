@@ -341,6 +341,7 @@ pub fn check_due(last_check: Option<u64>, now: u64) -> bool {
 // --- Paylaşılan durum ---
 
 enum Cmd {
+    SetupFinished,
     Check {
         manual: bool,
     },
@@ -436,6 +437,10 @@ pub fn on_install_status(code: i32, session: i32) {
     }
 }
 
+pub(crate) fn setup_finished() {
+    send(Cmd::SetupFinished);
+}
+
 /// Arayüzü bağlar; ilk çağrıda işçiyi de başlatır. Etkinlik yeniden yaratılırsa yeniden çağrılır:
 /// işçi ve durum süreç boyunca yaşar, yalnız arayüz bağlantısı yenilenir.
 pub fn start(ui: &AppWindow, store: Store, cache_dir: PathBuf) {
@@ -486,12 +491,15 @@ pub fn start(ui: &AppWindow, store: Store, cache_dir: PathBuf) {
     });
     s.on_dismiss(|| send(Cmd::Dismiss));
     apply(ui, &lock(&sh.view));
+    let waiting = crate::update::waiting_for_setup(ui);
     if first {
         // Alıcı yalnız işçide yaşar; `start` ikinci kez çağrılırsa yeni kanal kurulmaz.
         let rx = take_rx();
         let _ = std::thread::Builder::new()
             .name("flowy-android-update".into())
-            .spawn(move || worker(store, cache_dir, rx));
+            .spawn(move || worker(store, cache_dir, rx, waiting));
+    } else if !waiting {
+        setup_finished();
     }
 }
 
@@ -526,7 +534,7 @@ impl Ctx {
     }
 }
 
-fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
+fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>, mut waiting: bool) {
     let Some(platform) = PLATFORM.get().cloned() else {
         return;
     };
@@ -570,13 +578,14 @@ fn worker(store: Store, cache_dir: PathBuf, rx: Receiver<Cmd>) {
         let due = check_due(cx.store.get::<u64>(KEY_LAST_CHECK), now_unix());
         let restoring = cx.rec.has_offer() && cx.offer.is_none();
         let quiet = matches!(cx_phase(), Phase::Idle | Phase::Offer | Phase::Failed);
-        if quiet && ((auto && due) || restoring) {
+        if !waiting && quiet && ((auto && due) || restoring) {
             do_check(&mut cx, &current, false);
             maybe_resume(&mut cx, &rx);
         } else {
             resurface(&cx);
         }
         match rx.recv_timeout(TICK) {
+            Ok(Cmd::SetupFinished) => waiting = false,
             Ok(Cmd::Check { manual }) => {
                 do_check(&mut cx, &current, manual);
                 if manual {

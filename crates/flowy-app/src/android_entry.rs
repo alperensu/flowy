@@ -724,7 +724,7 @@ pub fn run(paths: AndroidPaths) {
     crate::pulse::install(&ui);
     // Uygulama içi güncelleyici (platform köprüsü yoksa hiçbir şey yapmaz).
     crate::android_platform::set_share_dir(&paths.cache_dir);
-    crate::android_update::start(&ui, store.clone(), paths.cache_dir.clone());
+
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, true)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
@@ -758,6 +758,7 @@ pub fn run(paths: AndroidPaths) {
     if !store_error {
         crate::setup::install(&ui, &store, &store_tx);
     }
+    crate::android_update::start(&ui, store.clone(), paths.cache_dir.clone());
     if let Some(dir) = dirs.db.parent() {
         with_pages(|p| p.set_data_dir(dir.to_path_buf()));
     }
