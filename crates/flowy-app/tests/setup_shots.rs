@@ -93,7 +93,8 @@ static KUSURLAR: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new(
 
 macro_rules! denetle {
     ($ok:expr, $($yazi:tt)+) => {
-        if !$ok {
+        let tamam: bool = $ok;
+        if !tamam {
             KUSURLAR.lock().unwrap().push(format!($($yazi)+));
         }
     };
