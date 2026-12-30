@@ -8037,6 +8037,7 @@ fn wire(ui: &AppWindow) {
             crate::drag::valid_target(&kind, &list, &target, same)
         });
     crate::plakci::wire(ui);
+    crate::sinema::wire(ui);
     drag_ctl::wire(ui);
     enrich_ctl::wire(ui);
     artist_ctl::wire(ui);
@@ -8744,11 +8745,12 @@ fn wire(ui: &AppWindow) {
     st.on_select_theme(|kind| {
         with_pages(|p| {
             if let Some(ui) = p.ui()
-                && ui
-                    .global::<crate::SetupState>()
-                    .get_themes()
-                    .iter()
-                    .any(|item| item.kind == kind)
+                && (kind == 2
+                    || ui
+                        .global::<crate::SetupState>()
+                        .get_themes()
+                        .iter()
+                        .any(|item| item.kind == kind))
             {
                 let prefs = crate::display_prefs::DisplayPrefs::switch(&ui, kind);
                 p.search_settings(ui.global::<SettingsState>().get_query().as_str());

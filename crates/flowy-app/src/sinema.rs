@@ -1,0 +1,230 @@
+//! Sinema perdesi. Bir işçi, bir bekleyen istek. Sonuçlar yalnız ilgili pencereye gider.
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use image::{Rgba, RgbaImage, imageops};
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+
+use crate::{AppWindow, Sinema};
+
+type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+
+#[derive(Clone, PartialEq)]
+struct Key {
+    track: String,
+    ratio: f32,
+    mode: i32,
+    cover: Option<Pixels>,
+}
+
+struct Job {
+    key: Key,
+    publish: Box<dyn FnOnce(Pixels) + Send>,
+}
+
+#[derive(Default)]
+struct Work {
+    running: bool,
+    next: Option<Job>,
+}
+
+fn submit(work: &Arc<Mutex<Work>>, job: Job) {
+    let mut state = work.lock().unwrap();
+    state.next = Some(job);
+    if state.running {
+        return;
+    }
+    state.running = true;
+    drop(state);
+    let work = work.clone();
+    std::thread::spawn(move || {
+        loop {
+            let job = {
+                let mut state = work.lock().unwrap();
+                let Some(job) = state.next.take() else {
+                    state.running = false;
+                    break;
+                };
+                job
+            };
+            let pixels = draw(&job.key);
+            (job.publish)(pixels);
+        }
+    });
+}
+
+#[derive(Default)]
+struct Cache {
+    requested: Option<Key>,
+    shown: Option<Key>,
+    previous: Option<Key>,
+    id: u64,
+}
+
+pub fn wire(ui: &AppWindow) {
+    connect(ui, false);
+}
+
+#[cfg(feature = "theme-preview")]
+#[doc(hidden)]
+pub fn onizle(ui: &AppWindow) {
+    crate::theme_fonts::prepare(ui, 2);
+    connect(ui, true);
+    ui.global::<crate::Theme>().set_kind(2);
+}
+
+fn connect(ui: &AppWindow, synchronous: bool) {
+    let cache = Rc::new(RefCell::new(Cache::default()));
+    let work = Arc::new(Mutex::new(Work::default()));
+    let weak = ui.as_weak();
+    let ready = cache.clone();
+    let window = weak.clone();
+    ui.global::<Sinema>().on_yayinla(move |image, fade| {
+        if let Some(ui) = window.upgrade() {
+            let id = ready.borrow().id;
+            apply(&ui, &ready, id, image, fade);
+        }
+    });
+    ui.global::<Sinema>()
+        .on_hazirla(move |track, cover, ratio, mode, fade| {
+            let Some(ui) = weak.upgrade() else { return };
+            let g = ui.global::<Sinema>();
+            let key = Key {
+                track: track.to_string(),
+                ratio: ratio.clamp(0.35, 3.0),
+                mode,
+                cover: cover.to_rgba8().filter(|p| p.width() > 0 && p.height() > 0),
+            };
+            let mut c = cache.borrow_mut();
+            if c.requested.as_ref() == Some(&key) {
+                return;
+            }
+            c.id += 1;
+            g.set_istek(c.id as i32);
+            c.requested = Some(key.clone());
+            if c.shown.as_ref() == Some(&key) {
+                return;
+            }
+            if c.previous.as_ref() == Some(&key) {
+                let image = g.get_onceki();
+                c.previous = c.shown.take();
+                c.shown = Some(key);
+                g.set_onceki(g.get_perde());
+                g.set_perde(image);
+                g.set_gecis(fade);
+                return;
+            }
+            // Ekran yönü veya yazı bölgesi değiştiğinde eski ışık yeni yazının altında kalmasın.
+            if c.shown.as_ref().is_some_and(|old| old.mode != mode) {
+                g.set_perde(Image::default());
+                c.shown = None;
+            }
+            g.set_onceki(Image::default());
+            c.previous = None;
+            let id = c.id;
+            drop(c);
+            if synchronous {
+                apply(&ui, &cache, id, Image::from_rgba8(draw(&key)), fade);
+            } else {
+                let weak = weak.clone();
+                let publish = Box::new(move |pixels| {
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        let g = ui.global::<Sinema>();
+                        if g.get_istek() == id as i32 {
+                            g.invoke_yayinla(Image::from_rgba8(pixels), fade);
+                        }
+                    });
+                });
+                submit(&work, Job { key, publish });
+            }
+        });
+}
+
+fn apply(ui: &AppWindow, cache: &RefCell<Cache>, id: u64, image: Image, fade: bool) {
+    let mut c = cache.borrow_mut();
+    if c.id != id {
+        return;
+    }
+    let g = ui.global::<Sinema>();
+    c.previous = c.shown.take();
+    c.shown = c.requested.clone();
+    g.set_onceki(g.get_perde());
+    g.set_perde(image);
+    g.set_gecis(fade);
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn draw(key: &Key) -> Pixels {
+    let (w, h) = if key.ratio > 1.6 {
+        (1280, (1280.0 / key.ratio).round() as u32)
+    } else {
+        ((800.0 * key.ratio).round() as u32, 800)
+    };
+    let mut output = Pixels::new(w, h);
+    // Küçük kopyada bulanıklaştırıp büyütmek tam perdeyi birkaç kez dolaşmayı önler.
+    let cover = key.cover.as_ref().map(|px| {
+        let src = RgbaImage::from_raw(px.width(), px.height(), px.as_bytes().to_vec()).unwrap();
+        let small = imageops::thumbnail(&src, w / 5, h / 5);
+        let (sw, sh) = small.dimensions();
+        let cw = sw.min((sh as f32 * key.ratio).round() as u32).max(1);
+        let ch = sh.min((sw as f32 / key.ratio).round() as u32).max(1);
+        let crop = imageops::crop_imm(&small, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image();
+        let blur = imageops::blur(&crop, 1.8);
+        imageops::resize(&blur, w, h, imageops::FilterType::Triangle)
+    });
+    let lut: [f32; 256] = std::array::from_fn(|i| linear(i as u8));
+    let palette = [
+        [68, 53, 102],
+        [29, 68, 83],
+        [92, 41, 54],
+        [32, 61, 54],
+        [69, 39, 83],
+        [83, 57, 32],
+    ];
+    let seed = key
+        .track
+        .bytes()
+        .fold(0usize, |v, b| v.wrapping_mul(31).wrapping_add(b as usize));
+    let tint = palette[seed % palette.len()];
+    for (i, pixel) in output.make_mut_slice().iter_mut().enumerate() {
+        let x = (i as u32 % w) as f32 / w as f32;
+        let y = (i as u32 / w) as f32 / h as f32;
+        let Some(cover) = &cover else {
+            let glow = 1.0 - smooth((x - 0.78).hypot(y - 0.08) / 0.77);
+            let base = [13u8, 11, 20];
+            let c = |j: usize| (base[j] as f32 + (tint[j] - base[j]) as f32 * glow) as u8;
+            *pixel = Rgba8Pixel::new(c(0), c(1), c(2), 255);
+            continue;
+        };
+        let Rgba([r, g, b, a]) = cover.get_pixel(i as u32 % w, i as u32 / w);
+        let alpha = f32::from(*a) / 255.0;
+        let light = match key.mode {
+            0 => smooth((x - 0.58) / 0.23) * smooth((0.52 - y) / 0.34),
+            1 => 0.09 * smooth((0.23 - y) / 0.18),
+            2 => smooth((0.42 - y) / 0.25),
+            _ => 0.0,
+        };
+        let limit = 0.085 + 0.66 * light;
+        let lum = 0.2126 * lut[*r as usize] + 0.7152 * lut[*g as usize] + 0.0722 * lut[*b as usize];
+        // sRGB'de aşağı yuvarlamak tavanın aşılmasını önler. Koyu kapakta renk korunur.
+        let scale = (limit / lum.max(0.001)).sqrt().min(0.86 + light * 0.14);
+        let shade =
+            |v: u8, base: u8| (v as f32 * scale * alpha + base as f32 * (1.0 - alpha)) as u8;
+        *pixel = Rgba8Pixel::new(shade(*r, 13), shade(*g, 11), shade(*b, 20), 255);
+    }
+    output
+}
+
+fn linear(c: u8) -> f32 {
+    let v = f32::from(c) / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}

@@ -1,0 +1,83 @@
+import { Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, Page, SettingsState } from "../../state.slint";
+
+export global Sinema {
+    in-out property <image> perde;
+    in-out property <image> onceki;
+    in-out property <bool> bekliyor;
+    in-out property <bool> gecis;
+    in-out property <int> istek;
+    callback yayinla(image, bool);
+    in-out property <bool> logo;
+    in-out property <bool> araclar;
+    in-out property <bool> ses;
+    in-out property <bool> ray;
+    in-out property <bool> secici;
+    in-out property <int> raf;
+    callback hazirla(string, image, float, int, bool);
+    public function kapat() -> bool {
+        if self.logo || self.araclar || self.ses || self.ray || self.secici {
+            self.logo = false;
+            self.araclar = false;
+            self.ses = false;
+            self.ray = false;
+            self.secici = false;
+            return true;
+        }
+        return false;
+    }
+}
+
+export component Perde inherits Rectangle {
+    in property <bool> yatay;
+    // 0 masaüstü, 1 dikey ana sayfa, 2 dikey çalan. İç sayfalarda bütün yüzey koyu.
+    property <int> kip: Phone.enabled && !root.yatay ? (Phone.now-open ? 2 : 1)
+        : AppState.page == Page.home || AppState.page == Page.now-playing ? 0 : 3;
+    property <float> oran: root.width / max(1px, root.height);
+    property <float> son-oran: 0;
+    property <bool> boyutlandi;
+    property <bool> kapakli: AppState.now.has-track && AppState.has-cover && !Theme.lite && SettingsState.cover-bg != 2;
+    property <image> kapak: root.kapakli ? AppState.cover : @image-url("");
+    property <string> anahtar: AppState.now.track-key;
+    property <bool> bekle: !root.kapakli && Sinema.bekliyor && !Theme.lite && SettingsState.cover-bg != 2;
+    property <bool> gecis: Motion.cards > 0ms && !Theme.lite && !AppState.window-minimized && AppState.now.playing;
+
+    function yenile() {
+        if root.bekle { return; }
+        root.son-oran = root.oran;
+        Sinema.hazirla(root.anahtar, root.kapak, root.oran, root.kip, root.gecis);
+    }
+    init => { root.yenile(); }
+    changed gecis => { if !self.gecis { Sinema.gecis = false; } }
+    changed kapak => { root.yenile(); }
+    changed anahtar => { root.yenile(); }
+    changed bekle => { root.yenile(); }
+    changed kip => { root.yenile(); }
+    changed oran => {
+        if root.oran > root.son-oran * 1.15 || root.oran < root.son-oran * 0.85 {
+            root.boyutlandi = false;
+            root.boyutlandi = true;
+        }
+    }
+    Timer {
+        running: root.boyutlandi;
+        interval: 250ms;
+        triggered => { root.boyutlandi = false; root.yenile(); }
+    }
+
+    background: @linear-gradient(135deg, Theme.bg 0%, #211c37 65%, Theme.bg 100%);
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Sinema.perde;
+        image-fit: fill;
+    }
+    // Yeni görselin üstünde eskisini soldur. Aynı karede iki görselden fazlası tutulmaz.
+    if Sinema.gecis && root.gecis && Sinema.onceki.width > 0: Rectangle {
+        property <bool> ilk: true;
+        init => { self.ilk = false; }
+        opacity: self.ilk ? 1 : 0;
+        animate opacity { duration: root.gecis ? 600ms : 0ms; easing: Motion.ease; }
+        Image { source: Sinema.onceki; width: 100%; height: 100%; image-fit: fill; }
+    }
+}

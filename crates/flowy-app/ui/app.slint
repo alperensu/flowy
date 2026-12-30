@@ -49,6 +49,8 @@ import { TunePanel } from "shell/tune_panel.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { NowPanel } from "shell/now_panel.slint";
 import { Flight } from "components/flight.slint";
+import { Dok, Ust } from "themes/sinema/dok.slint";
+import { Sinema, Perde } from "themes/sinema/perde.slint";
 import { Plakci, Sirt } from "themes/plakci/durum.slint";
 import { UstGezinme } from "themes/plakci/ust_gezinme.slint";
 import { AltCubuk } from "themes/plakci/alt_cubuk.slint";
@@ -80,7 +82,7 @@ export { HandoffState, HandoffTarget }
 export { EnrichState, EnrichRow }
 export { AddSheet, AddRow }
 export { LyricCard, CardSheet, CardLook }
-export { Plakci, Sirt }
+export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
 
 export component AppWindow inherits Window {
@@ -174,6 +176,13 @@ export component AppWindow inherits Window {
     changed bar-window-light => { root.bars-changed(); }
 
     // Plakçı kabuğu: üst sıra ve kenara dayalı alt çubuk (ui/themes/plakci).
+    property <bool> sinema: !root.phone && LayoutSlots.gezinme == 2;
+    changed sinema => {
+        if !self.sinema {
+            Sinema.kapat();
+            Plakci.ust-alan(0px, 0px, 0px, 0px, 0px);
+        }
+    }
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
     changed plakci => {
         if !self.plakci {
@@ -196,13 +205,13 @@ export component AppWindow inherits Window {
     changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
-    property <length> inset: root.phone || root.plakci || Theme.kind == 0 ? 0px : Theme.sp-12;
+    property <length> inset: root.phone || root.plakci || root.sinema || Theme.kind == 0 ? 0px : Theme.sp-12;
     // Yüzen parçaların (panel, bildirim) kenar boşluğu.
-    property <length> edge: root.plakci || Theme.kind == 0 ? Theme.sp-12 : root.inset;
+    property <length> edge: root.plakci || root.sinema || Theme.kind == 0 ? Theme.sp-12 : root.inset;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : Theme.common-bar-h + Theme.bar-gap;
-    property <length> side-w: root.phone ? 0px : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
+    property <length> side-w: root.phone ? 0px : root.sinema ? 0px : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // Yatık raf: ana sayfada raf vardır; dar pencerede sütun yerine açılır panel gelir.
     property <length> bar-offset: Theme.kind == 0 ? root.side-w : 0px;
@@ -217,7 +226,7 @@ export component AppWindow inherits Window {
         : root.width < 1100px ? 200px : clamp(AppState.sidebar-width - 16px, 200px, 420px);
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
-    property <length> top-y: root.phone ? root.safe-top : root.plakci ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-y: root.phone ? root.safe-top : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
         ? (Theme.kind == 0 && !root.phone ? 48px : AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
     property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
@@ -305,7 +314,7 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
         || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
@@ -344,7 +353,7 @@ export component AppWindow inherits Window {
     }
     property <bool> fullscreen: NowState.fullscreen;
     changed fullscreen => {
-        if self.fullscreen { Plakci.araclar-acik = false; }
+        if self.fullscreen { Plakci.araclar-acik = false; if root.sinema { Sinema.kapat(); } }
         AutoScroll.cancel-session();
         Drag.cancel();
     }
@@ -550,6 +559,7 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
+                if root.sinema && Sinema.kapat() { return accept; }
                 if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }
                 if !root.phone && DetailState.filter-open {
@@ -707,6 +717,13 @@ export component AppWindow inherits Window {
         }
     
         // Açık konum: pencerenin düzen kısıtlarına katılmasın (yoksa pencere boyutu kilitlenir).
+        if LayoutSlots.zemin == 2: Perde {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            yatay: root.landscape;
+        }
         if LayoutSlots.zemin == 0: Background {
             x: 0;
             y: 0;
@@ -847,7 +864,7 @@ export component AppWindow inherits Window {
         // üstünde yüzer. Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
         // Özel üst bar açıkken düğmeler barın solundadır (TitleBar).
         // Yılın özeti açıkken gizlenir: ilerleme çubuğunun üstüne binerdi.
-        if !Settings.titlebar && !root.plakci && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
+        if !Settings.titlebar && !root.plakci && !root.sinema && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
             y: Theme.kind == 0 ? 6px : root.top-y + 6px;
             width: nav.width;
@@ -1123,6 +1140,19 @@ export component AppWindow inherits Window {
             y: root.height - 84px;
             width: root.width;
             height: 84px;
+        }
+        if root.sinema && !NowState.fullscreen && StoryState.slide < 0: Ust {
+            x: 0;
+            y: 0;
+            width: root.width;
+            pencere-h: root.height;
+        }
+        if root.sinema && !NowState.fullscreen: Dok {
+            x: (root.width - self.width) / 2;
+            y: root.height - self.height - Theme.bar-gap;
+            width: min(1360px, root.width - (root.width < 900px ? 24px : root.width < 1100px ? 48px : 80px));
+            height: Theme.common-bar-h;
+            pencere-w: root.width;
         }
         if root.logo-var: UstGezinme {
             x: 0;
@@ -1433,7 +1463,7 @@ export component AppWindow inherits Window {
             x: root.bar-offset;
             y: 0;
             width: root.width - self.x;
-            height: root.plakci ? 56px : Settings.tb-h;
+            height: root.plakci || root.sinema ? 56px : Settings.tb-h;
         }
 
         // Sürüklenen öğenin hayaleti: imlecin sağ altında, pencere içinde kalır.

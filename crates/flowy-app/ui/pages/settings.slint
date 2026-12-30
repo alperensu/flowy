@@ -1013,6 +1013,11 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema düzeni");
                         hint: @tr("Yerleşim, renkler ve yazı tipi birlikte değişir.");
+                        Chip {
+                            text: @tr("Sinema");
+                            selected: Theme.kind == 2;
+                            clicked => { SettingsState.select-theme(2); }
+                        }
                         for item in SetupState.themes: Chip {
                             text: item.name;
                             selected: Theme.kind == item.kind;

@@ -76,7 +76,7 @@ impl ThemeChoices {
     }
 
     fn active_kind(self) -> i32 {
-        if self.kind == 1 || cfg!(feature = "theme-preview") {
+        if matches!(self.kind, 1 | 2) || cfg!(feature = "theme-preview") {
             self.kind
         } else {
             0
@@ -960,18 +960,21 @@ pub(crate) mod tests {
             }
             let slots = ui.global::<crate::LayoutSlots>();
             for slot in [
-                slots.get_zemin(),
                 slots.get_satir(),
                 slots.get_bos_durum(),
                 slots.get_altin_gorsel(),
             ] {
                 assert_eq!(slot, 0);
             }
-            // Kendi düzeni olan yuvalar yalnız Plakçı'da değişir.
+            assert_eq!(slots.get_zemin(), if kind == 2 { 2 } else { 0 });
             for slot in [
                 slots.get_gezinme(),
                 slots.get_oynatici(),
                 slots.get_kitaplik_sutunu(),
+            ] {
+                assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
+            }
+            for slot in [
                 slots.get_ana_govde(),
                 slots.get_calan_govde(),
                 slots.get_liste_basligi(),

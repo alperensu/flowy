@@ -1396,6 +1396,10 @@ impl Shell {
     fn request_images(&mut self, key: &str, t: &Track, fullscreen: bool) {
         let Some(loader) = &self.images else { return };
         // Kapak gelene kadar eskisi kalmaz: yanlış şarkının kapağını göstermemek için soldurulur.
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<crate::Sinema>()
+                .set_bekliyor(t.best_thumbnail(crate::images::COVER_PX).is_some());
+        }
         self.state(|s| s.set_has_cover(false));
         self.cover_pending = None;
         self.accent_pending = None;
@@ -1444,6 +1448,7 @@ impl Shell {
         let ui = self.ui.upgrade();
         if let Some(ui) = ui {
             let s = ui.global::<AppState>();
+            ui.global::<crate::Sinema>().set_bekliyor(false);
             s.set_has_cover(false);
             s.set_has_bg(false);
         }
@@ -1473,7 +1478,10 @@ impl Shell {
         let Some(buf) = res.buffer else {
             // Alınamadı: önceki şarkının vurgusu/zemini yerine varsayılanlar.
             match res.kind {
-                ImageKind::Cover => self.offer_accent(&res.key, DEFAULT_ACCENT),
+                ImageKind::Cover => {
+                    ui.global::<crate::Sinema>().set_bekliyor(false);
+                    self.offer_accent(&res.key, DEFAULT_ACCENT);
+                }
                 ImageKind::Background(px) if self.prefs.background_px == Some(px) => {
                     self.bg_has_image = false;
                     s.set_has_bg(false);
@@ -1537,6 +1545,9 @@ impl Shell {
             s.set_cover(img);
             s.set_has_cover(true);
         });
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<crate::Sinema>().set_bekliyor(false);
+        }
         self.cover_flip_at = Some(Instant::now());
         self.offer_accent(&key, accent);
     }

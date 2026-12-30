@@ -41,6 +41,7 @@ pub mod mini_player;
 pub mod motion;
 pub mod pages;
 pub mod plakci;
+pub mod sinema;
 pub mod prefs;
 pub mod pulse;
 pub mod queue_tools;
