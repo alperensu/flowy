@@ -6216,6 +6216,148 @@ mod record_sync {
         wait_for(2, "yeniden başlayan sunucu haber vermiyor");
     }
 
+    /// The server stops while a sync request is still being answered: what it wrote is told.
+    #[test]
+    fn a_server_stopped_during_a_request_still_tells_about_it() {
+        let fx = Arc::new(fixture(600));
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        fx.receiver.sync_round(&hid).unwrap();
+        let told = Arc::new(Told(Default::default()));
+        fx.host.set_library_edit_handler(told.clone());
+        fx.recv_store.like(&song(1)).unwrap();
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || drop(fx.receiver.sync_round(&hid)))
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        while !fx.host_store.is_liked("ytmusic", &song(1).id).unwrap() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fx.host.stop().unwrap();
+        running.join().unwrap();
+        while told.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < end, "haber kayboldu");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Both sides say yes to sharing the listening history.
+    fn share_history(fx: &Fixture, rec: &LanHostRecord) {
+        fx.host.set_device_sync(&rec.device_id, true).unwrap();
+        assert!(fx.recv_store.lan_set_host_sync(&rec.host_id, true).unwrap());
+    }
+
+    fn plays(store: &Store) -> usize {
+        store.recent_plays(usize::MAX).unwrap().len()
+    }
+
+    fn unix_now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    #[test]
+    fn listening_history_goes_both_ways_and_is_told() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        let t = unix_now();
+        fx.host_store.record_play(&song(1), t - 10).unwrap();
+        fx.recv_store.record_play(&song(2), t - 20).unwrap();
+        fx.receiver.sync_round(hid).unwrap();
+        let client = fx.receiver.client(hid).unwrap();
+        assert_eq!(client.poll_events(0, 1).unwrap().sync_events_seq, None);
+        assert_eq!((plays(&fx.host_store), plays(&fx.recv_store)), (1, 1));
+        let told = Arc::new(Told(Default::default()));
+        fx.host.set_library_edit_handler(told.clone());
+        share_history(&fx, &rec);
+        let seq = client.poll_events(0, 1).unwrap().sync_events_seq.unwrap();
+        assert!(fx.recv_store.sync_events_behind(hid, seq));
+        let r = fx.receiver.sync_round(hid).unwrap();
+        assert!(r.history && !r.changed, "{r:?}");
+        assert_eq!((plays(&fx.host_store), plays(&fx.recv_store)), (2, 2));
+        let seq = client.poll_events(0, 1).unwrap().sync_events_seq.unwrap();
+        assert!(!fx.recv_store.sync_events_behind(hid, seq));
+        assert_eq!(fx.receiver.sync_round(hid).unwrap(), SyncReport::default());
+        let end = Instant::now() + Duration::from_secs(20);
+        while told.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < end, "bilgisayarın ekranı haber almadı");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The narrower permission (likes) stays: only the history stops, and the answer that was on
+    /// its way with it never arrives.
+    #[test]
+    fn history_permission_taken_back_during_a_round_cuts_the_answer() {
+        let fx = Arc::new(fixture(600));
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        fx.receiver.sync_round(&hid).unwrap();
+        fx.host_store.record_play(&song(1), unix_now()).unwrap();
+        share_history(&fx, &rec);
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || fx.receiver.sync_round(&hid))
+        };
+        std::thread::sleep(Duration::from_millis(250));
+        fx.host.set_device_sync(&rec.device_id, false).unwrap();
+        assert!(running.join().unwrap().is_err());
+        assert_eq!(plays(&fx.recv_store), 0, "yanıt kesilmedi");
+        fx.host_store.like(&song(5)).unwrap();
+        fx.receiver.sync_round(&hid).unwrap();
+        assert_eq!(plays(&fx.recv_store), 0);
+        assert!(fx.recv_store.is_liked("ytmusic", &song(5).id).unwrap());
+    }
+
+    /// Years of history come in several rounds; the lock of the computer is free in between and
+    /// turning the switch off on the phone ends it where it is.
+    #[test]
+    fn a_long_history_comes_in_rounds_and_can_be_stopped() {
+        const ALL: i64 = 60_000;
+        let fx = fixture(0);
+        let t = unix_now() * 1000;
+        let events = (0..ALL).map(|n| {
+            let song = song((n % 900) as u32);
+            flowy_store::ListenEvent::from_track(
+                &song,
+                60_000,
+                t - n * 200_000,
+                flowy_store::EndedReason::Completed,
+                180,
+            )
+        });
+        let go = std::sync::atomic::AtomicBool::new(false);
+        fx.host_store
+            .import_listen_events(events, 180, |_| {}, &go)
+            .unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        share_history(&fx, &rec);
+        let first = fx.receiver.sync_round(hid).unwrap();
+        assert!(first.more && first.history, "{first:?}");
+        let some = fx.recv_store.listen_event_count().unwrap();
+        assert!(some > 0 && some < ALL as u64, "{some}");
+        fx.recv_store.lan_set_host_sync(hid, false).unwrap();
+        assert!(!fx.receiver.sync_round(hid).unwrap().more);
+        assert_eq!(fx.recv_store.listen_event_count().unwrap(), some);
+        fx.recv_store.lan_set_host_sync(hid, true).unwrap();
+        let (at, mut rounds) = (Instant::now(), 1);
+        while fx.receiver.sync_round(hid).unwrap().more {
+            rounds += 1;
+        }
+        println!(
+            "kalan {} olay: {rounds} tur, {:?}",
+            ALL as u64 - some,
+            at.elapsed()
+        );
+        assert_eq!(fx.recv_store.listen_event_count().unwrap(), ALL as u64);
+    }
+
     /// The whole allowance over the real HTTP path: one phone brings 50,000 likes, a second one
     /// takes them, each in one round. Prints the times (`--nocapture`).
     #[test]
