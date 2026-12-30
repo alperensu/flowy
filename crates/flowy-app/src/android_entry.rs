@@ -682,6 +682,9 @@ pub fn run(paths: AndroidPaths) {
             )
         }
     };
+    if !store_error && let Err(e) = crate::setup::prepare(&store) {
+        warn(format!("kurulum başlangıcı kaydedilemedi: {e:#}"));
+    }
     log::info!("depo açıldı: flowy.db (hata={store_error})");
     let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
     let language_index = crate::i18n::option_index(&language);

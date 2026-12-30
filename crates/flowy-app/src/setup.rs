@@ -86,6 +86,7 @@ struct Session {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Progress {
+    Waiting,
     Active(Box<Session>),
     Done,
 }
@@ -191,7 +192,10 @@ fn initial(progress: Option<Progress>, existing: bool, preset: i32) -> Progress 
 }
 
 fn existing(store: &Store) -> anyhow::Result<bool> {
-    Ok(store.setting_len(crate::display_prefs::KEY).is_some()
+    Ok(store.was_initialized()
+        || store.setting_len(keys::LANGUAGE).is_some()
+        || store.setting_len(keys::TEXT_SCALE).is_some()
+        || store.setting_len(crate::display_prefs::KEY).is_some()
         || store.setting_len(keys::HOME_SEED_ARTISTS).is_some()
         || store.setting_len(keys::HOME_SEED_GENRES).is_some()
         || store
@@ -481,19 +485,27 @@ fn offer_themes(ui: &AppWindow, tx: &Sender<StoreJob>) {
     }));
 }
 
+// İlk açılışı, çizici geri dönüşü veya diğer başlangıç yazıları öncesinde işaretle.
+// Sağlayıcı hazır olmadan kapanırsa sonraki açılış aynı denetimi sürdürür.
+pub fn prepare(store: &Store) -> anyhow::Result<()> {
+    if store.setting_len(KEY).is_none() && !existing(store)? {
+        store.set(KEY, &Progress::Waiting)?;
+    }
+    Ok(())
+}
+
 pub fn install(ui: &AppWindow, store: &Store, tx: &Sender<StoreJob>) {
     let state = ui.global::<SetupState>();
     let preset = recommended();
     state.set_recommended(preset);
     let progress = store.get::<Progress>(KEY);
-    let first = progress.is_none() && store.setting_len(KEY).is_none();
-    let has_data = first && existing(store).unwrap_or(true);
+    let has_data = progress.is_none() && store.setting_len(KEY).is_none();
     let session = Rc::new(RefCell::new(None::<Session>));
     let weak = ui.as_weak();
 
     // Hesap durumu, sağlayıcı hazır olduğunda kesinleşir. Bu sırada bağlantı
     // eklemiş bir kullanıcı, kayıtlı adımından devam eder.
-    state.set_waiting(first && !has_data);
+    state.set_waiting(progress == Some(Progress::Waiting));
     if let Some(Progress::Active(saved)) = progress {
         start(ui, tx, &saved);
         *session.borrow_mut() = Some(*saved);
@@ -725,6 +737,38 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         store.create_playlist("Örnek", None).unwrap();
         assert!(existing(&store).unwrap());
+    }
+
+    #[test]
+    fn old_databases_and_lone_preferences_skip_setup_but_new_sessions_resume() {
+        for key in [keys::LANGUAGE, keys::TEXT_SCALE] {
+            let store = Store::open_in_memory().unwrap();
+            store.set(key, &"saved").unwrap();
+            prepare(&store).unwrap();
+            assert!(store.setting_len(KEY).is_none());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.db");
+        drop(Store::open(&old).unwrap());
+        let store = Store::open(&old).unwrap();
+        prepare(&store).unwrap();
+        assert!(store.setting_len(KEY).is_none());
+
+        let path = dir.path().join("new.db");
+        let store = Store::open(&path).unwrap();
+        prepare(&store).unwrap();
+        store.set(keys::GL_FAILED, &true).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        prepare(&store).unwrap();
+        assert_eq!(store.get::<Progress>(KEY), Some(Progress::Waiting));
+        let mut s = session();
+        s.transition(NEXT);
+        save_snapshot(&store, &s);
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        prepare(&store).unwrap();
+        assert_eq!(store.get::<Progress>(KEY), Some(Progress::Active(Box::new(s))));
     }
 
     #[test]

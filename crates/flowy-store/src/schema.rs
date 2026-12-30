@@ -1094,7 +1094,8 @@ fn backfill_collection_flags(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
+/// Returns whether the database already had a schema before this open.
+pub fn migrate(conn: &mut Connection) -> anyhow::Result<bool> {
     // One IMMEDIATE transaction for the version check, the numbered migrations and the ensured
     // columns: concurrent openers serialize on it.
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1147,7 +1148,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     // prefetch of an older build may have left some behind).
     tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
     tx.commit()?;
-    Ok(())
+    Ok(current != 0)
 }
 
 #[cfg(test)]

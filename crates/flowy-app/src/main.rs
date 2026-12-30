@@ -1091,6 +1091,9 @@ fn main() {
             )
         }
     };
+    if !store_error && let Err(e) = flowy_app::setup::prepare(&store) {
+        warn(format!("kurulum başlangıcı kaydedilemedi: {e:#}"));
+    }
     #[cfg(windows)]
     if !store_error {
         register_discord_launch(&store);
