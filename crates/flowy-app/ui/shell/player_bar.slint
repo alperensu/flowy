@@ -22,7 +22,9 @@ component TimeLabel inherits Text {
 export component PlayerBar inherits GlassPanel {
     in property <bool> narrow;
     property <image> empty-cover;
-    property <length> side-width: Theme.kind == 0 ? max(172px, root.width * 0.30) : root.narrow ? max(root.width * 0.29, 210px) : max(root.width * 0.30, 348px);
+    // En dar pencerede sütunlar ve aralar daralır: sağdaki simgeler pencereden taşmaz.
+    property <bool> tight: Theme.kind == 0 && root.width < 720px;
+    property <length> side-width: Theme.kind == 0 ? (root.tight ? 172px : max(172px, root.width * 0.30)) : root.narrow ? max(root.width * 0.29, 210px) : max(root.width * 0.30, 348px);
     property <bool> short: Theme.kind == 0 && root.width < 900px;
     property <bool> has: AppState.now.has-track;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
@@ -74,8 +76,8 @@ export component PlayerBar inherits GlassPanel {
 
     HorizontalLayout {
         padding-left: Theme.sp-12;
-        padding-right: Theme.sp-16;
-        spacing: Theme.sp-16;
+        padding-right: root.tight ? Theme.sp-8 : Theme.sp-16;
+        spacing: root.tight ? Theme.sp-8 : Theme.sp-16;
 
         // Sol: kapak, başlık, sanatçı, beğen
         HorizontalLayout {

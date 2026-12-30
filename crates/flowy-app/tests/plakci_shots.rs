@@ -725,7 +725,7 @@ fn klasik_shots() {
         denetle(
             &s,
             &[
-                "Eklenme tarihi",
+                "Sırala: Eklenme tarihi ↑",
                 "Listede ara",
                 "Diğer seçenekler",
                 "Karıştırarak çal",
@@ -734,7 +734,7 @@ fn klasik_shots() {
                 "Paylaş",
             ],
         );
-        s.bas("Eklenme tarihi");
+        s.bas("Sırala: Eklenme tarihi ↑");
         assert_eq!(sheet.get_owner(), "detail-sort");
         assert_eq!(sheet.get_split(), 5);
         sheet.set_open(false);

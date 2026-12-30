@@ -748,11 +748,11 @@ export component SettingsPage inherits Rectangle {
                     index: 1;
                     title: @tr("Dengeli");
                     desc: @tr("Çoğu bilgisayar için.");
-                    detail: @tr("Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.");
+                    detail: @tr("Sakin hareket, düz zemin, cam efekti yok, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.");
                     memory: SettingsState.preset-memory[1];
                     selected: SettingsState.preset == 1;
                     level: 2;
-                    glass: true;
+                    glass: false;
                     clicked => { SettingsState.set-preset(1); }
                 }
                 smooth := PresetCard {

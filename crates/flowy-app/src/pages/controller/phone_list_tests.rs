@@ -236,17 +236,45 @@ fn klasik_keeps_every_removed_chip_in_the_icons_or_the_menu() {
     let sheet = r.ui.global::<crate::OptionSheet>();
     d.set_status(1);
     let cases: [(&str, bool, bool, bool, &str, &[&str]); 4] = [
-        ("locallib", false, false, false, "local-files", &["Klasör ekle", "Yeniden tara"]),
+        (
+            "locallib",
+            false,
+            false,
+            false,
+            "local-files",
+            &["Klasör ekle", "Yeniden tara"],
+        ),
         (
             "playlist",
             true,
             false,
             false,
             "classic-list",
-            &["Ekle", "Düzenle", "Yeniden adlandır", "Yinelenenleri bul", "Listeyi zenginleştir", "Çalma listesini dışa aktar"],
+            &[
+                "Ekle",
+                "Düzenle",
+                "Yeniden adlandır",
+                "Yinelenenleri bul",
+                "Listeyi zenginleştir",
+                "Çalma listesini dışa aktar",
+            ],
         ),
-        ("lanhost", false, true, false, "classic-edit", &["Ekle", "Yeniden adlandır"]),
-        ("artist", false, false, true, "classic-radio", &["Sanatçı radyosu"]),
+        (
+            "lanhost",
+            false,
+            true,
+            false,
+            "classic-edit",
+            &["Ekle", "Yeniden adlandır"],
+        ),
+        (
+            "artist",
+            false,
+            false,
+            true,
+            "classic-radio",
+            &["Sanatçı radyosu"],
+        ),
     ];
     for (kind, local, edit, radio, owner, items) in cases {
         d.set_kind(kind.into());
@@ -256,7 +284,11 @@ fn klasik_keeps_every_removed_chip_in_the_icons_or_the_menu() {
         d.set_can_radio(radio);
         r.settle();
         assert!(button(&r, "Listede ara").is_some(), "{kind}: arama");
-        assert_eq!(button(&r, "Düzenle").is_some(), local || edit, "{kind}: kalem");
+        assert_eq!(
+            button(&r, "Düzenle").is_some(),
+            local || edit,
+            "{kind}: kalem"
+        );
         tap(&r, &chip(&r, "Diğer seçenekler"));
         assert_eq!(sheet.get_owner(), owner, "{kind}");
         for item in items {
@@ -482,7 +514,25 @@ fn the_header_actions_are_reachable_at_the_top_and_after_scrolling() {
     for label in ["Karıştırarak çal", "İndir", "Sabitle"] {
         tap(&r, &chip(&r, label));
     }
+    // Klasik'te "⋯" önce listenin işlerini açar; sayfa menüsü son satırdadır.
+    let page_menu = |r: &Rig| {
+        let sheet = r.ui.global::<crate::OptionSheet>();
+        assert_eq!(sheet.get_owner(), "classic-list");
+        r.settle();
+        let row = ElementQuery::from_root(&r.ui)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Checkbox)
+            .match_accessible_label("Diğer seçenekler")
+            .find_all()
+            .into_iter()
+            .next()
+            .expect("seçim satırı yok");
+        tap(r, &row);
+        r.settle();
+        assert!(!sheet.get_open(), "seçim sayfası kapanmadı");
+    };
     tap(&r, &chip(&r, "Diğer seçenekler"));
+    page_menu(&r);
     let play = |r: &Rig| {
         ElementQuery::from_root(&r.ui)
             .match_descendants()
@@ -526,6 +576,7 @@ fn the_header_actions_are_reachable_at_the_top_and_after_scrolling() {
         .find(|h| h.size().width == 44.0)
         .expect("üst çubukta menü yok");
     tap(&r, &menu);
+    page_menu(&r);
     assert_eq!(
         *seen.borrow(),
         ["karıştır", "indir", "sabitle", "menü", "çal", "çal", "menü"]

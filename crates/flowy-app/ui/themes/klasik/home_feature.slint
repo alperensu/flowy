@@ -82,7 +82,7 @@ export component HomeFeature inherits Rectangle {
     property <bool> phone: Phone.active && !Phone.landscape;
     property <bool> stacked: !root.phone && root.width < 720px;
     property <int> count: min(max(0, root.shelf.items.length - 1), root.width < 960px && !root.phone ? 3 : 5);
-    property <length> side: root.phone ? clamp((root.width - 16px) / 2, 140px, 180px) : root.width < 960px ? 224px : 256px;
+    property <length> side: root.phone ? clamp((root.width - 16px) / 2, 140px, 180px) : root.width < 960px ? 208px : 256px;
     property <length> head: root.phone ? 44px : 40px;
     property <int> quick-count: root.phone ? min(6, AppState.library.length) : 0;
     property <length> quick-height: root.quick-count > 0 ? 16px + ceil(root.quick-count / 2) * 56px : 0px;
@@ -90,7 +90,7 @@ export component HomeFeature inherits Rectangle {
     property <length> body-w: root.stacked || root.phone || root.count == 0 ? root.width : root.width - root.row-w - 24px;
     property <length> text-w: root.body-w - root.side - (root.phone ? 16px : 28px);
     // Ad en çok iki satır: satır sayısı tek satırlık doğal genişlikten, boy gerçek satır boyundan.
-    property <length> title-size: root.phone ? Theme.fs-24 : root.text-w < 300px ? 32px * Settings.text-scale : Theme.fs-40;
+    property <length> title-size: root.phone ? Theme.fs-24 : root.text-w < 270px ? 32px * Settings.text-scale : Theme.fs-40;
     property <length> title-height: (title-probe.preferred-width > root.text-w ? 2 : 1) * title-probe.preferred-height;
     property <length> button-height: root.phone ? 48px : 40px;
     property <length> body-h: max(root.side, info.preferred-height);

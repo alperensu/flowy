@@ -316,6 +316,9 @@ component ToolSlider inherits HorizontalLayout {
     }
     Slider {
         horizontal-stretch: 1;
+        // Yüksekliksiz kaydırıcı satırın üstüne yapışır.
+        height: 44px;
+        fill: Theme.text-2;
         value: root.value;
         label: root.label;
         always-knob: true;

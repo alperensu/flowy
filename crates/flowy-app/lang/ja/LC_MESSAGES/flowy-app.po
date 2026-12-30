@@ -5387,8 +5387,8 @@ msgid "Sakin"
 msgstr "落ち着いた"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır."
-msgstr "穏やかな動き、Mica 背景、低解像度のジャケット背景、中容量キャッシュ。次の曲の冒頭を先読みします。"
+msgid "Sakin hareket, düz zemin, cam efekti yok, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır."
+msgstr "穏やかな動き、単色の背景、ガラス効果なし、中容量キャッシュ。次の曲の冒頭を先読みします。"
 
 #: crates/flowy-app/src/pages/home.rs
 msgid "Sana özel karışımlar"

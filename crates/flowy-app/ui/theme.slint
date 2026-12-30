@@ -161,7 +161,7 @@ export global Theme {
     property <length> klasik-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 6px;
     property <length> sinema-cover-s: Settings.cover-round == 0 ? 3px : Settings.cover-round == 2 ? 12px : 8px;
     property <length> sinema-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 14px;
-    property <length> klasik-row: Phone.active || Settings.text-scale >= 1.2 ? 60px : Settings.compact ? 44px : 52px;
+    property <length> klasik-row: Phone.active || (kind == 0 && Settings.text-scale >= 1.2) ? 60px : Settings.compact ? 44px : 52px;
     property <length> hifi-row: Phone.active ? 56px : Settings.compact ? 36px : 44px;
     property <length> afis-row: Phone.active ? 62px : Settings.compact ? 46px : 56px;
     property <length> jole-row: Phone.active ? 64px : Settings.compact ? 48px : 60px;
