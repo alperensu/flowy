@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
@@ -178,10 +179,15 @@ component NavItem inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     callback step(int);
+    // Akışkan seçim grubu (`LiquidPill`).
+    in property <int> glide;
+    changed glide => { if root.selected && root.glide == 2 { root.place(true, root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
+    callback place(bool, length, length, length, length);
+    changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     height: 36px;
     border-radius: Theme.corner(8px);
-    background: root.selected ? Theme.text.with-alpha(0.078) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
+    animate background { duration: root.selected || root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.selected;
@@ -194,7 +200,7 @@ component NavItem inherits Rectangle {
         font-size: Theme.fs-13;
         font-weight: root.selected ? Theme.w-strong : Theme.w-text;
         color: root.selected ? Theme.text : Theme.text-2;
-        animate color { duration: Motion.fast; easing: Motion.ease; }
+        animate color { duration: root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
         vertical-alignment: center;
         overflow: elide;
     }
@@ -905,12 +911,19 @@ export component SettingsPage inherits Rectangle {
                     height: Phone.active ? 0px : navcol.preferred-height;
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    nav-pill := LiquidPill {
+                        fill: Theme.text.with-alpha(0.078);
+                        radius: Theme.corner(8px);
+                        springy: true;
+                    }
                     navcol := VerticalLayout {
                         alignment: start;
                         spacing: 2px;
                         for c[i] in root.cats: NavItem {
                             text: c;
                             selected: !root.searching && SettingsState.category == i;
+                            glide: nav-pill.stage;
+                            place(s, x, y, w, h) => { nav-pill.place(s, x, y, w, h); }
                             clicked => {
                                 if SettingsState.query != "" {
                                     SettingsState.query = "";
