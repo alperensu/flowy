@@ -100,9 +100,10 @@ export component Ad inherits Rectangle {
     in property <length> sinir;
     property <length> hedef: root.boy * Settings.text-scale;
     property <length> son: min(root.sinir, root.hedef * 2.5);
+    satir-olcu := Olcu { text: "Ağ"; font-size: root.font; wrap: no-wrap; }
     property <length> font: buyuk.preferred-height <= root.son ? root.hedef
         : orta.preferred-height <= root.son ? orta.font-size : kucuk.font-size;
-    height: min(root.son, olcu.preferred-height);
+    height: min(root.son, olcu.preferred-height, satir-olcu.preferred-height * 2);
     buyuk := Olcu { text: root.text; font-size: root.hedef; }
     orta := Olcu { text: root.text; font-size: root.hedef * 56 / 66; }
     kucuk := Olcu { text: root.text; font-size: min(root.hedef * 46 / 66, root.son / 2.5); }
@@ -265,6 +266,10 @@ export component Film inherits Rectangle {
 export component Bos inherits Rectangle {
     property <bool> ilk: HomeState.status == 4;
     VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
         alignment: center;
         spacing: 14px;
         Text {
@@ -275,16 +280,17 @@ export component Bos inherits Rectangle {
             overflow: elide;
         }
         Text {
-            text: root.ilk ? @tr("Birkaç tür ya da sanatçı seç, ilk plaklar gelsin. Başka uygulamadaki listelerini de buraya taşıyabilirsin.") : HomeState.message;
+            text: root.ilk ? @tr("Bir şarkı çaldığında kapağı bu ekranı doldurur, sözleri burada akar. Başlamak için birkaç tür ya da sanatçı seç.") : HomeState.message;
             color: Theme.text-2;
             font-size: Theme.fs-20;
             wrap: word-wrap;
         }
-        if HomeState.status != 0: HorizontalLayout {
+        if HomeState.status != 0 && root.width >= 500px: HorizontalLayout {
             alignment: start;
             spacing: 12px;
             ActionButton {
                 primary: true;
+                background: Theme.accent;
                 height: 46px;
                 text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
                 clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
@@ -301,6 +307,19 @@ export component Bos inherits Rectangle {
                 height: 46px;
                 clicked => { ImportState.show(""); }
             }
+        }
+        if HomeState.status != 0 && root.width < 500px: VerticalLayout {
+            spacing: 8px;
+            ActionButton {
+                primary: true;
+                text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+                clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
+            }
+            ActionButton {
+                text: @tr("Şarkı ara");
+                clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
+            }
+            ActionButton { text: @tr("Liste aktar"); clicked => { ImportState.show(""); } }
         }
     }
 }

@@ -1299,6 +1299,10 @@ msgstr ""
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "Escolha uma música e ela aparecerá aqui"
 
+#: crates/flowy-app/ui/themes/sinema/ana.slint
+msgid "Bir şarkı çaldığında kapağı bu ekranı doldurur, sözleri burada akar. Başlamak için birkaç tür ya da sanatçı seç."
+msgstr "Quando uma música toca, a capa preenche a tela e a letra aparece aqui. Escolha alguns gêneros ou artistas para começar."
+
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bir şarkının yanındaki + ile de ekleyebilirsin."
 msgstr "Você também pode adicionar músicas com o + ao lado delas."
@@ -1327,7 +1331,7 @@ msgstr "Você pode adicionar várias fontes. O Flowy reúne todas em uma bibliot
 msgid "Birkaç tür ya da sanatçı seç, ana sayfa buna göre başlar."
 msgstr "Escolha alguns gêneros ou artistas para personalizar a tela inicial."
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint
 msgid "Birkaç tür ya da sanatçı seç, ilk plaklar gelsin. Başka uygulamadaki listelerini de buraya taşıyabilirsin."
 msgstr "Escolha alguns gêneros ou artistas para receber os primeiros discos. Você também pode trazer suas playlists de outro app."
 

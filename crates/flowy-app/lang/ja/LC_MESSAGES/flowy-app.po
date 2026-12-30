@@ -1288,6 +1288,10 @@ msgstr ""
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "曲を選ぶとここに表示されます"
 
+#: crates/flowy-app/ui/themes/sinema/ana.slint
+msgid "Bir şarkı çaldığında kapağı bu ekranı doldurur, sözleri burada akar. Başlamak için birkaç tür ya da sanatçı seç."
+msgstr "曲を再生すると、ジャケットが画面いっぱいに広がり、ここに歌詞が表示されます。まずはジャンルやアーティストをいくつか選んでください。"
+
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bir şarkının yanındaki + ile de ekleyebilirsin."
 msgstr "曲の横の + からも追加できます。"
@@ -1316,7 +1320,7 @@ msgstr "複数の音楽ソースを追加できます。Flowy が1つのライ�
 msgid "Birkaç tür ya da sanatçı seç, ana sayfa buna göre başlar."
 msgstr "好きなジャンルやアーティストを選ぶと、ホームに反映されます。"
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint
 msgid "Birkaç tür ya da sanatçı seç, ilk plaklar gelsin. Başka uygulamadaki listelerini de buraya taşıyabilirsin."
 msgstr "ジャンルやアーティストをいくつか選ぶと、最初のレコードが届きます。ほかのアプリのプレイリストも移せます。"
 
