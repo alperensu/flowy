@@ -7376,6 +7376,7 @@ impl PagesCtl {
                 self.publish_queue_likes();
                 self.load_exclusions();
             }
+            CoreEvent::RecommendationRejected(_) => self.automatic_changed(),
             CoreEvent::LikedChanged { key, liked } => {
                 self.load_automatic();
                 if *liked {

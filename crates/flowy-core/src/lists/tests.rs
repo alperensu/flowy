@@ -734,6 +734,26 @@ async fn a_skip_or_a_rejection_after_generation_reaches_every_reader() {
     assert!(past[0].content.tracks.iter().any(|t| t.id == skipped.id));
 }
 
+#[tokio::test]
+async fn undoing_a_rejection_restores_the_list_but_keeps_a_separate_snooze() {
+    let w = World::filled();
+    w.round().await;
+    let id = ListId::WeeklyDiscovery;
+    let track = w.view(id).content.tracks[0].clone();
+    let visible = || w.view(id).content.tracks.contains(&track);
+    let undo = || w.store.unblock_recommendation(&track.provider, &track.id).unwrap();
+    w.store.block_recommendation_track(&track).unwrap();
+    assert!(!visible());
+    undo();
+    assert!(visible());
+    w.engine.snooze(&track, false).unwrap();
+    w.store.block_recommendation_track(&track).unwrap();
+    undo();
+    assert!(!visible());
+    w.engine.unsnooze(&track, false).unwrap();
+    assert!(visible());
+}
+
 #[test]
 fn rejecting_one_version_keeps_the_others_out() {
     let w = World::filled();

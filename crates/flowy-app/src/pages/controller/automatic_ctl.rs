@@ -326,6 +326,16 @@ impl PagesCtl {
         }
     }
 
+    pub(crate) fn undo_rejection(&self, track: Track) {
+        self.store(move |st| {
+            if st.unblock_recommendation(&track.provider, &track.id).is_ok() {
+                post_pages(|p| p.automatic_changed());
+            } else {
+                toast(t("Öneri ayarı kaydedilemedi"));
+            }
+        });
+    }
+
     pub(super) fn load_exclusions(&self) {
         let engine = self.list_engine();
         self.store(move |st| {
@@ -344,5 +354,20 @@ impl PagesCtl {
 
     pub(super) fn recommendable(&self, track: &flowy_plugin_api::Track) -> bool {
         !self.automatic.excluded.contains(&track_key(track))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::controller::detail_refresh_tests::{Rig, songs};
+
+    #[test]
+    fn a_saved_rejection_invalidates_open_automatic_views_immediately() {
+        let mut r = Rig::open(songs(2));
+        slint::select_bundled_translation("tr").unwrap();
+        let revision = r.p.automatic.revision;
+        r.p.on_core_event(&flowy_core::CoreEvent::RecommendationRejected(songs(1).remove(0)));
+        assert_eq!(r.p.automatic.revision, revision + 1);
     }
 }

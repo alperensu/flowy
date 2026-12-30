@@ -1304,6 +1304,11 @@ impl Shell {
                     }
                 });
             }
+            CoreEvent::RecommendationRejected(track) => {
+                self.show_undo_toast(t("Bu öneri bir daha gösterilmeyecek"), move || {
+                    crate::pages::controller::post_pages(move |p| p.undo_rejection(track));
+                });
+            }
             CoreEvent::Toast(msg) => self.show_toast(t(&msg)),
             CoreEvent::SleepTimerMode {
                 end_of_track,

@@ -512,6 +512,8 @@ pub enum CoreEvent {
         key: String,
         liked: bool,
     },
+    /// A persistent rejection was saved. The UI can now refresh lists and offer undo.
+    RecommendationRejected(Track),
     /// User-visible message (Turkish).
     Toast(String),
     /// Remaining milliseconds, or `None` when no timer is set. For `EndOfTrack`, the remaining

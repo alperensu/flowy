@@ -2880,7 +2880,7 @@ impl Controller {
             eprintln!("[uyarı] flowy-core: öneri engeli kaydedilemedi: {e:#}");
             self.toast("Öneri engeli kaydedilemedi");
         } else {
-            self.toast("Bu öneri bir daha gösterilmeyecek");
+            self.emit(CoreEvent::RecommendationRejected(t));
         }
         self.note_rec_seen(key.clone());
         self.untrack_placed(&key);
