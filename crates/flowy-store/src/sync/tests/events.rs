@@ -1118,9 +1118,6 @@ fn random_listening_clearing_and_clocks_converge() {
                     }
                 }
                 6 if rng.below(3) == 0 => {
-                    // Bütün adımlar aynı saniyede koşar; iki temizleme gerçekte öyle değildir.
-                    pass(&[&hub], 2);
-                    pass(&phones.iter().map(|p| &p.s).collect::<Vec<_>>(), 2);
                     if rng.below(2) == 0 {
                         s.clear_history().unwrap();
                     } else {
