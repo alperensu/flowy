@@ -716,6 +716,7 @@ pub fn run(paths: AndroidPaths) {
     ui.global::<AppState>().set_volume(volume);
     Shell::install(&ui);
     crate::audio_ui::install(&ui);
+    crate::headphones::install(&ui, paths.cache_dir.join("headphones"));
     crate::pulse::install(&ui);
     // Uygulama içi güncelleyici (platform köprüsü yoksa hiçbir şey yapmaz).
     crate::android_platform::set_share_dir(&paths.cache_dir);

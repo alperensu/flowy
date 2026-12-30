@@ -25,6 +25,7 @@ pub mod display_prefs;
 pub mod drag;
 pub mod game;
 pub mod handoff;
+pub mod headphones;
 pub mod i18n;
 pub mod images;
 pub mod lan_live;

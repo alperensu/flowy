@@ -7,6 +7,7 @@ mod auto_lists;
 mod cache;
 mod chords;
 mod downloads;
+mod headphone_index;
 mod history;
 mod home;
 mod images;
@@ -50,6 +51,13 @@ pub use auto_lists::{Excluded, ListenBatch, ListenNote, SNOOZE_SECS, SongHistory
 pub use downloads::{
     Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
     LOCAL_COLLECTION_PREFIX,
+};
+pub use headphone_index::{
+    FetchCondition, FetchOutcome, HttpOpraFetcher, OPRA_AUTHOR, OPRA_CONNECT_TIMEOUT, OPRA_HOST,
+    OPRA_INDEX_FILE, OPRA_INDEX_VERSION, OPRA_MAX_BANDS, OPRA_MAX_UNPACKED_BYTES,
+    OPRA_REFRESH_INTERVAL_SECS, OPRA_TIMEOUT, OPRA_URL, OpraBand, OpraCache, OpraFetcher,
+    OpraFilterKind, OpraIndex, OpraProfile, RefreshOutcome, opra_index_path, parse_opra_jsonl,
+    parse_opra_jsonl_capped,
 };
 pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, artist_match_name,

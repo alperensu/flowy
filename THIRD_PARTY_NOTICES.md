@@ -266,3 +266,18 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
+
+## OPRA headphone EQ database
+
+Flowy does not embed any OPRA data. When the user chooses to download headphone correction
+profiles, Flowy fetches the OPRA database (`https://opra.roonlabs.net/database_v1.jsonl`) and
+indexes parametric EQ profiles authored by `oratory1990`.
+
+- Project: OPRA (Open Parametric Response Archive) by Roon Labs
+  (https://github.com/opra-project/OPRA)
+- Headphone EQ data author used: `oratory1990`
+- License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+  (https://creativecommons.org/licenses/by-sa/4.0/)
+- Usage: Downloaded on user request and cached locally as a filtered index of `oratory1990`
+  parametric profiles; attribution links are displayed as provided by OPRA.
+

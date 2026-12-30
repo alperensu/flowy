@@ -475,10 +475,10 @@ fn the_equalizer_curve_follows_the_output_device_when_enabled() {
     h.send(AppCommand::SetEqPreset("bas".into()));
     next_settings(&ev);
     h.send(AppCommand::SetOutputDevice(Some("bt".into())));
-    h.send(AppCommand::RequestAudioSettings);
     assert_eq!(next_settings(&ev).eq.preset, "bas");
 
     h.send(AppCommand::SetOutputDevice(None));
+    assert_eq!(next_settings(&ev).eq.preset, "bas");
     h.send(AppCommand::SetEqPerDevice(true));
     assert!(next_settings(&ev).eq_per_device);
     // The live curve (bas) belongs to the default output. A new device starts flat…
@@ -509,13 +509,8 @@ fn the_equalizer_curve_follows_the_output_device_when_enabled() {
     wait_saved(&store, |e| e.preset == "rock");
     let (h2, ev2, _sink2) = spawn(&store);
     h2.send(AppCommand::SetOutputDevice(Some("bt".into())));
-    h2.send(AppCommand::RequestAudioSettings);
-    let s = loop {
-        let s = next_settings(&ev2);
-        if s.eq.preset == "rock" {
-            break s;
-        }
-    };
+    let s = next_settings(&ev2);
+    assert_eq!(s.eq.preset, "rock");
     assert!(s.eq_per_device);
     h2.send(AppCommand::SetOutputDevice(None));
     assert_eq!(next_settings(&ev2).eq.preset, "bas");
@@ -602,7 +597,6 @@ fn an_imported_per_device_switch_keeps_the_live_curve_on_the_first_device_change
     let (h, ev, _sink) = spawn(&store);
     h.send(AppCommand::SetOutputDevice(Some("bt".into())));
     h.send(AppCommand::SetOutputDevice(None));
-    h.send(AppCommand::RequestAudioSettings);
     let s = loop {
         let s = next_settings(&ev);
         if s.eq.preset == "rock" {
@@ -631,4 +625,110 @@ fn deleting_a_saved_preset_clears_it_from_stored_device_curves() {
     h.send(AppCommand::SetOutputDevice(None));
     let s = next_settings(&ev);
     assert!(!s.eq.preset.starts_with("user:"), "{}", s.eq.preset);
+}
+
+const HEADPHONE_TXT: &str = "Preamp: -3 dB\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1";
+
+#[test]
+fn headphone_profiles_follow_the_output_independently_of_the_ten_band_curve() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetEqPreset("rock".into()));
+    let initial = next_settings(&ev);
+    h.send(AppCommand::ImportHeadphoneEq {
+        device: initial.headphone_device,
+        text: HEADPHONE_TXT.into(),
+    });
+    let selected = next_settings(&ev);
+    assert!(selected.headphone.enabled);
+    assert_eq!(selected.eq, initial.eq);
+    assert!(!selected.eq_per_device);
+    h.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    let other = next_settings(&ev);
+    assert!(other.headphone.profile.is_none());
+    assert_eq!(other.eq, initial.eq);
+    assert!(matches!(
+        sink.snapshot().last(),
+        Some(PlayerCommand::SetHeadphoneEq(None))
+    ));
+    h.send(AppCommand::SetOutputDevice(None));
+    assert_eq!(next_settings(&ev).headphone, selected.headphone);
+    assert!(matches!(
+        sink.snapshot().last(),
+        Some(PlayerCommand::SetHeadphoneEq(Some(_)))
+    ));
+    h.send(AppCommand::SetHeadphoneEqEnabled(false));
+    let off = next_settings(&ev);
+    assert!(!off.headphone.enabled);
+    assert_eq!(off.headphone.profile, selected.headphone.profile);
+    assert!(matches!(
+        sink.snapshot().last(),
+        Some(PlayerCommand::SetHeadphoneEq(None))
+    ));
+    h.send(AppCommand::SetHeadphoneEqEnabled(true));
+    assert!(next_settings(&ev).headphone.enabled);
+    h.send(AppCommand::RemoveHeadphoneProfile);
+    assert!(next_settings(&ev).headphone.profile.is_none());
+    assert!(matches!(
+        sink.snapshot().last(),
+        Some(PlayerCommand::SetHeadphoneEq(None))
+    ));
+    let book = store
+        .get::<flowy_audio::DeviceEqs>(keys::AUDIO_EQ_DEVICES)
+        .unwrap();
+    assert!(book.headphones.is_empty());
+}
+
+#[test]
+fn headphone_profile_starts_offline_on_the_saved_output() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, _) = spawn(&store);
+    let device = "bt".to_string();
+    h.send(AppCommand::SetOutputDevice(Some(device.clone())));
+    next_settings(&ev);
+    h.send(AppCommand::SelectHeadphoneProfile(
+        flowy_audio::HeadphoneProfile {
+            product: "WH-1000XM5".into(),
+            vendor: "Sony".into(),
+            details: "ANC".into(),
+            params: flowy_audio::parse_parametric_eq_txt(HEADPHONE_TXT).unwrap(),
+            ..Default::default()
+        },
+    ));
+    let selected = next_settings(&ev);
+    store.set(keys::AUDIO_OUTPUT_DEVICE, &device).unwrap();
+    let (restart, ev, sink) = spawn(&store);
+    restart.send(AppCommand::RequestAudioSettings);
+    assert_eq!(next_settings(&ev).headphone, selected.headphone);
+    assert!(
+        sink.snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::SetHeadphoneEq(Some(_))))
+    );
+}
+
+#[test]
+fn bad_or_late_headphone_import_keeps_the_previous_profile() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    let device = flowy_core::device_key(None);
+    h.send(AppCommand::ImportHeadphoneEq {
+        device: device.clone(),
+        text: HEADPHONE_TXT.into(),
+    });
+    let selected = next_settings(&ev);
+    let before = sink.snapshot().len();
+    for (device, text) in [(device, "invalid"), ("bt".into(), HEADPHONE_TXT)] {
+        h.send(AppCommand::ImportHeadphoneEq {
+            device,
+            text: text.into(),
+        });
+        assert!(matches!(
+            ev.recv_timeout(Duration::from_secs(5)),
+            Ok(CoreEvent::Toast(_))
+        ));
+    }
+    h.send(AppCommand::RequestAudioSettings);
+    assert_eq!(next_settings(&ev).headphone, selected.headphone);
+    assert_eq!(sink.snapshot().len(), before);
 }
