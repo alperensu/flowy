@@ -269,7 +269,8 @@ fn made_from_in(conn: &rusqlite::Connection) -> anyhow::Result<String> {
                               || COALESCE(acked_host_seq, '')) FROM lan_outbox
                               WHERE kind IN ('like_set', 'like_unset')), '')
              || '/' || COALESCE((SELECT group_concat(host_id || provider || song_id || hidden)
-                              FROM lan_like_notes), '')",
+                              FROM lan_like_notes), '')
+             || '/' || COALESCE((SELECT group_concat(peer) FROM sync_peer WHERE merged = 1), '')",
         [],
         |r| r.get(0),
     )?)
@@ -365,6 +366,12 @@ fn target_in<'a>(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
+    // Record sync carries the likes of this home: a tap is the phone's own like (`sync`).
+    if let Some((id, _)) = &home
+        && crate::sync::like_records_in(conn, id)?
+    {
+        return Ok(None);
+    }
     let (host, provisional) = match home {
         Some((id, proven)) => (
             hosts

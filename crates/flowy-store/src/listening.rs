@@ -706,13 +706,18 @@ impl Store {
                  DELETE FROM gen_lists; DELETE FROM gen_release_seen;",
             )?;
             crate::auto_lists::bump_history_generation(&tx)?;
-            tx.commit()
+            // As in `clear_history`: the copy made before the first sync goes too.
+            crate::sync::mark_backup_stale_in(&tx)?;
+            tx.commit()?;
+            anyhow::Ok(())
         })();
         conn.pragma_update(None, "secure_delete", secure)?;
         res?;
         // Best effort: no-ops for in-memory or non-WAL / non-incremental databases.
         let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+        drop(conn);
+        self.sync_drop_backup();
         Ok(())
     }
 

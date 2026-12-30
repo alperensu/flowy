@@ -734,6 +734,10 @@ msgid "Bayram parıltısı"
 msgstr "Holiday shimmer"
 
 #: crates/flowy-app/src/lan_live.rs
+msgid "Bazı beğenilerin bilgisayarda yok; ne yapılacağını Cihazlar sayfasında seç"
+msgstr "Some of your liked songs are not on the computer; choose what to do on the Devices page"
+
+#: crates/flowy-app/src/lan_live.rs
 msgid "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalkmış)"
 msgstr "Some changes no longer applied (the song or list was removed)"
 
@@ -933,6 +937,12 @@ msgstr "Too many pending changes; they continue once the computer is reachable"
 msgid "Bekleyen değişiklikleri sil"
 msgstr "Delete pending changes"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bekleyen {n} değişiklik"
+msgid_plural "Bekleyen {n} değişiklik"
+msgstr[0] "{n} change waiting"
+msgstr[1] "{n} changes waiting"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur."
 msgstr "Your token is kept in this computer’s secure storage."
@@ -988,6 +998,10 @@ msgstr "Couldn’t undo the like"
 #: crates/flowy-core/src/controller.rs
 msgid "Beğeni kaydedilemedi"
 msgstr "Couldn’t save the like"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeni sınırı doldu; bazı beğeniler eşitlenmedi"
+msgstr "The limit for liked songs is reached; some likes were not synced"
 
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Beğenilen Spotify şarkıları"
@@ -1061,6 +1075,14 @@ msgstr "Auto-download liked songs"
 msgid "Beğeniler"
 msgstr "Likes"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğeniler ortak"
+msgstr "Liked songs are shared"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Beğenileri koru"
+msgstr "Keep liked songs"
+
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Beğenileri paylaş"
 msgstr "Share likes"
@@ -1070,6 +1092,10 @@ msgid "Beğenilerim ({n} şarkı)"
 msgid_plural "Beğenilerim ({n} şarkı)"
 msgstr[0] "My likes ({n} song)"
 msgstr[1] "My likes ({n} songs)"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Beğenilerin iki cihazda aynı olması için bilgisayardaki Flowy'yi güncelle"
+msgstr "Update Flowy on the computer to keep your liked songs the same on both devices"
 
 #: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
@@ -1094,6 +1120,14 @@ msgstr "The computer doesn’t allow taking over playback."
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Bilgisayar çalmayı yönetmene izin vermiyor."
 msgstr "The computer does not allow you to control playback."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bilgisayara ekle"
+msgstr "Add to computer"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla"
+msgstr "Many liked songs were removed on the computer; review it on the Devices page"
 
 #: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/devices.rs
 msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
@@ -1688,6 +1722,10 @@ msgstr "Not found"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
 msgstr "No match on YouTube Music"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Burada da kaldır"
+msgstr "Remove here too"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -4527,6 +4565,14 @@ msgstr "Save as playlist"
 msgid "Listeyi bul"
 msgstr "Find playlist"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Listeyi gizle"
+msgstr "Hide list"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Listeyi gör"
+msgstr "Show list"
+
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Listeyi kart olarak paylaş"
 msgstr "Share the list as a card"
@@ -5279,6 +5325,10 @@ msgstr "Romantic"
 msgid "Ruh hâline göre"
 msgstr "By mood"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Saat ayarı yanlış görünüyor; iki cihazın tarih ve saatini denetle"
+msgstr "The clock looks wrong; check the date and time on both devices"
+
 #: crates/flowy-app/src/cards/story.rs
 msgid "Sabahçı"
 msgstr "Early Bird"
@@ -5768,6 +5818,12 @@ msgstr "Played again and again in the last two weeks"
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son iki haftada ilk kez dinlediklerin"
 msgstr "First heard in the last two weeks"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Son kaldırılan {n} beğeniyi geri al"
+msgid_plural "Son kaldırılan {n} beğeniyi geri al"
+msgstr[0] "Restore the last {n} removed liked song"
+msgstr[1] "Restore the last {n} removed liked songs"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Son tarama: {when}"
@@ -6341,9 +6397,19 @@ msgstr "Phone edit history"
 msgid "Telefon düzenlemesi öncesi"
 msgstr "Before the phone's edit"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
+msgid_plural "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
+msgstr[0] "{n} song liked on the phone is not liked on the computer"
+msgstr[1] "{n} songs liked on the phone are not liked on the computer"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Telefonda ya da tarayıcıda kod girerek giriş yap"
 msgstr "Sign in by entering a code on your phone or in a browser"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Telefondan kaldır"
+msgstr "Remove from phone"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
@@ -7160,6 +7226,10 @@ msgstr "liked a song"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğeni kaldırdı"
 msgstr "removed a like"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "beğenileri eşitledi"
+msgstr "synced liked songs"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğenilerini taşıdı"
@@ -8948,6 +9018,16 @@ msgstr "Following “{who}”; it appears in the sidebar"
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” takipten çıkarıldı"
 msgstr "“{who}” unfollowed"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” {n} beğeniyi kaldırdı. Burada da kaldırılsın mı?"
+msgid_plural "“{who}” {n} beğeniyi kaldırdı. Burada da kaldırılsın mı?"
+msgstr[0] "“{who}” removed {n} liked song. Remove it here too?"
+msgstr[1] "“{who}” removed {n} liked songs. Remove them here too?"
+
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” çok sayıda beğeniyi kaldırmak istiyor; Cihazlar sayfasında onayla"
+msgstr "“{who}” wants to remove many liked songs; review it on the Devices page"
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"

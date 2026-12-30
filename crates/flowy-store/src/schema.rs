@@ -312,6 +312,9 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     ("lan_devices", "allow_edit", "INTEGER NOT NULL DEFAULT 0"),
     // Persistent phone identity (survives re-pairing); NULL on pairings from older builds.
     ("lan_devices", "client_id", "TEXT"),
+    // 1 when the device may sync this account's records beyond likes (`sync`). Existing pairings
+    // get 0.
+    ("lan_devices", "allow_sync", "INTEGER NOT NULL DEFAULT 0"),
     (
         "lan_host_state",
         "library_seq",
@@ -414,6 +417,8 @@ const ENSURED_INDEXES: &[&str] = &[
 /// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
 /// alter it, never re-create it.
 const ENSURED_TABLES: &[&str] = &[
+    // Record sync (`sync`): only the tables; its triggers come with the first pairing.
+    crate::sync::TABLES,
     // Automatic playlists (`auto_lists.rs`): the 30-day snooze of a song, one snapshot per list
     // and period, and the releases already seen of an artist.
     "CREATE TABLE IF NOT EXISTS rec_blocked_songs (
@@ -652,6 +657,7 @@ const ENSURED_TABLES: &[&str] = &[
         revoked_at INTEGER,
         allow_control INTEGER NOT NULL DEFAULT 0,
         allow_edit INTEGER NOT NULL DEFAULT 0,
+        allow_sync INTEGER NOT NULL DEFAULT 0,
         client_id TEXT
     ) WITHOUT ROWID;",
     // LAN device sync, receiver side: paired hosts, the staged/active mirror of their published
