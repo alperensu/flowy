@@ -705,7 +705,7 @@ fn crop_ytimg_letterbox(url: &str, img: DynamicImage) -> DynamicImage {
     }
     let (w, h) = (img.width(), img.height());
     // Tam 4:3 (480x360) ya da önbellekte küçültülmüş hâli (yuvarlama payı en çok 4).
-    if w < 32 || (4 * h as i64 - 3 * w as i64).abs() > 4 {
+    if w < 16 || (4 * h as i64 - 3 * w as i64).abs() > 4 {
         return img;
     }
     let content_h = ((w as u64 * 9 + 8) / 16) as u32;
