@@ -438,6 +438,8 @@ fn visual_pack_screens() {
     d.set_tracks(model(sample_rows()));
     d.set_selected(model(vec![false; 8]));
     ui.set_scene(0);
+    // Tablo başlığı olan liste Klasik dışındaki temalarda; Klasik listesi `plakci_shots` içinde.
+    ui.global::<Theme>().set_kind(1);
     for width in [536u32, 760, 1012, 1652] {
         window.set_size(PhysicalSize::new(width, 900));
         render(&window, width, 900, "");
@@ -510,6 +512,7 @@ fn visual_pack_screens() {
             );
         }
     }
+    ui.global::<Theme>().set_kind(0);
 
     // --- 1: sanatçı sayfası (çipler alttaki "Dinlenme" bölümünde; sayfaya sığar, üst üste binmez) ---
     d.set_kind("artist".into());

@@ -19,10 +19,10 @@ fn theme_lite_follows_light_mode_setting() {
 #[test]
 fn window_sized_glow_and_cover_layers_are_not_built_in_light_mode() {
     // Pencere boyunda radyal degrade ve kapak katmanları yalnız normal modda kurulur.
-    assert!(BACKGROUND.contains("if (Theme.kind == 0 || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle"));
+    assert!(BACKGROUND.contains("if ((Theme.kind == 0 && Settings.cover-blur) || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle"));
     assert_eq!(
         BACKGROUND
-            .matches("if Theme.kind == 0 && !Theme.lite && Settings.ambient-background: Rectangle")
+            .matches("if Theme.kind == 0 && Settings.cover-blur && !Theme.lite && Settings.ambient-background: Rectangle")
             .count(),
         1
     );

@@ -76,6 +76,8 @@ export component ActionButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> enabled: true;
     in property <bool> active: false;
+    // Kutusuz: zemin yalnız üstüne gelince belirir.
+    in property <bool> bare: false;
     // >= 0: simge yerine ilerleme halkası (0 = belirsiz dönüş). İndir düğmesi kullanır.
     in property <float> ring: -1;
     // Son tetikleme klavyeden (Enter) mi geldi? Açılan menü odağı klavyeyle sürdürsün diye.
@@ -87,8 +89,8 @@ export component ActionButton inherits Rectangle {
     height: 36px;
     min-width: row.preferred-width;
     border-radius: Theme.button-radius(self.height);
-    background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
-    border-width: root.primary ? 0px : Theme.border-w;
+    background: !root.enabled ? (root.bare ? transparent : Theme.text.with-alpha(0.031)) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : root.bare ? transparent : Theme.text.with-alpha(0.039)));
+    border-width: root.primary || Theme.kind == 0 ? 0px : Theme.border-w;
     border-color: Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
     animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -113,7 +115,7 @@ export component ActionButton inherits Rectangle {
                 source: root.icon;
                 width: 18px;
                 height: 18px;
-                colorize: root.primary ? Theme.bg : (root.active ? Theme.accent-label : Theme.text);
+                colorize: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.bg) : (root.active && Theme.kind != 0 ? Theme.accent-label : Theme.text);
                 opacity: root.ring < 0 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 animate colorize, opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -131,7 +133,7 @@ export component ActionButton inherits Rectangle {
             text: root.text;
             font-size: Theme.fs-13;
             font-weight: Theme.w-strong;
-            color: root.primary ? Theme.bg : Theme.text;
+            color: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.bg) : Theme.text;
             animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
             overflow: elide;
@@ -159,6 +161,7 @@ export component ActionButton inherits Rectangle {
 
 // Filtre/sekme çipi.
 export component Chip inherits Rectangle {
+    in property <bool> space-activates;
     in property <string> text;
     in property <bool> selected;
     callback clicked;
@@ -221,6 +224,7 @@ export component Chip inherits Rectangle {
 
     KeyFocus {
         radius: root.height / 2;
+        space-activates: root.space-activates;
         activate => { root.clicked(); }
     }
 }
@@ -550,33 +554,79 @@ export component ShelfView inherits VerticalLayout {
     in property <[CardItem]> items;
     // Kapağın üstünde duran ‹ › düğmeleri; dokunmayla kayan yerde kapatılabilir.
     in property <bool> arrows: true;
+    in property <bool> plain;
+    property <int> selected;
+    property <int> columns: clamp(floor((root.width + 20px) / 160px), 2, 9);
+    property <length> gap: !root.plain ? 8px : Phone.active ? 16px : 20px;
+    property <length> tile: !root.plain ? 168px : Phone.active ? clamp((root.width - 48px) / 2, 140px, 180px) : (root.width + root.gap) / root.columns - root.gap;
+    property <length> stride: root.tile + root.gap;
+    changed items => { root.selected = 0; }
+    function step(d: int) {
+        root.selected = clamp(root.selected + d, 0, root.items.length - 1);
+        let offset = clamp(-shelf.content-x, (root.selected + 1) * root.stride - root.gap - shelf.width, root.selected * root.stride);
+        shelf.scroll-to({ x: max(0px, offset), y: 0px }, ScrollBehavior.instant);
+    }
     spacing: Theme.sp-8;
 
+    HorizontalLayout {
     SectionTitle {
         text: root.title;
     }
+    if root.plain && root.arrows && !Phone.active: IconButton {
+        icon: @image-url("../icons/chevron-left.svg");
+        enabled: frame.more-left;
+        tab-stop: false;
+        label: @tr("Rafı sola kaydır");
+        clicked => { shelf.scroll-to({ x: max(0px, -shelf.content-x - frame.page), y: 0px }, ScrollBehavior.smooth); }
+    }
+    if root.plain && root.arrows && !Phone.active: IconButton {
+        icon: @image-url("../icons/chevron-right.svg");
+        enabled: frame.more-right;
+        tab-stop: false;
+        label: @tr("Rafı sağa kaydır");
+        clicked => { shelf.scroll-to({ x: min(shelf.content-width - shelf.width, -shelf.content-x + frame.page), y: 0px }, ScrollBehavior.smooth); }
+    }
+    }
     frame := Rectangle {
-        height: 220px;
+        height: root.tile + (root.plain ? 56px : 52px);
+        KeyFocus {
+            enabled: root.plain && !Phone.active && root.items.length > 0;
+            activate => { Pages.open-card(root.items[root.selected]); }
+            other(e) => {
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                    root.step(e.text == Key.LeftArrow ? -1 : 1);
+                    return accept;
+                }
+                if e.text == Key.Return && e.modifiers.control {
+                    Pages.play-card(root.items[root.selected]);
+                    return accept;
+                }
+                reject
+            }
+        }
         property <bool> more-right: shelf.content-x > shelf.width - shelf.content-width + 1px;
         property <bool> more-left: shelf.content-x < -1px;
         // Bir sayfa kaydırma: görünür kart sayısı kadar (en az bir kart).
-        property <length> page: max(176px, floor(shelf.width / 176px) * 176px);
+        property <length> page: max(root.stride, floor(shelf.width / root.stride) * root.stride);
 
         shelf := Flickable {
             width: 100%;
             height: 100%;
-            content-width: max(self.width, root.items.length * 176px);
+            content-width: max(self.width, root.items.length * root.stride - root.gap);
             interactive: true;
             // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek, dokunma ve ‹ › düğmeleri kaydırır).
             mouse-drag-pan-enabled: false;
             HorizontalLayout {
-                spacing: 8px;
+                spacing: root.gap;
                 alignment: start;
                 for it[i] in root.items: ArtCard {
                     item: it;
+                    width: root.tile;
+                    plain: root.plain;
+                    shelf-keyboard: root.plain;
                     order: i;
-                    near: i * 176px + shelf.content-x < 2 * shelf.width
-                        && (i + 1) * 176px + shelf.content-x > 0 - shelf.width;
+                    near: i * root.stride + shelf.content-x < 2 * shelf.width
+                        && (i + 1) * root.stride + shelf.content-x > 0 - shelf.width;
                 }
             }
         }
@@ -587,7 +637,7 @@ export component ShelfView inherits VerticalLayout {
             width: 56px;
             height: 100%;
             background: @linear-gradient(90deg, transparent 0%, Theme.bg.with-alpha(0.60) 100%);
-            opacity: frame.more-right ? 1 : 0;
+            opacity: frame.more-right && !root.plain ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
@@ -596,13 +646,13 @@ export component ShelfView inherits VerticalLayout {
             width: 32px;
             height: 100%;
             background: @linear-gradient(90deg, Theme.bg.with-alpha(0.50) 0%, transparent 100%);
-            opacity: frame.more-left ? 1 : 0;
+            opacity: frame.more-left && !root.plain ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
-        if root.arrows: Rectangle {
+        if root.arrows && !root.plain: Rectangle {
             x: 4px;
             y: 76px;
             width: 32px;
@@ -611,7 +661,7 @@ export component ShelfView inherits VerticalLayout {
             background: Theme.popup;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            opacity: frame.more-left ? 1 : 0;
+            opacity: frame.more-left && !root.plain ? 1 : 0;
             visible: self.opacity > 0.01;
             transform-scale: Animations.jelly ? (frame.more-left ? 1.0 : 0.85) : 1.0;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
@@ -632,7 +682,7 @@ export component ShelfView inherits VerticalLayout {
                 }
             }
         }
-        if root.arrows: Rectangle {
+        if root.arrows && !root.plain: Rectangle {
             x: parent.width - self.width - 4px;
             y: 76px;
             width: 32px;
@@ -641,7 +691,7 @@ export component ShelfView inherits VerticalLayout {
             background: Theme.popup;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            opacity: frame.more-right ? 1 : 0;
+            opacity: frame.more-right && !root.plain ? 1 : 0;
             visible: self.opacity > 0.01;
             transform-scale: Animations.jelly ? (frame.more-right ? 1.0 : 0.85) : 1.0;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
@@ -871,6 +921,9 @@ component TrackRowBody inherits Rectangle {
     in property <bool> selected;
     property <bool> phone-detail: Phone.active && root.list == "detail";
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
+    // Klasik telefon listesi: süre ve ekleme sütunu çizilmez; tek işaret (çalan ya da beğenilen) ve ⋯.
+    property <bool> lean: root.phone-detail && Theme.kind == 0;
+    property <bool> wide-klasik: !Phone.active && Theme.kind == 0;
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
     function take-focus() {
@@ -882,7 +935,7 @@ component TrackRowBody inherits Rectangle {
     // Satır TouchArea'sı içerikleri kapsar: alt düğmelerin üzerindeyken de üzerine gelinmiş sayılır.
     property <bool> hot: ta.has-hover;
 
-    height: root.phone-detail && Theme.kind == 0 ? 68px : Theme.row-h;
+    height: Theme.row-h;
     border-radius: Theme.kind == 0 ? Theme.r-cover-s + 2px : Theme.r-row;
     // İlk 8 satır kademeli girer.
     property <bool> entered: root.index >= 8 || Motion.list == 0ms;
@@ -1028,7 +1081,7 @@ component TrackRowBody inherits Rectangle {
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         y: root.entry-offset;
-        padding-left: Phone.active ? Theme.sp-12 : Theme.sp-8;
+        padding-left: Phone.active || Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
         padding-right: Phone.active ? Theme.sp-4 : Theme.sp-12;
         spacing: Phone.active ? Theme.sp-8 : Theme.sp-12;
 
@@ -1072,8 +1125,8 @@ component TrackRowBody inherits Rectangle {
         }
 
         if root.show-art: Rectangle {
-            width: root.phone-detail ? 54px : 36px;
-            height: root.phone-detail ? 54px : 36px;
+            width: root.lean ? 44px : root.phone-detail ? 54px : root.wide-klasik ? 40px : 36px;
+            height: self.width;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.corner(6px);
             clip: !Theme.lite;
@@ -1110,8 +1163,8 @@ component TrackRowBody inherits Rectangle {
                 spacing: Theme.sp-4;
                 Text {
                     text: root.track.title;
-                    font-size: root.phone-detail ? Theme.fs-15 : Theme.fs-13;
-                    font-weight: root.playing ? Theme.w-strong : Theme.w-text;
+                    font-size: root.phone-detail || root.wide-klasik ? Theme.fs-15 : Theme.fs-13;
+                    font-weight: root.lean || root.wide-klasik ? 600 : root.playing ? Theme.w-strong : Theme.w-text;
                     color: root.playing ? Theme.row-active-text : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
@@ -1282,15 +1335,23 @@ component TrackRowBody inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
-                colorize: root.active-row ? root.colors.normal : Theme.danger;
+                colorize: root.active-row || Theme.kind == 0 ? root.colors.normal : Theme.danger;
                 opacity: root.track.dl == 4 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             }
         }
 
+        if root.lean && root.playing: VerticalLayout {
+            alignment: center;
+            EqBars {
+                tint: Theme.accent;
+                active: AppState.now.playing;
+            }
+        }
         heart-slot := Rectangle {
-            width: root.phone-detail ? 48px : 32px;
+            width: root.lean ? (root.track.liked && !root.playing ? 32px : 0px) : root.phone-detail ? 48px : 32px;
+            visible: !root.lean || (root.track.liked && !root.playing);
             property <bool> popping: false;
             property <float> p: 0;
             transform-scale: Animations.jelly ? 1 + 0.30 * sin(self.p * 180deg) : 1.0;
@@ -1319,8 +1380,9 @@ component TrackRowBody inherits Rectangle {
                 // çalma listesi" sayfasını açar, onay işaretine dokunmak sayfayı yeniden açar.
                 if Phone.active: SaveButton {
                     colors: root.colors;
-                    size: root.phone-detail ? 48px : 44px;
-                    icon-size: 24px;
+                    heart: root.lean;
+                    size: root.lean ? 32px : root.phone-detail ? 48px : 44px;
+                    icon-size: root.lean ? 18px : 24px;
                     saved: root.track.liked;
                     changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
@@ -1332,6 +1394,7 @@ component TrackRowBody inherits Rectangle {
                 }
                 if !Phone.active: SaveButton {
                     colors: root.colors;
+                    heart: Theme.kind == 0;
                     size: 32px;
                     icon-size: 20px;
                     saved: root.track.liked;
@@ -1350,7 +1413,7 @@ component TrackRowBody inherits Rectangle {
             }
         }
 
-        Text {
+        if !root.lean: Text {
             width: Phone.active ? 40px : 44px;
             text: root.track.duration;
             font-size: Theme.fs-12;
@@ -1506,7 +1569,7 @@ export component TrackTableRow inherits Rectangle {
     in property <length> clip-top: -100000px;
     in property <length> clip-bottom: 100000px;
     property <bool> moving: Drag.moving(root.list, root.index, root.selected);
-    height: Phone.active && root.list == "detail" && Theme.kind == 0 ? 68px : Theme.row-h + Theme.row-gap;
+    height: Theme.row-h + Theme.row-gap;
 
     if root.reorderable && Drag.shifted(root.list, root.index) && Drag.gap == root.index: DropLine {
         x: Theme.sp-8;
@@ -1615,5 +1678,50 @@ export component TextField inherits Rectangle {
         accessible-label: root.placeholder;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
+    }
+}
+
+// Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
+// Klasik eylem satırının sağındaki sıralama: kutusuz ad ve aşağı ok.
+export component SortButton inherits Rectangle {
+    in property <string> text;
+    // Ekran okuyucuya yön de söylenir; görünen yazı yalnız sıralamanın adıdır.
+    in property <string> label: root.text;
+    callback clicked;
+    width: row.preferred-width;
+    height: 40px;
+    border-radius: Theme.button-radius(self.height);
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-8;
+        spacing: Theme.sp-4;
+        Text {
+            text: root.text;
+            font-size: Theme.fs-13;
+            font-weight: Theme.w-strong;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: @image-url("../icons/chevron-down.svg");
+                colorize: Theme.text-2;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 8px;
+        activate => { root.clicked(); }
     }
 }

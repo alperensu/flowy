@@ -1,0 +1,331 @@
+import { Drag } from "../../components/drag.slint";
+import { Theme, Phone, Settings } from "../../theme.slint";
+import { AppState, CardItem, Pages, Page, Shelf } from "../../state.slint";
+import { ArtCard, ActionButton, SectionTitle, ShelfView, EqBars } from "../../components/page_parts.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { IconButton } from "../../components/buttons.slint";
+
+component FeatureRow inherits Rectangle {
+    in property <CardItem> item;
+    in property <bool> focused;
+    property <bool> playing: AppState.now.playing && (root.item.kind == "track" ? root.item.id == Pages.playing-key :
+        Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id));
+    height: 52px;
+    border-radius: Theme.r-row;
+    background: root.focused || ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + root.item.subtitle;
+    accessible-action-default => { Pages.open-card(root.item); }
+    init => { root.want(); }
+    changed item => { root.want(); }
+    function want() {
+        if root.item.art.width == 0 && root.item.art-url != "" { Pages.want-art(root.item.art-url, 160); }
+    }
+    HorizontalLayout {
+        padding-right: 8px;
+        spacing: 12px;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: root.item.round ? 24px : Theme.r-cover-s;
+            clip: true;
+            background: Theme.surface;
+            Image {
+                width: 100%; height: 100%;
+                source: root.item.art;
+                image-fit: ImageFit.cover;
+            }
+            if root.item.art.width == 0: Image {
+                width: 20px; height: 20px;
+                source: @image-url("../../icons/music-2.svg");
+                colorize: Theme.text-2;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                font-size: Theme.fs-15;
+                font-weight: 600;
+                color: root.playing ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.subtitle;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        if root.playing: VerticalLayout {
+            alignment: center;
+            EqBars { tint: Theme.accent; active: true; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { Pages.open-card(root.item); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Pages.card-menu(root.item, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if !Phone.active && e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                Drag.arm-card(root.item);
+            }
+        }
+    }
+}
+
+export component HomeFeature inherits Rectangle {
+    in property <Shelf> shelf;
+    property <bool> phone: Phone.active && !Phone.landscape;
+    property <bool> stacked: !root.phone && root.width < 720px;
+    property <int> count: min(max(0, root.shelf.items.length - 1), root.width < 960px && !root.phone ? 3 : 5);
+    property <length> side: root.phone ? clamp((root.width - 16px) / 2, 140px, 180px) : root.width < 960px ? 208px : 256px;
+    property <length> head: root.phone ? 44px : 40px;
+    property <int> quick-count: root.phone ? min(6, AppState.library.length) : 0;
+    property <length> quick-height: root.quick-count > 0 ? 16px + ceil(root.quick-count / 2) * 56px : 0px;
+    property <length> row-w: root.stacked || root.phone ? root.width : root.width * 0.39;
+    property <length> body-w: root.stacked || root.phone || root.count == 0 ? root.width : root.width - root.row-w - 24px;
+    property <length> text-w: root.body-w - root.side - (root.phone ? 16px : 28px);
+    // Ad en çok iki satır: satır sayısı tek satırlık doğal genişlikten, boy gerçek satır boyundan.
+    property <length> title-base: root.text-w < 270px ? 32px * Settings.text-scale : Theme.fs-40;
+    // Uzun ad iki satıra sığmayacaksa bir boy küçülür, ancak ondan sonra kısaltılır.
+    property <length> title-size: root.phone ? Theme.fs-24
+        : wide-probe.preferred-width * (root.title-base / Theme.fs-40) > root.text-w * 1.42 ? root.title-base * 0.72 : root.title-base;
+    property <length> title-height: (title-probe.preferred-width > root.text-w ? 2 : 1) * title-probe.preferred-height;
+    property <length> button-height: root.phone ? 48px : 40px;
+    property <length> body-h: max(root.side, info.preferred-height);
+    property <int> selected;
+    property <bool> expanded;
+    property <CardItem> first: root.shelf.items[0];
+    property <bool> playable: root.first.kind == "track" || root.first.kind == "album" || root.first.kind == "playlist" || root.first.kind == "local" || root.first.kind == "liked";
+    property <bool> playing: AppState.now.playing && (root.first.kind == "track" ? root.first.id == Pages.playing-key :
+        Pages.playing-card-kind == root.first.kind && (root.first.kind == "liked" || Pages.playing-card-id == root.first.id));
+    height: root.head + root.body-h + root.quick-height + (root.stacked && root.count > 0 ? 16px + root.count * 52px : 0px)
+        + (root.expanded ? more.preferred-height + 12px : 0px);
+    changed shelf => { root.selected = 0; root.expanded = false; }
+
+    if root.phone: Image {
+        x: 0px; y: 4px;
+        height: 28px; width: 92px;
+        source: Theme.light ? @image-url("../../brand/flowy-lockup-mark-light.svg") : @image-url("../../brand/flowy-lockup-mark.svg");
+    }
+    if root.phone: Image {
+        x: 0px; y: 4px;
+        height: 28px; width: 92px;
+        source: @image-url("../../brand/flowy-lockup-word.svg");
+        colorize: Theme.text;
+    }
+    if root.phone: IconButton {
+        x: root.width - 48px; y: -6px;
+        size: 48px; icon-size: 22px;
+        icon: @image-url("../../icons/history.svg");
+        label: @tr("İstatistikler");
+        clicked => { AppState.navigate(Page.statistics, ""); }
+    }
+    // Telefon: ilk rafın kalanı "Tekrar dinle" başlığından açılır.
+    if root.phone && root.shelf.items.length > 1: more-link := Rectangle {
+        x: root.width - 52px - self.width; y: -6px;
+        width: min(root.width - 160px, more-text.preferred-width + 32px);
+        height: 48px;
+        border-radius: Theme.r-row;
+        background: more-ta.pressed ? Theme.pressed : transparent;
+        accessible-role: button;
+        accessible-label: root.shelf.title;
+        accessible-checkable: true;
+        accessible-checked: root.expanded;
+        accessible-action-default => { root.expanded = !root.expanded; }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 2px;
+            more-text := Text {
+                text: root.shelf.title;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: Theme.text-2;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 16px; height: 16px;
+                    source: @image-url("../../icons/chevron-right.svg");
+                    colorize: Theme.text-2;
+                    transform-rotation: root.expanded ? 90deg : 0deg;
+                }
+            }
+        }
+        more-ta := TouchArea { clicked => { root.expanded = !root.expanded; } }
+    }
+    if !root.phone: SectionTitle {
+        x: 0px; y: 0px; width: root.width;
+        text: root.shelf.title;
+        accessible-role: button;
+        accessible-label: root.shelf.title;
+        accessible-action-default => { root.expanded = !root.expanded; }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.expanded = !root.expanded; }
+        }
+    }
+    ArtCard {
+        x: 0px; y: root.head;
+        width: root.side; height: root.side;
+        item: root.first;
+        plain: true;
+        cover-only: true;
+        shelf-keyboard: true;
+    }
+    wide-probe := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.first.title;
+        font-weight: 700;
+        font-size: Theme.fs-40;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
+    title-probe := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.first.title;
+        font-weight: 700;
+        font-size: root.title-size;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
+    info := VerticalLayout {
+        x: root.side + (root.phone ? 16px : 28px);
+        y: root.head + root.body-h - self.preferred-height;
+        width: max(0px, root.text-w);
+        height: self.preferred-height;
+        spacing: 4px;
+        Text {
+            text: root.first.title;
+            font-weight: 700;
+            font-size: root.title-size;
+            color: Theme.text;
+            wrap: word-wrap;
+            overflow: elide;
+            height: root.title-height;
+        }
+        Text {
+            text: root.first.subtitle;
+            color: Theme.text-2;
+            font-size: Theme.fs-15;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            padding-top: root.phone ? 6px : 12px;
+            spacing: 4px;
+            alignment: start;
+            if root.playable: VerticalLayout {
+                alignment: center;
+                ActionButton {
+                    primary: true;
+                    active: root.playing;
+                    height: 40px;
+                    icon: root.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                    text: root.playing ? @tr("Duraklat") : @tr("Çal");
+                    clicked => { Pages.play-card(root.first); }
+                }
+            }
+            if root.playable: IconButton {
+                size: root.phone ? 48px : 36px;
+                icon: @image-url("../../icons/shuffle.svg");
+                label: @tr("Karıştırarak çal");
+                clicked => { Pages.shuffle-card(root.first); }
+            }
+            if !root.phone || !root.playable: IconButton {
+                size: root.phone ? 48px : 36px;
+                icon: @image-url("../../icons/ellipsis.svg");
+                label: @tr("Diğer seçenekler");
+                clicked => { Pages.card-menu(root.first, self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+    }
+    for item[i] in AppState.library: shortcut := Rectangle {
+        visible: i < root.quick-count;
+        x: mod(i, 2) * (root.width + 16px) / 2;
+        y: root.head + root.body-h + 16px + floor(i / 2) * 56px;
+        width: (root.width - 16px) / 2;
+        height: 48px;
+        property <bool> playing: AppState.now.playing && ((item.kind == "playlist" && Pages.playing-card-kind == "local" && Pages.playing-card-id == item.menu-id)
+            || (item.kind == "liked" && Pages.playing-card-kind == "liked"));
+        accessible-role: button;
+        accessible-label: item.title + ", " + item.subtitle;
+        accessible-action-default => { self.open(); }
+        function open() {
+            AppState.navigate(item.kind == "artist" ? Page.artist : item.kind == "album" ? Page.album : Page.playlist, item.id);
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                clip: true;
+                border-radius: item.kind == "artist" ? 22px : Theme.r-cover-s;
+                Image {
+                    source: item.art.width > 0 ? item.art : item.kind == "liked" ? @image-url("../../icons/heart-fill.svg") : @image-url("../../icons/music-2.svg");
+                    width: item.art.width > 0 ? 44px : 22px;
+                    height: self.width;
+                    image-fit: ImageFit.cover;
+                    colorize: item.art.width > 0 ? transparent : Theme.text;
+                }
+            }
+            Text {
+                text: item.title;
+                font-size: Theme.fs-13;
+                color: shortcut.playing ? Theme.accent : Theme.text;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if shortcut.playing: VerticalLayout {
+                alignment: center;
+                EqBars { tint: Theme.accent; active: true; }
+            }
+        }
+        TouchArea { clicked => { parent.open(); } }
+    }
+    for it[i] in root.shelf.items: FeatureRow {
+        visible: !root.phone && i > 0 && i <= root.count;
+        x: root.stacked ? 0px : root.width - root.row-w;
+        y: root.head + (root.stacked ? root.body-h + 16px : 0px) + (i - 1) * 52px;
+        width: root.row-w;
+        item: it;
+        focused: keys.has-focus && root.selected == i;
+    }
+    more := ShelfView {
+        x: 0px;
+        y: root.height - self.preferred-height;
+        width: root.width;
+        height: self.preferred-height;
+        visible: root.expanded;
+        title: root.shelf.title;
+        items: root.shelf.items;
+        plain: true;
+    }
+    keys := KeyFocus {
+        enabled: !root.phone;
+        activate => { Pages.open-card(root.shelf.items[root.selected]); }
+        other(e) => {
+            if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                root.selected = clamp(root.selected + (e.text == Key.LeftArrow || e.text == Key.UpArrow ? -1 : 1), 0, root.count);
+                return accept;
+            }
+            if e.text == Key.Return && e.modifiers.control {
+                Pages.play-card(root.shelf.items[root.selected]);
+                return accept;
+            }
+            reject
+        }
+    }
+}

@@ -440,6 +440,10 @@ impl Sahne {
 
 #[test]
 fn plakci_shots() {
+    if std::env::var_os("FLOWY_KLASIK_SADE_DIR").is_some() {
+        klasik_shots();
+        return;
+    }
     let yuzey = Rc::new(OnceCell::new());
     slint::platform::set_platform(Box::new(Zemin(yuzey.clone()))).expect("platform");
     let ui = AppWindow::new().expect("pencere");
@@ -525,6 +529,308 @@ fn plakci_shots() {
     serit_siniri(&s);
     telefon(&mut s);
     assert!(s.adet > 0, "hiç görüntü çizilmedi");
+}
+
+fn klasik_shots() {
+    let yuzey = Rc::new(OnceCell::new());
+    slint::platform::set_platform(Box::new(Zemin(yuzey.clone()))).expect("platform");
+    let ui = AppWindow::new().expect("pencere");
+    slint::select_bundled_translation("tr").expect("Türkçe");
+    let ayar = ui.global::<Settings>();
+    ayar.set_motion_level(0);
+    ayar.set_titlebar(true);
+    ui.global::<UpdateState>().set_banner(false);
+    let app = ui.global::<AppState>();
+    app.set_core_ready(true);
+    ui.show().expect("göster");
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let dizin = std::env::var_os("FLOWY_KLASIK_SADE_DIR").map(PathBuf::from);
+    if let Some(d) = &dizin {
+        std::fs::create_dir_all(d).expect("dizin");
+        std::fs::write(
+            d.join("ORNEK-VERI.txt"),
+            "Adlar, sayılar, kapaklar ve sözler örnektir.",
+        )
+        .unwrap();
+    }
+    let mut s = Sahne {
+        yuzey: yuzey.get().unwrap().clone(),
+        ui: ui.clone_strong(),
+        dizin,
+        suz: None,
+        adet: 0,
+    };
+    app.set_library(model(raf(16)));
+    app.set_library_pinned(2);
+    app.set_library_fixed(1);
+    let ev = ui.global::<HomeState>();
+    ev.set_status(1);
+    let raflar = |n| {
+        model(vec![
+            Shelf {
+                title: "Tekrar dinle".into(),
+                items: kartlar(n, true),
+            },
+            Shelf {
+                title: "Sana özel".into(),
+                items: kartlar(12, true),
+            },
+            Shelf {
+                title: "Yeni çıkanlar".into(),
+                items: kartlar(9, true),
+            },
+        ])
+    };
+    ev.set_shelves(raflar(12));
+    let pages = ui.global::<Pages>();
+    pages.set_playing_key("ornek0".into());
+    pages.set_playing_card_kind("local".into());
+    pages.set_playing_card_id("Gece yolu".into());
+    let theme = ui.global::<Theme>();
+    theme.set_classic_dark_board(slint::Color::from_rgb_u8(42, 55, 132));
+    theme.set_classic_light_board(slint::Color::from_rgb_u8(244, 217, 204));
+    s.calan(0);
+    s.liste("Gece yolu");
+    let d = ui.global::<DetailState>();
+    d.set_dl_label("İndir".into());
+    let now = ui.global::<NowState>();
+    now.set_chords_enabled(true);
+    now.set_reading_available(true);
+    s.sayfa(Page::Home);
+    s.cek("masa-ana", 1280, 800);
+    let denetle = |s: &Sahne, adlar: &[&str]| {
+        for ad in adlar {
+            assert!(s.var(ad), "denetim yok: {ad}");
+        }
+    };
+    denetle(
+        &s,
+        &[
+            "Ana sayfa",
+            "Ara",
+            "Kütüphane",
+            "Ayarlar",
+            "İstatistikler",
+            "Geri bildirim gönder",
+            "Kitaplığı filtrele",
+            "Oluştur",
+            "Tekrar dinle",
+            "Belki Alışman Lazım",
+            "Karıştırarak çal",
+            "Önceki",
+            "Duraklat",
+            "Sonraki",
+            "Tekrarla",
+            "Şarkı konumu",
+            "Sözler",
+            "Şarkı seçenekleri",
+            "Cihazlar",
+            "Sıradakiler",
+            "Sesi kapat",
+            "Ses",
+            "Çalma araçları",
+        ],
+    );
+    let sheet = ui.global::<flowy_app::OptionSheet>();
+    s.bas("Oluştur");
+    assert_eq!(sheet.get_owner(), "sidebar-create");
+    assert_eq!(
+        sheet
+            .get_options()
+            .iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>(),
+        ["Yeni liste", "Yeni klasör", "Liste aktar"]
+    );
+    sheet.set_open(false);
+    for (w, h) in [(1920, 1080), (1100, 800), (900, 720), (640, 600)] {
+        s.cek(&format!("masa-ana-{w}"), w, h);
+    }
+    ayar.set_text_scale(1.2);
+    s.cek("masa-ana-120", 1280, 800);
+    ayar.set_text_scale(1.0);
+    for lang in ["de", "ru", "ja"] {
+        slint::select_bundled_translation(lang).unwrap();
+        s.cek(&format!("dil-{lang}-ana"), 1280, 800);
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("dil-{lang}-liste"), 1280, 800);
+        s.sayfa(Page::Home);
+    }
+    slint::select_bundled_translation("tr").unwrap();
+    ev.set_shelves(raflar(1));
+    s.cek("masa-tek", 1280, 800);
+    ev.set_status(3);
+    s.cek("masa-bos", 1280, 800);
+    ev.set_status(2);
+    s.cek("masa-hata", 1280, 800);
+    denetle(&s, &["Yeniden dene", "Kitaplığın"]);
+    ev.set_status(1);
+    ev.set_shelves(raflar(12));
+    pages.set_offline(true);
+    s.cek("masa-cevrimdisi", 1280, 800);
+    denetle(&s, &["Bağlantı bekleniyor"]);
+    pages.set_offline(false);
+    app.set_sleep_active(true);
+    app.set_sleep_text("24 dk".into());
+    s.bas("Çalma araçları");
+    s.cek("masa-araclar", 1280, 800);
+    denetle(
+        &s,
+        &[
+            "Çalma hızı",
+            "Ton (yarım ton)",
+            "Ses efekti",
+            "A-B döngü",
+            "Ekolayzer ayarları",
+            "Uyku zamanlayıcısı 24 dk",
+            "Şimdi çalan paneli",
+            "Mini oynatıcı",
+            "Hız ve tonu sıfırla",
+        ],
+    );
+    // Geniş çubukta Sözler ve Cihazlar çubuktadır; panel onları yinelemez.
+    assert!(!s.var("A noktası"));
+    s.bas("Ses efekti");
+    denetle(&s, &["Su altı", "Koro"]);
+    s.cek("masa-araclar-efekt", 1280, 800);
+    s.bas("A-B döngü");
+    denetle(&s, &["A noktası", "B noktası"]);
+    s.bas("Seçenekler");
+    denetle(
+        &s,
+        &[
+            "Yavaş + reverb",
+            "Hızlı",
+            "Ton korunsun",
+            "Hızı ve efekti hatırla",
+        ],
+    );
+    s.cek("masa-araclar-secenek", 1280, 800);
+    // Dar çubukta yeri kalmayanlar panelde durur.
+    s.cek("masa-araclar-640", 640, 600);
+    denetle(&s, &["Sözler", "Cihazlar", "Şarkı seçenekleri"]);
+    s.tus(Key::Escape);
+    assert!(!ui.global::<flowy_app::AudioState>().get_tune_open());
+    app.set_sleep_active(false);
+    for light in [false, true] {
+        ayar.set_light_theme(light);
+        let ek = if light { "-acik" } else { "" };
+        s.sayfa(Page::Home);
+        if light {
+            s.cek(&format!("masa-ana{ek}"), 1280, 800);
+        }
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("masa-liste{ek}"), 1280, 800);
+        denetle(
+            &s,
+            &[
+                "Sırala: Eklenme tarihi ↑",
+                "Listede ara",
+                "Diğer seçenekler",
+                "Karıştırarak çal",
+                "İndir",
+                "Sabitlemeyi kaldır",
+                "Paylaş",
+            ],
+        );
+        s.bas("Sırala: Eklenme tarihi ↑");
+        assert_eq!(sheet.get_owner(), "detail-sort");
+        assert_eq!(sheet.get_split(), 5);
+        sheet.set_open(false);
+        s.bas("Diğer seçenekler");
+        assert_eq!(sheet.get_owner(), "classic-list");
+        for label in [
+            "Yinelenenleri bul",
+            "Listeyi zenginleştir",
+            "Çalma listesini dışa aktar",
+            "Ekle",
+            "Düzenle",
+            "Yeniden adlandır",
+        ] {
+            assert!(sheet.get_options().iter().any(|x| x.as_str() == label));
+        }
+        sheet.set_open(false);
+        s.sayfa(Page::NowPlaying);
+        s.cek(&format!("masa-calan{ek}"), 1280, 800);
+        denetle(
+            &s,
+            &[
+                "Paylaş",
+                "Söz kartı",
+                "Tam ekran sözler",
+                "Sözleri 0,1 saniye öne al",
+                "Sözleri 0,1 saniye geciktir",
+                "Enstrüman",
+                "Okunuş",
+            ],
+        );
+    }
+    ayar.set_light_theme(false);
+    s.sayfa(Page::Playlist);
+    d.set_title(
+        "Çok uzun bir çalma listesi adı, birden fazla satıra sığmayan uzun bir örnek"
+            .repeat(3)
+            .into(),
+    );
+    s.cek("masa-uzun", 900, 720);
+    s.liste("Gece yolu");
+    let phone = ui.global::<Phone>();
+    phone.set_enabled(true);
+    phone.set_active(true);
+    ayar.set_titlebar(false);
+    for (ek, w, h) in [("", 390, 844), ("-360", 360, 640), ("-yatay", 844, 390)] {
+        phone.set_landscape(w > h);
+        s.sayfa(Page::Home);
+        s.cek(&format!("tel-ana{ek}"), w, h);
+        if w < h {
+            denetle(
+                &s,
+                &[
+                    "Ana sayfa",
+                    "Ara",
+                    "Kütüphane",
+                    "Ayarlar",
+                    "İstatistikler",
+                    "Duraklat",
+                ],
+            );
+        }
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("tel-liste{ek}"), w, h);
+        if w < h {
+            denetle(
+                &s,
+                &[
+                    "Listede ara",
+                    "Düzenle",
+                    "Diğer seçenekler",
+                    "Paylaş",
+                    "Karıştırarak çal",
+                ],
+            );
+        }
+        phone.set_now_open(true);
+        s.cek(&format!("tel-calan{ek}"), w, h);
+        denetle(
+            &s,
+            &[
+                "Önceki",
+                "Sonraki",
+                "Tekrarla",
+                "Uyku zamanlayıcısı",
+                "Çalma araçları",
+                "Paylaş",
+                "Cihazlar",
+                "Kuyruk",
+            ],
+        );
+        phone.set_now_open(false);
+    }
+    phone.set_landscape(false);
+    ayar.set_light_theme(true);
+    s.sayfa(Page::Home);
+    s.cek("tel-ana-acik", 390, 844);
 }
 
 fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {

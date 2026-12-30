@@ -127,7 +127,11 @@ fn chord_panel_and_header_do_not_overlap() {
                 assert_eq!(pills.len(), 1, "{ctx}: tam ekran düğmesi");
                 let (pl, _, pr, _) = rect(&pills[0]);
                 assert!(pr <= width as f32 + 0.5, "{ctx}: düğme pencereden taşıyor");
-                let chips = find(&ui, "Chip", true);
+                // Klasik sekmeleri çip değil, altı çizili yazıdır.
+                let chips: Vec<_> = find(&ui, "Chip", true)
+                    .into_iter()
+                    .chain(find(&ui, "QuietTab", true))
+                    .collect();
                 let tab_chips: Vec<_> = chips.iter().filter(|c| rect(c).1 < 40.0).collect();
                 if tab_on {
                     assert_eq!(tab_chips.len(), 2, "{ctx}: iki sekme");

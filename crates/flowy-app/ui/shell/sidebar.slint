@@ -1,7 +1,7 @@
 import { LiquidPill } from "../components/liquid.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
-import { AppState, Page, SidebarItem, FeedbackState, Pages, MenuState } from "../state.slint";
+import { AppState, Page, SidebarItem, FeedbackState, Pages, MenuState, OptionSheet } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { LikedTile } from "../components/cards.slint";
 import { SmartCoverOverlay } from "../components/smart_cover.slint";
@@ -10,7 +10,7 @@ import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
 import { Drag, DropZone, DropLine } from "../components/drag.slint";
 import { LibraryState } from "../state.slint";
-import { TextField } from "../components/page_parts.slint";
+import { TextField, EqBars } from "../components/page_parts.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -25,14 +25,14 @@ component NavItem inherits Rectangle {
     changed active => { root.place(root.active, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     out property <bool> hovered: ta.has-hover;
     changed hovered => {
-        if root.compact && root.hovered {
+        if (root.compact || (Theme.kind == 0 && nav-label.preferred-width > nav-label.width)) && root.hovered {
             AppState.sidebar-tip = root.label;
             AppState.sidebar-tip-y = root.absolute-position.y;
         } else if AppState.sidebar-tip == root.label { AppState.sidebar-tip = ""; }
     }
 
 
-    height: 36px;
+    height: Theme.kind == 0 ? 40px : 36px;
     border-radius: Theme.corner(10px);
     background: root.active ? (root.glide > 0 ? transparent : Theme.pressed) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
@@ -45,7 +45,7 @@ component NavItem inherits Rectangle {
         x: 0px;
         width: 3px;
         height: root.active ? 16px : 0px;
-        visible: root.glide == 0;
+        visible: Theme.kind != 0 && root.glide == 0;
         border-radius: Theme.corner(1.5px);
         background: Theme.control-fill;
         animate height { duration: Motion.sidebar; easing: Motion.ease; }
@@ -61,12 +61,12 @@ component NavItem inherits Rectangle {
         animate colorize { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     }
 
-    Text {
+    nav-label := Text {
         x: 44px;
         width: root.width - 52px;
         text: root.label;
         font-family: Theme.font-text;
-        font-size: Theme.fs-13;
+        font-size: Theme.kind == 0 ? Theme.fs-15 : Theme.fs-13;
         font-weight: root.active ? Theme.w-strong : Theme.w-text;
         color: root.active ? Theme.text : Theme.text-2;
         vertical-alignment: center;
@@ -102,18 +102,19 @@ component LibraryRowBody inherits Rectangle {
     callback clicked;
     // Sol tuş basışı: sürükleme hazırlığı (yalnız sıralanabilir satırda, LibraryRow).
     callback pressed-left;
-    property <length> thumb: root.compact ? 40px : root.dense ? 20px : 48px;
+    property <length> thumb: Theme.kind == 0 ? (root.dense ? 24px : 32px) : root.compact ? 40px : root.dense ? 20px : 48px;
+    property <bool> playing: AppState.now.playing && Pages.playing-card-kind == (root.item.kind == "playlist" ? "local" : root.item.kind == "rplaylist" ? "playlist" : root.item.kind) && (root.item.kind == "liked" || Pages.playing-card-id == root.item.menu-id);
     property <bool> dense: !Phone.active && LibraryState.density == 0 && !root.compact;
     property <bool> hovered: ta.has-hover;
     changed hovered => {
-        if root.compact && self.hovered {
+        if (root.compact || Theme.kind == 0) && self.hovered {
             AppState.sidebar-tip = root.item.title + " · " + root.item.subtitle;
             AppState.sidebar-tip-y = root.absolute-position.y;
         } else if AppState.sidebar-tip == root.item.title + " · " + root.item.subtitle { AppState.sidebar-tip = ""; }
     }
 
 
-    height: root.compact || root.dense ? root.thumb + 12px : 64px;
+    height: Theme.kind == 0 || root.compact || root.dense ? root.thumb + 12px : 64px;
     border-radius: Theme.corner(8px);
     background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
@@ -136,14 +137,15 @@ component LibraryRowBody inherits Rectangle {
         height: root.active ? root.thumb * 0.5 : 0px;
         border-radius: Theme.corner(1.5px);
         background: Theme.control-fill;
-        opacity: root.active ? 1 : 0;
+        opacity: root.active && Theme.kind != 0 ? 1 : 0;
         animate height { duration: Motion.sidebar; easing: Motion.spring; }
         animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     }
 
     art := Rectangle {
         // Dar rayda kapak sağa yaslanır: soldaki etkin çubuğa yer kalır.
-        x: root.compact ? root.width - root.thumb : 6px;
+        // Klasik: kapaklar gezinme simgeleriyle aynı sol çizgide (kenardan 24 px).
+        x: root.compact ? (Theme.kind == 0 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : (Theme.kind == 0 ? 12px : 6px);
         animate x { duration: Motion.sidebar; easing: Motion.spring; }
         width: root.thumb;
         height: root.thumb;
@@ -151,21 +153,25 @@ component LibraryRowBody inherits Rectangle {
         transform-scale: Theme.lite ? 1.0 : (ta.pressed ? 0.94 : (ta.has-hover ? 1.03 : 1.0));
         animate transform-scale { duration: Motion.sidebar; easing: Motion.spring; }
 
-        if root.item.kind == "liked": LikedTile {
+        if root.item.kind == "liked" && Theme.kind != 0: LikedTile {
             width: 100%;
             height: 100%;
             border-radius: Theme.corner(4px);
+        }
+        if root.item.kind == "liked" && Theme.kind == 0: Image {
+            source: @image-url("../icons/heart-fill.svg"); width: 20px; height: 20px; colorize: Theme.text;
         }
         if root.item.kind != "liked": Rectangle {
             border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.corner(4px);
             // Hafif modda köşeler görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
             clip: !Theme.lite || root.item.kind == "artist";
-            background: Theme.separator;
+            // Kapaksız liste: kapakla aynı boyda dolu kare, sütun hizada kalır.
+            background: Theme.kind == 0 ? Theme.hover : Theme.separator;
             if root.item.art.width == 0: Image {
                 width: 45%;
                 height: 45%;
                 source: root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/music-2.svg");
-                colorize: Theme.text-3;
+                colorize: Theme.kind == 0 ? Theme.text-2 : Theme.text-3;
             }
             Image {
                 width: 100%;
@@ -184,21 +190,34 @@ component LibraryRowBody inherits Rectangle {
         }
     }
 
+    if Theme.kind == 0 && !root.compact && root.playing: EqBars {
+        x: root.width - 24px;
+        y: (root.height - self.height) / 2;
+        tint: Theme.accent;
+        active: true;
+    }
+    if Theme.kind == 0 && !root.compact && root.item.pinned && !root.playing: Image {
+        x: root.width - 24px;
+        width: 16px;
+        height: 16px;
+        source: @image-url("../icons/pin.svg");
+        colorize: Theme.text-3;
+    }
     if !root.compact: VerticalLayout {
         x: art.x + root.thumb + 12px;
-        width: root.width - self.x - 8px;
+        width: root.width - self.x - (Theme.kind == 0 ? 28px : 8px);
         alignment: center;
         spacing: 2px;
         Text {
             text: root.item.title;
             font-family: Theme.font-text;
-            font-size: Theme.fs-13;
+            font-size: Theme.kind == 0 ? Theme.fs-15 : Theme.fs-13;
             font-weight: root.active ? Theme.w-strong : Theme.w-text;
-            color: root.active ? Theme.accent-label : Theme.text;
+            color: (Theme.kind == 0 ? root.playing : root.active) ? Theme.accent-label : Theme.text;
             animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;
         }
-        if !root.dense: HorizontalLayout {
+        if !root.dense && Theme.kind != 0: HorizontalLayout {
             spacing: 0px;
             Rectangle {
                 width: root.item.pinned ? 16px : 0px;
@@ -365,6 +384,14 @@ component LibraryRow inherits Rectangle {
 export component Sidebar inherits GlassPanel {
     in property <bool> compact;
     property <bool> filter-open: AppState.sidebar-filter-open;
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "sidebar-create" {
+            if OptionSheet.pick-index == 0 { LibraryState.new-playlist(); }
+            if OptionSheet.pick-index == 1 { LibraryState.new-folder(); }
+            if OptionSheet.pick-index == 2 { ImportState.show(""); }
+        }
+    }
 
     Timer {
         interval: 600ms;
@@ -375,15 +402,15 @@ export component Sidebar inherits GlassPanel {
 
     side-pill := LiquidPill {
         span: Motion.sidebar;
-        fill: Theme.pressed;
+        fill: Theme.kind == 0 ? Theme.hover : Theme.pressed;
         radius: Theme.corner(10px);
-        bar: true;
+        bar: Theme.kind != 0;
         springy: true;
     }
 
     VerticalLayout {
         padding: Theme.sp-12;
-        spacing: Theme.sp-4;
+        spacing: Theme.kind == 0 ? Theme.sp-2 : Theme.sp-4;
 
         // Marka: geniş kenar çubuğunda işaret + kelime kilidi (vurgu + metin rengi),
         // dar rayda yalnız küçük boyut işareti. Kilit iki katmanlı SVG: aynı viewBox,
@@ -408,7 +435,7 @@ export component Sidebar inherits GlassPanel {
             lockup := Rectangle {
                 x: 12px;
                 y: (parent.height - self.height) / 2;
-                height: 30px;
+                height: Theme.kind == 0 ? 24px : 30px;
                 width: self.height * 1713 / 523;
                 opacity: root.compact ? 0 : 1;
                 animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
@@ -447,7 +474,7 @@ export component Sidebar inherits GlassPanel {
             }
         }
 
-        Rectangle { height: Theme.sp-8; }
+        Rectangle { height: Theme.kind == 0 ? Theme.sp-4 : Theme.sp-8; }
 
         NavItem {
             icon: @image-url("../icons/house.svg");
@@ -477,7 +504,7 @@ export component Sidebar inherits GlassPanel {
             clicked => { AppState.navigate(Page.library, ""); }
         }
 
-        NavItem {
+        if Theme.kind != 0 || root.compact: NavItem {
             icon: @image-url("../icons/history.svg");
             label: @tr("İstatistikler");
             compact: root.compact;
@@ -491,12 +518,29 @@ export component Sidebar inherits GlassPanel {
 
         // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.
         if !root.compact: HorizontalLayout {
+            padding-left: Theme.kind == 0 ? Theme.sp-12 : 0px;
             SectionLabel {
                 text: @tr("Kitaplığın");
+                font-size: Theme.kind == 0 ? Theme.fs-13 : Theme.fs-12;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                color: Theme.kind == 0 ? Theme.text : Theme.text-3;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }
-            IconButton {
+            if Theme.kind == 0: IconButton {
+                icon: @image-url("../icons/search.svg");
+                label: @tr("Kitaplığı filtrele");
+                clicked => {
+                    AppState.sidebar-filter-open = !AppState.sidebar-filter-open;
+                    if !AppState.sidebar-filter-open { AppState.sidebar-query = ""; }
+                }
+            }
+            if Theme.kind == 0: IconButton {
+                icon: @image-url("../icons/plus.svg");
+                label: @tr("Oluştur");
+                clicked => { OptionSheet.show("sidebar-create", @tr("Oluştur"), [@tr("Yeni liste"), @tr("Yeni klasör"), @tr("Liste aktar")], -1); }
+            }
+            if Theme.kind != 0: IconButton {
                 width: 24px;
                 height: 24px;
                 icon: @image-url("../icons/import.svg");
@@ -505,9 +549,9 @@ export component Sidebar inherits GlassPanel {
                 clicked => { ImportState.show(""); }
             }
         }
-        if !root.compact: HorizontalLayout {
+        if !root.compact && (Theme.kind != 0 || AppState.sidebar-filter-open): HorizontalLayout {
             spacing: 4px;
-            IconButton {
+            if Theme.kind != 0: IconButton {
                 icon: @image-url("../icons/search.svg");
                 label: @tr("Kitaplığı filtrele");
                 clicked => {
@@ -529,7 +573,10 @@ export component Sidebar inherits GlassPanel {
         }
         side-list := ListView {
             vertical-stretch: 1;
+            // Klasik: kaydırma çubuğu raptiye ve nota simgelerinin üstüne binmesin.
+            vertical-scrollbar-policy: Theme.kind == 0 && root.compact ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
             for item[i] in AppState.library: VerticalLayout {
+              padding-right: Theme.kind == 0 && !root.compact ? 10px : 0px;
               if AppState.sidebar-query == "" || LibraryState.sidebar-matches(item.title, item.subtitle, AppState.sidebar-query): LibraryRow {
                 item: item;
                 compact: root.compact;
@@ -540,7 +587,7 @@ export component Sidebar inherits GlassPanel {
                 count: AppState.library-pinned - AppState.library-fixed;
                 clip-top: side-list.absolute-position.y;
                 clip-bottom: side-list.absolute-position.y + side-list.visible-height;
-                gap: i > 0 && item.section != AppState.library[i - 1].section;
+                gap: Theme.kind != 0 && i > 0 && item.section != AppState.library[i - 1].section;
                 active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "rplaylist" || item.kind == "liked" || item.kind == "smart") && AppState.page == Page.playlist));
                 clicked => {
                     if item.kind == "album" {
@@ -563,14 +610,16 @@ export component Sidebar inherits GlassPanel {
             vertical-alignment: center;
         }
 
-        NavItem {
+        if Theme.kind != 0 || root.compact: NavItem {
             icon: @image-url("../icons/pencil.svg");
             label: @tr("Geri bildirim gönder");
             compact: root.compact;
             active: FeedbackState.open;
             clicked => { FeedbackState.request(); }
         }
-        NavItem {
+        HorizontalLayout {
+            NavItem {
+            horizontal-stretch: 1;
             icon: @image-url("../icons/settings.svg");
             label: @tr("Ayarlar");
             compact: root.compact;
@@ -578,6 +627,24 @@ export component Sidebar inherits GlassPanel {
             glide: side-pill.stage;
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.settings, ""); }
+        }
+        if Theme.kind == 0 && !root.compact: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("../icons/history.svg");
+                label: @tr("İstatistikler");
+                active: AppState.page == Page.statistics;
+                clicked => { AppState.navigate(Page.statistics, ""); }
+            }
+        }
+        if Theme.kind == 0 && !root.compact: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("../icons/pencil.svg");
+                label: @tr("Geri bildirim gönder");
+                clicked => { FeedbackState.request(); }
+            }
+        }
         }
     }
 

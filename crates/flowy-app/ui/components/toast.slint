@@ -33,12 +33,12 @@ export component Toast inherits Rectangle {
         transform-scale: root.shown ? 1 : 0.91;
         animate transform-scale { duration: Phone.active ? Motion.toasts : Motion.toasts == 0ms ? 0ms : root.shown ? Motion.short-4 : Motion.short-3; easing: Motion.spring; }
         visible: self.opacity > 0.001;
-        border-radius: Theme.chip-radius(self.height);
+        border-radius: Theme.kind == 0 ? 12px : Theme.chip-radius(self.height);
         background: Theme.popup;
         border-width: Theme.border-w;
         border-color: Theme.glass-border;
-        drop-shadow-blur: Theme.elevation(24px);
-        drop-shadow-offset-y: Theme.offset-y(8px);
+        drop-shadow-blur: Theme.kind == 0 && !Theme.lite ? 24px : Theme.elevation(24px);
+        drop-shadow-offset-y: Theme.kind == 0 && !Theme.lite ? 8px : Theme.offset-y(8px);
         drop-shadow-color: Theme.shadow-80;
         accessible-role: AccessibleRole.text;
         accessible-label: root.text;

@@ -11,9 +11,9 @@ import { KeyFocus } from "../components/focus.slint";
 import { SongCover, SongIdentity } from "../components/song_motion.slint";
 
 component TimeLabel inherits Text {
-    width: 44px;
+    width: Theme.kind == 0 ? 48px : 44px;
     font-family: Theme.font-text;
-    font-size: Theme.fs-12;
+    font-size: Theme.kind == 0 ? Theme.fs-13 : Theme.fs-12;
     color: Theme.bar-time;
     vertical-alignment: center;
 }
@@ -22,18 +22,29 @@ component TimeLabel inherits Text {
 export component PlayerBar inherits GlassPanel {
     in property <bool> narrow;
     property <image> empty-cover;
-    property <length> side-width: root.narrow ? max(root.width * 0.29, 210px) : max(root.width * 0.30, 348px);
+    // En dar pencerede sütunlar ve aralar daralır: sağdaki simgeler pencereden taşmaz.
+    property <bool> tight: Theme.kind == 0 && root.width < 720px;
+    property <length> side-width: Theme.kind == 0 ? (root.tight ? 172px : max(172px, root.width * 0.30)) : root.narrow ? max(root.width * 0.29, 210px) : max(root.width * 0.30, 348px);
+    property <bool> short: Theme.kind == 0 && root.width < 900px;
     property <bool> has: AppState.now.has-track;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
 
     height: Theme.common-bar-h;
+    // Klavyeyle (Esc) kapanan araçlar paneli odağı düğmesine geri verir; fareyle kapanışta halka yok.
+    property <bool> tools-open: AudioState.tune-open;
+    changed tools-open => {
+        if Theme.kind == 0 && !self.tools-open && AudioState.tune-esc && !AppState.queue-open && !AppState.devices-open {
+            AudioState.tune-esc = false;
+            tools-btn.odaklan();
+        }
+    }
     background: Theme.kind == 0 && Theme.transparency ? Theme.glass-gradient : Theme.bar-bg;
     elevated: true;
 
     // Bağlantı koptuğunda (çevrimdışı) kapak ve ilerleme çubuğu yavaşça "nefes alır"; saat yalnız
     // çevrimdışıyken, pencere görünürken ve hareket açıkken çalışır (bağlantı gelince durur).
     property <bool> waiting: Pages.offline && root.has;
-    property <bool> breathing: root.waiting && Animations.live && !AppState.window-minimized;
+    property <bool> breathing: Theme.kind != 0 && root.waiting && Animations.live && !AppState.window-minimized;
     property <int> breath-ms: 0;
     property <float> breath: root.breathing ? 0.5 + 0.5 * sin(root.breath-ms / 1700.0 * 360deg) : 0;
     changed breathing => {
@@ -65,16 +76,17 @@ export component PlayerBar inherits GlassPanel {
 
     HorizontalLayout {
         padding-left: Theme.sp-12;
-        padding-right: Theme.sp-16;
-        spacing: Theme.sp-16;
+        padding-right: root.tight ? Theme.sp-8 : Theme.sp-16;
+        spacing: root.tight ? Theme.sp-8 : Theme.sp-16;
 
         // Sol: kapak, başlık, sanatçı, beğen
         HorizontalLayout {
             width: root.side-width;
-            spacing: Theme.sp-12;
+            spacing: root.short ? 4px : Theme.sp-12;
             alignment: start;
-            padding-top: Theme.sp-8;
-            padding-bottom: Theme.sp-8;
+            // Klasik: kapak, ad ve düğmeler aynı orta çizgide.
+            padding-top: Theme.kind == 0 ? (root.height - 56px) / 2 : Theme.sp-8;
+            padding-bottom: self.padding-top;
 
             SongCover {
                 width: 56px;
@@ -82,7 +94,7 @@ export component PlayerBar inherits GlassPanel {
                 border-radius: Theme.r-cover-s;
                 clip: !Theme.lite;
                 background: Theme.bar-text.with-alpha(0.059);
-                transform-scale: Motion.pulse ? 1 + 0.045 * AppState.audio-level : 1;
+                transform-scale: Theme.kind != 0 && Motion.pulse ? 1 + 0.045 * AppState.audio-level : 1;
                 opacity: 1 - 0.3 * root.breath;
                 art: AppState.has-cover ? AppState.cover : root.empty-cover;
                 placeholder: true;
@@ -106,7 +118,8 @@ export component PlayerBar inherits GlassPanel {
             // Metin kadar geniş (en çok boş alan kadar): beğen düğmesi şarkı adının hemen yanında durur.
             identity := SongIdentity {
                 colors: Theme.bar-controls;
-                width: min(self.text-width, max(60px, parent.width - 56px - identity-action.width - 2 * Theme.sp-12));
+                width: min(self.text-width, max(40px, parent.width - 56px - identity-action.width - (Theme.kind == 0 && !root.short ? 44px : 0px) - (root.short ? 2 * 4px : 2 * Theme.sp-12)));
+                height: Theme.kind == 0 ? 56px : 42px;
             }
 
             identity-action := VerticalLayout {
@@ -172,6 +185,7 @@ export component PlayerBar inherits GlassPanel {
                             opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
                         }
                         SaveButton {
+                            heart: Theme.kind == 0;
                             colors: Theme.bar-controls;
                             size: 32px;
                             icon-size: 22px;
@@ -220,6 +234,16 @@ export component PlayerBar inherits GlassPanel {
                     }
                 }
             }
+            if Theme.kind == 0 && !root.short: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    colors: Theme.bar-controls;
+                    icon: @image-url("../icons/ellipsis.svg");
+                    enabled: root.has;
+                    label: @tr("Şarkı seçenekleri");
+                    clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
+                }
+            }
         }
 
         // Orta: denetimler ve ilerleme
@@ -257,6 +281,7 @@ export component PlayerBar inherits GlassPanel {
                     }
                 }
                 PlayButton {
+                    width: Theme.kind == 0 ? 60px : 40px;
                     playing: AppState.now.playing;
                     enabled: root.has;
                     clicked => { AppState.toggle-play(); }
@@ -297,6 +322,7 @@ export component PlayerBar inherits GlassPanel {
                 progress-slider := Slider {
                     fill: Theme.bar-progress;
                     rail-color: Theme.bar-track;
+                    always-knob: Theme.kind == 0;
                     knob-color: Theme.bar-text;
                     wave-color: Theme.bar-wave;
                     inactive-fill: Theme.bar-controls.muted;
@@ -312,7 +338,7 @@ export component PlayerBar inherits GlassPanel {
                     secondary-pressed => { AudioState.tune-open = root.has; }
                 }
                 TimeLabel {
-                    text: root.has ? AppState.now.duration-text : "0:00";
+                    text: Theme.kind == 0 && root.has && AppState.now.duration-ms > 0 ? "−" + format-ms(max(0, AppState.now.duration-ms - AppState.position-ms)) : root.has ? AppState.now.duration-text : "0:00";
                     horizontal-alignment: left;
                 }
             }
@@ -323,9 +349,9 @@ export component PlayerBar inherits GlassPanel {
             width: root.side-width;
             animate width { duration: Motion.controls; easing: Motion.ease; }
             alignment: end;
-            spacing: Theme.sp-4;
-            padding-top: 20px;
-            padding-bottom: 20px;
+            spacing: Theme.kind == 0 ? 0px : Theme.sp-4;
+            padding-top: Theme.kind == 0 ? (root.height - 32px) / 2 : 20px;
+            padding-bottom: self.padding-top;
 
             HorizontalLayout {
                 spacing: 0px;
@@ -338,7 +364,7 @@ export component PlayerBar inherits GlassPanel {
                     animate width { duration: Motion.controls; easing: Motion.ease; }
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     sleep-row := HorizontalLayout {
-                        spacing: Theme.sp-4;
+                        spacing: Theme.kind == 0 ? 0px : Theme.sp-4;
                         padding-right: Theme.sp-8 + Theme.sp-4;
                         height: 32px;
                         accessible-role: AccessibleRole.text;
@@ -352,10 +378,10 @@ export component PlayerBar inherits GlassPanel {
                                 colorize: Theme.bar-active;
                                 transform-scale: Animations.jelly ? (AppState.sleep-active ? 1.0 : 0.8) : 1.0;
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
-                                transform-rotation: AppState.sleep-active && Motion.ambient && !Theme.lite ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
+                                transform-rotation: Theme.kind != 0 && AppState.sleep-active && Motion.ambient && !Theme.lite ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
                             }
                         }
-                        if !root.narrow && AppState.sleep-text != "": Text {
+                        if (!root.narrow || (Theme.kind == 0 && !root.short)) && AppState.sleep-text != "": Text {
                             text: AppState.sleep-text;
                             font-family: Theme.font-text;
                             font-size: Theme.fs-12;
@@ -365,7 +391,7 @@ export component PlayerBar inherits GlassPanel {
                     }
                 }
 
-                IconButton {
+                if Theme.kind != 0 || AppState.mini-open: IconButton {
                     colors: Theme.bar-controls;
                     icon: @image-url("../icons/picture-in-picture.svg");
                     active: AppState.mini-open;
@@ -373,21 +399,23 @@ export component PlayerBar inherits GlassPanel {
                     clicked => { AppState.toggle-mini(); }
                 }
             }
-            IconButton {
+            if Theme.kind != 0: IconButton {
                 colors: Theme.bar-controls;
                 icon: @image-url("../icons/ellipsis.svg");
                 enabled: root.has;
                 label: @tr("Şarkı seçenekleri");
                 clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
             }
-            IconButton {
+            if !root.short: IconButton {
                 colors: Theme.bar-controls;
                 icon: @image-url("../icons/mic-vocal.svg");
                 active: AppState.page == Page.now-playing && NowState.lyrics-visible;
                 enabled: root.has;
                 label: @tr("Sözler");
                 clicked => {
-                    if AppState.page == Page.now-playing && NowState.lyrics-visible {
+                    if Theme.kind == 0 && AppState.page == Page.now-playing {
+                        NowState.lyrics-visible = !NowState.lyrics-visible;
+                    } else if AppState.page == Page.now-playing && NowState.lyrics-visible {
                         AppState.go-back();
                     } else {
                         if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
@@ -396,16 +424,16 @@ export component PlayerBar inherits GlassPanel {
                 }
             }
             // Hız, ton ve A-B döngü paneli. Hız/ton ya da döngü açıkken nokta gösterir.
-            IconButton {
+            tools-btn := IconButton {
                 colors: Theme.bar-controls;
                 icon: @image-url("../icons/gauge.svg");
                 active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
                 show-dot: AudioState.tuned || AudioState.loop-active;
-                enabled: root.has;
-                label: @tr("Hız, efekt ve döngü");
+                enabled: root.has || Theme.kind == 0;
+                label: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız, efekt ve döngü");
                 clicked => { AudioState.tune-open = !AudioState.tune-open; }
             }
-            IconButton {
+            if Theme.kind != 0 || AppState.panel-open: IconButton {
                 colors: Theme.bar-controls;
                 icon: @image-url("../icons/panel-right.svg");
                 active: AppState.panel-open;
@@ -416,7 +444,7 @@ export component PlayerBar inherits GlassPanel {
             }
             // Cihaz seçici: eşleşmiş Flowy cihazına devir ve ses çıkışı. Dar çubukta yer açmak için
             // gizlenir (aynı panel Şimdi çalan panelindeki cihaz düğmesinden de açılır).
-            if !root.narrow: IconButton {
+            if !root.narrow || (Theme.kind == 0 && !root.short): IconButton {
                 colors: Theme.bar-controls;
                 icon: @image-url("../icons/monitor-smartphone.svg");
                 active: AppState.devices-open;
@@ -455,9 +483,9 @@ export component PlayerBar inherits GlassPanel {
                     stroke-width: 1.75px * 0.75;
                     // Çalarken ve ritim nabzı açıkken dalgalar gerçek düzeye göre parlar ve büyür;
                     // dış dalga daha yüksek düzeyde yanar. Aksi halde ses seviyesine göre (lvl).
-                    property <float> live: Motion.pulse && AppState.now.playing ? min(1.0, AppState.audio-level * (1.25 - 0.25 * w) * 1.15) : 1;
-                    opacity: self.on ? (Motion.pulse && AppState.now.playing ? 0.35 + 0.65 * self.live : 0.35 + 0.65 * self.lvl) : 0;
-                    transform-scale: self.on ? (Motion.pulse && AppState.now.playing ? 0.92 + 0.2 * self.live : 0.7 + 0.3 * self.lvl) : 0.6;
+                    property <float> live: Theme.kind != 0 && Motion.pulse && AppState.now.playing ? min(1.0, AppState.audio-level * (1.25 - 0.25 * w) * 1.15) : 1;
+                    opacity: self.on ? (Theme.kind != 0 && Motion.pulse && AppState.now.playing ? 0.35 + 0.65 * self.live : 0.35 + 0.65 * self.lvl) : 0;
+                    transform-scale: self.on ? (Theme.kind != 0 && Motion.pulse && AppState.now.playing ? 0.92 + 0.2 * self.live : 0.7 + 0.3 * self.lvl) : 0.6;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     animate transform-scale { duration: Motion.base; easing: Motion.spring; }
                 }
@@ -474,6 +502,7 @@ export component PlayerBar inherits GlassPanel {
                 detent: Phone.enabled ? 0.5 : -1;
                 fill: Theme.bar-volume;
                 rail-color: Theme.bar-track;
+                always-knob: Theme.kind == 0;
                 knob-color: Theme.bar-text;
                 label: @tr("Ses");
                 wobble: true;
@@ -493,12 +522,12 @@ export component PlayerBar inherits GlassPanel {
     // Çevrimdışı rozeti: çubuğun altında, orta sütunun altında ortalı.
     if root.waiting: Rectangle {
         x: (root.width - self.width) / 2;
-        y: root.height - self.height - 2px;
+        y: Theme.kind == 0 ? -self.height : root.height - self.height - 2px;
         width: chip-row.preferred-width + 16px;
-        height: 16px;
+        height: Theme.kind == 0 ? 24px : 16px;
         border-radius: Theme.corner(8px);
-        background: Theme.bar-text.with-alpha(0.075);
-        opacity: 0.65 + 0.35 * root.breath;
+        background: Theme.kind == 0 ? Theme.popup : Theme.bar-text.with-alpha(0.075);
+        opacity: Theme.kind == 0 ? 1 : 0.65 + 0.35 * root.breath;
         accessible-role: text;
         accessible-label: @tr("Bağlantı bekleniyor");
         chip-row := HorizontalLayout {

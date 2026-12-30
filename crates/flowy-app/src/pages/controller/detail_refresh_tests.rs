@@ -152,7 +152,18 @@ fn refreshing_a_long_list_keeps_what_is_on_screen() {
     // Liste çok kısaldı: geçerli son konum, boş ekran değil.
     r.refresh();
     r.arrive(songs(15));
-    assert_eq!(r.rows().last().unwrap().0, "Şarkı 014");
+    // Son şarkı ekrandadır (alt çubuğa kadar inebilir, `rows` süzgecinden geniş bakılır).
+    let height = r.ui.window().size().height as f32 / r.ui.window().scale_factor();
+    let last = ElementQuery::from_root(&r.ui)
+        .match_descendants()
+        .match_predicate(|h: &ElementHandle| {
+            h.accessible_label()
+                .is_some_and(|l| l.starts_with("Şarkı 014"))
+        })
+        .find_first()
+        .expect("son şarkı görünmüyor");
+    let bottom = last.absolute_position().y + last.size().height;
+    assert!(bottom > 120.0 && bottom <= height, "son şarkı: {bottom}");
 }
 
 #[test]

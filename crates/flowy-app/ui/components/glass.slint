@@ -6,9 +6,9 @@ import { Theme, Motion } from "../theme.slint";
 export component GlassPanel inherits Rectangle {
     in property <bool> elevated: false;
     background: Theme.transparency ? Theme.glass-gradient : Theme.glass-fill;
-    border-width: Theme.border-w;
+    border-width: Theme.flat-frame ? 0px : Theme.border-w;
     border-color: Theme.glass-border;
-    border-radius: Theme.r-panel;
+    border-radius: Theme.kind == 0 ? 0px : Theme.r-panel;
     backdrop-blur: Theme.blur;
     drop-shadow-blur: root.elevated ? Theme.elevation(32px) : 0px;
     drop-shadow-offset-y: root.elevated ? Theme.offset-y(12px) : 0px;
@@ -21,6 +21,6 @@ export component GlassPanel inherits Rectangle {
         width: root.width - 2 * Theme.r-panel;
         height: 1px;
         background: @linear-gradient(90deg, Theme.highlight 0%, Theme.text.with-alpha(0.220) 30%, Theme.text.with-alpha(0.220) 70%, Theme.highlight 100%);
-        opacity: Theme.transparency ? 1 : 0.5;
+        opacity: Theme.flat-frame ? 0 : Theme.transparency ? 1 : 0.5;
     }
 }
