@@ -87,6 +87,9 @@ pub struct ClientStep {
     /// Bilgisayar geçmişi / istatistikleri temizledi ya da çok satır sildi: soruluyor.
     pub history_held: usize,
     pub clock_warning: bool,
+    /// Bu adım bir şey ilerletti: gönderilenler alındı, dolu bir sayfa okundu ya da bir şey
+    /// uygulandı. Yalnız "dahası var" diyen ya da her şeyi geri çeviren bir yanıt ilerleme değildir.
+    pub moved: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1144,6 +1147,10 @@ impl Store {
                 Some(_) => {}
             }
         }
+        // Saat yüzünden geri çevrilen kayıt yeniden gönderilir; o sayılmaz.
+        let late = refused.values().filter(|(c, _)| *c == "clock_skew").count();
+        step.moved =
+            req.sent.len() > late || resp.next > req.body.since.state && !resp.records.is_empty();
         peer.pushed = req.body.upto;
         peer.acked = req.body.upto;
 
@@ -1217,6 +1224,7 @@ impl Store {
         )?;
         step.only_events = !step.again && done.again;
         step.again |= done.again;
+        step.moved |= step.changed || step.merged_now || done.moved;
         step.history = done.changed;
         step.history_held = done.held;
         step.clock_warning |= done.skewed && !clock_moved;

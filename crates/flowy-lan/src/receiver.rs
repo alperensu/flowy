@@ -1273,8 +1273,12 @@ impl LanReceiver {
             };
             report.changed |= req.changed;
             report.held += req.held;
-            let events: usize = req.body.streams.iter().map(|s| s.events.len()).sum();
-            report.events_sent += events;
+            report.events_sent += req
+                .body
+                .streams
+                .iter()
+                .map(|s| s.events.len())
+                .sum::<usize>();
             let resp = match client.post_sync(&req.body) {
                 Ok(r) => r,
                 Err(LanError::NotFound) => {
@@ -1305,9 +1309,7 @@ impl LanReceiver {
             if !step.again {
                 return Ok(());
             }
-            let moved = events + req.body.records.len() + resp.records.len() > 0
-                || resp.streams.iter().any(|s| !s.events.is_empty());
-            idle = if moved { 0 } else { idle + 1 };
+            idle = if step.moved { 0 } else { idle + 1 };
             if idle >= MAX_IDLE_STEPS {
                 report.stalled = true;
                 break;

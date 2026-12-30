@@ -83,3 +83,6 @@ CREATE TABLE IF NOT EXISTS sync_clear (
     stream TEXT PRIMARY KEY, mark INTEGER, declined INTEGER, asked INTEGER, asked_by TEXT,
     batch INTEGER
 ) WITHOUT ROWID;
+-- Bir eşin silmesine "burada kalsın" denen çalınmalar (olayın özeti ve zamanı; şarkı adı yok). Aynı silme
+-- hangi eşten ve ne zaman gelirse gelsin bir daha uygulanmaz ve sorulmaz; yeniden eşleşmede de kalır.
+CREATE TABLE IF NOT EXISTS sync_kept (uid TEXT PRIMARY KEY, at INTEGER);

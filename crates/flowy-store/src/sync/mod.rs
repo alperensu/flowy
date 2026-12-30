@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use capture::mark_backup_stale_in;
 pub use events::{EventStatus, MAX_SYNC_EVENTS};
-pub(crate) use events::{drop_questions_in, note_clear_in, note_removed_play_in};
+pub(crate) use events::{
+    drop_questions_in, note_clear_in, note_removed_play_in, note_stats_on_in, stats_off_in,
+};
 pub(crate) use peer::leave_in;
 pub use peer::{ClientRequest, ClientStep, HubOutcome, SyncRefused};
 

@@ -55,6 +55,9 @@ impl Store {
     }
 
     pub fn set<T: Serialize>(&self, key: &str, value: &T) -> anyhow::Result<()> {
+        if key == crate::STATS_ENABLED_KEY {
+            return self.set_settings(&[(key, serde_json::to_value(value)?)]);
+        }
         let json = serde_json::to_string(value)?;
         self.conn().execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
@@ -66,14 +69,30 @@ impl Store {
 
     /// Writes several keys in one transaction (a reader never sees half of them).
     pub fn set_settings(&self, entries: &[(&str, serde_json::Value)]) -> anyhow::Result<()> {
+        self.change_settings(|tx| {
+            for (k, v) in entries {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![k, serde_json::to_string(v)?],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// One transaction over the settings. Statistics that come back on with it are announced to the
+    /// paired devices: what they kept back meanwhile is fetched without waiting for a new event.
+    fn change_settings(
+        &self,
+        change: impl FnOnce(&rusqlite::Transaction<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let conn = self.conn();
         let tx = conn.unchecked_transaction()?;
-        for (k, v) in entries {
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![k, serde_json::to_string(v)?],
-            )?;
+        let was_off = crate::sync::stats_off_in(&tx)?;
+        change(&tx)?;
+        if was_off && !crate::sync::stats_off_in(&tx)? {
+            crate::sync::note_stats_on_in(&tx)?;
         }
         tx.commit()?;
         Ok(())
@@ -86,20 +105,19 @@ impl Store {
         scope: &[&str],
         entries: &[(&str, serde_json::Value)],
     ) -> anyhow::Result<()> {
-        let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
-        for k in scope {
-            tx.execute("DELETE FROM settings WHERE key = ?1", params![k])?;
-        }
-        for (k, v) in entries {
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![k, serde_json::to_string(v)?],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.change_settings(|tx| {
+            for k in scope {
+                tx.execute("DELETE FROM settings WHERE key = ?1", params![k])?;
+            }
+            for (k, v) in entries {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![k, serde_json::to_string(v)?],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Stored value size in bytes (checked before decoding large values), `None` if missing.
@@ -117,12 +135,11 @@ impl Store {
 
     /// Deletes the given keys (missing keys are ignored), in one transaction.
     pub fn remove_settings(&self, keys: &[&str]) -> anyhow::Result<()> {
-        let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
-        for k in keys {
-            tx.execute("DELETE FROM settings WHERE key = ?1", params![k])?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.change_settings(|tx| {
+            for k in keys {
+                tx.execute("DELETE FROM settings WHERE key = ?1", params![k])?;
+            }
+            Ok(())
+        })
     }
 }

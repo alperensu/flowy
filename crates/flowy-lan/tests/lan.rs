@@ -6312,15 +6312,13 @@ mod record_sync {
         assert_eq!(plays(&fx.host_store), 2);
     }
 
-    /// A computer that promises more in every answer and never sends anything: the round ends early
-    /// and says so, so the caller waits instead of asking again at once.
-    #[test]
-    fn a_computer_that_only_promises_more_is_asked_later() {
-        let fx = fixture(0);
-        let rec = join(&fx, &fx.receiver);
-        fx.receiver.sync_round(&rec.host_id).unwrap();
-        fx.recv_store.like(&song(1)).unwrap();
-
+    /// The paired computer is replaced by one that gives `answer` to every sync request; returns how
+    /// often it was asked.
+    fn fake_computer(
+        fx: &Fixture,
+        rec: &LanHostRecord,
+        answer: impl Fn(&SyncRequest) -> serde_json::Value + Send + 'static,
+    ) -> Arc<AtomicU64> {
         let id = HostIdentity::generate().unwrap();
         let tls = id.server_config().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -6342,13 +6340,7 @@ mod record_sync {
                     }
                 };
                 count.fetch_add(1, Ordering::SeqCst);
-                let answer = serde_json::json!({
-                    "gen": "0b2f7c1e-7a53-4f6e-9a41-0123456789ab",
-                    "next": body.since.state + 1,
-                    "more": true,
-                    "server_now_ms": unix_now() * 1000,
-                })
-                .to_string();
+                let answer = answer(&body).to_string();
                 let _ = write!(
                     s,
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
@@ -6365,11 +6357,64 @@ mod record_sync {
                 ..rec.clone()
             })
             .unwrap();
+        asked
+    }
 
+    const FAKE_GEN: &str = "0b2f7c1e-7a53-4f6e-9a41-0123456789ab";
+
+    /// A computer that promises more in every answer and never sends anything: the round ends early
+    /// and says so, so the caller waits instead of asking again at once.
+    #[test]
+    fn a_computer_that_only_promises_more_is_asked_later() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        fx.receiver.sync_round(&rec.host_id).unwrap();
+        fx.recv_store.like(&song(1)).unwrap();
+        let asked = fake_computer(&fx, &rec, |body| {
+            serde_json::json!({
+                "gen": FAKE_GEN,
+                "next": body.since.state + 1,
+                "more": true,
+                "server_now_ms": unix_now() * 1000,
+            })
+        });
         let rep = fx.receiver.sync_round(&rec.host_id).unwrap();
         assert!(rep.more && rep.stalled && !rep.broke_off, "{rep:?}");
         // The first step carried the like, which is progress; then twenty empty ones.
         assert_eq!(asked.load(Ordering::SeqCst), 21);
+    }
+
+    /// The same with a listening event the computer never takes: sending it again is no progress.
+    #[test]
+    fn an_event_that_is_never_taken_is_no_progress() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        share_history(&fx, &rec);
+        fx.receiver.sync_round(&rec.host_id).unwrap();
+        fx.recv_store
+            .record_play(&song(1), unix_now() - 10)
+            .unwrap();
+        let asked = fake_computer(&fx, &rec, |body| {
+            let streams: Vec<_> = body
+                .streams
+                .iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "name": s.name, "next": s.since + 1, "more": true, "skewed": true,
+                        "last": s.since + 9,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "gen": FAKE_GEN,
+                "next": body.since.state,
+                "server_now_ms": unix_now() * 1000,
+                "streams": streams,
+            })
+        });
+        let rep = fx.receiver.sync_round(&rec.host_id).unwrap();
+        assert!(rep.more && rep.stalled && rep.events_sent > 1, "{rep:?}");
+        assert_eq!(asked.load(Ordering::SeqCst), 20);
     }
 
     /// The narrower permission (likes) stays: only the history stops, and the answer that was on

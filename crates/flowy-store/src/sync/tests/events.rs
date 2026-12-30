@@ -303,16 +303,124 @@ fn many_removals_of_one_second_stay_cheap() {
 /// İleride bir çizgi başka telefonun yeni dinlemesini yutmaz.
 #[test]
 fn a_clear_line_ahead_of_time_is_pulled_back() {
+    for ahead in [5, 1_000] {
+        let hub = computer();
+        let (a, b) = (sharing(&hub, 1), sharing(&hub, 2));
+        let t = now();
+        post(&hub, &a, "plays", t + ahead, Vec::new());
+        let mark = number(&hub, "SELECT mark FROM sync_clear WHERE stream = 'plays'");
+        assert!((t..=now()).contains(&mark), "{ahead}: {}", mark - t);
+        super::regress::later(&hub, &[&a, &b], 2);
+        b.s.record_play(&song(1), t).unwrap();
+        round(&b, &hub);
+        assert_eq!(plays(&hub).len(), 1, "{ahead}");
+    }
+}
+
+fn remove(s: &Store, n: usize) {
+    let seq = number(
+        s,
+        &format!("SELECT seq FROM plays WHERE id = '{}'", song(n).id),
+    );
+    s.remove_play(seq).unwrap();
+}
+
+/// "Burada kalsın" kalıcıdır: yanıtı kaybolan parti ertesi gün, sayaç sıfırken yeniden gelse de.
+#[test]
+fn a_removal_that_was_declined_never_comes_back() {
     let hub = computer();
     let (a, b) = (sharing(&hub, 1), sharing(&hub, 2));
-    let t = now();
-    post(&hub, &a, "plays", t + 1_000, Vec::new());
-    let mark = number(&hub, "SELECT mark FROM sync_clear WHERE stream = 'plays'");
-    assert!((t..=now()).contains(&mark), "{}", mark - t);
-    super::regress::later(&hub, &[&a, &b], 5);
-    b.s.record_play(&song(1), t).unwrap();
+    let t = now() - 1000;
+    for n in 0..80 {
+        hub.record_play(&song(n), t + n as i64).unwrap();
+    }
+    for p in [&a, &b] {
+        round(p, &hub);
+    }
+    let next_day = || {
+        hub.conn()
+            .execute("UPDATE sync_stream SET erased_at = erased_at - 200000", [])
+            .unwrap();
+    };
+    for n in 0..31 {
+        remove(&a.s, n);
+    }
+    round(&a, &hub);
+    for n in 31..61 {
+        remove(&a.s, n);
+    }
+    // İstek ulaştı, yanıtı kayboldu.
+    let req = a.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
+    ask(&a, &hub, &req).unwrap();
+    let asked = hub.sync_status(&a.dev).events;
+    assert_eq!((plays(&hub).len(), asked.erase), (49, 30));
+    // Soru dururken de sorulmadan uygulanmaz.
+    next_day();
+    ask(&a, &hub, &req).unwrap();
+    let st = hub.sync_status(&a.dev).events;
+    assert_eq!(
+        (plays(&hub).len(), st.erase, st.erase_id),
+        (49, 30, asked.erase_id)
+    );
+    assert_eq!(
+        hub.sync_answer_erase(&a.dev, st.erase_id, false).unwrap(),
+        30
+    );
+    next_day();
+    ask(&a, &hub, &req).unwrap();
+    round(&a, &hub);
+    assert_eq!(plays(&hub).len(), 49);
+    // Bakımdan ve telefonun baştan başlamasından sonra da; başka bir telefon silse de.
+    hub.sync_tidy().unwrap();
+    next_day();
+    a.s.conn().execute("DELETE FROM sync_stream", []).unwrap();
+    round(&a, &hub);
+    remove(&b.s, 40);
     round(&b, &hub);
-    assert_eq!(plays(&hub).len(), 1);
+    let st = hub.sync_status(&a.dev).events;
+    assert_eq!((plays(&hub).len(), st.erase), (49, 0));
+    // Yeni bir silme yine işler; burada silinen satırın notu bakımda gider.
+    remove(&a.s, 70);
+    round(&a, &hub);
+    assert_eq!(plays(&hub).len(), 48);
+    let kept = || number(&hub, "SELECT COUNT(*) FROM sync_kept");
+    assert_eq!(kept(), 30);
+    remove(&hub, 41);
+    hub.sync_tidy().unwrap();
+    assert_eq!(kept(), 29);
+}
+
+/// Bildirim sınırı doluyken uygulanan bir silme de bildirimini bırakır; en eskisi unutulur.
+#[test]
+fn a_removal_leaves_its_notice_when_the_quota_is_full() {
+    let hub = computer();
+    let (a, b) = (sharing(&hub, 1), sharing(&hub, 2));
+    let t = now() - 100;
+    hub.record_play(&song(1), t).unwrap();
+    for p in [&a, &b] {
+        round(p, &hub);
+    }
+    hub.conn()
+        .execute(
+            "INSERT INTO sync_event (stream, uid, at, added, deleted, from_peer)
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+             SELECT 'plays', printf('%064x', i), i, ?1, 1, ?2 FROM n",
+            rusqlite::params![t, a.dev],
+        )
+        .unwrap();
+    remove(&a.s, 1);
+    round(&a, &hub);
+    assert_eq!(plays(&hub).len(), 0);
+    let count = |uid: &str| {
+        number(
+            &hub,
+            &format!("SELECT COUNT(*) FROM sync_event WHERE uid GLOB '{uid}'"),
+        )
+    };
+    assert_eq!((count("*"), count(&format!("{:064x}", 0))), (10_000, 0));
+    // Uzakta kalmış telefon baştan gönderir: silinen geri gelmez, onda da silinir.
+    post(&hub, &b, "plays", 0, vec![play_event(1, t, t)]);
+    assert_eq!(plays(&hub).len(), 0);
 }
 
 #[test]
@@ -595,13 +703,6 @@ fn a_removed_play_goes_everywhere_and_many_are_asked_first() {
     for p in [&a, &b] {
         round(p, &hub);
     }
-    let remove = |s: &Store, n: usize| {
-        let seq = number(
-            s,
-            &format!("SELECT seq FROM plays WHERE id = '{}'", song(n).id),
-        );
-        s.remove_play(seq).unwrap();
-    };
     remove(&a.s, 3);
     // Eşe giden bildirimde şarkının adı da kimliği de yok.
     let req = a.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
@@ -798,6 +899,7 @@ fn statistics_that_are_off_neither_go_nor_come() {
     assert_eq!((plays(&p.s).len(), listens(&p.s).len()), (1, 0));
     assert!(!p.s.sync_events_dirty(HOST));
     p.s.set(STATS_ENABLED_KEY, &true).unwrap();
+    assert!(p.s.sync_events_dirty(HOST), "telefon kendiliğinden sorar");
     round(&p, &hub);
     same(&hub, &[&p], "telefonda yeniden açıldı");
     // Bilgisayarda kapalı.
@@ -807,7 +909,12 @@ fn statistics_that_are_off_neither_go_nor_come() {
     assert_eq!((plays(&hub).len(), listens(&hub).len()), (2, 1));
     assert!(!p.s.sync_events_dirty(HOST));
     assert!(!p.s.sync_events_behind(HOST, hub_seq(&hub, &p)));
+    // Yeni bir dinleme olmadan da telefon haberini alır.
     hub.set(STATS_ENABLED_KEY, &true).unwrap();
+    let seq = hub_seq(&hub, &p);
+    assert!(p.s.sync_events_behind(HOST, seq));
+    hub.set(STATS_ENABLED_KEY, &true).unwrap();
+    assert_eq!(hub_seq(&hub, &p), seq, "zaten açıktı");
     round(&p, &hub);
     same(&hub, &[&p], "bilgisayarda yeniden açıldı");
     quiet(&hub, &[&p]);
