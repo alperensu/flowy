@@ -342,9 +342,25 @@ export component PlayerBar inherits GlassPanel {
                     released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * AppState.now.duration-ms); }
                     secondary-pressed => { AudioState.tune-open = root.has; }
                 }
-                TimeLabel {
-                    text: Theme.kind == 0 && root.has && AppState.now.duration-ms > 0 ? "−" + format-ms(max(0, AppState.now.duration-ms - AppState.position-ms)) : root.has ? AppState.now.duration-text : "0:00";
+                time-label := TimeLabel {
+                    property <bool> remaining: SettingsState.time-remaining(Theme.kind == 0);
+                    text: self.remaining && root.has && AppState.now.duration-ms > 0 ? "−" + format-ms(max(0, AppState.now.duration-ms - AppState.position-ms)) : root.has ? AppState.now.duration-text : "0:00";
                     horizontal-alignment: left;
+                    // Bilgisayar: tıklama kalan süre ile toplam süre arasında geçer, tercih saklanır.
+                    accessible-role: button;
+                    accessible-label: self.remaining ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+                    accessible-value: self.text;
+                    accessible-action-default => { SettingsState.set-time-mode(self.remaining ? 1 : 2); }
+                    TouchArea {
+                        enabled: !Phone.active && root.has;
+                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { SettingsState.set-time-mode(time-label.remaining ? 1 : 2); }
+                    }
+                    KeyFocus {
+                        enabled: !Phone.active && root.has;
+                        radius: 4px;
+                        activate => { SettingsState.set-time-mode(time-label.remaining ? 1 : 2); }
+                    }
                 }
             }
         }

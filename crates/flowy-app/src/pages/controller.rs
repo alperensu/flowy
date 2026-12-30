@@ -8903,6 +8903,15 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
+    st.on_set_time_mode(|mode| {
+        with_pages(|p| {
+            let mode = mode.clamp(0, 2);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_time_mode(mode);
+            }
+            p.persist(keys::TIME_MODE, mode as u8);
+        })
+    });
     st.on_set_restore_queue(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {

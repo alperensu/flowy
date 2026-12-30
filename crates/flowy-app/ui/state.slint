@@ -1133,6 +1133,12 @@ export global SettingsState {
     in-out property <int> text-scale: 1;
     in-out property <int> cover-round: 1;
     in-out property <bool> restore-queue: true;
+    // Alt çubuktaki sağ süre: 0 temanın varsayılanı, 1 toplam süre, 2 kalan süre.
+    in-out property <int> time-mode: 0;
+    callback set-time-mode(int);
+    public pure function time-remaining(theme-default: bool) -> bool {
+        return self.time-mode == 2 || (self.time-mode == 0 && theme-default);
+    }
     // Oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içersin mi.
     in-out property <bool> smart-shuffle: true;
     // Kenar çubuğunda son ve sık dinlenen sanatçılar.

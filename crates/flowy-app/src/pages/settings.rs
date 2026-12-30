@@ -165,6 +165,7 @@ pub struct UiPrefs {
     pub visualizer: i32,
     pub volume_step: u32,
     pub restore_queue: bool,
+    pub time_mode: u8,
     pub smart_shuffle: bool,
     pub playlist_resume: bool,
     pub show_smart_playlists: bool,
@@ -247,6 +248,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
             st.get(keys::VOLUME_STEP).unwrap_or(5),
         )),
         restore_queue: st.get(keys::RESTORE_QUEUE).unwrap_or(true),
+        time_mode: st.get::<u8>(keys::TIME_MODE).unwrap_or(0).min(2),
         smart_shuffle: st.get(keys::SMART_SHUFFLE).unwrap_or(true),
         playlist_resume: st.get(keys::PLAYLIST_RESUME).unwrap_or(true),
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
@@ -305,6 +307,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_visualizer(p.visualizer);
     s.set_volume_step(volume_step_index(p.volume_step));
     s.set_restore_queue(p.restore_queue);
+    s.set_time_mode(i32::from(p.time_mode));
     s.set_smart_shuffle(p.smart_shuffle);
     s.set_playlist_resume(p.playlist_resume);
     s.set_show_smart_playlists(p.show_smart_playlists);

@@ -377,8 +377,23 @@ export component Konum inherits HorizontalLayout {
         secondary-pressed => { AudioState.tune-open = root.has; }
     }
     if root.sureler: SureYazi {
-        text: root.has && AppState.now.duration-ms > 0 ? "−" + Plakci.sure(AppState.now.duration-ms - root.simdi) : "0:00";
+        property <bool> remaining: SettingsState.time-remaining(true);
+        text: !root.has || AppState.now.duration-ms <= 0 ? "0:00" : self.remaining ? "−" + Plakci.sure(AppState.now.duration-ms - root.simdi) : AppState.now.duration-text;
         horizontal-alignment: right;
+        accessible-role: button;
+        accessible-label: self.remaining ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+        accessible-value: self.text;
+        accessible-action-default => { SettingsState.set-time-mode(self.remaining ? 1 : 2); }
+        sure-ta := TouchArea {
+            enabled: !Phone.active && root.has;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { SettingsState.set-time-mode(parent.remaining ? 1 : 2); }
+        }
+        KeyFocus {
+            enabled: !Phone.active && root.has;
+            radius: 4px;
+            activate => { SettingsState.set-time-mode(parent.remaining ? 1 : 2); }
+        }
     }
 }
 
