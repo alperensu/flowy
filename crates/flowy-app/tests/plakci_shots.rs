@@ -680,14 +680,36 @@ fn klasik_shots() {
         &[
             "Çalma hızı",
             "Ton (yarım ton)",
+            "Ses efekti",
+            "A-B döngü",
             "Ekolayzer ayarları",
-            "A noktası",
-            "B noktası",
+            "Uyku zamanlayıcısı 24 dk",
             "Şimdi çalan paneli",
             "Mini oynatıcı",
-            "Uyku zamanlayıcısı · 24 dk",
+            "Hız ve tonu sıfırla",
         ],
     );
+    // Geniş çubukta Sözler ve Cihazlar çubuktadır; panel onları yinelemez.
+    assert!(!s.var("A noktası"));
+    s.bas("Ses efekti");
+    denetle(&s, &["Su altı", "Koro"]);
+    s.cek("masa-araclar-efekt", 1280, 800);
+    s.bas("A-B döngü");
+    denetle(&s, &["A noktası", "B noktası"]);
+    s.bas("Seçenekler");
+    denetle(
+        &s,
+        &[
+            "Yavaş + reverb",
+            "Hızlı",
+            "Ton korunsun",
+            "Hızı ve efekti hatırla",
+        ],
+    );
+    s.cek("masa-araclar-secenek", 1280, 800);
+    // Dar çubukta yeri kalmayanlar panelde durur.
+    s.cek("masa-araclar-640", 640, 600);
+    denetle(&s, &["Sözler", "Cihazlar", "Şarkı seçenekleri"]);
     s.tus(Key::Escape);
     assert!(!ui.global::<flowy_app::AudioState>().get_tune_open());
     app.set_sleep_active(false);
