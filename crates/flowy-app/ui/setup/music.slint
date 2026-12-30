@@ -22,9 +22,7 @@ component SourceRow inherits SetupButton {
     quiet: true;
     paper: root.record ? root.spine : transparent;
     radius: root.record ? 3px : 0px;
-    // Telefonda metin genişliği bellidir: yükseklik gerçek satır sayısından çıkar (verilmezse
-    // sarılan metin sıfır genişlikte ölçülüp kutuyu uzatır). Kutular eşit yükseklik alır.
-    property <length> yazi-w: Phone.active && root.narrow ? max(0px, root.width - 70px) : -1px;
+    // Telefonda kutular eşit yükseklik alır (`MusicPage.esit`).
     out property <length> dogal: max(root.narrow ? 86px : 88px, detail.preferred-height + 28px);
     in property <length> esit: 0px;
     height: max(root.dogal, root.esit);
@@ -44,22 +42,7 @@ component SourceRow inherits SetupButton {
             min-width: 0px;
             alignment: center;
             spacing: 3px;
-            if root.yazi-w >= 0px: Text {
-                width: root.yazi-w;
-                text: root.title;
-                color: root.ink;
-                font-size: Theme.fs-17;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-            if root.yazi-w >= 0px: Text {
-                width: root.yazi-w;
-                text: root.hint;
-                color: root.record ? root.ink : Theme.text-2;
-                font-size: Theme.fs-15;
-                wrap: word-wrap;
-            }
-            if root.yazi-w < 0px: Text {
+            Text {
                 text: root.title;
                 color: root.ink;
                 font-size: root.narrow ? Theme.fs-17 : Theme.fs-20;
@@ -67,7 +50,7 @@ component SourceRow inherits SetupButton {
                 wrap: word-wrap;
                 min-width: 0px;
             }
-            if root.yazi-w < 0px: Text {
+            Text {
                 text: root.hint;
                 color: root.record ? root.ink : Theme.text-2;
                 font-size: Theme.fs-15;
@@ -79,7 +62,8 @@ component SourceRow inherits SetupButton {
             width: root.narrow ? 22px : min(root.width * 0.38, caption.preferred-width + (root.added ? 30px : 32px));
             min-height: action-box.height;
             action-box := Rectangle {
-                height: max(40px, caption.preferred-height + 12px);
+                // Telefonda dar kutuda yalnız simge görünür: 22 px'e sarılan gizli yazı kutuyu uzatmasın.
+                height: Phone.active && root.narrow && !root.busy ? 40px : max(40px, caption.preferred-height + 12px);
                 border-width: root.narrow || root.added || root.busy ? 0px : 1px;
                 border-color: root.ink;
                 border-radius: 8px;

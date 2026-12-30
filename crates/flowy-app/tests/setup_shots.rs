@@ -200,7 +200,8 @@ fn check_layout(ui: &AppWindow, frame: &image::RgbaImage, page: usize, name: &st
     }
     check_rows(ui, &view, page, name);
     if page == 3 && name == "tel-412" {
-        let boxes = ["youtube", "aktar", "klasor"].map(|id| element(ui, &format!("MusicPage::{id}")));
+        let boxes =
+            ["youtube", "aktar", "klasor"].map(|id| element(ui, &format!("MusicPage::{id}")));
         let tall = boxes[0].size().height;
         for b in &boxes {
             denetle!(
