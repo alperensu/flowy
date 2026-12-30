@@ -1607,7 +1607,7 @@ msgstr "Esta lista volverá a afectar a tus gustos"
 msgid "Bu liste zevkimi etkilemesin"
 msgstr "Que esta lista no afecte a mis gustos"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Bu liste zevkini etkilemiyor"
 msgstr "Esta lista no afecta a tus gustos"
 
@@ -6947,7 +6947,7 @@ msgstr "Reanudar todo"
 msgid "Tümünü temizle"
 msgstr "Borrar todo"
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Tür ve sanatçı seç"
 msgstr "Elegir géneros y artistas"
 
@@ -7379,7 +7379,7 @@ msgstr "Reiniciando…"
 msgid "Yeniden başlatınca uygulanır."
 msgstr "Se aplica al reiniciar."
 
-#: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
+#: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Yeniden dene"
 msgstr "Intentar de nuevo"
 
@@ -7667,7 +7667,7 @@ msgid_plural "Yılın özeti için en az {n} dakika dinlemen gerekiyor."
 msgstr[0] "El resumen del año necesita al menos {n} minuto de escucha."
 msgstr[1] "El resumen del año necesita al menos {n} minutos de escucha."
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Zevkimi etkilemiyor"
 msgstr "No afecta a mis gustos"
 
@@ -8853,7 +8853,7 @@ msgstr "Preparando recomendaciones…"
 msgid "Öneriler için müzik servisine ulaşılamadı."
 msgstr "No se pudo acceder al servicio de música para obtener sugerencias."
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Öneriler yüklenemedi"
 msgstr "No se pudieron cargar las recomendaciones"
 
