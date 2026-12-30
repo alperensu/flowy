@@ -1,5 +1,6 @@
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
+import { VolumeWheel } from "../state.slint";
 
 // Dalga çubukları: 2 px genişlik, 2 px boşluk; en az 3 px, en çok kutu yüksekliği kadar.
 component WaveBars inherits Rectangle {
@@ -68,6 +69,8 @@ export component Slider inherits Rectangle {
     callback released(float);
     // Sağ tuşla basıldı (ilerleme çubuğunda hız, ton ve A-B döngü panelini açar).
     callback secondary-pressed();
+    // Yalnız ses sürgüsü: fare tekerleği sesi değiştirir (bilgisayar).
+    in property <bool> wheel;
 
     height: 16px;
     min-width: 48px;
@@ -195,6 +198,11 @@ export component Slider inherits Rectangle {
     ]
 
     ta := TouchArea {
+        scroll-event(e) => {
+            if !root.wheel || Phone.active || e.delta-y == 0 { return reject; }
+            VolumeWheel.turn(e.delta-y);
+            accept
+        }
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         pointer-event(e) => {

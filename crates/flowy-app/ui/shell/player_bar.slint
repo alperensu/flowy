@@ -1,5 +1,5 @@
 import { Drag } from "../components/drag.slint";
-import { PlaylistPicker } from "../state.slint";
+import { VolumeWheel, PlaylistPicker } from "../state.slint";
 import { SaveButton } from "../components/save_button.slint";
 import { NowState, Pages } from "../state.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
@@ -241,6 +241,7 @@ export component PlayerBar inherits GlassPanel {
                     icon: @image-url("../icons/ellipsis.svg");
                     enabled: root.has;
                     label: @tr("Şarkı seçenekleri");
+                    tip: self.label;
                     clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
                 }
             }
@@ -275,6 +276,7 @@ export component PlayerBar inherits GlassPanel {
                     icon: @image-url("../icons/skip-back-fill.svg");
                     enabled: root.has;
                     label: @tr("Önceki");
+                    tip: self.label;
                     clicked => {
                         self.kicks += 1;
                         AppState.prev();
@@ -284,6 +286,7 @@ export component PlayerBar inherits GlassPanel {
                     width: Theme.kind == 0 ? 60px : 40px;
                     playing: AppState.now.playing;
                     enabled: root.has;
+                    tip: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
                     clicked => { AppState.toggle-play(); }
                 }
                 next-btn := IconButton {
@@ -295,6 +298,7 @@ export component PlayerBar inherits GlassPanel {
                     icon: @image-url("../icons/skip-forward-fill.svg");
                     enabled: root.has;
                     label: @tr("Sonraki");
+                    tip: self.label;
                     clicked => {
                         self.kicks += 1;
                         AppState.next();
@@ -307,6 +311,7 @@ export component PlayerBar inherits GlassPanel {
                     badge: AppState.now.repeat == 2 ? "1" : "";
                     enabled: root.has;
                     label: AppState.now.repeat == 0 ? @tr("Tekrarla") : (AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat"));
+                    tip: self.label;
                     clicked => { AppState.cycle-repeat(); }
                 }
             }
@@ -396,6 +401,7 @@ export component PlayerBar inherits GlassPanel {
                     icon: @image-url("../icons/picture-in-picture.svg");
                     active: AppState.mini-open;
                     label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
+                    tip: self.label;
                     clicked => { AppState.toggle-mini(); }
                 }
             }
@@ -404,6 +410,7 @@ export component PlayerBar inherits GlassPanel {
                 icon: @image-url("../icons/ellipsis.svg");
                 enabled: root.has;
                 label: @tr("Şarkı seçenekleri");
+                tip: self.label;
                 clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
             }
             if !root.short: IconButton {
@@ -412,6 +419,7 @@ export component PlayerBar inherits GlassPanel {
                 active: AppState.page == Page.now-playing && NowState.lyrics-visible;
                 enabled: root.has;
                 label: @tr("Sözler");
+                tip: self.label;
                 clicked => {
                     if Theme.kind == 0 && AppState.page == Page.now-playing {
                         NowState.lyrics-visible = !NowState.lyrics-visible;
@@ -431,6 +439,7 @@ export component PlayerBar inherits GlassPanel {
                 show-dot: AudioState.tuned || AudioState.loop-active;
                 enabled: root.has || Theme.kind == 0;
                 label: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız, efekt ve döngü");
+                tip: self.label;
                 clicked => { AudioState.tune-open = !AudioState.tune-open; }
             }
             if Theme.kind != 0 || AppState.panel-open: IconButton {
@@ -457,6 +466,7 @@ export component PlayerBar inherits GlassPanel {
                 icon: @image-url("../icons/list-music.svg");
                 active: AppState.queue-open;
                 label: @tr("Sıradakiler");
+                tip: self.label;
                 clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
                 Timer {
                     interval: 600ms;
@@ -469,6 +479,8 @@ export component PlayerBar inherits GlassPanel {
                 colors: Theme.bar-controls;
                 icon: AppState.volume <= 0.001 ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume.svg");
                 label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
+                tip: root.narrow ? "" : self.label;
+                wheel: true;
                 clicked => { AppState.toggle-mute(); }
                 for w in 2: Path {
                     // Dalgalar seviyeyle sürekli büyür: iç dalga 0–25 %, dış dalga 40–75 % arasında dolar.
@@ -494,6 +506,7 @@ export component PlayerBar inherits GlassPanel {
                 alignment: center;
                 padding-left: Theme.sp-4;
                 volume-slider := Slider {
+                wheel: true;
                 // Cihaz düğmesiyle sağ bölüm 1280 px civarında taşmasın diye dar pencerede kısalır.
                 width: root.width < 1440px ? 88px : 125px;
                 value: AppState.volume;
@@ -604,6 +617,11 @@ export component PlayerBar inherits GlassPanel {
         }
         volume-area := TouchArea {
             enabled: volume-panel.visible;
+            scroll-event(e) => {
+                if e.delta-y == 0 { return reject; }
+                VolumeWheel.turn(e.delta-y);
+                accept
+            }
             function position() -> float { return clamp(1 - (self.mouse-y - 12px) / (self.height - 24px), 0, 1); }
             moved => { if self.pressed { AppState.set-volume(self.position()); } }
             pointer-event(e) => {

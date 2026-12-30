@@ -1,4 +1,4 @@
-import { Phone, Theme } from "theme.slint";
+import { Phone, Theme, Settings } from "theme.slint";
 // Rust ile arayüz arasındaki paylaşılan durum. Rust (bridge.rs) yazar, arayüz okur.
 
 export enum Page { home, search, library, artist, album, playlist, now-playing, settings, statistics }
@@ -184,6 +184,16 @@ export struct PaletteItem {
     subtitle: string,
     art: image,
     art-url: string,
+}
+
+// Fare tekerleği ses adımı (alt çubuktaki ses düğmesi ve sürgüsü); Ctrl+↑/↓ ile aynı adım.
+export global VolumeWheel {
+    public function turn(delta: length) {
+        let v = max(0, min(1, AppState.volume + (delta > 0px ? Settings.volume-step : -Settings.volume-step)));
+        AppState.volume = v;
+        AppState.set-volume(v);
+        AppState.commit-volume(v);
+    }
 }
 
 export global AppState {
