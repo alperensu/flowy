@@ -712,11 +712,15 @@ pub fn run(paths: AndroidPaths) {
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     let settings = ui.global::<crate::Settings>();
     settings.set_japanese_font(crate::i18n::active() == "ja");
-    // Android'de yazılım/cam efekti yok: hafif mod ve zemin efekti kapalı.
+    // Android'de cam efekti ve zemin efekti yok: hafif mod açık, zemin efekti kapalı. Hareket ise
+    // kayıtlı tercihi izler (telefonda hafif mod hareketi kısmaz).
     settings.set_light_mode(true);
+    settings.set_motion_capped(false);
+    crate::android_platform::refresh_system_animations();
     settings.set_backdrop_active(false);
     apply_ui_prefs(&ui, &prefs);
     let _display_watch = crate::display_prefs::watch(&ui);
+    crate::android_platform::install_system_bars(&ui);
     ui.global::<AppState>().set_volume(volume);
     Shell::install(&ui);
     crate::audio_ui::install(&ui);

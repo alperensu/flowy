@@ -1,5 +1,7 @@
 //! Etkin hareket seviyesi ve sürükleme yönünü yumuşatan sönümlü yay.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// 0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli.
@@ -73,7 +75,15 @@ pub fn system_animations() -> bool {
 
 #[cfg(not(target_os = "windows"))]
 pub fn system_animations() -> bool {
-    true
+    SYSTEM_ANIMATIONS.load(Ordering::Relaxed)
+}
+
+/// Telefonda "animasyonları kaldır" ayarı (`ValueAnimator.areAnimatorsEnabled`): platform köprüsü
+/// açılışta, geri dönüşte ve odak gelince yazar. Windows kendi ayarını her okumada sorar.
+static SYSTEM_ANIMATIONS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_system_animations(on: bool) {
+    SYSTEM_ANIMATIONS.store(on, Ordering::Relaxed);
 }
 
 #[cfg(test)]

@@ -22,7 +22,12 @@ component SourceRow inherits SetupButton {
     quiet: true;
     paper: root.record ? root.spine : transparent;
     radius: root.record ? 3px : 0px;
-    height: max(root.narrow ? 86px : 88px, detail.preferred-height + 28px);
+    // Telefonda metin genişliği bellidir: yükseklik gerçek satır sayısından çıkar (verilmezse
+    // sarılan metin sıfır genişlikte ölçülüp kutuyu uzatır). Kutular eşit yükseklik alır.
+    property <length> yazi-w: Phone.active && root.narrow ? max(0px, root.width - 70px) : -1px;
+    out property <length> dogal: max(root.narrow ? 86px : 88px, detail.preferred-height + 28px);
+    in property <length> esit: 0px;
+    height: max(root.dogal, root.esit);
     enabled: !root.busy && !root.added;
     opacity: root.added ? 1 : root.enabled ? 1 : 0.7;
     ring: root.ink;
@@ -39,7 +44,22 @@ component SourceRow inherits SetupButton {
             min-width: 0px;
             alignment: center;
             spacing: 3px;
-            Text {
+            if root.yazi-w >= 0px: Text {
+                width: root.yazi-w;
+                text: root.title;
+                color: root.ink;
+                font-size: Theme.fs-17;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.yazi-w >= 0px: Text {
+                width: root.yazi-w;
+                text: root.hint;
+                color: root.record ? root.ink : Theme.text-2;
+                font-size: Theme.fs-15;
+                wrap: word-wrap;
+            }
+            if root.yazi-w < 0px: Text {
                 text: root.title;
                 color: root.ink;
                 font-size: root.narrow ? Theme.fs-17 : Theme.fs-20;
@@ -47,7 +67,7 @@ component SourceRow inherits SetupButton {
                 wrap: word-wrap;
                 min-width: 0px;
             }
-            Text {
+            if root.yazi-w < 0px: Text {
                 text: root.hint;
                 color: root.record ? root.ink : Theme.text-2;
                 font-size: Theme.fs-15;
@@ -92,13 +112,15 @@ export component MusicPage inherits VerticalLayout {
     property <bool> offline: Pages.offline;
     property <bool> local: LocalFilesState.roots.length > 0;
     spacing: 5px;
+    property <length> esit: Phone.active && root.narrow ? max(youtube.dogal, aktar.dogal, klasor.dogal, sifir.dogal) : 0px;
     SetupNote {
         text: root.narrow ? @tr("Birden fazlasını ekleyebilirsin.") : @tr("Birden fazlasını ekleyebilirsin. Hepsi Flowy’de tek kitaplıkta toplanır.");
         narrow: root.narrow;
     }
     Rectangle { height: root.narrow ? 12px : 20px; }
-    SourceRow {
+    youtube := SourceRow {
         narrow: root.narrow;
+        esit: root.esit;
         start: !root.offline && !self.added;
         title: @tr("YouTube Music’te");
         hint: root.narrow ? @tr("Listelerin gelsin. Flowy parolanı görmez.") : @tr("Giriş yap, beğendiklerin ve listelerin gelsin. Flowy parolanı görmez.");
@@ -133,8 +155,9 @@ export component MusicPage inherits VerticalLayout {
         }
     }
     if AccountState.message != "": SetupNote { text: AccountState.message; narrow: root.narrow; }
-    SourceRow {
+    aktar := SourceRow {
         narrow: root.narrow;
+        esit: root.esit;
         start: !root.offline && AccountState.signed-in && !self.added;
         title: @tr("Spotify’da ya da başka yerde");
         hint: root.narrow ? @tr("Bağlantıyı yapıştır, eşleştirelim.") : @tr("Listenin bağlantısını yapıştır, şarkıları eşleştirelim.");
@@ -150,8 +173,9 @@ export component MusicPage inherits VerticalLayout {
         text: @tr("Bağlantı yok, klasör ekleyebilir ya da geçebilirsin.");
         narrow: root.narrow;
     }
-    SourceRow {
+    klasor := SourceRow {
         narrow: root.narrow;
+        esit: root.esit;
         start: root.offline || (SetupState.imported && AccountState.signed-in);
         title: Phone.active ? @tr("Bu telefonda") : @tr("Bu bilgisayarda");
         hint: root.local ? @tr("Müzik klasörü eklendi, {0} şarkı.", LocalFilesState.track-count) : @tr("Müzik klasörünü seç. Dosyaların yerinde kalır.");
@@ -164,8 +188,9 @@ export component MusicPage inherits VerticalLayout {
         clicked => { LocalFilesState.add-folder(); }
     }
     if LocalFilesState.notice != "": SetupNote { text: LocalFilesState.notice; narrow: root.narrow; }
-    SourceRow {
+    sifir := SourceRow {
         narrow: root.narrow;
+        esit: root.esit;
         title: root.narrow ? @tr("Sıfırdan başlıyorum") : @tr("Hiçbir yerde, sıfırdan başlıyorum");
         hint: root.narrow ? @tr("Sonraki adımda birkaç sanatçı seçersin.") : @tr("Sonraki adımda birkaç tür ve sanatçı seçersin.");
         action: @tr("Seç");

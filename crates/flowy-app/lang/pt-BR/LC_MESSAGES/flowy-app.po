@@ -6781,6 +6781,18 @@ msgstr ""
 msgid "Telefon düzenlemesi öncesi"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda animasyonlar kaldırılırsa Flowy'deki hareket de durur."
+msgstr "Se as animações forem removidas no celular, o movimento no Flowy também para."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda animasyonlar kapalı olduğu için şu an hareket yok."
+msgstr "Sem movimento agora porque as animações estão desativadas no celular."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır."
+msgstr "As animações do celular estão desativadas. Desative esta opção para usar mesmo assim o nível escolhido."
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
 msgid_plural "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
@@ -6794,6 +6806,10 @@ msgstr "Entre digitando um código no celular ou em um navegador"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Telefondan kaldır"
 msgstr "Remover do celular"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonun animasyon ayarını izle"
+msgstr "Seguir a configuração de animação do celular"
 
 #: crates/flowy-app/ui/setup/options.slint
 msgid "Telefonunda Flowy’yi aç."

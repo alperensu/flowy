@@ -6,6 +6,10 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use slint::ComponentHandle;
+
+use crate::AppWindow;
+
 /// Pano/paylaşım metni için üst sınır (bayt).
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 /// Tarayıcıda açılacak adres için üst sınır (bayt).
@@ -43,6 +47,14 @@ pub trait Platform: Send + Sync {
     fn share_text(&self, text: &str) -> bool;
     /// Dokunsal geri bildirim (hata verirse sessizce geçer).
     fn haptic(&self, kind: HapticKind);
+    /// Sistemde animasyonlar açık mı ("animasyonları kaldır" kapalıysa `true`).
+    fn animators_enabled(&self) -> bool {
+        true
+    }
+    /// Durum ve gezinme çubuğu simgeleri: `true` ise arkaları açık, simgeler koyu çizilir.
+    fn set_system_bars(&self, top_light: bool, bottom_light: bool) {
+        let _ = (top_light, bottom_light);
+    }
     /// Belge seçiciyi açar; sonuç tam bir kez `done` ile gelir. Açılamazsa `false` döner ve
     /// `done` çağrılmaz.
     fn pick_document(&self, done: Box<dyn FnOnce(DocPick) + Send>) -> bool;
@@ -99,6 +111,65 @@ pub fn set_platform(p: Arc<dyn Platform>) {
 pub fn platform() -> Option<Arc<dyn Platform>> {
     PLATFORM.get().cloned()
 }
+
+/// Etkinliğin yaşam döngüsü (`flowy-android` olay dinleyicisi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifecycle {
+    /// Ön planda (`onResume`).
+    Resumed,
+    /// Duraklatıldı ya da durduruldu (arka plan, ekran kapalı).
+    Paused,
+    /// Pencere odağı geri geldi (hızlı ayarlar kapandı).
+    Focused,
+}
+
+/// Arayüz iş parçacığından: arka plandayken sürekli hareket durur (masaüstündeki "küçültülmüş"
+/// ile aynı yol), geri dönünce sistemin animasyon ayarı yeniden okunur.
+pub fn lifecycle(state: Lifecycle) {
+    match state {
+        Lifecycle::Resumed => {
+            refresh_system_animations();
+            crate::bridge::with_shell(|sh| sh.set_minimized(false));
+        }
+        Lifecycle::Paused => crate::bridge::with_shell(|sh| sh.set_minimized(true)),
+        Lifecycle::Focused => refresh_system_animations(),
+    }
+}
+
+/// Sistemin animasyon ayarını köprüden okur; arayüz bunu saniyelik denetimde uygular.
+pub fn refresh_system_animations() {
+    if let Some(p) = platform() {
+        crate::motion::set_system_animations(p.animators_enabled());
+    }
+}
+
+/// Sistem çubuğu simgelerini ekrandaki yüzeye göre ayarlar. Java yalnız değer (ya da Slint'in
+/// kendi seçimini yenilediği pencere zemini) değişince, Slint'in yazmasından sonra çağrılır.
+pub fn install_system_bars(ui: &AppWindow) {
+    let timer = slint::Timer::default();
+    let last = std::rc::Rc::new(std::cell::Cell::new(None));
+    let weak = ui.as_weak();
+    let schedule = move || {
+        let (weak, last) = (weak.clone(), last.clone());
+        timer.start(slint::TimerMode::SingleShot, BAR_DELAY, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let now = (
+                ui.get_bar_top_light(),
+                ui.get_bar_bottom_light(),
+                ui.get_bar_window_light(),
+            );
+            if last.replace(Some(now)) != Some(now)
+                && let Some(p) = platform()
+            {
+                p.set_system_bars(now.0, now.1);
+            }
+        });
+    };
+    schedule();
+    ui.on_bars_changed(schedule);
+}
+
+const BAR_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Adres tarayıcıda açılabilir mi. Kotlin `UrlRules.isSafeHttpUrl` ile BİREBİR aynı kural:
 ///  - 1..2048 bayt, her bayt ASCII görünür (0x21..=0x7E): boşluk, denetim, ASCII dışı yok;

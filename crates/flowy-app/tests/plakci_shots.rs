@@ -1178,6 +1178,9 @@ fn telefon(s: &mut Sahne) {
     s.ui.global::<Phone>().set_now_open(true);
     s.cek("tel-calan-yazi120", 390, 844);
     s.ui.global::<Settings>().set_text_scale(1.0);
+    s.ui.global::<NowState>().set_fullscreen(true);
+    s.cek("tel-sozler", 390, 844);
+    s.ui.global::<NowState>().set_fullscreen(false);
     s.ui.global::<NowState>().set_lyrics_kind(3);
     s.cek("tel-calan-sozsuz", 390, 844);
     s.ui.global::<Phone>().set_now_open(false);

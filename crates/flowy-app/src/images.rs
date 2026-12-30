@@ -1179,6 +1179,17 @@ mod tests {
     }
 
     #[test]
+    fn crate_sleeve_frame_uses_the_corner_baked_into_its_picture() {
+        let plan = plan_art(PHONE_CARD_REQUEST_PX, 2.75, true);
+        let ratio = plan.corner_px as f32 / plan.fetch_px as f32;
+        assert!((ratio - 8.0 / 152.0).abs() < 0.002, "{ratio}");
+        assert!(
+            include_str!("../ui/themes/plakci/sandik.slint")
+                .contains("Theme.lite ? self.width * 8 / 152 : Theme.r-cover-s")
+        );
+    }
+
+    #[test]
     fn plan_is_unchanged_outside_light_mode() {
         for px in [72, 160, 480, 800] {
             let p = plan_art(px, 1.5, false);
