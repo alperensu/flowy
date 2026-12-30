@@ -1325,7 +1325,7 @@ msgstr ""
 msgid "Birkaç tür ya da sanatçı seç, ana sayfa buna göre başlar."
 msgstr ""
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Birkaç tür ya da sanatçı seç, ilk plaklar gelsin. Başka uygulamadaki listelerini de buraya taşıyabilirsin."
 msgstr ""
 
@@ -3857,7 +3857,7 @@ msgstr ""
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr ""
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/components/card_sheet.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/year_story.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/src/mini_player.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr ""
 
@@ -4537,7 +4537,7 @@ msgstr ""
 msgid "Liste adı boş olamaz"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/shell/sidebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/raf.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/shell/sidebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Liste aktar"
 msgstr ""
 
@@ -5555,11 +5555,11 @@ msgstr ""
 msgid "Radyoda olduğu gibi YouTube Music’e başlangıç şarkıları ve sanatçılar gönderilir, dinleme geçmişin gönderilmez."
 msgstr ""
 
-#: crates/flowy-app/ui/components/page_parts.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Rafı sağa kaydır"
 msgstr ""
 
-#: crates/flowy-app/ui/components/page_parts.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Rafı sola kaydır"
 msgstr ""
 
@@ -5677,6 +5677,10 @@ msgstr ""
 msgid "Sadık Hayran"
 msgstr ""
 
+#: crates/flowy-app/ui/themes/sinema/ana.slint
+msgid "Sahne senin"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Sakin"
 msgstr ""
@@ -5721,7 +5725,7 @@ msgstr ""
 msgid "Sanatçı karışımı"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Sanatçı radyosu"
 msgstr ""
 
@@ -5757,7 +5761,7 @@ msgstr ""
 msgid "Sanatçılar"
 msgstr ""
 
-#: crates/flowy-app/ui/themes/plakci/calan.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/themes/plakci/calan.slint crates/flowy-app/ui/themes/sinema/ana.slint crates/flowy-app/src/pages/mod.rs
 msgid "Sanatçıya git"
 msgstr ""
 
@@ -6933,7 +6937,7 @@ msgstr ""
 msgid "Tümünü temizle"
 msgstr ""
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Tür ve sanatçı seç"
 msgstr ""
 
@@ -7365,7 +7369,7 @@ msgstr ""
 msgid "Yeniden başlatınca uygulanır."
 msgstr ""
 
-#: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/themes/plakci/ana.slint
+#: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/components/enrich.slint crates/flowy-app/ui/components/phone_update_banner.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/discography.slint crates/flowy-app/ui/pages/headphones.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Yeniden dene"
 msgstr ""
 
@@ -9127,7 +9131,7 @@ msgstr ""
 msgid "Şarkı"
 msgstr ""
 
-#: crates/flowy-app/ui/themes/plakci/ana.slint
+#: crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Şarkı ara"
 msgstr ""
 

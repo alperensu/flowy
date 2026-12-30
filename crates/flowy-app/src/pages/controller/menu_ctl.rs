@@ -1511,6 +1511,18 @@ impl PagesCtl {
     }
 
     /// Sanatçı radyosu: sayfa açık olmasa da sanatçının ilk şarkısından başlatılır.
+    pub(super) fn sinema_radyo(&mut self, id: &str, name: &str) {
+        if id.is_empty() {
+            return;
+        }
+        let (id, name) = (id.to_owned(), name.to_owned());
+        self.store(move |st| {
+            if !is_blocked(st, &id, &name) {
+                post_pages(move |p| p.artist_radio(id));
+            }
+        });
+    }
+
     fn artist_radio(&mut self, id: String) {
         let Some(meta) = self.meta.clone() else {
             toast(t("Müzik servisine bağlanılamadı"));

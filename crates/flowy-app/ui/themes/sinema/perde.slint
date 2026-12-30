@@ -14,6 +14,7 @@ export global Sinema {
     in-out property <bool> ray;
     in-out property <bool> secici;
     in-out property <int> raf;
+    callback radyo(string, string);
     callback hazirla(string, image, float, int, bool);
     public function kapat() -> bool {
         if self.logo || self.araclar || self.ses || self.ray || self.secici {

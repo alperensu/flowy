@@ -8038,6 +8038,9 @@ fn wire(ui: &AppWindow) {
         });
     crate::plakci::wire(ui);
     crate::sinema::wire(ui);
+    ui.global::<crate::Sinema>().on_radyo(|id, name| {
+        with_pages(|p| p.sinema_radyo(id.as_str(), name.as_str()));
+    });
     drag_ctl::wire(ui);
     enrich_ctl::wire(ui);
     artist_ctl::wire(ui);

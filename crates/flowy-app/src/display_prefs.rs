@@ -966,6 +966,10 @@ pub(crate) mod tests {
             ] {
                 assert_eq!(slot, 0);
             }
+            assert_eq!(
+                slots.get_ana_govde(),
+                if matches!(kind, 1 | 2) { kind } else { 0 }
+            );
             assert_eq!(slots.get_zemin(), if kind == 2 { 2 } else { 0 });
             for slot in [
                 slots.get_gezinme(),
@@ -975,7 +979,6 @@ pub(crate) mod tests {
                 assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
             }
             for slot in [
-                slots.get_ana_govde(),
                 slots.get_calan_govde(),
                 slots.get_liste_basligi(),
                 slots.get_tel_gezinme(),

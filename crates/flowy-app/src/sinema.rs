@@ -10,12 +10,22 @@ use crate::{AppWindow, Sinema};
 
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Key {
     track: String,
     ratio: f32,
     mode: i32,
     cover: Option<Pixels>,
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        self.track == other.track
+            && self.mode == other.mode
+            && self.ratio == other.ratio
+            && self.cover.as_ref().map(|p| p.as_slice().as_ptr())
+                == other.cover.as_ref().map(|p| p.as_slice().as_ptr())
+    }
 }
 
 struct Job {
@@ -226,5 +236,56 @@ fn linear(c: u8) -> f32 {
         v / 12.92
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(rgb: [u8; 3]) -> f32 {
+        0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+    }
+
+    #[test]
+    fn perde_yazi_bolgesinde_parlakligi_sinirlar() {
+        for rgb in [
+            [255, 255, 255],
+            [0, 0, 0],
+            [0, 255, 0],
+            [255, 0, 0],
+            [0, 0, 255],
+        ] {
+            let [r, g, b] = rgb;
+            let mut cover = Pixels::new(32, 32);
+            cover.make_mut_slice().fill(Rgba8Pixel::new(r, g, b, 255));
+            for (mode, ratio) in [(0, 1.6), (1, 0.46), (2, 0.5), (3, 1.8)] {
+                let pixels = draw(&Key {
+                    track: "örnek".into(),
+                    ratio,
+                    mode,
+                    cover: Some(cover.clone()),
+                });
+                let w = pixels.width() as usize;
+                let h = pixels.height() as usize;
+                for (i, p) in pixels.as_slice().iter().enumerate() {
+                    let x = (i % w) as f32 / w as f32;
+                    let y = (i / w) as f32 / h as f32;
+                    let lum = luminance([p.r, p.g, p.b]);
+                    assert!(lum <= 0.75);
+                    if mode == 1 && y < 0.23 {
+                        assert!(lum <= 0.15);
+                        continue;
+                    }
+                    if mode == 0 && x > 0.58 && y < 0.52 || mode == 2 && y < 0.42 {
+                        continue;
+                    }
+                    assert!(lum <= 0.09, "{rgb:?}, kip {mode}, {x} {y}: {lum}");
+                    let pale = [p.r, p.g, p.b].map(|c| (204.0 + f32::from(c) * 0.2) as u8);
+                    let contrast = (luminance(pale) + 0.05) / (lum + 0.05);
+                    assert!(contrast >= 4.5, "{rgb:?}, kip {mode}: {contrast}");
+                }
+            }
+        }
     }
 }
