@@ -117,7 +117,7 @@ export component Calan inherits Rectangle {
                 clicked => { NowState.share-now(); }
             }
             if NowState.album-id != "": Simge {
-                icon: @image-url("../../icons/disc.svg");
+                icon: @image-url("../../icons/disc-album.svg");
                 label: NowState.album;
                 clicked => { AppState.navigate(Page.album, NowState.album-id); }
             }
