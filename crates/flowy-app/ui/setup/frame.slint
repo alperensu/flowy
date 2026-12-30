@@ -1,0 +1,259 @@
+import { Settings, Theme, Phone, Motion, Animations } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { SetupState } from "state.slint";
+import { SetupMark } from "mark.slint";
+import { SetupButton, SetupTitle, SetupNote } from "controls.slint";
+import { LanguagePage, ThemePicker } from "appearance.slint";
+import { MusicPage, TastePage } from "music.slint";
+import { PairPage, PerformancePage, SummaryPage } from "options.slint";
+
+export component SetupFrame inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <bool> blocked;
+    property <bool> landscape: Phone.active && root.width > root.height;
+    property <bool> narrow: Phone.active || root.width < 900px;
+    property <bool> middle: !root.narrow && root.width < 1100px;
+    property <int> page: SetupState.step;
+    property <bool> brand: root.page == 1;
+    property <bool> done: root.page == 7;
+    property <bool> wood: !root.narrow && Theme.kind == 1 && !root.brand;
+    property <color> ink: root.brand ? #2a0a16 : root.wood ? #33200d : Theme.text;
+    property <color> ring: root.narrow && Theme.kind == 1 && !Theme.light && !root.brand ? Theme.accent : root.ink;
+    property <length> margin: root.narrow ? 16px : 40px;
+    property <length> area: root.narrow ? min(root.width - 32px, 560px) : min(root.width - 80px, 1208px);
+    property <length> left: (root.width - root.area) / 2;
+    property <length> bar: root.narrow ? 82px : Settings.text-scale > 1.1 ? 96px : 84px;
+    property <length> top: root.narrow ? max(root.top-inset, 24px) + (root.done ? 0px : 60px) :
+        root.brand ? 80px : root.page == 2 ? 48px : root.done ? 112px : 84px;
+    property <length> disk: root.middle ? 300px : 500px;
+    property <length> content-x: root.landscape ? root.width * 0.4 + 10px
+        : root.narrow || root.brand || root.page == 2 ? root.left :
+        root.done ? root.left + root.area * 0.52 : root.left + root.disk;
+    property <length> content-w: root.landscape ? root.width - root.content-x - 16px :
+        root.narrow || root.brand || root.page == 2 ? root.area :
+        root.done ? root.area * 0.48 : root.area - root.disk;
+    property <string> heading: root.page == 3 ? @tr("Müziğin şu an nerede?")
+        : root.page == 4 ? @tr("Neler dinlemeyi seversin?")
+        : root.page == 5 ? (Phone.active ? @tr("Bilgisayarı bağlayalım mı?") : @tr("Telefonunu bağlayalım mı?"))
+        : root.page == 6 ? (Phone.active ? @tr("Telefonunda nasıl çalışsın?") : @tr("Bilgisayarında nasıl çalışsın?"))
+        : root.done ? @tr("Hazırsın, sıra müzikte") : root.brand ? @tr("Merhaba, hangi dilde devam edelim?") : @tr("Flowy nasıl görünsün?");
+    property <length> band: root.page == 3 ? 140px : root.page == 4 ? 86px : root.page == 5 ? 120px : root.page == 6 ? 72px : root.done ? 284px : 0px;
+    property <length> logo-size: root.narrow ? (root.page == 3 ? 172px : root.page == 4 ? 112px : root.page == 5 ? 160px : root.page == 6 ? 98px : 300px) :
+        root.page == 3 ? 690px : root.page == 4 ? 620px : root.page == 5 ? 560px : root.page == 6 ? 500px : 580px;
+    property <length> spread: root.narrow ? (root.page == 3 ? 12px : root.page == 4 ? 5px : root.page == 5 ? 4px : 1px) :
+        root.page == 3 ? 104px : root.page == 4 ? 72px : root.page == 5 ? 40px : 16px;
+    property <length> brand-size: root.narrow ? max(3000px, root.width * 5.6) : max(root.width * 1.65, root.height * 2.64);
+    property <color> ground: root.brand ? #1e0a1c : Theme.kind == 0 && !Theme.light ? #17111a : Theme.bg;
+    property <int> kind: Theme.kind;
+    property <color> previous: root.ground;
+    property <color> past: root.ground;
+    changed ground => {
+        root.past = root.previous;
+        root.previous = root.ground;
+        fade.opacity = 1;
+        transition.start();
+    }
+    background: root.brand ? root.ground : Theme.kind == 1 ? @linear-gradient(180deg, Theme.bg-2 0%, Theme.bg 100%) : root.ground;
+    clip: true;
+    Rectangle { // Alttaki sayfanın fare ve tekerlek olaylarını tut.
+        TouchArea {
+            scroll-event(e) => { return accept; }
+        }
+    }
+    if root.brand && !root.landscape: SetupMark {
+        size: root.brand-size;
+        x: root.narrow ? -self.width * 0.252 : -self.width * 0.186;
+        y: root.narrow ? max(-self.width * 0.193, root.top + body.preferred-height + 16px - self.width * 0.39) : -self.width * 0.206;
+        gap: 0px;
+    }
+    if root.brand && root.landscape: Rectangle { background: #ff6d79; }
+    if !root.narrow && !root.brand && root.page != 2: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.content-x - 20px;
+        height: root.height - root.bar;
+        clip: true;
+        SetupMark {
+            size: root.done ? min(root.logo-size, parent.width) : root.logo-size;
+            x: (root.done ? parent.width / 2 : root.middle ? 80px : root.left + 138px) - self.width / 2;
+            y: parent.height / 2 - self.height / 2 + 20px;
+            gap: root.done ? 0px : root.spread;
+        }
+    }
+    fade := Rectangle {
+        opacity: 0;
+        background: root.past;
+        animate opacity { duration: Animations.level > 1 ? Motion.base : 0ms; easing: Motion.ease; }
+    }
+    transition := Timer {
+        interval: 1ms;
+        triggered => { fade.opacity = 0; self.stop(); }
+    }
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if root.blocked { return reject; }
+            if (e.text == Key.LeftArrow && e.modifiers.alt) || e.text == Key.Escape {
+                if !root.brand { SetupState.back(); }
+                return accept;
+            }
+            if e.text == Key.Return && !e.modifiers.alt && !e.modifiers.control {
+                if !e.repeat { SetupState.advance(false); }
+                return accept;
+            }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if (back.focused && e.text == Key.Tab) || (root.brand && skip.focused && e.text == Key.Tab) {
+                    SetupState.focus-tick += 1;
+                    return accept;
+                }
+                if next.focused && e.text == Key.Backtab && root.done {
+                    back.take-focus();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        if root.landscape: SetupTitle {
+            x: 16px;
+            y: max(root.top-inset, 12px) + 60px;
+            width: root.width * 0.4 - 24px;
+            narrow: true;
+            text: root.heading;
+            color: root.ink;
+        }
+        view := Flickable {
+            x: root.content-x;
+            y: root.landscape ? max(root.top-inset, 12px) : root.top;
+            width: root.content-w;
+            height: max(0px, root.height - self.y - root.bar - root.bottom-inset);
+            content-height: max(self.height, body.preferred-height + 12px);
+            content-width: self.width;
+            property <int> step: root.page;
+            changed step => { self.content-y = 0px; }
+            body := VerticalLayout {
+                width: view.width;
+                height: self.preferred-height;
+                spacing: root.narrow ? 8px : 10px;
+                if root.narrow && !root.landscape && root.band > 0px: Rectangle {
+                    height: root.band;
+                    SetupMark {
+                        size: root.logo-size;
+                        gap: root.done ? 0px : root.spread;
+                    }
+                }
+                if root.brand: LanguagePage {
+                    narrow: root.narrow;
+                    landscape: root.landscape;
+                }
+                if root.page == 2: ThemePicker {
+                    narrow: root.narrow;
+                    compact: root.middle;
+                    landscape: root.landscape;
+                }
+                if root.page > 2 && !root.landscape: SetupTitle {
+                    text: root.heading;
+                    narrow: root.narrow;
+                }
+                if root.page == 3: MusicPage { narrow: root.narrow; }
+                if root.page == 4: TastePage { narrow: root.narrow; }
+                if root.page == 5: PairPage { narrow: root.narrow; }
+                if root.page == 6: PerformancePage { narrow: root.narrow; }
+                if root.done: SummaryPage { narrow: root.narrow; }
+                if SetupState.failed: SetupNote { text: @tr("Seçimler kaydedilemedi"); }
+            }
+        }
+        Rectangle {
+            x: 0;
+            y: root.height - root.bar - root.bottom-inset;
+            width: root.width;
+            height: root.bar + root.bottom-inset;
+            background: root.wood ? @linear-gradient(180deg, #dcae72 0%, #c08f54 100%) :
+                root.narrow || root.brand ? transparent : Theme.kind == 0 && !Theme.light ? #241b29 : Theme.surface;
+        }
+        next := SetupButton {
+            x: root.narrow ? root.left : root.width - root.left - self.width;
+            y: root.height - root.bottom-inset - root.bar + (root.narrow ? 0px : (root.bar - self.height) / 2);
+            width: root.narrow ? root.area : max(root.done ? 190px : 150px, self.preferred-width);
+            row-height: root.narrow ? 54px : 46px;
+            label: root.done ? @tr("Flowy’yi aç") : root.page == 6 ? @tr("Kurulumu bitir") : root.narrow && root.page == 2 ?
+                @tr("{0} ile devam et", Theme.kind == 1 ? @tr("Plakçı") : @tr("Klasik")) : @tr("Devam");
+            primary: true;
+            start: root.done;
+            enabled: !SetupState.saving;
+            paper: root.brand ? (root.narrow ? #fff1e0 : #ffd9b0) : root.wood ? #33200d : Theme.kind == 1 ? Theme.accent : Theme.text;
+            ink: root.brand ? #2a0a16 : root.wood ? #ffe2b0 : Theme.kind == 1 ? Theme.on-accent : Theme.bg;
+            ring: root.brand && !root.narrow ? #ffe9d2 : root.ring;
+            size: 16px * Settings.text-scale;
+            edge: root.brand ? 0px : Theme.edge-h;
+            clicked => { SetupState.advance(false); }
+        }
+        property <length> nav-y: root.narrow ? max(root.top-inset, 24px) + 8px : root.height - root.bar / 2 - 22px;
+        property <length> nav-right: root.landscape ? root.width * 0.4 - 8px : root.width - root.left;
+        skip := SetupButton {
+            visible: !root.done;
+            enabled: self.visible;
+            x: root.narrow ? keys.nav-right - self.width : next.x - self.width - 15px;
+            y: keys.nav-y;
+            label: @tr("Geç");
+            width: max(58px, self.preferred-width);
+            quiet: true;
+            ink: root.brand && !root.narrow ? #ffe9d2 : root.ink;
+            ring: self.ink;
+            clicked => { SetupState.advance(true); }
+        }
+        back := SetupButton {
+            x: root.landscape ? 8px : root.left - 8px;
+            y: keys.nav-y;
+            label: "‹  " + @tr("Geri");
+            width: max(74px, self.preferred-width);
+            enabled: !root.brand;
+            quiet: true;
+            ink: root.brand && !root.narrow ? #ffe9d2 : root.ink;
+            ring: self.ink;
+            clicked => { SetupState.back(); }
+        }
+        if !root.done: Rectangle {
+            x: (keys.nav-right + back.x - self.width) / 2;
+            y: keys.nav-y;
+            width: root.wood ? 126px : 72px;
+            height: 44px;
+            background: root.wood ? #33200d : transparent;
+            border-radius: 6px;
+            if !root.narrow && !root.brand: SetupMark {
+                x: 10px;
+                size: 46px;
+                gap: 0px;
+                vinyl: false;
+            }
+            Text {
+                x: !root.narrow && !root.brand ? 42px : 0px;
+                width: parent.width - self.x;
+                text: root.page + " / 6";
+                font-weight: 700;
+                color: root.wood ? #ffe2b0 : root.ink;
+                font-size: Theme.fs-15;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if !Phone.active && Settings.titlebar: HorizontalLayout {
+            x: root.width - 132px;
+            y: 0;
+            width: 132px;
+            height: 40px;
+            for icon[i] in ["−", Settings.maximized ? "❐" : "□", "×"]: SetupButton {
+                label: icon;
+                description: i == 0 ? @tr("Küçült") : i == 1 ? (Settings.maximized ? @tr("Önceki boyut") : @tr("Büyüt")) : @tr("Kapat");
+                quiet: true;
+                row-height: 40px;
+                size: Theme.fs-17;
+                ink: root.brand ? #ffe9d2 : Theme.text;
+                clicked => {
+                    if i == 0 { AppState.window-minimize(); }
+                    else if i == 1 { AppState.window-toggle-maximize(); }
+                    else { AppState.window-close(); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,57 @@
+// Bitmiş temalar ve gerçek önizlemeleri. Ayarlar ile kurulum aynı sırayı kullanır.
+export struct SetupTheme {
+    kind: int,
+    name: string,
+    detail: string,
+    desktop: image,
+    mobile: image,
+    desktop-light: image,
+    mobile-light: image,
+}
+
+export global SetupState {
+    out property <[SetupTheme]> themes: [
+        {
+            kind: 1, name: @tr("Plakçı"), detail: @tr("Listelerin rafta plak, çalar bir pikap olur."),
+            desktop: @image-url("plakci-masa.webp"), mobile: @image-url("plakci-tel.webp"),
+            desktop-light: @image-url("plakci-masa-acik.webp"), mobile-light: @image-url("plakci-tel-acik.webp"),
+        },
+        {
+            kind: 0, name: @tr("Klasik"), detail: @tr("Sakin iki ton. Rengi kapaklar verir."),
+            desktop: @image-url("klasik-masa.webp"), mobile: @image-url("klasik-tel.webp"),
+            desktop-light: @image-url("klasik-masa-acik.webp"), mobile-light: @image-url("klasik-tel-acik.webp"),
+        },
+    ];
+    out property <[string]> languages: ["Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
+    in-out property <bool> active;
+    in-out property <bool> waiting;
+    in-out property <int> step: 1;
+    in-out property <int> language;
+    in-out property <int> recommended: 1;
+    in-out property <int> preset: 1;
+    in-out property <bool> startup;
+    in-out property <int> consent: -1;
+    in-out property <bool> imported;
+    in-out property <bool> fresh;
+    in-out property <bool> from-library;
+    in-out property <bool> taste-edited;
+    in-out property <bool> saving;
+    in-out property <bool> failed;
+    in-out property <bool> pairing;
+    in-out property <int> focus-tick;
+    callback ready();
+    callback reopen();
+    callback advance(bool);
+    callback back();
+    callback edit(int);
+    callback choose-language(int);
+    callback choose-theme(int);
+    callback choose-mode(int);
+    callback choose-accent(int);
+    callback choose-preset(int);
+    callback choose-startup();
+    callback answer(int);
+    callback start-empty();
+    callback changed-taste();
+    callback pair();
+}

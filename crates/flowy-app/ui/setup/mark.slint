@@ -1,0 +1,54 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+import { SetupState } from "state.slint";
+
+// Çizimin 512 birimlik koordinatları. Büyük açılışta da yarıları piksele çevirmeyiz.
+export component SetupMark inherits Rectangle {
+    in property <length> size;
+    in property <length> gap;
+    in property <bool> vinyl: SetupState.step != 1 && Theme.kind == 1;
+    property <duration> travel: Animations.level > 1 ? Motion.slow : 0ms;
+    width: root.size;
+    height: root.size;
+    animate x, y, width, height { duration: root.travel; easing: Motion.ease; }
+
+    Rectangle {
+        x: -1 * root.gap;
+        y: -0.62 * root.gap;
+        width: root.width;
+        height: root.height;
+        animate x, y { duration: root.travel; easing: Motion.spring; }
+        if root.vinyl: Image {
+            source: @image-url("vinil-ust.png");
+            width: 100%;
+            height: 100%;
+        }
+        if !root.vinyl: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 512;
+            viewbox-height: 512;
+            fill: @linear-gradient(135deg, #ff5f7e 15%, #ff8a66 85%);
+            commands: "M35.79,219.66 C55.3,210.11 75.37,202.27 95.9,198.2 C116.44,194.14 137.41,193.99 157.97,197.8 C178.53,201.61 198.64,209.24 218.19,218.68 C237.73,228.12 256.78,239.31 275.4,249.7 C294.01,260.09 312.18,269.61 329.8,276.24 C347.41,282.87 364.4,286.61 381.25,286.97 A176,176 0 0 0 208,80 A176,176 0 0 0 35.79,219.66Z";
+        }
+    }
+    Rectangle {
+        x: 0.6 * root.gap;
+        y: 0.62 * root.gap;
+        width: root.width;
+        height: root.height;
+        animate x, y { duration: root.travel; easing: Motion.spring; }
+        if root.vinyl: Image {
+            source: @image-url("vinil-alt.png");
+            width: 100%;
+            height: 100%;
+        }
+        if !root.vinyl: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 512;
+            viewbox-height: 512;
+            fill: @linear-gradient(135deg, #ffa94d 15%, #ffd788 85%);
+            commands: "M130.75,225.03 C147.6,225.39 164.59,229.13 182.2,235.76 C199.82,242.39 217.99,251.91 236.6,262.3 C255.22,272.69 274.27,283.88 293.81,293.32 C313.36,302.76 333.47,310.39 354.03,314.2 C374.59,318.01 395.56,317.86 416.1,313.8 C436.63,309.73 456.7,301.89 476.21,292.34 A176,176 0 0 1 304,432 A176,176 0 0 1 130.75,225.03Z";
+        }
+    }
+}

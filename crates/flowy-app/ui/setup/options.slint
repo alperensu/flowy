@@ -1,0 +1,298 @@
+import { Settings, Theme, Phone } from "../theme.slint";
+import { HomeState, SettingsState } from "../state.slint";
+import { AccountState } from "../pages/account_library.slint";
+import { DevicesState } from "../pages/devices.slint";
+import { LocalFilesState } from "../pages/local_files.slint";
+import { SetupState } from "state.slint";
+import { SetupButton, SetupTitle, SetupNote, SetupLine } from "controls.slint";
+
+component Instructions inherits VerticalLayout {
+    in property <[string]> lines;
+    in property <bool> narrow;
+    spacing: 16px;
+    for line[i] in root.lines: HorizontalLayout {
+        spacing: 10px;
+        Text {
+            width: 18px;
+            color: Theme.text;
+            font-size: Theme.fs-17;
+            font-weight: 800;
+            text: "" + (i + 1);
+        }
+        SetupNote { text: line; color: Theme.text; narrow: root.narrow; }
+    }
+}
+
+export component PairPage inherits VerticalLayout {
+    in property <bool> narrow;
+    property <bool> connected: Phone.active ? DevicesState.hosts.length > 0 : DevicesState.devices.length > 0;
+    property <bool> code: DevicesState.pairing-open && !DevicesState.pair-expired;
+    spacing: 20px;
+    SetupNote {
+        text: Phone.active ? @tr("Listelerin ve beğenilerin iki cihazda birlikte güncellenir. İki cihaz aynı ağda olmalı.") :
+            @tr("Listelerin ve beğenilerin iki cihazda birlikte güncellenir.");
+        narrow: root.narrow;
+    }
+    if root.connected: SetupNote {
+        text: @tr("Bağlandı") + " · " + (Phone.active ? DevicesState.hosts[0].label : DevicesState.devices[0].label);
+        color: Theme.text;
+        font-weight: 700;
+    }
+    if Phone.active && !root.connected: VerticalLayout {
+        spacing: 20px;
+        Instructions {
+            narrow: true;
+            lines: [@tr("Bilgisayarda Flowy’yi aç."), @tr("Ayarlar, Cihazlar bölümünde “Cihaz ekle”ye bas."), @tr("Çıkan QR kodunu bu telefonla okut.")];
+        }
+        SetupButton {
+            start: true;
+            label: DevicesState.connect-state == 1 ? @tr("İptal") : @tr("QR kodu okut");
+            row-height: 52px;
+            clicked => {
+                if DevicesState.connect-state == 1 { DevicesState.cancel-connect(); }
+                else { DevicesState.scan-qr(); }
+            }
+        }
+        if DevicesState.connect-message != "": SetupNote { text: DevicesState.connect-message; narrow: true; }
+        SetupNote { text: @tr("Bilgisayarda izin istenir. Şimdi olmazsa Ayarlar’dan bağlarsın."); narrow: true; }
+    }
+    if !Phone.active && !root.connected: VerticalLayout {
+        spacing: 24px;
+        HorizontalLayout {
+            spacing: 32px;
+            if root.code && DevicesState.pair-qr.width > 0: Rectangle {
+                width: root.narrow ? 184px : min(272px, root.width * 0.4);
+                height: self.width;
+                border-radius: 4px;
+                background: white;
+                Image {
+                    source: DevicesState.pair-qr;
+                    width: parent.width - 20px;
+                    height: parent.height - 20px;
+                    image-fit: contain;
+                    image-rendering: pixelated;
+                }
+            }
+            VerticalLayout {
+                spacing: 18px;
+                Instructions {
+                    narrow: root.narrow;
+                    lines: [@tr("Telefonunda Flowy’yi aç."),
+                        @tr("Kurulumun 5. adımında ya da Ayarlar, Cihazlar bölümünde “QR kodu okut”a dokun."),
+                        @tr("Bu kodu okut, sonra burada izin ver.")];
+                }
+                if !root.code: SetupButton {
+                    start: true;
+                    enabled: !DevicesState.share-busy;
+                    label: DevicesState.share-on ? @tr("Yeni kod oluştur") : @tr("Paylaşımı aç ve QR kodu göster");
+                    clicked => { SetupState.pair(); }
+                }
+                if root.code: SetupNote {
+                    text: @tr("Telefon bekleniyor") + " · " + DevicesState.pair-left;
+                    font-weight: 600;
+                    color: Theme.text;
+                    narrow: root.narrow;
+                }
+                if root.code && DevicesState.pair-qr.width == 0: VerticalLayout {
+                    SetupNote { text: DevicesState.pair-text; wrap: char-wrap; narrow: true; }
+                    SetupButton {
+                        label: DevicesState.pair-copied ? @tr("Kopyalandı") : @tr("Metni kopyala");
+                        clicked => { DevicesState.copy-pairing(); }
+                    }
+                }
+                if DevicesState.share-notice != "": SetupNote { text: DevicesState.share-notice; narrow: root.narrow; }
+            }
+        }
+        SetupNote {
+            text: @tr("İki cihaz aynı ağda olmalı. Şimdi uğraşmak istemezsen Ayarlar, Cihazlar’dan istediğin zaman bağlarsın.");
+            narrow: root.narrow;
+        }
+    }
+}
+
+export component PerformancePage inherits VerticalLayout {
+    in property <bool> narrow;
+    property <[string]> names: [@tr("Pil dostu"), @tr("Dengeli"), @tr("Akıcı")];
+    property <[string]> details: [@tr("Hareket yok, en az bellek."), @tr("Sakin hareket, orta önbellek."), @tr("En canlı görünüm, büyük önbellek.")];
+    spacing: root.narrow ? 12px : 18px;
+    VerticalLayout {
+        for name[i] in root.names: SetupButton {
+            label: "";
+            description: name + ". " + root.details[i];
+            radio: true;
+            selected: SetupState.preset == i;
+            start: true;
+            quiet: true;
+            paper: self.selected ? Theme.text.with-alpha(0.12) : transparent;
+            check: false;
+            height: max(root.narrow ? 62px : 62px, row.preferred-height + 16px);
+            clicked => { SetupState.choose-preset(i); }
+            arrow(d) => { SetupState.choose-preset(mod(i + d + 3, 3)); }
+            row := HorizontalLayout {
+                spacing: 14px;
+                padding-left: 8px;
+                padding-right: 8px;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    border-width: 2px;
+                    border-color: Theme.text;
+                    if SetupState.preset == i: Rectangle {
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: Theme.text;
+                    }
+                }
+                VerticalLayout {
+                    min-width: 0px;
+                    alignment: center;
+                    Text {
+                        text: name;
+                        font-size: 18px * Settings.text-scale;
+                        color: Theme.text;
+                        font-weight: 800;
+                        wrap: word-wrap;
+                    }
+                    if root.narrow: SetupNote { text: root.details[i]; narrow: true; }
+                }
+                if !root.narrow: SetupNote {
+                    text: root.details[i];
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if SetupState.recommended == i: Text {
+                    text: root.narrow ? @tr("Buna uygun") : @tr("Bu bilgisayara uygun");
+                    color: Theme.text;
+                    font-size: 14px * Settings.text-scale;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    max-width: root.width * 0.32;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    SetupLine { }
+    if !Phone.active && SettingsState.startup-supported: VerticalLayout {
+        spacing: 18px;
+        SetupButton {
+            label: @tr("Bilgisayar açılınca Flowy de açılsın");
+            description: SetupState.startup ? @tr("Açık") : @tr("Kapalı");
+            quiet: true;
+            align-left: true;
+            size: Theme.fs-17;
+            selected: SetupState.startup;
+            checkbox: true;
+            check: false;
+            ink: Theme.text;
+            paper: transparent;
+            pad: 0px;
+            right-pad: 68px;
+            clicked => { SetupState.choose-startup(); }
+            Rectangle {
+                x: parent.width - 48px;
+                width: 48px;
+                height: 28px;
+                background: SetupState.startup ? Theme.accent : transparent;
+                border-color: Theme.text;
+                border-width: 2px;
+                border-radius: 14px;
+                Rectangle {
+                    x: SetupState.startup ? 24px : 5px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: SetupState.startup ? Theme.bg : Theme.text;
+                }
+            }
+        }
+        SetupLine { }
+    }
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Dinlenme sayacına katılır mısın?");
+            color: Theme.text;
+            font-size: root.narrow ? 18px * Settings.text-scale : Theme.fs-20;
+            font-weight: 800;
+            wrap: word-wrap;
+        }
+        SetupNote {
+            text: @tr("Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır.");
+            narrow: true;
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        for answer[i] in [@tr("Evet, katıl"), @tr("Hayır")]: SetupButton {
+            label: answer;
+            selected: SetupState.consent == 1 - i;
+            width: root.narrow ? (root.width - 10px) / 2 : max(120px, root.width * 0.26);
+            row-height: root.narrow ? 48px : 40px;
+            clicked => { SetupState.answer(1 - i); }
+        }
+    }
+}
+
+export component SummaryPage inherits VerticalLayout {
+    in property <bool> narrow;
+    property <[string]> titles: [@tr("Dil"), @tr("Görünüm"), @tr("Müzik"), @tr("Sevdiklerin"), Phone.active ? @tr("Bilgisayar") : @tr("Telefon"), @tr("Ayar")];
+    property <[string]> presets: [@tr("Pil dostu"), @tr("Dengeli"), @tr("Akıcı"), @tr("Özel")];
+    property <string> source: (AccountState.signed-in ? @tr("YouTube Music") : "")
+        + (SetupState.imported ? (AccountState.signed-in ? " · " : "") + @tr("Liste aktar") : "")
+        + (LocalFilesState.roots.length > 0 ? (AccountState.signed-in || SetupState.imported ? " · " : "") + @tr("Müzik klasörü, {0} şarkı", LocalFilesState.track-count) : "");
+    property <string> device: Phone.active ? (DevicesState.hosts.length > 0 ? DevicesState.hosts[0].label : "") :
+        (DevicesState.devices.length > 0 ? DevicesState.devices[0].label : "");
+    property <int> genres: (HomeState.genre-on[0] ? 1 : 0) + (HomeState.genre-on[1] ? 1 : 0) + (HomeState.genre-on[2] ? 1 : 0)
+        + (HomeState.genre-on[3] ? 1 : 0) + (HomeState.genre-on[4] ? 1 : 0) + (HomeState.genre-on[5] ? 1 : 0)
+        + (HomeState.genre-on[6] ? 1 : 0) + (HomeState.genre-on[7] ? 1 : 0) + (HomeState.genre-on[8] ? 1 : 0)
+        + (HomeState.genre-on[9] ? 1 : 0) + (HomeState.genre-on[10] ? 1 : 0) + (HomeState.genre-on[11] ? 1 : 0);
+    property <[string]> values: [
+        SetupState.languages[SetupState.language],
+        (Theme.kind == 1 ? @tr("Plakçı") : @tr("Klasik")) + ", " + (Theme.light ? (Theme.kind == 1 ? @tr("gündüz") : @tr("açık")) : (Theme.kind == 1 ? @tr("gece") : @tr("koyu"))),
+        root.source == "" ? @tr("Sonra ekleyeceksin") : root.source,
+        root.genres + HomeState.seed-picked.length == 0 ? @tr("Sonra seçebilirsin") : @tr("{0} tür, {1} sanatçı", root.genres, HomeState.seed-picked.length),
+        root.device == "" ? @tr("Sonra bağlanacak") : root.device,
+        root.presets[SetupState.preset] + ", " + (SetupState.consent == 1 ? @tr("dinlenme sayacı açık") : @tr("dinlenme sayacı kapalı"))
+    ];
+    spacing: 0px;
+    SetupNote {
+        text: root.narrow ? @tr("Hepsini Ayarlar’dan değiştirebilirsin.") : @tr("Bir seçimi değiştirmek için üstüne tıkla. Sonra da Ayarlar’dan değiştirebilirsin.");
+        narrow: root.narrow;
+    }
+    Rectangle { height: root.narrow ? 16px : 26px; }
+    for title[i] in root.titles: SetupButton {
+        label: "";
+        description: title + ". " + root.values[i];
+        quiet: true;
+        height: max(root.narrow ? 46px : 50px, row.preferred-height + 14px);
+        clicked => { SetupState.edit(i + 1); }
+        SetupLine { y: 0; }
+        row := HorizontalLayout {
+            spacing: 10px;
+            SetupNote {
+                width: root.narrow ? 92px : 120px;
+                narrow: root.narrow;
+                text: title;
+                vertical-alignment: center;
+            }
+            SetupNote {
+                narrow: root.narrow;
+                text: root.values[i];
+                color: Theme.text;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Image {
+                width: 17px;
+                height: 17px;
+                colorize: Theme.text-2;
+                source: @image-url("../icons/pencil.svg");
+            }
+        }
+    }
+}
