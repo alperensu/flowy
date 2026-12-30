@@ -64,8 +64,9 @@ export component NowPlayingPage inherits Rectangle {
                         album: Theme.kind == 0 ? NowState.album : "";
                         album-id: NowState.album-id;
                     }
-                    // Düğmeler başlık satırının orta çizgisinde.
+                    // Düğmeler başlık satırının orta çizgisinde; kalan genişlik başlığındır.
                     if Theme.kind == 0: HorizontalLayout {
+                        horizontal-stretch: 0;
                         padding-top: 10px * Settings.text-scale;
                         padding-bottom: 0px;
                         spacing: Theme.sp-4;
