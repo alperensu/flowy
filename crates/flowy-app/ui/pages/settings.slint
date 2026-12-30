@@ -1540,7 +1540,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
                         label: @tr("Hareket düzeyi");
-                        hint: Settings.light-mode ? @tr("Hafif modda geçişler Sade düzeyi aşmaz.") : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
+                        hint: Settings.motion-capped ? @tr("Hafif modda geçişler Sade düzeyi aşmaz.") : !Phone.active && SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : Phone.active && SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 0 ? @tr("Telefonda animasyonlar kapalı olduğu için şu an hareket yok.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
                         for p[i] in [@tr("Kapalı"), @tr("Sade"), @tr("Dengeli"), @tr("Gösterişli")]: Chip {
                             text: p;
                             selected: SettingsState.motion-level == i;
@@ -1550,10 +1550,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("motion-system", 1): Row {
                         sid: "motion-system";
                         eyebrow: root.eyebrow(1);
-                        label: @tr("Windows animasyon ayarını izle");
-                        hint: SettingsState.system-animations ? @tr("Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez.") : @tr("Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.");
+                        label: Phone.active ? @tr("Telefonun animasyon ayarını izle") : @tr("Windows animasyon ayarını izle");
+                        hint: Phone.active ? (SettingsState.system-animations ? @tr("Telefonda animasyonlar kaldırılırsa Flowy'deki hareket de durur.") : @tr("Telefonda animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.")) : SettingsState.system-animations ? @tr("Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez.") : @tr("Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.");
                         Toggle {
-                            label: @tr("Windows animasyon ayarını izle");
+                            label: Phone.active ? @tr("Telefonun animasyon ayarını izle") : @tr("Windows animasyon ayarını izle");
                             on: SettingsState.motion-system;
                             toggled(v) => { SettingsState.set-motion-system(v); }
                         }

@@ -1058,6 +1058,19 @@ pub(super) fn today() -> (u32, u32, i32) {
     (d, m, y)
 }
 
+/// İlk kurulum hesabın durumunu bekliyorsa artık başlayabileceğini bildirir. Sayfa denetleyicisi
+/// bu sırada ödünçte olduğundan çağrı sıradaki turda yapılır.
+fn open_waiting_setup(ui: &AppWindow) {
+    if ui.global::<crate::SetupState>().get_waiting() {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<crate::SetupState>().invoke_ready();
+            }
+        });
+    }
+}
+
 impl PagesCtl {
     pub fn install(
         ui: &AppWindow,
@@ -1472,14 +1485,7 @@ impl PagesCtl {
     pub fn set_meta(&mut self, meta: Meta) {
         if let Some(ui) = self.ui() {
             super::account_library::set_caps(&ui, meta.yt.capabilities());
-            if ui.global::<crate::SetupState>().get_waiting() {
-                let weak = ui.as_weak();
-                slint::Timer::single_shot(Duration::ZERO, move || {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.global::<crate::SetupState>().invoke_ready();
-                    }
-                });
-            }
+            open_waiting_setup(&ui);
         }
         self.meta = Some(meta);
         self.sync_automatic();
@@ -1498,6 +1504,10 @@ impl PagesCtl {
         self.meta_failed = true;
         self.route_changed();
         self.artist_core_settled();
+        // Kurulum ağsız da geçilebilir: sağlayıcı kurulamadı diye beklemede kalmaz.
+        if let Some(ui) = self.ui() {
+            open_waiting_setup(&ui);
+        }
     }
 
     /// Android: çekirdek (ses motoru ya da iş parçacığı) kurulamadı; ağ istemcisi önceden bağlanmış
@@ -2423,6 +2433,12 @@ impl PagesCtl {
         }
         let mut shelves = home_shelves(&recent, &remote, &self.home_smart);
         let automatic = self.automatic_shelf();
+        let index = usize::from(!recent.is_empty());
+        h.set_automatic_index(if automatic.is_some() {
+            index as i32
+        } else {
+            -1
+        });
         h.set_automatic_hint(
             automatic
                 .as_ref()
@@ -2431,7 +2447,7 @@ impl PagesCtl {
         );
         if let Some((shelf, _)) = automatic {
             // "Son çalınanlar" varsa hep en üstte kalır, otomatik listeler hemen ardından gelir.
-            shelves.insert(usize::from(!recent.is_empty()), shelf);
+            shelves.insert(index, shelf);
         }
         // Akıllı liste rafı her zaman vardır; boş/hata durumu yalnız onu sayarak gizlenmesin.
         let nothing = shelves
@@ -7387,6 +7403,7 @@ impl PagesCtl {
                 self.publish_queue_likes();
                 self.load_exclusions();
             }
+            CoreEvent::RecommendationRejected(_) => self.automatic_changed(),
             CoreEvent::LikedChanged { key, liked } => {
                 self.load_automatic();
                 if *liked {
@@ -8154,7 +8171,7 @@ fn wire(ui: &AppWindow) {
     });
     ui.global::<DetailState>()
         .on_export_menu(|x, y| with_pages(|p| p.playlist_export_menu(x, y)));
-    pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y)));
+    pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y, false)));
 
     let h = ui.global::<HomeState>();
     h.on_retry(|| {
@@ -8405,7 +8422,12 @@ fn wire(ui: &AppWindow) {
                     pinned: d.get_pinned(),
                     ..Default::default()
                 };
-                p.card_menu(card, x, y);
+                let export = ui.global::<crate::Theme>().get_kind() == 0
+                    && !ui.global::<crate::Phone>().get_enabled()
+                    && p.route.0 == Page::Playlist
+                    && d.get_status() == 1
+                    && p.lists.contains_key("detail");
+                p.card_menu(card, x, y, export);
             }
         })
     });
@@ -9400,6 +9422,51 @@ mod home_refetch_tests {
             explicit: false,
             view_count: None,
         }
+    }
+
+    #[test]
+    fn short_history_belongs_to_the_automatic_bay_after_recent_tracks() {
+        use i_slint_backend_testing::{ElementQuery, mock_elapsed_time};
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        slint::select_bundled_translation("tr").unwrap();
+        ui.window().set_size(slint::LogicalSize::new(1280., 800.));
+        ui.global::<crate::Theme>().set_kind(1);
+        ui.global::<AppState>().set_page(Page::Home);
+        ui.show().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let id = flowy_core::ListId::WeeklyDiscovery;
+        p.automatic.views.push(flowy_core::ListView {
+            id,
+            state: flowy_core::ListState::NeedMoreHistory {
+                counted: 1,
+                needed: 10,
+            },
+            title_key: id.title_key(),
+            content: Default::default(),
+            period: 0,
+            refreshed_at_ms: None,
+            refresh_failed: false,
+        });
+        let h = ui.global::<HomeState>();
+        let shows_hint = |bay| {
+            ui.global::<crate::Plakci>().set_bolme(bay);
+            mock_elapsed_time(Duration::from_millis(500));
+            ElementQuery::from_root(&ui)
+                .match_descendants()
+                .match_accessible_label(h.get_automatic_hint().as_str())
+                .find_first()
+                .is_some()
+        };
+        p.render_home(vec![private_track()], false);
+        assert!(!h.get_automatic_hint().is_empty());
+        assert!(!shows_hint(0));
+        assert!(shows_hint(1));
+        assert!(!shows_hint(2));
+        p.render_home(Vec::new(), false);
+        assert!(shows_hint(0));
+        assert!(!shows_hint(1));
     }
 
     #[test]

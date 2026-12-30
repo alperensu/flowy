@@ -88,6 +88,22 @@ impl Store {
         Ok(())
     }
 
+    /// Undo only the permanent rejection. A separate snooze or playback block still applies.
+    pub fn unblock_recommendation(&self, provider: &str, track_id: &str) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM rec_blocked WHERE provider = ?1 AND track_id = ?2",
+            params![provider, track_id],
+        )?;
+        tx.execute(
+            "DELETE FROM rec_blocked_songs WHERE provider = ?1 AND track_id = ?2",
+            params![provider, track_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// `provider:id` keys of the tracks blocked from recommendations, for good ("Bunu önerme")
     /// or for now (snoozed).
     pub fn blocked_recommendations(&self) -> anyhow::Result<HashSet<String>> {

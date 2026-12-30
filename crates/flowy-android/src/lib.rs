@@ -9,6 +9,19 @@ mod saf;
 mod secrets;
 mod update;
 
+/// Yaşam döngüsü olayları (arayüz iş parçacığında): arka planda hareket durur.
+fn on_poll_event(event: &slint::android::android_activity::PollEvent<'_>) {
+    use flowy_app::android_platform::{Lifecycle, lifecycle};
+    use slint::android::android_activity::{MainEvent, PollEvent};
+    let state = match event {
+        PollEvent::Main(MainEvent::Resume { .. }) => Lifecycle::Resumed,
+        PollEvent::Main(MainEvent::Pause | MainEvent::Stop) => Lifecycle::Paused,
+        PollEvent::Main(MainEvent::GainedFocus) => Lifecycle::Focused,
+        _ => return,
+    };
+    lifecycle(state);
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     android_logger::init_once(
@@ -17,7 +30,8 @@ fn android_main(app: slint::android::AndroidApp) {
             .with_tag("flowy"),
     );
     log::info!("Flowy Android iskeleti başlıyor");
-    slint::android::init(app.clone()).expect("Slint Android arka ucu başlatılamadı");
+    slint::android::init_with_event_listener(app.clone(), on_poll_event)
+        .expect("Slint Android arka ucu başlatılamadı");
     media::init(app.activity_as_ptr());
     net::init(app.activity_as_ptr());
     let files_dir = app.internal_data_path().expect("filesDir yok");

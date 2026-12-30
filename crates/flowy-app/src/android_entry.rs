@@ -682,6 +682,9 @@ pub fn run(paths: AndroidPaths) {
             )
         }
     };
+    if !store_error && let Err(e) = crate::setup::prepare(&store) {
+        warn(format!("kurulum başlangıcı kaydedilemedi: {e:#}"));
+    }
     log::info!("depo açıldı: flowy.db (hata={store_error})");
     let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
     let language_index = crate::i18n::option_index(&language);
@@ -709,11 +712,15 @@ pub fn run(paths: AndroidPaths) {
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     let settings = ui.global::<crate::Settings>();
     settings.set_japanese_font(crate::i18n::active() == "ja");
-    // Android'de yazılım/cam efekti yok: hafif mod ve zemin efekti kapalı.
+    // Android'de cam efekti ve zemin efekti yok: hafif mod açık, zemin efekti kapalı. Hareket ise
+    // kayıtlı tercihi izler (telefonda hafif mod hareketi kısmaz).
     settings.set_light_mode(true);
+    settings.set_motion_capped(false);
+    crate::android_platform::refresh_system_animations();
     settings.set_backdrop_active(false);
     apply_ui_prefs(&ui, &prefs);
-    let _display_watch = crate::display_prefs::watch(&ui);
+    crate::android_platform::keep_display_watch(crate::display_prefs::watch(&ui));
+    crate::android_platform::install_system_bars(&ui);
     ui.global::<AppState>().set_volume(volume);
     Shell::install(&ui);
     crate::audio_ui::install(&ui);
@@ -721,7 +728,7 @@ pub fn run(paths: AndroidPaths) {
     crate::pulse::install(&ui);
     // Uygulama içi güncelleyici (platform köprüsü yoksa hiçbir şey yapmaz).
     crate::android_platform::set_share_dir(&paths.cache_dir);
-    crate::android_update::start(&ui, store.clone(), paths.cache_dir.clone());
+
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, true)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
@@ -755,6 +762,7 @@ pub fn run(paths: AndroidPaths) {
     if !store_error {
         crate::setup::install(&ui, &store, &store_tx);
     }
+    crate::android_update::start(&ui, store.clone(), paths.cache_dir.clone());
     if let Some(dir) = dirs.db.parent() {
         with_pages(|p| p.set_data_dir(dir.to_path_buf()));
     }

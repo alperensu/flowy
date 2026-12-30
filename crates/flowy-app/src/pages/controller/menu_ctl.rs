@@ -74,6 +74,7 @@ const CARD_SHARE_CARD: i32 = 137;
 const CARD_REFRESH: i32 = 138;
 const CARD_SAVE_COPY: i32 = 139;
 const CARD_WEEK_BASE: i32 = 140;
+const CARD_EXPORT: i32 = 144;
 const CARD_AUTO_DOWNLOAD: i32 = 130;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
@@ -94,11 +95,32 @@ pub(super) const SUB_SEARCH_MIN: usize = 15;
 /// Kart menüsünün alt menü verisi ve bağlantısı (eylem anında gerekir).
 #[derive(Clone, Default)]
 pub(super) struct CardSubs {
+    weeks: Vec<i64>,
     pub lists: Vec<(i64, String)>,
     pub folders: Vec<(i64, String)>,
     pub link: Option<String>,
     /// Liste şu an zevk profilini etkilemiyor.
     pub taste_off: bool,
+}
+
+impl CardSubs {
+    fn from_facts(f: &CardFacts) -> Self {
+        Self {
+            weeks: f.weeks.iter().map(|(_, period)| *period).collect(),
+            lists: f.lists.clone(),
+            folders: f.folders.clone(),
+            link: f.link.clone(),
+            taste_off: f.taste_off,
+        }
+    }
+
+    fn week_route(&self, action: i32) -> Option<crate::pages::automatic::Route> {
+        let period = self.weeks.get((action - CARD_WEEK_BASE) as usize)?;
+        Some(crate::pages::automatic::Route {
+            id: flowy_core::ListId::WeeklyDiscovery,
+            period: Some(*period),
+        })
+    }
 }
 
 /// İndirme girişinin durumu.
@@ -118,9 +140,10 @@ pub(super) enum DlFact {
 /// Menüyü kurmak için gereken olgular.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CardFacts {
+    pub detail_export: bool,
     pub automatic_current: bool,
     pub automatic_refresh: bool,
-    pub weeks: Vec<String>,
+    pub weeks: Vec<(String, i64)>,
     pub auto_download: bool,
     /// "local" | "liked" | "album" | "artist" | başka (ana sayfa kartı).
     pub kind: String,
@@ -559,7 +582,7 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                     1,
                 ));
             }
-            for (i, label) in f.weeks.iter().enumerate() {
+            for (i, (label, _)) in f.weeks.iter().enumerate() {
                 b.push(it(label, CARD_WEEK_BASE + i as i32, "history", 2));
             }
         }
@@ -571,6 +594,19 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             play_group(&mut b, 0);
         }
         _ => {}
+    }
+    if f.detail_export
+        && matches!(
+            f.kind.as_str(),
+            "local" | "liked" | "playlist" | "smart" | "automatic"
+        )
+    {
+        b.push(it(
+            t("Çalma listesini dışa aktar"),
+            CARD_EXPORT,
+            "download",
+            7,
+        ));
     }
     // Hiçbir kart ölü menü açmaz: sayfası olan her kartta "Aç" vardır.
     if f.openable && !matches!(f.kind.as_str(), "local" | "liked" | "album" | "artist") {
@@ -655,7 +691,7 @@ struct Read {
 
 impl PagesCtl {
     /// Kart / kenar çubuğu satırı menüsü: bilgiler Store'dan okunur, menü hazır olunca açılır.
-    pub(super) fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
+    pub(super) fn card_menu(&mut self, card: CardItem, x: f32, y: f32, detail_export: bool) {
         let kind = card.kind.to_string();
         if kind == "track"
             && self
@@ -715,13 +751,18 @@ impl PagesCtl {
         let auto = kind == "artist" && self.sidebar_auto_artist(&id);
         self.menu_gen += 1;
         let gen_ = self.menu_gen;
+        let route_gen = self.route_gen;
         self.store(move |st| {
             let read = read_facts(st, &kind, &id, &title, pinned);
             post_pages(move |p| {
                 if p.menu_gen != gen_ {
                     return;
                 }
+                if detail_export && p.route_gen != route_gen {
+                    return;
+                }
                 let mut f = read.facts;
+                f.detail_export = detail_export;
                 f.share_file = crate::pages::share_file::export_enabled()
                     && !f.empty
                     && matches!(f.kind.as_str(), "local" | "liked");
@@ -752,13 +793,14 @@ impl PagesCtl {
                                     v.refreshed_at_ms.unwrap_or_default(),
                                     flowy_store::local_utc_offset_min(),
                                 );
-                                tf(
+                                let label = tf(
                                     "Haftalık Keşif, {date}",
                                     &[(
                                         "date",
                                         &date.split_whitespace().next().unwrap_or_default(),
                                     )],
-                                )
+                                );
+                                (label, v.period)
                             })
                             .collect();
                     }
@@ -785,12 +827,7 @@ impl PagesCtl {
                 if model.entries.is_empty() {
                     return;
                 }
-                let subs = CardSubs {
-                    lists: f.lists.clone(),
-                    folders: f.folders.clone(),
-                    link: f.link.clone(),
-                    taste_off: f.taste_off,
-                };
+                let subs = CardSubs::from_facts(&f);
                 let item = CardItem {
                     kind: kind.as_str().into(),
                     id: id.as_str().into(),
@@ -935,8 +972,8 @@ impl PagesCtl {
         card: CardItem,
         subs: CardSubs,
         action: i32,
-        _x: f32,
-        _y: f32,
+        x: f32,
+        y: f32,
     ) {
         let id = card.id.to_string();
         let kind = card.kind.to_string();
@@ -963,21 +1000,21 @@ impl PagesCtl {
         }
         .map(|(kind, id)| DlTarget { kind, id, title });
         match action {
+            CARD_EXPORT => {
+                if self
+                    .detail_card()
+                    .is_some_and(|(k, i)| k == kind && i == id)
+                {
+                    self.playlist_export_menu(x, y);
+                }
+            }
             CARD_REFRESH if kind == "automatic" => self.refresh_automatic(&id),
             CARD_SAVE_COPY if kind == "automatic" => self.save_automatic(&id),
             action
                 if kind == "automatic"
                     && (CARD_WEEK_BASE..CARD_WEEK_BASE + 4).contains(&action) =>
             {
-                if let Some(view) = self
-                    .automatic
-                    .earlier
-                    .get((action - CARD_WEEK_BASE) as usize)
-                {
-                    let route = crate::pages::automatic::Route {
-                        id: view.id,
-                        period: Some(view.period),
-                    };
+                if let Some(route) = subs.week_route(action) {
                     self.navigate(Page::Playlist, &route.key());
                 }
             }
@@ -1997,12 +2034,58 @@ mod tests {
     }
 
     #[test]
+    fn classic_detail_export_is_available_only_for_exportable_lists() {
+        for kind in [
+            "local",
+            "liked",
+            "playlist",
+            "smart",
+            "automatic",
+            "album",
+            "locallib",
+            "lanlist",
+            "lanlikes",
+        ] {
+            let mut facts = base(kind);
+            let has_export = |f: &CardFacts| {
+                card_menu_model(f)
+                    .entries
+                    .iter()
+                    .any(|e| e.action == CARD_EXPORT)
+            };
+            assert!(!has_export(&facts));
+            facts.detail_export = true;
+            assert_eq!(
+                has_export(&facts),
+                matches!(kind, "local" | "liked" | "playlist" | "smart" | "automatic")
+            );
+        }
+    }
+
+    #[test]
+    fn open_week_menu_keeps_the_period_shown_before_a_refresh() {
+        let mut facts = base("automatic");
+        facts.weeks = vec![("1".into(), 10), ("2".into(), 9)];
+        let model = card_menu_model(&facts);
+        let action = model
+            .entries
+            .iter()
+            .find(|e| e.label == "2")
+            .unwrap()
+            .action;
+        let subs = CardSubs::from_facts(&facts);
+        facts.weeks.insert(0, ("0".into(), 11));
+        assert_eq!(subs.week_route(action).unwrap().period, Some(9));
+        assert_eq!(facts.weeks[1].1, 10);
+    }
+
+    #[test]
     fn automatic_menu_has_its_own_actions_and_archives() {
         let mut facts = base("automatic");
         facts.dl = DlFact::Idle;
         facts.automatic_current = true;
         facts.automatic_refresh = true;
-        facts.weeks = vec!["1".into(), "2".into()];
+        facts.weeks = vec![("1".into(), 10), ("2".into(), 9)];
         let model = card_menu_model(&facts);
         let actions: Vec<_> = model.entries.iter().map(|e| e.action).collect();
         for action in [

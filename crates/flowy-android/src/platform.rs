@@ -101,6 +101,30 @@ impl Platform for Plat {
         });
     }
 
+    fn animators_enabled(&self) -> bool {
+        // Köprü okunamazsa animasyon açık sayılır.
+        self.run(&self.bridge, |env, cls| {
+            env.call_static_method(cls, "animatorsEnabled", "()Z", &[])?
+                .z()
+        })
+        .unwrap_or(true)
+    }
+
+    fn set_system_bars(&self, top_light: bool, bottom_light: bool) {
+        let _ = self.run(&self.bridge, |env, cls| {
+            env.call_static_method(
+                cls,
+                "setSystemBars",
+                "(ZZ)V",
+                &[
+                    JValue::Bool(top_light.into()),
+                    JValue::Bool(bottom_light.into()),
+                ],
+            )?;
+            Ok(())
+        });
+    }
+
     fn pick_document(&self, done: Done) -> bool {
         // Tek bekleyen seçici: doluysa mevcut geri çağrı ezilmez, yeni istek reddedilir.
         {

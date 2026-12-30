@@ -734,6 +734,30 @@ async fn a_skip_or_a_rejection_after_generation_reaches_every_reader() {
     assert!(past[0].content.tracks.iter().any(|t| t.id == skipped.id));
 }
 
+#[tokio::test]
+async fn undoing_a_rejection_restores_the_list_but_keeps_a_separate_snooze() {
+    let w = World::filled();
+    w.round().await;
+    let id = ListId::WeeklyDiscovery;
+    let track = w.view(id).content.tracks[0].clone();
+    let visible = || w.view(id).content.tracks.contains(&track);
+    let undo = || {
+        w.store
+            .unblock_recommendation(&track.provider, &track.id)
+            .unwrap()
+    };
+    w.store.block_recommendation_track(&track).unwrap();
+    assert!(!visible());
+    undo();
+    assert!(visible());
+    w.engine.snooze(&track, false).unwrap();
+    w.store.block_recommendation_track(&track).unwrap();
+    undo();
+    assert!(!visible());
+    w.engine.unsnooze(&track, false).unwrap();
+    assert!(visible());
+}
+
 #[test]
 fn rejecting_one_version_keeps_the_others_out() {
     let w = World::filled();
@@ -1350,6 +1374,67 @@ async fn a_clearing_between_shortage_and_profile_writes_no_local_lists() {
             w.store.latest_generated_lists().unwrap().is_empty(),
             "{kind}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_live_network_or_game_change_stops_the_round_at_the_next_slot() {
+    for changed in [
+        Conditions {
+            online: false,
+            ..Conditions::default()
+        },
+        Conditions {
+            metered: true,
+            ..Conditions::default()
+        },
+        Conditions {
+            game_mode: true,
+            ..Conditions::default()
+        },
+    ] {
+        for stage in ["radio", "releases"] {
+            let w = World::filled();
+            let state = Arc::new(Mutex::new(Conditions::default()));
+            let update = state.clone();
+            *w.fake.during.lock().unwrap() = Some((
+                stage,
+                Box::new(move || {
+                    *update.lock().unwrap() = changed;
+                }),
+            ));
+            let outcome = w
+                .engine
+                .run_background_with(move || *state.lock().unwrap())
+                .await
+                .unwrap();
+            assert!(matches!(outcome, RoundOutcome::Postponed(_)), "{outcome:?}");
+            let asked = w.fake.asked.lock().unwrap().clone();
+            let count = |prefix: &str| asked.iter().filter(|a| a.starts_with(prefix)).count();
+            assert!(
+                (1..=PARALLEL).contains(&count(stage)),
+                "{changed:?} {asked:?}"
+            );
+            assert_eq!(count("album"), 0);
+            if stage == "radio" {
+                assert_eq!(count("releases"), 0);
+            } else {
+                assert!(!w.ids(ListId::WeeklyDiscovery).is_empty());
+            }
+            // The cut round is still owed today.
+            let before = w.fake.calls();
+            assert!(matches!(w.round().await, RoundOutcome::Done { .. }));
+            assert!(w.fake.calls() > before);
+            assert!(!w.ids(ListId::NewReleases).is_empty());
+            if changed.online {
+                let before = w.fake.calls();
+                w.engine
+                    .refresh_now(ListId::WeeklyDiscovery, changed)
+                    .await
+                    .unwrap();
+                assert!(w.fake.calls() > before);
+            }
+        }
     }
 }
 

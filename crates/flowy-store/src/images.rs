@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail};
-use image::{DynamicImage, RgbaImage, imageops::FilterType};
+use image::{DynamicImage, GenericImageView, RgbaImage, imageops::FilterType};
 use sha2::{Digest, Sha256};
 
 const MAX_DOWNLOAD_BYTES: u64 = 10 * 1024 * 1024;
@@ -695,37 +695,83 @@ fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     Ok(img)
 }
 
-/// `i.ytimg.com/vi/<id>/hqdefault.jpg` 4:3 çerçevenin içine 16:9 görüntüyü siyah bantlarla
-/// koyar; yalnız bu adres biçiminde ve görsel tam 4:3 ise ortadaki 16:9 alan kesilir.
-/// Başka adresler ve oranlar olduğu gibi kalır.
+/// YouTube'un 4:3 küçük resim ailesi (`default`, `hqdefault`, `sddefault`, `0`-`3`, `hq1`,
+/// `sd1` …) 16:9 görüntüyü alt ve üstte siyah bantlarla verir. Yalnız bu adresler, görsel 4:3 ise
+/// ve iki şerit de neredeyse siyahsa ortadaki 16:9 alana kesilir: gerçek 4:3 videolar, başka
+/// adresler ve oranlar olduğu gibi kalır.
 fn crop_ytimg_letterbox(url: &str, img: DynamicImage) -> DynamicImage {
-    if !is_ytimg_hqdefault(url) {
+    if !is_ytimg_4_3(url) {
         return img;
     }
     let (w, h) = (img.width(), img.height());
     // Tam 4:3 (480x360) ya da önbellekte küçültülmüş hâli (yuvarlama payı en çok 4).
-    if w < 4 || (4 * h as i64 - 3 * w as i64).abs() > 4 {
+    if w < 16 || (4 * h as i64 - 3 * w as i64).abs() > 4 {
         return img;
     }
     let content_h = ((w as u64 * 9 + 8) / 16) as u32;
     if content_h == 0 || content_h >= h {
         return img;
     }
-    img.crop_imm(0, (h - content_h) / 2, w, content_h)
+    let top = (h - content_h) / 2;
+    if !strips_are_black(&img, top, h - top - content_h) {
+        return img;
+    }
+    img.crop_imm(0, top, w, content_h)
 }
 
-fn is_ytimg_hqdefault(url: &str) -> bool {
+/// Üst `top` ve alt `bottom` satırlık şeritler neredeyse tümüyle siyah mı. İçeriğe komşu satır
+/// (JPEG ve küçültme bulanıklığı) sayılmaz; piksellerin en çok yüzde 2'si açık olabilir.
+fn strips_are_black(img: &DynamicImage, top: u32, bottom: u32) -> bool {
+    let (w, h) = (img.width(), img.height());
+    let black = |rows: std::ops::Range<u32>| {
+        let total = u64::from(w) * rows.len() as u64;
+        let lit = rows
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| img.get_pixel(x, y).0[..3].iter().any(|&c| c > 32))
+            .count() as u64;
+        lit * 50 <= total
+    };
+    black(0..top.saturating_sub(1).max(1).min(h))
+        && black((h - bottom.saturating_sub(1).max(1).min(h))..h)
+}
+
+fn is_ytimg_4_3(url: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(url) else {
         return false;
     };
-    if u.scheme() != "https" || u.host_str() != Some("i.ytimg.com") {
+    let ytimg = u.host_str().is_some_and(|h| {
+        h.strip_suffix(".ytimg.com")
+            .is_some_and(|s| s.starts_with('i') && s[1..].bytes().all(|b| b.is_ascii_digit()))
+    });
+    if u.scheme() != "https" || !ytimg {
         return false;
     }
     let mut seg = u.path_segments().into_iter().flatten();
-    matches!(
-        (seg.next(), seg.next(), seg.next(), seg.next()),
-        (Some("vi"), Some(id), Some("hqdefault.jpg"), None) if !id.is_empty()
-    )
+    let (Some("vi" | "vi_webp"), Some(id), Some(file), None) =
+        (seg.next(), seg.next(), seg.next(), seg.next())
+    else {
+        return false;
+    };
+    let Some((name, "jpg" | "webp")) = file.rsplit_once('.') else {
+        return false;
+    };
+    !id.is_empty()
+        && matches!(
+            name.strip_suffix("_live").unwrap_or(name),
+            "default"
+                | "hqdefault"
+                | "sddefault"
+                | "0"
+                | "1"
+                | "2"
+                | "3"
+                | "hq1"
+                | "hq2"
+                | "hq3"
+                | "sd1"
+                | "sd2"
+                | "sd3"
+        )
 }
 
 fn fit_within(img: DynamicImage, size_px: u32) -> RgbaImage {
@@ -835,6 +881,43 @@ mod letterbox_tests {
             "not a url",
         ] {
             assert_eq!(crop_ytimg_letterbox(u, img(480, 360)).height(), 360, "{u}");
+        }
+    }
+
+    #[test]
+    fn every_4_3_variant_with_bars_is_cropped() {
+        for u in [
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg?sqp=-oaymwE&rs=x",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/0.jpg",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq2.jpg",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault_live.jpg",
+            "https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/sddefault.webp",
+            "https://i9.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        ] {
+            let out = crop_ytimg_letterbox(u, img(640, 480));
+            assert_eq!((out.width(), out.height()), (640, 360), "{u}");
+        }
+        for u in [
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg",
+        ] {
+            assert_eq!(crop_ytimg_letterbox(u, img(640, 480)).height(), 480, "{u}");
+        }
+    }
+
+    #[test]
+    fn a_real_4_3_picture_is_never_cropped() {
+        // Üst ya da alt şeritlerden biri resim taşıyorsa bant yoktur.
+        for rows in [0..45, 315..360] {
+            let mut src = RgbaImage::from_pixel(480, 360, image::Rgba([0, 0, 0, 255]));
+            for y in rows {
+                for x in 0..480 {
+                    src.put_pixel(x, y, image::Rgba([120, 90, 60, 255]));
+                }
+            }
+            let out = crop_ytimg_letterbox(HQ, DynamicImage::ImageRgba8(src));
+            assert_eq!(out.height(), 360);
         }
     }
 

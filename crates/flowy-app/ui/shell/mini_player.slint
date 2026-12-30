@@ -183,7 +183,7 @@ export component MiniPlayer inherits Window {
     callback drag-move();
     callback drag-end();
 
-    out property <bool> lively: Animations.level >= 2 && !Theme.lite;
+    out property <bool> lively: Animations.level >= 2;
     property <float> ts: min(1.1, Settings.text-scale);
     property <bool> strip: root.size == 0;
     property <bool> large: root.size == 2;

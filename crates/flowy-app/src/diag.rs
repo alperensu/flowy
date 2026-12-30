@@ -1348,7 +1348,11 @@ pub fn write_hang(dir: &Path, dump_dir: Option<&Path>, stalled_ms: u64) -> Optio
 /// kullanıcıya, sistem ve yöneticilere açıktır. Yerel yol bulunamazsa `None` (döküm yazılmaz).
 pub fn local_dump_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-        .join("Flowy")
+        .join(if option_env!("FLOWY_DENEME").is_some() {
+            "Flowy Deneme"
+        } else {
+            "Flowy"
+        })
         .join("dumps");
     is_local_path(&dir).then_some(dir)
 }

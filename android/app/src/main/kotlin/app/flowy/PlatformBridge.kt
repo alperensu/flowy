@@ -1,5 +1,6 @@
 package app.flowy
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
@@ -12,6 +13,8 @@ import android.os.Build
 import android.os.Looper
 import android.os.PersistableBundle
 import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.WindowInsetsController
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -36,6 +39,10 @@ object PlatformBridge {
     private const val STORAGE_WAIT_SECONDS = 120L
 
     private fun ctx(): Context? = MediaBridge.context()
+
+    /** "Animasyonları kaldır" (erişilebilirlik / geliştirici ölçeği 0) açık değilse `true`. */
+    @JvmStatic
+    fun animatorsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
 
     /**
      * Metni panoya yazar. `sensitive` ise (eşleşme kodu, MCP anahtarı gibi gizli metin) Android 13+
@@ -215,6 +222,41 @@ object PlatformBridge {
                 android.util.Log.d("flowy", "dokunsal geri bildirim: tür=$kind uygulandı=$done")
             } catch (e: Exception) {
                 // Titreşim yoksa sessizce geç.
+            }
+        }
+    }
+
+    /**
+     * Durum ve gezinme çubuğu simgeleri: `true` = arkası açık, koyu simge. Slint'in pencere
+     * zeminine göre yaptığı seçimin üstüne yazar.
+     */
+    @JvmStatic
+    fun setSystemBars(topLight: Boolean, bottomLight: Boolean) {
+        val act = MediaBridge.currentActivity() ?: return
+        act.runOnUiThread {
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    val nav = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    act.window.insetsController?.setSystemBarsAppearance(
+                        (if (topLight) status else 0) or (if (bottomLight) nav else 0),
+                        status or nav,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    val status = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    @Suppress("DEPRECATION")
+                    val nav = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                    val decor = act.window.decorView
+                    @Suppress("DEPRECATION")
+                    var flags = decor.systemUiVisibility and (status or nav).inv()
+                    if (topLight) flags = flags or status
+                    if (bottomLight) flags = flags or nav
+                    @Suppress("DEPRECATION")
+                    decor.systemUiVisibility = flags
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("flowy", "sistem çubuğu ayarlanamadı: ${e.javaClass.simpleName}")
             }
         }
     }

@@ -267,7 +267,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
 /// Kayıtlı ve etkin hareket seviyesini arayüze ve Rust zamanlayıcılarına yazar.
 pub fn apply_motion(ui: &AppWindow, stored: u8, follow_system: bool) {
     let system = crate::motion::system_animations();
-    let light = ui.global::<Settings>().get_light_mode();
+    let light = ui.global::<Settings>().get_motion_capped();
     let level = if crate::game::ui_quiet() {
         crate::motion::LEVEL_OFF
     } else {

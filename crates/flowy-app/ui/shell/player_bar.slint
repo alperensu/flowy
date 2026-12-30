@@ -378,7 +378,7 @@ export component PlayerBar inherits GlassPanel {
                                 colorize: Theme.bar-active;
                                 transform-scale: Animations.jelly ? (AppState.sleep-active ? 1.0 : 0.8) : 1.0;
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
-                                transform-rotation: Theme.kind != 0 && AppState.sleep-active && Motion.ambient && !Theme.lite ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
+                                transform-rotation: Theme.kind != 0 && AppState.sleep-active && Motion.ambient ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
                             }
                         }
                         if (!root.narrow || (Theme.kind == 0 && !root.short)) && AppState.sleep-text != "": Text {

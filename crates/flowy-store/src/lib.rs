@@ -157,6 +157,7 @@ pub struct Store {
     search: Arc<search_library::SearchCache>,
     /// Backed by a database file (not the in-memory fallback used when the file failed).
     persistent: bool,
+    was_initialized: bool,
     /// This is a phone: the likes of its computers count as the user's likes (`phone_likes`).
     phone: bool,
 }
@@ -190,6 +191,11 @@ impl Store {
         self.persistent
     }
 
+    /// Whether this open found a previously initialized database, even an empty one.
+    pub fn was_initialized(&self) -> bool {
+        self.was_initialized
+    }
+
     /// File of the database; `None` in memory.
     pub fn database_path(&self) -> Option<std::path::PathBuf> {
         self.conn()
@@ -205,12 +211,13 @@ impl Store {
             .map(std::path::PathBuf::from);
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        schema::migrate(&mut conn)?;
+        let was_initialized = schema::migrate(&mut conn)?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
             clock: system_clock(),
             search: search_library::shared_cache(path),
             persistent,
+            was_initialized,
             phone: cfg!(target_os = "android"),
         })
     }

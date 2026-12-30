@@ -416,6 +416,7 @@ export struct HiddenArtistRow {
 
 export global HomeState {
     in-out property <string> automatic-hint;
+    in-out property <int> automatic-index: -1;
     in-out property <[Shelf]> shelves;
     // 0 yükleniyor, 1 raflar, 2 hata, 3 boş, 4 ilk açılış seçicisi
     in-out property <int> status: 0;

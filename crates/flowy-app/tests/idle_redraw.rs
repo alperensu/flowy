@@ -175,6 +175,51 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     g.set_motion_level(2);
     g.set_light_mode(true);
     stopped("hafif mod");
+
+    // Telefon: hafif mod yalnız görsel efektleri kapatır, plak kayıtlı hareket düzeyiyle döner.
+    ui.global::<flowy_app::Phone>().set_enabled(true);
+    window.set_size(PhysicalSize::new(400, 800));
+    g.set_motion_capped(false);
+    ui.global::<flowy_app::Phone>().set_now_open(true);
+    let spins = |why: &str| {
+        advance();
+        let _ = frame(&window);
+        advance();
+        advance();
+        let phase = a.get_ambient_phase();
+        advance();
+        assert!(a.get_ambient_phase() > phase, "{why}: saat ilerlemedi");
+        assert!(frame(&window), "{why}: plak dönmedi");
+    };
+    spins("telefon");
+    let theme = ui.global::<flowy_app::Theme>();
+    assert!(theme.get_lite() && !theme.get_transparency());
+    // Koyu temada telefonun olmayan zemin katmanları için saat çalışmaz.
+    for light in [true, false] {
+        g.set_light_theme(light);
+        let mut track = a.get_now();
+        track.playing = false;
+        a.set_now(track.clone());
+        stopped("telefon duraklatılmış");
+        track.playing = true;
+        a.set_now(track);
+        spins("telefon sürüyor");
+        // Arka plan ve ekran kapalı (`onPause`/`onStop`) aynı bayrağı yazar.
+        a.set_window_minimized(true);
+        stopped("telefon arka planda");
+        a.set_window_minimized(false);
+        ui.global::<flowy_app::Phone>().set_now_open(false);
+        a.set_queue_open(true);
+        stopped("telefonda plak görünmüyor");
+        a.set_queue_open(false);
+        ui.global::<flowy_app::Phone>().set_now_open(true);
+        spins("telefon yeniden görünür");
+    }
+    g.set_motion_level(0);
+    stopped("telefon Pil dostu");
+    g.set_motion_level(2);
+    g.set_motion_capped(true);
+    stopped("hareket kısıtlı");
 }
 
 #[test]

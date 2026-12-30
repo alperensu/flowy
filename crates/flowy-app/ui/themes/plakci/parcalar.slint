@@ -243,7 +243,7 @@ export component Plak inherits Rectangle {
     in property <image> gobek: Plakci.gobek;
     // Göbek ancak bununla döner; saat yalnız çalarken ve pencere görünürken ilerler.
     in property <bool> doner: true;
-    property <bool> hareketli: root.doner && Motion.ambient && !Theme.lite && AppState.now.playing && !AppState.window-minimized;
+    property <bool> hareketli: root.doner && Motion.ambient && AppState.now.playing && !AppState.window-minimized;
     property <float> aci: 0;
     property <float> son: 0;
     property <float> saat: root.hareketli ? AppState.ambient-phase : 0;
@@ -301,7 +301,7 @@ export component Kol inherits Rectangle {
     in property <float> olcek: 1;
     property <float> oran: AppState.now.duration-ms > 0 ? clamp(floor(AppState.position-ms / 5000) * 5000 / AppState.now.duration-ms, 0, 1) : 0;
     property <angle> aci: AppState.now.has-track ? root.bas + (root.bit - root.bas) * root.oran : 0deg;
-    animate aci { duration: Motion.ambient && !Theme.lite ? Motion.controls : 0ms; easing: Motion.ease; }
+    animate aci { duration: Motion.ambient ? Motion.controls : 0ms; easing: Motion.ease; }
     width: 0px;
     height: 0px;
     accessible-role: AccessibleRole.none;

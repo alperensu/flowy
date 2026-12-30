@@ -134,6 +134,45 @@ export component AppWindow inherits Window {
     // Sayfa alanının klavye tarafından örtülen kısmı (alt gezinme ve mini çalar zaten altta durur).
     property <length> kb-extra: root.phone ? max(0px, Keyboard.height - root.bar-h - root.together-h) : 0px;
     property <length> rail-w: root.phone && root.landscape ? Phone.rail-w : 0px;
+    // Telefon: sistem çubuklarının arkasındaki yüzey açık mı (açıksa simgeler koyu çizilir).
+    // Karartmalı pencereler üstü koyultur; alt sayfaların altı kendi (popup) zeminidir.
+    pure function parlaklik(c: color) -> float {
+        return 0.299 * c.red + 0.587 * c.green + 0.114 * c.blue;
+    }
+    pure function acik(ust: color, alt: color) -> bool {
+        return root.parlaklik(ust) * (ust.alpha / 255) + root.parlaklik(alt) * (1 - ust.alpha / 255) > 140;
+    }
+    property <bool> bar-dimmed: CardSheet.open || DialogState.open || FeedbackState.open || HeadphoneState.open || DevicesState.approval-open || DevicesState.mig-open;
+    property <bool> bar-sheet: SaveSheet.open || OptionSheet.open || AddSheet.open || MenuState.open || PlaylistPicker.open;
+    property <bool> bar-panel: ImportState.open || AccountLibraryState.open;
+    property <bool> bar-setup-brand: SetupState.step == 1;
+    property <bool> bar-lyrics: root.acik(Theme.kind != 0 || Theme.cover-tint ? Theme.lyrics-overlay : Theme.bg, Theme.bg);
+    property <bool> bar-detail: AppState.page == Page.playlist || AppState.page == Page.album || AppState.page == Page.artist;
+    out property <bool> bar-top-light: !root.phone || root.bar-dimmed || root.bar-sheet ? false
+        : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
+        : SetupState.active ? !root.bar-setup-brand && root.acik(Theme.kind == 1 ? Theme.bg-2 : Theme.bg, Theme.bg)
+        : root.bar-panel ? root.acik(Theme.popup, Theme.bg)
+        : NowState.fullscreen ? root.bar-lyrics
+        : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
+        : Phone.now-open ? (LayoutSlots.tel-calan == 1 ? root.acik(Theme.bar-bg, Theme.bg)
+            : root.acik(Theme.cover-tint ? Theme.source-accent.mix(Theme.bg, 0.5) : Theme.bg, Theme.bg))
+        : root.acik(root.bar-detail && Theme.kind != 0 ? DetailState.edge-color : Theme.bg, Theme.bg);
+    out property <bool> bar-bottom-light: !root.phone || root.bar-dimmed ? false
+        : root.bar-sheet || root.bar-panel ? root.acik(Theme.popup, Theme.bg)
+        : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
+        : SetupState.active ? !root.bar-setup-brand && root.acik(Theme.bg, Theme.bg)
+        : NowState.fullscreen ? root.bar-lyrics
+        : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
+        : Phone.now-open ? root.acik(LayoutSlots.tel-calan == 1 ? Theme.bar-bg : Theme.bg, Theme.bg)
+        : root.acik(LayoutSlots.tel-gezinme == 1 || Theme.kind == 0 ? Theme.surface : Theme.bg, Theme.bg);
+    // Slint arka ucu da simge rengini pencere zemininden seçer (yalnız o değişince): bizimki
+    // ondan sonra yeniden yazılabilsin diye değişimi ayrıca bildirilir.
+    out property <bool> bar-window-light: root.acik(root.background, Theme.bg);
+    callback bars-changed();
+    changed bar-top-light => { root.bars-changed(); }
+    changed bar-bottom-light => { root.bars-changed(); }
+    changed bar-window-light => { root.bars-changed(); }
+
     // Plakçı kabuğu: üst sıra ve kenara dayalı alt çubuk (ui/themes/plakci).
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
     changed plakci => {
@@ -266,9 +305,9 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Motion.ambient && Animations.background-ms > 0 && !Theme.light)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
-        || (root.plak-gorunur && Motion.ambient && !Theme.lite));
+        || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
     // Spektrum yalnız görünürken (kip Spektrum, çalıyor, pencere açık, ritim nabzı açık) çözümlenir.
     property <bool> spectrum-wanted: SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;
@@ -337,7 +376,15 @@ export component AppWindow inherits Window {
                 }
                 return reject;
             }
+            if SetupState.active && e.text == Key.Back && root.kb-open > 0px {
+                root.restore-focus();
+                return accept;
+            }
             if SetupState.active && !root.any-modal {
+                if e.text == Key.Back && SetupState.step > 1 {
+                    if !e.repeat { SetupState.back(); }
+                    return accept;
+                }
                 return reject;
             }
             // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q

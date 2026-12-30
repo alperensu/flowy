@@ -1747,7 +1747,7 @@ msgstr "Le tracé de cette année est encore court"
 msgid "Bu yılın yayınları"
 msgstr "Sorties de cette année"
 
-#: crates/flowy-core/src/controller.rs
+#: crates/flowy-app/src/bridge.rs
 msgid "Bu öneri bir daha gösterilmeyecek"
 msgstr "Cette suggestion ne sera plus affichée"
 
@@ -6819,6 +6819,18 @@ msgstr ""
 msgid "Telefon düzenlemesi öncesi"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda animasyonlar kaldırılırsa Flowy'deki hareket de durur."
+msgstr "Si les animations sont supprimées sur le téléphone, les mouvements dans Flowy s'arrêtent aussi."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda animasyonlar kapalı olduğu için şu an hareket yok."
+msgstr "Aucun mouvement pour l'instant, car les animations sont désactivées sur le téléphone."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonda animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır."
+msgstr "Les animations du téléphone sont désactivées. Désactivez cette option pour utiliser quand même le niveau choisi."
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
 msgid_plural "Telefonda beğenili {n} şarkı bilgisayarda beğenili değil"
@@ -6832,6 +6844,10 @@ msgstr "Se connecter en saisissant un code sur le téléphone ou dans un navigat
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Telefondan kaldır"
 msgstr "Retirer du téléphone"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Telefonun animasyon ayarını izle"
+msgstr "Suivre le réglage d'animation du téléphone"
 
 #: crates/flowy-app/ui/setup/options.slint
 msgid "Telefonunda Flowy’yi aç."
@@ -8595,7 +8611,7 @@ msgstr "Convertir en playlist"
 msgid "Çalma listesine ekle"
 msgstr "Ajouter à la playlist"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Çalma listesini dışa aktar"
 msgstr "Exporter la playlist"
 

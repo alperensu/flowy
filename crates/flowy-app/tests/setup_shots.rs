@@ -199,6 +199,22 @@ fn check_layout(ui: &AppWindow, frame: &image::RgbaImage, page: usize, name: &st
         check_languages(ui, frame, name, bottom(&view));
     }
     check_rows(ui, &view, page, name);
+    if page == 3 && name == "tel-412" {
+        let boxes =
+            ["youtube", "aktar", "klasor"].map(|id| element(ui, &format!("MusicPage::{id}")));
+        let tall = boxes[0].size().height;
+        for b in &boxes {
+            denetle!(
+                (b.size().height - tall).abs() <= 0.5 && b.size().height <= 130.,
+                "{name} {page}: kutu boyu {} (ilki {tall})",
+                b.size().height
+            );
+        }
+        denetle!(
+            bottom(&boxes[2]) <= bottom(&view) + 0.5,
+            "{name} {page}: üçüncü kaynak kutusu düğmenin altında kalıyor"
+        );
+    }
 }
 
 fn examples(ui: &AppWindow) {
@@ -330,9 +346,11 @@ fn setup_shots() {
             }
         }
     }
+    // Yaygın telefon boyu: müzik kaynaklarının üçü de ekranda, kendi boyunda ve eşit.
+    draw("tel-412", 412, 915, true, "tr", 1.0, false);
     draw("masa-klasik", 1280, 800, false, "tr", 1.0, true);
     draw("tel-klasik", 390, 844, true, "tr", 1.0, true);
-    assert_eq!(count, 469);
+    assert_eq!(count, 476);
     println!("{count} kurulum görüntüsü");
     let kusurlar = KUSURLAR.lock().unwrap();
     assert!(

@@ -4,6 +4,7 @@ import { HomeState } from "../state.slint";
 import { HomeFeature } from "../themes/klasik/home_feature.slint";
 import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle, Chip, TextField, ActionButton } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
+import { Tus } from "../themes/plakci/parcalar.slint";
 
 // İlk açılış seçicisinde bir tür satırı (dört çip). `base`: satırın ilk tür dizini.
 component GenreRow inherits HorizontalLayout {
@@ -147,14 +148,27 @@ export component Onboarding inherits VerticalLayout {
         spacing: Theme.sp-8;
         alignment: start;
         padding-top: Theme.sp-8;
-        ActionButton {
+        // Telefonda Plakçı: iki düğme aynı tuş biçiminde ve yükseklikte.
+        property <bool> tus: Phone.active && Theme.kind == 1;
+        if !self.tus: ActionButton {
             primary: true;
             text: HomeState.finishing ? @tr("Hazırlanıyor…") : @tr("Devam et");
             icon: @image-url("../icons/music.svg");
             enabled: !HomeState.finishing;
             clicked => { HomeState.finish-onboarding(); }
         }
-        if !HomeState.finishing: PillButton {
+        if !self.tus && !HomeState.finishing: PillButton {
+            text: @tr("Geç");
+            clicked => { HomeState.skip-onboarding(); }
+        }
+        if self.tus: Tus {
+            birincil: true;
+            text: HomeState.finishing ? @tr("Hazırlanıyor…") : @tr("Devam et");
+            icon: @image-url("../icons/music.svg");
+            enabled: !HomeState.finishing;
+            clicked => { HomeState.finish-onboarding(); }
+        }
+        if self.tus && !HomeState.finishing: Tus {
             text: @tr("Geç");
             clicked => { HomeState.skip-onboarding(); }
         }

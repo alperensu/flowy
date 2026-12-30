@@ -107,7 +107,9 @@ fn discord_launch_entries(app_id: &str, exe: &std::path::Path) -> Option<Vec<Reg
 /// Discord başlatma kaydı yalnız kurulu kopyadan yazılır (taşınabilir/çıkarılabilir kopya Discord'un
 /// kayıtlı başlatıcısını ele geçirmesin). Kurulu kopya: taşınabilirlik işaret dosyası yok.
 fn is_installed_copy(exe: &std::path::Path) -> bool {
-    !exe.with_file_name(flowy_update::PORTABLE_MARKER).is_file()
+    // Deneme derlemesi de kurulu sayılmaz: kurulu Flowy'nin Discord kaydını değiştirmez.
+    option_env!("FLOWY_DENEME").is_none()
+        && !exe.with_file_name(flowy_update::PORTABLE_MARKER).is_file()
 }
 
 /// Discord kaydının ne yapılacağı (saf karar; kayıt defterine dokunmaz).

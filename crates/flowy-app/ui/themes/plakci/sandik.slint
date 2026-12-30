@@ -9,14 +9,16 @@ import { Flight } from "../../components/flight.slint";
 import { Malzeme, Tus, PlakCip } from "parcalar.slint";
 import { Plakci, Sirt } from "durum.slint";
 
-// Karton kapak. Köşe kırpılmaz (3 px, dönerken kırpma FemtoVG'de katman açardı).
+// Karton kapak. Köşe kırpılmaz (dönerken kırpma FemtoVG'de katman açardı). Hafif modda köşe
+// görsele işlenmiş gelir (src/images.rs `CARD_CORNER`, 8/152): çerçeve de aynı köşeyi çizer.
 export component Karton inherits Rectangle {
     in property <CardItem> item;
     in property <float> karart;
     // Kapağı olmayan plak, raftaki sırtın rengindedir; kapağı yolda olan düz karton durur.
     property <bool> kapaksiz: root.item.title != "" && root.item.art.width == 0 && root.item.art-url == "";
     property <Sirt> renk: root.kapaksiz ? Plakci.karton-rengi(root.item.id) : {};
-    border-radius: Theme.r-cover-s;
+    property <length> kose: Theme.lite ? self.width * 8 / 152 : Theme.r-cover-s;
+    border-radius: root.kose;
     background: root.kapaksiz ? root.renk.zemin : Theme.surface;
     drop-shadow-blur: Theme.lite ? 0px : 14px;
     drop-shadow-offset-y: Theme.lite ? 0px : -3px;
@@ -40,7 +42,7 @@ export component Karton inherits Rectangle {
         width: 100%;
         height: 100%;
         icon-ratio: 0.34;
-        border-radius: Theme.r-cover-s;
+        border-radius: root.kose;
     }
     if root.item.art.width > 0: Image {
         width: 100%;
@@ -53,14 +55,14 @@ export component Karton inherits Rectangle {
         width: 100%;
         height: 100%;
         list-id: root.item.id;
-        border-radius: Theme.r-cover-s;
+        border-radius: root.kose;
     }
     if root.karart > 0.001: Rectangle {
-        border-radius: Theme.r-cover-s;
+        border-radius: root.kose;
         background: #06181a.with-alpha(root.karart);
     }
     if Theme.lite: Rectangle {
-        border-radius: Theme.r-cover-s;
+        border-radius: root.kose;
         border-width: 1px;
         border-color: Theme.glass-border;
     }
@@ -137,7 +139,7 @@ export component Sandik inherits Rectangle {
     // Yumuşak geçiş yalnız komşu plaklar arasında: uzağa atlarken aradakiler akmaz.
     property <bool> atla: false;
     property <float> konum: root.sec;
-    animate konum { duration: root.atla || !Motion.ambient || Theme.lite ? 0ms : Motion.cards; easing: Motion.ease; }
+    animate konum { duration: root.atla || !Motion.ambient ? 0ms : Motion.cards; easing: Motion.ease; }
     property <int> taban: floor(root.konum + 0.0001);
 
     public function git(i: int) {
@@ -183,7 +185,7 @@ export component Sandik inherits Rectangle {
             y: root.ust + self.d * 6px;
             width: root.kapak;
             height: root.kapak;
-            transform-rotation: Theme.lite ? 0deg : root.egim[self.d] * 1deg;
+            transform-rotation: Settings.motion-capped ? 0deg : root.egim[self.d] * 1deg;
         }
     }
 
@@ -212,7 +214,7 @@ export component Sandik inherits Rectangle {
                 height: 100%;
                 item: root.items[yuva.i];
                 karart: yuva.ara(root.los);
-                transform-rotation: Theme.lite ? 0deg : yuva.d < 0 ? yuva.d * 10deg : yuva.ara(root.egim) * 1deg;
+                transform-rotation: Settings.motion-capped ? 0deg : yuva.d < 0 ? yuva.d * 10deg : yuva.ara(root.egim) * 1deg;
             }
             TouchArea {
                 enabled: yuva.var && yuva.i != root.sec;

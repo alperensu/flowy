@@ -15,7 +15,7 @@ pub(super) struct State {
     pub(super) private: bool,
     enabled: bool,
     revision: u64,
-    views: Vec<ListView>,
+    pub(super) views: Vec<ListView>,
     pub earlier: Vec<ListView>,
     refreshing: Option<ListId>,
     refresh: Option<tokio::task::AbortHandle>,
@@ -326,6 +326,19 @@ impl PagesCtl {
         }
     }
 
+    pub(crate) fn undo_rejection(&self, track: Track) {
+        self.store(move |st| {
+            if st
+                .unblock_recommendation(&track.provider, &track.id)
+                .is_ok()
+            {
+                post_pages(|p| p.automatic_changed());
+            } else {
+                toast(t("Öneri ayarı kaydedilemedi"));
+            }
+        });
+    }
+
     pub(super) fn load_exclusions(&self) {
         let engine = self.list_engine();
         self.store(move |st| {
@@ -344,5 +357,35 @@ impl PagesCtl {
 
     pub(super) fn recommendable(&self, track: &flowy_plugin_api::Track) -> bool {
         !self.automatic.excluded.contains(&track_key(track))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::pages::controller::detail_refresh_tests::{Rig, songs};
+
+    #[test]
+    fn a_saved_rejection_invalidates_open_automatic_views_immediately() {
+        let mut r = Rig::open(songs(2));
+        slint::select_bundled_translation("tr").unwrap();
+        let revision = r.p.automatic.revision;
+        r.p.on_core_event(&flowy_core::CoreEvent::RecommendationRejected(
+            songs(1).remove(0),
+        ));
+        assert_eq!(r.p.automatic.revision, revision + 1);
+    }
+
+    #[test]
+    fn a_provider_that_cannot_start_does_not_hold_the_first_setup() {
+        use slint::ComponentHandle;
+        let mut r = Rig::open(songs(1));
+        let setup = r.ui.global::<crate::SetupState>();
+        let started = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = started.clone();
+        setup.on_ready(move || seen.set(true));
+        setup.set_waiting(true);
+        r.p.set_meta_failed();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+        assert!(started.get());
     }
 }

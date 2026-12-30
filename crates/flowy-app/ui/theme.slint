@@ -23,8 +23,12 @@ export global Settings {
     in-out property <bool> japanese-font;
     // Kullanıcı ayarı: cam bulanıklığı (backdrop-blur) açık mı.
     in-out property <bool> transparency: false;
-    // Hafif mod (Skia software): saydamlık her zaman kapalı.
+    // Hafif mod (Skia software): saydamlık her zaman kapalı. Görsel efektleri (cam, gölge,
+    // yuvarlak kırpma, zemin katmanları) kapatır.
     in-out property <bool> light-mode: false;
+    // Hareket "Sade"de tutulsun mu. Varsayılan hafif modu izler; telefonda (Android) Rust `false`
+    // yazar: orada yalnız görsel efektler kapalıdır, hareket kayıtlı tercihi izler.
+    in-out property <bool> motion-capped: self.light-mode;
     // Mica/Acrylic pencere zemini etkin mi (pencere saydam çizilir).
     in-out property <bool> backdrop-active: false;
     // Etkin hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli). Rust yazar: kayıtlı
@@ -86,7 +90,7 @@ export global Animations {
     in-out property <bool> holiday: true;
 
     out property <int> level: !self.enabled || self.style == 2 ? 0
-        : self.style == 1 || Settings.light-mode ? min(1, max(0, Settings.motion-level)) : max(0, Settings.motion-level);
+        : self.style == 1 || Settings.motion-capped ? min(1, max(0, Settings.motion-level)) : max(0, Settings.motion-level);
     out property <bool> jelly: self.level >= 2;
     out property <int> fast-ms: self.scaled(self.level == 1 ? 90 : 120);
     out property <int> base-ms: self.scaled(self.level == 1 ? 160 : self.level == 2 ? 300 : 350);
