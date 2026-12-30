@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use flowy_plugin_api::Track;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::Store;
 use crate::library::track_from_json;
@@ -11,6 +11,72 @@ const MAX_SEARCHES: i64 = 20;
 pub(crate) const MAX_PLAYS: i64 = 10_000;
 /// Upper bound for `recent_plays`.
 const MAX_RECENT_LIMIT: usize = 10_000;
+
+/// Retention: trims the oldest plays beyond the cap. Oldest by when they were played, not by row
+/// number: plays merged from another device arrive late. Ties are broken the same way everywhere.
+pub(crate) fn prune_plays_in(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let over: i64 = tx.query_row("SELECT COUNT(*) - ?1 FROM plays", [MAX_PLAYS], |r| r.get(0))?;
+    if over <= 0 {
+        return Ok(());
+    }
+    // Trimming is not a change for the search library, unlike every other deletion
+    // (`library_revision_sql`).
+    let revision: i64 = tx.query_row(
+        "SELECT n FROM library_revision WHERE source = 'plays'",
+        [],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "DELETE FROM plays WHERE seq IN
+           (SELECT seq FROM plays ORDER BY at, provider, id, seq LIMIT ?1)",
+        [over],
+    )?;
+    tx.execute(
+        "UPDATE library_revision SET n = ?1 WHERE source = 'plays'",
+        [revision],
+    )?;
+    Ok(())
+}
+
+/// Deletes the play history and everything made from it. `upto`: only the plays recorded up to
+/// this mark (another device was cleared; `sync`). `cleared_ms`: older listens no longer count
+/// for the home page.
+pub(crate) fn erase_plays_in(
+    tx: &Transaction<'_>,
+    upto: Option<i64>,
+    cleared_ms: i64,
+) -> anyhow::Result<()> {
+    match upto {
+        None => tx.execute("DELETE FROM plays", [])?,
+        Some(mark) => tx.execute(
+            "DELETE FROM plays WHERE seq IN
+               (SELECT local_id FROM sync_event
+                WHERE stream = 'plays' AND coalesce(deleted, 0) = 0 AND added <= ?1)",
+            [mark],
+        )?,
+    };
+    // What was picked in searches is listening history too.
+    tx.execute("DELETE FROM search_choices", [])?;
+    // Generated lists are made of it as well.
+    tx.execute("DELETE FROM gen_lists", [])?;
+    tx.execute("DELETE FROM gen_release_seen", [])?;
+    crate::auto_lists::bump_history_generation(tx)?;
+    // Cache metadata left without a complete file (an interrupted prefetch) goes too.
+    tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+             WHERE ?3 OR CAST(value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+        params![
+            crate::home::HISTORY_CLEARED_AT_KEY,
+            cleared_ms.to_string(),
+            upto.is_none()
+        ],
+    )?;
+    // The copy made before the first sync must not keep what was just cleared. Written with the
+    // clearing itself; a copy that cannot be deleted now is deleted later.
+    crate::sync::mark_backup_stale_in(tx)
+}
 
 impl Store {
     pub fn play_history(
@@ -31,8 +97,20 @@ impl Store {
     }
 
     pub fn remove_play(&self, seq: i64) -> anyhow::Result<()> {
-        self.conn()
-            .execute("DELETE FROM plays WHERE seq = ?1", [seq])?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed: Option<(String, String, i64)> = tx
+            .query_row(
+                "DELETE FROM plays WHERE seq = ?1 RETURNING provider, id, at",
+                [seq],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((provider, id, at)) = removed {
+            crate::sync::note_removed_play_in(&tx, &provider, &id, at)?;
+        }
+        tx.commit()?;
+        drop(conn);
         self.invalidate_taste();
         Ok(())
     }
@@ -85,11 +163,7 @@ impl Store {
                 taste_off
             ],
         )?;
-        // Retention: trim the oldest rows beyond the cap.
-        tx.execute(
-            "DELETE FROM plays WHERE seq <= (SELECT MAX(seq) FROM plays) - ?1",
-            params![MAX_PLAYS],
-        )?;
+        prune_plays_in(&tx)?;
         tx.commit()?;
         drop(conn);
         self.invalidate_taste();
@@ -102,26 +176,8 @@ impl Store {
         {
             let mut conn = self.conn();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            tx.execute("DELETE FROM plays", [])?;
-            // What was picked in searches is listening history too.
-            tx.execute("DELETE FROM search_choices", [])?;
-            // Generated lists are made of it as well.
-            tx.execute("DELETE FROM gen_lists", [])?;
-            tx.execute("DELETE FROM gen_release_seen", [])?;
-            crate::auto_lists::bump_history_generation(&tx)?;
-            // Cache metadata left without a complete file (an interrupted prefetch) goes too.
-            tx.execute_batch(crate::audio_cache::PRUNE_CACHE_TRACKS)?;
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![
-                    crate::home::HISTORY_CLEARED_AT_KEY,
-                    (self.now().saturating_mul(1000)).to_string()
-                ],
-            )?;
-            // The copy made before the first sync must not keep what was just cleared. Written with
-            // the clearing itself; a copy that cannot be deleted now is deleted later.
-            crate::sync::mark_backup_stale_in(&tx)?;
+            crate::sync::note_clear_in(&tx, false)?;
+            erase_plays_in(&tx, None, self.now().saturating_mul(1000))?;
             tx.commit()?;
         }
         self.sync_drop_backup();

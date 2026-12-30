@@ -13,9 +13,9 @@ use super::{
     CHAIN_AHEAD, Ctx, HELD_PRIVATE, KINDS, Kind, MAX_AHEAD_SECS, MAX_CLOCK_BYTES,
     MAX_CLOCK_WAITING, MAX_STAMP, MAX_SYNC_RECORDS, MIN_SERVER_MS, Needs, PEND_BRAKE, PEND_CLOCK,
     PEND_GHOST, PEND_GONE, PEND_LATE, PEND_SEEN, RECORDS_BUDGET, Read, Role, Row, SelfRow,
-    SyncRecord, SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus, applying, kind,
-    last_seq, like, like_records_in, merge, put_row, row_in, self_in, take_batch, take_seq, touch,
-    wall_ms,
+    StreamAsk, SyncRecord, SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus,
+    applying, events, kind, last_seq, like, like_records_in, merge, put_row, row_in, self_in,
+    take_batch, take_seq, touch, wall_ms,
 };
 use crate::Store;
 use crate::lan::{is_uuid_like, lan_track_id};
@@ -59,6 +59,8 @@ pub struct ClientRequest {
     /// bekliyor. Tur yarıda kalsa da geçerlidir.
     pub changed: bool,
     pub held: usize,
+    /// Olay akışları ve istek kurulurken `sync_stream.pushed`.
+    streams: Vec<(StreamAsk, i64)>,
 }
 
 struct Sent {
@@ -73,12 +75,18 @@ struct Sent {
 pub struct ClientStep {
     /// Tur bitmedi: hemen yeni istek.
     pub again: bool,
+    /// `again`, yalnız dinleme olayları için: kayıtlar bitti, kalanlar ertelenebilir.
+    pub only_events: bool,
     /// Beğeniler değişti.
     pub changed: bool,
+    /// Geçmiş ya da istatistik değişti.
+    pub history: bool,
     /// İlk birleştirme bu yanıtla bitti.
     pub merged_now: bool,
     /// Yeni silmeler onay bekliyor.
     pub held: usize,
+    /// Bilgisayar geçmişi / istatistikleri temizledi ya da çok satır sildi: soruluyor.
+    pub history_held: usize,
     pub clock_warning: bool,
 }
 
@@ -595,16 +603,29 @@ impl Store {
             note_full(&tx, device_id, Some(before))?;
         }
         let changed = batch.added + batch.removed;
-        if changed > 0 {
-            crate::library_ops::audit_sync_in(&tx, wall, &client_key, &label, changed)?;
+        // İzin bu işlemin başında okundu; olaylar yalnız `allow_sync` ile.
+        let (streams, done) = events::hub_answer(
+            &tx,
+            &ctx,
+            &me,
+            device_id,
+            &req.streams,
+            sync,
+            events::budget_left(&page.records),
+        )?;
+        let audited = changed + usize::try_from(done.erased)?;
+        if audited > 0 {
+            crate::library_ops::audit_sync_in(&tx, wall, &client_key, &label, audited)?;
         }
+        response.streams = streams;
+        response.again = room_opened(&tx, device_id)?;
         response.next = page.next;
         response.more = page.more;
         response.records = page.records;
         response.server_now_ms = wall_ms().saturating_add(me.offset_ms);
         tx.commit()?;
         drop(conn);
-        if changed > 0 {
+        if changed > 0 || done.changed {
             self.invalidate_taste();
         }
         self.sync_upkeep()?;
@@ -614,6 +635,8 @@ impl Store {
                 device_label: crate::text::safe_text(&label, 48),
                 likes_changed: changed > 0,
                 deletions_held: batch.held,
+                history_held: done.held,
+                history_changed: done.changed,
                 ..Default::default()
             },
         }))
@@ -655,6 +678,8 @@ pub(crate) fn leave_in(tx: &Transaction<'_>, host: &str) -> anyhow::Result<bool>
         return Ok(false);
     }
     put_peer(tx, host, &PeerRow::default())?;
+    tx.execute("DELETE FROM sync_stream WHERE peer = ?1", [host])?;
+    super::drop_questions_in(tx, host)?;
     tx.execute(
         "UPDATE sync_peer SET warning = NULL, full = 0, full_at = NULL WHERE peer = ?1",
         [host],
@@ -941,7 +966,9 @@ impl Store {
             pushed: peer.acked,
             upto: peer.pushed.max(peer.acked),
             records: Vec::new(),
+            streams: Vec::new(),
         };
+        let mut streams = Vec::new();
         let mut sent = Vec::new();
         let mut due = Batch::default();
         // İlk birleştirmede önce bilgisayardakilerin hepsi okunur; hiçbir şey gönderilmez.
@@ -972,6 +999,9 @@ impl Store {
             body.upto = page.next.max(peer.acked);
             body.records = page.records;
             sent = page.sent;
+            let left = events::budget_left(&body.records);
+            streams = events::client_ask(&tx, &ctx, &me, host, left)?;
+            body.streams = streams.iter().map(|(ask, _)| ask.clone()).collect();
         }
         tx.commit()?;
         drop(conn);
@@ -985,6 +1015,7 @@ impl Store {
             from: peer.pushed,
             changed: due.changed(),
             held: due.held,
+            streams,
         }))
     }
 
@@ -1000,6 +1031,7 @@ impl Store {
         if !is_uuid_like(&resp.generation)
             || resp.records.len() > MAX_SYNC_RECORDS
             || resp.rejected.len() > req.sent.len()
+            || resp.streams.len() > req.streams.len()
             || !resp.reset
                 && (resp.next < req.body.since.state
                     || resp.more && resp.next == req.body.since.state)
@@ -1021,7 +1053,8 @@ impl Store {
         // Ayarlanmamış bir saat (1970) alınmaz: yeni beğeniler hiçbir eşin almayacağı bir damga taşırdı.
         let offset = resp.server_now_ms.saturating_sub(wall_ms());
         let plausible = (MIN_SERVER_MS..=MAX_STAMP * 1000).contains(&resp.server_now_ms);
-        if plausible && (offset - me.offset_ms).abs() > 2_000 {
+        let clock_moved = plausible && (offset - me.offset_ms).abs() > 2_000;
+        if clock_moved {
             me.offset_ms = offset;
             tx.execute(
                 "UPDATE sync_self SET clock_offset_ms = ?1 WHERE id = 1",
@@ -1170,14 +1203,29 @@ impl Store {
         step.again = resp.more
             || step.merged_now
             || last_seq(&tx)? > pushed
+            || resp.again
             || peer.merged && room_opened(&tx, host)?;
+        let done = events::client_take(
+            &tx,
+            &ctx,
+            &me,
+            host,
+            &req.streams,
+            &resp.streams,
+            clock_moved,
+        )?;
+        step.only_events = !step.again && done.again;
+        step.again |= done.again;
+        step.history = done.changed;
+        step.history_held = done.held;
+        step.clock_warning |= done.skewed && !clock_moved;
         let warn = step.clock_warning
             || !pending_in(&tx, host, PEND_CLOCK)?.is_empty()
             || !pending_in(&tx, host, PEND_LATE)?.is_empty();
         note_ok(&tx, host, warn.then_some(WARN_CLOCK))?;
         tx.commit()?;
         drop(conn);
-        if step.changed {
+        if step.changed || step.history {
             self.invalidate_taste();
         }
         if !step.again {
@@ -1271,6 +1319,7 @@ impl Store {
         )?;
         let (undoable, undo_id) = undoable_in(&tx, peer)?;
         let full = is_full(&tx, peer)?;
+        let events = events::status_in(&tx, peer)?;
         tx.commit()?;
         Ok(SyncStatus {
             on: p.merged || allowed,
@@ -1284,6 +1333,7 @@ impl Store {
             undo_id,
             full,
             clock_warning: warning.as_deref() == Some(WARN_CLOCK),
+            events,
         })
     }
 

@@ -7,6 +7,7 @@ use flowy_plugin_api::Track;
 use super::*;
 use crate::{LanHostRecord, LibraryOp, LocalTrackRecord, OpEnv, OpTrack, OpsRequest, RawOp, Store};
 
+mod events;
 mod regress;
 
 const HOST: &str = "11111111-1111-4111-8111-111111111111";
@@ -117,11 +118,11 @@ fn round(p: &Phone, hub: &Store) -> Carried {
         let out = ask(p, hub, &req).unwrap();
         c.up += req.body.records.len();
         c.down += out.response.records.len();
-        c.held += out.summary.deletions_held;
+        c.held += out.summary.deletions_held + out.summary.history_held;
         let step =
             p.s.sync_client_response(HOST, &req, &wire(&out.response), &ENV)
                 .unwrap();
-        c.held += step.held;
+        c.held += step.held + step.history_held;
         if !step.again {
             return c;
         }

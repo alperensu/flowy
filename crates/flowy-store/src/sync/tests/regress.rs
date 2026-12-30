@@ -15,7 +15,7 @@ fn undo(s: &Store, peer: &str) -> usize {
 }
 
 /// Bütün cihazlarda zaman `secs` ilerler (telefonlar bilgisayarın saatini izler).
-fn later(hub: &Store, phones: &[&Phone], secs: i64) {
+pub(super) fn later(hub: &Store, phones: &[&Phone], secs: i64) {
     let ms = number(hub, "SELECT clock_offset_ms FROM sync_self") + secs * 1000;
     hub.sync_skew_for_test(ms);
     for p in phones {
@@ -670,12 +670,32 @@ fn a_refused_tombstone_does_not_bring_the_song_back() {
     let before = rows(&hub);
     round(&c, &hub);
     assert_eq!(rows(&hub), before + 1);
-    // Bakım önce bu yabancı kayıtları bırakır; gerçek silme kalır.
+    // Bakım ne gerçek silmeyi ne de öbür telefonun kayıtlarını bırakır: sınır eş başınadır.
+    let of = |dev: &str| {
+        hub.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM sync_record WHERE by_peer = ?1",
+                [dev],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let (full, one) = (of(&a.dev), of(&c.dev));
     hub.sync_tidy().unwrap();
-    assert_eq!(
-        number(&hub, "SELECT COUNT(*) FROM sync_record WHERE deleted = 1"),
-        MAX_TOMBSTONES
-    );
+    assert_eq!((of(&a.dev), of(&c.dev)), (full, one));
+    assert_eq!(one, 1);
+    // Kaldırılmış cihazlarınkiler birlikte sınırlıdır.
+    hub.lan_revoke_device(&a.dev).unwrap();
+    hub.conn()
+        .execute(
+            "INSERT INTO sync_record (kind, key, stamp, deleted, by_peer)
+             VALUES ('like', 'ytmusic:e1', 1, 1, 'eski'), ('like', 'ytmusic:e2', 1, 1, 'eski')",
+            [],
+        )
+        .unwrap();
+    hub.sync_tidy().unwrap();
+    assert_eq!(of(&a.dev) + of("eski"), MAX_TOMBSTONES);
+    assert_eq!(of(&c.dev), 1);
     assert_eq!(
         number(
             &hub,

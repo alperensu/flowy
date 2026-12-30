@@ -53,3 +53,33 @@ CREATE TABLE IF NOT EXISTS sync_overwritten (
     value_json TEXT, edit INTEGER, asked INTEGER
 );
 CREATE INDEX IF NOT EXISTS sync_overwritten_key ON sync_overwritten (kind, key);
+-- Dinleme olayları (`events.rs`); kendi sırası vardır, beğeni kayıtlarının imleçlerini oynatmaz.
+-- `stream`: 'plays' (son çalınanlar) ya da 'listens' (istatistik); 'mark': yalnız sırayı ilerletir.
+-- `local_id`: canlı satır (değer oradan okunur). `deleted`: tek satır silme; o zaman `uid` olayın özeti,
+-- `at` onun zamanıdır (şarkı adı tutulmaz). `added`: olayın kaydedildiği an (eşitlenmiş saat, saniye);
+-- temizleme çizgisi bununla karşılaştırılır. `from_peer`: olayı getiren eş, ona geri gönderilmez.
+-- `late`: zamanı ileride olduğu için bekliyor; `at` o zamandır.
+CREATE TABLE IF NOT EXISTS sync_event (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, stream TEXT, local_id INTEGER, uid TEXT,
+    at INTEGER, added INTEGER, deleted INTEGER, from_peer TEXT, late INTEGER
+);
+CREATE INDEX IF NOT EXISTS sync_event_local ON sync_event (stream, local_id);
+CREATE INDEX IF NOT EXISTS sync_event_stream ON sync_event (stream);
+CREATE INDEX IF NOT EXISTS sync_event_added ON sync_event (added);
+CREATE INDEX IF NOT EXISTS sync_event_uid ON sync_event (uid) WHERE uid IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sync_event_late ON sync_event (at) WHERE late = 1;
+-- Bir eşle bir akışta nerede kalındığı. `pushed`, `acked`, `pulled`: `sync_peer`'deki gibi. `replay`: bu
+-- numaraya kadar olanlar eşin kendi getirdikleri olsa da gönderilir (eş yedekten dönmüş olabilir).
+-- `seen`: telefonda, sonuna kadar okunduğunda bilgisayarın son numarası. `refused`: bilgisayar bu akışı vermiyor. `erased`, `erased_at`: eşin sorulmadan sildiği satırlar.
+CREATE TABLE IF NOT EXISTS sync_stream (
+    peer TEXT NOT NULL, stream TEXT NOT NULL, pushed INTEGER, acked INTEGER, pulled INTEGER,
+    replay INTEGER, seen INTEGER, refused INTEGER, erased INTEGER, erased_at INTEGER,
+    PRIMARY KEY (peer, stream)
+) WITHOUT ROWID;
+-- Temizleme çizgisi: `added` <= `mark` olan olaylar yoktur; büyük olan kazanır. `asked`: eşin çizgisi,
+-- burada satır sileceği için soruluyor (`batch`: sorunun kimliği). `declined`: kullanıcı bu çizgiye
+-- kadar burada kalsın dedi.
+CREATE TABLE IF NOT EXISTS sync_clear (
+    stream TEXT PRIMARY KEY, mark INTEGER, declined INTEGER, asked INTEGER, asked_by TEXT,
+    batch INTEGER
+) WITHOUT ROWID;

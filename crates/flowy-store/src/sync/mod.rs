@@ -11,9 +11,12 @@
 //!   bozulmadan geri çekilir (`peer::lowered`).
 //! - Eşten gelen kayıt uygulanırken `sync_self.applying = 1`: tetikleyiciler susar.
 //!
+//! Dinleme olayları ayrı bir yoldan geçer (`events`): değişmezler, damgaları yoktur.
+//!
 //! Yeni bir tür eklemek: [`KINDS`] tablosuna bir satır.
 
 mod capture;
+mod events;
 mod like;
 mod merge;
 mod peer;
@@ -26,6 +29,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use capture::mark_backup_stale_in;
+pub use events::{EventStatus, MAX_SYNC_EVENTS};
+pub(crate) use events::{drop_questions_in, note_clear_in, note_removed_play_in};
 pub(crate) use peer::leave_in;
 pub use peer::{ClientRequest, ClientStep, HubOutcome, SyncRefused};
 
@@ -114,6 +119,66 @@ pub struct SyncRequest {
     /// Her biri ayrı çözülür: bozuk ya da bilinmeyen bir kayıt yalnız kendisi düşer.
     #[serde(default)]
     pub records: Vec<serde_json::Value>,
+    /// Dinleme olayları; eski bir bilgisayar bu alanı görmezden gelir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub streams: Vec<StreamAsk>,
+}
+
+/// Bir dinleme olayı (`events`). `uid` varsa tek satır silmedir ve başka bilgi taşımaz.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SyncEvent {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// Olayın başlangıcı: `plays` için saniye, `listens` için milisaniye.
+    pub at: i64,
+    /// Kaydedildiği an (eşitlenmiş saat, saniye).
+    pub added: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+}
+
+/// Telefonun bir olay akışı için isteği. `since`, `pushed`, `upto`: kayıtlarınkiyle aynı anlamda.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StreamAsk {
+    pub name: String,
+    #[serde(default)]
+    pub since: i64,
+    #[serde(default)]
+    pub pushed: i64,
+    #[serde(default)]
+    pub upto: i64,
+    /// Bu cihazın temizleme çizgisi.
+    #[serde(default)]
+    pub mark: i64,
+    #[serde(default)]
+    pub events: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StreamAnswer {
+    pub name: String,
+    /// Bu akış verilmiyor (izin yok ya da istatistik kapalı).
+    #[serde(default)]
+    pub off: bool,
+    /// Yalnız bu akış baştan.
+    #[serde(default)]
+    pub reset: bool,
+    /// Telefonun saati uymuyor: gönderdiklerinden hiçbiri alınmadı.
+    #[serde(default)]
+    pub skewed: bool,
+    #[serde(default)]
+    pub next: i64,
+    #[serde(default)]
+    pub more: bool,
+    /// Bilgisayarın olay sırası.
+    #[serde(default)]
+    pub last: i64,
+    #[serde(default)]
+    pub mark: i64,
+    #[serde(default)]
+    pub events: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +213,12 @@ pub struct SyncResponse {
     #[serde(default)]
     pub more: bool,
     pub server_now_ms: i64,
+    /// Bu istek burada yer açtı: bilgisayar dolu olduğu için reddettiklerini bir sonraki istekte
+    /// baştan okutur.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub streams: Vec<StreamAnswer>,
 }
 
 /// Bir isteğin hangi izinle ne taşıyabildiği.
@@ -155,7 +226,7 @@ pub struct SyncResponse {
 pub(crate) enum Needs {
     /// `allow_edit` ya da `allow_sync`.
     EditOrSync,
-    /// Yalnız `allow_sync`. İlk kullanan tür dilim 2-4'te gelir.
+    /// Yalnız `allow_sync`. İlk kullanan tür dilim 3-4'te gelir.
     #[allow(dead_code)]
     Sync,
 }
@@ -469,6 +540,8 @@ pub(crate) fn drop_mirror_likes_in(conn: &Connection, host_id: &str) -> anyhow::
 /// eşleşince silmeler hâlâ bilinir.
 pub(crate) fn forget_peer_in(conn: &Connection, peer: &str) -> anyhow::Result<()> {
     conn.execute("DELETE FROM sync_peer WHERE peer = ?1", [peer])?;
+    conn.execute("DELETE FROM sync_stream WHERE peer = ?1", [peer])?;
+    drop_questions_in(conn, peer)?;
     conn.execute("DELETE FROM sync_pending WHERE peer = ?1", [peer])?;
     Ok(())
 }
@@ -525,4 +598,6 @@ pub struct SyncStatus {
     pub full: bool,
     /// Saat ayarı yanlış görünüyor.
     pub clock_warning: bool,
+    /// Geçmiş ve istatistik.
+    pub events: EventStatus,
 }
