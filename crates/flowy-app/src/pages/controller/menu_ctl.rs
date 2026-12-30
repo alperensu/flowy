@@ -74,6 +74,7 @@ const CARD_SHARE_CARD: i32 = 137;
 const CARD_REFRESH: i32 = 138;
 const CARD_SAVE_COPY: i32 = 139;
 const CARD_WEEK_BASE: i32 = 140;
+const CARD_EXPORT: i32 = 144;
 const CARD_AUTO_DOWNLOAD: i32 = 130;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
@@ -118,6 +119,7 @@ pub(super) enum DlFact {
 /// Menüyü kurmak için gereken olgular.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CardFacts {
+    pub detail_export: bool,
     pub automatic_current: bool,
     pub automatic_refresh: bool,
     pub weeks: Vec<String>,
@@ -572,6 +574,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
         }
         _ => {}
     }
+    if f.detail_export && matches!(f.kind.as_str(), "local" | "liked" | "playlist" | "smart" | "automatic") {
+        b.push(it(t("Çalma listesini dışa aktar"), CARD_EXPORT, "download", 7));
+    }
     // Hiçbir kart ölü menü açmaz: sayfası olan her kartta "Aç" vardır.
     if f.openable && !matches!(f.kind.as_str(), "local" | "liked" | "album" | "artist") {
         b.push(it(t("Aç"), CARD_OPEN, "external-link", 8));
@@ -655,7 +660,7 @@ struct Read {
 
 impl PagesCtl {
     /// Kart / kenar çubuğu satırı menüsü: bilgiler Store'dan okunur, menü hazır olunca açılır.
-    pub(super) fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
+    pub(super) fn card_menu(&mut self, card: CardItem, x: f32, y: f32, detail_export: bool) {
         let kind = card.kind.to_string();
         if kind == "track"
             && self
@@ -715,13 +720,18 @@ impl PagesCtl {
         let auto = kind == "artist" && self.sidebar_auto_artist(&id);
         self.menu_gen += 1;
         let gen_ = self.menu_gen;
+        let route_gen = self.route_gen;
         self.store(move |st| {
             let read = read_facts(st, &kind, &id, &title, pinned);
             post_pages(move |p| {
                 if p.menu_gen != gen_ {
                     return;
                 }
+                if detail_export && p.route_gen != route_gen {
+                    return;
+                }
                 let mut f = read.facts;
+                f.detail_export = detail_export;
                 f.share_file = crate::pages::share_file::export_enabled()
                     && !f.empty
                     && matches!(f.kind.as_str(), "local" | "liked");
@@ -935,8 +945,8 @@ impl PagesCtl {
         card: CardItem,
         subs: CardSubs,
         action: i32,
-        _x: f32,
-        _y: f32,
+        x: f32,
+        y: f32,
     ) {
         let id = card.id.to_string();
         let kind = card.kind.to_string();
@@ -963,6 +973,11 @@ impl PagesCtl {
         }
         .map(|(kind, id)| DlTarget { kind, id, title });
         match action {
+            CARD_EXPORT => {
+                if self.detail_card().is_some_and(|(k, i)| k == kind && i == id) {
+                    self.playlist_export_menu(x, y);
+                }
+            }
             CARD_REFRESH if kind == "automatic" => self.refresh_automatic(&id),
             CARD_SAVE_COPY if kind == "automatic" => self.save_automatic(&id),
             action
@@ -1994,6 +2009,17 @@ mod tests {
             ..base("liked")
         });
         assert!(empty.entries.is_empty());
+    }
+
+    #[test]
+    fn classic_detail_export_is_available_only_for_exportable_lists() {
+        for kind in ["local", "liked", "playlist", "smart", "automatic", "album", "locallib", "lanlist", "lanlikes"] {
+            let mut facts = base(kind);
+            let has_export = |f: &CardFacts| card_menu_model(f).entries.iter().any(|e| e.action == CARD_EXPORT);
+            assert!(!has_export(&facts));
+            facts.detail_export = true;
+            assert_eq!(has_export(&facts), matches!(kind, "local" | "liked" | "playlist" | "smart" | "automatic"));
+        }
     }
 
     #[test]

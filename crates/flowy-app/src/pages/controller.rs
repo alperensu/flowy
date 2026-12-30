@@ -8141,7 +8141,7 @@ fn wire(ui: &AppWindow) {
     });
     ui.global::<DetailState>()
         .on_export_menu(|x, y| with_pages(|p| p.playlist_export_menu(x, y)));
-    pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y)));
+    pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y, false)));
 
     let h = ui.global::<HomeState>();
     h.on_retry(|| {
@@ -8392,7 +8392,12 @@ fn wire(ui: &AppWindow) {
                     pinned: d.get_pinned(),
                     ..Default::default()
                 };
-                p.card_menu(card, x, y);
+                let export = ui.global::<crate::Theme>().get_kind() == 0
+                    && !ui.global::<crate::Phone>().get_enabled()
+                    && p.route.0 == Page::Playlist
+                    && d.get_status() == 1
+                    && p.lists.contains_key("detail");
+                p.card_menu(card, x, y, export);
             }
         })
     });
