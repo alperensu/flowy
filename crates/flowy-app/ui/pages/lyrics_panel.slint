@@ -260,7 +260,8 @@ export component LyricsPanel inherits Rectangle {
         auto-scrolled => { root.follow = false; }
 
         col := VerticalLayout {
-            padding-top: fl.height * 0.3;
+            // Zamansız sözde ortalanacak satır yok; üstte boşluk bırakılmaz.
+            padding-top: NowState.lyrics-kind == 2 ? Theme.sp-16 : fl.height * 0.3;
             padding-bottom: fl.height * 0.5;
             padding-left: Theme.sp-12;
             padding-right: Theme.sp-12;
