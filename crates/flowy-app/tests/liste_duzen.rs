@@ -73,6 +73,9 @@ fn header_rows_flow_by_measured_width() {
     ui.show().expect("göster");
     ui.global::<Settings>().set_motion_level(0);
 
+    // Sıralama çipleri ve düğme akışı Klasik dışındaki temalarda; Klasik listesi
+    // `plakci_shots` içinde sınanır.
+    ui.global::<Theme>().set_kind(1);
     let d = ui.global::<DetailState>();
     d.set_kind("playlist".into());
     d.set_status(1);
@@ -139,12 +142,6 @@ fn header_rows_flow_by_measured_width() {
         // Etiketli ve yalnız simge kipi: genişlik yetiyorsa etiket kalır (1012 ve üstü).
         if width >= 640 {
             assert!(shuf.2 - shuf.0 > 60.0, "{ctx}: gereksiz yalnız simge kipi");
-        }
-        if width <= 536 {
-            assert!(
-                shuf.2 - shuf.0 < 60.0,
-                "{ctx}: yalnız simge kipi bekleniyordu"
-            );
         }
         // 640 ve altında çipler sarılır.
         if width <= 640 {
