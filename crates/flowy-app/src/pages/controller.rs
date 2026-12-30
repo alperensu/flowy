@@ -1810,7 +1810,7 @@ impl PagesCtl {
         };
         // Aynı adres hem satırda (72) hem kartta (160) olabilir; sonuç yalnız kendi boyutunu
         // isteyen modellere gider (hafif modda satır sonucu kare kırpılmış ve küçüktür).
-        if px == card_art_px() {
+        if px == card_art_px() || px == 512 {
             self.artist_card_art(&ui, url, img);
             let s = ui.global::<SearchState>();
             cards(s.get_artists());
@@ -3863,6 +3863,7 @@ impl PagesCtl {
             _ => "playlist",
         };
         d.set_kind(kind.into());
+        d.set_message(SharedString::new());
         d.set_automatic_status(SharedString::new());
         d.set_account_edit(false);
         d.set_filter_open(false);
@@ -4309,13 +4310,16 @@ impl PagesCtl {
             } else {
                 vm.subtitle.clone()
             },
-            art_url: vm
-                .tracks
-                .first()
-                .and_then(|t| t.best_thumbnail(super::card_art_px()))
-                .map(|t| t.url.clone())
-                .filter(|_| page != Page::Artist)
-                .unwrap_or_default(),
+            art_url: if matches!(route, Some(PlaylistRoute::Automatic(_))) {
+                vm.art_url.clone()
+            } else {
+                vm.tracks
+                    .first()
+                    .and_then(|t| t.best_thumbnail(super::card_art_px()))
+                    .map(|t| t.url.clone())
+                    .filter(|_| page != Page::Artist)
+                    .unwrap_or_default()
+            },
         };
         self.detail_pin = pin_kind.map(|(k, key)| (k, key, meta.clone()));
         self.detail_meta = Some(meta);

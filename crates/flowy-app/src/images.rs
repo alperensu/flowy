@@ -10,6 +10,8 @@ use flowy_store::ImageCache;
 use image::RgbaImage;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
+pub mod automatic;
+
 /// Kapak yokken kullanılan vurgu (mercan `#FF8A72`).
 pub const DEFAULT_ACCENT: (u8, u8, u8) = (0xFF, 0x8A, 0x72);
 
@@ -434,6 +436,9 @@ fn fetch_art(
     px: u32,
     online: bool,
 ) -> anyhow::Result<(Arc<RgbaImage>, bool)> {
+    if let Some(image) = automatic::fetch(cache, url, online) {
+        return Ok((image, false));
+    }
     if let Some(local) = local_cover(url, px) {
         return local.map(|img| (img, false));
     }

@@ -527,6 +527,146 @@ fn plakci_shots() {
     assert!(s.adet > 0, "hiç görüntü çizilmedi");
 }
 
+#[test]
+fn automatic_shots() {
+    use flowy_app::images::automatic::draw;
+    use flowy_app::pages::automatic::{card, description, status, updated};
+    use flowy_core::{ListId, ListState, ListView};
+    use image::imageops::{FilterType, overlay, resize};
+
+    let Some(dir) = std::env::var_os("FLOWY_OTOLIST_DIR").map(PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).expect("dizin");
+    let yuzey = Rc::new(OnceCell::new());
+    slint::platform::set_platform(Box::new(Zemin(yuzey.clone()))).expect("platform");
+    let ui = AppWindow::new().expect("pencere");
+    slint::select_bundled_translation("tr").expect("Türkçe");
+    flowy_app::plakci::eszamanli(true);
+    flowy_app::plakci::wire(&ui);
+    flowy_app::plakci::onizle(&ui);
+    ui.global::<Settings>().set_motion_level(0);
+    ui.global::<UpdateState>().set_banner(false);
+    ui.global::<AppState>().set_core_ready(true);
+    ui.show().expect("göster");
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let mut s = Sahne {
+        yuzey: yuzey.get().unwrap().clone(),
+        ui,
+        dizin: Some(dir.clone()),
+        suz: None,
+        adet: 0,
+    };
+    let ids = [
+        ListId::WeeklyDiscovery,
+        ListId::DailyMix(1),
+        ListId::DailyMix(2),
+        ListId::DailyMix(3),
+        ListId::DailyMix(4),
+        ListId::DailyMix(5),
+        ListId::DailyMix(6),
+        ListId::NewReleases,
+        ListId::Moment,
+        ListId::OnRepeat,
+        ListId::ArtistMix,
+        ListId::OnceLoved,
+        ListId::ForgottenLikes,
+    ];
+    let mut sheet = image::RgbaImage::from_pixel(680, 13 * 424, image::Rgba([238, 238, 235, 255]));
+    let mut cards = Vec::new();
+    for (i, id) in ids.into_iter().enumerate() {
+        let photo = kapak(i, 256).to_rgba8().unwrap();
+        let source = image::RgbaImage::from_raw(256, 256, photo.as_bytes().to_vec()).unwrap();
+        let art = draw(id, Some(&source));
+        for (x, px) in [(16, 48), (84, 160), (264, 400)] {
+            let tile = resize(&art, px, px, FilterType::Lanczos3);
+            overlay(&mut sheet, &tile, x, i as i64 * 424 + (424 - px as i64) / 2);
+        }
+        let mut view = ListView {
+            id,
+            title_key: id.title_key(),
+            content: Default::default(),
+            state: ListState::Ready,
+            period: 20123,
+            refreshed_at_ms: Some(0),
+            refresh_failed: false,
+        };
+        if id == ListId::ArtistMix {
+            view.content.artists.push("Sezen Aksu".into());
+        }
+        let mut item = card(&view);
+        item.art = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            art.as_raw(),
+            art.width(),
+            art.height(),
+        ));
+        cards.push(item);
+    }
+    sheet.save(dir.join("kapaklar.png")).unwrap();
+    s.calan(0);
+    s.liste("Haftalık Keşif");
+    let d = s.ui.global::<DetailState>();
+    let weekly = ListView {
+        id: ListId::WeeklyDiscovery,
+        title_key: ListId::WeeklyDiscovery.title_key(),
+        content: Default::default(),
+        state: ListState::Ready,
+        period: 20123,
+        refreshed_at_ms: Some(0),
+        refresh_failed: true,
+    };
+    d.set_kind("automatic".into());
+    d.set_eyebrow("".into());
+    d.set_local(false);
+    d.set_selectable(false);
+    d.set_source_active(false);
+    d.set_art(cards[0].art.clone());
+    d.set_subtitle(description(&weekly).into());
+    d.set_meta(updated(9 * 3600_000 + 12 * 60_000, 10 * 3600_000, 0).into());
+    drop(d);
+    s.ui.global::<HomeState>().set_status(1);
+    let ui = s.ui.clone_strong();
+    for (theme, style) in [(0, "klasik"), (1, "plakci")] {
+        s.ui.global::<Theme>().set_kind(theme);
+        for light in [false, true] {
+            s.ui.global::<Settings>().set_light_theme(light);
+            let tone = if light { "acik" } else { "koyu" };
+            for (w, h) in [(1280, 800), (640, 800), (390, 844), (360, 640)] {
+                let phone = s.ui.global::<Phone>();
+                phone.set_enabled(w < 500);
+                phone.set_active(w < 500);
+                phone.set_landscape(false);
+                s.ui.global::<Settings>().set_titlebar(w >= 500);
+                let label = format!("{style}-{tone}-{w}");
+                s.sayfa(Page::Home);
+                let home = ui.global::<HomeState>();
+                home.set_automatic_hint("".into());
+                home.set_shelves(model(vec![Shelf {
+                    title: "Senin için".into(),
+                    items: model(cards.clone()),
+                }]));
+                s.cek(&format!("{label}-ana"), w, h);
+                home.set_automatic_hint("Listelerin için 7 şarkı daha dinle.".into());
+                home.set_shelves(model(vec![Shelf {
+                    title: "Senin için".into(),
+                    items: model(vec![]),
+                }]));
+                s.cek(&format!("{label}-az"), w, h);
+                s.sayfa(Page::Playlist);
+                s.ui.global::<AppState>()
+                    .set_route_id("automatic:weekly_discovery".into());
+                let detail = ui.global::<DetailState>();
+                detail.set_automatic_status("".into());
+                s.cek(&format!("{label}-liste"), w, h);
+                detail.set_automatic_status(status(&weekly, false).into());
+                s.cek(&format!("{label}-hata"), w, h);
+            }
+        }
+    }
+    assert_eq!(s.adet, 64);
+}
+
 fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.sayfa(Page::Home);
     s.cek("masa-ana", 1280, 800);

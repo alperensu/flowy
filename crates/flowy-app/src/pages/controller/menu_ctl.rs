@@ -702,7 +702,13 @@ impl PagesCtl {
         }
 
         let (id, title, pinned) = (card.id.to_string(), card.title.to_string(), card.pinned);
-        let art = card.art_url.to_string();
+        let art = if kind == "automatic" {
+            self.automatic_view(&id)
+                .map(crate::images::automatic::key)
+                .unwrap_or_default()
+        } else {
+            card.art_url.to_string()
+        };
         let home_hide = self.route.0 == Page::Home
             && matches!(kind.as_str(), "track" | "album" | "artist")
             && self.home_card_artists.contains_key(&format!("{kind}|{id}"));

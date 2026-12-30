@@ -1791,6 +1791,7 @@ pub fn load_sidebar_with_folders(
                             .and_then(|j| serde_json::from_str::<PinMeta>(&j).ok());
                         Some(SidebarEntry {
                             kind: "automatic".into(),
+                            art_url: meta.as_ref().map(|m| m.art_url.clone()).unwrap_or_default(),
                             title: meta.map(|m| m.title).unwrap_or_else(|| {
                                 crate::pages::automatic::title(route.id, "").to_string()
                             }),

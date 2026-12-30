@@ -192,7 +192,7 @@ impl PagesCtl {
             &automatic::view_title(view),
             view.content.tracks.clone(),
         );
-        vm.art_url.clear();
+        vm.art_url = crate::images::automatic::key(view);
         vm.subtitle = automatic::description(view).to_string();
         vm.meta = view
             .refreshed_at_ms

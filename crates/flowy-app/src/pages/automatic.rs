@@ -122,6 +122,7 @@ pub fn card(view: &ListView) -> CardItem {
         .key()
         .into(),
         kind: "automatic".into(),
+        art_url: crate::images::automatic::key(view).into(),
         title: super::ui_text(&view_title(view)),
         subtitle: super::ui_text(description(view)),
         art: Image::default(),
