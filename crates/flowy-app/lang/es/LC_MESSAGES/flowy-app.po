@@ -609,6 +609,10 @@ msgstr "Abrir"
 msgid "Açarsan bu cihaz bilgisayardaki listelere şarkı ekleyebilir ve listeleri düzenleyebilir. 0.5.0 öncesinde eşleşen cihazlarda bu seçenek kapalı gelir."
 msgstr "Si lo activas, este dispositivo podrá añadir canciones a las listas del ordenador y editarlas. Está desactivado en los dispositivos vinculados antes de la 0.5.0."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açarsan bunlar iki yönde de gider; kendi dosyalarının adları da dahildir. Gizli oturumda dinlediklerin gitmez. İstediğin zaman kapatabilirsin."
+msgstr "Si lo activas, estos datos van en ambos sentidos, incluidos los nombres de tus propios archivos. Lo que escuchas en una sesión privada no se envía. Puedes desactivarlo cuando quieras."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açık"
 msgstr "Claro"
@@ -1126,6 +1130,10 @@ msgid "Bilgisayara ekle"
 msgstr "Añadir al ordenador"
 
 #: crates/flowy-app/src/lan_live.rs
+msgid "Bilgisayarda dinleme geçmişi silinmiş; burada ne olacağını Cihazlar sayfasında seç"
+msgstr "Se borró el historial de escucha en el ordenador; elige qué hacer aquí en la página Dispositivos"
+
+#: crates/flowy-app/src/lan_live.rs
 msgid "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla"
 msgstr "Se quitaron muchas canciones favoritas en el ordenador; revísalo en la página Dispositivos"
 
@@ -1406,6 +1414,10 @@ msgstr "¿Quitar el acceso a este dispositivo? La reproducción en curso se inte
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu cihazın işlemcisi ({abi}) için APK yok."
 msgstr "No hay APK para el procesador de este dispositivo ({abi})."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu da senin cihazın mı? Dinleme geçmişin, notların ve engellediklerin iki cihazda aynı olsun mu?"
+msgstr "¿Este dispositivo también es tuyo? ¿Quieres que tu historial de escucha, tus notas y tus bloqueos sean iguales en los dos?"
 
 #: crates/flowy-app/src/update.rs
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
@@ -1726,6 +1738,14 @@ msgstr "Sin coincidencias en YouTube Music"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada da kaldır"
 msgstr "Quitar aquí también"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Burada da sil"
+msgstr "Borrar también aquí"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Burada kalsın"
+msgstr "Conservar aquí"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -2582,6 +2602,10 @@ msgid "Evet, katıl"
 msgstr "Sí, contribuir"
 
 #: crates/flowy-app/ui/pages/devices.slint
+msgid "Evet, ortak olsun"
+msgstr "Sí, compartir"
+
+#: crates/flowy-app/ui/pages/devices.slint
 msgid "Evet, sil"
 msgstr "Sí, eliminar"
 
@@ -2881,6 +2905,10 @@ msgstr "Historial"
 msgid "Geçmiş, istatistik ve kişiselleştirme."
 msgstr "Historial, estadísticas y personalización."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Geçmiş, notlar ve engeller ortak"
+msgstr "Historial, notas y bloqueos compartidos"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geçmişi temizle"
 msgstr "Borrar historial"
@@ -3004,6 +3032,12 @@ msgstr "Enviar"
 #: crates/flowy-app/ui/components/card_sheet.slint
 msgid "Gönderi"
 msgstr "Publicación"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Gönderilecek {n} dinleme var"
+msgid_plural "Gönderilecek {n} dinleme var"
+msgstr[0] "{n} reproducción por enviar"
+msgstr[1] "{n} reproducciones por enviar"
 
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Gönderiliyor…"
@@ -3234,6 +3268,10 @@ msgstr "Error — inténtalo de nuevo"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Hayır"
 msgstr "No"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Hayır, ayrı kalsın"
+msgstr "No, mantener separados"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hazır ayar"
@@ -8217,6 +8255,10 @@ msgstr "Dispositivo de salida"
 msgid "Çıkış yap"
 msgstr "Cerrar sesión"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Öbür cihaz geçmişini paylaşmıyor; oradaki Cihazlar sayfasına bak"
+msgstr "El otro dispositivo no comparte su historial; revisa allí la página Dispositivos"
+
 #: crates/flowy-app/ui/pages/headphones.slint
 msgid "Ölçümler: oratory1990, OPRA by Roon (CC BY-SA 4.0)"
 msgstr "Mediciones: oratory1990, OPRA by Roon (CC BY-SA 4.0)"
@@ -8999,9 +9041,31 @@ msgstr "Escuchaste «{track}» {plays} veces."
 msgid "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin"
 msgstr ""
 
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” dinleme geçmişini sildi; burada ne olacağını Cihazlar sayfasında seç"
+msgstr "«{who}» borró historial de escucha; elige qué hacer aquí en la página Dispositivos"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” dinleme geçmişini temizledi. Burada da silinsin mi? Geri alınamaz."
+msgstr "«{who}» borró el historial de escucha. ¿Borrarlo también aquí? No se puede deshacer."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” dinleme geçmişini ve istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz."
+msgstr "«{who}» borró el historial y las estadísticas de escucha. ¿Borrarlos también aquí? No se puede deshacer."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” dinleme istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz."
+msgstr "«{who}» borró las estadísticas de escucha. ¿Borrarlas también aquí? No se puede deshacer."
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
 msgstr "“{who}” está bloqueado: para seguir, primero elige “Volver a reproducir a este artista”"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” geçmişinden {n} şarkıyı sildi. Burada da silinsin mi? Geri alınamaz."
+msgid_plural "“{who}” geçmişinden {n} şarkıyı sildi. Burada da silinsin mi? Geri alınamaz."
+msgstr[0] "«{who}» quitó {n} canción del historial. ¿Quitarla también aquí? No se puede deshacer."
+msgstr[1] "«{who}» quitó {n} canciones del historial. ¿Quitarlas también aquí? No se puede deshacer."
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” kitaplığı düzenledi"

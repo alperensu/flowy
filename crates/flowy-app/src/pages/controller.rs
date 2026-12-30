@@ -2049,6 +2049,19 @@ impl PagesCtl {
         self.home_refetch = true;
     }
 
+    /// Eşleşmiş cihazdan dinleme geldi ya da (`cleared`) burada da silindi: ana sayfa bir sonraki
+    /// ziyarette yenilenir; silmede açık liste ve kenar çubuğu da yeniden okunur.
+    pub fn history_synced(&mut self, cleared: bool) {
+        self.home_loaded = None;
+        self.invalidate_home_taste();
+        if cleared {
+            self.reload_library_and_sidebar();
+            if self.is_smart_playlist_route() {
+                self.reload_detail();
+            }
+        }
+    }
+
     /// Hesaptan kitaplık aktarıldı: zevk profili yeniden kurulur, ana sayfa açıksa hemen
     /// yenilenir. Kullanıcı ilk açılış seçicisinde bir şey seçtiyse seçimi bozulmaz.
     fn home_library_changed(&mut self) {

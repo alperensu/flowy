@@ -666,6 +666,19 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
             crate::pages::controller::post_pages(move |p| p.local_playlists_edited(&ids));
         }
         let who = flowy_store::safe_text(&s.device_label, 40);
+        if s.history_changed {
+            crate::pages::controller::post_pages(|p| p.history_synced(false));
+        }
+        if s.history_held > 0 {
+            let msg = crate::i18n::tf(
+                "“{who}” dinleme geçmişini sildi; burada ne olacağını Cihazlar sayfasında seç",
+                &[("who", &who)],
+            );
+            crate::bridge::post(move |sh| sh.show_toast(&msg));
+        }
+        if s.history_changed || s.history_held > 0 {
+            crate::pages::devices::live_changed();
+        }
         // Her silinen liste için "Geri al": liste aynı kimlik ve aynı şarkı kimlikleriyle döner.
         for d in &s.lists_deleted {
             let text = crate::i18n::tf(
@@ -752,6 +765,8 @@ pub fn kick() {
 static SYNC_WANTED: AtomicBool = AtomicBool::new(false);
 /// Yarıda kalan tur bu kadar sonra yeniden denenir.
 const SYNC_RETRY: Duration = Duration::from_secs(15);
+/// Yalnız yeni dinlemeler bu aralıkla gönderilir.
+const EVENTS_EVERY: Duration = Duration::from_secs(60);
 
 /// Beğeniler bilgisayarla eşitlensin (gönderici iş parçacığında, bağlantı varsa hemen).
 pub(crate) fn want_sync() {
@@ -761,13 +776,25 @@ pub(crate) fn want_sync() {
 
 /// Kayıt eşitlemesinin bir bakışı. Bağlantı yoksa ya da gidecek bir şey yoksa ağa çıkmaz; istek
 /// bağlantı gelene kadar bekler.
-fn sync_tick(service: &LanService, host: &str, retry_at: &mut Option<Instant>) {
+fn sync_tick(
+    service: &LanService,
+    host: &str,
+    retry_at: &mut Option<Instant>,
+    events_at: &mut Option<Instant>,
+) {
     if host_epoch(host).is_none() || retry_at.is_some_and(|at| Instant::now() < at) {
         return;
     }
     let store = service.receiver().store();
     if !SYNC_WANTED.swap(false, Ordering::SeqCst) && !store.sync_client_dirty(host) {
-        return;
+        // Yeni dinlemeler için bu kadar aralıkla bakılır: her şarkı için ayrı tur açılmaz.
+        if events_at.is_some_and(|at| at.elapsed() < EVENTS_EVERY) {
+            return;
+        }
+        *events_at = Some(Instant::now());
+        if !store.sync_events_dirty(host) {
+            return;
+        }
     }
     match service.receiver().sync_round(host) {
         Ok(rep) => {
@@ -787,7 +814,14 @@ fn sync_tick(service: &LanService, host: &str, retry_at: &mut Option<Instant>) {
                 }
                 crate::likes::lan_changed();
             }
-            let msg = if rep.held > 0 {
+            if rep.history {
+                crate::pages::controller::post_pages(|p| p.history_synced(false));
+            }
+            let msg = if rep.history_held > 0 {
+                Some(crate::i18n::t(
+                    "Bilgisayarda dinleme geçmişi silinmiş; burada ne olacağını Cihazlar sayfasında seç",
+                ))
+            } else if rep.held > 0 {
                 Some(crate::i18n::t(
                     "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla",
                 ))
@@ -834,6 +868,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     let mut sweep_in = 0u32;
     let mut revived: Option<Instant> = None;
     let mut sync_retry: Option<Instant> = None;
+    let mut sync_events_at: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         {
             let (m, c) = &*KICK;
@@ -878,7 +913,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
                 crate::likes::lan_changed();
             }
         }
-        sync_tick(&service, &host, &mut sync_retry);
+        sync_tick(&service, &host, &mut sync_retry, &mut sync_events_at);
         if !store.lan_outbox_has_active(&host) {
             continue;
         }
@@ -1181,6 +1216,11 @@ fn poll_until_broken(
                 .receiver()
                 .store()
                 .sync_client_behind(&ctx.host_id, seq)
+        }) || resp.sync_events_seq.is_some_and(|seq| {
+            ctx.service
+                .receiver()
+                .store()
+                .sync_events_behind(&ctx.host_id, seq)
         }) {
             want_sync();
         }

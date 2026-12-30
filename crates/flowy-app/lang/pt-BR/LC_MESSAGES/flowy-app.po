@@ -609,6 +609,10 @@ msgstr "Abrir"
 msgid "Açarsan bu cihaz bilgisayardaki listelere şarkı ekleyebilir ve listeleri düzenleyebilir. 0.5.0 öncesinde eşleşen cihazlarda bu seçenek kapalı gelir."
 msgstr "Se você ativar, este dispositivo poderá adicionar músicas às listas do computador e editá-las. Em dispositivos pareados antes da 0.5.0, a opção vem desativada."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açarsan bunlar iki yönde de gider; kendi dosyalarının adları da dahildir. Gizli oturumda dinlediklerin gitmez. İstediğin zaman kapatabilirsin."
+msgstr "Se você ativar, esses dados vão nos dois sentidos, incluindo os nomes dos seus próprios arquivos. O que você ouve em uma sessão privada não é enviado. Você pode desativar quando quiser."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açık"
 msgstr "Claro"
@@ -1126,6 +1130,10 @@ msgid "Bilgisayara ekle"
 msgstr "Adicionar ao computador"
 
 #: crates/flowy-app/src/lan_live.rs
+msgid "Bilgisayarda dinleme geçmişi silinmiş; burada ne olacağını Cihazlar sayfasında seç"
+msgstr "O histórico de reprodução foi apagado no computador; escolha o que fazer aqui na página Dispositivos"
+
+#: crates/flowy-app/src/lan_live.rs
 msgid "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla"
 msgstr "Muitas músicas curtidas foram removidas no computador; confira na página Dispositivos"
 
@@ -1406,6 +1414,10 @@ msgstr "Remover o acesso deste dispositivo? A reprodução em andamento será in
 #: crates/flowy-app/src/android_update.rs
 msgid "Bu cihazın işlemcisi ({abi}) için APK yok."
 msgstr "Não há APK para o processador deste dispositivo ({abi})."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu da senin cihazın mı? Dinleme geçmişin, notların ve engellediklerin iki cihazda aynı olsun mu?"
+msgstr "Este dispositivo também é seu? Quer que seu histórico de reprodução, suas notas e seus bloqueios sejam iguais nos dois?"
 
 #: crates/flowy-app/src/update.rs
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
@@ -1726,6 +1738,14 @@ msgstr "Não encontrada no YouTube Music"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada da kaldır"
 msgstr "Remover aqui também"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Burada da sil"
+msgstr "Apagar aqui também"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Burada kalsın"
+msgstr "Manter aqui"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -2582,6 +2602,10 @@ msgid "Evet, katıl"
 msgstr "Sim, contribuir"
 
 #: crates/flowy-app/ui/pages/devices.slint
+msgid "Evet, ortak olsun"
+msgstr "Sim, compartilhar"
+
+#: crates/flowy-app/ui/pages/devices.slint
 msgid "Evet, sil"
 msgstr "Sim, excluir"
 
@@ -2881,6 +2905,10 @@ msgstr "Histórico"
 msgid "Geçmiş, istatistik ve kişiselleştirme."
 msgstr "Histórico, estatísticas e personalização."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Geçmiş, notlar ve engeller ortak"
+msgstr "Histórico, notas e bloqueios compartilhados"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geçmişi temizle"
 msgstr "Limpar histórico"
@@ -3004,6 +3032,12 @@ msgstr "Enviar"
 #: crates/flowy-app/ui/components/card_sheet.slint
 msgid "Gönderi"
 msgstr "Post"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Gönderilecek {n} dinleme var"
+msgid_plural "Gönderilecek {n} dinleme var"
+msgstr[0] "{n} reprodução para enviar"
+msgstr[1] "{n} reproduções para enviar"
 
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Gönderiliyor…"
@@ -3234,6 +3268,10 @@ msgstr "Erro — tente novamente"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Hayır"
 msgstr "Não"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Hayır, ayrı kalsın"
+msgstr "Não, manter separados"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hazır ayar"
@@ -8217,6 +8255,10 @@ msgstr "Dispositivo de saída"
 msgid "Çıkış yap"
 msgstr "Sair"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Öbür cihaz geçmişini paylaşmıyor; oradaki Cihazlar sayfasına bak"
+msgstr "O outro dispositivo não está compartilhando o histórico; confira a página Dispositivos nele"
+
 #: crates/flowy-app/ui/pages/headphones.slint
 msgid "Ölçümler: oratory1990, OPRA by Roon (CC BY-SA 4.0)"
 msgstr "Medições: oratory1990, OPRA by Roon (CC BY-SA 4.0)"
@@ -8999,9 +9041,31 @@ msgstr "Você ouviu “{track}” {plays} vezes."
 msgid "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin"
 msgstr ""
 
+#: crates/flowy-app/src/lan_live.rs
+msgid "“{who}” dinleme geçmişini sildi; burada ne olacağını Cihazlar sayfasında seç"
+msgstr "“{who}” apagou o histórico de reprodução; escolha o que fazer aqui na página Dispositivos"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” dinleme geçmişini temizledi. Burada da silinsin mi? Geri alınamaz."
+msgstr "“{who}” limpou o histórico de reprodução. Apagar aqui também? Não dá para desfazer."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” dinleme geçmişini ve istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz."
+msgstr "“{who}” limpou o histórico e as estatísticas de reprodução. Apagar aqui também? Não dá para desfazer."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” dinleme istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz."
+msgstr "“{who}” limpou as estatísticas de reprodução. Apagar aqui também? Não dá para desfazer."
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
 msgstr "“{who}” está bloqueado: para seguir, primeiro escolha “Tocar este artista novamente”"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{who}” geçmişinden {n} şarkıyı sildi. Burada da silinsin mi? Geri alınamaz."
+msgid_plural "“{who}” geçmişinden {n} şarkıyı sildi. Burada da silinsin mi? Geri alınamaz."
+msgstr[0] "“{who}” removeu {n} música do histórico. Remover aqui também? Não dá para desfazer."
+msgstr[1] "“{who}” removeu {n} músicas do histórico. Remover aqui também? Não dá para desfazer."
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” kitaplığı düzenledi"

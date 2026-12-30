@@ -41,6 +41,14 @@ export struct SyncRow {
     brake-open: bool,
     undo: string,
     undo-id: string,
+    // Geçmiş, notlar ve engeller: 0 bu eşte yok, 1 henüz sorulmadı, 2 kapalı, 3 açık.
+    history: int,
+    history-line: string,
+    // Karşı taraf geçmişi temizledi / çok sayıda dinleme sildi: burada da silinsin mi.
+    clear: string,
+    clear-id: string,
+    erase: string,
+    erase-id: string,
 }
 
 // Eşleşmiş cihaz (bu bilgisayarı kullanabilen).
@@ -218,8 +226,11 @@ export global DevicesState {
     callback scan-qr();
     callback refresh-host(int);
     // 0 bilgisayara ekle, 1 telefondan kaldır, 2 listeyi aç/kapat, 3 silmeleri uygula,
-    // 4 beğenileri koru, 5 son silinenleri geri al.
+    // 4 beğenileri koru, 5 son silinenleri geri al, 6 silmelerin listesini aç/kapat,
+    // 7 geçmiş temizliğini uygula, 8 geçmişi koru, 9 dinleme silmelerini uygula, 10 koru.
     callback sync-act(string, int, string);
+    // Geçmiş, notlar ve engeller bu eşle ortak olsun mu (eşin kimliğiyle).
+    callback set-history(string, bool);
     callback ask-discard(int);
     callback confirm-discard(int);
     callback cancel-discard();
@@ -578,12 +589,32 @@ component PairingPanel inherits Rectangle {
     }
 }
 
-// "<cihaz> üzerinde çalıyor" satırı ve kumanda düğmeleri.
+// Kumandanın sarma düğmeleri.
+component SeekButtons inherits HorizontalLayout {
+    callback op(int);
+    spacing: Theme.sp-8;
+    alignment: start;
+    PillButton { text: "−10 sn"; accessible-label: @tr("10 saniye geri"); clicked => { root.op(3); } }
+    PillButton { text: "+10 sn"; accessible-label: @tr("10 saniye ileri"); clicked => { root.op(4); } }
+}
+
+// Kumandanın ses düğmeleri.
+component VolumeButtons inherits HorizontalLayout {
+    callback op(int);
+    spacing: Theme.sp-8;
+    alignment: start;
+    PillButton { text: "🔉"; accessible-label: @tr("Sesi kıs"); clicked => { root.op(5); } }
+    PillButton { text: "🔊"; accessible-label: @tr("Sesi aç"); clicked => { root.op(6); } }
+}
+
+// "<cihaz> üzerinde çalıyor" satırı ve kumanda düğmeleri (dar ekranda iki, en darda üç sıra).
 component RemoteBar inherits VerticalLayout {
     in property <string> now;
     in property <bool> playing;
     in property <bool> controls;
     callback op(int);
+    property <bool> narrow: root.width < 480px;
+    property <bool> tight: root.width < 290px;
     spacing: 4px;
     if root.now != "": Text {
         text: root.now;
@@ -600,11 +631,16 @@ component RemoteBar inherits VerticalLayout {
         PillButton { text: "⏮"; accessible-label: @tr("Önceki"); clicked => { root.op(0); } }
         PillButton { text: root.playing ? "⏸" : "▶"; accessible-label: root.playing ? @tr("Duraklat") : @tr("Çal"); clicked => { root.op(1); } }
         PillButton { text: "⏭"; accessible-label: @tr("Sonraki"); clicked => { root.op(2); } }
-        PillButton { text: "−10 sn"; accessible-label: @tr("10 saniye geri"); clicked => { root.op(3); } }
-        PillButton { text: "+10 sn"; accessible-label: @tr("10 saniye ileri"); clicked => { root.op(4); } }
-        PillButton { text: "🔉"; accessible-label: @tr("Sesi kıs"); clicked => { root.op(5); } }
-        PillButton { text: "🔊"; accessible-label: @tr("Sesi aç"); clicked => { root.op(6); } }
+        if !root.narrow: SeekButtons { op(o) => { root.op(o); } }
+        if !root.narrow: VolumeButtons { op(o) => { root.op(o); } }
     }
+    if root.now != "" && root.controls && root.narrow: HorizontalLayout {
+        spacing: Theme.sp-8;
+        alignment: start;
+        SeekButtons { op(o) => { root.op(o); } }
+        if !root.tight: VolumeButtons { op(o) => { root.op(o); } }
+    }
+    if root.now != "" && root.controls && root.tight: VolumeButtons { op(o) => { root.op(o); } }
 }
 
 // Bir eşitleme sorusunun şarkıları: "Listeyi gör" düğmesi ve açılan liste.
@@ -630,6 +666,104 @@ component SyncSongs inherits VerticalLayout {
             color: Theme.text-2;
             wrap: word-wrap;
         }
+    }
+}
+
+// Bir soru ve alt alta iki yanıtı (telefonda iki uzun düğme yan yana sığmaz).
+component SyncAsk inherits VerticalLayout {
+    in property <string> question;
+    // Sorunun altındaki açıklama; boşsa görünmez.
+    in property <string> detail;
+    in property <string> yes;
+    in property <string> no;
+    // Veri silmeyen yanıt vurgulanır.
+    in property <bool> yes-primary;
+    callback answer(bool);
+    spacing: 6px;
+    Text {
+        text: root.question;
+        font-size: Theme.fs-12;
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if root.detail != "": Text {
+        text: root.detail;
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        VerticalLayout {
+            spacing: 6px;
+            PillButton {
+                text: root.yes;
+                primary: root.yes-primary;
+                clicked => { root.answer(true); }
+            }
+            PillButton {
+                text: root.no;
+                primary: !root.yes-primary;
+                clicked => { root.answer(false); }
+            }
+        }
+    }
+}
+
+// Geçmiş, notlar ve engellerin izni: önce bir kez sorulur, sonra anahtar olur.
+component HistoryPanel inherits VerticalLayout {
+    in property <SyncRow> s;
+    property <string> terms: @tr("Açarsan bunlar iki yönde de gider; kendi dosyalarının adları da dahildir. Gizli oturumda dinlediklerin gitmez. İstediğin zaman kapatabilirsin.");
+    spacing: 6px;
+    if root.s.history == 1: SyncAsk {
+        detail: root.terms;
+        question: @tr("Bu da senin cihazın mı? Dinleme geçmişin, notların ve engellediklerin iki cihazda aynı olsun mu?");
+        yes: @tr("Evet, ortak olsun");
+        no: @tr("Hayır, ayrı kalsın");
+        yes-primary: true;
+        answer(v) => { DevicesState.set-history(root.s.peer, v); }
+    }
+    if root.s.history > 1: HorizontalLayout {
+        spacing: Theme.sp-12;
+        Text {
+            text: @tr("Geçmiş, notlar ve engeller ortak");
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            wrap: word-wrap;
+        }
+        Toggle {
+            label: @tr("Geçmiş, notlar ve engeller ortak");
+            on: root.s.history == 3;
+            toggled(v) => { DevicesState.set-history(root.s.peer, v); }
+        }
+    }
+    if root.s.history == 2: Text {
+        text: root.terms;
+        font-size: Theme.fs-12;
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    if root.s.history == 3 && root.s.history-line != "": Text {
+        text: root.s.history-line;
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    if root.s.clear != "": SyncAsk {
+        question: root.s.clear;
+        yes: @tr("Burada da sil");
+        no: @tr("Burada kalsın");
+        answer(v) => { DevicesState.sync-act(root.s.peer, v ? 7 : 8, root.s.clear-id); }
+    }
+    if root.s.erase != "": SyncAsk {
+        question: root.s.erase;
+        yes: @tr("Burada da sil");
+        no: @tr("Burada kalsın");
+        answer(v) => { DevicesState.sync-act(root.s.peer, v ? 9 : 10, root.s.erase-id); }
     }
 }
 
@@ -780,6 +914,8 @@ component DeviceCard inherits Rectangle {
                 color: Theme.text-2;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+                min-width: 0px;
+                wrap: word-wrap;
             }
             Toggle {
                 label: @tr("Kitaplığı düzenleyebilir (liste silme dahil)");
@@ -793,6 +929,7 @@ component DeviceCard inherits Rectangle {
             color: Theme.text-3;
             wrap: word-wrap;
         }
+        if !root.d.confirm: HistoryPanel { s: root.d.sync; }
         if root.d.confirm: Text {
             text: @tr("Bu cihazın erişimi kaldırılsın mı? Dinlediği akışlar hemen kesilir; yeniden eşleşmesi gerekir. Çevrimdışı indirdiği kopyalar o cihazda kalır.");
             font-size: Theme.fs-12;
@@ -876,6 +1013,7 @@ component HostCard inherits Rectangle {
             op(o) => { DevicesState.host-op(root.index, o); }
         }
         SyncPanel { s: root.h.sync; }
+        if !root.h.confirm: HistoryPanel { s: root.h.sync; }
         if root.h.confirm: Text {
             text: @tr("Bu bilgisayarla bağlantı kaldırılsın mı? Aynadaki liste ve bu bilgisayara indirdiğin çevrimdışı kopyalar silinir.");
             font-size: Theme.fs-12;
