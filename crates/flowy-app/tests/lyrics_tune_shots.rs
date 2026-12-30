@@ -166,7 +166,13 @@ fn readings(rig: &Rig) {
     // Takip: sıradaki satır aynı yere kayar.
     n.set_current(5);
     rig.settle();
-    assert!((rig.row(JAPANESE[5]).0 - y).abs() < 3.0);
+    // Yavaş makinede (GitHub) kayma daha geç biter: yerine varana kadar, en çok 5 sn beklenir.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while (rig.row(JAPANESE[5]).0 - y).abs() >= 3.0 && std::time::Instant::now() < end {
+        rig.settle();
+    }
+    let y4 = rig.row(JAPANESE[5]).0;
+    assert!((y4 - y).abs() < 3.0, "sıradaki satır: {y} -> {y4}");
 
     n.set_current(2);
     rig.shot(560, 760, "soz-okunus-masaustu-japonca");

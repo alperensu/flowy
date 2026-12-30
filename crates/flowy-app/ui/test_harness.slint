@@ -2,6 +2,7 @@ import { Theme, Keyboard, Phone, Animations } from "theme.slint";
 import { LyricsPanel } from "pages/lyrics_panel.slint";
 import { BottomSheet } from "components/sheet.slint";
 import { Dialog } from "components/overlays.slint";
+import { TextField } from "components/page_parts.slint";
 export { NowState, DialogState } from "state.slint";
 export { Keyboard, Phone, Animations }
 
@@ -62,5 +63,36 @@ export component KeyboardHarness inherits Window {
     if root.dialog: Dialog {
         width: root.width;
         height: root.height;
+    }
+}
+
+// Metin kutusu testi: üstte arama kutusu, altta açılırken genişleyen süzgeç (başta 0 px).
+export component TextFieldHarness inherits Window {
+    in-out property <string> text;
+    in-out property <string> narrow-text;
+    out property <string> last-edited: "-";
+    out property <bool> focused: field.has-focus;
+    out property <bool> narrow-focused: narrow.has-focus;
+    public function focus-field() { field.focus-input(); }
+    public function focus-narrow() { narrow.focus-input(); }
+    public function away() { other.focus(); }
+    background: Theme.bg;
+    other := FocusScope { width: 0px; height: 0px; }
+    field := TextField {
+        x: 0px;
+        y: 0px;
+        width: 240px;
+        clearable: true;
+        icon: @image-url("icons/search.svg");
+        placeholder: "ara";
+        text <=> root.text;
+        edited(t) => { root.last-edited = t; }
+    }
+    narrow := TextField {
+        x: 0px;
+        y: 60px;
+        width: 0px;
+        placeholder: "süz";
+        text <=> root.narrow-text;
     }
 }

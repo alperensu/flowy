@@ -816,6 +816,7 @@ export component SettingsPage inherits Rectangle {
                         width: parent.width;
                         height: 40px;
                         icon: @image-url("../icons/search.svg");
+                        clearable: true;
                         placeholder: @tr("Ayar ara");
                         text <=> SettingsState.query;
                         edited(t) => { SettingsState.search(t); }
@@ -838,6 +839,7 @@ export component SettingsPage inherits Rectangle {
                     width: parent.width;
                     height: 48px;
                     icon: @image-url("../icons/search.svg");
+                    clearable: true;
                     placeholder: @tr("Ayar ara");
                     text <=> SettingsState.query;
                     edited(t) => { SettingsState.search(t); }

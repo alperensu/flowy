@@ -483,7 +483,7 @@ msgstr "Farbverlauf im Hintergrund"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Arka planda sürsün"
-msgstr ""
+msgstr "Im Hintergrund weiterlaufen"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
 msgid "Arkadaşa gönder"
@@ -771,7 +771,7 @@ msgstr "Einige deiner Lieblingstitel fehlen auf dem Computer; wähle auf der Sei
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "Bazı değişiklikler artık geçerli değildi (şarkı ya da liste kalkmış)"
-msgstr ""
+msgstr "Einige Änderungen gelten nicht mehr (Song oder Playlist wurde entfernt)"
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
@@ -903,7 +903,7 @@ msgstr "Zurück zum Anfang"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Başa taşı"
-msgstr ""
+msgstr "An den Anfang verschieben"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Başarısız şarkıları tekrar dene"
@@ -971,7 +971,7 @@ msgstr "Nicht mehr warten"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bekleyen değişiklik çok fazla; bilgisayara bağlanınca devam eder"
-msgstr ""
+msgstr "Zu viele ausstehende Änderungen; es geht weiter, sobald der Computer erreichbar ist"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bekleyen değişiklikleri sil"
@@ -1134,8 +1134,8 @@ msgstr "„Gefällt mir“ teilen"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Beğenilerim ({n} şarkı)"
 msgid_plural "Beğenilerim ({n} şarkı)"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Meine Lieblingstitel ({n} Titel)"
+msgstr[1] "Meine Lieblingstitel ({n} Titel)"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Beğenilerin iki cihazda aynı olması için bilgisayardaki Flowy'yi güncelle"
@@ -1191,11 +1191,11 @@ msgstr "Auf dem Computer wurden viele Lieblingstitel entfernt; prüfe das auf de
 
 #: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/devices.rs
 msgid "Bilgisayardaki Flowy bu işlemi henüz desteklemiyor; bilgisayarı güncelle"
-msgstr ""
+msgstr "Flowy auf dem Computer unterstützt das noch nicht; aktualisiere den Computer"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bilgisayardaki aynı adlı listeye ekle"
-msgstr ""
+msgstr "Zur Playlist mit demselben Namen auf dem Computer hinzufügen"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bilgisayardaki diğer listeler, bilgisayar bu telefona 'Kitaplığı düzenleyebilir' izni verdikten sonraki ilk bağlantıda gelir."
@@ -1203,7 +1203,7 @@ msgstr "Die übrigen Listen des Computers kommen bei der ersten Verbindung, nach
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bilgisayardaki liste"
-msgstr ""
+msgstr "Playlist auf dem Computer"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bilgisayardaki listeler"
@@ -1243,7 +1243,7 @@ msgstr "Klicke bei einem Album oder einer Playlist auf „Herunterladen“ oder 
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bir aşağı taşı"
-msgstr ""
+msgstr "Eine Position nach unten"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bir bant elle değişince seçim “Özel”e geçer."
@@ -1293,7 +1293,7 @@ msgstr "Wähle einen oder mehrere Tags; Titel mit allen Tags erscheinen hier."
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bir yukarı taşı"
-msgstr ""
+msgstr "Eine Position nach oben"
 
 #: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/themes/plakci/calan.slint crates/flowy-app/ui/themes/sinema/calan.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
@@ -1437,7 +1437,7 @@ msgstr "Dieses „Gefällt mir“ stammt vom Computer; entferne es dort"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu bilgisayar ortak hesap değil"
-msgstr ""
+msgstr "Dieser Computer ist nicht das gemeinsame Konto"
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bu bilgisayar şu an paylaşılan şarkı göstermiyor"
@@ -1509,7 +1509,7 @@ msgstr "Automatische Updates sind in diesem Build nicht konfiguriert."
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu değişiklik çok büyük"
-msgstr ""
+msgstr "Diese Änderung ist zu groß"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bu değişiklikler bilgisayarda uygulanmadı. Silersen beğenilerin telefonda kalır, liste değişikliklerin geri gelmez."
@@ -1533,7 +1533,7 @@ msgstr "Dieser Titel hat den Tag bereits"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bu eşleşme “{}” adlı cihazın yerini alır: o cihazın erişimi kaldırılır. Yalnız bu, o telefonun yeni eşleşmesiyse izin ver."
-msgstr ""
+msgstr "Diese Kopplung ersetzt das Gerät „{}“: Der Zugriff auf dieses Gerät wird entfernt. Erlaube das nur, wenn dieses Telefon neu gekoppelt wird."
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Bu giriş için gereken Microsoft Edge WebView2 bu bilgisayarda yok. Microsoft'un sitesinden kurup tekrar deneyebilirsin."
@@ -1705,11 +1705,11 @@ msgstr "Auf diesem Telefon"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Bu telefonda hesaba taşınabilecek bir şey yok"
-msgstr ""
+msgstr "Auf diesem Telefon gibt es nichts, das ins Konto verschoben werden kann"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
-msgstr ""
+msgstr "Die Lieblingstitel und Playlists auf diesem Telefon können ins gemeinsame Konto auf dem Computer verschoben werden. Verschobene Inhalte erscheinen auf dem Computer und können mit dessen Berechtigung geändert werden."
 
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
@@ -1753,7 +1753,7 @@ msgstr "Diesen Vorschlag entfernen"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Bu şarkı bilgisayardaki listeye eklenemez"
-msgstr ""
+msgstr "Dieser Song kann nicht zur Playlist auf dem Computer hinzugefügt werden"
 
 #: crates/flowy-app/src/handoff.rs
 msgid "Bu şarkı diğer cihazda çalınamaz"
@@ -2041,7 +2041,7 @@ msgstr "Es wird nichts abgespielt, das übergeben werden kann"
 
 #: crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller.rs
 msgid "Değişiklik kaydedilemedi"
-msgstr ""
+msgstr "Änderung konnte nicht gespeichert werden"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Değiştir"
@@ -2405,7 +2405,7 @@ msgstr "Auch bei Pause anzeigen"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Durdur"
-msgstr ""
+msgstr "Stoppen"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Durduruluyor…"
@@ -3789,7 +3789,7 @@ msgstr "Weitermachen, wo du aufgehört hast: {title}"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Kalıcı olarak sil"
-msgstr ""
+msgstr "Endgültig löschen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kamera izni verilmedi. QR kodu okutmak için kamera iznini aç ya da eşleşme metnini yapıştır."
@@ -4141,7 +4141,7 @@ msgstr "Mediathek wird geladen…"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Kitaplık taşıması bitti"
-msgstr ""
+msgstr "Verschieben der Mediathek abgeschlossen"
 
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Kitaplık çok büyük; bazı liste şarkıları eksik olabilir."
@@ -4173,11 +4173,11 @@ msgstr "Bibliothek filtern"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Kitaplığı hesaba taşı"
-msgstr ""
+msgstr "Mediathek ins Konto verschieben"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Kitaplığı hesaba taşı…"
-msgstr ""
+msgstr "Mediathek ins Konto verschieben…"
 
 #: crates/flowy-app/ui/themes/plakci/ust_gezinme.slint crates/flowy-app/ui/themes/sinema/liste.slint
 msgid "Kitaplığı kapat"
@@ -4541,7 +4541,7 @@ msgstr "Playlist-Name"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Liste adı boş olamaz"
-msgstr ""
+msgstr "Der Playlist-Name darf nicht leer sein"
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/shell/sidebar.slint crates/flowy-app/ui/themes/plakci/ana.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/ui/themes/sinema/ana.slint
 msgid "Liste aktar"
@@ -4641,7 +4641,7 @@ msgstr "Playlist konnte nicht erstellt werden; versuche es erneut."
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Liste silindi"
-msgstr ""
+msgstr "Playlist gelöscht"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste silinsin mi?"
@@ -4713,7 +4713,7 @@ msgstr "Konnte nicht aus der Liste entfernt werden"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Listeden çıkarıldı"
-msgstr ""
+msgstr "Aus der Playlist entfernt"
 
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/src/auto_browse.rs
 msgid "Listeler"
@@ -4871,7 +4871,7 @@ msgstr "Liste teilen"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Listeyi sil"
-msgstr ""
+msgstr "Playlist löschen"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Listeyi yeniden adlandır"
@@ -5183,7 +5183,7 @@ msgstr "Mittel · 300 MB"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Ortak hesap bağlı değil"
-msgstr ""
+msgstr "Kein gemeinsames Konto verbunden"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Ortak kuyruk"
@@ -5797,7 +5797,7 @@ msgstr "Deine Kiste ist noch leer"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "Satır bulunamadı; liste yenileniyor"
-msgstr ""
+msgstr "Eintrag nicht gefunden; Playlist wird aktualisiert"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Satırlar ve kartlar kısa aralıklarla yükselerek belirir."
@@ -6033,7 +6033,7 @@ msgstr "Deine Auswahl und der Listenname sind gespeichert; du kannst später mit
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Seçtiklerin bilgisayardaki ortak hesaba kopyalanır; telefondaki kopyalar silinmez. Aynı adlı liste bilgisayarda varsa yalnız eksik şarkılar eklenir. Telefonun kendi ses dosyaları hesaba yazılamaz, telefonda kalır."
-msgstr ""
+msgstr "Deine Auswahl wird ins gemeinsame Konto auf dem Computer kopiert; Kopien auf dem Telefon bleiben erhalten. Gibt es auf dem Computer schon eine Playlist mit demselben Namen, werden nur fehlende Songs hinzugefügt. Eigene Audiodateien des Telefons können nicht ins Konto übertragen werden und bleiben auf dem Telefon."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
@@ -6069,19 +6069,19 @@ msgstr "Keine Downloads zum Löschen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Silinecek liste yedeği yok"
-msgstr ""
+msgstr "Keine Backups gelöschter Playlists zum Löschen"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Silinen liste yedeklerini temizle"
-msgstr ""
+msgstr "Backups gelöschter Playlists löschen"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy'de Cihazlar sayfasına bak (az şarkılı yeni listelerin yedeği yoktur)"
-msgstr ""
+msgstr "Löschvorgang an den Computer gesendet. Zum Wiederherstellen öffne in Flowy auf dem Computer die Seite „Geräte“ (für neue Playlists mit wenigen Songs gibt es kein Backup)"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
-msgstr ""
+msgstr "Löschung abgeschlossen; die Playlist kann nicht wiederhergestellt werden"
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
@@ -6711,21 +6711,21 @@ msgstr "Gib den Code im Browser ein und erlaube die Anmeldung."
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Taşı"
-msgstr ""
+msgstr "Verschieben"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Taşıma başlatılamadı"
-msgstr ""
+msgstr "Verschieben konnte nicht gestartet werden"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Taşıma bitti: {n} şarkı bilgisayardaki hesaba gönderildi."
 msgid_plural "Taşıma bitti: {n} şarkı bilgisayardaki hesaba gönderildi."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Verschieben abgeschlossen: {n} Song wurde an das Konto auf dem Computer gesendet."
+msgstr[1] "Verschieben abgeschlossen: {n} Songs wurden an das Konto auf dem Computer gesendet."
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "Taşıma durduruldu. Sıraya alınanlar gönderilir, kalanlar telefonda duruyor."
-msgstr ""
+msgstr "Verschieben angehalten. Bereits vorgemerkte Songs werden gesendet; der Rest bleibt auf dem Telefon."
 
 #: crates/flowy-app/src/update.rs
 msgid "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
@@ -6733,7 +6733,7 @@ msgstr "In der portablen Version gibt es keine automatischen Updates; lade neue 
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Taşınan listeleri yeniden göster"
-msgstr ""
+msgstr "Verschobene Playlists wieder anzeigen"
 
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Tek seferde en çok {n} liste aktarılır."
@@ -6791,11 +6791,11 @@ msgstr "Warte auf Telefon"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Telefon düzenleme geçmişi"
-msgstr ""
+msgstr "Bearbeitungsverlauf des Telefons"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Telefon düzenlemesi öncesi"
-msgstr ""
+msgstr "Vor der Bearbeitung auf dem Telefon"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Telefonda animasyonlar kaldırılırsa Flowy'deki hareket de durur."
@@ -6867,7 +6867,7 @@ msgstr "Theme-Layout"
 msgid "Temel"
 msgstr "Grundlagen"
 
-#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Temizle"
 msgstr "Leeren"
 
@@ -7265,11 +7265,11 @@ msgstr "Neuer Unterordner"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeni bilgisayar listesi"
-msgstr ""
+msgstr "Neue Computer-Playlist"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeni bilgisayar listesi…"
-msgstr ""
+msgstr "Neue Computer-Playlist…"
 
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Yeni etiket"
@@ -7689,11 +7689,11 @@ msgstr "Song liken"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğeni ekledi"
-msgstr ""
+msgstr "hat einen Song zu den Lieblingstiteln hinzugefügt"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğeni kaldırdı"
-msgstr ""
+msgstr "hat einen Lieblingstitel entfernt"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğenileri eşitledi"
@@ -7701,7 +7701,7 @@ msgstr "hat die Lieblingstitel abgeglichen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "beğenilerini taşıdı"
-msgstr ""
+msgstr "hat Lieblingstitel verschoben"
 
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "beğeniyi kaldır"
@@ -7709,19 +7709,19 @@ msgstr "Like entfernen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "bilgisayarda “{name}” adıyla"
-msgstr ""
+msgstr "als „{name}“ auf dem Computer"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "bilgisayardaki aynı adlı listeye eklenir"
-msgstr ""
+msgstr "wird zur gleichnamigen Playlist auf dem Computer hinzugefügt"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "bir listeyi sildi"
-msgstr ""
+msgstr "hat eine Playlist gelöscht"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "bir şarkıyı taşıdı"
-msgstr ""
+msgstr "hat einen Song verschoben"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
@@ -7765,7 +7765,7 @@ msgstr "traurige Songs"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "kitaplığı düzenledi"
-msgstr ""
+msgstr "hat die Mediathek bearbeitet"
 
 #: crates/flowy-app/ui/setup/options.slint
 msgid "koyu"
@@ -7789,7 +7789,7 @@ msgstr "Playlist erstellen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "liste oluşturdu"
-msgstr ""
+msgstr "hat eine Playlist erstellt"
 
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "liste çal"
@@ -7801,7 +7801,7 @@ msgstr "aus Playlist entfernen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "listeden şarkı çıkardı"
-msgstr ""
+msgstr "hat einen Song aus einer Playlist entfernt"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır."
@@ -7813,11 +7813,11 @@ msgstr "zu Playlist hinzufügen"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "listeye şarkı ekledi"
-msgstr ""
+msgstr "hat Songs zu einer Playlist hinzugefügt"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "listeyi yeniden adlandırdı"
-msgstr ""
+msgstr "hat eine Playlist umbenannt"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "macOS tarzı"
@@ -7967,7 +7967,7 @@ msgstr "Wiedergabe auf {device}: {track}"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{done} / {total} şarkı bilgisayara gönderilmek üzere sıraya alındı. Uygulamayı kapatsan da kaldığı yerden sürer."
-msgstr ""
+msgstr "{done} / {total} Songs zum Senden an den Computer vorgemerkt. Die Übertragung wird auch nach dem Schließen der App fortgesetzt."
 
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "{done} tanesi tamamlandı"
@@ -8067,31 +8067,31 @@ msgstr[1] "{n} Minuten"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik bilgisayara gönderilecek"
-msgstr ""
+msgstr "{n} Änderungen werden an den Computer gesendet"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bilgisayarda bu telefonun eski kaydını kaldır ya da yeniden eşleş"
-msgstr ""
+msgstr "{n} Änderungen angehalten; entferne den alten Eintrag dieses Telefons auf dem Computer oder kopple es erneut"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bilgisayarda düzenleme izni gerekli"
-msgstr ""
+msgstr "{n} Änderungen angehalten; der Computer muss die Bearbeitung der Mediathek erlauben"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik duraklatıldı; bu bilgisayarla yeniden eşleş"
-msgstr ""
+msgstr "{n} Änderungen angehalten; kopple es erneut mit diesem Computer"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik gönderilemedi; bilgisayardaki liste dolu"
-msgstr ""
+msgstr "{n} Änderungen konnten nicht gesendet werden; die Playlist auf dem Computer ist voll"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik gönderilemedi; sayfa yenilenince yeniden denenir"
-msgstr ""
+msgstr "{n} Änderungen konnten nicht gesendet werden; nach dem Aktualisieren der Seite wird es erneut versucht"
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} değişiklik gönderilemedi; silmek istediğin liste bilgisayardaki yedek için çok büyük, bilgisayardaki Flowy'den sil"
-msgstr ""
+msgstr "{n} Änderungen konnten nicht gesendet werden; die Playlist ist zu groß für das Backup auf dem Computer. Lösche sie in Flowy auf dem Computer"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} değişiklik henüz bilgisayara gönderilmedi. Bağlantıyı kaldırırsan beğenilerin telefonda kalır, liste değişikliklerin kaybolur."
@@ -8177,7 +8177,7 @@ msgstr[1] "{n} Listen konnten nicht gespeichert werden; schließt die App, musst
 
 #: crates/flowy-app/src/account_edit.rs
 msgid "{n} liste silme bekliyor; bilgisayardaki silinen liste yedeği dolu (eski yedekler temizlenince devam eder)"
-msgstr ""
+msgstr "{n} Playlist-Löschungen warten; der Backup-Speicher für gelöschte Playlists auf dem Computer ist voll (geht weiter, sobald alte Backups gelöscht wurden)"
 
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "{n} liste, çok sayıda olduğu için alınmadı."
@@ -8212,8 +8212,8 @@ msgstr[1] "{n} Zeilen wurden übersprungen, weil sie keinen Songtitel haben."
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
 msgid_plural "{n} silinmiş listenin yedeği kalıcı olarak silinecek; bu listeler artık geri getirilemez"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Das Backup von {n} gelöschter Playlist wird endgültig gelöscht; die Playlist kann nicht wiederhergestellt werden"
+msgstr[1] "Die Backups von {n} gelöschten Playlists werden endgültig gelöscht; die Playlists können nicht wiederhergestellt werden"
 
 #: crates/flowy-app/src/pages/settings.rs
 msgid "{n} sn"
@@ -8318,8 +8318,8 @@ msgstr[1] "{n} Titel passen"
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
 msgid_plural "{n} şarkı indirilecek ve cihazında yer kaplayacak. Devam edilsin mi?"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "{n} Song wird heruntergeladen und belegt Speicherplatz auf deinem Gerät. Fortfahren?"
+msgstr[1] "{n} Songs werden heruntergeladen und belegen Speicherplatz auf deinem Gerät. Fortfahren?"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "{n} şarkı kaldırılacak. Her grupta işaretli olan kalır. Kaldırma geri alınabilir."
@@ -8390,8 +8390,8 @@ msgstr[1] "{n} Titel zur Warteschlange hinzugefügt"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"
 msgid_plural "{n} şarkı taşınacak"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "{n} Song wird verschoben"
+msgstr[1] "{n} Songs werden verschoben"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "{n} şarkı taşındı"
@@ -8402,14 +8402,14 @@ msgstr[1] "{n} Titel verschoben"
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınır"
 msgid_plural "{n} şarkı taşınır"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "{n} Song wird verschoben"
+msgstr[1] "{n} Songs werden verschoben"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı telefonda kalır"
 msgid_plural "{n} şarkı telefonda kalır"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "{n} Song bleibt auf dem Telefon"
+msgstr[1] "{n} Songs bleiben auf dem Telefon"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı · ilk {limit} şarkı aktarılabilir"
@@ -9327,7 +9327,7 @@ msgstr "Jetzt prüfen"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Şimdi değil"
-msgstr ""
+msgstr "Jetzt nicht"
 
 #: crates/flowy-app/ui/components/update_banner.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Şimdi kur ve yeniden başlat"
@@ -9525,7 +9525,7 @@ msgstr "Du hast „{track}“ {plays} Mal gehört."
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin"
-msgstr ""
+msgstr "„{who}“ konnte eine Playlist nicht löschen: Das Kontingent für Backups gelöschter Playlists ist voll — lösche alte Backups auf der Seite „Geräte“"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
@@ -9533,11 +9533,11 @@ msgstr "„{who}“ ist blockiert: Zum Folgen zuerst „Diesen Künstler wieder 
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” kitaplığı düzenledi"
-msgstr ""
+msgstr "„{who}“ hat die Mediathek bearbeitet"
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” kısa sürede {n} liste sildi; Cihazlar sayfasındaki geçmişten geri alabilirsin"
-msgstr ""
+msgstr "„{who}“ hat in kurzer Zeit {n} Playlists gelöscht; stelle sie über den Verlauf auf der Seite „Geräte“ wieder her"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{who}” takip ediliyor, kenar çubuğunda görünür"
@@ -9559,15 +9559,15 @@ msgstr "„{who}“ möchte viele Lieblingstitel entfernen; prüfe das auf der S
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” “{name}” listesinden çok sayıda şarkı çıkardı ({n}); geri almak için listenin geçmişine bak"
-msgstr ""
+msgstr "„{who}“ hat viele Songs ({n}) aus „{name}“ entfernt; öffne den Verlauf der Playlist, um dies rückgängig zu machen"
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "“{who}” “{name}” listesini sildi"
-msgstr ""
+msgstr "„{who}“ hat die Playlist „{name}“ gelöscht"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "“{who}” “{name}” listesini sildi — {n} şarkı, yedek 14 gün saklanır"
-msgstr ""
+msgstr "„{who}“ hat die Playlist „{name}“ gelöscht — {n} Songs, das Backup wird 14 Tage aufbewahrt"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "… {more} giriş daha: aramayla bul"

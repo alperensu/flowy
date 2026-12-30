@@ -1624,9 +1624,34 @@ export component TextField inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text <=> input.text;
     out property <bool> has-focus: input.has-focus;
+    // Metin varken sağda silme düğmesi (arama kutuları).
+    in property <bool> clearable;
     callback edited(string);
     callback accepted(string);
+    property <bool> show-clear: root.clearable && root.text != "";
+    // Kullanıcının kutuda bıraktığı son metin: farklıysa metin dışarıdan değişmiştir.
+    property <string> typed;
+    function caret-to-end() {
+        // Metinden büyük değer sona kırpılır.
+        input.set-selection-offsets(1000000, 1000000);
+    }
+    // Dışarıdan gelen metinde (son arama, öneri, tür) imleç sona gider; yoksa eski yerinde kalır
+    // ve yazılanlar metnin önüne eklenir.
+    changed text => {
+        if root.text != root.typed {
+            root.typed = root.text;
+            root.caret-to-end();
+        }
+    }
     public function focus-input() {
+        // Dolu kutuya dönünce imleç sonda; zaten odaktaysa kullanıcının yeri korunur.
+        if !input.has-focus { root.caret-to-end(); }
+        input.focus();
+    }
+    public function clear() {
+        root.typed = "";
+        root.text = "";
+        root.edited("");
         input.focus();
     }
     public function select-all() {
@@ -1645,6 +1670,12 @@ export component TextField inherits Rectangle {
     border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
+    // Simgeye ve kenar boşluğuna basmak da kutuyu açar.
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { root.focus-input(); }
+    }
+
     if root.icon.width > 0: Image {
         x: 16px;
         source: root.icon;
@@ -1654,30 +1685,78 @@ export component TextField inherits Rectangle {
     }
 
     Text {
-        x: input.x;
-        width: input.width;
+        x: view.x;
+        width: view.width;
         text: root.placeholder;
         font-size: Theme.fs-15;
         color: Theme.text-3;
-        visible: input.text == "";
+        // Telefon klavyesinin henüz işlenmemiş harfleri de metindir.
+        visible: input.text == "" && input.preedit-text == "";
         vertical-alignment: center;
         overflow: elide;
     }
 
-    input := TextInput {
+    // Kutudan uzun metin imleci izleyerek kayar, taşan kısım kırpılır.
+    view := Rectangle {
         x: root.icon.width > 0 ? 44px : 18px;
-        width: root.width - self.x - 18px;
+        // En az 1px: tümüyle kırpılan kutu odak alamaz (açılırken genişleyen süzgeçler).
+        width: max(1px, root.width - self.x - (root.show-clear ? 44px : 18px));
         height: 100%;
-        font-size: Theme.fs-15;
-        color: Theme.text;
-        selection-background-color: Theme.accent.with-alpha(0.40);
-        selection-foreground-color: Theme.text;
-        vertical-alignment: center;
-        single-line: true;
-        accessible-role: AccessibleRole.text-input;
-        accessible-label: root.placeholder;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+        clip: true;
+        // Telefonda boş kutuda imleç tutamacı gösterilmez (altındaki yazının üstüne biner): Slint
+        // tutamacı imleç üst öğenin sınırları dışındaysa gizler, bu yüzden üst öğe kaydırılır.
+        holder := Rectangle {
+            y: Phone.active && input.text == "" ? -1000px : 0px;
+            width: 100%;
+            height: 100%;
+            input := TextInput {
+                property <length> scroll;
+                x: min(0px, max(view.width - self.width - self.text-cursor-width, self.scroll));
+                y: -holder.y;
+                width: max(view.width - self.text-cursor-width, self.preferred-width);
+                height: view.height;
+                cursor-position-changed(p) => {
+                    if p.x + self.x < 0px {
+                        self.scroll = -p.x;
+                    } else if p.x + self.x > view.width - self.text-cursor-width {
+                        self.scroll = view.width - p.x - self.text-cursor-width;
+                    } else {
+                        self.scroll = self.x;
+                    }
+                }
+                font-size: Theme.fs-15;
+                color: Theme.text;
+                selection-background-color: Theme.accent.with-alpha(0.40);
+                selection-foreground-color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: root.placeholder;
+                edited => {
+                    root.typed = self.text;
+                    root.edited(self.text);
+                }
+                accepted => { root.accepted(self.text); }
+            }
+        }
+    }
+
+    if root.show-clear: Rectangle {
+        x: root.width - self.width;
+        width: 44px;
+        accessible-role: button;
+        accessible-label: @tr("Temizle");
+        accessible-action-default => { root.clear(); }
+        clear-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clear(); }
+        }
+        Image {
+            source: @image-url("../icons/x.svg");
+            width: 18px;
+            height: 18px;
+            colorize: clear-ta.has-hover ? Theme.text : Theme.text-2;
+        }
     }
 }
 

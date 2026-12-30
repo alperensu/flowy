@@ -84,7 +84,7 @@ component BrowseRow inherits HorizontalLayout {
         text: c.label;
         clicked => {
             SearchState.text = c.query;
-            SearchState.submit(c.query);
+            SearchState.run(c.query);
         }
     }
 }
@@ -226,10 +226,14 @@ export component SearchPage inherits Rectangle {
     property <int> row-focus: Pages.focus-tick;
     changed row-focus => { if Pages.focus-list == "search" { SearchState.touched = true; } }
 
-    init => { field.focus-input(); }
+    // Telefonda dolu kutu odaklanmaz: klavye duran sonuçları örtmesin.
+    function focus-field() {
+        if !Phone.active || SearchState.text == "" { field.focus-input(); }
+    }
+    init => { root.focus-field(); }
     // Rust odak ister (sayfa açılınca).
     property <int> focus-seq: SearchState.focus-seq;
-    changed focus-seq => { field.focus-input(); }
+    changed focus-seq => { root.focus-field(); }
 
     VerticalLayout {
         x: Phone.active ? 0px : max(0px, (root.width - 1200px) / 2);
@@ -249,9 +253,10 @@ export component SearchPage inherits Rectangle {
                 max-width: 640px;
                 icon: @image-url("../icons/search.svg");
                 placeholder: @tr("Şarkı, sanatçı, albüm ya da liste ara");
+                clearable: true;
                 text <=> SearchState.text;
                 edited(t) => { SearchState.edited(t); }
-                accepted(t) => { SearchState.submit(t); }
+                accepted(t) => { SearchState.run(t); }
             }
         }
 
@@ -264,7 +269,7 @@ export component SearchPage inherits Rectangle {
                 list: "suggest";
                 index: i;
                 count: SearchState.suggestions.length;
-                clicked => { SearchState.submit(s); }
+                clicked => { SearchState.run(s); }
                 changed focused => {
                     if self.focused {
                         root.sugg-focus = i;
@@ -314,7 +319,7 @@ export component SearchPage inherits Rectangle {
                     list: "recent";
                     index: i;
                     count: SearchState.recent.length;
-                    clicked => { SearchState.submit(r); }
+                    clicked => { SearchState.run(r); }
                 }
             }
             if LayoutSlots.bos-durum == 0 && (SearchState.recent.length == 0): EmptyState {

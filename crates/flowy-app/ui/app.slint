@@ -293,6 +293,9 @@ export component AppWindow inherits Window {
             shortcuts.focus();
         }
     }
+    // Telefon: arama başlatılınca kutu odağı bırakır, klavye kapanır.
+    property <int> search-done: SearchState.done-seq;
+    changed search-done => { if root.phone { shortcuts.focus(); } }
     changed shortcuts-help-open => { if !self.shortcuts-help-open { root.restore-focus(); } }
     // Telefon: tam ekran sözler / kuyruk / Şimdi çalıyor kapanınca Geri tuşu için kök odak geri alınır.
     property <bool> ph-fs: NowState.fullscreen;

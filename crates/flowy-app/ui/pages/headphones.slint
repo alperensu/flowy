@@ -83,6 +83,7 @@ component PickerContent inherits FocusScope {
         }
         field := TextField {
             icon: @image-url("../icons/search.svg");
+            clearable: true;
             placeholder: @tr("Kulaklığını ara");
             text <=> HeadphoneState.query;
             edited(q) => { HeadphoneState.search(q); }
