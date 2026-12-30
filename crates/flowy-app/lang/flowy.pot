@@ -4931,6 +4931,10 @@ msgstr ""
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik listeler"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr ""
@@ -5245,6 +5249,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Radyo hazırlanıyor"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Radyoda olduğu gibi YouTube Music’e başlangıç şarkıları ve sanatçılar gönderilir, dinleme geçmişin gönderilmez."
 msgstr ""
 
 #: crates/flowy-app/ui/components/page_parts.slint

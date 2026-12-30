@@ -4933,6 +4933,10 @@ msgstr "Auto-download limit"
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
 msgstr "Automatic installation is supported only on Windows"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Otomatik listeler"
+msgstr "Automatic playlists"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr "Run Flowy when you sign in."
@@ -5248,6 +5252,10 @@ msgstr "Couldn’t start radio"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Radyo hazırlanıyor"
 msgstr "Preparing radio"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Radyoda olduğu gibi YouTube Music’e başlangıç şarkıları ve sanatçılar gönderilir, dinleme geçmişin gönderilmez."
+msgstr "As with radio, seed songs and artists go to YouTube Music, but your listening history stays on your device."
 
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid "Rafı sağa kaydır"

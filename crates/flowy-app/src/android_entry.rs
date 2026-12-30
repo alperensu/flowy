@@ -513,7 +513,7 @@ fn start_core_inner(
                     return false;
                 }
             };
-            let meta = match Meta::start(yt.clone()) {
+            let mut meta = match Meta::start(yt.clone()) {
                 Ok(m) => m,
                 Err(e) => {
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
@@ -571,6 +571,7 @@ fn start_core_inner(
                     store_for_core,
                 ),
             };
+            meta.start_lists(&store, handle.clone());
             let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
             handle.send(AppCommand::SetVolume(volume));

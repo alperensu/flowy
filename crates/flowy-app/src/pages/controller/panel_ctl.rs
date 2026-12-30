@@ -141,6 +141,7 @@ impl PagesCtl {
             self.load_about();
         }
         if related {
+            self.load_exclusions();
             self.load_related();
         }
     }
@@ -380,7 +381,6 @@ impl PagesCtl {
                 let list: Vec<Track> = tracks
                     .into_iter()
                     .filter(|t| t.id != seed_id && seen.insert(t.id.clone()))
-                    .take(RELATED_MAX)
                     .collect();
                 remember(
                     &mut self.panel.related_cache,
@@ -400,7 +400,21 @@ impl PagesCtl {
         }
     }
 
+    pub(super) fn refresh_related_filter(&mut self) {
+        if self.panel.wanted.1
+            && let Some(track) = self.now_track.as_ref()
+            && let Some(list) = self.panel.related_cache.get(&track_key(track)).cloned()
+        {
+            self.show_related(list);
+        }
+    }
+
     fn show_related(&mut self, list: Vec<Track>) {
+        let list: Vec<_> = list
+            .into_iter()
+            .filter(|track| self.recommendable(track))
+            .take(RELATED_MAX)
+            .collect();
         let Some(ui) = self.ui() else { return };
         let n = ui.global::<NowState>();
         n.set_related_loading(false);

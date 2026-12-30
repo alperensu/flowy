@@ -455,7 +455,7 @@ fn start_core(
                 }
             };
             // Sayfalar sağlayıcıyı ses aygıtından bağımsız kullanır.
-            let meta = match Meta::start(yt.clone()) {
+            let mut meta = match Meta::start(yt.clone()) {
                 Ok(m) => m,
                 Err(e) => {
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
@@ -510,6 +510,7 @@ fn start_core(
                     store_for_core,
                 ),
             };
+            meta.start_lists(&store, handle.clone());
             let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
             let demo = demo_query();
@@ -539,7 +540,11 @@ fn start_core(
             }));
             {
                 let h2 = handle.clone();
-                post_pages(move |p| p.set_handle(h2));
+                let lists = meta.lists.clone();
+                post_pages(move |p| {
+                    p.set_lists(lists);
+                    p.set_handle(h2);
+                });
                 let handle = handle.clone();
                 post(move |sh| {
                     #[cfg(windows)]

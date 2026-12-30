@@ -5,7 +5,6 @@
 
 use std::collections::HashSet;
 
-use flowy_core::track_key;
 use flowy_plugin_api::{MetadataProvider, Track};
 use slint::ComponentHandle;
 
@@ -99,6 +98,7 @@ impl PagesCtl {
             return;
         }
         set_status(&ui, 1, mode, "");
+        let engine = self.list_engine();
         self.store(move |st| {
             let existing = st.playlist_tracks(n).unwrap_or_default();
             // Boş listenin yönü yok: zevk (beğeniler + son çalınanlar) tohum olur.
@@ -121,12 +121,7 @@ impl PagesCtl {
                 existing.clone()
             };
             let seeds = seeds(&base, MAX_SEEDS);
-            let blocked: HashSet<String> = st
-                .blocked_tracks()
-                .unwrap_or_default()
-                .iter()
-                .map(track_key)
-                .collect();
+            let blocked = super::automatic_ctl::exclusions(st, engine.as_ref());
             let hidden: HashSet<String> = st
                 .hidden_artists()
                 .unwrap_or_default()
@@ -196,6 +191,8 @@ impl PagesCtl {
         }
         let Some(ui) = self.ui() else { return };
         let failed = pools.is_empty();
+        let mut blocked = blocked;
+        blocked.extend(self.automatic.excluded.iter().cloned());
         let items = propose(&existing, pools, &blocked, &hidden, mode.count());
         if items.is_empty() {
             if failed {
@@ -287,6 +284,32 @@ impl PagesCtl {
         self.enrich.request += 1;
         self.enrich.proposal = None;
         self.enrich_reset_view();
+    }
+
+    pub(super) fn filter_enrichment(&mut self) {
+        let Some(proposal) = self.enrich.proposal.as_mut() else {
+            return;
+        };
+        let mut kept = proposal.kept.iter().copied();
+        let mut flags = Vec::new();
+        proposal.items.retain(|track| {
+            let flag = kept.next().unwrap_or(false);
+            if self
+                .automatic
+                .excluded
+                .contains(&flowy_core::track_key(track))
+            {
+                return false;
+            }
+            flags.push(flag);
+            true
+        });
+        proposal.kept = flags;
+        if proposal.items.is_empty() {
+            self.enrich_dismiss();
+        } else {
+            self.enrich_publish();
+        }
     }
 
     /// Boş listeye başlama önerisi bırakılır (Ekle yaprağı açıldı ya da sayfadan çıkıldı): yoksa

@@ -178,6 +178,7 @@ pub mod keys {
         COVER_ROUND,
         SIDEBAR_ARTISTS,
         SHOW_SMART_PLAYLISTS,
+        flowy_core::LISTS_ENABLED_KEY,
         LOCAL_WATCH,
         SPOTIFY_LISTENERS,
         TRACK_RATINGS,
