@@ -31,7 +31,7 @@ mod kopru {
     }
 
     pub fn main() {
-            flowy_mcp::winpipe::restrict_dll_search();
+        flowy_mcp::winpipe::restrict_dll_search();
         let stdin = io::stdin();
         let stdout = io::stdout();
         if let Err(e) = run(stdin.lock(), stdout.lock()) {
