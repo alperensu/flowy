@@ -556,7 +556,7 @@ export global Motion {
     // Enstrümantal noktaların yumuşak görünüm adımı.
     out property <duration> dot-step: Animations.lyric-ms == 0 || !Animations.live ? 0ms : self.short-2;
     // Kapak geri uçuşunda kaynak kartı bekleme ve bitiş payı.
-    out property <duration> flight-wait: Animations.pages-ms == 0 ? 0ms : 120ms;
+    out property <duration> flight-wait: Animations.pages-ms == 0 ? 0ms : 300ms;
     out property <duration> flight-settle: Animations.pages-ms == 0 ? 0ms : 60ms;
 
 }

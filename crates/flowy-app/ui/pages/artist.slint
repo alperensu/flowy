@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { AppState, DetailState, MenuState, Page, Pages } from "../state.slint";
@@ -648,11 +649,18 @@ export component ArtistPage inherits Rectangle {
                         clicked => { DiscoState.show-all(); }
                     }
                 }
-                ReleaseChips {
-                    selected: DiscoState.preview-filter;
-                    pick(i) => {
-                        DiscoState.preview-filter = i;
-                        DiscoState.preview-changed();
+                // Hap çiplerin yanında: sayfanın kökünde olsa başlık görseli onu örterdi.
+                Rectangle {
+                    release-pill := LiquidPill { }
+                    ReleaseChips {
+                        glide: release-pill.stage;
+                        lens: release-pill.lens;
+                        place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
+                        selected: DiscoState.preview-filter;
+                        pick(i) => {
+                            DiscoState.preview-filter = i;
+                            DiscoState.preview-changed();
+                        }
                     }
                 }
                 // Kayıtlı liste dururken yenileme alınamadıysa da söylenir.

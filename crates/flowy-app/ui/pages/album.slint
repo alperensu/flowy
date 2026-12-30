@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, LibraryState } from "../state.slint";
@@ -299,6 +300,8 @@ component LocalPlaylistActions inherits Rectangle {
     property <FlowPos> p8: Flow.place(root.pe.end, root.pe.row, root.w-count, root.avail, root.gap);
     height: (root.p8.row + 1) * root.row-h + root.p8.row * root.gap + Theme.sp-8;
 
+    // Satıra sarılabilir: başka satıra hap yol almaz (daralıp büyür).
+    sort-pill := LiquidPill { wraps: true; }
     resume := Chip {
         visible: DetailState.resume-label != "";
         x: root.pr.x;
@@ -324,6 +327,10 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.fit(self.natural);
         text: DetailState.kind == "album" ? @tr("Özel sıra") : DetailState.kind == "lanhost" ? @tr("Liste sırası") : @tr("Eklenme tarihi");
         selected: DetailState.sort-field == 0;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
     }
     c2 := Chip {
@@ -332,6 +339,10 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Ad");
         selected: DetailState.sort-field == 1;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
     }
     c3 := Chip {
@@ -340,6 +351,10 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Sanatçı");
         selected: DetailState.sort-field == 2;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
     }
     c4 := Chip {
@@ -348,6 +363,10 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Albüm");
         selected: DetailState.sort-field == 3;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
     }
     c5 := Chip {
@@ -356,6 +375,10 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Süre");
         selected: DetailState.sort-field == 4;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(4, DetailState.sort-descending); }
     }
     dir := Chip {
@@ -414,6 +437,8 @@ component LocalLibActions inherits Rectangle {
     property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, scan.width, root.avail, root.gap);
     height: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap + Theme.sp-8;
 
+    // Satıra sarılabilir: başka satıra hap yol almaz (daralıp büyür).
+    sort-pill := LiquidPill { wraps: true; }
     lbl := Text {
         x: root.p0.x;
         y: root.p0.row * (root.row-h + root.gap);
@@ -431,6 +456,10 @@ component LocalLibActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Son eklenen");
         selected: DetailState.sort-field == 0;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
     }
     c2 := Chip {
@@ -439,6 +468,10 @@ component LocalLibActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Ad");
         selected: DetailState.sort-field == 1;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
     }
     c3 := Chip {
@@ -447,6 +480,10 @@ component LocalLibActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Sanatçı");
         selected: DetailState.sort-field == 2;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
     }
     c4 := Chip {
@@ -455,6 +492,10 @@ component LocalLibActions inherits Rectangle {
         width: root.fit(self.natural);
         text: @tr("Albüm");
         selected: DetailState.sort-field == 3;
+        liquid: true;
+        glide: sort-pill.stage;
+        lens: sort-pill.lens;
+        place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
         clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
     }
     dir := Chip {
