@@ -3,6 +3,7 @@
 //! Sunucudan gelen metinler her zaman düz metin olarak gösterilir (Slint `Text`).
 
 pub(crate) mod account_library;
+pub mod automatic;
 mod chords_ui;
 pub mod controller;
 pub mod detail;
@@ -574,6 +575,9 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
         "smart" if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => {
             return Some((Page::Playlist, id.to_string()));
         }
+        "automatic" if automatic::Route::parse(id).is_some() => {
+            return Some((Page::Playlist, id.to_string()));
+        }
         "folder" => return Some((Page::Library, format!("{FOLDER_PREFIX}{id}"))),
         _ => return None,
     };
@@ -754,6 +758,7 @@ pub enum PlaylistRoute {
     /// Yerel müzik kitaplığı (`LOCAL_LIBRARY_ROUTE`).
     LocalLibrary,
     Smart(SmartPlaylist),
+    Automatic(automatic::Route),
     Local(i64),
     /// Bağlı bir bilgisayarın şarkıları, listesi ya da beğenileri (salt okunur).
     Lan {
@@ -793,6 +798,9 @@ impl PlaylistRoute {
         if let Some(playlist) = SmartPlaylist::parse(id) {
             return Some(PlaylistRoute::Smart(playlist));
         }
+        if id.starts_with(automatic::PREFIX) {
+            return automatic::Route::parse(id).map(PlaylistRoute::Automatic);
+        }
         if let Some(n) = id.strip_prefix(LOCAL_PREFIX) {
             return n.parse().ok().map(PlaylistRoute::Local);
         }
@@ -826,6 +834,7 @@ impl PlaylistRoute {
                 QueueSource::Playlist(playlist.route_id().to_string())
             }
             PlaylistRoute::Local(n) => QueueSource::Playlist(format!("{LOCAL_PREFIX}{n}")),
+            PlaylistRoute::Automatic(route) => QueueSource::Automatic(route.key()),
             PlaylistRoute::Lan { host, view } => QueueSource::Playlist(view.route_id(host)),
             PlaylistRoute::Remote(id) => QueueSource::Playlist(id.clone()),
         }
@@ -863,10 +872,12 @@ pub enum MenuAction {
     ShareFile,
     /// "Kart olarak paylaş": şarkı kartını (görsel) açar.
     ShareCard,
+    RejectRecommendation,
+    Snooze,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 18] = [
+    pub const ALL: [MenuAction; 20] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -885,6 +896,8 @@ impl MenuAction {
         MenuAction::OtherRecording,
         MenuAction::ShareFile,
         MenuAction::ShareCard,
+        MenuAction::RejectRecommendation,
+        MenuAction::Snooze,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -1132,6 +1145,20 @@ pub fn menu_entries_with_share(
             }
         }
     }
+    v.push(entry(
+        MenuAction::RejectRecommendation,
+        crate::i18n::t("Bunu önerme"),
+        true,
+        "x",
+        3,
+    ));
+    v.push(entry(
+        MenuAction::Snooze,
+        crate::i18n::t("30 gün önerme"),
+        true,
+        "clock-3",
+        3,
+    ));
     if in_local_playlist {
         v.push(entry(
             MenuAction::RemoveFromPlaylist,
@@ -1219,6 +1246,10 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::OtherRecording => MenuEffect::OtherRecording,
         MenuAction::ShareFile => MenuEffect::ShareFile,
         MenuAction::ShareCard => MenuEffect::ShareCard,
+        MenuAction::RejectRecommendation => {
+            MenuEffect::Command(AppCommand::RejectRecommendation(t.clone()))
+        }
+        MenuAction::Snooze => return None,
     })
 }
 

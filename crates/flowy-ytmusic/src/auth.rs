@@ -32,7 +32,12 @@ use crate::client::{Life, Session};
 use crate::mapping::{map_music_playlist, map_playlist_item};
 
 /// Anahtar deposu servis adı.
-pub const KEYRING_SERVICE: &str = "Flowy";
+/// Deneme derlemesi (`FLOWY_DENEME` ile derlenir) kurulu Flowy'nin oturumlarına dokunmaz.
+pub const KEYRING_SERVICE: &str = if option_env!("FLOWY_DENEME").is_some() {
+    "Flowy Deneme"
+} else {
+    "Flowy"
+};
 /// Anahtar deposu hesap adı (ek parçalar `ytmusic#1`, `ytmusic#2`...).
 pub const KEYRING_ACCOUNT: &str = "ytmusic";
 /// rustypipe önbellek dosyasının adı.

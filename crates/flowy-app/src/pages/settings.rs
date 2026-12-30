@@ -9,8 +9,8 @@ use slint::ComponentHandle;
 
 use crate::i18n::{t, tf};
 use crate::prefs::{
-    ImageCacheSize, PerfSettings, Preset, accent_fixed, accent_index, text_scale_index,
-    volume_step_index,
+    CoverBackground, ImageCacheSize, PerfSettings, Preset, accent_fixed, accent_index,
+    text_scale_index, volume_step_index,
 };
 use crate::{AppWindow, Settings, SettingsState, keys};
 
@@ -168,6 +168,7 @@ pub struct UiPrefs {
     pub smart_shuffle: bool,
     pub playlist_resume: bool,
     pub show_smart_playlists: bool,
+    pub automatic_lists: bool,
     pub spotify_listeners: bool,
     pub track_ratings: bool,
     pub waveform: bool,
@@ -181,10 +182,27 @@ pub struct UiPrefs {
     pub lyric_reading: bool,
 }
 
-/// Pencere zemini ayarı; hiç seçilmediyse "Dengeli" hazır ayarının Mica'sı.
+/// Kayıt yoksa Klasik düz zeminle başlar. Eski "Dengeli" düğmesi Mica zemin
+/// değişmediği için anahtarı yazmıyordu; onun izi varsa Mica korunur.
 pub fn stored_backdrop(st: &Store) -> String {
-    st.get::<String>(keys::BACKDROP)
-        .unwrap_or_else(|| backdrop_value(PerfSettings::default().backdrop).to_string())
+    st.get::<String>(keys::BACKDROP).unwrap_or_else(|| {
+        if picked_old_balanced(st) {
+            "mica".to_string()
+        } else {
+            backdrop_value(PerfSettings::default().backdrop).to_string()
+        }
+    })
+}
+
+/// Hazır ayar düğmesi beş alt ayarı birlikte yazar; saydamlık ve bulanık
+/// kapakla zeminsiz bir kayıt yalnız eski "Dengeli" seçiminden kalır.
+fn picked_old_balanced(st: &Store) -> bool {
+    let has = |key| st.get::<serde_json::Value>(key).is_some();
+    st.get::<bool>(keys::TRANSPARENCY) == Some(true)
+        && st.get::<bool>(keys::COVER_BACKGROUND) == Some(true)
+        && has(keys::MOTION_LEVEL)
+        && has(keys::IMAGE_CACHE)
+        && has(keys::PRELOAD)
 }
 
 pub fn load_ui_prefs(st: &Store) -> UiPrefs {
@@ -194,7 +212,12 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         motion: st.get::<u8>(keys::MOTION_LEVEL).unwrap_or(d.motion).min(3),
         transparency: st.get(keys::TRANSPARENCY).unwrap_or(d.transparency),
         backdrop: backdrop_index(&stored_backdrop(st)),
-        cover_background: st.get(keys::COVER_BACKGROUND).unwrap_or(d.cover_background),
+        cover_background: match st.get::<serde_json::Value>(keys::COVER_BACKGROUND) {
+            Some(serde_json::Value::Bool(true)) => CoverBackground::Blur,
+            Some(serde_json::Value::Bool(false)) => CoverBackground::Off,
+            Some(serde_json::Value::String(v)) if v == "flat" => CoverBackground::Flat,
+            _ => d.cover_background,
+        },
         image_cache: ImageCacheSize::parse(
             &st.get::<String>(keys::IMAGE_CACHE).unwrap_or_default(),
         ),
@@ -227,6 +250,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         smart_shuffle: st.get(keys::SMART_SHUFFLE).unwrap_or(true),
         playlist_resume: st.get(keys::PLAYLIST_RESUME).unwrap_or(true),
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
+        automatic_lists: st.get(flowy_core::LISTS_ENABLED_KEY).unwrap_or(true),
         spotify_listeners: st.get(keys::SPOTIFY_LISTENERS).unwrap_or(true),
         track_ratings: st.get(keys::TRACK_RATINGS).unwrap_or(false),
         waveform: st.get(keys::WAVEFORM).unwrap_or(false),
@@ -263,13 +287,14 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     apply_motion(ui, p.perf.motion, p.follow_system);
     let g = ui.global::<Settings>();
     g.set_transparency(p.perf.transparency);
+    g.set_cover_blur(p.perf.cover_background == CoverBackground::Blur);
     g.set_text_scale(p.text_scale as f32 / 100.0);
     g.set_compact(p.compact);
     g.set_cover_round(i32::from(p.cover_round));
     g.set_volume_step(p.volume_step as f32 / 100.0);
     let s = ui.global::<SettingsState>();
     s.set_backdrop(p.perf.backdrop);
-    s.set_cover_bg(p.perf.cover_background);
+    s.set_cover_bg(p.perf.cover_background as i32);
     s.set_image_cache(p.perf.image_cache.index());
     s.set_preload(p.perf.preload);
     s.set_accent(accent_index(&p.accent));
@@ -283,6 +308,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_smart_shuffle(p.smart_shuffle);
     s.set_playlist_resume(p.playlist_resume);
     s.set_show_smart_playlists(p.show_smart_playlists);
+    s.set_automatic_lists(p.automatic_lists);
     s.set_spotify_listeners(p.spotify_listeners);
     s.set_ratings(p.track_ratings);
     s.set_waveform(p.waveform);
@@ -308,7 +334,7 @@ pub fn perf_from_ui(ui: &AppWindow) -> PerfSettings {
         motion: s.get_motion_level().clamp(0, 3) as u8,
         transparency: ui.global::<Settings>().get_transparency(),
         backdrop: s.get_backdrop(),
-        cover_background: s.get_cover_bg(),
+        cover_background: CoverBackground::from_index(s.get_cover_bg()),
         image_cache: ImageCacheSize::from_index(s.get_image_cache()),
         preload: s.get_preload(),
     }
@@ -344,6 +370,7 @@ pub fn play_all_action(
         Some(
             QueueSource::Album(_)
                 | QueueSource::Playlist(_)
+                | QueueSource::Automatic(_)
                 | QueueSource::Artist(_)
                 | QueueSource::Liked
         )
@@ -361,6 +388,7 @@ pub fn source_to_string(s: &QueueSource) -> String {
     match s {
         QueueSource::Album(id) => format!("album:{id}"),
         QueueSource::Playlist(id) => format!("playlist:{id}"),
+        QueueSource::Automatic(id) => id.clone(),
         QueueSource::Artist(id) => format!("artist:{id}"),
         QueueSource::Liked => "liked".into(),
         QueueSource::History => "history".into(),
@@ -373,7 +401,12 @@ pub fn source_to_string(s: &QueueSource) -> String {
 pub fn source_from_string(s: &str) -> QueueSource {
     match s.split_once(':') {
         Some(("album", id)) => QueueSource::Album(id.into()),
-        Some(("playlist", id)) => QueueSource::Playlist(id.into()),
+        Some(("playlist", id)) if !id.starts_with(super::automatic::PREFIX) => {
+            QueueSource::Playlist(id.into())
+        }
+        Some(("automatic", _)) if super::automatic::Route::parse(s).is_some() => {
+            QueueSource::Automatic(s.into())
+        }
         Some(("artist", id)) => QueueSource::Artist(id.into()),
         _ => match s {
             "liked" => QueueSource::Liked,
@@ -454,9 +487,12 @@ mod tests {
         let p = load_ui_prefs(&st);
         assert_eq!(p.perf, PerfSettings::default());
         assert_eq!(Preset::detect(&p.perf), Preset::Balanced);
-        assert_eq!(stored_backdrop(&st), "mica");
+        assert_eq!(stored_backdrop(&st), "none");
         assert!(p.follow_system && p.restore_queue && !p.pause_on_mute);
         assert!(!p.chords_panel && p.chords_instrument == 0);
+        assert!(p.automatic_lists);
+        st.set(flowy_core::LISTS_ENABLED_KEY, &false).unwrap();
+        assert!(!load_ui_prefs(&st).automatic_lists);
         assert_eq!(
             (p.text_scale, p.volume_step, p.accent.as_str()),
             (100, 5, "cover")
@@ -467,7 +503,8 @@ mod tests {
         st.set(keys::MOTION_LEVEL, &b.motion).unwrap();
         st.set(keys::TRANSPARENCY, &b.transparency).unwrap();
         st.set(keys::BACKDROP, &backdrop_value(b.backdrop)).unwrap();
-        st.set(keys::COVER_BACKGROUND, &b.cover_background).unwrap();
+        st.set(keys::COVER_BACKGROUND, &b.cover_background.stored())
+            .unwrap();
         st.set(keys::IMAGE_CACHE, &b.image_cache.as_str()).unwrap();
         st.set(keys::PRELOAD, &b.preload).unwrap();
         assert_eq!(Preset::detect(&load_ui_prefs(&st).perf), Preset::Battery);
@@ -477,6 +514,43 @@ mod tests {
         // Sıfırlama varsayılanlara döndürür.
         st.remove_settings(keys::RESETTABLE).unwrap();
         assert_eq!(load_ui_prefs(&st).perf, PerfSettings::default());
+    }
+
+    #[test]
+    fn cover_background_preserves_saved_choices() {
+        let st = Store::open_in_memory().unwrap();
+        assert_eq!(
+            load_ui_prefs(&st).perf.cover_background,
+            CoverBackground::Flat
+        );
+        st.set(keys::TRANSPARENCY, &true).unwrap();
+        st.set(keys::BACKDROP, &"mica").unwrap();
+        for mode in [
+            CoverBackground::Blur,
+            CoverBackground::Off,
+            CoverBackground::Flat,
+        ] {
+            st.set(keys::COVER_BACKGROUND, &mode.stored()).unwrap();
+            let perf = load_ui_prefs(&st).perf;
+            assert_eq!(perf.cover_background, mode);
+            assert!(perf.transparency);
+            assert_eq!(perf.backdrop, 1);
+        }
+    }
+
+    #[test]
+    fn old_balanced_pick_keeps_its_mica_backdrop() {
+        let st = Store::open_in_memory().unwrap();
+        st.set(keys::TRANSPARENCY, &true).unwrap();
+        st.set(keys::COVER_BACKGROUND, &true).unwrap();
+        // Tek tek açılan anahtarlar zemini seçmiş sayılmaz.
+        assert_eq!(stored_backdrop(&st), "none");
+        st.set(keys::MOTION_LEVEL, &2u8).unwrap();
+        st.set(keys::IMAGE_CACHE, &"medium").unwrap();
+        st.set(keys::PRELOAD, &"on").unwrap();
+        assert_eq!(load_ui_prefs(&st).perf.backdrop, 1);
+        st.set(keys::BACKDROP, &"none").unwrap();
+        assert_eq!(load_ui_prefs(&st).perf.backdrop, 0);
     }
 
     #[test]
@@ -603,6 +677,7 @@ mod tests {
         for s in [
             QueueSource::Album("x:y".into()),
             QueueSource::Playlist("local:4".into()),
+            QueueSource::Automatic("automatic:weekly_discovery".into()),
             QueueSource::Artist("UC1".into()),
             QueueSource::Liked,
             QueueSource::History,

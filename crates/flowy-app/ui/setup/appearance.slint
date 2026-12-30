@@ -1,0 +1,287 @@
+import { Settings, Theme, Phone, Motion, Animations } from "../theme.slint";
+import { SettingsState } from "../state.slint";
+import { SetupState, SetupTheme } from "state.slint";
+import { SetupButton, SetupNote, SetupTitle } from "controls.slint";
+
+export component SetupLanguages inherits VerticalLayout {
+    spacing: 0px;
+    for label[i] in SetupState.languages: language := SetupButton {
+        label: label;
+        enabled: SetupState.step == 1;
+        radio: true;
+        selected: i == SetupState.language;
+        start: true;
+        quiet: true;
+        align-left: true;
+        font-brand: true;
+        radius: 6px;
+        size: 23px * Settings.text-scale;
+        row-height: 44px;
+        ink: self.selected ? #ffd9b0 : #2a0a16;
+        paper: self.selected ? #2a0a16 : transparent;
+        ring: #2a0a16;
+        clicked => { SetupState.choose-language(i); }
+        arrow(d) => { SetupState.choose-language(mod(i + d + 8, 8)); }
+    }
+}
+
+export component LanguagePage inherits Rectangle {
+    in property <bool> narrow;
+    in property <bool> landscape;
+    out property <length> header-bottom: root.landscape ? 0px : heading.height;
+    out property <length> list-left: list.x;
+    out property <length> list-right: list.x + list.width;
+    out property <length> list-bottom: list.y + list.height;
+    property <length> margin: root.narrow ? 8px : 32px;
+    height: max(root.header-bottom, root.list-bottom);
+    heading := VerticalLayout {
+        visible: !root.landscape;
+        x: root.margin;
+        y: 0;
+        width: root.narrow ? root.width - 16px : min(440px, root.width * 0.46 - root.margin);
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 16px;
+        Text {
+            text: @tr("Merhaba, hangi dilde devam edelim?");
+            font-family: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Display";
+            font-size: (root.narrow ? 34px : root.width < 1000px || Settings.text-scale > 1.1 ? 44px : 54px) * Settings.text-scale;
+            font-weight: 700;
+            color: #2a0a16;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: @tr("Adım {0} / 6, {1}", 1, self.text);
+        }
+        if !root.narrow: Text {
+            text: @tr("Altı kısa soru var. Hepsini geçebilir, sonra Ayarlar’dan değiştirebilirsin.");
+            color: #2a0a16;
+            font-size: 18px * Settings.text-scale;
+            wrap: word-wrap;
+        }
+    }
+    list := SetupLanguages {
+        x: root.narrow ? 0px : root.width * 0.477;
+        y: root.landscape ? 0px : root.narrow ? heading.height + 20px : 20px;
+        width: root.narrow ? min(root.width, 300px) : min(290px, root.width * 0.37);
+        height: self.preferred-height;
+    }
+}
+
+component Preview inherits Image {
+    in property <SetupTheme> item;
+    in property <bool> light;
+    in property <bool> mobile;
+    source: root.mobile ? (root.light ? root.item.mobile-light : root.item.mobile)
+        : root.light ? root.item.desktop-light : root.item.desktop;
+    image-fit: contain;
+    accessible-role: none;
+}
+
+component ModeButton inherits SetupButton {
+    in property <int> index;
+    label: Theme.kind == 1 ? (index == 0 ? @tr("Gece") : @tr("Gündüz"))
+        : (index == 0 ? @tr("Koyu") : @tr("Açık"));
+    selected: SettingsState.theme-mode == index;
+    radio: true;
+    pad: 10px;
+    arrow(d) => { SetupState.choose-mode(1 - index); }
+    clicked => { SetupState.choose-mode(index); }
+}
+
+component Modes inherits VerticalLayout {
+    in property <bool> stacked;
+    alignment: start;
+    spacing: 16px;
+    if root.stacked: VerticalLayout {
+        spacing: 6px;
+        for i in 2: ModeButton { index: i; }
+    }
+    if !root.stacked: HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for i in 2: ModeButton { index: i; }
+    }
+    if Theme.kind == 0: VerticalLayout {
+        spacing: 8px;
+        SetupNote { text: @tr("Vurgu rengi"); narrow: true; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: root.stacked ? 4px : 8px;
+            for sw[i] in SettingsState.accent-palette: SetupButton {
+                width: root.stacked ? min(28px, (root.width + 4px) / SettingsState.accent-palette.length - 4px) : 28px;
+                row-height: self.width;
+                height: self.width;
+                radius: self.width / 2;
+                label: "";
+                description: @tr("Renk ") + (i + 1);
+                checkbox: true;
+                selected: SettingsState.accent == i + 1;
+                check: false;
+                paper: sw;
+                quiet: true;
+                ink: #2a0a16;
+                clicked => { SetupState.choose-accent(i + 1); }
+                if self.selected: Rectangle {
+                    border-radius: parent.radius;
+                    border-color: Theme.text;
+                    border-width: 2px;
+                }
+            }
+        }
+    }
+}
+
+export component ThemePicker inherits Rectangle {
+    in property <bool> narrow;
+    in property <bool> compact;
+    in property <bool> landscape;
+    in property <length> available;
+    property <int> selected: Theme.kind == 1 ? 0 : 1;
+    property <SetupTheme> item: SetupState.themes[root.selected];
+    property <bool> mobile: Phone.active;
+    property <bool> wide: !root.narrow && !root.compact;
+    property <bool> stacked: root.mobile && !root.landscape;
+    property <length> gap: root.wide ? 28px : 16px;
+    property <length> preview-top: root.wide || root.landscape ? 0px : title.preferred-height + 12px;
+    property <length> preview-limit: root.available - root.preview-top - strip.height - root.gap;
+    property <length> preview-w: root.wide ? min(960px, root.width * 0.61)
+        : root.stacked ? min(192px, root.width * 0.53, max(118px, root.preview-limit * 390 / 844))
+        : root.landscape ? min(root.width * 0.43, 154px) : min(root.width * 0.56, 456px);
+    property <length> preview-h: root.preview-w * (root.mobile ? 844 / 390 : 0.625);
+    property <length> panel-h: max(root.preview-h, info.height + modes.height + 16px + (root.mobile ? 0px : sample.preferred-height + 18px));
+    property <length> info-w: root.width - root.preview-w - root.gap;
+    property <length> info-x: root.wide ? 0px : root.preview-w + root.gap;
+    height: strip.y + strip.height;
+
+    title := SetupTitle {
+        visible: !root.wide && !root.landscape;
+        x: 0;
+        y: 0;
+        width: root.width;
+        text: @tr("Flowy nasıl görünsün?");
+        narrow: root.narrow;
+    }
+    Preview {
+        x: root.wide ? root.width - root.preview-w : 0px;
+        y: root.preview-top;
+        item: root.item;
+        mobile: root.mobile;
+        light: Theme.light;
+        width: root.preview-w;
+        height: root.preview-h;
+    }
+    Rectangle {
+        x: root.wide ? root.width - root.preview-w : 0px;
+        y: root.preview-top;
+        width: root.preview-w;
+        height: root.preview-h;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        border-radius: 6px;
+    }
+    info := VerticalLayout {
+        x: root.info-x;
+        y: root.preview-top;
+        width: root.info-w;
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 8px;
+        if root.wide: SetupTitle { text: @tr("Flowy nasıl görünsün?"); }
+        if root.wide: Rectangle { height: 32px; }
+        Text {
+            text: root.item.name;
+            font-family: Theme.font-heading;
+            font-size: name-measure.preferred-width > self.width
+                ? max(Theme.fs-15, name-measure.font-size * self.width / name-measure.preferred-width)
+                : name-measure.font-size;
+            font-weight: Theme.w-display;
+            color: Theme.text;
+            min-width: 0px;
+            vertical-stretch: 0;
+        }
+        SetupNote { text: root.item.detail; narrow: root.narrow; }
+    }
+    name-measure := Text {
+        visible: false;
+        text: root.item.name;
+        font-family: Theme.font-heading;
+        font-size: root.narrow ? Theme.fs-28 : 32px * Settings.text-scale;
+        font-weight: Theme.w-display;
+    }
+    modes := Modes {
+        x: root.info-x;
+        y: root.stacked ? root.preview-top + root.panel-h - self.height : info.y + info.height + 16px;
+        width: root.info-w;
+        height: self.preferred-height;
+        stacked: root.stacked;
+    }
+    sample := SetupNote {
+        visible: !root.mobile;
+        x: root.info-x;
+        y: modes.y + modes.height + 18px;
+        width: root.info-w;
+        text: @tr("Önizlemelerdeki şarkılar örnektir.");
+        font-size: Theme.fs-13;
+    }
+    strip := Flickable {
+        x: 0;
+        y: root.preview-top + root.panel-h + root.gap;
+        width: root.width;
+        height: tiles.preferred-height;
+        content-width: max(self.width, tiles.preferred-width);
+        content-height: self.height;
+        tiles := HorizontalLayout {
+            x: 0;
+            y: 0;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            spacing: root.mobile ? 10px : 16px;
+            alignment: start;
+            for item[i] in SetupState.themes: SetupButton {
+                property <length> thumb-w: root.mobile ? 54px : min(190px, root.width * 0.26);
+                property <length> thumb-h: thumb-w * (root.mobile ? 844 / 390 : 0.625);
+                width: max(thumb-w, caption.preferred-width + 8px);
+                height: thumb-h + caption.preferred-height + 10px;
+                label: "";
+                description: item.name + ". " + item.detail;
+                radio: true;
+                selected: item.kind == Theme.kind;
+                start: true;
+                check: false;
+                quiet: true;
+                paper: transparent;
+                radius: 6px;
+                ink: self.ring;
+                clicked => { SetupState.choose-theme(item.kind); }
+                arrow(d) => { SetupState.choose-theme(SetupState.themes[mod(i + d + SetupState.themes.length, SetupState.themes.length)].kind); }
+                Preview {
+                    x: 0;
+                    y: 3px;
+                    item: item;
+                    mobile: root.mobile;
+                    light: Theme.light;
+                    width: parent.thumb-w;
+                    height: parent.thumb-h;
+                }
+                if self.selected: Rectangle {
+                    x: 0;
+                    y: 3px;
+                    width: parent.thumb-w;
+                    height: parent.thumb-h;
+                    border-radius: 8px;
+                    border-width: 3px;
+                    border-color: parent.ring;
+                }
+                caption := Text {
+                    x: 0;
+                    y: parent.thumb-h + 9px;
+                    text: item.name + (parent.selected ? " ✓" : "");
+                    font-size: root.mobile ? Theme.fs-13 : Theme.fs-15;
+                    font-weight: parent.selected ? 600 : 400;
+                    color: Theme.text;
+                    horizontal-alignment: left;
+                }
+            }
+        }
+    }
+}

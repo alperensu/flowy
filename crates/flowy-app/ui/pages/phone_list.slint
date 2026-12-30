@@ -1,8 +1,8 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState, TrackRow } from "../state.slint";
-import { EmptyState, TrackTableRow, SkeletonBar, TextField } from "../components/page_parts.slint";
-import { PlayButton } from "../components/buttons.slint";
+import { EmptyState, TrackTableRow, SkeletonBar, TextField, ActionButton, SortButton } from "../components/page_parts.slint";
+import { PlayButton, IconButton } from "../components/buttons.slint";
 import { ProgressRing } from "../components/download.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { DetailCover } from "../components/detail_cover.slint";
@@ -15,17 +15,19 @@ import { PlakciTelBaslik } from "../themes/plakci/liste_basligi.slint";
 // yerel listeler). Kapak büyük ve ortada, altında ad, bilgi satırı, düğmeler, çipler ve
 // şarkılar. En üstteyken aşağı çekince (ya da "Listede ara" çipiyle) arama kutusu açılır.
 
-global PhoneList {
+export global PhoneList {
     out property <length> bar-h: 56px;
     // Arama açıkken liste bu kadar aşağı iner: üst çubuk + kutu.
     out property <length> search-h: 116px;
     // Satırların kapağıyla aynı kenar boşluğu.
-    out property <length> edge: 20px;
+    out property <length> edge: Theme.kind == 0 ? 16px : 20px;
     out property <length> chips-h: 44px;
+    // Düzenleme satırı şarkı satırıyla aynı boydadır: kip değişince liste yerinde kalır.
+    out property <length> edit-row-h: Theme.kind == 0 ? Theme.row-h : 68px;
 
     out property <bool> can-sort: DetailState.tracks.length > 0
         && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib" || DetailState.kind == "lanhost");
-    out property <bool> has-menu: DetailState.status == 1 && DetailState.kind != "locallib"
+    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || DetailState.kind != "locallib")
         && (DetailState.kind != "lanhost" || DetailState.account-edit);
     out property <bool> has-chips: DetailState.tracks.length > 0 || DetailState.local || DetailState.account-edit || DetailState.songs-edit;
     // Şarkı eklenip çıkarılabilen ve sırası değiştirilebilen listeler.
@@ -45,6 +47,41 @@ global PhoneList {
         ? [@tr("Son eklenen"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm")]
         : [root.own-order, @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")];
 
+    public function more(x: length, y: length) {
+        if DetailState.kind == "locallib" {
+            OptionSheet.show("local-files", @tr("Diğer seçenekler"), [@tr("Klasör ekle"), @tr("Yeniden tara")], -1);
+        } else if DetailState.local && DetailState.tracks.length > 0 {
+            OptionSheet.show("classic-list", @tr("Diğer seçenekler"), [@tr("Ekle"), @tr("Düzenle"), @tr("Yeniden adlandır"), @tr("Yinelenenleri bul"), @tr("Listeyi zenginleştir"), @tr("Çalma listesini dışa aktar"), @tr("Diğer seçenekler")], -1);
+        } else if root.can-edit {
+            OptionSheet.show("classic-edit", @tr("Diğer seçenekler"), [@tr("Ekle"), @tr("Yeniden adlandır"), @tr("Diğer seçenekler")], -1);
+        } else if DetailState.can-radio {
+            OptionSheet.show("classic-radio", @tr("Diğer seçenekler"), [@tr("Sanatçı radyosu"), @tr("Diğer seçenekler")], -1);
+        } else {
+            DetailState.more-menu(x, y);
+        }
+    }
+    public function pick(x: length, y: length) {
+        let owner = OptionSheet.pick-owner;
+        let i = OptionSheet.pick-index;
+        if owner == "detail-sort" { root.sort-pick(i); }
+        if owner == "local-files" {
+            if i == 0 { LocalFilesState.add-folder(); }
+            if i == 1 { LocalFilesState.rescan-all(); }
+        }
+        if owner == "classic-list" || owner == "classic-edit" {
+            if i == 0 { AddSheet.show(); }
+            if i == 1 && owner == "classic-list" { DetailState.edit-songs(true); }
+            if (i == 2 && owner == "classic-list") || (i == 1 && owner == "classic-edit") { DetailState.rename(); }
+            if i == 3 { DetailState.find-duplicates(); }
+            if i == 4 { EnrichState.start(); }
+            if i == 5 { DetailState.export-menu(x, y); }
+            if i == 6 || (i == 2 && owner == "classic-edit") { DetailState.more-menu(x, y); }
+        }
+        if owner == "classic-radio" {
+            if i == 0 { DetailState.radio(); }
+            if i == 1 { DetailState.more-menu(x, y); }
+        }
+    }
     public function sort-sheet() {
         let way = DetailState.sort-descending ? 1 : 0;
         if DetailState.kind == "locallib" {
@@ -166,11 +203,37 @@ export component ActionChip inherits Rectangle {
 // yürütür (`shift`): iç içe kaydırma alanı olsaydı eğik bir hareket sayfayı kaydırırdı.
 component ChipStrip inherits Rectangle {
     in property <length> shift;
-    out property <length> overflow: max(0px, strip.preferred-width - root.width);
+    out property <length> overflow: Theme.kind == 0 ? 0px : max(0px, strip.preferred-width - root.width);
     callback search();
     height: PhoneList.chips-h;
     clip: true;
+    if Theme.kind == 0: HorizontalLayout {
+        // Düğmenin iç boşluğu düşülür: yazı kapağın sol kenarında durur.
+        padding-left: PhoneList.edge - Theme.sp-8;
+        padding-right: PhoneList.edge - 10px;
+        if PhoneList.can-sort: VerticalLayout {
+            alignment: center;
+            SortButton {
+                height: 44px;
+                text: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
+                label: @tr("Sırala") + ": " + self.text + (DetailState.sort-descending ? " ↓" : " ↑");
+                clicked => { PhoneList.sort-sheet(); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if DetailState.tracks.length > 0: IconButton {
+            icon: @image-url("../icons/search.svg");
+            label: @tr("Listede ara");
+            clicked => { root.search(); }
+        }
+        if PhoneList.can-edit && DetailState.tracks.length > 0: IconButton {
+            icon: @image-url("../icons/pencil.svg");
+            label: @tr("Düzenle");
+            clicked => { DetailState.edit-songs(true); }
+        }
+    }
     strip := HorizontalLayout {
+        visible: Theme.kind != 0;
         x: root.shift;
         width: self.preferred-width;
         padding-left: PhoneList.edge;
@@ -258,7 +321,7 @@ component EditRow inherits Rectangle {
     callback remove();
     // Erişilebilirlik: bir yukarı (-1) ya da aşağı (1).
     callback step(int);
-    height: 68px;
+    height: PhoneList.edit-row-h;
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist;
     init => {
@@ -280,8 +343,8 @@ component EditRow inherits Rectangle {
         }
         Rectangle {
             x: 60px;
-            width: 50px;
-            height: 50px;
+            width: Theme.kind == 0 ? 44px : 50px;
+            height: self.width;
             border-radius: Theme.corner(6px);
             clip: true;
             background: Theme.text.with-alpha(0.06);
@@ -357,12 +420,14 @@ component ListHeader inherits Rectangle {
     callback search();
 
     property <bool> wide: root.page-w > root.page-h;
-    property <length> art: root.wide ? clamp(root.page-h * 0.6, 96px, 220px) : max(140px, min(root.page-w * 0.65, root.page-h * 0.42, 420px));
-    property <length> text-x: root.wide ? 64px + root.art + 24px : PhoneList.edge;
+    // Klasik dik ekran: kapak geri, sabitle, paylaş ve ⋯ satırının altında başlar.
+    property <length> top: Theme.kind == 0 && !root.wide ? PhoneList.bar-h + 2px : 12px;
+    property <length> art: root.wide ? clamp(root.page-h * (Theme.kind == 0 ? 0.42 : 0.6), 96px, 220px) : Theme.kind == 0 ? min(136px, root.page-w * 0.36) : max(140px, min(root.page-w * 0.65, root.page-h * 0.42, 420px));
+    property <length> text-x: root.wide ? 64px + root.art + 24px : Theme.kind == 0 ? PhoneList.edge + root.art + 16px : PhoneList.edge;
     property <length> text-w: root.page-w - root.text-x - (root.wide ? 64px : PhoneList.edge);
-    property <length> info-y: root.wide ? 12px : 12px + root.art + 20px;
+    property <length> info-y: root.wide ? 12px : Theme.kind == 0 ? max(root.top, root.top + root.art - info.height) : 12px + root.art + 20px;
     property <length> actions-y: root.info-y + info.height + 10px;
-    property <length> actions-end: PhoneList.has-actions ? root.actions-y + 56px : root.info-y + info.height;
+    property <length> actions-end: PhoneList.has-actions ? root.actions-y + 56px + (Theme.kind == 0 && DetailState.resume-label != "" ? 44px : 0px) : root.info-y + info.height;
     // Sayfanın kullandığı sınırlar (başlığın üst kenarına göre).
     out property <length> title-end: root.info-y + title.height;
     out property <length> play-end: root.actions-end;
@@ -373,8 +438,8 @@ component ListHeader inherits Rectangle {
     height: root.chips-y + (PhoneList.has-chips ? PhoneList.chips-h + 8px : 0px);
 
     DetailCover {
-        x: root.wide ? 64px : (root.page-w - self.width) / 2;
-        y: 12px;
+        x: root.wide ? 64px : Theme.kind == 0 ? PhoneList.edge : (root.page-w - self.width) / 2;
+        y: root.top;
         size: root.art;
     }
 
@@ -422,12 +487,20 @@ component ListHeader inherits Rectangle {
             }
         }
         Text {
-            text: DetailState.eyebrow + (DetailState.eyebrow != "" && DetailState.meta != "" ? " · " : "") + DetailState.meta;
+            // Klasik: liste türü adın üstünde tekrar edilmez, yalnız sayı ve süre.
+            text: Theme.kind == 0 && DetailState.kind != "album" && DetailState.meta != "" ? DetailState.meta
+                : DetailState.eyebrow + (DetailState.eyebrow != "" && DetailState.meta != "" ? " · " : "") + DetailState.meta;
             font-size: Theme.fs-13;
             color: Theme.text-2;
             wrap: word-wrap;
             overflow: elide;
             height: min(self.preferred-height, 2 * line.preferred-height);
+        }
+        if DetailState.automatic-status != "": Text {
+            text: DetailState.automatic-status;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
         }
         // "Bu liste zevkimi etkilemesin" açık.
         if DetailState.taste-off: HorizontalLayout {
@@ -452,15 +525,15 @@ component ListHeader inherits Rectangle {
 
     if PhoneList.has-actions: Rectangle {
         // Simgenin sol kenarı metinle hizalı (düğme 48, simge 24).
-        x: root.text-x - 12px;
+        x: Theme.kind == 0 ? (root.wide ? root.text-x : PhoneList.edge) : root.text-x - 12px;
         y: root.actions-y;
-        width: root.text-w + 12px;
+        width: Theme.kind == 0 ? (root.wide ? min(root.text-w, 308px) : root.page-w - 2 * PhoneList.edge) : root.text-w + 12px;
         height: 56px;
         HorizontalLayout {
-            x: 0px;
             y: 4px;
             height: 48px;
-            width: min(self.preferred-width, parent.width - 124px);
+            width: Theme.kind == 0 ? 48px : min(self.preferred-width, parent.width - 124px);
+            x: Theme.kind == 0 ? parent.width - 48px : 0px;
             spacing: 4px;
             if DetailState.dl-visible: RoundButton {
                 icon: DetailState.dl-state == 2 ? @image-url("../icons/circle-check.svg")
@@ -472,7 +545,12 @@ component ListHeader inherits Rectangle {
                 label: DetailState.dl-label;
                 clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
             }
-            if DetailState.can-pin: RoundButton {
+            if Theme.kind != 0 && DetailState.kind == "automatic": RoundButton {
+                icon: @image-url("../icons/ellipsis.svg");
+                label: @tr("Diğer seçenekler");
+                clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+            if Theme.kind != 0 && DetailState.can-pin: RoundButton {
                 icon: DetailState.pinned ? @image-url("../icons/pin-fill.svg") : @image-url("../icons/pin.svg");
                 active: DetailState.pinned;
                 label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Sabitle");
@@ -490,14 +568,26 @@ component ListHeader inherits Rectangle {
             }
         }
         RoundButton {
-            x: parent.width - 56px - 12px - self.width;
+            x: parent.width - (Theme.kind == 0 ? 54px : 68px) - self.width;
             y: 4px;
             icon: @image-url("../icons/shuffle.svg");
             label: @tr("Karıştırarak çal");
             enabled: DetailState.tracks.length > 1;
             clicked => { DetailState.shuffle-all(); }
         }
-        PlayButton {
+        if Theme.kind == 0: ActionButton {
+            x: 0px;
+            y: 4px;
+            width: parent.width - 108px;
+            height: 48px;
+            primary: true;
+            active: PhoneList.playing;
+            icon: PhoneList.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+            text: PhoneList.playing ? @tr("Duraklat") : @tr("Çal");
+            enabled: PhoneList.can-play;
+            clicked => { DetailState.play-all(); }
+        }
+        if Theme.kind != 0: PlayButton {
             x: parent.width - self.width;
             y: 0px;
             width: 56px;
@@ -509,6 +599,14 @@ component ListHeader inherits Rectangle {
         }
     }
 
+    if Theme.kind == 0 && DetailState.resume-label != "": ActionButton {
+        x: root.wide ? root.text-x : PhoneList.edge;
+        y: root.actions-y + 56px;
+        width: root.wide ? root.text-w : root.page-w - 2 * PhoneList.edge;
+        height: 40px;
+        text: DetailState.resume-label;
+        clicked => { DetailState.resume(); }
+    }
     // Düzenlerken çiplerin yerinde ne yapılacağı yazar.
     if root.editing: EditNote {
         x: PhoneList.edge;
@@ -529,7 +627,7 @@ component ListHeader inherits Rectangle {
 component ListSkeleton inherits Rectangle {
     property <bool> wide: root.width > root.height;
     property <length> art: root.wide ? clamp(root.height * 0.6, 96px, 220px) : max(140px, min(root.width * 0.65, root.height * 0.42, 420px));
-    property <length> text-x: root.wide ? 64px + root.art + 24px : PhoneList.edge;
+    property <length> text-x: root.wide ? 64px + root.art + 24px : Theme.kind == 0 ? PhoneList.edge + root.art + 16px : PhoneList.edge;
     property <length> text-y: root.wide ? 16px : 12px + root.art + 24px;
     property <length> rows-y: root.wide ? root.art + 80px : root.text-y + 188px;
     clip: true;
@@ -654,7 +752,8 @@ export component PhoneTrackList inherits Rectangle {
     }
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
-        if OptionSheet.pick-owner == "detail-sort" {
+        if Theme.kind == 0 { PhoneList.pick(root.width - 48px, 56px); }
+        else if OptionSheet.pick-owner == "detail-sort" {
             PhoneList.sort-pick(OptionSheet.pick-index);
         }
     }
@@ -666,7 +765,7 @@ export component PhoneTrackList inherits Rectangle {
     // Vurgu rengi açıktır (okunur olsun diye); zeminde aynı tonun koyusu kullanılır.
     property <color> hue: root.liked-tile ? #7b6cf0 : DetailState.tint;
     property <color> tint: !root.has-tint ? Theme.text : Theme.light ? root.hue : root.hue.darker(0.6);
-    property <float> tint-a: !Theme.cover-tint ? 0.03 : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
+    property <float> tint-a: !Theme.cover-tint ? (Theme.kind == 0 ? 0.0 : 0.03) : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
     animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
     property <length> tint-h: root.reveal + (root.play-end < 100000px ? root.play-end : root.height * 0.75);
     property <color> bar-color: !Theme.cover-tint ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
@@ -903,8 +1002,8 @@ export component PhoneTrackList inherits Rectangle {
                     lifted: root.drag-from == i;
                     sliding: root.drag-from >= 0;
                     shift: root.drag-from < 0 ? 0px
-                        : i > root.drag-from && i < root.drag-gap ? -68px
-                        : i < root.drag-from && i >= root.drag-gap ? 68px : 0px;
+                        : i > root.drag-from && i < root.drag-gap ? -PhoneList.edit-row-h
+                        : i < root.drag-from && i >= root.drag-gap ? PhoneList.edit-row-h : 0px;
                     remove => {
                         // Çift dokunuş, parmağın altına kayan sonraki şarkıyı da çıkarmasın.
                         if !root.just-removed {
@@ -983,7 +1082,7 @@ export component PhoneTrackList inherits Rectangle {
         x: 0px;
         y: clamp(root.finger-in - root.drag-grab, 0px, root.height - self.height);
         width: root.width;
-        height: 68px;
+        height: PhoneList.edit-row-h;
         background: Theme.popup;
         drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(16px);
         drop-shadow-color: Theme.shadow-80;
@@ -1038,7 +1137,8 @@ export component PhoneTrackList inherits Rectangle {
         }
     }
 
-    property <color> plate: root.bar-solid ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
+    // Klasik: düz zeminde düğmeler kutusuzdur; kapak rengi açıksa okunurluk için zemin kalır.
+    property <color> plate: root.bar-solid || (Theme.kind == 0 && !Theme.cover-tint) ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
     RoundButton {
         x: 8px;
         y: 6px;
@@ -1096,6 +1196,22 @@ export component PhoneTrackList inherits Rectangle {
             background: root.plate;
         }
     }
+    if Theme.kind == 0 && !root.editing && !root.searching && !bar-play.shown && DetailState.can-pin: RoundButton {
+        x: root.width - 144px;
+        y: 6px;
+        size: 44px;
+        icon: @image-url("../icons/pin.svg");
+        label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Sabitle");
+        clicked => { DetailState.toggle-pin(); }
+    }
+    if Theme.kind == 0 && !root.editing && !root.searching && !bar-play.shown && PhoneList.has-menu: RoundButton {
+        x: root.width - 98px;
+        y: 6px;
+        size: 44px;
+        icon: @image-url("../icons/share-2.svg");
+        label: @tr("Paylaş");
+        clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+    }
     if PhoneList.has-menu && !root.editing: RoundButton {
         x: root.width - self.width - 8px;
         y: 6px;
@@ -1105,7 +1221,8 @@ export component PhoneTrackList inherits Rectangle {
         plate: root.plate;
         clicked => {
             MenuState.keyboard = false;
-            DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height);
+            if Theme.kind == 0 { PhoneList.more(self.absolute-position.x, self.absolute-position.y + self.height); }
+            else { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
         }
     }
 }

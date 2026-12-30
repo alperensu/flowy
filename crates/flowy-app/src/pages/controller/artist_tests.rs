@@ -102,6 +102,9 @@ impl Rig {
             ui.global::<crate::Phone>().set_enabled(true);
         } else {
             ui.window().set_size(LogicalSize::new(1280.0, 831.0));
+            // Bu sınamalar dört sütunlu ızgarayla konum korumayı ölçer. Klasik'in dar sütunu
+            // beşinciyi sığdırır; sütun genişletilerek ızgara aynı tutulur.
+            ui.global::<AppState>().set_sidebar_width(296.0);
         }
         ui.show().unwrap();
         let (tx, jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();

@@ -942,10 +942,12 @@ fn readme_shots() {
         SeedChip {
             id: "a1".into(),
             name: "Mor Liman".into(),
+            ..Default::default()
         },
         SeedChip {
             id: "a2".into(),
             name: "Kıyı Notaları".into(),
+            ..Default::default()
         },
     ]));
     home.set_status(4);

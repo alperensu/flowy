@@ -1,3 +1,4 @@
+import { LiquidPill, Lens } from "../components/liquid.slint";
 import { AutoFlickable, AutoScroll, ListView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AppState, CardItem, DetailState, MenuState, OptionSheet, Page, Pages, TrackRow } from "../state.slint";
@@ -109,6 +110,12 @@ export component FilterChip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked;
+    // Akışkan seçim grubu (`LiquidPill`).
+    in property <int> glide;
+    in property <Lens> lens;
+    changed glide => { if root.selected && root.glide == 2 { root.place(true, face.absolute-position.x, face.absolute-position.y, face.width, face.height); } }
+    callback place(bool, length, length, length, length);
+    changed selected => { root.place(root.selected, face.absolute-position.x, face.absolute-position.y, face.width, face.height); }
     height: Phone.active ? 44px : 32px;
     width: label.preferred-width + 28px;
     accessible-role: button;
@@ -116,18 +123,39 @@ export component FilterChip inherits Rectangle {
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
-    Rectangle {
+    face := Rectangle {
         height: Phone.active ? 36px : 32px;
         border-radius: Theme.chip-radius(self.height);
-        background: root.selected ? Theme.text : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
+        background: root.selected ? (root.glide > 0 ? transparent : Theme.text) : Theme.text.with-alpha(ta.pressed ? 0.17 : ta.has-hover ? 0.14 : 0.08);
         animate background { duration: Motion.instant; easing: Motion.ease; }
         label := Text {
             text: root.text;
             font-size: Theme.fs-13;
             font-weight: Theme.w-strong;
-            color: root.selected ? Theme.bg : Theme.text;
+            color: root.selected && root.glide == 0 ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+        Rectangle {
+            visible: root.glide > 0;
+            x: root.lens.x - face.absolute-position.x;
+            y: root.lens.y - face.absolute-position.y;
+            width: root.lens.w;
+            height: root.lens.h;
+            clip: true;
+            Text {
+                x: -parent.x;
+                y: -parent.y;
+                width: face.width;
+                height: face.height;
+                text: root.text;
+                font-size: Theme.fs-13;
+                font-weight: Theme.w-strong;
+                color: Theme.bg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
         }
     }
     ta := TouchArea {
@@ -144,21 +172,33 @@ export component FilterChip inherits Rectangle {
 export component ReleaseChips inherits HorizontalLayout {
     in property <int> selected;
     callback pick(int);
+    in property <int> glide;
+    in property <Lens> lens;
+    callback place(bool, length, length, length, length);
     spacing: 8px;
     alignment: start;
     FilterChip {
         text: @tr("Tümü");
         selected: root.selected == 0;
+        glide: root.glide;
+        lens: root.lens;
+        place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(0); }
     }
     if DiscoState.album-count > 0 || root.selected == 1: FilterChip {
         text: @tr("Albümler");
         selected: root.selected == 1;
+        glide: root.glide;
+        lens: root.lens;
+        place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(1); }
     }
     if DiscoState.single-count > 0 || root.selected == 2: FilterChip {
         text: @tr("Single ve EP'ler");
         selected: root.selected == 2;
+        glide: root.glide;
+        lens: root.lens;
+        place(s, x, y, w, h) => { root.place(s, x, y, w, h); }
         clicked => { root.pick(2); }
     }
 }
@@ -497,6 +537,10 @@ export component DiscographyPage inherits Rectangle {
 
     // Yüklenirken ve boşken
     // Aranan yayın henüz gelmemiş sayfalarda olabilir: devamı gelirken "yok" denmez.
+    // Akışkan seçim hapları (başlıktaki çiplerin altında).
+    release-pill := LiquidPill { }
+    sort-pill := LiquidPill { }
+
     if DiscoState.shown == 0 && (DiscoState.status == 0 || DiscoState.loading-more): Rectangle {
         x: root.edge;
         y: root.top-h;
@@ -603,11 +647,15 @@ export component DiscographyPage inherits Rectangle {
                 height: 44px;
                 content-width: strip.preferred-width;
                 content-height: self.height;
+                strip-pill := LiquidPill { }
                 strip := HorizontalLayout {
                     padding-left: root.edge;
                     padding-right: root.edge;
                     spacing: 8px;
                     ReleaseChips {
+                        glide: strip-pill.stage;
+                        lens: strip-pill.lens;
+                        place(s, x, y, w, h) => { strip-pill.place(s, x, y, w, h); }
                         selected: DiscoState.filter;
                         pick(i) => { root.pick-filter(i); }
                     }
@@ -674,11 +722,17 @@ export component DiscographyPage inherits Rectangle {
                 height: 32px;
                 spacing: 8px;
                 ReleaseChips {
+                    glide: release-pill.stage;
+                    lens: release-pill.lens;
+                    place(s, x, y, w, h) => { release-pill.place(s, x, y, w, h); }
                     selected: DiscoState.filter;
                     pick(i) => { root.pick-filter(i); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 for s[i] in root.sorts: FilterChip {
+                    glide: sort-pill.stage;
+                    lens: sort-pill.lens;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
                     text: s;
                     selected: DiscoState.sort == i;
                     clicked => { root.pick-sort(i); }

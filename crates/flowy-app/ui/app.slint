@@ -1,6 +1,9 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
+import { SetupState, SetupTheme } from "setup/state.slint";
+import { SetupFrame } from "setup/frame.slint";
 import { Palette } from "std-widgets.slint";
 import { LayoutSlots, Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
+import { NowWave, NowLayout } from "themes/klasik/now_wave.slint";
 import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, SaveSheet, OptionSheet } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -53,6 +56,7 @@ import { PlakciAna } from "themes/plakci/ana.slint";
 import { PlakciCalan } from "themes/plakci/calan.slint";
 import { YatikRaf } from "themes/plakci/raf.slint";
 import { TelGezinme, TelMini, TelAna, TelCalanSayfa } from "themes/plakci/telefon.slint";
+export { Flight }
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker, AutoFlickable } from "components/autoscroll.slint";
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
@@ -77,13 +81,14 @@ export { EnrichState, EnrichRow }
 export { AddSheet, AddRow }
 export { LyricCard, CardSheet, CardLook }
 export { Plakci, Sirt }
+export { SetupState, SetupTheme }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: 640px;
-    min-height: 600px;
+    min-width: Phone.enabled ? 0px : 640px;
+    min-height: Phone.enabled ? 0px : 600px;
     background: Theme.kind == 0 && Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
     default-font-size: Theme.fs-13;
@@ -103,6 +108,7 @@ export component AppWindow inherits Window {
     init => {
         root.update-widget-palette();
         Phone.active = root.phone-layout;
+        Settings.tb-offset = root.bar-offset;
         Phone.landscape = root.landscape;
         Keyboard.height = root.kb-open;
         Keyboard.top-inset = root.safe-top;
@@ -145,17 +151,26 @@ export component AppWindow inherits Window {
     property <bool> pikapta: root.plakci && ((router.page == Page.home && LayoutSlots.ana-govde == 1 && root.width - (root.panel-shown ? root.panel-w : 0px) >= 900px)
         || (router.page == Page.now-playing && LayoutSlots.calan-govde == 1));
     changed pikapta => { Plakci.araclar-acik = false; }
+    property <bool> plakci-calan: router.page == Page.now-playing && LayoutSlots.calan-govde == 1;
+    changed plakci-calan => { if !self.plakci-calan { Plakci.sekme = 0; } }
+    property <int> zarf-sekmesi: root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
+    changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
-    property <length> inset: root.phone || root.plakci ? 0px : Theme.sp-12;
+    property <length> inset: root.phone || root.plakci || Theme.kind == 0 ? 0px : Theme.sp-12;
     // Yüzen parçaların (panel, bildirim) kenar boşluğu.
-    property <length> edge: root.plakci ? Theme.sp-12 : root.inset;
+    property <length> edge: root.plakci || Theme.kind == 0 ? Theme.sp-12 : root.inset;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : Theme.common-bar-h + Theme.bar-gap;
-    property <length> side-w: root.phone ? 0px : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < 880px ? 72px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : Theme.common-bar-h + Theme.bar-gap;
+    property <length> side-w: root.phone ? 0px : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // Yatık raf: ana sayfada raf vardır; dar pencerede sütun yerine açılır panel gelir.
+    property <length> bar-offset: Theme.kind == 0 ? root.side-w : 0px;
+    changed bar-offset => {
+        Settings.tb-offset = self.bar-offset;
+        Settings.titlebar-offset(self.bar-offset);
+    }
     property <bool> rafsiz: router.page == Page.home || router.page == Page.now-playing;
     property <bool> raf-panel: root.plakci && LayoutSlots.kitaplik-sutunu == 1 && !root.rafsiz && root.raf-w == 0px;
     changed raf-panel => { if !self.raf-panel { Plakci.panel-acik = false; } }
@@ -163,9 +178,9 @@ export component AppWindow inherits Window {
         : root.width < 1100px ? 200px : clamp(AppState.sidebar-width - 16px, 200px, 420px);
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
-    property <length> top-y: root.phone ? root.safe-top : root.plakci ? 56px : Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-y: root.phone ? root.safe-top : root.plakci ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
-        ? (AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
+        ? (Theme.kind == 0 && !root.phone ? 48px : AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
     property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
     property <length> content-x: root.phone ? root.safe-left + root.rail-w : root.inset + root.side-w + root.inset;
     property <length> content-right: root.phone ? root.safe-right : root.inset;
@@ -201,6 +216,10 @@ export component AppWindow inherits Window {
     // kendi alanını odaklar, menünün kapanması onu geri almasın. Ara sayfasında odak
     // arama kutusuna, diğer sayfalarda kök kısayol alanına döner.
     function restore-focus() {
+        if SetupState.active {
+            if !root.any-modal { SetupState.focus-tick += 1; }
+            return;
+        }
         if PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || CardSheet.open || root.shortcuts-help-open {
             return;
         }
@@ -247,7 +266,7 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Motion.ambient && Animations.background-ms > 0 && !Theme.light)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Motion.ambient && Animations.background-ms > 0 && !Theme.light)
         // Plakçı: dönen göbek gündüz de saat ister.
         || (root.plak-gorunur && Motion.ambient && !Theme.lite));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
@@ -316,6 +335,9 @@ export component AppWindow inherits Window {
                     HeadphoneState.open = false;
                     return accept;
                 }
+                return reject;
+            }
+            if SetupState.active && !root.any-modal {
                 return reject;
             }
             // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
@@ -421,6 +443,7 @@ export component AppWindow inherits Window {
                 } else if AddSheet.open {
                     AddSheet.close();
                 } else if AudioState.tune-open {
+                    AudioState.tune-esc = true;
                     AudioState.tune-open = false;
                 } else if DevicesState.mig-open {
                     DevicesState.mig-close(false);
@@ -503,6 +526,7 @@ export component AppWindow inherits Window {
                 }
 
                 if AudioState.tune-open {
+                    AudioState.tune-esc = true;
                     AudioState.tune-open = false;
                     return accept;
                 }
@@ -647,21 +671,43 @@ export component AppWindow inherits Window {
             has-image: AppState.has-bg;
         }
 
+        // Mica ve cam yalnız çerçevenin arkasında görünür.
+        if Theme.kind == 0 && !root.phone && !Settings.cover-blur: Rectangle {
+            x: root.content-x;
+            y: 0px;
+            width: root.width - self.x;
+            height: root.height - root.bar-h;
+            background: Theme.bg;
+        }
+
         // Telefon: liste sayfasının kapak rengi durum çubuğunun arkasına uzanır.
         if root.phone && !NowState.fullscreen: Rectangle {
             x: root.content-x;
             y: 0;
             width: root.width - self.x;
             height: root.safe-top;
-            background: DetailState.edge-color;
+            background: Theme.kind == 0 ? Theme.bg : DetailState.edge-color;
             opacity: AppState.page == Page.playlist || AppState.page == Page.album || AppState.page == Page.artist ? 1 : 0;
+            animate opacity { duration: Motion.pages; easing: Motion.ease; }
+        }
+
+        // Klasik geniş ekran "Şimdi çalan": kapak panosu pencerenin tepesinden çalma çubuğuna iner.
+        // Sayfa alanı kırpıldığı için pano burada, sayfanın ve başlık düğmelerinin arkasında.
+        if Theme.kind == 0 && !root.phone && !NowState.fullscreen && AppState.now.has-track && SettingsState.cover-bg != 2: NowWave {
+            vertical: true;
+            x: router.x;
+            y: 0px;
+            width: NowState.lyrics-visible ? NowLayout.cover(router.width, router.height) + 116px : router.width;
+            height: root.height - root.bar-h;
+            opacity: AppState.page == Page.now-playing ? 1 : 0;
+            visible: self.opacity > 0.01;
             animate opacity { duration: Motion.pages; easing: Motion.ease; }
         }
 
         router := Router {
             visible: !NowState.fullscreen;
             x: root.content-x;
-            y: root.top-y;
+            y: root.top-y + (Theme.kind == 0 && !root.phone ? root.together-h : 0px);
             width: root.width - root.content-x - root.content-right - root.panel-slot;
             // Klavye açıkken sayfa alanı klavyenin üstünde biter: alttaki alanlar kaydırılıp görünür olur.
             height: root.top-h - root.kb-extra;
@@ -756,7 +802,7 @@ export component AppWindow inherits Window {
         // Yılın özeti açıkken gizlenir: ilerleme çubuğunun üstüne binerdi.
         if !Settings.titlebar && !root.plakci && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
-            y: root.top-y + 6px;
+            y: Theme.kind == 0 ? 6px : root.top-y + 6px;
             width: nav.width;
             height: nav.height;
             border-radius: Theme.button-radius(self.height);
@@ -769,9 +815,9 @@ export component AppWindow inherits Window {
         if LayoutSlots.kitaplik-sutunu == 0: Sidebar {
             visible: !NowState.fullscreen && !root.phone;
             x: root.inset;
-            y: root.top-y;
+            y: Theme.kind == 0 ? 0px : root.top-y;
             width: root.side-w;
-            height: root.top-h;
+            height: root.top-h + (Theme.kind == 0 ? root.top-y : 0px);
             compact: root.side-w < 100px;
         }
 
@@ -782,16 +828,16 @@ export component AppWindow inherits Window {
             height: root.top-h;
         }
 
-        if !root.phone && LayoutSlots.kitaplik-sutunu == 0 && root.side-w < 100px && AppState.sidebar-tip != "": Rectangle {
+        if !root.phone && LayoutSlots.kitaplik-sutunu == 0 && (Theme.kind == 0 || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
             x: root.content-x;
-            y: AppState.sidebar-tip-y;
-            width: tip-label.preferred-width + 24px;
+            y: min(AppState.sidebar-tip-y, root.height - 36px);
+            width: min(root.width - self.x, tip-label.preferred-width + 24px);
             height: 36px;
             border-radius: Theme.r-card;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             background: Theme.popup;
-            tip-label := Text { text: AppState.sidebar-tip; color: Theme.text; font-size: Theme.fs-13; }
+            tip-label := Text { overflow: elide; text: AppState.sidebar-tip; color: Theme.text; font-size: Theme.fs-13; }
         }
         now-panel := NowPanel {
             x: root.width - root.edge - root.panel-w + (1 - root.panel-t) * (root.panel-w + root.edge + 8px);
@@ -869,10 +915,10 @@ export component AppWindow inherits Window {
         // Birlikte dinle çubuğu: çalar çubuğuyla aynı cam panel dili (GlassPanel, tema boşlukları,
         // yazı ölçekleri). Solda canlı simge, ortada başlık + durum, sağda konuk için ayrılma.
         if root.together-h > 0px: listen_together_bar := GlassPanel {
-            x: root.inset;
-            y: root.height - root.bar-h - root.inset - root.together-h;
-            width: root.width - 2 * root.inset;
-            height: root.together-h - 6px;
+            x: Theme.kind == 0 && !root.phone ? root.content-x : root.inset;
+            y: Theme.kind == 0 && !root.phone ? root.top-y : root.height - root.bar-h - root.inset - root.together-h;
+            width: root.width - self.x - root.inset;
+            height: root.together-h - (Theme.kind == 0 ? 0px : 6px);
             HorizontalLayout {
                 padding-left: Theme.sp-12;
                 padding-right: Theme.sp-12;
@@ -899,7 +945,7 @@ export component AppWindow inherits Window {
                     alignment: center;
                     spacing: 2px;
                     Text {
-                        text: AppState.listen-together;
+                        text: AppState.listen-together + (Theme.kind == 0 && !root.phone ? " · " + AppState.listen-together-status + " " + AppState.listen-together-hint : "");
                         font-family: Theme.font-text;
                         font-size: Theme.fs-13;
                         font-weight: Theme.w-strong;
@@ -908,7 +954,7 @@ export component AppWindow inherits Window {
                         accessible-role: text;
                         accessible-label: self.text;
                     }
-                    if AppState.listen-together-status != "": Text {
+                    if (Theme.kind != 0 || root.phone) && AppState.listen-together-status != "": Text {
                         text: AppState.listen-together-status;
                         font-family: Theme.font-text;
                         font-size: Theme.fs-12;
@@ -917,7 +963,7 @@ export component AppWindow inherits Window {
                         accessible-role: text;
                         accessible-label: self.text;
                     }
-                    if AppState.listen-together-hint != "": Text {
+                    if (Theme.kind != 0 || root.phone) && AppState.listen-together-hint != "": Text {
                         text: AppState.listen-together-hint;
                         font-family: Theme.font-text;
                         font-size: Theme.fs-12;
@@ -971,9 +1017,9 @@ export component AppWindow inherits Window {
             height: root.height - root.safe-top - root.safe-bottom;
         }
         if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 0: PhoneMini {
-            x: root.content-x + 8px;
-            y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
-            width: root.width - root.content-x - root.content-right - 16px;
+            x: root.content-x + (Theme.kind == 0 ? 0px : 8px);
+            y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - (Theme.kind == 0 ? 0px : 4px);
+            width: root.width - root.content-x - root.content-right - (Theme.kind == 0 ? 0px : 16px);
         }
         if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 1: TelGezinme {
             x: 0;
@@ -1113,17 +1159,27 @@ export component AppWindow inherits Window {
             bottom-inset: root.safe-bottom;
         }
 
+        if SetupState.active: SetupFrame {
+            x: root.safe-left;
+            y: 0;
+            width: root.width - root.safe-left - root.safe-right;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: max(root.safe-bottom, root.kb-open);
+            blocked: root.any-modal;
+        }
+
         // Telefon: yeni Android sürümü şeridi (üstte, engellemez).
         PhoneUpdateBanner {
             // Telefon ve tablet/yatay (genişte ortalanır): yalnız Android derlemesinde açık.
-            shown: PhoneUpdate.banner && Phone.enabled && !NowState.fullscreen;
+            shown: PhoneUpdate.banner && Phone.enabled && !NowState.fullscreen && !SetupState.active;
             width: min(root.width - 2 * Theme.sp-12, 520px);
             x: (root.width - self.width) / 2;
             y: root.safe-top + Theme.sp-8;
         }
 
         Toast {
-            x: (root.width - self.width) / 2;
+            x: Theme.kind == 0 && !root.phone ? 16px : (root.width - self.width) / 2;
             y: root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height
                 - Theme.sp-4 - (AppState.toast-shown ? self.height : 0px);
             max-w: root.width - 32px;
@@ -1143,6 +1199,8 @@ export component AppWindow inherits Window {
             changed panel-width => { self.snapshot(); }
             changed panel-height => { self.snapshot(); }
             function snapshot() {
+                menu-exit.origin-x = self.panel-origin-x;
+                menu-exit.origin-y = self.panel-origin-y;
                 menu-exit.panel-x = self.panel-x;
                 menu-exit.panel-y = self.panel-y;
                 menu-exit.panel-width = self.panel-width;
@@ -1253,13 +1311,13 @@ export component AppWindow inherits Window {
         // Yeni sürüm hazır: küçük, kapatılabilir, engellemeyen bildirim (sağ altta).
         UpdateBanner {
             shown: UpdateState.banner && !NowState.fullscreen;
-            width: min(440px, root.width - 2 * root.edge);
-            x: root.width - self.width - root.edge;
-            y: root.height - root.bar-h - root.together-h - root.inset - self.height - Theme.sp-8;
+            width: Theme.kind == 0 && !root.phone ? root.width - root.content-x : min(440px, root.width - 2 * root.edge);
+            x: Theme.kind == 0 && !root.phone ? root.content-x : root.width - self.width - root.edge;
+            y: Theme.kind == 0 && !root.phone ? root.top-y + root.together-h : root.height - root.bar-h - root.together-h - root.inset - self.height - Theme.sp-8;
         }
 
         Toast {
-            x: (root.width - self.width) / 2;
+            x: Theme.kind == 0 && !root.phone ? 16px : (root.width - self.width) / 2;
             // Kart sayfası açıkken telefonda üstte: alttaki eylemleri örtmez.
             y: CardSheet.open && Phone.active ? root.safe-top + Theme.sp-8
                 : root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height - Theme.sp-4;
@@ -1278,11 +1336,16 @@ export component AppWindow inherits Window {
         }
 
         // Kapak uçuşu: kart kapağı, açılan albüm/liste sayfasının başlık kapağına uçar.
-        if Flight.phase == 2: Rectangle {
+        if Flight.phase == 2 || Flight.phase == 4: Rectangle {
             // Katman doğarken 0'dır, ilk karede 1'e akar (Hareket kapalıyken zaten hiç doğmaz).
             property <float> t: 0;
             init => { self.t = 1; }
             animate t { duration: Flight.total; easing: Motion.enter; }
+            // Pencere boyu değişirse konumlar geçersizdir: uçuş temiz biter.
+            property <length> win-w: root.width;
+            property <length> win-h: root.height;
+            changed win-w => { Flight.finish(); }
+            changed win-h => { Flight.finish(); }
             x: Flight.src-x + (Flight.dst-x - Flight.src-x) * self.t;
             y: Flight.src-y + (Flight.dst-y - Flight.src-y) * self.t;
             width: Flight.src-w + (Flight.dst-w - Flight.src-w) * self.t;
@@ -1303,8 +1366,14 @@ export component AppWindow inherits Window {
         }
         // Uçuş bitince (ya da hedef hiç gelmezse) katman kaldırılır; sayfa geçişi olduğu gibi kalır.
         Timer {
-            interval: Flight.total + 60ms;
-            running: Flight.phase == 2;
+            interval: Flight.total + Motion.flight-settle;
+            running: Flight.phase == 2 || Flight.phase == 4;
+            triggered => { Flight.finish(); }
+        }
+        // Geri dönüşte beklenen kart görünmedi: hiçbir şey uçmaz.
+        Timer {
+            interval: max(Motion.frame, Motion.flight-wait);
+            running: Flight.phase == 3;
             triggered => { Flight.finish(); }
         }
         Timer {
@@ -1313,10 +1382,10 @@ export component AppWindow inherits Window {
             triggered => { Flight.finish(); }
         }
 
-        if Settings.titlebar && !NowState.fullscreen: TitleBar {
-            x: 0;
+        if Settings.titlebar && !NowState.fullscreen && !SetupState.active: TitleBar {
+            x: root.bar-offset;
             y: 0;
-            width: root.width;
+            width: root.width - self.x;
             height: root.plakci ? 56px : Settings.tb-h;
         }
 

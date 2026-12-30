@@ -1,6 +1,7 @@
 import { Theme, Motion, Animations } from "../theme.slint";
 import { NowState } from "../state.slint";
 import { Chip } from "../components/page_parts.slint";
+import { LiquidPill } from "../components/liquid.slint";
 import { PillButton } from "../components/buttons.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -318,11 +319,20 @@ export component ChordsView inherits Rectangle {
 
             HorizontalLayout {
                 alignment: center;
-                spacing: Theme.sp-8;
-                for p[i] in [@tr("Gitar"), @tr("Ukulele"), @tr("Piyano")]: Chip {
-                    text: p;
-                    selected: NowState.chord-instrument == i;
-                    clicked => { NowState.set-instrument(i); }
+                Rectangle {
+                    instrument-pill := LiquidPill { }
+                    HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        for p[i] in [@tr("Gitar"), @tr("Ukulele"), @tr("Piyano")]: Chip {
+                            text: p;
+                            selected: NowState.chord-instrument == i;
+                            liquid: true;
+                            glide: instrument-pill.stage;
+                            lens: instrument-pill.lens;
+                            place(s, x, y, w, h) => { instrument-pill.place(s, x, y, w, h); }
+                            clicked => { NowState.set-instrument(i); }
+                        }
+                    }
                 }
             }
 
@@ -412,11 +422,21 @@ export component ChordsView inherits Rectangle {
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
-                for c in [0, 1, 2, 3, 4, 5, 6, 7]: Chip {
-                    text: c == 0 ? @tr("Yok") : "" + c;
-                    accessible-label: c == 0 ? @tr("Kapo yok") : @tr("Kapo {0}. perde", c);
-                    selected: NowState.chord-capo == c;
-                    clicked => { NowState.set-capo(c); }
+                Rectangle {
+                    capo-pill := LiquidPill { }
+                    HorizontalLayout {
+                        spacing: Theme.sp-4;
+                        for c in [0, 1, 2, 3, 4, 5, 6, 7]: Chip {
+                            text: c == 0 ? @tr("Yok") : "" + c;
+                            accessible-label: c == 0 ? @tr("Kapo yok") : @tr("Kapo {0}. perde", c);
+                            selected: NowState.chord-capo == c;
+                            liquid: true;
+                            glide: capo-pill.stage;
+                            lens: capo-pill.lens;
+                            place(s, x, y, w, h) => { capo-pill.place(s, x, y, w, h); }
+                            clicked => { NowState.set-capo(c); }
+                        }
+                    }
                 }
             }
             if NowState.chord-instrument == 0 && root.width < 480px: HorizontalLayout {

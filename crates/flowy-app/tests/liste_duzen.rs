@@ -73,6 +73,9 @@ fn header_rows_flow_by_measured_width() {
     ui.show().expect("göster");
     ui.global::<Settings>().set_motion_level(0);
 
+    // Ortak liste başlığı (çipler, akan düğmeler): Klasik ve Plakçı'nın kendi başlığı var,
+    // bu yüzden üçüncü temada koşar. Klasik listesi `plakci_shots` içinde sınanır.
+    ui.global::<Theme>().set_kind(2);
     let d = ui.global::<DetailState>();
     d.set_kind("playlist".into());
     d.set_status(1);

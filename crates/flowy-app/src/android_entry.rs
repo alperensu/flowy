@@ -513,7 +513,7 @@ fn start_core_inner(
                     return false;
                 }
             };
-            let meta = match Meta::start(yt.clone()) {
+            let mut meta = match Meta::start(yt.clone()) {
                 Ok(m) => m,
                 Err(e) => {
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
@@ -571,6 +571,7 @@ fn start_core_inner(
                     store_for_core,
                 ),
             };
+            meta.start_lists(&store, handle.clone());
             let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
             handle.send(AppCommand::SetVolume(volume));
@@ -751,6 +752,9 @@ pub fn run(paths: AndroidPaths) {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
+    if !store_error {
+        crate::setup::install(&ui, &store, &store_tx);
+    }
     if let Some(dir) = dirs.db.parent() {
         with_pages(|p| p.set_data_dir(dir.to_path_buf()));
     }

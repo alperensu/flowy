@@ -26,6 +26,10 @@ export component PopupExit inherits Rectangle {
     in property <length> panel-y;
     in property <length> panel-width;
     in property <length> panel-height;
+    // Kapanışın çekildiği nokta (panel içinde); varsayılan orta. Menüler açıldıkları düğmeye ya
+    // da sağ tık noktasına doğru kapanır.
+    in property <length> origin-x: self.panel-width / 2;
+    in property <length> origin-y: self.panel-height / 2;
     property <length> last-x;
     property <length> last-y;
     property <length> last-width;
@@ -40,8 +44,10 @@ export component PopupExit inherits Rectangle {
     accessible-role: none;
     width: root.last-width;
     height: root.last-height * (Animations.jelly ? 1 - 0.65 * root.closing : 1);
-    x: root.last-x;
-    y: root.last-y + (root.last-height - root.height) / 2;
+    property <float> anchor-x: root.last-width > 0px ? clamp(root.origin-x / root.last-width, 0, 1) : 0.5;
+    property <float> anchor-y: root.last-height > 0px ? clamp(root.origin-y / root.last-height, 0, 1) : 0.5;
+    x: root.last-x + (Animations.jelly ? root.last-width * (root.anchor-x - 0.5) * 0.15 * root.closing : 0px);
+    y: root.last-y + (root.last-height - root.height) * root.anchor-y;
     transform-scale: Animations.jelly ? 1 - 0.15 * root.closing : 1;
     opacity: (1 - root.closing) * 0.72;
     border-radius: Theme.r-panel;

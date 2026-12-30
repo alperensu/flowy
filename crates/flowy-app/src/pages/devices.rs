@@ -330,6 +330,38 @@ fn post_ctl(f: impl FnOnce(&mut DevCtl) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with_ctl(f));
 }
 
+/// Kurulumda paylaşım ancak kullanıcı düğmeye basarsa açılır. İşlem sürerken
+/// adımdan çıkılırsa geç gelen sonuç eşleşme kodu üretemez.
+pub(crate) fn setup_pairing(ui: &AppWindow) {
+    let setup = ui.global::<crate::SetupState>();
+    if !setup.get_active() || setup.get_step() != 5 {
+        return;
+    }
+    with_ctl(|c| {
+        if c.busy {
+            return;
+        }
+        if c.running.is_some() {
+            c.open_pairing();
+        } else {
+            c.set_share(true);
+            setup.set_pairing(c.busy);
+        }
+    });
+}
+
+pub(crate) fn leave_setup_pairing() {
+    with_ctl(|c| {
+        let Some(ui) = c.ui() else { return };
+        let setup = ui.global::<crate::SetupState>();
+        setup.set_pairing(false);
+        c.close_pairing();
+        if ui.global::<DevicesState>().get_connect_state() == 1 {
+            c.cancel_connect();
+        }
+    });
+}
+
 /// Arayüzü bağlar. `data_dir`: uygulama veri klasörü.
 pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     // Yeni arayüz (Android'de etkinlik yeniden oluştu): LAN hizmeti süreç başına TEK'tir ve
@@ -1392,6 +1424,15 @@ impl DevCtl {
     fn share_enabled(&mut self, ticket: u64, res: Result<SocketAddr, String>) {
         if self.service.as_ref().is_some_and(|s| s.is_current(ticket)) {
             self.share_started(res);
+            if let Some(ui) = self.ui() {
+                let setup = ui.global::<crate::SetupState>();
+                if setup.get_pairing() {
+                    setup.set_pairing(false);
+                    if setup.get_active() && setup.get_step() == 5 && self.running.is_some() {
+                        self.open_pairing();
+                    }
+                }
+            }
         } else {
             self.reconcile(ticket);
         }
@@ -2559,9 +2600,23 @@ impl DevCtl {
             hint: t("Diğer bilgisayardaki eşleşme karekodunu çerçevenin içine al.").to_string(),
             cancel: t("Vazgeç").to_string(),
         };
+        let setup = ui.global::<crate::SetupState>();
+        let in_setup = setup.get_active();
         let opened = scanner.scan(
             &labels,
-            Box::new(|outcome| post_ctl(move |c| c.scanned(outcome))),
+            Box::new(move |outcome| {
+                post_ctl(move |c| {
+                    if in_setup
+                        && !c.ui().is_some_and(|ui| {
+                            let setup = ui.global::<crate::SetupState>();
+                            setup.get_active() && setup.get_step() == 5
+                        })
+                    {
+                        return;
+                    }
+                    c.scanned(outcome);
+                })
+            }),
         );
         if opened {
             self.set_connect(0, "");

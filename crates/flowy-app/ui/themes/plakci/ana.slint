@@ -134,7 +134,17 @@ export component PlakciAna inherits Rectangle {
         width: root.alan-w + 14px;
         height: root.alan-h;
     }
-    if !root.secici && (HomeState.status == 0 || HomeState.shelves.length > 0): Sandik {
+    property <bool> az-gecmis: HomeState.automatic-hint != "" && root.bolme == 0;
+    if !root.secici && root.az-gecmis: Text {
+        x: root.yan;
+        y: 70px;
+        width: root.alan-w;
+        text: HomeState.automatic-hint;
+        font-size: Theme.fs-15;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    if !root.secici && !root.az-gecmis && (HomeState.status == 0 || HomeState.shelves.length > 0): Sandik {
         x: root.yan - 14px;
         y: 46px;
         width: root.alan-w + 14px;
@@ -159,7 +169,7 @@ export component PlakciAna inherits Rectangle {
     }
 
     // "Hepsini göster": bölmenin bütün plakları ortak kapak ızgarasında.
-    if Plakci.hepsi && HomeState.shelves.length > 0: Rectangle {
+    if Plakci.hepsi && HomeState.shelves.length > 0 && !root.az-gecmis: Rectangle {
         background: Theme.bg;
         TouchArea { }
         VerticalLayout {

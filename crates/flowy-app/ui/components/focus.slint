@@ -52,12 +52,12 @@ export component KeyFocus inherits FocusScope {
     }
 
     Rectangle {
-        x: -2px;
-        y: -2px;
-        width: root.width + 4px;
-        height: root.height + 4px;
+        x: Theme.kind == 0 ? -4px : -2px;
+        y: Theme.kind == 0 ? -4px : -2px;
+        width: root.width + (Theme.kind == 0 ? 8px : 4px);
+        height: root.height + (Theme.kind == 0 ? 8px : 4px);
         border-width: 2px;
-        border-color: Theme.accent-label;
+        border-color: Theme.kind == 0 ? Theme.text : Theme.accent-label;
         border-radius: root.radius + 2px;
         opacity: root.has-focus ? 1 : 0;
         visible: self.opacity > 0.01;

@@ -48,6 +48,7 @@ pub mod reports;
 pub mod restart;
 mod selection;
 pub mod session_cover;
+pub mod setup;
 #[cfg(feature = "theme-preview")]
 mod theme_fonts;
 pub mod titlebar;
@@ -178,6 +179,7 @@ pub mod keys {
         COVER_ROUND,
         SIDEBAR_ARTISTS,
         SHOW_SMART_PLAYLISTS,
+        flowy_core::LISTS_ENABLED_KEY,
         LOCAL_WATCH,
         SPOTIFY_LISTENERS,
         TRACK_RATINGS,

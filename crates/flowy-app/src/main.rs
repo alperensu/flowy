@@ -455,7 +455,7 @@ fn start_core(
                 }
             };
             // Sayfalar sağlayıcıyı ses aygıtından bağımsız kullanır.
-            let meta = match Meta::start(yt.clone()) {
+            let mut meta = match Meta::start(yt.clone()) {
                 Ok(m) => m,
                 Err(e) => {
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
@@ -510,6 +510,7 @@ fn start_core(
                     store_for_core,
                 ),
             };
+            meta.start_lists(&store, handle.clone());
             let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
             let demo = demo_query();
@@ -539,7 +540,11 @@ fn start_core(
             }));
             {
                 let h2 = handle.clone();
-                post_pages(move |p| p.set_handle(h2));
+                let lists = meta.lists.clone();
+                post_pages(move |p| {
+                    p.set_lists(lists);
+                    p.set_handle(h2);
+                });
                 let handle = handle.clone();
                 post(move |sh| {
                     #[cfg(windows)]
@@ -1000,7 +1005,22 @@ fn register_discord_launch(store: &Store) {
     flowy_app::connections::set_discord_launch_sync(apply_discord_launch);
 }
 
+/// Deneme derlemesi kendi klasöründe çalışır: `%LOCALAPPDATA%\Flowy Deneme`. Kurulu Flowy'nin
+/// kitaplığı, ayarları ve güncelleme klasörü açılmaz.
+fn use_trial_dir() {
+    if option_env!("FLOWY_DENEME").is_none() || std::env::var_os("FLOWY_DATA_DIR").is_some() {
+        return;
+    }
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Flowy Deneme");
+    // SAFETY: `main`in ilk işi; henüz başka iş parçacığı yok.
+    unsafe { std::env::set_var("FLOWY_DATA_DIR", dir) };
+}
+
 fn main() {
+    use_trial_dir();
     #[cfg(windows)]
     harden_dll_search();
     // Giriş penceresi (ayrı süreç) günlük, çökme raporu, tek örnek kilidi ve veritabanından
@@ -1204,6 +1224,9 @@ fn main() {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
+    if !store_error {
+        flowy_app::setup::install(&ui, &store, &store_tx);
+    }
     flowy_app::listen_together::install(&ui, activate_window);
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();

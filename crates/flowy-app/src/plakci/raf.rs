@@ -182,7 +182,7 @@ fn suzgecten_gecer(it: &SidebarItem, suzgec: i32) -> bool {
     match suzgec {
         1 => matches!(
             it.kind.as_str(),
-            "playlist" | "rplaylist" | "liked" | "smart"
+            "playlist" | "rplaylist" | "liked" | "smart" | "automatic"
         ),
         2 => it.kind == "artist",
         3 => it.kind == "album",

@@ -228,10 +228,89 @@ fn an_ordinary_scroll_and_a_mid_list_pull_do_not_open_the_search() {
     assert_eq!(r.first(), seen);
 }
 
+type Case<'a> = (&'a str, bool, bool, bool, &'a str, &'a [&'a str]);
+
+/// Klasik'te çip şeridinden kalkan her işlev sıralamanın yanında ya da "⋯" menüsündedir.
+#[test]
+fn klasik_keeps_every_removed_chip_in_the_icons_or_the_menu() {
+    let r = rig(20);
+    let d = r.ui.global::<DetailState>();
+    let sheet = r.ui.global::<crate::OptionSheet>();
+    d.set_status(1);
+    // tür, yerel, düzenlenebilir, radyo, seçim sayfasının sahibi, beklenen satırlar
+    let cases: [Case; 4] = [
+        (
+            "locallib",
+            false,
+            false,
+            false,
+            "local-files",
+            &["Klasör ekle", "Yeniden tara"],
+        ),
+        (
+            "playlist",
+            true,
+            false,
+            false,
+            "classic-list",
+            &[
+                "Ekle",
+                "Düzenle",
+                "Yeniden adlandır",
+                "Yinelenenleri bul",
+                "Listeyi zenginleştir",
+                "Çalma listesini dışa aktar",
+            ],
+        ),
+        (
+            "lanhost",
+            false,
+            true,
+            false,
+            "classic-edit",
+            &["Ekle", "Yeniden adlandır"],
+        ),
+        (
+            "artist",
+            false,
+            false,
+            true,
+            "classic-radio",
+            &["Sanatçı radyosu"],
+        ),
+    ];
+    for (kind, local, edit, radio, owner, items) in cases {
+        d.set_kind(kind.into());
+        d.set_local(local);
+        d.set_account_edit(edit);
+        d.set_songs_edit(edit);
+        d.set_can_radio(radio);
+        r.settle();
+        assert!(button(&r, "Listede ara").is_some(), "{kind}: arama");
+        assert_eq!(
+            button(&r, "Düzenle").is_some(),
+            local || edit,
+            "{kind}: kalem"
+        );
+        tap(&r, &chip(&r, "Diğer seçenekler"));
+        assert_eq!(sheet.get_owner(), owner, "{kind}");
+        for item in items {
+            assert!(
+                sheet.get_options().iter().any(|o| o.as_str() == *item),
+                "{kind}: {item}"
+            );
+        }
+        sheet.set_open(false);
+        r.settle();
+    }
+}
+
 /// Yerel listenin çip şeridi: yana kayar, sayfayı kaydırmaz, aramayı açmaz ve yerinde kalır.
 #[test]
 fn swiping_the_chips_moves_only_the_chips() {
     let mut r = rig(120);
+    // Çip şeridi Klasik dışındaki temalardadır.
+    r.ui.global::<crate::Theme>().set_kind(1);
     let d = r.ui.global::<DetailState>();
     d.set_local(true);
     r.settle();
@@ -285,6 +364,8 @@ fn every_kind_of_list_shows_only_the_chips_that_work_there() {
     const EDIT: &str = "Düzenle";
     const SEARCH: &str = "Listede ara";
     let r = rig(3);
+    // Çip şeridi Klasik dışındaki temalardadır; Klasik'in yerleri aşağıda ayrıca sınanır.
+    r.ui.global::<crate::Theme>().set_kind(1);
     // Bütün çipler görünsün diye geniş (dikey) pencere.
     r.ui.window().set_size(LogicalSize::new(1400.0, 1900.0));
     let d = r.ui.global::<DetailState>();
@@ -436,17 +517,38 @@ fn the_header_actions_are_reachable_at_the_top_and_after_scrolling() {
     for label in ["Karıştırarak çal", "İndir", "Sabitle"] {
         tap(&r, &chip(&r, label));
     }
+    // Klasik'te "⋯" önce listenin işlerini açar; sayfa menüsü son satırdadır.
+    let page_menu = |r: &Rig| {
+        let sheet = r.ui.global::<crate::OptionSheet>();
+        assert_eq!(sheet.get_owner(), "classic-list");
+        r.settle();
+        let row = ElementQuery::from_root(&r.ui)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Checkbox)
+            .match_accessible_label("Diğer seçenekler")
+            .find_all()
+            .into_iter()
+            .next()
+            .expect("seçim satırı yok");
+        tap(r, &row);
+        r.settle();
+        assert!(!sheet.get_open(), "seçim sayfası kapanmadı");
+    };
     tap(&r, &chip(&r, "Diğer seçenekler"));
+    page_menu(&r);
     let play = |r: &Rig| {
         ElementQuery::from_root(&r.ui)
             .match_descendants()
             .match_accessible_role(AccessibleRole::Button)
-            .match_accessible_label("Oynat")
+            .match_predicate(|h: &ElementHandle| {
+                h.accessible_label()
+                    .is_some_and(|l| l == "Çal" || l == "Oynat")
+            })
             .find_all()
             .into_iter()
-            // Sayfanınkiler: 56 px (başlık) ve 40 px (üst çubuk).
+            // Sayfanınkiler: 48 px (başlıktaki "Çal") ve 40 px (üst çubuk).
             .filter(|h| h.accessible_enabled() == Some(true) && h.absolute_position().y < 700.0)
-            .filter(|h| [56.0, 40.0].contains(&h.size().width))
+            .filter(|h| [48.0, 40.0].contains(&h.size().height))
             .fold(Vec::<ElementHandle>::new(), |mut v, h| {
                 if v.iter()
                     .all(|o| o.absolute_position() != h.absolute_position())
@@ -477,6 +579,7 @@ fn the_header_actions_are_reachable_at_the_top_and_after_scrolling() {
         .find(|h| h.size().width == 44.0)
         .expect("üst çubukta menü yok");
     tap(&r, &menu);
+    page_menu(&r);
     assert_eq!(
         *seen.borrow(),
         ["karıştır", "indir", "sabitle", "menü", "çal", "çal", "menü"]
@@ -664,7 +767,8 @@ fn the_edit_mode_drags_by_the_handle_removes_by_the_minus_and_keeps_its_place() 
 
     // Tutamaç: 1. satır iki satır aşağı. Liste kaymaz.
     let from = center(&grip(&r, "Şarkı 001"));
-    drag(&r, from, (from.0, from.1 + 2.0 * 68.0 + 4.0));
+    let pitch = center(&grip(&r, "Şarkı 002")).1 - from.1;
+    drag(&r, from, (from.0, from.1 + 2.0 * pitch + 4.0));
     assert_eq!(*calls.borrow(), ["tut 1", "bırak 4"]);
     assert_eq!(r.first(), seen, "sürüklerken liste kaydı");
     assert!(!open(&r));

@@ -76,7 +76,7 @@ export component PlakciBaslik inherits Rectangle {
     property <bool> none: DetailState.kind == "locallib" && DetailState.tracks.length == 0;
     property <bool> calan: DetailState.source-active && AppState.now.playing;
     property <bool> has-export: AppState.page == Page.playlist && DetailState.kind != "locallib" && DetailState.kind != "lanhost" && !Phone.enabled;
-    property <bool> has-more: DetailState.local || DetailState.account-edit;
+    property <bool> has-more: DetailState.local || DetailState.account-edit || DetailState.kind == "automatic";
     property <image> kapak: DetailState.has-art ? DetailState.art : @image-url("");
     init => { Plakci.gobek-iste(root.kapak, true); }
     changed kapak => { Plakci.gobek-iste(root.kapak, true); }
@@ -164,6 +164,12 @@ export component PlakciBaslik inherits Rectangle {
             font-size: Theme.fs-15;
             color: Theme.text-2;
             overflow: elide;
+        }
+        if DetailState.automatic-status != "": Text {
+            text: DetailState.automatic-status;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
         }
         if DetailState.taste-off: ZevkNotu { }
         Rectangle { height: 14px; }
@@ -312,6 +318,12 @@ export component PlakciTelBaslik inherits Rectangle {
             overflow: elide;
             height: min(self.preferred-height, self.font-size * 2.8);
         }
+        if DetailState.automatic-status != "": Text {
+            text: DetailState.automatic-status;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
         if DetailState.taste-off: ZevkNotu { }
     }
     if root.has-actions: Rectangle {
@@ -325,6 +337,12 @@ export component PlakciTelBaslik inherits Rectangle {
             height: 48px;
             width: min(self.preferred-width, parent.width - 138px);
             if DetailState.dl-visible: IndirDugme { }
+            if DetailState.kind == "automatic": IconButton {
+                size: 48px;
+                icon: @image-url("../../icons/ellipsis.svg");
+                label: @tr("Diğer seçenekler");
+                clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
             if DetailState.can-pin: SabitleDugme { }
             // İniyor, duraklatıldı, hata: durum yazıyla da söylenir.
             if DetailState.dl-visible && (DetailState.dl-state == 1 || DetailState.dl-state >= 3): Text {

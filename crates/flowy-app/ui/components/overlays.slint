@@ -190,7 +190,6 @@ component MenuItemRow inherits Rectangle {
 
 // Menü paneli: başlık, giriş satırları, gruplar arasında ayırıcı. Uzun listede kayar.
 component MenuPanel inherits JellyPopup {
-    immediate: !Phone.active;
     in property <[MenuEntry]> entries;
     in property <string> group: "menu";
     in property <string> title;
@@ -471,6 +470,10 @@ export component ContextMenu inherits Rectangle {
         MenuState.open-sub(i);
     }
 
+    // Kapanış izi için: açılış noktası, panel içinde.
+    out property <length> panel-origin-x: main.origin-x;
+    out property <length> panel-origin-y: main.origin-y;
+
     main := MenuPanel {
         visible: !Phone.active;
         x: root.px + self.offset-x;
@@ -511,8 +514,12 @@ export component ContextMenu inherits Rectangle {
     }
 
     if !Phone.active && MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search): sub := MenuPanel {
-        x: root.sub-left ? root.px - root.sub-w + 4px : root.px + root.w - 4px;
-        y: max(root.margin + root.top-inset, min(MenuState.sub-y - 6px, root.height - root.bottom-inset - self.height - root.margin));
+        x: (root.sub-left ? root.px - root.sub-w + 4px : root.px + root.w - 4px) + self.offset-x;
+        property <length> rest-y: max(root.margin + root.top-inset, min(MenuState.sub-y - 6px, root.height - root.bottom-inset - self.height - root.margin));
+        y: self.rest-y + self.offset-y;
+        // Açan satırın yanından büyür.
+        origin-x: root.sub-left ? self.width : 0px;
+        origin-y: MenuState.sub-y - self.rest-y + 16px;
         width: root.sub-w;
         bound: root.height;
         entries: MenuState.sub-entries;

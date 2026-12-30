@@ -1,104 +1,175 @@
 import { Theme, Motion, Animations } from "../theme.slint";
 
-// Tek seçimli gruplar için akışkan seçim zemini: seçim değişince ön kenar önce hareket eder,
-// arka kenar daha yavaş izler ve hedefe oturur. İlk açılışta ya da yerleşim değişimlerinde
-// (pencere boyu, dil, kaydırma, yazı ölçeği) hareket etmez, anında yerine oturur.
+// Tek seçimli gruplar için akışkan seçim zemini. Durağanken hiçbir şey çizmez: seçili öğe
+// zeminini kendisi boyar. Seçim değişince öğeler eski ve yeni dikdörtgeni bildirir (`place`),
+// hap eskiden yeniye gider: öndeki kenar önce hareket eder, arkadaki izler. `moving` sürerken
+// öğe kendi seçili zeminini gizler. İlk çizim ve yerleşim değişimi (pencere, dil, kaydırma)
+// seçim değişikliği olmadığı için hareket ettirmez.
+//
+// Bileşen grubun üstünü kaplayan saydam bir katmandır (yerleşim içine konmaz, öğelerden önce
+// yazılır); öğeler pencere koordinatı verir.
+//
+// Ters renkli çiplerde etiket iki kopyadır: alttaki her zaman normal renkte, üstteki seçili
+// renkte ve hapın o anki dikdörtgenine (`lens`) kırpılır. Hap etiketin yarısını örtüyorsa
+// yarısı seçili renktedir; hiçbir karede okunmaz olmaz.
+export struct Lens { x: length, y: length, w: length, h: length }
+
 export component LiquidPill inherits Rectangle {
-    // Etkin seçimin anahtarı (-1: seçili öğe yok, hap gizlenir).
-    in property <int> selected: -1;
-    // Dikey grup (kenar çubuğu, ayarlar menüsü, yatay telefon rayı) için true.
-    in property <bool> vertical: false;
-    // Grubun kendi hareket süresi (0ms ise tüm geçişler anında).
-    in property <duration> span: Motion.pages;
-    // Köşe yarıçapı ve dolgu rengi (çağıran temadan verir).
-    in property <length> radius: Theme.chip-radius(self.height);
-    in property <color> fill: Theme.text;
-    // Hareket kapalıyken de görünür olsun mu (telefon alt gezinme gibi normalde zeminsiz gruplar
-    // için false verilebilir).
-    in property <bool> show-when-static: true;
+    in property <duration> span: Motion.controls;
+    in property <brush> fill: Theme.text;
+    // Eksi ise çip köşesi.
+    in property <length> radius: -1px;
+    // Durağanda seçili zemini olmayan gruplar (telefon gezinmesi): sonda solarak kaybolur.
+    in property <bool> fade;
+    // Kenar çubuğu: soldaki vurgu çubuğu da hapla birlikte gider.
+    in property <bool> bar;
+    // Yaylı varış (taşma): yalnız yarı saydam haplar. Ters renkli hap taşarsa grup dışındaki bir
+    // yazının üstüne biner ve onu okunmaz yapar.
+    in property <bool> springy;
+    // Satıra sarılan gruplar: başka satıra hap yol almaz; eskisi daralıp söner, yenisi büyür.
+    in property <bool> wraps;
+    out property <bool> moving: root.phase > 0;
+    // Öğelere verilir (`glide`): 2 olunca seçili öğe yerini yeniden bildirir. Seçimle birlikte
+    // görünen ya da kaybolan komşular yerleşime bir kare sonra girer.
+    out property <int> stage: root.phase;
+    out property <length> pill-x: pill.x;
+    out property <length> pill-y: pill.y;
+    out property <length> pill-width: pill.width;
+    out property <length> pill-height: pill.height;
+    // Pencere koordinatı; yanlardan 1 px içeride (yuvarlak ucun dışında harf boyanmasın).
+    out property <Lens> lens: {
+        x: pill.absolute-position.x + 1px,
+        y: pill.absolute-position.y,
+        w: max(0px, pill.width - 2px),
+        h: pill.height,
+    };
 
-    // Seçili öğe en az bir kez geçerli boyut bildirdiyse true (öğeler kendi zeminini buna göre gizler).
-    out property <bool> ready: root.has-rect && root.selected >= 0 && (root.show-when-static || root.span > 0ms);
-    out property <bool> animating: root.moving;
-    out property <length> target-x: root.tx;
-    out property <length> target-y: root.ty;
-    out property <length> target-w: root.tw;
-    out property <length> target-h: root.th;
+    // 0 boşta, 1 eski yerde (tek kare), 2 yeni yere gidiyor. Satır değişiminde (`hop`):
+    // 2 eski yerde daralır, 3 yeni yere sıçrar (tek kare), 4 büyür.
+    property <int> phase;
+    property <bool> has-from;
+    property <bool> has-to;
+    property <bool> right: true;
+    property <bool> down: true;
+    // Uzak atlamalarda taşma yok: yaylanma yolla büyür ve grubun dışına çıkar.
+    property <bool> far-x;
+    property <bool> far-y;
+    property <bool> hop;
+    property <length> from-l;
+    property <length> from-t;
+    property <length> from-r;
+    property <length> from-b;
+    property <length> to-l;
+    property <length> to-t;
+    property <length> to-r;
+    property <length> to-b;
 
-    property <bool> has-rect: false;
-    property <int> shown-idx: -1;
-    property <bool> moving: false;
-    // true: ileri (x ya da y artıyor) → uzak kenar önde gider, yakın kenar izler.
-    property <bool> forward: true;
-    property <length> last-axis: 0px;
-    property <length> tx: 0px;
-    property <length> ty: 0px;
-    property <length> tw: 0px;
-    property <length> th: 0px;
+    property <duration> lead: root.hop ? (root.phase == 2 || root.phase == 4 ? root.span / 2 : 0ms)
+        : root.phase == 2 ? Motion.liquid-lead(root.span) : 0ms;
+    property <duration> trail: root.hop ? root.lead : root.phase == 2 ? Motion.liquid-trail(root.span) : 0ms;
+    property <length> edge-l: root.phase == 1 ? root.from-l
+        : root.hop && root.phase == 2 ? (root.from-l + root.from-r) / 2
+        : root.hop && root.phase == 3 ? (root.to-l + root.to-r) / 2 : root.to-l;
+    property <length> edge-r: root.phase == 1 ? root.from-r
+        : root.hop && root.phase == 2 ? (root.from-l + root.from-r) / 2
+        : root.hop && root.phase == 3 ? (root.to-l + root.to-r) / 2 : root.to-r;
+    property <length> edge-t: root.phase == 1 || (root.hop && root.phase == 2) ? root.from-t : root.to-t;
+    property <length> edge-b: root.phase == 1 || (root.hop && root.phase == 2) ? root.from-b : root.to-b;
+    animate edge-l { duration: root.right ? root.trail : root.lead; easing: root.right || root.far-x || !root.springy ? Motion.ease : Motion.spring; }
+    animate edge-r { duration: root.right ? root.lead : root.trail; easing: !root.right || root.far-x || !root.springy ? Motion.ease : Motion.spring; }
+    animate edge-t { duration: root.hop ? 0ms : root.down ? root.trail : root.lead; easing: root.down || root.far-y || !root.springy ? Motion.ease : Motion.spring; }
+    animate edge-b { duration: root.hop ? 0ms : root.down ? root.lead : root.trail; easing: !root.down || root.far-y || !root.springy ? Motion.ease : Motion.spring; }
+    // Dikey gruplarda uzak atlama uzun bir blok olmasın: hap en çok 1,4 satır boyundadır,
+    // arkadaki kenar öndekine yapışık gelir.
+    property <length> cap: 1.4 * max(root.to-b - root.to-t, root.from-b - root.from-t);
+    property <length> top: min(root.edge-t, root.edge-b);
+    property <length> bottom: max(root.edge-t, root.edge-b);
 
-    // Ön kenar kısa sürede yaylanarak gider; arka kenar taşmadan izler (hap hiç ters dönmez).
-    property <length> edge-start: root.vertical ? root.ty : root.tx;
-    property <length> edge-end: root.vertical ? root.ty + root.th : root.tx + root.tw;
-    animate edge-start {
-        duration: !root.moving || root.span == 0ms || Animations.level == 0 ? 0ms
-            : root.forward ? Motion.liquid-trail(root.span) : Motion.liquid-lead(root.span);
-        easing: root.forward ? Motion.ease : Motion.spring;
-    }
-    animate edge-end {
-        duration: !root.moving || root.span == 0ms || Animations.level == 0 ? 0ms
-            : root.forward ? Motion.liquid-lead(root.span) : Motion.liquid-trail(root.span);
-        easing: root.forward ? Motion.spring : Motion.ease;
-    }
-
-    // Seçim değişiminde öğe kendi ebeveyn koordinatını bildirir.
-    public function report(idx: int, gx: length, gy: length, gw: length, gh: length) {
-        if idx != root.selected || gw <= 0px || gh <= 0px {
+    // `selected` false: seçimi yitiren öğe (çıkış yeri); true: seçilen öğe (varış yeri).
+    public function place(selected: bool, ax: length, ay: length, w: length, h: length) {
+        if root.span == 0ms || Animations.level == 0 || w <= 0px || h <= 0px {
             return;
         }
-        let axis = root.vertical ? gy : gx;
-        let selection-changed = root.has-rect && root.shown-idx >= 0 && root.shown-idx != idx;
-        if selection-changed && root.span > 0ms && Animations.level > 0 {
-            root.forward = axis >= root.last-axis;
-            root.moving = true;
-            settle.restart();
-        } else if !selection-changed && !root.moving {
-            // İlk çizim veya yerleşim değişimi: anında otur.
-            root.moving = false;
+        let l = ax - root.absolute-position.x;
+        let t = ay - root.absolute-position.y;
+        if selected {
+            // Yerini yeniden bildiren aynı öğe yönü değiştirmez.
+            if root.phase < 2 || abs(l - root.to-l) > w / 2 || abs(t - root.to-t) > h / 2 {
+                root.right = l + w / 2 >= (root.from-l + root.from-r) / 2;
+                root.down = t + h / 2 >= (root.from-t + root.from-b) / 2;
+            }
+            root.to-l = l;
+            root.to-t = t;
+            root.to-r = l + w;
+            root.to-b = t + h;
+            root.has-to = true;
+            if root.phase >= 2 {
+                settle.restart();
+            }
+        } else if root.phase == 0 {
+            root.from-l = l;
+            root.from-t = t;
+            root.from-r = l + w;
+            root.from-b = t + h;
+            root.has-from = true;
+            // Varış önce bildirildiyse yön burada belli olur.
+            if root.has-to {
+                root.right = root.to-l + root.to-r >= root.from-l + root.from-r;
+                root.down = root.to-t + root.to-b >= root.from-t + root.from-b;
+            }
         }
-        root.shown-idx = idx;
-        root.last-axis = axis;
-        root.has-rect = true;
-        root.tx = gx;
-        root.ty = gy;
-        root.tw = gw;
-        root.th = gh;
+        if root.has-from && root.has-to {
+            root.far-x = abs(root.to-l + root.to-r - root.from-l - root.from-r) > 4 * (root.to-r - root.to-l);
+            root.far-y = abs(root.to-t + root.to-b - root.from-t - root.from-b) > 4 * (root.to-b - root.to-t);
+        }
+        if root.phase == 0 && root.has-from && root.has-to {
+            root.hop = root.wraps && abs(root.to-t - root.from-t) > (root.to-b - root.to-t) / 2;
+            root.phase = 1;
+        }
     }
 
-    changed selected => {
-        if root.selected < 0 {
-            root.moving = false;
-            root.shown-idx = -1;
-            root.has-rect = false;
-        }
-    }
-    changed vertical => {
-        // Yön değişiminde (telefon döndürme) kayma oynatılmaz.
-        root.moving = false;
-        root.has-rect = false;
-    }
-
+    // Yalnız bir geçiş sırasında işler; eşi gelmeyen bildirim bir karede unutulur.
     settle := Timer {
-        interval: max(Motion.frame, Motion.liquid-settle(root.span));
-        running: root.moving && root.span > 0ms && Animations.level > 0;
-        triggered => { root.moving = false; }
+        interval: root.hop && (root.phase == 2 || root.phase == 4) ? root.span / 2 + Motion.frame
+            : root.phase == 2 ? Motion.liquid-settle(root.span) : Motion.frame;
+        running: root.phase > 0 || root.has-from || root.has-to;
+        triggered => {
+            if root.phase == 1 {
+                // Çıkış kenarları okunmuş olmalı: animasyon bu değerlerden başlar.
+                let seen = root.edge-l + root.edge-r + root.edge-t + root.edge-b;
+                root.phase = 2;
+            } else if root.hop && root.phase == 2 {
+                root.phase = 3;
+            } else if root.phase == 3 {
+                // Yeni yerdeki sıfır genişlik okunmalı: büyüme buradan başlar.
+                let seen = root.edge-l + root.edge-r;
+                root.phase = 4;
+            } else {
+                root.phase = 0;
+                root.has-from = false;
+                root.has-to = false;
+            }
+        }
     }
 
-    x: root.vertical ? root.tx : min(root.edge-start, root.edge-end);
-    y: root.vertical ? min(root.edge-start, root.edge-end) : root.ty;
-    width: root.vertical ? root.tw : max(0px, root.edge-end - root.edge-start);
-    height: root.vertical ? max(0px, root.edge-end - root.edge-start) : root.th;
-    border-radius: root.radius;
-    background: root.fill;
-    visible: root.ready && self.width > 0px && self.height > 0px;
     accessible-role: none;
+    pill := Rectangle {
+        x: min(root.edge-l, root.edge-r);
+        y: root.bottom - root.top > root.cap && root.down ? root.bottom - root.cap : root.top;
+        width: max(0px, root.edge-r - root.edge-l);
+        height: min(root.bottom - root.top, root.cap);
+        border-radius: root.radius >= 0px ? root.radius : Theme.chip-radius(self.height);
+        background: root.fill;
+        opacity: root.moving || !root.fade ? 1 : 0;
+        animate opacity { duration: root.moving ? 0ms : Motion.quick(root.span); easing: Motion.ease; }
+        visible: root.fade ? self.opacity > 0.01 : root.moving;
+        if root.bar: Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: 3px;
+            height: 16px;
+            border-radius: Theme.corner(1.5px);
+            background: Theme.control-fill;
+        }
+    }
 }

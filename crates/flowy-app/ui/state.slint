@@ -384,6 +384,7 @@ export global Pages {
     // Kart aç (gezin ya da çal).
     callback open-card(CardItem);
     callback play-card(CardItem);
+    callback shuffle-card(CardItem);
     in-out property <string> playing-card-kind;
     in-out property <string> playing-card-id;
     in-out property <[bool]> queue-liked;
@@ -402,6 +403,9 @@ export global Pages {
 export struct SeedChip {
     id: string,
     name: string,
+    initials: string,
+    art-url: string,
+    art: image,
 }
 
 // Ayarlar → Gizlenen sanatçılar satırı.
@@ -411,6 +415,7 @@ export struct HiddenArtistRow {
 }
 
 export global HomeState {
+    in-out property <string> automatic-hint;
     in-out property <[Shelf]> shelves;
     // 0 yükleniyor, 1 raflar, 2 hata, 3 boş, 4 ilk açılış seçicisi
     in-out property <int> status: 0;
@@ -541,6 +546,7 @@ export global DownloadsState {
 }
 
 export global DetailState {
+    in-out property <string> automatic-status;
     in-out property <bool> filter-open;
     in-out property <string> filter-query;
     // Aramaya uyan şarkı sayısı (`sidebar-matches` kuralıyla); ikinci değer listenin boyudur:
@@ -944,6 +950,8 @@ export global AudioState {
     // Seçicideki dizin: hazır ayarlar sırayla, en sonda "Özel".
     in-out property <int> preset-index: 0;
     in-out property <[string]> presets;
+    // Araçlar paneli Esc ile kapandı: odak düğmesine döner (fareyle kapanışta halka çizilmez).
+    in-out property <bool> tune-esc;
     in-out property <[string]> band-labels;
     in-out property <[float]> bands;
     in-out property <[string]> band-texts;
@@ -1029,7 +1037,7 @@ export global SettingsState {
     in-out property <[int]> theme-modes: [0, 0, 1, 1, 1];
     in-out property <int> theme-mode;
     callback select-theme(int);
-    // Tema seçicisi yalnız `theme-preview` derlemesinde görünür (Rust açar).
+    // Bitmiş temaları gerçek uygulamada Rust açar.
     in-out property <bool> theme-picker: false;
     in-out property <int> transition-style;
     in-out property <bool> stagger-rows: true;
@@ -1100,7 +1108,7 @@ export global SettingsState {
     in-out property <bool> motion-system: true;
     // Windows "animasyonları göster" açık mı.
     in-out property <bool> system-animations: true;
-    in-out property <bool> cover-bg: true;
+    in-out property <int> cover-bg: 1;
     // 0 küçük, 1 orta, 2 büyük
     in-out property <int> image-cache: 1;
     // 0 kapaktan, 1.. hazır renk (prefs::ACCENT_PALETTE)
@@ -1116,6 +1124,7 @@ export global SettingsState {
     in-out property <bool> sidebar-artists: true;
     // Akıllı listeler kitaplıkta gösterilsin mi.
     in-out property <bool> show-smart-playlists: false;
+    in-out property <bool> automatic-lists: true;
     // Sanatçı sayfasında Spotify aylık dinleyici sayısı aransın mı.
     in-out property <bool> spotify-listeners: true;
     // Şarkı puanları satırlarda ve çalan şarkıda gösterilsin mi (puan vermek her zaman menüden olur).
@@ -1165,7 +1174,7 @@ export global SettingsState {
     callback set-preset(int);
     callback set-motion-level(int);
     callback set-motion-system(bool);
-    callback set-cover-bg(bool);
+    callback set-cover-bg(int);
     callback set-image-cache(int);
     callback set-accent(int);
     callback set-poster-from-cover(bool);
@@ -1179,6 +1188,7 @@ export global SettingsState {
     callback set-playlist-resume(bool);
     callback set-sidebar-artists(bool);
     callback set-show-smart-playlists(bool);
+    callback set-automatic-lists(bool);
     callback set-spotify-listeners(bool);
     callback set-ratings(bool);
     callback rename-tag(int);

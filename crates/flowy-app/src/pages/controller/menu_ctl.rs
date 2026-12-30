@@ -71,6 +71,9 @@ const CARD_SHARE_FILE: i32 = 129;
 const CARD_SHARE_SHEET: i32 = 135;
 /// Yerel liste / beğenilenler: liste kartı (görsel).
 const CARD_SHARE_CARD: i32 = 137;
+const CARD_REFRESH: i32 = 138;
+const CARD_SAVE_COPY: i32 = 139;
+const CARD_WEEK_BASE: i32 = 140;
 const CARD_AUTO_DOWNLOAD: i32 = 130;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
@@ -115,6 +118,9 @@ pub(super) enum DlFact {
 /// Menüyü kurmak için gereken olgular.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CardFacts {
+    pub automatic_current: bool,
+    pub automatic_refresh: bool,
+    pub weeks: Vec<String>,
     pub auto_download: bool,
     /// "local" | "liked" | "album" | "artist" | başka (ana sayfa kartı).
     pub kind: String,
@@ -531,6 +537,32 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 add_to_sub(f),
             );
         }
+        "automatic" => {
+            if !f.empty {
+                play_group(&mut b, 0);
+                b.push(it(t("Listelerime kaydet"), CARD_SAVE_COPY, "list-plus", 1));
+                if let Some(d) = dl_entry(&f.dl, 1) {
+                    b.push(d);
+                }
+            }
+            if f.automatic_current {
+                let refresh = it(t("Yenile"), CARD_REFRESH, "refresh-cw", 1);
+                b.push(if f.automatic_refresh {
+                    refresh
+                } else {
+                    refresh.off()
+                });
+                b.push(pin_entry(
+                    f.pinned,
+                    t("Sabitle"),
+                    t("Sabitlemeyi kaldır"),
+                    1,
+                ));
+            }
+            for (i, label) in f.weeks.iter().enumerate() {
+                b.push(it(label, CARD_WEEK_BASE + i as i32, "history", 2));
+            }
+        }
         "smart" => {
             play_group(&mut b, 0);
             b.push(it(t("Çalma listesine dönüştür"), CARD_LIST_NEW, "plus", 1));
@@ -670,7 +702,13 @@ impl PagesCtl {
         }
 
         let (id, title, pinned) = (card.id.to_string(), card.title.to_string(), card.pinned);
-        let art = card.art_url.to_string();
+        let art = if kind == "automatic" {
+            self.automatic_view(&id)
+                .map(crate::images::automatic::key)
+                .unwrap_or_default()
+        } else {
+            card.art_url.to_string()
+        };
         let home_hide = self.route.0 == Page::Home
             && matches!(kind.as_str(), "track" | "album" | "artist")
             && self.home_card_artists.contains_key(&format!("{kind}|{id}"));
@@ -696,6 +734,45 @@ impl PagesCtl {
                     && to.as_ref() == Some(&p.route);
                 f.openable = to.is_some() && !f.here;
                 f.auto = auto;
+                if kind == "automatic" {
+                    let Some(view) = p.automatic_view(&id) else {
+                        return;
+                    };
+                    f.empty = view.content.tracks.is_empty();
+                    f.automatic_current = crate::pages::automatic::Route::parse(&id)
+                        .is_some_and(|r| r.period.is_none());
+                    f.automatic_refresh = p.can_refresh_automatic();
+                    if view.id == flowy_core::ListId::WeeklyDiscovery {
+                        f.weeks = p
+                            .automatic
+                            .earlier
+                            .iter()
+                            .map(|v| {
+                                let date = flowy_store::format_local(
+                                    v.refreshed_at_ms.unwrap_or_default(),
+                                    flowy_store::local_utc_offset_min(),
+                                );
+                                tf(
+                                    "Haftalık Keşif, {date}",
+                                    &[(
+                                        "date",
+                                        &date.split_whitespace().next().unwrap_or_default(),
+                                    )],
+                                )
+                            })
+                            .collect();
+                    }
+                    let vm = p.dl.tracker.button(
+                        view.content
+                            .tracks
+                            .iter()
+                            .map(track_key)
+                            .collect::<Vec<_>>()
+                            .iter()
+                            .map(String::as_str),
+                    );
+                    f.dl = download_fact(vm.state, vm.progress);
+                }
                 if let Some(keys) = &read.keys {
                     let vm = p.dl.tracker.button(keys.iter().map(String::as_str));
                     f.dl = if keys.is_empty() {
@@ -807,6 +884,21 @@ impl PagesCtl {
         false
     }
 
+    pub(super) fn shuffle_card(&mut self, card: CardItem) {
+        if card.kind == "track" {
+            if let Some((tracks, start)) = self.card_tracks.get(card.id.as_str()).cloned() {
+                self.send(AppCommand::PlayContext {
+                    tracks,
+                    start,
+                    source: QueueSource::Single,
+                });
+                self.send(AppCommand::SetShuffle(true));
+            }
+        } else {
+            self.card_action(card, CardSubs::default(), CARD_SHUFFLE, 0., 0.);
+        }
+    }
+
     pub(super) fn play_desktop_card(&mut self, card: CardItem) {
         if self.ui().is_some_and(|ui| {
             let pg = ui.global::<Pages>();
@@ -855,6 +947,7 @@ impl PagesCtl {
             ("local", Some(n)) => Some(QueueSource::Playlist(local_route(n))),
             ("liked", _) => Some(QueueSource::Liked),
             ("album", _) => Some(QueueSource::Album(id.clone())),
+            ("automatic", _) => Some(QueueSource::Automatic(id.clone())),
             ("playlist" | "smart" | "lanlist" | "lanlikes", _) => {
                 Some(QueueSource::Playlist(id.clone()))
             }
@@ -865,10 +958,29 @@ impl PagesCtl {
             ("liked", _) => Some((CollectionKind::Liked, crate::pages::LIKED_ROUTE.to_string())),
             ("album", _) => Some((CollectionKind::Album, id.clone())),
             ("playlist", _) => Some((CollectionKind::Playlist, id.clone())),
+            ("automatic", _) => Some((CollectionKind::Automatic, id.clone())),
             _ => None,
         }
         .map(|(kind, id)| DlTarget { kind, id, title });
         match action {
+            CARD_REFRESH if kind == "automatic" => self.refresh_automatic(&id),
+            CARD_SAVE_COPY if kind == "automatic" => self.save_automatic(&id),
+            action
+                if kind == "automatic"
+                    && (CARD_WEEK_BASE..CARD_WEEK_BASE + 4).contains(&action) =>
+            {
+                if let Some(view) = self
+                    .automatic
+                    .earlier
+                    .get((action - CARD_WEEK_BASE) as usize)
+                {
+                    let route = crate::pages::automatic::Route {
+                        id: view.id,
+                        period: Some(view.period),
+                    };
+                    self.navigate(Page::Playlist, &route.key());
+                }
+            }
             CARD_HIDE_ARTIST => self.hide_card_artist(&card),
             CARD_PLAY | CARD_SHUFFLE => {
                 if let Some(source) = source {
@@ -1188,6 +1300,7 @@ impl PagesCtl {
         let id = card.id.to_string();
         let kind = match card.kind.as_str() {
             "local" => PinKind::Playlist,
+            "automatic" => PinKind::Automatic,
             "album" => PinKind::Album,
             "artist" => PinKind::Artist,
             _ => return,
@@ -1197,7 +1310,7 @@ impl PagesCtl {
         let art = card.art_url.to_string();
         self.store(move |st| match st.set_pinned(kind, &id, want) {
             Ok(()) => {
-                if want && matches!(kind, PinKind::Album | PinKind::Artist) {
+                if want && matches!(kind, PinKind::Album | PinKind::Artist | PinKind::Automatic) {
                     let art_url = if art.is_empty() && kind == PinKind::Artist {
                         artists::visits(st)
                             .into_iter()
@@ -1436,6 +1549,7 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
             .collect()
     };
     match kind {
+        "automatic" => f.pinned = is_pinned(PinKind::Automatic, id),
         "local" => {
             if let Ok(n) = id.parse::<i64>() {
                 f.pinned = is_pinned(PinKind::Playlist, id);
@@ -1880,6 +1994,36 @@ mod tests {
             ..base("liked")
         });
         assert!(empty.entries.is_empty());
+    }
+
+    #[test]
+    fn automatic_menu_has_its_own_actions_and_archives() {
+        let mut facts = base("automatic");
+        facts.dl = DlFact::Idle;
+        facts.automatic_current = true;
+        facts.automatic_refresh = true;
+        facts.weeks = vec!["1".into(), "2".into()];
+        let model = card_menu_model(&facts);
+        let actions: Vec<_> = model.entries.iter().map(|e| e.action).collect();
+        for action in [
+            CARD_REFRESH,
+            CARD_SAVE_COPY,
+            CARD_PIN,
+            CARD_DOWNLOAD,
+            CARD_WEEK_BASE,
+            CARD_WEEK_BASE + 1,
+        ] {
+            assert!(actions.contains(&action));
+        }
+        assert!(!actions.contains(&CARD_DELETE));
+        facts.automatic_current = false;
+        let archive = card_menu_model(&facts);
+        assert!(
+            !archive
+                .entries
+                .iter()
+                .any(|e| matches!(e.action, CARD_PIN | CARD_REFRESH))
+        );
     }
 
     #[test]

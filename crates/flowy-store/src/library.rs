@@ -96,6 +96,7 @@ pub enum LibrarySort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinKind {
     Playlist,
+    Automatic,
     Liked,
     Album,
     Artist,
@@ -105,6 +106,7 @@ impl PinKind {
     fn as_str(self) -> &'static str {
         match self {
             PinKind::Playlist => "playlist",
+            PinKind::Automatic => "automatic",
             PinKind::Liked => "liked",
             PinKind::Album => "album",
             PinKind::Artist => "artist",
@@ -114,6 +116,7 @@ impl PinKind {
     fn parse(s: &str) -> Option<PinKind> {
         Some(match s {
             "playlist" => PinKind::Playlist,
+            "automatic" => PinKind::Automatic,
             "liked" => PinKind::Liked,
             "album" => PinKind::Album,
             "artist" => PinKind::Artist,

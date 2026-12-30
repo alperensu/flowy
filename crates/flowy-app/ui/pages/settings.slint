@@ -1,3 +1,5 @@
+import { SetupState } from "../setup/state.slint";
+import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
@@ -178,10 +180,15 @@ component NavItem inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     callback step(int);
+    // Akışkan seçim grubu (`LiquidPill`).
+    in property <int> glide;
+    changed glide => { if root.selected && root.glide == 2 { root.place(true, root.absolute-position.x, root.absolute-position.y, root.width, root.height); } }
+    callback place(bool, length, length, length, length);
+    changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     height: 36px;
     border-radius: Theme.corner(8px);
-    background: root.selected ? Theme.text.with-alpha(0.078) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
+    animate background { duration: root.selected || root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.selected;
@@ -194,7 +201,7 @@ component NavItem inherits Rectangle {
         font-size: Theme.fs-13;
         font-weight: root.selected ? Theme.w-strong : Theme.w-text;
         color: root.selected ? Theme.text : Theme.text-2;
-        animate color { duration: Motion.fast; easing: Motion.ease; }
+        animate color { duration: root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
         vertical-alignment: center;
         overflow: elide;
     }
@@ -742,11 +749,11 @@ export component SettingsPage inherits Rectangle {
                     index: 1;
                     title: @tr("Dengeli");
                     desc: @tr("Çoğu bilgisayar için.");
-                    detail: @tr("Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.");
+                    detail: @tr("Sakin hareket, düz zemin, cam efekti yok, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.");
                     memory: SettingsState.preset-memory[1];
                     selected: SettingsState.preset == 1;
                     level: 2;
-                    glass: true;
+                    glass: false;
                     clicked => { SettingsState.set-preset(1); }
                 }
                 smooth := PresetCard {
@@ -905,12 +912,19 @@ export component SettingsPage inherits Rectangle {
                     height: Phone.active ? 0px : navcol.preferred-height;
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    nav-pill := LiquidPill {
+                        fill: Theme.text.with-alpha(0.078);
+                        radius: Theme.corner(8px);
+                        springy: true;
+                    }
                     navcol := VerticalLayout {
                         alignment: start;
                         spacing: 2px;
                         for c[i] in root.cats: NavItem {
                             text: c;
                             selected: !root.searching && SettingsState.category == i;
+                            glide: nav-pill.stage;
+                            place(s, x, y, w, h) => { nav-pill.place(s, x, y, w, h); }
                             clicked => {
                                 if SettingsState.query != "" {
                                     SettingsState.query = "";
@@ -998,11 +1012,21 @@ export component SettingsPage inherits Rectangle {
                         sid: "theme-kind";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema düzeni");
-                        hint: @tr("Önizleme: yerleşim, renkler ve yazı tipi birlikte değişir.");
-                        for item[i] in [@tr("Klasik"), @tr("Plakçı"), @tr("Sinema"), @tr("Hi-Fi"), @tr("Afiş"), @tr("Jöle")]: Chip {
-                            text: item;
-                            selected: Theme.kind == i;
-                            clicked => { SettingsState.select-theme(i); }
+                        hint: @tr("Yerleşim, renkler ve yazı tipi birlikte değişir.");
+                        for item in SetupState.themes: Chip {
+                            text: item.name;
+                            selected: Theme.kind == item.kind;
+                            clicked => { SettingsState.select-theme(item.kind); }
+                        }
+                    }
+                    if SettingsState.theme-picker && SettingsState.shown("setup", 0): Row {
+                        sid: "setup";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("İlk kurulum");
+                        PillButton {
+                            text: @tr("Kurulumu yeniden aç");
+                            enabled: !SetupState.waiting;
+                            clicked => { SetupState.reopen(); }
                         }
                     }
                     if SettingsState.shown("theme-mode", 0): Row {
@@ -1166,11 +1190,17 @@ export component SettingsPage inherits Rectangle {
                         sid: "cover-bg";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Kapak arka planı");
-                        hint: @tr("Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.");
-                        Toggle {
+                        hint: Theme.kind == 0 ? @tr("Çalan şarkının kapağına göre renklenir.") : @tr("Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.");
+                        for item[i] in (Theme.kind == 0 ? [@tr("Kapalı"), @tr("Düz renk"), @tr("Bulanık")] : []): Chip {
+                            text: item;
+                            selected: SettingsState.cover-bg == i;
+                            space-activates: true;
+                            clicked => { SettingsState.set-cover-bg(i); }
+                        }
+                        if Theme.kind != 0: Toggle {
                             label: @tr("Kapak arka planı");
-                            on: SettingsState.cover-bg;
-                            toggled(v) => { SettingsState.set-cover-bg(v); }
+                            on: SettingsState.cover-bg == 2;
+                            toggled(v) => { SettingsState.set-cover-bg(v ? 2 : 0); }
                         }
                     }
                     if SettingsState.shown("waveform", 0): Row {
@@ -1204,6 +1234,17 @@ export component SettingsPage inherits Rectangle {
                             label: @tr("Akıllı listeleri kitaplıkta göster");
                             on: SettingsState.show-smart-playlists;
                             toggled(v) => { SettingsState.set-show-smart-playlists(v); }
+                        }
+                    }
+                    if SettingsState.shown("automatic-lists", 0): Row {
+                        sid: "automatic-lists";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Otomatik listeler");
+                        hint: @tr("Radyoda olduğu gibi YouTube Music’e başlangıç şarkıları ve sanatçılar gönderilir, dinleme geçmişin gönderilmez.");
+                        Toggle {
+                            label: @tr("Otomatik listeler");
+                            on: SettingsState.automatic-lists;
+                            toggled(v) => { SettingsState.set-automatic-lists(v); }
                         }
                     }
                     if SettingsState.shown("text-scale", 0): Row {
@@ -2279,7 +2320,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "counter";
                         eyebrow: root.eyebrow(6);
                         label: @tr("Flowy dinlenme sayacına katkıda bulun");
-                        hint: @tr("Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz.");
+                        hint: @tr("Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır.");
                         Toggle {
                             label: @tr("Flowy dinlenme sayacına katkıda bulun");
                             on: SettingsState.counter;

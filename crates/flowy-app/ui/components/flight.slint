@@ -1,11 +1,14 @@
 import { Motion, Animations } from "../theme.slint";
+import { AppState, Page } from "../state.slint";
 
 // Kapak uçuşu: albüm ya da çalma listesi kartına basınca kartın kapağı, yeni sayfanın başlık
-// kapağına konum ve boyut değiştirerek uçar (app.slint'teki katman çizer). Kaynak ya da hedef
-// bilinmiyorsa (sayfa kapak göstermiyorsa, hareket kapalıysa) hiçbir şey olmaz ve sayfa geçişi
-// olduğu gibi çalışır.
+// kapağına konum ve boyut değiştirerek uçar; o sayfadan geri dönünce aynı yoldan karta döner
+// (app.slint'teki katman çizer). Kaynak ya da hedef bilinmiyorsa (sayfa kapak göstermiyorsa, kart
+// artık aynı yerde değilse, sayfaya başka yoldan gelindiyse, hareket kapalıysa) hiçbir şey olmaz
+// ve sayfa geçişi olduğu gibi çalışır.
 export global Flight {
-    // 0 boşta, 1 kaynak kaydedildi (hedef bekleniyor), 2 uçuyor.
+    // 0 boşta, 1 kaynak kaydedildi (hedef bekleniyor), 2 uçuyor, 3 geri dönüşte kart bekleniyor,
+    // 4 karta geri uçuyor.
     in-out property <int> phase: 0;
     in-out property <image> art;
     in-out property <length> src-x;
@@ -18,22 +21,56 @@ export global Flight {
     in-out property <length> dst-r;
     // Uçuş süresi; ilerlemeyi (0..1) katmanın kendisi animasyonla sürer (app.slint).
     out property <duration> total: Motion.pages * 1.35;
+    // Geri uçuşun beklediği kart.
+    out property <string> key;
+    in-out property <bool> from-crate;
+
+    // Dönüş kaydı: hangi kart, nerede, hangi rotadan hangi rotaya.
+    property <image> back-art;
+    property <length> back-x;
+    property <length> back-y;
+    property <length> back-w;
+    property <length> back-r;
+    property <Page> from-page;
+    property <string> from-id;
+    property <Page> to-page;
+    property <string> to-id;
+    property <bool> recorded;
+    // Açık sayfanın başlık kapağı (geri uçuşun çıkışı).
+    property <length> head-x;
+    property <length> head-y;
+    property <length> head-w;
+    property <length> head-r;
 
     // Hareket kapalıyken ("Pil dostu" dahil) uçuş hiç başlamaz.
-    public function begin(art: image, x: length, y: length, w: length, r: length) {
+    public function begin(key: string, art: image, x: length, y: length, w: length, r: length) {
+        self.from-crate = false;
+        self.recorded = false;
         if Animations.pages-ms == 0 || art.width == 0 || w <= 0px {
             return;
         }
         self.phase = 1;
+        self.key = key;
         self.art = art;
         self.src-x = x;
         self.src-y = y;
         self.src-w = w;
         self.src-r = r;
+        self.back-art = art;
+        self.back-x = x;
+        self.back-y = y;
+        self.back-w = w;
+        self.back-r = r;
+        self.from-page = AppState.page;
+        self.from-id = AppState.route-id;
     }
     // Sayfa başlığındaki kapak konumunu bildirir (sayfa kayarken de çağrılır).
     public function arrived(x: length, y: length, w: length, r: length) {
-        if self.phase == 0 {
+        self.head-x = x;
+        self.head-y = y;
+        self.head-w = w;
+        self.head-r = r;
+        if self.phase != 1 && self.phase != 2 {
             return;
         }
         self.dst-x = x;
@@ -43,6 +80,51 @@ export global Flight {
         if self.phase == 1 {
             self.phase = 2;
         }
+    }
+    // Her rota değişiminde Rust çağırır (bridge.rs `apply_route`), sayfa değişmeden önce.
+    public function route(old-page: Page, old-id: string, page: Page, id: string, back: bool) {
+        if !back && self.phase == 1 {
+            // Karta basıldı: açılan sayfayı kaydet.
+            self.to-page = page;
+            self.to-id = id;
+            self.recorded = true;
+            self.head-w = 0px;
+            return;
+        }
+        self.phase = 0;
+        if !back {
+            // Karttan olmayan her ileri gidiş kaydı düşürür: sayfaya sonradan başka yoldan
+            // (kenar çubuğu, arama) gelinip dönülürse karta uçulmaz.
+            self.recorded = false;
+        }
+        // Başlık yukarı kaydırılmışsa uçacak bir kapak yok; albüm ya da liste sayfasına dönüşte
+        // iki başlık üst üste bineceği için de uçulmaz.
+        if back && self.recorded && Animations.pages-ms > 0
+            && old-page == self.to-page && old-id == self.to-id
+            && page == self.from-page && id == self.from-id
+            && page != Page.album && page != Page.playlist
+            && self.head-w > 0px && self.head-y + self.head-w / 2 > 0px {
+            self.art = self.back-art;
+            self.src-x = self.head-x;
+            self.src-y = self.head-y;
+            self.src-w = self.head-w;
+            self.src-r = self.head-r;
+            self.phase = 3;
+            self.recorded = false;
+        }
+        self.head-w = 0px;
+    }
+    // Beklenen kartın kapağı. Aynı yerde değilse (kaydırılmış, liste değişmiş) kabul edilmez; dikey
+    // pay sayfanın giriş kayması ve kartın üzerine gelme / giriş kalkışı içindir.
+    public function card(x: length, y: length, w: length) {
+        if self.phase < 3 || abs(x - self.back-x) > 3px || abs(y - self.back-y) > 24px || abs(w - self.back-w) > 3px {
+            return;
+        }
+        self.dst-x = x;
+        self.dst-y = y;
+        self.dst-w = w;
+        self.dst-r = self.back-r;
+        self.phase = 4;
     }
     public function finish() {
         self.phase = 0;

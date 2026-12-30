@@ -212,6 +212,9 @@ fn inside(rig: &Rig, label: &str) -> bool {
 }
 
 fn tune_panel(rig: &Rig) {
+    // Efektlerin hep görünür olduğu panel Klasik dışındaki temalardadır; Klasik paneli
+    // `plakci_shots` içinde sınanır.
+    rig.ui.global::<Theme>().set_kind(1);
     let a = rig.ui.global::<AudioState>();
     let effects = [
         "Kapalı", "Su altı", "Lo-fi", "Telefon", "Yankı", "Reverb", "Koro",

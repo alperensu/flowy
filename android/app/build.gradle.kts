@@ -31,6 +31,10 @@ android {
 
     defaultConfig {
         applicationId = "app.flowy"
+        // Deneme derlemesi (FLOWY_DENEME) kurulu Flowy'nin yaninda ayri uygulama olarak durur.
+        val trial = System.getenv("FLOWY_DENEME") != null
+        if (trial) applicationIdSuffix = ".deneme"
+        manifestPlaceholders["appLabel"] = if (trial) "Flowy Deneme" else "Flowy"
         minSdk = 26
         targetSdk = 35
         // Surum kurali: ortak surumde versionName "X.Y.Z", eski surumlerde "X.Y.Z-android.N".

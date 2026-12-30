@@ -69,6 +69,32 @@ impl ImageCacheSize {
     }
 }
 
+/// Eski kayıtlar iki değerliydi. Düz pano yalnız Klasik'te kullanılır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverBackground {
+    Off,
+    Flat,
+    Blur,
+}
+
+impl CoverBackground {
+    pub fn from_index(i: i32) -> Self {
+        match i {
+            0 => Self::Off,
+            2 => Self::Blur,
+            _ => Self::Flat,
+        }
+    }
+
+    pub fn stored(self) -> serde_json::Value {
+        match self {
+            Self::Off => false.into(),
+            Self::Flat => "flat".into(),
+            Self::Blur => true.into(),
+        }
+    }
+}
+
 /// Hazır ayarların yazdığı alt ayarlar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PerfSettings {
@@ -78,8 +104,7 @@ pub struct PerfSettings {
     pub transparency: bool,
     /// Pencere zemini: 0 Kapalı, 1 Mica, 2 Acrylic (`pages::settings::backdrop_value`).
     pub backdrop: i32,
-    /// Çalan şarkının kapağından bulanık pencere zemini.
-    pub cover_background: bool,
+    pub cover_background: CoverBackground,
     pub image_cache: ImageCacheSize,
     /// Şarkı sonuna yaklaşınca sıradakinin akış adresini önceden çözme.
     pub preload: bool,
@@ -90,9 +115,9 @@ impl Default for PerfSettings {
     fn default() -> PerfSettings {
         PerfSettings {
             motion: 2,
-            transparency: true,
-            backdrop: 1,
-            cover_background: true,
+            transparency: false,
+            backdrop: 0,
+            cover_background: CoverBackground::Flat,
             image_cache: ImageCacheSize::Medium,
             preload: true,
         }
@@ -111,7 +136,7 @@ impl PerfSettings {
             motion: 0,
             transparency: false,
             backdrop: 0,
-            cover_background: false,
+            cover_background: CoverBackground::Off,
             ..self
         }
     }
@@ -146,7 +171,7 @@ impl PerfSettings {
     }
 
     pub fn background_px(&self) -> Option<u32> {
-        self.cover_background.then(|| {
+        (self.cover_background == CoverBackground::Blur).then(|| {
             if Preset::detect(self) == Preset::Balanced {
                 320
             } else {
@@ -191,7 +216,7 @@ impl Preset {
                 motion: 0,
                 transparency: false,
                 backdrop: 0,
-                cover_background: false,
+                cover_background: CoverBackground::Off,
                 image_cache: ImageCacheSize::Small,
                 preload: true,
             }),
@@ -200,7 +225,7 @@ impl Preset {
                 motion: 3,
                 transparency: true,
                 backdrop: 2,
-                cover_background: true,
+                cover_background: CoverBackground::Blur,
                 image_cache: ImageCacheSize::Large,
                 preload: true,
             }),
@@ -485,8 +510,9 @@ pub const ENTRIES: &[SettingEntry] = &[
         "theme-kind",
         0,
         "Tema düzeni",
-        "Önizleme: yerleşim, renkler ve yazı tipi birlikte değişir. plakçı sinema afiş jöle klasik",
+        "Yerleşim, renkler ve yazı tipi birlikte değişir. plakçı klasik",
     ),
+    e("setup", 0, "Kurulumu yeniden aç", "ilk kurulum başlangıç"),
     e(
         "theme-mode",
         0,
@@ -609,6 +635,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         0,
         "Akıllı listeleri kitaplıkta göster",
         "akıllı listeler kitaplık ana sayfa playlist çalma listesi",
+    ),
+    e(
+        "automatic-lists",
+        0,
+        "Otomatik listeler",
+        "senin için haftalık keşif günün karışımı öneri geçmiş",
     ),
     e(
         "text-scale",
@@ -1150,10 +1182,6 @@ pub fn fold(s: &str) -> String {
 /// özgü satırlar ve ağ türüne göre ayarlar (`net-aware`: mobil veri kalitesi, yalnız Wi-Fi'da
 /// indir) masaüstünde gizlidir.
 pub fn shown_on_platform(id: &str, android: bool) -> bool {
-    // Tema düzenleri yalnız önizleme derlemesindedir.
-    if id == "theme-kind" && !cfg!(feature = "theme-preview") {
-        return false;
-    }
     android || !(id.starts_with("android-") || matches!(id, "mobile-quality" | "wifi-only"))
 }
 
@@ -1207,7 +1235,7 @@ mod tests {
             motion: 3,
             transparency: true,
             backdrop: 2,
-            cover_background: true,
+            cover_background: CoverBackground::Blur,
             image_cache: ImageCacheSize::Large,
             preload: true,
         };
@@ -1215,7 +1243,7 @@ mod tests {
         assert_eq!(eff.motion, 0);
         assert!(!eff.transparency);
         assert_eq!(eff.backdrop, 0);
-        assert!(!eff.cover_background);
+        assert!(eff.cover_background == CoverBackground::Off);
         assert_eq!(eff.background_px(), None);
         assert_eq!(eff.image_cache, ImageCacheSize::Large);
         assert!(eff.preload);
@@ -1232,7 +1260,7 @@ mod tests {
         assert_eq!(eff.motion, 0);
         // Görünüm ayarları ve hazır ayar algısı kayıtlı değerlerden gelir.
         assert_eq!(eff.backdrop, stored.backdrop);
-        assert!(eff.transparency && eff.cover_background);
+        assert!(eff.transparency && eff.cover_background == CoverBackground::Blur);
         assert_eq!(stored.motion, 3);
         assert_eq!(Preset::detect(&stored), Preset::Smooth);
         assert_eq!(stored.effective_in_game(false, false), stored);
@@ -1288,7 +1316,7 @@ mod tests {
             (v.preload_mode(), v.background_px())
         };
         assert_eq!(cost(Preset::Battery), (PreloadMode::UrlOnly, None));
-        assert_eq!(cost(Preset::Balanced), (PreloadMode::FirstChunk, Some(320)));
+        assert_eq!(cost(Preset::Balanced), (PreloadMode::FirstChunk, None));
         assert_eq!(cost(Preset::Smooth), (PreloadMode::TwoTracks, Some(640)));
         let off = PerfSettings {
             preload: false,
@@ -1301,7 +1329,7 @@ mod tests {
     fn preset_mapping() {
         let b = Preset::Battery.values().unwrap();
         assert_eq!(b.motion, 0);
-        assert!(!b.transparency && !b.cover_background);
+        assert!(!b.transparency && b.cover_background == CoverBackground::Off);
         assert_eq!(b.backdrop, 0);
         assert_eq!(b.image_cache, ImageCacheSize::Small);
         let s = Preset::Smooth.values().unwrap();
@@ -1317,7 +1345,7 @@ mod tests {
         let variants = [
             PerfSettings { motion: 1, ..base },
             PerfSettings {
-                transparency: false,
+                transparency: true,
                 ..base
             },
             PerfSettings {
@@ -1325,7 +1353,7 @@ mod tests {
                 ..base
             },
             PerfSettings {
-                cover_background: false,
+                cover_background: CoverBackground::Off,
                 ..base
             },
             PerfSettings {

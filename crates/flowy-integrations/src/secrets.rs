@@ -5,7 +5,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// Anahtar deposu servis adı (flowy-ytmusic ile aynı).
-pub const KEYRING_SERVICE: &str = "Flowy";
+/// Deneme derlemesi (`FLOWY_DENEME` ile derlenir) kurulu Flowy'nin oturumlarına dokunmaz.
+pub const KEYRING_SERVICE: &str = if option_env!("FLOWY_DENEME").is_some() {
+    "Flowy Deneme"
+} else {
+    "Flowy"
+};
 pub const ACCOUNT_LISTENBRAINZ: &str = "listenbrainz";
 pub const ACCOUNT_LASTFM_SECRET: &str = "lastfm-secret";
 pub const ACCOUNT_LASTFM_SESSION: &str = "lastfm-session";

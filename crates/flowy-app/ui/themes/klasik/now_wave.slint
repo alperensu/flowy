@@ -1,0 +1,23 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { SettingsState } from "../../state.slint";
+
+// Geniş pencerede kapak kenarı: sayfa ile arkasındaki pano aynı ölçüyü kullanır.
+export global NowLayout {
+    public pure function cover(width: length, height: length) -> length {
+        return min(384px, min(height - 200px, (width - 96px) * 0.42));
+    }
+}
+
+// İşaretin üst yarısının alt kenarı. Dikey ve yatay pano aynı eğriyi kullanır.
+export component NowWave inherits Path {
+    in property <bool> vertical;
+    // Varsayılan `contain` en boy oranını korur ve pano sayfanın ortasında kalır.
+    fit: ImageFit.fill;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    commands: root.vertical
+        ? "M0 0 L91.3 0.0 C90.1 5.6 89.1 11.5 88.5 17.4 C88.0 23.3 88.0 29.4 88.5 35.4 C89.0 41.3 90.0 47.1 91.2 52.8 C92.4 58.5 93.8 64.0 95.2 69.4 C96.5 74.7 97.8 80.0 98.6 85.1 C99.5 90.2 99.9 95.1 100.0 100.0 L0 100Z"
+        : "M0 0 L0.0 91.3 C5.6 90.1 11.5 89.1 17.4 88.5 C23.3 88.0 29.4 88.0 35.4 88.5 C41.3 89.0 47.1 90.0 52.8 91.2 C58.5 92.4 64.0 93.8 69.4 95.2 C74.7 96.5 80.0 97.8 85.1 98.6 C90.2 99.5 95.1 99.9 100.0 100.0 L100 0Z";
+    fill: SettingsState.cover-bg == 1 ? Theme.board : Theme.bg;
+    animate fill { duration: Settings.ambient-background ? Motion.cover-fade : 0ms; easing: Motion.ease; }
+}

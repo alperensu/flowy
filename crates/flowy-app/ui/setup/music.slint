@@ -1,0 +1,335 @@
+import { Settings, Theme, Phone, Motion, Animations } from "../theme.slint";
+import { Pages, HomeState, SeedChip, SettingsState } from "../state.slint";
+import { AccountState } from "../pages/account_library.slint";
+import { LocalFilesState } from "../pages/local_files.slint";
+import { ImportState } from "../pages/import.slint";
+import { TextField } from "../components/page_parts.slint";
+import { SetupState } from "state.slint";
+import { SetupButton, SetupTitle, SetupNote } from "controls.slint";
+
+component SourceRow inherits SetupButton {
+    in property <bool> narrow;
+    in property <string> title;
+    in property <string> hint;
+    in property <string> action;
+    in property <color> spine;
+    in property <bool> added;
+    in property <bool> busy;
+    property <bool> record: Theme.kind == 1;
+    label: "";
+    description: root.title + ". " + root.hint + ". " + caption.text;
+    ink: root.record ? (root.spine == #e6dfca ? #33200d : #ffffff) : Theme.text;
+    quiet: true;
+    paper: root.record ? root.spine : transparent;
+    radius: root.record ? 3px : 0px;
+    height: max(root.narrow ? 86px : 88px, detail.preferred-height + 28px);
+    enabled: !root.busy && !root.added;
+    opacity: root.added ? 1 : root.enabled ? 1 : 0.7;
+    ring: root.ink;
+    if !root.record: Rectangle {
+        height: 1px;
+        y: root.height - 1px;
+        background: Theme.glass-border;
+    }
+    detail := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+        VerticalLayout {
+            min-width: 0px;
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.title;
+                color: root.ink;
+                font-size: root.narrow ? Theme.fs-17 : Theme.fs-20;
+                font-weight: 600;
+                wrap: word-wrap;
+                min-width: 0px;
+            }
+            Text {
+                text: root.hint;
+                color: root.record ? root.ink : Theme.text-2;
+                font-size: Theme.fs-15;
+                wrap: word-wrap;
+                min-width: 0px;
+            }
+        }
+        Rectangle {
+            width: root.narrow ? 22px : min(root.width * 0.38, caption.preferred-width + (root.added ? 30px : 32px));
+            min-height: action-box.height;
+            action-box := Rectangle {
+                height: max(40px, caption.preferred-height + 12px);
+                border-width: root.narrow || root.added || root.busy ? 0px : 1px;
+                border-color: root.ink;
+                border-radius: 8px;
+                if !root.busy && (root.narrow || root.added): Image {
+                    x: root.narrow ? 1px : 0px;
+                    width: 20px;
+                    height: 20px;
+                    source: root.added ? @image-url("../icons/circle-check.svg") : @image-url("../icons/chevron-right.svg");
+                    colorize: root.ink;
+                }
+                caption := Text {
+                    x: root.added && !root.narrow ? 26px : 0px;
+                    width: parent.width - self.x;
+                    text: root.busy ? "…" : root.added ? @tr("Eklendi") : root.action;
+                    visible: !root.narrow || root.busy;
+                    color: root.ink;
+                    font-size: root.narrow ? Theme.fs-20 : Theme.fs-15;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component MusicPage inherits VerticalLayout {
+    in property <bool> narrow;
+    property <bool> offline: Pages.offline;
+    property <bool> local: LocalFilesState.roots.length > 0;
+    spacing: 5px;
+    SetupNote {
+        text: root.narrow ? @tr("Birden fazlasını ekleyebilirsin.") : @tr("Birden fazlasını ekleyebilirsin. Hepsi Flowy’de tek kitaplıkta toplanır.");
+        narrow: root.narrow;
+    }
+    Rectangle { height: root.narrow ? 12px : 20px; }
+    SourceRow {
+        narrow: root.narrow;
+        start: !root.offline && !self.added;
+        title: @tr("YouTube Music’te");
+        hint: root.narrow ? @tr("Listelerin gelsin. Flowy parolanı görmez.") : @tr("Giriş yap, beğendiklerin ve listelerin gelsin. Flowy parolanı görmez.");
+        action: @tr("Giriş yap");
+        spine: #0c6c70;
+        busy: AccountState.signing-in;
+        added: AccountState.signed-in;
+        enabled: !root.offline && !self.busy && !self.added;
+        clicked => {
+            if AccountState.web-available { AccountState.web-sign-in(); }
+            else { AccountState.sign-in(); }
+        }
+    }
+    if AccountState.signing-in: VerticalLayout {
+        spacing: 8px;
+        SetupNote {
+            text: AccountState.web-signing-in ? @tr("Açılan pencerede YouTube Music hesabına giriş yap.") :
+                AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") + " " + AccountState.code;
+            narrow: root.narrow;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if AccountState.code != "": SetupButton {
+                label: @tr("Tarayıcıda aç");
+                clicked => { AccountState.open-verification(); }
+            }
+            SetupButton {
+                label: @tr("İptal");
+                enabled: !AccountState.cancelling;
+                clicked => { AccountState.cancel-login(); }
+            }
+        }
+    }
+    if AccountState.message != "": SetupNote { text: AccountState.message; narrow: root.narrow; }
+    SourceRow {
+        narrow: root.narrow;
+        start: !root.offline && AccountState.signed-in && !self.added;
+        title: @tr("Spotify’da ya da başka yerde");
+        hint: root.narrow ? @tr("Bağlantıyı yapıştır, eşleştirelim.") : @tr("Listenin bağlantısını yapıştır, şarkıları eşleştirelim.");
+        action: @tr("Liste aktar");
+        spine: #b32d1b;
+        horizontal-stretch: 0;
+        width: root.width - (root.narrow || Theme.kind != 1 ? 0px : 28px);
+        added: SetupState.imported;
+        enabled: !root.offline;
+        clicked => { ImportState.show(""); }
+    }
+    if root.offline: SetupNote {
+        text: @tr("Bağlantı yok, klasör ekleyebilir ya da geçebilirsin.");
+        narrow: root.narrow;
+    }
+    SourceRow {
+        narrow: root.narrow;
+        start: root.offline || (SetupState.imported && AccountState.signed-in);
+        title: Phone.active ? @tr("Bu telefonda") : @tr("Bu bilgisayarda");
+        hint: root.local ? @tr("Müzik klasörü eklendi, {0} şarkı.", LocalFilesState.track-count) : @tr("Müzik klasörünü seç. Dosyaların yerinde kalır.");
+        action: @tr("Klasör ekle");
+        spine: #e6dfca;
+        width: root.width - (root.narrow || Theme.kind != 1 ? 0px : 8px);
+        added: root.local;
+        busy: LocalFilesState.picking;
+        enabled: !self.busy;
+        clicked => { LocalFilesState.add-folder(); }
+    }
+    if LocalFilesState.notice != "": SetupNote { text: LocalFilesState.notice; narrow: root.narrow; }
+    SourceRow {
+        narrow: root.narrow;
+        title: root.narrow ? @tr("Sıfırdan başlıyorum") : @tr("Hiçbir yerde, sıfırdan başlıyorum");
+        hint: root.narrow ? @tr("Sonraki adımda birkaç sanatçı seçersin.") : @tr("Sonraki adımda birkaç tür ve sanatçı seçersin.");
+        action: @tr("Seç");
+        spine: #2b3584;
+        width: root.width - (root.narrow || Theme.kind != 1 ? 0px : 42px);
+        clicked => { SetupState.start-empty(); }
+    }
+}
+
+component ArtistChoice inherits SetupButton {
+    in property <SeedChip> artist;
+    in property <int> index;
+    in property <bool> chosen;
+    in property <bool> narrow;
+    height: max(106px, photo.height + artist-name.preferred-height + 10px);
+    label: "";
+    description: root.artist.name;
+    selected: root.chosen;
+    check: false;
+    checkbox: true;
+    quiet: true;
+    paper: transparent;
+    function request-photo() {
+        if root.artist.art-url != "" && root.artist.art.width == 0 {
+            Pages.want-art(root.artist.art-url, Phone.enabled ? 512 : 160);
+        }
+    }
+    init => { root.request-photo(); }
+    changed artist => { root.request-photo(); }
+    photo := Rectangle {
+        y: 0;
+        width: min(root.width - 8px, root.narrow ? 72px : 84px);
+        height: self.width;
+        background: SettingsState.accent-palette.length > 0
+            ? SettingsState.accent-palette[mod(root.index, SettingsState.accent-palette.length)] : Theme.accent;
+        border-radius: self.width / 2;
+        Rectangle {
+            border-radius: parent.border-radius;
+            clip: true;
+            if root.artist.art.width > 0: Image {
+                source: root.artist.art;
+                image-fit: cover;
+            }
+        }
+        if root.artist.art.width == 0: Text {
+            text: root.artist.initials;
+            color: #241820;
+            font-size: min(Theme.fs-24, parent.width * 0.36);
+            font-weight: 700;
+            width: parent.width - 12px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.chosen: Rectangle {
+            x: parent.width - self.width;
+            y: parent.height - self.height;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.kind == 1 ? Theme.accent : Theme.text;
+            Image {
+                source: @image-url("../icons/check.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Theme.kind == 1 ? Theme.on-accent : Theme.bg;
+            }
+        }
+    }
+    artist-name := Text {
+        y: photo.height + 6px;
+        width: root.width;
+        text: root.artist.name;
+        font-size: Theme.fs-13;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        color: Theme.text;
+    }
+}
+
+export component TastePage inherits VerticalLayout {
+    in property <bool> narrow;
+    property <[string]> genres: [
+        @tr("Türkçe rap"), @tr("Türkçe pop"), @tr("Türk rock"), @tr("Arabesk"),
+        @tr("Anadolu rock"), @tr("Elektronik"), @tr("Yabancı pop"), @tr("Yabancı rap"),
+        @tr("Lo-fi"), @tr("Caz"), @tr("Klasik"), @tr("Metal")
+    ];
+    property <int> columns: root.narrow ? 3 : 4;
+    property <int> artist-columns: !root.narrow ? 7 : root.width < 350px ? 3 : 4;
+    spacing: 12px;
+    SetupNote {
+        text: SetupState.from-library ? @tr("Kitaplığındaki sanatçılar işaretlendi. Ekle ya da çıkar.") :
+            @tr("Birkaç tür ya da sanatçı seç, ana sayfa buna göre başlar.");
+        narrow: root.narrow;
+    }
+    Rectangle { height: 4px; }
+    for row in 12 / root.columns: HorizontalLayout {
+        spacing: 8px;
+        for col in root.columns: SetupButton {
+            property <int> index: row * root.columns + col;
+            label: root.genres[index];
+            selected: HomeState.genre-on[index];
+            checkbox: true;
+            check: false;
+            start: index == 0;
+            pad: 6px;
+            size: root.narrow ? Theme.fs-15 : Theme.fs-17;
+            width: (root.width - (root.columns - 1) * 8px) / root.columns;
+            clicked => {
+                HomeState.toggle-genre(index);
+                SetupState.changed-taste();
+            }
+        }
+    }
+    Rectangle { height: 4px; }
+    HorizontalLayout {
+        if !root.narrow: Text {
+            text: @tr("Sanatçılar");
+            color: Theme.text;
+            font-size: Theme.fs-20;
+            font-weight: 800;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        TextField {
+            width: root.narrow ? root.width : 300px;
+            border-radius: Theme.kind == 1 ? 4px : 8px;
+            icon: @image-url("../icons/search.svg");
+            placeholder: @tr("Sanatçı ara");
+            edited(t) => { HomeState.seed-search(t); }
+            accepted(t) => { HomeState.seed-search(t); }
+        }
+    }
+    if HomeState.seed-status == 1 || HomeState.seed-status >= 3: SetupNote {
+        text: HomeState.seed-status == 1 ? @tr("Aranıyor…") : HomeState.seed-status == 3 ? @tr("Bu adla sanatçı bulunamadı.") :
+            @tr("Arama yapılamadı. İnternet bağlantını kontrol et.");
+        narrow: root.narrow;
+    }
+    for row in ceil(HomeState.seed-results.length / root.artist-columns): HorizontalLayout {
+        spacing: 8px;
+        for col in root.artist-columns: ArtistChoice {
+            index: row * root.artist-columns + col;
+            visible: self.index < HomeState.seed-results.length;
+            artist: self.visible ? HomeState.seed-results[self.index] : {};
+            narrow: root.narrow;
+            horizontal-stretch: 1;
+            clicked => {
+                HomeState.pick-seed(HomeState.seed-results[self.index].id);
+                SetupState.changed-taste();
+            }
+        }
+    }
+    for row in ceil(HomeState.seed-picked.length / root.artist-columns): HorizontalLayout {
+        spacing: 8px;
+        for col in root.artist-columns: ArtistChoice {
+            index: row * root.artist-columns + col;
+            visible: self.index < HomeState.seed-picked.length;
+            artist: self.visible ? HomeState.seed-picked[self.index] : {};
+            narrow: root.narrow;
+            chosen: true;
+            horizontal-stretch: 1;
+            clicked => {
+                HomeState.unpick-seed(HomeState.seed-picked[self.index].id);
+                SetupState.changed-taste();
+            }
+        }
+    }
+}

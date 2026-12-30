@@ -21,6 +21,9 @@ pub fn context_title(
         Some(QueueSource::History) => named(t("Geçmiş")),
         Some(QueueSource::Search) => named(t("Arama sonuçları")),
         Some(QueueSource::Radio) => named(t("Radyo")),
+        Some(QueueSource::Automatic(id)) => {
+            named(&library_title(id).unwrap_or_else(|| t("Otomatik listeler").to_string()))
+        }
         Some(QueueSource::Album(id)) => {
             let name = track
                 .and_then(|t| t.album.as_ref())
