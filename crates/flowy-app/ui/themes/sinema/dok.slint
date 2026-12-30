@@ -289,7 +289,8 @@ export component Dok inherits Rectangle {
             padding-left: root.ufak ? 8px : 12px;
             padding-right: root.ufak ? 8px : 18px;
             spacing: root.ufak ? 2px : root.kisa ? 6px : 10px;
-            alignment: center;
+            padding-top: (root.height - (root.ufak ? 46px : 62px)) / 2;
+            padding-bottom: self.padding-top;
             SongCover {
                 width: root.ufak ? 44px : 62px;
                 height: self.width;
@@ -304,21 +305,26 @@ export component Dok inherits Rectangle {
                 TouchArea { enabled: root.var; mouse-cursor: pointer; clicked => { AppState.toggle-panel(); } }
                 KeyFocus { enabled: root.var; radius: parent.width / 2; activate => { AppState.toggle-panel(); } }
             }
-            SongIdentity {
+            VerticalLayout {
                 horizontal-stretch: 1;
-                title-size: root.ufak ? Theme.fs-13 : Theme.fs-17;
-                artist-size: Theme.fs-13;
-                title-weight: 800;
-                colors: Theme.bar-controls;
-                empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
+                min-width: 46px;
+                alignment: center;
+                SongIdentity {
+                    height: Settings.text-scale >= 1.2 ? 52px : 42px;
+                    title-size: root.ufak ? Theme.fs-13 : Theme.fs-17;
+                    artist-size: Theme.fs-13;
+                    title-weight: 800;
+                    colors: Theme.bar-controls;
+                    empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
+                }
             }
-            SarkiIslem { }
-            if !root.ufak: Ayirac { }
-            Calma { boy: root.ufak ? 46px : 56px; }
-            if !root.ufak: Ayirac { }
-            if !root.kisa: Gezinme { }
-            if !root.kisa: Ayirac { }
-            Araclar { dar: root.dar; kisa: root.kisa; }
+            SarkiIslem { horizontal-stretch: 0; }
+            if !root.ufak: VerticalLayout { horizontal-stretch: 0; alignment: center; Ayirac { } }
+            VerticalLayout { horizontal-stretch: 0; alignment: center; Calma { boy: root.ufak ? 46px : 56px; } }
+            if !root.ufak: VerticalLayout { horizontal-stretch: 0; alignment: center; Ayirac { } }
+            if !root.kisa: VerticalLayout { horizontal-stretch: 0; alignment: center; Gezinme { } }
+            if !root.kisa: VerticalLayout { horizontal-stretch: 0; alignment: center; Ayirac { } }
+            VerticalLayout { horizontal-stretch: 0; alignment: center; Araclar { dar: root.dar; kisa: root.kisa; } }
         }
     }
     if Sinema.araclar || Sinema.ses: Rectangle {

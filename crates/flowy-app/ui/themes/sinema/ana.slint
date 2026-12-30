@@ -62,9 +62,9 @@ export component Soz inherits Rectangle {
     property <[string]> satirlar: root.duz ? NowState.plain-lines : NowState.lines;
     property <bool> once: !root.kisa && !root.telefon && root.sira > 0;
     property <bool> sonra: !root.kisa && root.sira + 1 < root.satirlar.length && Settings.text-scale < 1.2;
-    property <length> yer: root.height - (root.once ? onceki.height + 14px : 0px) - (root.sonra ? siradaki.height + 14px : 0px);
+    property <length> yer: root.height - (root.once ? onceki.height + 34px : 0px) - (root.sonra ? siradaki.height + 34px : 0px);
     property <length> yan-boy: root.telefon ? 20px : 30px;
-    property <length> y0: root.duz ? 0px : max(0px, (root.height - (root.height - root.yer + simdi.height)) / 2 - (root.telefon ? 0px : 24px));
+    property <length> y0: root.duz ? 0px : max(0px, (root.height - (root.height - root.yer + simdi.height)) / 2 - (root.telefon ? 0px : 30px));
     onceki := Satir {
         x: 0;
         y: root.y0;
@@ -75,7 +75,7 @@ export component Soz inherits Rectangle {
     }
     simdi := Satir {
         x: 0;
-        y: root.y0 + (root.once ? onceki.height + 14px : 0px);
+        y: root.y0 + (root.once ? onceki.height + 34px : 0px);
         text: root.sira < root.satirlar.length ? root.satirlar[root.sira] : "";
         boy: root.boy;
         sinir: root.yer;
@@ -83,7 +83,7 @@ export component Soz inherits Rectangle {
     }
     siradaki := Satir {
         x: 0;
-        y: simdi.y + simdi.height + 14px;
+        y: simdi.y + simdi.height + 34px;
         visible: root.sonra;
         text: root.sonra ? root.satirlar[root.sira + 1] : "";
         boy: root.yan-boy;
@@ -199,7 +199,7 @@ export component Film inherits Rectangle {
     Flickable {
         x: 0px;
         y: 0px;
-        width: root.width - (root.telefon ? 0px : 120px);
+        width: root.width - (root.telefon ? 0px : 170px);
         height: 40px;
         content-width: max(self.width, sekmeler.preferred-width);
         content-height: 40px;
@@ -215,7 +215,7 @@ export component Film inherits Rectangle {
         }
     }
     if !root.telefon: HorizontalLayout {
-        x: root.width - 112px;
+        x: root.width - 162px;
         y: 0;
         width: 100px;
         height: 40px;
@@ -299,7 +299,7 @@ export component Ana inherits Rectangle {
     property <bool> kisa: root.pencere-h < 720px;
     property <length> kenar: root.width < 900px ? 30px : 72px;
     property <length> kare: root.kisa ? 96px : root.width >= 1700px ? 152px : 120px;
-    property <length> alan: root.height - root.kare - 132px;
+    property <length> alan: root.height - root.kare - 120px;
     property <length> metin-w: min(1000px, root.width * 0.52);
     property <bool> sozlu: (NowState.lyrics-kind == 1 && NowState.lines.length > 0) || (NowState.lyrics-kind == 2 && NowState.plain-lines.length > 0);
     property <bool> secici: HomeState.status == 4 && Sinema.secici;
