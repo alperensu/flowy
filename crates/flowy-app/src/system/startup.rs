@@ -16,7 +16,11 @@ const NAME: windows::core::PCWSTR = if TRIAL {
 } else {
     w!("Flowy")
 };
-const EXE: &str = if TRIAL { "flowy-deneme.exe" } else { "flowy.exe" };
+const EXE: &str = if TRIAL {
+    "flowy-deneme.exe"
+} else {
+    "flowy.exe"
+};
 
 fn command() -> std::io::Result<Vec<u16>> {
     let path = std::env::current_exe()?;
