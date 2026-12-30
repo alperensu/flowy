@@ -55,6 +55,22 @@ pub struct Conditions {
     pub game_mode: bool,
 }
 
+impl Conditions {
+    fn postponed(self) -> Option<Postponed> {
+        if !self.online {
+            Some(Postponed::Offline)
+        } else if self.game_mode {
+            Some(Postponed::GameMode)
+        } else if self.metered {
+            Some(Postponed::Metered)
+        } else {
+            None
+        }
+    }
+}
+
+type ConditionsCheck = Arc<dyn Fn() -> Conditions + Send + Sync>;
+
 impl Default for Conditions {
     fn default() -> Self {
         Conditions {
@@ -647,6 +663,7 @@ impl ListEngine {
         &self,
         keys: &[String],
         generation: i64,
+        conditions: Option<&ConditionsCheck>,
         call: F,
     ) -> Option<HashMap<String, Answer<T>>>
     where
@@ -661,12 +678,15 @@ impl ListEngine {
             let (call, key) = (call.clone(), key.clone());
             let (meta, slots) = (self.inner.meta.clone(), self.inner.slots.clone());
             let engine = self.clone();
+            let conditions = conditions.cloned();
             tasks.spawn(async move {
                 let slot = slots.acquire_owned().await;
                 let allowed = engine
                     .blocking(move |e| e.store().lists_allowed(generation))
                     .await;
-                if !allowed.unwrap_or(false) {
+                if !allowed.unwrap_or(false)
+                    || conditions.is_some_and(|check| check().postponed().is_some())
+                {
                     return (key, None);
                 }
                 let answer = async {
@@ -700,6 +720,14 @@ impl ListEngine {
     /// The one background round of the day: the local lists always, the network lists that are
     /// due when the device allows it.
     pub async fn run_background(&self, conditions: Conditions) -> anyhow::Result<RoundOutcome> {
+        self.run_background_with(move || conditions).await
+    }
+
+    /// Recheck the device after each request acquires its slot, including later release batches.
+    pub async fn run_background_with(
+        &self,
+        conditions: impl Fn() -> Conditions + Send + Sync + 'static,
+    ) -> anyhow::Result<RoundOutcome> {
         // All database work goes to the blocking pool: another connection may hold the lock.
         if !self
             .blocking(|e| Ok(e.store().get(LISTS_ENABLED_KEY).unwrap_or(true)))
@@ -709,23 +737,17 @@ impl ListEngine {
         }
         let _round = self.inner.round.lock().await;
         self.blocking(|e| e.refresh_local()).await?;
-        let postponed = if !conditions.online {
-            Some(Postponed::Offline)
-        } else if conditions.game_mode {
-            Some(Postponed::GameMode)
-        } else if conditions.metered {
-            Some(Postponed::Metered)
-        } else {
-            None
-        };
-        if let Some(why) = postponed {
+        if let Some(why) = conditions().postponed() {
             return Ok(RoundOutcome::Postponed(why));
         }
         let (targets, generation) = match self.blocking(|e| e.start_round()).await? {
             Ok(plan) => plan,
             Err(outcome) => return Ok(outcome),
         };
-        let (refreshed, failed) = self.generate_network(targets, None, generation).await?;
+        let conditions: ConditionsCheck = Arc::new(conditions);
+        let (refreshed, failed) = self
+            .generate_network(targets, None, generation, Some(&conditions))
+            .await?;
         Ok(RoundOutcome::Done { refreshed, failed })
     }
 
@@ -802,7 +824,7 @@ impl ListEngine {
         }
         Ok(
             match self
-                .generate_network(vec![id], Some(nonce), generation)
+                .generate_network(vec![id], Some(nonce), generation, None)
                 .await?
             {
                 (0, 0) => Refreshed::Unavailable,
@@ -819,6 +841,7 @@ impl ListEngine {
         targets: Vec<ListId>,
         nonce: Option<u32>,
         generation: i64,
+        conditions: Option<&ConditionsCheck>,
     ) -> anyhow::Result<(usize, usize)> {
         let now = self.now();
         let releases = targets.contains(&ListId::NewReleases);
@@ -830,9 +853,12 @@ impl ListEngine {
             .await?;
         let seeds: Vec<String> = plans.iter().flat_map(|p| p.seeds.iter().cloned()).collect();
         let Some(radios) = self
-            .ask(&seeds, profile.generation, |meta, id| async move {
-                meta.radio_anonymous(&id).await
-            })
+            .ask(
+                &seeds,
+                profile.generation,
+                conditions,
+                |meta, id| async move { meta.radio_anonymous(&id).await },
+            )
             .await
         else {
             return Ok((0, 0));
@@ -849,7 +875,10 @@ impl ListEngine {
         // Without an artist to ask about there is nothing to replace the list with.
         if releases && !kept_artists.is_empty() {
             let nonce = nonce.unwrap_or(0);
-            match self.new_releases(profile, kept_artists, nonce, now).await? {
+            match self
+                .new_releases(profile, kept_artists, nonce, now, conditions)
+                .await?
+            {
                 Some(true) => refreshed += 1,
                 Some(false) => failed += 1,
                 // The history was cleared or the statistics were switched off meanwhile.
@@ -1045,13 +1074,14 @@ impl ListEngine {
         mut artists: Vec<(String, usize)>,
         nonce: u32,
         now: LocalNow,
+        conditions: Option<&ConditionsCheck>,
     ) -> anyhow::Result<Option<bool>> {
         let kept: Vec<String> = artists.iter().map(|(id, _)| id.clone()).collect();
         artists.truncate(RELEASE_ARTISTS);
         let ids: Vec<String> = artists.iter().map(|(id, _)| id.clone()).collect();
         let generation = profile.generation;
         let Some(pages) = self
-            .ask(&ids, generation, |meta, id| async move {
+            .ask(&ids, generation, conditions, |meta, id| async move {
                 meta.artist_releases(&id, None).await
             })
             .await
@@ -1086,7 +1116,7 @@ impl ListEngine {
         };
         let album_ids: Vec<String> = albums.iter().map(|a| a.id.clone()).collect();
         let Some(songs) = self
-            .ask(&album_ids, generation, |meta, id| async move {
+            .ask(&album_ids, generation, conditions, |meta, id| async move {
                 meta.album(&id).await
             })
             .await

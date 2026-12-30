@@ -741,7 +741,11 @@ async fn undoing_a_rejection_restores_the_list_but_keeps_a_separate_snooze() {
     let id = ListId::WeeklyDiscovery;
     let track = w.view(id).content.tracks[0].clone();
     let visible = || w.view(id).content.tracks.contains(&track);
-    let undo = || w.store.unblock_recommendation(&track.provider, &track.id).unwrap();
+    let undo = || {
+        w.store
+            .unblock_recommendation(&track.provider, &track.id)
+            .unwrap()
+    };
     w.store.block_recommendation_track(&track).unwrap();
     assert!(!visible());
     undo();
@@ -1370,6 +1374,60 @@ async fn a_clearing_between_shortage_and_profile_writes_no_local_lists() {
             w.store.latest_generated_lists().unwrap().is_empty(),
             "{kind}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_live_network_or_game_change_stops_the_round_at_the_next_slot() {
+    for changed in [
+        Conditions {
+            online: false,
+            ..Conditions::default()
+        },
+        Conditions {
+            metered: true,
+            ..Conditions::default()
+        },
+        Conditions {
+            game_mode: true,
+            ..Conditions::default()
+        },
+    ] {
+        for stage in ["radio", "releases"] {
+            let w = World::filled();
+            let state = Arc::new(Mutex::new(Conditions::default()));
+            let update = state.clone();
+            *w.fake.during.lock().unwrap() = Some((
+                stage,
+                Box::new(move || {
+                    *update.lock().unwrap() = changed;
+                }),
+            ));
+            w.engine
+                .run_background_with(move || *state.lock().unwrap())
+                .await
+                .unwrap();
+            let asked = w.fake.asked.lock().unwrap().clone();
+            let count = |prefix: &str| asked.iter().filter(|a| a.starts_with(prefix)).count();
+            assert!(
+                (1..=PARALLEL).contains(&count(stage)),
+                "{changed:?} {asked:?}"
+            );
+            assert_eq!(count("album"), 0);
+            if stage == "radio" {
+                assert_eq!(count("releases"), 0);
+            } else {
+                assert!(!w.ids(ListId::WeeklyDiscovery).is_empty());
+            }
+            if changed.online {
+                let before = w.fake.calls();
+                w.engine
+                    .refresh_now(ListId::WeeklyDiscovery, changed)
+                    .await
+                    .unwrap();
+                assert!(w.fake.calls() > before);
+            }
+        }
     }
 }
 

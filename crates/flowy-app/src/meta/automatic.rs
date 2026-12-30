@@ -72,7 +72,10 @@ async fn schedule(
         }
         let round = async {
             tokio::time::sleep(delay).await;
-            engine.run_background(conditions(&handle)).await
+            let handle = handle.clone();
+            engine
+                .run_background_with(move || conditions(&handle))
+                .await
         };
         tokio::select! {
             biased;
