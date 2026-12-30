@@ -496,7 +496,10 @@ pub(crate) fn note_clear_in(tx: &Transaction<'_>, listens: bool) -> anyhow::Resu
 ///
 /// Yalnız ortak saatle çağrılır (bilgisayarda ya da bilgisayarın yanıtından sonra): saati geri kalmış bir
 /// telefon her kaydı "ileride" görür, çizgisini indirir ve bilgisayarın çizgisi ona yeniden sorulurdu.
-/// `slack`: bilgisayarda [`OWN_SLACK`], telefonda 0 (bilgisayar da telefondan gelene pay tanımaz).
+/// `slack`: bu cihazın kendi yazdıkları için; bilgisayarda [`OWN_SLACK`], telefonda 0 (bilgisayar da
+/// telefondan gelene pay tanımaz). Eşten gelen kayıt [`OWN_SLACK`] içinde olduğu gibi kalır: telefon
+/// bilgisayarın çizgisinden bir saniye sonraki olayı indirse o temizlemenin altında kalır ve yalnız
+/// telefonda silinirdi.
 fn settle_ahead(tx: &Transaction<'_>, now: i64, slack: i64) -> anyhow::Result<()> {
     if now < MIN_SERVER_MS / 1000 {
         return Ok(());
@@ -519,9 +522,10 @@ fn settle_ahead(tx: &Transaction<'_>, now: i64, slack: i64) -> anyhow::Result<()
                         WHEN 'plays' THEN (SELECT at FROM plays WHERE seq = e.local_id)
                         ELSE (SELECT started_at / 1000 FROM listen_events WHERE id = e.local_id)
                     END, 0), e.added
-             FROM sync_event e WHERE e.added > ?1",
+             FROM sync_event e
+             WHERE e.added > ?1 AND (e.from_peer IS NULL OR e.added > ?2)",
         )?
-        .query_map([limit], |r| {
+        .query_map([limit, now.saturating_add(OWN_SLACK)], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<Result<_, _>>()?;

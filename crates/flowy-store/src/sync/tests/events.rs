@@ -1167,6 +1167,16 @@ fn random_listening_clearing_and_clocks_converge() {
         for p in &all {
             round(p, &hub);
         }
+        if all
+            .iter()
+            .any(|p| listens(&p.s) != listens(&hub) || plays(&p.s) != plays(&hub))
+        {
+            for s in all.iter().map(|p| &p.s).chain([&hub]) {
+                let marks = rows(s, "SELECT stream, mark || '/' || asked, 0 FROM sync_clear");
+                let added = "SELECT stream, coalesce(from_peer, ''), added FROM sync_event";
+                eprintln!("{what}: {marks:?} {:?}", rows(s, added));
+            }
+        }
         same(&hub, &all, &what);
         quiet(&hub, &all);
     }
@@ -1184,6 +1194,29 @@ fn pass(stores: &[&Store], secs: i64) {
             )
             .unwrap();
     }
+}
+
+/// Temizlemeyle aynı saniyede bilgisayarda dinlenen, soru yeniden sorulsa da telefonda kalır.
+#[test]
+fn a_play_right_after_a_clear_survives_a_new_pairing() {
+    let hub = computer();
+    let p = sharing(&hub, 1);
+    let t = now();
+    hub.record_play(&song(1), t - 9).unwrap();
+    round(&p, &hub);
+    hub.clear_history().unwrap();
+    hub.record_play(&song(2), t).unwrap();
+    round(&p, &hub);
+    assert!(p.s.sync_status(HOST).events.clear_history);
+    // Yeni eşleşme soruyu düşürür; çizgi yeniden gelince baştan sorulur.
+    hub.lan_revoke_device(&p.dev).unwrap();
+    let p = pair_store(&hub, p.s, 9);
+    allow(&p, &hub);
+    round(&p, &hub);
+    round(&p, &hub);
+    assert_eq!(answer(&p.s, HOST), 1);
+    same(&hub, &[&p], "yeniden eşleşti");
+    assert_eq!(plays(&hub).len(), 1);
 }
 
 /// Saatler düzeltilmeyecek kadar az farklıyken de temizleme öncekileri kapsar, sonrakini kapsamaz.
