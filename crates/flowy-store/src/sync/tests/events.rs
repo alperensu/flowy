@@ -1196,6 +1196,29 @@ fn pass(stores: &[&Store], secs: i64) {
     }
 }
 
+/// Bilgisayarda izin kapanınca temizleme sorusu düşer; açılınca yeni bir olay olmadan da yeniden sorulur.
+#[test]
+fn a_dropped_clear_question_is_asked_again() {
+    let hub = computer();
+    let p = sharing(&hub, 1);
+    heard(&hub, 1, now() - 9);
+    round(&p, &hub);
+    p.s.clear_listen_events().unwrap();
+    round(&p, &hub);
+    let asked = |p: &Phone| hub.sync_status(&p.dev).events.clear_stats;
+    assert!(asked(&p));
+    hub.lan_set_device_sync(&p.dev, false).unwrap();
+    round(&p, &hub);
+    assert!(!asked(&p));
+    hub.lan_set_device_sync(&p.dev, true).unwrap();
+    round(&p, &hub);
+    assert!(asked(&p));
+    assert_eq!(answer(&hub, &p.dev), 1);
+    round(&p, &hub);
+    same(&hub, &[&p], "yeniden soruldu");
+    quiet(&hub, &[&p]);
+}
+
 /// Temizlemeyle aynı saniyede bilgisayarda dinlenen, soru yeniden sorulsa da telefonda kalır.
 #[test]
 fn a_play_right_after_a_clear_survives_a_new_pairing() {

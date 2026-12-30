@@ -1507,6 +1507,9 @@ pub(super) fn client_take(
             }
         }
         s.seen = a.last;
+        // İzin sorulurken çizgi gönderilmedi. Bilgisayar onu bilmiyorsa bir istek daha: izin kapatılıp
+        // açıldıysa oradaki soru düşmüştür ve yeniden sorulmalıdır.
+        done.again |= ask.mark == 0 && clear_in(tx, name)?.mark > a.mark;
         if !a.skewed {
             if waits(tx, host, name, &s)? {
                 done.again = true;
