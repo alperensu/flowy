@@ -1005,7 +1005,22 @@ fn register_discord_launch(store: &Store) {
     flowy_app::connections::set_discord_launch_sync(apply_discord_launch);
 }
 
+/// Deneme derlemesi kendi klasöründe çalışır: `%LOCALAPPDATA%\Flowy Deneme`. Kurulu Flowy'nin
+/// kitaplığı, ayarları ve güncelleme klasörü açılmaz.
+fn use_trial_dir() {
+    if option_env!("FLOWY_DENEME").is_none() || std::env::var_os("FLOWY_DATA_DIR").is_some() {
+        return;
+    }
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Flowy Deneme");
+    // SAFETY: `main`in ilk işi; henüz başka iş parçacığı yok.
+    unsafe { std::env::set_var("FLOWY_DATA_DIR", dir) };
+}
+
 fn main() {
+    use_trial_dir();
     #[cfg(windows)]
     harden_dll_search();
     // Giriş penceresi (ayrı süreç) günlük, çökme raporu, tek örnek kilidi ve veritabanından
