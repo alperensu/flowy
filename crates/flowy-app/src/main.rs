@@ -1203,6 +1203,9 @@ fn main() {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
+    if !store_error {
+        flowy_app::setup::install(&ui, &store, &store_tx);
+    }
     flowy_app::listen_together::install(&ui, activate_window);
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();

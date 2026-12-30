@@ -76,7 +76,7 @@ pub fn next_prompt(store: &Store, now_s: i64, session_age: Duration) -> Prompt {
         let _ = store.set(FIRST_RUN_KEY, &now_s);
         prefs.first_run = Some(now_s);
     }
-    if !store.counter_asked() {
+    if !store.counter_asked() && store.setting_len(crate::setup::KEY).is_none() {
         return Prompt::CounterConsent;
     }
     // The (possibly large) listening total is only summed once the cheap time rule passes.

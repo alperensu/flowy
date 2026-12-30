@@ -485,8 +485,9 @@ pub const ENTRIES: &[SettingEntry] = &[
         "theme-kind",
         0,
         "Tema düzeni",
-        "Önizleme: yerleşim, renkler ve yazı tipi birlikte değişir. plakçı sinema afiş jöle klasik",
+        "Yerleşim, renkler ve yazı tipi birlikte değişir. plakçı klasik",
     ),
+    e("setup", 0, "Kurulumu yeniden aç", "ilk kurulum başlangıç"),
     e(
         "theme-mode",
         0,
@@ -1144,10 +1145,6 @@ pub fn fold(s: &str) -> String {
 /// özgü satırlar ve ağ türüne göre ayarlar (`net-aware`: mobil veri kalitesi, yalnız Wi-Fi'da
 /// indir) masaüstünde gizlidir.
 pub fn shown_on_platform(id: &str, android: bool) -> bool {
-    // Tema düzenleri yalnız önizleme derlemesindedir.
-    if id == "theme-kind" && !cfg!(feature = "theme-preview") {
-        return false;
-    }
     android || !(id.starts_with("android-") || matches!(id, "mobile-quality" | "wifi-only"))
 }
 

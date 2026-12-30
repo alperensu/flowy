@@ -1015,7 +1015,7 @@ export global SettingsState {
     in-out property <[int]> theme-modes: [0, 0, 1, 1, 1];
     in-out property <int> theme-mode;
     callback select-theme(int);
-    // Tema seçicisi yalnız `theme-preview` derlemesinde görünür (Rust açar).
+    // Bitmiş temaları gerçek uygulamada Rust açar.
     in-out property <bool> theme-picker: false;
     in-out property <int> transition-style;
     in-out property <bool> stagger-rows: true;

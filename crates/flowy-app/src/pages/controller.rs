@@ -1449,7 +1449,13 @@ impl PagesCtl {
     /// Aktarılan liste oluşturuldu: kütüphane ve kenar çubuğu yenilenir, listeye gidilir.
     pub fn open_created_playlist(&mut self, id: i64, name: &str, n: usize) {
         self.reload_library_and_sidebar();
-        self.navigate(Page::Playlist, &local_route(id));
+        if let Some(ui) = self.ui()
+            && ui.global::<crate::SetupState>().get_active()
+        {
+            ui.global::<crate::SetupState>().set_imported(true);
+        } else {
+            self.navigate(Page::Playlist, &local_route(id));
+        }
         toast_owned(tf(
             "“{name}” listesi oluşturuldu ({n} şarkı)",
             &[("name", &name), ("n", &n)],
@@ -1459,6 +1465,14 @@ impl PagesCtl {
     pub fn set_meta(&mut self, meta: Meta) {
         if let Some(ui) = self.ui() {
             super::account_library::set_caps(&ui, meta.yt.capabilities());
+            if ui.global::<crate::SetupState>().get_waiting() {
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<crate::SetupState>().invoke_ready();
+                    }
+                });
+            }
         }
         self.meta = Some(meta);
         // Takip edilen başka kaynaklı listeler (YouTube Music, bağlı bilgisayar) ağ hazır
@@ -2141,11 +2155,21 @@ impl PagesCtl {
     pub(super) fn home_allows_offer(&self) -> bool {
         self.ui().is_some_and(|ui| {
             let h = ui.global::<HomeState>();
+            let setup = ui.global::<crate::SetupState>();
+            if setup.get_active() {
+                return setup.get_step() == 3;
+            }
             !h.get_finishing() && (self.route.0 != Page::Home || matches!(h.get_status(), 1..=3))
         })
     }
 
     fn load_home(&mut self, force: bool) {
+        if self.ui().is_some_and(|ui| {
+            let setup = ui.global::<crate::SetupState>();
+            setup.get_waiting() || setup.get_active()
+        }) {
+            return;
+        }
         // Oyun modu: yüklü ana sayfa yeniden çekilmez (kullanıcı "Yeniden dene" demedikçe).
         let held = !force && crate::game::background_held() && self.home_loaded.is_some();
         let fresh = held
@@ -2229,10 +2253,16 @@ impl PagesCtl {
             };
             let hidden = st.hidden_artists().unwrap_or_default();
             let seeds: Vec<SeedArtist> = st.get(keys::HOME_SEED_ARTISTS).unwrap_or_default();
+            let genres: Vec<String> = st.get(keys::HOME_SEED_GENRES).unwrap_or_default();
             let done: bool = st.get(keys::HOME_ONBOARDING_DONE).unwrap_or(false);
             let show_generic: bool = st.get(keys::HOME_SHOW_GENERIC).unwrap_or(false);
             // Aktarılmış kitaplık da bir zevk sinyalidir: seçici sorulmaz.
-            let has_history = !top.is_empty() || !recent.is_empty() || !library.is_empty();
+            let has_history = !top.is_empty()
+                || !recent.is_empty()
+                || !library.is_empty()
+                || st.liked_count().is_ok_and(|n| n > 0)
+                || st.local_available_count().is_ok_and(|n| n > 0)
+                || st.playlists().is_ok_and(|lists| !lists.is_empty());
             if needs_onboarding(has_history, has_account, &seeds, done) {
                 post_pages(move |p| p.home_needs_onboarding(account_gen, hidden, show_generic));
                 return;
@@ -2243,6 +2273,22 @@ impl PagesCtl {
             meta.clone().spawn(async move {
                 let yt = meta.yt.clone();
                 let account = yt.clone();
+                let mut seeds = seeds;
+                for artist in &mut seeds {
+                    if !artist.id.starts_with("local:") {
+                        continue;
+                    }
+                    let name = flowy_store::normalize_name(&artist.name);
+                    let found = yt.search_artists(&artist.name).await.unwrap_or_default();
+                    artist.id = found
+                        .into_iter()
+                        .find(|a| flowy_store::normalize_name(&a.name) == name)
+                        .map(|a| a.id)
+                        .unwrap_or_default();
+                }
+                if !genres.is_empty() {
+                    seeds = resolve_genre_seeds(&yt, &seeds, &genres).await;
+                }
                 let raw = guarded(Box::pin(build_home_raw(
                     yt,
                     top,
@@ -2544,6 +2590,30 @@ impl PagesCtl {
         }
     }
 
+    pub(crate) fn setup_taste(&mut self, genres: &[String], artists: &[SeedArtist]) {
+        let Some(ui) = self.ui() else { return };
+        self.seed_picked = artists.to_vec();
+        self.seed_results.clear();
+        let h = ui.global::<HomeState>();
+        h.set_genre_on(vec_model(
+            GENRES
+                .iter()
+                .map(|g| genres.iter().any(|v| v == g))
+                .collect(),
+        ));
+        self.sync_seed_models();
+    }
+
+    pub(crate) fn setup_finished(&mut self, consent: bool) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_counter(consent);
+        }
+        self.update_counter_access(consent);
+        self.setup_taste(&[], &[]);
+        self.home_picker = false;
+        self.home_library_changed();
+    }
+
     fn sync_seed_models(&self) {
         let Some(ui) = self.ui() else { return };
         let h = ui.global::<HomeState>();
@@ -2705,15 +2775,7 @@ impl PagesCtl {
             let yt = meta.yt.clone();
             // Türler sağlayıcıda sanatçı aramasıyla tohum sanatçılara çevrilir (tür başına
             // bir istek, sırayla). Başarısız tür atlanır.
-            let mut from_genres = Vec::new();
-            for g in genres.iter().take(MAX_GENRE_SEARCHES) {
-                let yt = yt.clone();
-                let q = g.clone();
-                if let Ok(v) = guarded(async move { yt.search_artists(&q).await }).await {
-                    from_genres.push(v);
-                }
-            }
-            let seeds = merge_seeds(&picked, &from_genres);
+            let seeds = resolve_genre_seeds(&yt, &picked, &genres).await;
             post_pages(move |p| p.onboarding_resolved(seeds, genres));
         });
     }
@@ -6025,7 +6087,9 @@ impl PagesCtl {
     /// Başka bir pencere ya da menü açıkken soru gösterilmez.
     fn modal_open(&self) -> bool {
         let Some(ui) = self.ui() else { return true };
-        self.dialog.is_some()
+        ui.global::<crate::SetupState>().get_active()
+            || ui.global::<crate::SetupState>().get_waiting()
+            || self.dialog.is_some()
             || ui.global::<DialogState>().get_open()
             || ui.global::<PaletteState>().get_open()
             || ui.global::<MenuState>().get_open()
@@ -7788,6 +7852,22 @@ pub fn restart_app() {
     }
 }
 
+async fn resolve_genre_seeds(
+    yt: &std::sync::Arc<flowy_ytmusic::YtMusic>,
+    picked: &[SeedArtist],
+    genres: &[String],
+) -> Vec<SeedArtist> {
+    let mut from_genres = Vec::new();
+    for g in genres.iter().take(MAX_GENRE_SEARCHES) {
+        let yt = yt.clone();
+        let q = g.clone();
+        if let Ok(v) = guarded(async move { yt.search_artists(&q).await }).await {
+            from_genres.push(v);
+        }
+    }
+    merge_seeds(picked, &from_genres)
+}
+
 fn wire(ui: &AppWindow) {
     ui.global::<crate::Drag>()
         .on_valid_target(|kind, list, target, same| {
@@ -8490,12 +8570,16 @@ fn wire(ui: &AppWindow) {
     st.set_preset_memory(std::rc::Rc::new(slint::VecModel::from(hints)).into());
     st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
     st.on_transfer_settings(|export| with_pages(|p| p.transfer_settings(export)));
-    #[cfg(feature = "theme-preview")]
     st.set_theme_picker(true);
-    #[cfg(feature = "theme-preview")]
     st.on_select_theme(|kind| {
         with_pages(|p| {
-            if let Some(ui) = p.ui() {
+            if let Some(ui) = p.ui()
+                && ui
+                    .global::<crate::SetupState>()
+                    .get_themes()
+                    .iter()
+                    .any(|item| item.kind == kind)
+            {
                 let prefs = crate::display_prefs::DisplayPrefs::switch(&ui, kind);
                 p.search_settings(ui.global::<SettingsState>().get_query().as_str());
                 p.persist(crate::display_prefs::KEY, prefs);
