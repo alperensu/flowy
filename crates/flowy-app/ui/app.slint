@@ -49,6 +49,7 @@ import { TunePanel } from "shell/tune_panel.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { NowPanel } from "shell/now_panel.slint";
 import { Flight } from "components/flight.slint";
+import { TelAna as SinemaTelAna, TelCalan as SinemaTelCalan } from "themes/sinema/telefon.slint";
 import { Ray } from "themes/sinema/liste.slint";
 import { Calan } from "themes/sinema/calan.slint";
 import { Ana } from "themes/sinema/ana.slint";
@@ -517,6 +518,8 @@ export component AppWindow inherits Window {
                     NowState.set-fullscreen(false);
                 } else if AppState.queue-open {
                     AppState.queue-open = false;
+                } else if Phone.now-open && LayoutSlots.tel-calan == 2 && Sinema.detay {
+                    Sinema.detay = false;
                 } else if Phone.now-open {
                     Phone.now-open = false;
                 } else if Phone.active && router.page == Page.settings && SettingsState.phone-section != -1 {
@@ -748,7 +751,7 @@ export component AppWindow inherits Window {
         }
 
         // Telefon: liste sayfasının kapak rengi durum çubuğunun arkasına uzanır.
-        if root.phone && !NowState.fullscreen: Rectangle {
+        if root.phone && !NowState.fullscreen && LayoutSlots.zemin != 2: Rectangle {
             x: root.content-x;
             y: 0;
             width: root.width - self.x;
@@ -780,7 +783,7 @@ export component AppWindow inherits Window {
             background: Theme.glass-fill;
         }
         router := Router {
-            visible: !NowState.fullscreen;
+            visible: !NowState.fullscreen && !(root.phone && LayoutSlots.tel-calan == 2 && Phone.now-open);
             x: root.content-x;
             y: root.top-y + (Theme.kind == 0 && !root.phone ? root.together-h : 0px);
             width: root.width - root.content-x - root.content-right - root.panel-slot;
@@ -807,6 +810,10 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                     pencere-h: root.height;
+                }
+                if slot-home.visible && root.phone && LayoutSlots.tel-ana == 2: SinemaTelAna {
+                    width: 100%;
+                    height: 100%;
                 }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 1: TelAna {
                     width: 100%;
@@ -1101,19 +1108,19 @@ export component AppWindow inherits Window {
 
         // Alt gezinme dikeyde altta, yatayda solda ray. Şimdi çalıyor üstüne kayarak açılır
         // (mini çalar ve gezinme altında kalır, çökerken yerine oturur).
-        if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 0: PhoneNav {
+        if root.phone && !root.landscape && !AppState.queue-open && !NowState.fullscreen && !(LayoutSlots.tel-calan == 2 && Phone.now-open) && LayoutSlots.tel-gezinme == 0: PhoneNav {
             x: 0;
             y: root.height - root.safe-bottom - Phone.nav-h;
             width: root.width;
         }
-        if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 0: PhoneNav {
+        if root.phone && root.landscape && !AppState.queue-open && !NowState.fullscreen && !(LayoutSlots.tel-calan == 2 && Phone.now-open) && LayoutSlots.tel-gezinme == 0: PhoneNav {
             rail: true;
             x: root.safe-left;
             y: root.safe-top;
             width: Phone.rail-w;
             height: root.height - root.safe-top - root.safe-bottom;
         }
-        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 0: PhoneMini {
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && !(LayoutSlots.tel-calan == 2 && Phone.now-open) && LayoutSlots.tel-mini == 0: PhoneMini {
             x: root.content-x + (Theme.kind == 0 ? 0px : 8px);
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - (Theme.kind == 0 ? 0px : 4px);
             width: root.width - root.content-x - root.content-right - (Theme.kind == 0 ? 0px : 16px);
@@ -1137,6 +1144,17 @@ export component AppWindow inherits Window {
             x: root.content-x + 8px;
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 6px;
             width: root.width - root.content-x - root.content-right - 16px;
+        }
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 2: SinemaTelCalan {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+            landscape: root.landscape;
         }
         if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 1: TelCalanSayfa {
             x: 0;

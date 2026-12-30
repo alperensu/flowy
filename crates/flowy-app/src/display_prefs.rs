@@ -972,6 +972,9 @@ pub(crate) mod tests {
             );
             assert_eq!(slots.get_zemin(), if kind == 2 { 2 } else { 0 });
             for slot in [
+                slots.get_tel_ana(),
+                slots.get_tel_calan(),
+                slots.get_tel_liste_basligi(),
                 slots.get_liste_basligi(),
                 slots.get_calan_govde(),
                 slots.get_gezinme(),
@@ -980,13 +983,7 @@ pub(crate) mod tests {
             ] {
                 assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
             }
-            for slot in [
-                slots.get_tel_gezinme(),
-                slots.get_tel_mini(),
-                slots.get_tel_ana(),
-                slots.get_tel_calan(),
-                slots.get_tel_liste_basligi(),
-            ] {
+            for slot in [slots.get_tel_gezinme(), slots.get_tel_mini()] {
                 assert_eq!(slot, i32::from(kind == 1));
             }
             assert_eq!(settings.get_light_theme(), light);

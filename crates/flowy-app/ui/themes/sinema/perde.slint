@@ -13,6 +13,7 @@ export global Sinema {
     in-out property <bool> ses;
     in-out property <bool> ray;
     in-out property <bool> secici;
+    in-out property <bool> detay;
     in-out property <int> raf;
     callback radyo(string, string);
     callback hazirla(string, image, float, int, bool);
@@ -32,7 +33,7 @@ export global Sinema {
 export component Perde inherits Rectangle {
     in property <bool> yatay;
     // 0 masaüstü, 1 dikey ana sayfa, 2 dikey çalan. İç sayfalarda bütün yüzey koyu.
-    property <int> kip: Phone.enabled && !root.yatay ? (Phone.now-open ? 2 : 1)
+    property <int> kip: Phone.enabled && !root.yatay ? (Phone.now-open && !Sinema.detay ? 2 : 1)
         : AppState.page == Page.home ? 0 : 3;
     property <float> oran: root.width / max(1px, root.height);
     property <float> son-oran: 0;

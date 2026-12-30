@@ -129,7 +129,7 @@ export component Ad inherits Rectangle {
 export component Kimlik inherits Rectangle {
     in property <length> boy: 66px;
     property <string> sanatci: AppState.now.artist-id != "" ? AppState.now.artist-id : NowState.about-id;
-    property <bool> islem: root.sanatci != "" && root.height >= 140px;
+    property <bool> islem: root.sanatci != "" && root.height >= 140px && root.width >= 360px;
     VerticalLayout {
         alignment: center;
         spacing: root.height < 210px ? 6px : 12px;
