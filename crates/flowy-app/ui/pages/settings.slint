@@ -1176,11 +1176,17 @@ export component SettingsPage inherits Rectangle {
                         sid: "cover-bg";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Kapak arka planı");
-                        hint: @tr("Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.");
-                        Toggle {
+                        hint: Theme.kind == 0 ? @tr("Çalan şarkının kapağına göre renklenir.") : @tr("Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.");
+                        for item[i] in (Theme.kind == 0 ? [@tr("Kapalı"), @tr("Düz renk"), @tr("Bulanık")] : []): Chip {
+                            text: item;
+                            selected: SettingsState.cover-bg == i;
+                            space-activates: true;
+                            clicked => { SettingsState.set-cover-bg(i); }
+                        }
+                        if Theme.kind != 0: Toggle {
                             label: @tr("Kapak arka planı");
-                            on: SettingsState.cover-bg;
-                            toggled(v) => { SettingsState.set-cover-bg(v); }
+                            on: SettingsState.cover-bg == 2;
+                            toggled(v) => { SettingsState.set-cover-bg(v ? 2 : 0); }
                         }
                     }
                     if SettingsState.shown("waveform", 0): Row {

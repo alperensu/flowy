@@ -807,6 +807,21 @@ impl PagesCtl {
         false
     }
 
+    pub(super) fn shuffle_card(&mut self, card: CardItem) {
+        if card.kind == "track" {
+            if let Some((tracks, start)) = self.card_tracks.get(card.id.as_str()).cloned() {
+                self.send(AppCommand::PlayContext {
+                    tracks,
+                    start,
+                    source: QueueSource::Single,
+                });
+                self.send(AppCommand::SetShuffle(true));
+            }
+        } else {
+            self.card_action(card, CardSubs::default(), CARD_SHUFFLE, 0., 0.);
+        }
+    }
+
     pub(super) fn play_desktop_card(&mut self, card: CardItem) {
         if self.ui().is_some_and(|ui| {
             let pg = ui.global::<Pages>();

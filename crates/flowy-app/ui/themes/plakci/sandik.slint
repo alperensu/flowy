@@ -147,7 +147,7 @@ export component Sandik inherits Rectangle {
     function ac() {
         if root.n == 0 { return; }
         if root.on.kind == "album" || root.on.kind == "playlist" || root.on.kind == "local" {
-            Flight.begin(root.on.art, onde.absolute-position.x, onde.absolute-position.y, root.kapak, Theme.r-cover-s);
+            Flight.begin(root.on.kind + root.on.id, root.on.art, onde.absolute-position.x, onde.absolute-position.y, root.kapak, Theme.r-cover-s);
         }
         Pages.open-card(root.on);
     }

@@ -35,6 +35,7 @@ enum Rule {
     OneOf(&'static [&'static str]),
     Accent,
     Preload,
+    CoverBackground,
     Display,
     Equalizer,
     /// Kullanıcının kayıtlı ekolayzer ayarları.
@@ -55,6 +56,7 @@ impl Rule {
             Rule::Preload => {
                 v.is_boolean() || v.as_str().is_some_and(|t| matches!(t, "on" | "off"))
             }
+            Rule::CoverBackground => v.is_boolean() || v.as_str() == Some("flat"),
             Rule::Display => DisplayPrefs::is_valid_export(v),
             Rule::Equalizer => serde_json::from_value::<flowy_audio::EqSettings>(v.clone())
                 .is_ok_and(|eq| eq.clone().sanitized() == eq),
@@ -93,7 +95,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::BACKDROP, Rule::OneOf(&["none", "mica", "acrylic"])),
     (keys::MOTION_LEVEL, Rule::Int(0, 3)),
     (keys::MOTION_FOLLOW_SYSTEM, Rule::Bool),
-    (keys::COVER_BACKGROUND, Rule::Bool),
+    (keys::COVER_BACKGROUND, Rule::CoverBackground),
     (
         keys::IMAGE_CACHE,
         Rule::OneOf(&["small", "medium", "large"]),

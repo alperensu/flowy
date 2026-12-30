@@ -1,4 +1,4 @@
-import { ControlColors, Theme, Motion, Animations, Phone } from "../theme.slint";
+import { ControlColors, Theme, Motion, Animations, Phone, Settings } from "../theme.slint";
 import { AppState, NowPlayingView } from "../state.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { SmartBadge } from "buttons.slint";
@@ -75,7 +75,7 @@ export component SongIdentity inherits Rectangle {
     in property <ControlColors> colors: Theme.controls;
     in property <bool> large: false;
     // Temanın kendi yerleşimi başka ölçü isterse; varsayılanlar ortak ölçülerdir.
-    in property <length> title-size: root.large ? Theme.fs-28 : Theme.fs-15;
+    in property <length> title-size: root.large ? (Theme.kind == 0 ? 34px * Settings.text-scale : Theme.fs-28) : Theme.fs-15;
     in property <int> title-weight: Theme.w-strong;
     in property <length> artist-size: root.large ? Theme.fs-15 : Theme.fs-13;
     in property <string> empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
@@ -102,7 +102,7 @@ export component SongIdentity inherits Rectangle {
 
     accessible-role: text;
     accessible-label: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
-    height: root.large ? 65px : 42px;
+    height: root.large ? (Theme.kind == 0 ? 76px * Settings.text-scale : 65px) : 42px;
     clip: true;
     // Ölçü metinleri: görünmez, yer kaplamaz.
     title-measure := Text {
@@ -141,7 +141,7 @@ export component SongIdentity inherits Rectangle {
                 font-family: root.large ? Theme.font-display : Theme.font-text;
                 font-size: root.title-size;
                 font-weight: root.title-weight;
-                text-color: layer.data.has-track ? root.colors.normal : root.colors.secondary;
+                text-color: layer.data.has-track ? (Theme.kind == 0 && !root.large && AppState.now.playing ? Theme.accent : root.colors.normal) : root.colors.secondary;
                 playing: layer.current && AppState.now.playing;
                 suspended: AppState.window-minimized;
             }

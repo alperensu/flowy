@@ -134,7 +134,7 @@ use super::{
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
 use crate::meta::{Meta, guarded};
-use crate::prefs::{ImageCacheSize, Preset};
+use crate::prefs::{CoverBackground, ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::window::{Backdrop, BackdropResult};
 use crate::{
@@ -7522,10 +7522,12 @@ impl PagesCtl {
         self.refresh_preset(&ui);
     }
 
-    fn set_cover_bg(&mut self, on: bool) {
+    fn set_cover_bg(&mut self, mode: CoverBackground) {
         let Some(ui) = self.ui() else { return };
-        ui.global::<SettingsState>().set_cover_bg(on);
-        self.persist(keys::COVER_BACKGROUND, on);
+        ui.global::<SettingsState>().set_cover_bg(mode as i32);
+        ui.global::<Settings>()
+            .set_cover_blur(mode == CoverBackground::Blur);
+        self.persist(keys::COVER_BACKGROUND, mode.stored());
         self.refresh_preset(&ui);
     }
 
@@ -7931,6 +7933,7 @@ fn wire(ui: &AppWindow) {
         }
     });
     pg.on_play_card(|card| with_pages(|p| p.play_desktop_card(card)));
+    pg.on_shuffle_card(|card| with_pages(|p| p.shuffle_card(card)));
     pg.on_open_card(|card| {
         with_pages(|p| {
             if card.kind.as_str() == "track" {
@@ -8560,7 +8563,7 @@ fn wire(ui: &AppWindow) {
             p.persist(keys::MOTION_FOLLOW_SYSTEM, on);
         })
     });
-    st.on_set_cover_bg(|on| with_pages(|p| p.set_cover_bg(on)));
+    st.on_set_cover_bg(|i| with_pages(|p| p.set_cover_bg(CoverBackground::from_index(i))));
     st.on_set_image_cache(|i| with_pages(|p| p.set_image_cache(ImageCacheSize::from_index(i))));
     st.on_set_poster_from_cover(|on| {
         with_pages(|p| {

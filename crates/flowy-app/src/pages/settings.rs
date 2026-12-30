@@ -9,8 +9,8 @@ use slint::ComponentHandle;
 
 use crate::i18n::{t, tf};
 use crate::prefs::{
-    ImageCacheSize, PerfSettings, Preset, accent_fixed, accent_index, text_scale_index,
-    volume_step_index,
+    CoverBackground, ImageCacheSize, PerfSettings, Preset, accent_fixed, accent_index,
+    text_scale_index, volume_step_index,
 };
 use crate::{AppWindow, Settings, SettingsState, keys};
 
@@ -181,7 +181,7 @@ pub struct UiPrefs {
     pub lyric_reading: bool,
 }
 
-/// Pencere zemini ayarı; hiç seçilmediyse "Dengeli" hazır ayarının Mica'sı.
+/// Kayıt yoksa Klasik düz zeminle başlar.
 pub fn stored_backdrop(st: &Store) -> String {
     st.get::<String>(keys::BACKDROP)
         .unwrap_or_else(|| backdrop_value(PerfSettings::default().backdrop).to_string())
@@ -194,7 +194,12 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         motion: st.get::<u8>(keys::MOTION_LEVEL).unwrap_or(d.motion).min(3),
         transparency: st.get(keys::TRANSPARENCY).unwrap_or(d.transparency),
         backdrop: backdrop_index(&stored_backdrop(st)),
-        cover_background: st.get(keys::COVER_BACKGROUND).unwrap_or(d.cover_background),
+        cover_background: match st.get::<serde_json::Value>(keys::COVER_BACKGROUND) {
+            Some(serde_json::Value::Bool(true)) => CoverBackground::Blur,
+            Some(serde_json::Value::Bool(false)) => CoverBackground::Off,
+            Some(serde_json::Value::String(v)) if v == "flat" => CoverBackground::Flat,
+            _ => d.cover_background,
+        },
         image_cache: ImageCacheSize::parse(
             &st.get::<String>(keys::IMAGE_CACHE).unwrap_or_default(),
         ),
@@ -263,13 +268,14 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     apply_motion(ui, p.perf.motion, p.follow_system);
     let g = ui.global::<Settings>();
     g.set_transparency(p.perf.transparency);
+    g.set_cover_blur(p.perf.cover_background == CoverBackground::Blur);
     g.set_text_scale(p.text_scale as f32 / 100.0);
     g.set_compact(p.compact);
     g.set_cover_round(i32::from(p.cover_round));
     g.set_volume_step(p.volume_step as f32 / 100.0);
     let s = ui.global::<SettingsState>();
     s.set_backdrop(p.perf.backdrop);
-    s.set_cover_bg(p.perf.cover_background);
+    s.set_cover_bg(p.perf.cover_background as i32);
     s.set_image_cache(p.perf.image_cache.index());
     s.set_preload(p.perf.preload);
     s.set_accent(accent_index(&p.accent));
@@ -308,7 +314,7 @@ pub fn perf_from_ui(ui: &AppWindow) -> PerfSettings {
         motion: s.get_motion_level().clamp(0, 3) as u8,
         transparency: ui.global::<Settings>().get_transparency(),
         backdrop: s.get_backdrop(),
-        cover_background: s.get_cover_bg(),
+        cover_background: CoverBackground::from_index(s.get_cover_bg()),
         image_cache: ImageCacheSize::from_index(s.get_image_cache()),
         preload: s.get_preload(),
     }
@@ -454,7 +460,7 @@ mod tests {
         let p = load_ui_prefs(&st);
         assert_eq!(p.perf, PerfSettings::default());
         assert_eq!(Preset::detect(&p.perf), Preset::Balanced);
-        assert_eq!(stored_backdrop(&st), "mica");
+        assert_eq!(stored_backdrop(&st), "none");
         assert!(p.follow_system && p.restore_queue && !p.pause_on_mute);
         assert!(!p.chords_panel && p.chords_instrument == 0);
         assert_eq!(
@@ -467,7 +473,8 @@ mod tests {
         st.set(keys::MOTION_LEVEL, &b.motion).unwrap();
         st.set(keys::TRANSPARENCY, &b.transparency).unwrap();
         st.set(keys::BACKDROP, &backdrop_value(b.backdrop)).unwrap();
-        st.set(keys::COVER_BACKGROUND, &b.cover_background).unwrap();
+        st.set(keys::COVER_BACKGROUND, &b.cover_background.stored())
+            .unwrap();
         st.set(keys::IMAGE_CACHE, &b.image_cache.as_str()).unwrap();
         st.set(keys::PRELOAD, &b.preload).unwrap();
         assert_eq!(Preset::detect(&load_ui_prefs(&st).perf), Preset::Battery);
@@ -477,6 +484,28 @@ mod tests {
         // Sıfırlama varsayılanlara döndürür.
         st.remove_settings(keys::RESETTABLE).unwrap();
         assert_eq!(load_ui_prefs(&st).perf, PerfSettings::default());
+    }
+
+    #[test]
+    fn cover_background_preserves_saved_choices() {
+        let st = Store::open_in_memory().unwrap();
+        assert_eq!(
+            load_ui_prefs(&st).perf.cover_background,
+            CoverBackground::Flat
+        );
+        st.set(keys::TRANSPARENCY, &true).unwrap();
+        st.set(keys::BACKDROP, &"mica").unwrap();
+        for mode in [
+            CoverBackground::Blur,
+            CoverBackground::Off,
+            CoverBackground::Flat,
+        ] {
+            st.set(keys::COVER_BACKGROUND, &mode.stored()).unwrap();
+            let perf = load_ui_prefs(&st).perf;
+            assert_eq!(perf.cover_background, mode);
+            assert!(perf.transparency);
+            assert_eq!(perf.backdrop, 1);
+        }
     }
 
     #[test]

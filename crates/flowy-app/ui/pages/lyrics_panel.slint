@@ -238,12 +238,12 @@ export component LyricsPanel inherits Rectangle {
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
                 font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
                 animate font-size { duration: Motion.lyric; easing: Motion.spring; }
-                font-weight: Theme.kind == 0 ? 600 : Theme.w-display;
+                font-weight: Theme.kind == 0 ? (self.on ? 700 : 600) : Theme.w-display;
                 letter-spacing: -0.3px;
                 // Koyu tema: gelecek satırlar Theme.lyrics-muted, geçmişler 0,55 saydamlık (eski değerler).
                 // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.screen-text-2 / text-3 ile sağlanır.
                 // Seçim sürerken: seçili satır tam parlak, çalan satır vurgu renginde, ötekiler okunur sönük.
-                base-color: root.picking ? (self.picked ? Theme.screen-text : self.on ? self.hi : Theme.screen-text-2) : self.on ? (self.ka ? Theme.screen-text-2 : self.hi) : (self.past ? Theme.screen-muted : (Theme.light ? Theme.screen-text-2 : Theme.lyrics-muted));
+                base-color: root.picking ? (self.picked ? Theme.screen-text : self.on ? self.hi : Theme.screen-text-2) : self.on ? (self.ka ? Theme.screen-text-2 : self.hi) : (self.past ? Theme.screen-muted : (Theme.light || Theme.kind == 0 ? Theme.screen-text-2 : Theme.lyrics-muted));
                 opacity: self.past && !root.picking ? Theme.lyric-past-opacity : 1;
                 animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
                 property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
@@ -429,7 +429,7 @@ export component FullscreenLyrics inherits Rectangle {
         height: 100%;
         image-fit: ImageFit.cover;
     }
-    if !Theme.light || !Theme.cover-tint: Rectangle { background: Theme.lyrics-overlay; }
+    if Theme.kind != 0 || Theme.cover-tint: Rectangle { background: Theme.lyrics-overlay; }
     fullscreen-focus := FocusScope {
         width: 100%;
         height: 100%;

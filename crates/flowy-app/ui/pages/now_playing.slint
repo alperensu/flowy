@@ -1,7 +1,8 @@
-import { PillButton } from "../components/buttons.slint";
-import { LayoutSlots, Theme, Motion, Animations } from "../theme.slint";
-import { NowState, AppState, Page, SettingsState } from "../state.slint";
+import { PillButton, IconButton } from "../components/buttons.slint";
+import { LayoutSlots, Theme, Motion, Animations, Settings } from "../theme.slint";
+import { NowState, AppState, Page, SettingsState, Pages } from "../state.slint";
 import { EmptyState, SkeletonBar, StarRating } from "../components/page_parts.slint";
+import { NowWave } from "../themes/klasik/now_wave.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { SongCover, SongIdentity } from "../components/song_motion.slint";
@@ -9,7 +10,7 @@ import { SongCover, SongIdentity } from "../components/song_motion.slint";
 // Şimdi Çalıyor: büyük kapak (pencere zemini zaten kapaktan bulanık; ek blur yok) ve sözler.
 export component NowPlayingPage inherits Rectangle {
     property <image> empty-cover;
-    property <length> cover: min(400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
+    property <length> cover: min(Theme.kind == 0 ? 384px : 400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
 
     if LayoutSlots.bos-durum == 0 && (!AppState.now.has-track): EmptyState {
         icon: @image-url("../brand/flowy-mark-small.svg");
@@ -20,17 +21,24 @@ export component NowPlayingPage inherits Rectangle {
 
     // Kapak + sözler yatayda ortalı bir blok: geniş pencerede söz sütunu sağa yayılıp
     // boşluk bırakmasın diye en çok 600 px.
+    if Theme.kind == 0 && AppState.now.has-track && SettingsState.cover-bg != 2: NowWave {
+        vertical: true;
+        x: 0px;
+        y: 0px;
+        width: NowState.lyrics-visible ? root.cover + 116px : root.width;
+        height: root.height;
+    }
     if AppState.now.has-track: HorizontalLayout {
         padding: Theme.sp-32;
-        spacing: 48px;
-        alignment: center;
+        spacing: Theme.kind == 0 ? 116px : 48px;
+        alignment: Theme.kind == 0 && NowState.lyrics-visible ? start : center;
 
         VerticalLayout {
             width: root.cover;
-            alignment: center;
+            alignment: Theme.kind == 0 && NowState.lyrics-visible ? start : center;
             spacing: Theme.sp-16;
 
-            PillButton {
+            if Theme.kind != 0: PillButton {
                 text: NowState.lyrics-visible ? "Sözleri gizle" : "Sözleri göster";
                 clicked => { NowState.lyrics-visible = !NowState.lyrics-visible; }
             }
@@ -51,7 +59,28 @@ export component NowPlayingPage inherits Rectangle {
 
             VerticalLayout {
                 spacing: 2px;
-                SongIdentity { large: true; }
+                HorizontalLayout {
+                    SongIdentity {
+                        large: true;
+                        horizontal-stretch: 1;
+                        title-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                    }
+                    if Theme.kind == 0 && !AppState.now.recommended: IconButton {
+                        icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                        label: AppState.now.liked ? @tr("Beğenilenlerden kaldır") : @tr("Beğenilenlere ekle");
+                        clicked => { AppState.toggle-like(); }
+                    }
+                    if Theme.kind == 0: IconButton {
+                        icon: @image-url("../icons/share-2.svg");
+                        label: @tr("Paylaş");
+                        clicked => { NowState.share-now(); }
+                    }
+                    if Theme.kind == 0: IconButton {
+                        icon: @image-url("../icons/ellipsis.svg");
+                        label: @tr("Şarkı seçenekleri");
+                        clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    }
+                }
                 // Sabit yükseklikli satır: sayılar sonradan gelse de yerleşim kaymaz.
                 Rectangle {
                     height: 20px;
@@ -71,7 +100,7 @@ export component NowPlayingPage inherits Rectangle {
                         height: 100%;
                         text: NowState.stats-line;
                         font-size: Theme.fs-12;
-                        color: Theme.text-2;
+                        color: Theme.kind == 0 && SettingsState.cover-bg == 1 ? Theme.board.mix(Theme.text, 0.82) : Theme.text-2;
                         vertical-alignment: center;
                         overflow: elide;
                         opacity: !NowState.stats-loading && NowState.stats-line != "" ? 1 : 0;

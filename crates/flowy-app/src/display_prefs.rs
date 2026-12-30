@@ -661,6 +661,7 @@ pub(crate) mod tests {
         }
     }
 
+    // İnce kaydırıcı izleri tasarımdaki saydamlıkla çizilir, tutamak ve dolgu ayrı sınanır.
     const KLASIK_KNOWN: &str = "
         açık bar/track
         açık control-track/bg
@@ -668,32 +669,12 @@ pub(crate) mod tests {
         açık control-track/bg-3
         açık control-track/popup
         açık control-track/surface
-        açık focus/bg
-        açık focus/bg-2
-        açık focus/bg-3
-        açık focus/popup
-        açık focus/surface
         koyu bar/track
         koyu control-track/bg
         koyu control-track/bg-2
         koyu control-track/bg-3
         koyu control-track/popup
         koyu control-track/surface
-        koyu danger button
-        koyu danger/selected
-        koyu focus/bg
-        koyu focus/bg-2
-        koyu focus/bg-3
-        koyu focus/popup
-        koyu focus/surface
-        koyu lyrics/caption
-        koyu lyrics/current
-        koyu lyrics/live
-        koyu lyrics/past
-        koyu lyrics/secondary
-        koyu mini/artist
-        koyu text-3/pressed
-        koyu text-3/selected
     ";
 
     #[test]
@@ -883,12 +864,7 @@ pub(crate) mod tests {
                         check("QR", black, t.get_cover_plate(), 4.5);
                         assert_eq!(t.get_cover_plate(), white);
                         for c in stops(t.get_play_bg()) {
-                            check(
-                                "play",
-                                t.get_play_text(),
-                                if kind == 0 { text } else { c },
-                                3.,
-                            );
+                            check("play", t.get_play_text(), c, 3.);
                         }
                         let bar = t.get_bar_controls();
                         for color in stops(t.get_bar_bg()) {
@@ -905,13 +881,13 @@ pub(crate) mod tests {
                             check("bar/thumb", bar.normal, base, 3.);
                         }
                         if phone && kind == 0 {
-                            let base = t.get_source_accent().mix(&bg, 0.4);
+                            let base = t.get_surface();
                             check("mini/title", bar.normal, base, 4.5);
                             check("mini/artist", bar.secondary, base, 4.5);
                         }
                         let overlay = t.get_lyrics_overlay();
-                        // Klasik açık temada söz perdesi çizilmez.
-                        let underlay = if kind == 0 && light {
+                        // Klasik düz zeminde söz perdesi çizilmez.
+                        let underlay = if kind == 0 {
                             [bg, bg]
                         } else {
                             [blend(overlay, white), blend(overlay, black)]
@@ -935,7 +911,7 @@ pub(crate) mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
-        // Klasik piksel piksel korunur; bilinen eksikleri aynen sabitlenir, yenisi yakalanır.
+        // İnce izler dışındaki metin ve denetimlerin karşıtlığı korunur.
         let known: std::collections::BTreeSet<String> = KLASIK_KNOWN
             .lines()
             .map(str::trim)

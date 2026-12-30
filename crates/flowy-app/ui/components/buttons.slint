@@ -5,7 +5,7 @@ import { KeyFocus } from "focus.slint";
 export component IconButton inherits Rectangle {
     in property <ControlColors> colors: Theme.controls;
     in property <image> icon;
-    in property <length> size: 32px;
+    in property <length> size: Theme.kind == 0 ? (Phone.active ? 48px : 36px) : 32px;
     in property <length> icon-size: 18px;
     in property <bool> active: false;
     in property <bool> enabled: true;
@@ -42,16 +42,16 @@ export component IconButton inherits Rectangle {
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
-        colorize: !root.enabled ? root.colors.muted : (root.active ? root.colors.active : (ta.has-hover ? root.colors.normal : root.colors.secondary));
+        colorize: !root.enabled ? root.colors.muted : (root.active ? (Theme.kind == 0 ? root.colors.normal : root.colors.active) : (ta.has-hover ? root.colors.normal : root.colors.secondary));
         animate colorize { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
 
-    if root.show-dot: Rectangle {
+    if root.show-dot || (Theme.kind == 0 && root.active): Rectangle {
         y: root.height - 5px;
-        width: 4px;
-        height: 4px;
+        width: Theme.kind == 0 ? 8px : 4px;
+        height: Theme.kind == 0 ? 2px : 4px;
         border-radius: Theme.corner(2px);
-        background: root.colors.active;
+        background: Theme.kind == 0 ? root.colors.normal : root.colors.active;
         opacity: root.active ? 1 : 0;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
@@ -65,7 +65,7 @@ export component IconButton inherits Rectangle {
     kf := KeyFocus {
         enabled: root.enabled;
         focus-on-tab-navigation: root.tab-stop;
-        radius: root.height / 2;
+        radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
 
@@ -118,8 +118,8 @@ export component ModeButton inherits Rectangle {
     in property <string> label;
     callback clicked;
 
-    width: 32px;
-    height: 32px;
+    width: Theme.kind == 0 ? 36px : 32px;
+    height: Theme.kind == 0 ? 36px : 32px;
     border-radius: Theme.button-radius(self.height);
     background: ta.pressed && root.enabled ? root.colors.pressed : (ta.has-hover && root.enabled ? root.colors.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
@@ -141,7 +141,7 @@ export component ModeButton inherits Rectangle {
     property <float> wave: sin(root.phase * 180deg);
     changed state => { root.kicks += 1; }
 
-    property <color> tint: !root.enabled ? root.colors.muted : (root.state > 0 ? root.colors.active : (ta.has-hover ? root.colors.normal : root.colors.secondary));
+    property <color> tint: !root.enabled ? root.colors.muted : (root.state > 0 ? (Theme.kind == 0 ? root.colors.normal : root.colors.active) : (ta.has-hover ? root.colors.normal : root.colors.secondary));
     animate tint { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     property <length> sw: 1.75px * 16 / 24;
 
@@ -188,10 +188,10 @@ export component ModeButton inherits Rectangle {
     // Açık durum noktası.
     Rectangle {
         y: root.height - 5px;
-        width: 4px;
-        height: 4px;
+        width: Theme.kind == 0 ? 8px : 4px;
+        height: Theme.kind == 0 ? 2px : 4px;
         border-radius: Theme.corner(2px);
-        background: root.colors.active;
+        background: Theme.kind == 0 ? root.colors.normal : root.colors.active;
         opacity: root.state > 0 && root.enabled ? 1 : 0;
         transform-scale: root.state > 0 ? 1 : 0.2;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
@@ -229,7 +229,7 @@ export component ModeButton inherits Rectangle {
 
     kf := KeyFocus {
         enabled: root.enabled;
-        radius: root.height / 2;
+        radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
 }
@@ -248,8 +248,8 @@ export component ShuffleButton inherits Rectangle {
     out property <bool> focused: kf.has-focus;
     callback clicked;
 
-    width: 32px;
-    height: 32px;
+    width: Theme.kind == 0 ? 36px : 32px;
+    height: Theme.kind == 0 ? 36px : 32px;
     border-radius: Theme.button-radius(self.height);
     background: ta.pressed && root.enabled ? root.colors.pressed : (ta.has-hover && root.enabled ? root.colors.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.buttons) : ta.has-hover || ta.pressed ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
@@ -279,7 +279,7 @@ export component ShuffleButton inherits Rectangle {
         source: @image-url("../icons/shuffle.svg");
         width: 16px;
         height: 16px;
-        colorize: !root.enabled ? root.colors.muted : (root.mode > 0 ? root.colors.active : (ta.has-hover ? root.colors.normal : root.colors.secondary));
+        colorize: !root.enabled ? root.colors.muted : (root.mode > 0 ? (Theme.kind == 0 ? root.colors.normal : root.colors.active) : (ta.has-hover ? root.colors.normal : root.colors.secondary));
         animate colorize { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         transform-rotation: root.turns * 360deg;
         animate transform-rotation { duration: Motion.ambient ? Motion.buttons : 0ms; easing: Motion.spring; }
@@ -293,7 +293,7 @@ export component ShuffleButton inherits Rectangle {
         height: 10px;
         viewbox-width: 24;
         viewbox-height: 24;
-        fill: root.colors.active;
+        fill: Theme.kind == 0 ? root.colors.normal : root.colors.active;
         opacity: root.mode == 2 ? (root.enabled ? 1 : 0.4) : 0;
         animate opacity { duration: Motion.buttons; easing: Motion.ease; }
         transform-scale: root.mode == 2 ? 1 : 0;
@@ -315,10 +315,10 @@ export component ShuffleButton inherits Rectangle {
     Rectangle {
         y: root.height - 5px;
         x: (root.width - self.width) / 2;
-        width: 4px;
-        height: 4px;
+        width: Theme.kind == 0 ? 8px : 4px;
+        height: Theme.kind == 0 ? 2px : 4px;
         border-radius: Theme.corner(2px);
-        background: root.colors.active;
+        background: Theme.kind == 0 ? root.colors.normal : root.colors.active;
         opacity: root.mode > 0 ? 1 : 0;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
@@ -331,7 +331,7 @@ export component ShuffleButton inherits Rectangle {
 
     kf := KeyFocus {
         enabled: root.enabled;
-        radius: root.height / 2;
+        radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
 
@@ -420,7 +420,7 @@ export component PlayButton inherits Rectangle {
 
     KeyFocus {
         enabled: root.enabled;
-        radius: root.height / 2;
+        radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
 }
@@ -474,7 +474,7 @@ export component PillButton inherits Rectangle {
 
     KeyFocus {
         enabled: root.enabled;
-        radius: root.height / 2;
+        radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
 }

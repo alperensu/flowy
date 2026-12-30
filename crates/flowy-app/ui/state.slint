@@ -384,6 +384,7 @@ export global Pages {
     // Kart aç (gezin ya da çal).
     callback open-card(CardItem);
     callback play-card(CardItem);
+    callback shuffle-card(CardItem);
     in-out property <string> playing-card-kind;
     in-out property <string> playing-card-id;
     in-out property <[bool]> queue-liked;
@@ -1100,7 +1101,7 @@ export global SettingsState {
     in-out property <bool> motion-system: true;
     // Windows "animasyonları göster" açık mı.
     in-out property <bool> system-animations: true;
-    in-out property <bool> cover-bg: true;
+    in-out property <int> cover-bg: 1;
     // 0 küçük, 1 orta, 2 büyük
     in-out property <int> image-cache: 1;
     // 0 kapaktan, 1.. hazır renk (prefs::ACCENT_PALETTE)
@@ -1165,7 +1166,7 @@ export global SettingsState {
     callback set-preset(int);
     callback set-motion-level(int);
     callback set-motion-system(bool);
-    callback set-cover-bg(bool);
+    callback set-cover-bg(int);
     callback set-image-cache(int);
     callback set-accent(int);
     callback set-poster-from-cover(bool);

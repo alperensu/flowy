@@ -538,6 +538,7 @@ impl Shell {
             theme.set_accent_fallback(self.prefs.accent_fixed.is_none() && c == DEFAULT_ACCENT);
             let (r, g, b) = self.cover_accent;
             theme.set_cover_color(slint::Color::from_rgb_u8(r, g, b));
+            crate::accent_tween::set_board(&ui, self.cover_accent);
             // Vurgu rengi yeni kapağa akar; hareket kapalıyken ya da pencere küçükken anında.
             let span = std::time::Duration::from_millis(
                 ui.global::<crate::Animations>().get_background_ms().max(0) as u64,

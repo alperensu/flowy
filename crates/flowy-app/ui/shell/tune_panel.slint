@@ -1,9 +1,9 @@
 import { Theme, Phone } from "../theme.slint";
-import { AppState, AudioState, Page, SettingsState } from "../state.slint";
+import { AppState, AudioState, Page, SettingsState, OptionSheet, NowState } from "../state.slint";
 import { BottomSheet } from "../components/sheet.slint";
 import { JellyPopup, PopupExit } from "../components/jelly_popup.slint";
 import { Slider } from "../components/slider.slint";
-import { PillButton } from "../components/buttons.slint";
+import { PillButton, IconButton } from "../components/buttons.slint";
 import { Toggle } from "../pages/settings_parts.slint";
 import { Chip } from "../components/page_parts.slint";
 
@@ -73,25 +73,61 @@ component EffectChip inherits Chip {
 
 // Ortak ayarlar: masaüstü açılır paneli ve telefon alt sayfası.
 component TuneContent inherits VerticalLayout {
+    property <bool> classic: Theme.kind == 0 && !Phone.active;
+    property <bool> expanded;
     padding: Theme.sp-16;
     padding-bottom: Theme.sp-16;
-    spacing: Theme.sp-12;
+    spacing: root.classic ? 6px : Theme.sp-12;
     HorizontalLayout {
         Text {
-            text: @tr("Hız ve efektler");
+            text: root.classic ? @tr("Çalma araçları") : @tr("Hız ve efektler");
             color: Theme.text;
             font-size: Theme.fs-15;
             font-weight: Theme.w-strong;
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
-        if AudioState.tuned: PillButton {
+        if root.classic: IconButton {
+            icon: @image-url("../icons/x.svg");
+            label: @tr("Kapat");
+            init => { self.odaklan(); }
+            clicked => { AudioState.tune-open = false; }
+        }
+        if AudioState.tuned && !root.classic: PillButton {
             text: @tr("Sıfırla");
             clicked => { AudioState.reset-tune(); }
         }
     }
+    if root.classic: PillButton {
+        text: @tr("Uyku zamanlayıcısı") + (AppState.sleep-active ? " · " + AppState.sleep-text : "");
+        clicked => { AudioState.tune-open = false; OptionSheet.show-sleep(); }
+    }
+    if root.classic: PillButton {
+        text: @tr("Şimdi çalan paneli");
+        clicked => { AudioState.tune-open = false; AppState.toggle-panel(); }
+    }
+    if root.classic: PillButton {
+        text: @tr("Mini oynatıcı");
+        clicked => { AudioState.tune-open = false; AppState.toggle-mini(); }
+    }
+    if root.classic: PillButton {
+        text: @tr("Cihazlar");
+        clicked => { AudioState.tune-open = false; AppState.queue-open = false; AppState.devices-open = !AppState.devices-open; }
+    }
+    if root.classic: PillButton {
+        text: @tr("Sözler");
+        clicked => {
+            AudioState.tune-open = false;
+            if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
+            NowState.lyrics-visible = true;
+        }
+    }
+    if root.classic: PillButton {
+        text: @tr("Hız ve efektler");
+        clicked => { root.expanded = !root.expanded; }
+    }
     // Tek dokunuşla hız + ton + efekt; seçiliyken yeniden dokunmak sıfırlar.
-    HorizontalLayout {
+    if !root.classic || root.expanded: HorizontalLayout {
         spacing: 6px;
         for t[i] in [@tr("Yavaş + reverb"), @tr("Hızlı")]: Chip {
             horizontal-stretch: 1;
@@ -116,12 +152,12 @@ component TuneContent inherits VerticalLayout {
         key-step: 1 / 12;
         moved(v) => { AudioState.set-pitch(-6 + v * 12); }
     }
-    TuneToggle {
+    if !root.classic || root.expanded: TuneToggle {
         label: @tr("Ton korunsun");
         on: AudioState.preserve-pitch;
         toggled(v) => { AudioState.set-preserve-pitch(v); }
     }
-    if AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
+    if (!root.classic || root.expanded) && AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
         spacing: 2px;
         TuneToggle {
             label: @tr("Bu şarkıda hatırla");
@@ -137,7 +173,7 @@ component TuneContent inherits VerticalLayout {
             wrap: word-wrap;
         }
     }
-    TuneToggle {
+    if !root.classic || root.expanded: TuneToggle {
         label: @tr("Hızı ve efekti hatırla");
         on: AudioState.remember-tune;
         toggled(v) => { AudioState.set-remember-tune(v); }
@@ -206,7 +242,7 @@ component TuneContent inherits VerticalLayout {
         clicked => { AudioState.clear-loop(); }
     }
     // Plakçı pikabında ekolayzere ayrı düğme yoktur: yol buradan geçer.
-    if !Phone.active && Theme.kind == 1: HorizontalLayout {
+    if !Phone.active && (Theme.kind == 1 || Theme.kind == 0): HorizontalLayout {
         alignment: start;
         PillButton {
             text: @tr("Ekolayzer ayarları");
@@ -219,7 +255,11 @@ component TuneContent inherits VerticalLayout {
             }
         }
     }
-    if !Phone.active: Text {
+    if root.classic: PillButton {
+        text: @tr("Sıfırla");
+        clicked => { AudioState.reset-tune(); }
+    }
+    if !Phone.active && (!root.classic || root.expanded): Text {
         text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır.");
         color: Theme.text-3;
         font-size: Theme.fs-12;
@@ -236,7 +276,7 @@ export component TunePanel inherits Rectangle {
     if root.open && Phone.active: BottomSheet {
         top-inset: root.top-inset;
         bottom-inset: root.bottom-inset;
-        label: @tr("Hız, efekt ve döngü");
+        label: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız, efekt ve döngü");
         content-h: phone-content.preferred-height;
         close => { AudioState.tune-open = false; }
         Flickable {
@@ -279,11 +319,11 @@ export component TunePanel inherits Rectangle {
             border-radius: Theme.r-panel;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            background: Theme.bg;
-            drop-shadow-blur: Theme.elevation(24px);
+            background: Theme.kind == 0 ? Theme.popup : Theme.bg;
+            drop-shadow-blur: Theme.kind == 0 && !Theme.lite ? 24px : Theme.elevation(24px);
             drop-shadow-color: Theme.shadow;
             accessible-role: groupbox;
-            accessible-label: @tr("Hız, efekt ve döngü");
+            accessible-label: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız, efekt ve döngü");
             TouchArea { }
             Flickable {
                 interactive: self.height < desktop-content.preferred-height;

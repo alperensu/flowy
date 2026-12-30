@@ -1,5 +1,5 @@
-import { AppState } from "../state.slint";
-import { Theme, Motion, Settings, Animations } from "../theme.slint";
+
+import { Theme, Motion, Settings } from "../theme.slint";
 
 // Pencere zemini: kapaktan türetilmiş, Rust'ta önceden bulanıklaştırılmış ve parlaklığı
 // "karanlık ama renkli oda"ya normalize edilmiş (images::normalize_background) iki katman.
@@ -15,7 +15,7 @@ export component Background inherits Rectangle {
 
     // Hafif modda (Skia software) kapak zemini ve büyük degrade ışığı hiç kurulmaz: her karede
     // pencere boyunda degrade çizmek kaydırmayı yavaşlatır.
-    if (Theme.kind == 0 || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle {
+    if ((Theme.kind == 0 && Settings.cover-blur) || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle {
         opacity: root.has-image ? (Settings.backdrop-active ? 0.6 : 1.0) : 0;
         animate opacity { duration: Motion.background; easing: Motion.ease; }
 
@@ -42,7 +42,7 @@ export component Background inherits Rectangle {
     }
 
     // Tek ışık kaynağı: vurgu renginde sol üst. Kapak varken de zayıf bir ton olarak kalır.
-    if Theme.kind == 0 && !Theme.lite && Settings.ambient-background: Rectangle {
+    if Theme.kind == 0 && Settings.cover-blur && !Theme.lite && Settings.ambient-background: Rectangle {
         // Kare ve geniş: degrade kenara ulaşmadan biter (sert kenar olmaz).
         property <length> side: max(root.width, root.height) * 1.6;
         // Işık, ritim nabzında (Motion.pulse) müziğin şiddetiyle hafifçe parlar. Kayma saati
@@ -50,8 +50,8 @@ export component Background inherits Rectangle {
         // (app.slint), boştaki uygulama kare kare yeniden çizilmez.
         property <color> ink: Theme.accent;
         animate ink { duration: Motion.background; easing: Motion.ease; }
-        background: @radial-gradient(circle, self.ink.transparentize(0.88 - (Motion.pulse ? 0.10 * AppState.audio-level : 0)) 0%, transparent 60%);
-        x: -self.side * (0.45 + (Motion.ambient && Animations.background-ms > 0 && !Theme.light ? sin(AppState.ambient-phase / 5 * 1rad) * 0.025 : 0));
+        background: @radial-gradient(circle, self.ink.transparentize(0.88) 0%, transparent 60%);
+        x: -self.side * 0.45;
         y: -self.side * 0.55;
         width: self.side;
         height: self.side;

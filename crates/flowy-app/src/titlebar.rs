@@ -245,6 +245,7 @@ mod imp {
     thread_local! {
         static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
         static AREA: Cell<Option<Area>> = const { Cell::new(None) };
+        static OFFSET: Cell<f32> = const { Cell::new(0.0) };
         static NOTIFY: RefCell<Option<std::rc::Rc<Notify>>> = const { RefCell::new(None) };
         static NUDGE: Cell<Option<Nudge>> = const { Cell::new(None) };
         static NUDGE_TIMER: slint::Timer = slint::Timer::default();
@@ -477,6 +478,10 @@ mod imp {
         }
     }
 
+    pub fn set_offset(offset: f32) {
+        OFFSET.with(|o| o.set(offset));
+    }
+
     pub fn set_area(area: Option<Area>) {
         AREA.with(|a| a.set(area));
     }
@@ -499,12 +504,30 @@ mod imp {
         }
         let (dpi, s) = scale(hwnd);
         let (x, y, width) = (pt.x as f32 / s, pt.y as f32 / s, rc.right as f32 / s);
+        let offset = OFFSET.with(Cell::get);
+        let button_x = x - offset;
+        let button_width = width - offset;
         // SAFETY: geçerli pencere tutamacı.
         let maximized = unsafe { IsZoomed(hwnd) } != 0;
         let border = frame_y(dpi) as f32 / s;
         if buttons_only {
             // Sistem zaten boyutlandırma bölgesi döndürdü: şerit düğmelerden önce gelir.
-            return layout.button_zone(x, y, width, !maximized && y < border);
+            return layout.button_zone(button_x, y, button_width, !maximized && y < border);
+        }
+        // Köşe ve yeniden boyutlandırma şeritleri her zaman pencerenin kendi sınırındadır.
+        if offset > 0.0 && y >= 0.0 && y < layout.bar_h {
+            if let Some(zone) =
+                layout.button_zone(button_x, y, button_width, !maximized && y < border)
+            {
+                return Some(zone);
+            }
+            if maximized || y >= border {
+                return Some(if x < offset {
+                    Zone::Client
+                } else {
+                    Zone::Caption
+                });
+            }
         }
         Some(layout.hit_zone(x, y, width, border, maximized))
     }
@@ -881,6 +904,11 @@ fn schedule_install_styled(weak: slint::Weak<crate::AppWindow>, tries: u32) {
         let Some(ui) = weak.upgrade() else { return };
         let target = ui.as_weak();
         let g = ui.global::<crate::Settings>();
+        #[cfg(target_os = "windows")]
+        {
+            imp::set_offset(g.get_tb_offset());
+            g.on_titlebar_offset(imp::set_offset);
+        }
         let result = install(
             ui.window(),
             Layout {
