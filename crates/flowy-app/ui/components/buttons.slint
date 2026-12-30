@@ -458,10 +458,9 @@ export component PillButton inherits Rectangle {
 
     label := Text {
         text: root.text;
-        width: root.width - 2 * Theme.sp-16;
+        width: root.multiline ? root.width - 2 * Theme.sp-16 : self.preferred-width;
         wrap: root.multiline ? word-wrap : no-wrap;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+        horizontal-alignment: root.multiline ? center : left;
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
         font-weight: Theme.w-strong;

@@ -237,6 +237,8 @@ component WideRow inherits Rectangle {
         x: 16px + root.slide;
         y: 14px;
         width: root.width - 32px;
+        // Yükseklik verilmezse satır boyunu alır, içerik 28 px açılıp karttan taşar.
+        height: self.preferred-height;
         spacing: 12px;
         VerticalLayout {
             spacing: 2px;
@@ -1769,11 +1771,14 @@ export component SettingsPage inherits Rectangle {
                         }
                         HorizontalLayout {
                             spacing: Theme.sp-8;
-                            Toggle {
-                                label: @tr("Kulaklık düzeltmesi");
-                                on: HeadphoneState.enabled;
-                                enabled: HeadphoneState.name != "";
-                                toggled(v) => { HeadphoneState.toggle(v); }
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    label: @tr("Kulaklık düzeltmesi");
+                                    on: HeadphoneState.enabled;
+                                    enabled: HeadphoneState.name != "";
+                                    toggled(v) => { HeadphoneState.toggle(v); }
+                                }
                             }
                             choose-headphones := PillButton {
                                 multiline: true;
