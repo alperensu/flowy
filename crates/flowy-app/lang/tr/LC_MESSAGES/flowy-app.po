@@ -9488,3 +9488,7 @@ msgstr "≈ {n} kb/sn (dosya boyundan)"
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Başlangıç ayarı değiştirilemedi"
+
+#: crates/flowy-app/src/linux_secrets.rs
+msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
+msgstr "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."

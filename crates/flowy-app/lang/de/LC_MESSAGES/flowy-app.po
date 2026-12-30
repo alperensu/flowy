@@ -9572,3 +9572,7 @@ msgstr "≈ {n} kbit/s (aus der Dateigröße)"
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Die Autostart-Einstellung konnte nicht geändert werden"
+
+#: crates/flowy-app/src/linux_secrets.rs
+msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
+msgstr "Der sichere Schlüsselspeicher ist nicht verfügbar. Beim Schließen von Flowy wirst du abgemeldet."

@@ -9572,3 +9572,7 @@ msgstr "≈ {n} kb/s (d’après la taille du fichier)"
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Impossible de modifier le démarrage automatique"
+
+#: crates/flowy-app/src/linux_secrets.rs
+msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
+msgstr "Le trousseau sécurisé est inaccessible. Ta session prendra fin à la fermeture de Flowy."

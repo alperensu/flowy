@@ -642,6 +642,13 @@ fn finish_code_sign_in(
         None if state.get_tv_signed_in() => announce_sign_in(&state, cancelled),
         _ => {}
     }
+    #[cfg(target_os = "linux")]
+    if crate::linux_secrets::temporary()
+        && state.get_tv_signed_in()
+        && state.get_message().is_empty()
+    {
+        state.set_message(t(crate::linux_secrets::NOTICE).into());
+    }
     // İptal edilen girişte de söylenir: Google tarafındaki yetki duruyor.
     if unrevoked {
         let base = state.get_message();

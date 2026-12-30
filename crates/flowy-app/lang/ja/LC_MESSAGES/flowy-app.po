@@ -9488,3 +9488,7 @@ msgstr "約 {n} kbps（ファイルサイズから）"
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "自動起動の設定を変更できませんでした"
+
+#: crates/flowy-app/src/linux_secrets.rs
+msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
+msgstr "安全なキー保管庫にアクセスできません。Flowy を終了するとログアウトします。"

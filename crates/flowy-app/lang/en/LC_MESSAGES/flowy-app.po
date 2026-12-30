@@ -9572,3 +9572,7 @@ msgstr "≈ {n} kbps (from file size)"
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Could not change the startup setting"
+
+#: crates/flowy-app/src/linux_secrets.rs
+msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
+msgstr "The secure key store is unavailable. You’ll be signed out when you close Flowy."

@@ -1072,6 +1072,8 @@ fn main() {
             return;
         }
     };
+    #[cfg(target_os = "linux")]
+    flowy_app::linux_secrets::install();
     // Dosya günlüğü, panik kancası ve stderr yönlendirmesi her şeyden önce: açılıştaki
     // hatalar da `logs/` altına düşer. Panik iletisi ve yığın maskelenerek yalnız yerel rapora
     // yazılır; gönderim kullanıcının onayıyla olur (Ayarlar > Gizlilik).
