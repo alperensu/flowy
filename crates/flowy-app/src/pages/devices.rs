@@ -81,6 +81,9 @@ struct DevCtl {
     sync_open: Option<(String, bool)>,
     /// Son okunan eşitleme durumları (bilgisayardaki cihazlar).
     device_sync: HashMap<String, SyncFacts>,
+    /// Ekrandaki cihaz ve bilgisayar kartlarının okuma numaraları ([`read_no`]).
+    devices_shown: u64,
+    hosts_shown: u64,
     pairing: Option<Pairing>,
     approvals: VecDeque<(ApprovalRequest, Instant)>,
     connect_gen: u64,
@@ -204,6 +207,24 @@ impl ReadOrder {
 /// Her `install` çağrısında artan süreç genelindeki kurulum nesli: eski bir etkinlikten
 /// geç gelen `database_missing` bildirimi yeni etkinliği etkilemez.
 static INSTALL_GEN: AtomicU64 = AtomicU64::new(0);
+/// Kart okumalarının sırası. Süreç boyunca artar: önceki arayüzün geç kalan okuması yenisininkinden
+/// büyük olamaz.
+static READ_NO: AtomicU64 = AtomicU64::new(0);
+
+/// Yeni bir okumanın numarası; okuma başlamadan, isteyen yazma bittikten sonra alınır.
+fn read_no() -> u64 {
+    READ_NO.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// `no` ekrandakinden yeni mi; yeniyse artık ekrandaki odur. Önce başlayıp sonra biten bir okuma,
+/// anahtarı az önce değişen izni eski haliyle göstermez.
+fn newer(shown: &mut u64, no: u64) -> bool {
+    let newer = no > *shown;
+    if newer {
+        *shown = no;
+    }
+    newer
+}
 
 /// Kullanıcının uzaktan yönetim rızasını açılış yüklemesiyle sıraya sokan kapı.
 struct AcceptGate {
@@ -347,6 +368,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             discard_confirm: None,
             sync_open: None,
             device_sync: HashMap::new(),
+            devices_shown: 0,
+            hosts_shown: 0,
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen,
@@ -2238,6 +2261,7 @@ impl DevCtl {
         let Some(service) = self.service.clone() else {
             return;
         };
+        let no = read_no();
         std::thread::spawn(move || {
             let devices = service.host().devices().unwrap_or_default();
             let store = service.receiver().store().clone();
@@ -2253,6 +2277,9 @@ impl DevCtl {
                 })
                 .collect();
             post_ctl(move |c| {
+                if !newer(&mut c.devices_shown, no) {
+                    return;
+                }
                 c.device_sync = sync;
                 c.history_loaded(&audit, &backups);
                 c.devices_loaded(devices)
@@ -2614,6 +2641,7 @@ impl DevCtl {
         let Some(service) = self.service.clone() else {
             return;
         };
+        let no = read_no();
         std::thread::spawn(move || {
             let rows: Vec<HostFacts> = service
                 .receiver()
@@ -2649,7 +2677,11 @@ impl DevCtl {
                     (h, n, waiting, s.waiting + s.paused + s.failed, sync)
                 })
                 .collect();
-            post_ctl(move |c| c.hosts_loaded(rows));
+            post_ctl(move |c| {
+                if newer(&mut c.hosts_shown, no) {
+                    c.hosts_loaded(rows);
+                }
+            });
         });
     }
 
@@ -3343,6 +3375,17 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
 mod tests {
     use super::*;
 
+    /// Eski bir okuma yenisinden sonra gelirse ekrana yazılmaz.
+    #[test]
+    fn a_late_read_of_the_cards_does_not_replace_a_newer_one() {
+        let (old, new) = (read_no(), read_no());
+        let mut shown = 0;
+        assert!(newer(&mut shown, new));
+        assert!(!newer(&mut shown, old));
+        assert!(!newer(&mut shown, new));
+        assert!(newer(&mut shown, read_no()));
+    }
+
     /// Geçmiş izni yanıtlanana kadar soru, sonra anahtardır; ortak hesap olmayan bilgisayarda hiç yoktur.
     #[test]
     fn the_history_permission_is_asked_once_and_then_a_switch() {
@@ -3498,6 +3541,8 @@ mod tests {
             discard_confirm: None,
             sync_open: None,
             device_sync: HashMap::new(),
+            devices_shown: 0,
+            hosts_shown: 0,
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen: 0,
