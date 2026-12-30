@@ -229,7 +229,12 @@ export component HomePage inherits Rectangle {
             vertical-stretch: 1;
             for shelf in HomeState.shelves: VerticalLayout {
                 padding-bottom: Theme.sp-24;
-                ShelfView {
+                if shelf.items.length == 0: VerticalLayout {
+                    spacing: Theme.sp-8;
+                    Text { text: shelf.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; }
+                    Text { text: HomeState.automatic-hint; font-size: Theme.fs-15; color: Theme.text-2; wrap: word-wrap; }
+                }
+                if shelf.items.length > 0: ShelfView {
                     title: shelf.title;
                     items: shelf.items;
                 }

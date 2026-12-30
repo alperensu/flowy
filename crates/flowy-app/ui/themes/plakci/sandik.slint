@@ -119,7 +119,7 @@ export component Sandik inherits Rectangle {
     property <int> sec: clamp(Plakci.sira, 0, max(0, root.n - 1));
     property <CardItem> on: root.items[root.sec];
     property <string> ucus-anahtari: root.on.kind + ":" + root.on.id;
-    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist";
+    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist" || root.on.kind == "automatic";
     property <bool> bu-caliyor: AppState.now.playing && root.on.kind != "" && Pages.playing-card-kind == root.on.kind && (root.on.kind == "liked" || Pages.playing-card-id == root.on.id);
 
     // Ölçüler taslaktaki 712×468 alandan orantılanır.
@@ -147,7 +147,7 @@ export component Sandik inherits Rectangle {
     }
     function ac() {
         if root.n == 0 { return; }
-        if root.on.kind == "album" || root.on.kind == "playlist" || root.on.kind == "local" {
+        if root.on.kind == "album" || root.on.kind == "playlist" || root.on.kind == "local" || root.on.kind == "automatic" {
             Flight.begin(root.ucus-anahtari, root.on.art, onde.absolute-position.x, onde.absolute-position.y, root.kapak, Theme.r-cover-s);
             Flight.from-crate = true;
         }

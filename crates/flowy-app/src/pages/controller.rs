@@ -2358,7 +2358,17 @@ impl PagesCtl {
                 _ => true,
             });
         }
-        let shelves = home_shelves(&recent, &remote, &self.home_smart);
+        let mut shelves = home_shelves(&recent, &remote, &self.home_smart);
+        let automatic = self.automatic_shelf();
+        h.set_automatic_hint(
+            automatic
+                .as_ref()
+                .map_or("", |(_, hint)| hint.as_str())
+                .into(),
+        );
+        if let Some((shelf, _)) = automatic {
+            shelves.insert(0, shelf);
+        }
         // Akıllı liste rafı her zaman vardır; boş/hata durumu yalnız onu sayarak gizlenmesin.
         let nothing = shelves
             .iter()
@@ -3374,6 +3384,9 @@ impl PagesCtl {
                     lan: &lan,
                 });
                 let l = ui.global::<LibraryState>();
+                if folder.is_none() && matches!(filter, LibraryFilter::All | LibraryFilter::Lists) {
+                    cards.extend(p.automatic_cards(&pins));
+                }
                 l.set_in_folder(folder.is_some());
                 if !ui.global::<crate::Phone>().get_active() {
                     let query = l.get_query().trim().to_lowercase();
@@ -3501,6 +3514,7 @@ impl PagesCtl {
                 PlaylistRoute::Local(n) => Some(("local", n.to_string())),
                 PlaylistRoute::Liked => Some(("liked", id.clone())),
                 PlaylistRoute::Smart(_) => Some(("smart", id.clone())),
+                PlaylistRoute::Automatic(_) => Some(("automatic", id.clone())),
                 PlaylistRoute::Remote(rid) => Some(("playlist", rid)),
                 PlaylistRoute::LocalLibrary | PlaylistRoute::Lan { .. } => None,
             },
@@ -3815,8 +3829,10 @@ impl PagesCtl {
         }
         let key = (page, id.to_string());
         let seq = self.route_gen;
-        if !matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_)))
-            && let Some(vm) = self.cached_detail(&key)
+        if !matches!(
+            PlaylistRoute::parse(id),
+            Some(PlaylistRoute::Smart(_) | PlaylistRoute::Automatic(_))
+        ) && let Some(vm) = self.cached_detail(&key)
         {
             self.show_detail(page, id, vm);
             return;
@@ -3840,10 +3856,14 @@ impl PagesCtl {
                 "locallib"
             }
             _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => "smart",
+            _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Automatic(_))) => {
+                "automatic"
+            }
             _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Lan { .. })) => "lanhost",
             _ => "playlist",
         };
         d.set_kind(kind.into());
+        d.set_automatic_status(SharedString::new());
         d.set_account_edit(false);
         d.set_filter_open(false);
         d.set_filter_query(SharedString::new());
@@ -3906,6 +3926,13 @@ impl PagesCtl {
                             Err(e) => p.detail_failed(seq, &format!("{e:#}")),
                         });
                     });
+                    return;
+                }
+                Some(PlaylistRoute::Automatic(_)) => {
+                    self.load_automatic();
+                    if self.automatic_view(id).is_some() {
+                        self.show_automatic();
+                    }
                     return;
                 }
                 Some(PlaylistRoute::Smart(playlist)) => {
@@ -4266,6 +4293,9 @@ impl PagesCtl {
         let pin_kind = match (page, &route) {
             (Page::Album, _) => Some((PinKind::Album, id.to_string())),
             (Page::Artist, _) => Some((PinKind::Artist, id.to_string())),
+            (Page::Playlist, Some(PlaylistRoute::Automatic(r))) if r.period.is_none() => {
+                Some((PinKind::Automatic, id.to_string()))
+            }
             (Page::Playlist, Some(PlaylistRoute::Local(n))) => {
                 Some((PinKind::Playlist, n.to_string()))
             }
@@ -4315,7 +4345,11 @@ impl PagesCtl {
             (page == Page::Album || page == Page::Playlist)
                 && !matches!(
                     &route,
-                    Some(PlaylistRoute::Smart(_) | PlaylistRoute::LocalLibrary)
+                    Some(
+                        PlaylistRoute::Smart(_)
+                            | PlaylistRoute::Automatic(_)
+                            | PlaylistRoute::LocalLibrary
+                    )
                 ),
         );
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
@@ -4747,7 +4781,7 @@ impl PagesCtl {
             match st.set_pinned(kind, &key, want) {
                 Ok(()) => {
                     if want
-                        && matches!(kind, PinKind::Album | PinKind::Artist)
+                        && matches!(kind, PinKind::Album | PinKind::Artist | PinKind::Automatic)
                         && let Ok(j) = serde_json::to_string(&meta)
                     {
                         // ~100 yıl: önbellek temizlenene kadar kalır.
@@ -5468,6 +5502,13 @@ impl PagesCtl {
                 let Some(a) = MenuAction::from_index(action) else {
                     return;
                 };
+                if a == MenuAction::Snooze {
+                    self.snooze_automatic(track, false);
+                    return;
+                }
+                if a == MenuAction::RejectRecommendation && self.automatic.private {
+                    self.snooze_automatic(track.clone(), false);
+                }
                 match menu_effect(a, &track) {
                     Some(MenuEffect::Command(cmd)) => {
                         if self.pc_only_like_blocked(&cmd) {
@@ -7139,6 +7180,7 @@ impl PagesCtl {
                             ("local", &id[6..])
                         }
                         Some(QueueSource::Playlist(id)) => ("playlist", id.as_str()),
+                        Some(QueueSource::Automatic(id)) => ("automatic", id.as_str()),
                         Some(QueueSource::Liked) => ("liked", ""),
                         _ => ("", ""),
                     };

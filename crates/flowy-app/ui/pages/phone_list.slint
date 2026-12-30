@@ -429,6 +429,12 @@ component ListHeader inherits Rectangle {
             overflow: elide;
             height: min(self.preferred-height, 2 * line.preferred-height);
         }
+        if DetailState.automatic-status != "": Text {
+            text: DetailState.automatic-status;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
         // "Bu liste zevkimi etkilemesin" açık.
         if DetailState.taste-off: HorizontalLayout {
             spacing: 6px;
@@ -471,6 +477,11 @@ component ListHeader inherits Rectangle {
                 active: DetailState.dl-state == 2;
                 label: DetailState.dl-label;
                 clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+            if DetailState.kind == "automatic": RoundButton {
+                icon: @image-url("../icons/ellipsis.svg");
+                label: @tr("Diğer seçenekler");
+                clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
             }
             if DetailState.can-pin: RoundButton {
                 icon: DetailState.pinned ? @image-url("../icons/pin-fill.svg") : @image-url("../icons/pin.svg");

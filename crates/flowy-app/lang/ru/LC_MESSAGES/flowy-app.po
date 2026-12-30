@@ -157,6 +157,14 @@ msgstr "15 мин"
 msgid "30 dk"
 msgstr "30 мин"
 
+#: crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "30 gün önerilmeyecek"
+msgstr "Скрыто на 30 дней"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "30 gün önerme"
+msgstr "Скрыть на 30 дней"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "30 şarkıdan uzun çalma listelerinde en son çalan şarkı hatırlanır; liste sayfasında “Kaldığın yerden devam et” düğmesi çıkar. Kapalıyken yer tutulmaz."
 msgstr "В плейлистах длиннее 30 песен запоминается последняя воспроизведённая песня, а на странице плейлиста появляется кнопка «Продолжить с того места, где остановился». Если параметр выключен, ничего не запоминается."
@@ -172,6 +180,10 @@ msgstr "Перемотка на 5 сек вперёд / назад"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/state.slint
 msgid "60 dk"
 msgstr "60 мин"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "90 gündür dinlemediğin beğeniler."
+msgstr "Любимые треки, которые ты не слушал 90 дней."
 
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "A noktası"
@@ -1550,6 +1562,10 @@ msgstr "Пропустить этот список"
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
 msgstr "В этом сеансе удалось прочитать только понравившиеся видео; видео, не являющиеся музыкой, не импортированы, чтобы не попасть в «Понравившиеся»."
 
+#: crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "Bu oturumda önerilmeyecek"
+msgstr "Скрыто на время сеанса"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Bu oturumun öneri sınırına ulaşıldı"
 msgstr "Достигнут лимит предложений в этом сеансе"
@@ -1561,6 +1577,10 @@ msgstr "Эти программы всегда считаются играми."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir."
 msgstr "Эти программы не считаются играми, даже в полноэкранном режиме. Этот список имеет приоритет над остальными правилами."
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Bu saatlerde dinlediğin şarkılar."
+msgstr "Треки, которые ты слушаешь в это время."
 
 #: crates/flowy-core/src/controller.rs
 msgid "Bu sanatçı engelli, sıradakine geçildi"
@@ -1633,6 +1653,10 @@ msgstr "Мои самые прослушиваемые за год"
 #: crates/flowy-app/src/cards/story.rs crates/flowy-app/src/pages/controller/cards_ctl.rs
 msgid "Bu yılın izi henüz kısa"
 msgstr "След этого года пока короткий"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Bu yılın yayınları"
+msgstr "Релизы этого года"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Bu öneri bir daha gösterilmeyecek"
@@ -1733,6 +1757,10 @@ msgstr "Не найдено"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
 msgstr "Не найдено в YouTube Music"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Bunu önerme"
+msgstr "Не рекомендовать"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada da kaldır"
@@ -1886,6 +1914,10 @@ msgstr "Поиск других треков…"
 msgid "Daha sonra"
 msgstr "Позже"
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Daha önce dinlemediğin şarkılar."
+msgstr "Треки, которые ты ещё не слышал."
+
 #: crates/flowy-app/src/main.rs
 msgid "Demo araması başarısız"
 msgstr "Демо-поиск не удался"
@@ -1934,9 +1966,17 @@ msgstr "Язык"
 msgid "Dil ayarı kaydedilemedi."
 msgstr "Не удалось сохранить настройку языка."
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Dilinden Düşmeyenler"
+msgstr "На повторе"
+
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Dinledikçe burası dolacak."
 msgstr "Здесь появятся треки по мере прослушивания."
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Dinlediğin sanatçıların son 28 gündeki yayınları."
+msgstr "Релизы твоих исполнителей за последние 28 дней."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Dinlediğin, beğendiğin ve listelerindeki şarkılar aramada öne çıkar; sonuçlardan seçtiklerin hatırlanır. Hepsi yalnız bu cihazda kalır."
@@ -2569,6 +2609,14 @@ msgstr "Старые увлечения"
 msgid "Eski liste (ulaşılamıyor olabilir)"
 msgstr "Старый список (возможно, недоступен)"
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Eskiden sık dinlediğin şarkılar."
+msgstr "Треки, которые ты раньше часто слушал."
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Eskiden Çok Dinlediklerin"
+msgstr "Былые любимые"
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Etiket"
 msgstr "Тег"
@@ -3180,6 +3228,14 @@ msgstr "У вас последняя версия. Установлена: {v}"
 msgid "Günlük kayıt"
 msgstr "Ежедневная копия"
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Günün Anı"
+msgstr "Для этого момента"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Günün Karışımı {n}"
+msgstr "Микс дня {n}"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü"
 msgstr "Сильный"
@@ -3207,6 +3263,14 @@ msgstr "Недоступно в облегчённом режиме."
 #: crates/flowy-app/src/cards/story.rs
 msgid "Hafta Sonu Dinleyicisi"
 msgstr "Слушатель выходных"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Haftalık Keşif"
+msgstr "Открытия недели"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Haftalık Keşif, {date}"
+msgstr "Открытия недели, {date}"
 
 #: crates/flowy-app/src/pages/controller/cards_ctl.rs
 msgid "Haftanı paylaş"
@@ -4382,6 +4446,10 @@ msgstr "Список"
 msgid "Liste indirilemedi. Bağlantını kontrol edip yeniden dene."
 msgstr "Не удалось скачать список. Проверьте подключение и повторите попытку."
 
+#: crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "Liste kaydedilemedi"
+msgstr "Не удалось сохранить плейлист"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste kendine eklenemez"
 msgstr "Нельзя добавить плейлист в самого себя"
@@ -4498,9 +4566,21 @@ msgstr "Плейлисты"
 msgid "Listelerde ara"
 msgstr "Поиск в списках"
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Listelerime kaydet"
+msgstr "Сохранить в мои плейлисты"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Listelerin eksik mi?"
 msgstr "Не хватает плейлистов?"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Listelerin için {n} şarkı daha dinle."
+msgstr "Послушай ещё {n} треков для своих плейлистов."
+
+#: crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "Listelerine kaydedildi"
+msgstr "Сохранено в твоих плейлистах"
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Listelerini görmek için YouTube hesabına giriş yap."
@@ -4949,7 +5029,11 @@ msgstr "Лимит автозагрузок"
 msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
 msgstr "Автоматическая установка поддерживается только в Windows"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/downloads.rs
+msgid "Otomatik liste"
+msgstr "Автоматический плейлист"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/now_panel.rs crates/flowy-app/src/prefs.rs
 msgid "Otomatik listeler"
 msgstr "Автоматические плейлисты"
 
@@ -5428,6 +5512,10 @@ msgstr "Не удалось скрыть исполнителя"
 msgid "Sanatçı hakkında"
 msgstr "Об исполнителе"
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Sanatçı karışımı"
+msgstr "Микс исполнителя"
+
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/themes/plakci/liste_basligi.slint
 msgid "Sanatçı radyosu"
 msgstr "Радио исполнителя"
@@ -5532,6 +5620,10 @@ msgstr "Источник данных"
 msgid "Senin dinlemen · son 30 gün"
 msgstr "Ваши прослушивания · за 30 дней"
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Senin için"
+msgstr "Для тебя"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/src/prefs.rs
 msgid "Ses"
 msgstr "Звук"
@@ -5632,9 +5724,17 @@ msgstr "Пауза при отключении звука"
 msgid "Sessizliği atla"
 msgstr "Пропускать тишину"
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Sevdiğin bir sanatçı ve benzerleri."
+msgstr "Любимый исполнитель и похожие артисты."
+
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Sevdiğin sanatçılar"
 msgstr "Ваши любимые исполнители"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Sevdiğin şarkılar ve yeni keşifler."
+msgstr "Любимые треки и новые открытия."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Seviye"
@@ -5811,6 +5911,10 @@ msgstr "Всё, что ты слушал за последние 30 дней"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Son 30 günde en az 3 kez çaldığın şarkılar."
 msgstr "Треки, прослушанные не менее 3 раз за последние 30 дней."
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Son 30 günde en çok dinlediklerin."
+msgstr "Самые частые прослушивания за последние 30 дней."
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son 30 günde en çok çaldıkların"
@@ -6572,6 +6676,10 @@ msgstr "Укулеле"
 msgid "Ulaşılamıyor (kapalı ya da ağda değil). Son bilinen liste gösteriliyor."
 msgstr "Компьютер недоступен (выключен или вне сети). Показан последний известный список."
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Unutulan Beğeniler"
+msgstr "Забытые любимые треки"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Unutulan beğeniler"
 msgstr "Забытые любимые"
@@ -6920,6 +7028,10 @@ msgstr "Доступна новая версия: {v}."
 msgid "Yeni sürümler."
 msgstr "Новые версии."
 
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Yeni Çıkanlar"
+msgstr "Новые релизы"
+
 #: crates/flowy-app/ui/components/playlist_picker.slint crates/flowy-app/ui/components/save_sheet.slint crates/flowy-app/src/pages/controller.rs
 msgid "Yeni çalma listesi"
 msgstr "Новый плейлист"
@@ -6980,9 +7092,25 @@ msgstr "Чтобы снова синхронизироваться, зайдит
 msgid "Yeniden tara"
 msgstr "Сканировать заново"
 
-#: crates/flowy-app/ui/pages/devices.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Yenile"
 msgstr "Обновить"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Yenilendi: bugün {time}"
+msgstr "Обновлено сегодня в {time}"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "Yenilendi: {date} {time}"
+msgstr "Обновлено {date} в {time}"
+
+#: crates/flowy-app/src/pages/automatic.rs crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "Yenilenemedi. Önceki liste gösteriliyor."
+msgstr "Обновить не удалось. Показан предыдущий список."
+
+#: crates/flowy-app/src/pages/automatic.rs crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "Yenileniyor"
+msgstr "Обновление"
 
 #: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/devices.rs
 msgid "Yenileniyor…"
@@ -7478,6 +7606,10 @@ msgstr "Добавлено треков: {added}, пропущено (уже в 
 #: crates/flowy-app/src/listen_together.rs
 msgid "{ad} ile birlikte dinliyorsun"
 msgstr "Вы слушаете вместе с {ad}"
+
+#: crates/flowy-app/src/pages/automatic.rs
+msgid "{artist} ve benzerleri"
+msgstr "{artist} и похожие исполнители"
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "{base} ({left} şarkı dosyaya alınamadı)"
@@ -8390,6 +8522,10 @@ msgstr "Рекомендация"
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Öneri alınamadı, normal karıştırma"
 msgstr "Не удалось загрузить рекомендации, обычное перемешивание"
+
+#: crates/flowy-app/src/pages/controller/automatic_ctl.rs
+msgid "Öneri ayarı kaydedilemedi"
+msgstr "Не удалось сохранить настройку"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Öneri engeli kaydedilemedi"

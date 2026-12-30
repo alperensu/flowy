@@ -347,6 +347,7 @@ pub fn play_all_action(
         Some(
             QueueSource::Album(_)
                 | QueueSource::Playlist(_)
+                | QueueSource::Automatic(_)
                 | QueueSource::Artist(_)
                 | QueueSource::Liked
         )
@@ -364,6 +365,7 @@ pub fn source_to_string(s: &QueueSource) -> String {
     match s {
         QueueSource::Album(id) => format!("album:{id}"),
         QueueSource::Playlist(id) => format!("playlist:{id}"),
+        QueueSource::Automatic(id) => id.clone(),
         QueueSource::Artist(id) => format!("artist:{id}"),
         QueueSource::Liked => "liked".into(),
         QueueSource::History => "history".into(),
@@ -376,7 +378,12 @@ pub fn source_to_string(s: &QueueSource) -> String {
 pub fn source_from_string(s: &str) -> QueueSource {
     match s.split_once(':') {
         Some(("album", id)) => QueueSource::Album(id.into()),
-        Some(("playlist", id)) => QueueSource::Playlist(id.into()),
+        Some(("playlist", id)) if !id.starts_with(super::automatic::PREFIX) => {
+            QueueSource::Playlist(id.into())
+        }
+        Some(("automatic", _)) if super::automatic::Route::parse(s).is_some() => {
+            QueueSource::Automatic(s.into())
+        }
         Some(("artist", id)) => QueueSource::Artist(id.into()),
         _ => match s {
             "liked" => QueueSource::Liked,
@@ -609,6 +616,7 @@ mod tests {
         for s in [
             QueueSource::Album("x:y".into()),
             QueueSource::Playlist("local:4".into()),
+            QueueSource::Automatic("automatic:weekly_discovery".into()),
             QueueSource::Artist("UC1".into()),
             QueueSource::Liked,
             QueueSource::History,

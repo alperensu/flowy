@@ -517,10 +517,10 @@ export component ArtCard inherits Card {
     round-cover: root.item.round;
     liked-tile: root.item.kind == "liked";
     smart-id: root.item.kind == "smart" ? root.item.id : "";
-    play-hint: root.item.kind == "track" || (!Phone.active && (root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist"));
+    play-hint: root.item.kind == "track" || (!Phone.active && (root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist" || root.item.kind == "automatic"));
     playing: !Phone.active && AppState.now.playing && Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
     play => { Pages.play-card(root.item); }
-    flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local";
+    flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local" || root.item.kind == "automatic";
     flight-key: root.item.kind + ":" + root.item.id;
     placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "locallib" ? @image-url("../icons/folder-open.svg") : root.item.kind == "lanhost" || root.item.kind == "lanlist" || root.item.kind == "lanlikes" ? @image-url("../icons/monitor.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
@@ -537,7 +537,7 @@ export component ArtCard inherits Card {
     context(x, y) => { Pages.card-menu(root.item, x, y); }
     // Albüm, liste ve şarkı kartları bir listeye, kuyruğa ya da çalar çubuğuna sürüklenir.
     press => {
-        if root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local"
+        if root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local" || root.item.kind == "automatic"
             || root.item.kind == "liked" || root.item.kind == "track" {
             Drag.arm-card(root.item);
         }

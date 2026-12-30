@@ -723,6 +723,7 @@ impl PagesCtl {
         match e.kind {
             LibKind::Collection(CollectionKind::Album) => self.navigate(Page::Album, &e.id),
             LibKind::Collection(CollectionKind::Playlist) => self.navigate(Page::Playlist, &e.id),
+            LibKind::Collection(CollectionKind::Automatic) => self.navigate(Page::Playlist, &e.id),
             LibKind::Collection(CollectionKind::Liked) => {
                 self.navigate(Page::Playlist, super::super::LIKED_ROUTE)
             }
@@ -1012,6 +1013,11 @@ pub(super) fn dl_target_for(page: Page, id: &str, title: &str) -> Option<DlTarge
         (Page::Playlist, Some(PlaylistRoute::Liked)) => Some(DlTarget {
             kind: CollectionKind::Liked,
             id: super::super::LIKED_ROUTE.to_string(),
+            title: title.to_string(),
+        }),
+        (Page::Playlist, Some(PlaylistRoute::Automatic(_))) => Some(DlTarget {
+            kind: CollectionKind::Automatic,
+            id: id.to_string(),
             title: title.to_string(),
         }),
         // Bağlı bilgisayarın listesi: YouTube Music kimlikli şarkıları telefona indirilir

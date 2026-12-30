@@ -44,6 +44,7 @@ impl DownloadState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CollectionKind {
     Playlist,
+    Automatic,
     Album,
     Liked,
 }
@@ -52,6 +53,7 @@ impl CollectionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             CollectionKind::Playlist => "playlist",
+            CollectionKind::Automatic => "automatic",
             CollectionKind::Album => "album",
             CollectionKind::Liked => "liked",
         }
@@ -60,6 +62,7 @@ impl CollectionKind {
     pub fn parse(s: &str) -> Option<CollectionKind> {
         Some(match s {
             "playlist" => CollectionKind::Playlist,
+            "automatic" => CollectionKind::Automatic,
             "album" => CollectionKind::Album,
             "liked" => CollectionKind::Liked,
             _ => return None,

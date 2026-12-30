@@ -411,6 +411,7 @@ export struct HiddenArtistRow {
 }
 
 export global HomeState {
+    in-out property <string> automatic-hint;
     in-out property <[Shelf]> shelves;
     // 0 yükleniyor, 1 raflar, 2 hata, 3 boş, 4 ilk açılış seçicisi
     in-out property <int> status: 0;
@@ -541,6 +542,7 @@ export global DownloadsState {
 }
 
 export global DetailState {
+    in-out property <string> automatic-status;
     in-out property <bool> filter-open;
     in-out property <string> filter-query;
     // Aramaya uyan şarkı sayısı (`sidebar-matches` kuralıyla); ikinci değer listenin boyudur:

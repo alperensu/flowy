@@ -299,7 +299,7 @@ component TelSandik inherits Rectangle {
     property <length> adim: 110px;
     property <int> sec: clamp(round(-kay.content-x / root.adim), 0, max(0, root.n - 1));
     property <CardItem> on: root.items[root.sec];
-    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist";
+    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist" || root.on.kind == "automatic";
     property <bool> bu-caliyor: AppState.now.playing && root.on.kind != "" && Pages.playing-card-kind == root.on.kind && (root.on.kind == "liked" || Pages.playing-card-id == root.on.id);
     property <float> konum: root.sec;
     animate konum { duration: !Motion.ambient || Theme.lite ? 0ms : Motion.cards; easing: Motion.ease; }
@@ -553,7 +553,13 @@ export component TelAna inherits Rectangle {
                     accessible-label: @tr("Yükleniyor…");
                 }
             }
-            if i < HomeState.shelves.length: TelSandik {
+            if i < HomeState.shelves.length && HomeState.shelves[i].items.length == 0: VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: HomeState.shelves[i].title; font-size: Theme.fs-20; font-weight: Theme.w-display; color: Theme.text; }
+                Text { text: HomeState.automatic-hint; font-size: Theme.fs-15; color: Theme.text-2; wrap: word-wrap; }
+            }
+            if i < HomeState.shelves.length && HomeState.shelves[i].items.length > 0: TelSandik {
                 width: root.width;
                 title: HomeState.shelves[i].title;
                 items: HomeState.shelves[i].items;

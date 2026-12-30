@@ -27,6 +27,8 @@ pub enum RepeatMode {
 pub enum QueueSource {
     Album(String),
     Playlist(String),
+    /// A generated list, including the period for an archived weekly discovery.
+    Automatic(String),
     Artist(String),
     Liked,
     History,
