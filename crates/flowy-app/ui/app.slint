@@ -1,6 +1,7 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
 import { LayoutSlots, Theme, Motion, Settings, Animations, Phone, Keyboard } from "theme.slint";
+import { NowWave, NowLayout } from "themes/klasik/now_wave.slint";
 import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, PhoneUpdate, SaveSheet, OptionSheet } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -671,6 +672,19 @@ export component AppWindow inherits Window {
             height: root.safe-top;
             background: Theme.kind == 0 ? Theme.bg : DetailState.edge-color;
             opacity: AppState.page == Page.playlist || AppState.page == Page.album || AppState.page == Page.artist ? 1 : 0;
+            animate opacity { duration: Motion.pages; easing: Motion.ease; }
+        }
+
+        // Klasik geniş ekran "Şimdi çalan": kapak panosu pencerenin tepesinden çalma çubuğuna iner.
+        // Sayfa alanı kırpıldığı için pano burada, sayfanın ve başlık düğmelerinin arkasında.
+        if Theme.kind == 0 && !root.phone && !NowState.fullscreen && AppState.now.has-track && SettingsState.cover-bg != 2: NowWave {
+            vertical: true;
+            x: router.x;
+            y: 0px;
+            width: NowState.lyrics-visible ? NowLayout.cover(router.width, router.height) + 116px : router.width;
+            height: root.height - root.bar-h;
+            opacity: AppState.page == Page.now-playing ? 1 : 0;
+            visible: self.opacity > 0.01;
             animate opacity { duration: Motion.pages; easing: Motion.ease; }
         }
 

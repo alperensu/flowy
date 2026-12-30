@@ -116,6 +116,8 @@ export component ModeButton inherits Rectangle {
     in property <string> badge;
     in property <bool> enabled: true;
     in property <string> label;
+    // Simge boyu: telefonun oynatma satırı daha büyüğünü ister.
+    in property <length> glyph-size: 16px;
     callback clicked;
 
     width: Theme.kind == 0 ? 36px : 32px;
@@ -143,11 +145,11 @@ export component ModeButton inherits Rectangle {
 
     property <color> tint: !root.enabled ? root.colors.muted : (root.state > 0 ? (Theme.kind == 0 ? root.colors.normal : root.colors.active) : (ta.has-hover ? root.colors.normal : root.colors.secondary));
     animate tint { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
-    property <length> sw: 1.75px * 16 / 24;
+    property <length> sw: 1.75px * root.glyph-size / 24px;
 
     icon := Rectangle {
-        width: 16px;
-        height: 16px;
+        width: root.glyph-size;
+        height: root.glyph-size;
         // Tekrar: her değişimde yarım tur (simge noktaya göre simetrik, duruşta aynı görünür).
         transform-rotation: root.kind == "repeat" ? root.spin * 180deg : 0deg;
 
@@ -245,6 +247,7 @@ export component ShuffleButton inherits Rectangle {
     in property <int> mode;
     in property <bool> enabled: true;
     in property <string> tip;
+    in property <length> glyph-size: 16px;
     out property <bool> focused: kf.has-focus;
     callback clicked;
 
@@ -277,8 +280,8 @@ export component ShuffleButton inherits Rectangle {
 
     Image {
         source: @image-url("../icons/shuffle.svg");
-        width: 16px;
-        height: 16px;
+        width: root.glyph-size;
+        height: root.glyph-size;
         colorize: !root.enabled ? root.colors.muted : (root.mode > 0 ? (Theme.kind == 0 ? root.colors.normal : root.colors.active) : (ta.has-hover ? root.colors.normal : root.colors.secondary));
         animate colorize { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         transform-rotation: root.turns * 360deg;

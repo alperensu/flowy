@@ -1,9 +1,18 @@
 import { Theme, Motion, Settings } from "../../theme.slint";
 import { SettingsState } from "../../state.slint";
 
+// Geniş pencerede kapak kenarı: sayfa ile arkasındaki pano aynı ölçüyü kullanır.
+export global NowLayout {
+    public pure function cover(width: length, height: length) -> length {
+        return min(384px, min(height - 200px, (width - 96px) * 0.42));
+    }
+}
+
 // İşaretin üst yarısının alt kenarı. Dikey ve yatay pano aynı eğriyi kullanır.
 export component NowWave inherits Path {
     in property <bool> vertical;
+    // Varsayılan `contain` en boy oranını korur ve pano sayfanın ortasında kalır.
+    fit: ImageFit.fill;
     viewbox-width: 100;
     viewbox-height: 100;
     commands: root.vertical

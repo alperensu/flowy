@@ -80,8 +80,9 @@ export component PlayerBar inherits GlassPanel {
             width: root.side-width;
             spacing: root.short ? 4px : Theme.sp-12;
             alignment: start;
-            padding-top: Theme.sp-8;
-            padding-bottom: Theme.sp-8;
+            // Klasik: kapak, ad ve düğmeler aynı orta çizgide.
+            padding-top: Theme.kind == 0 ? (root.height - 56px) / 2 : Theme.sp-8;
+            padding-bottom: self.padding-top;
 
             SongCover {
                 width: 56px;
@@ -113,7 +114,8 @@ export component PlayerBar inherits GlassPanel {
             // Metin kadar geniş (en çok boş alan kadar): beğen düğmesi şarkı adının hemen yanında durur.
             identity := SongIdentity {
                 colors: Theme.bar-controls;
-                width: min(self.text-width, max(40px, parent.width - 56px - identity-action.width - (Theme.kind == 0 && !root.short ? 48px : 0px) - 2 * Theme.sp-12));
+                width: min(self.text-width, max(40px, parent.width - 56px - identity-action.width - (Theme.kind == 0 && !root.short ? 44px : 0px) - (root.short ? 2 * 4px : 2 * Theme.sp-12)));
+                height: Theme.kind == 0 ? 56px : 42px;
             }
 
             identity-action := VerticalLayout {
@@ -228,12 +230,15 @@ export component PlayerBar inherits GlassPanel {
                     }
                 }
             }
-            if Theme.kind == 0 && !root.short: IconButton {
-                colors: Theme.bar-controls;
-                icon: @image-url("../icons/ellipsis.svg");
-                enabled: root.has;
-                label: @tr("Şarkı seçenekleri");
-                clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
+            if Theme.kind == 0 && !root.short: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    colors: Theme.bar-controls;
+                    icon: @image-url("../icons/ellipsis.svg");
+                    enabled: root.has;
+                    label: @tr("Şarkı seçenekleri");
+                    clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
+                }
             }
         }
 
@@ -341,8 +346,8 @@ export component PlayerBar inherits GlassPanel {
             animate width { duration: Motion.controls; easing: Motion.ease; }
             alignment: end;
             spacing: Theme.kind == 0 ? 0px : Theme.sp-4;
-            padding-top: Theme.kind == 0 ? 0px : 20px;
-            padding-bottom: Theme.kind == 0 ? 0px : 20px;
+            padding-top: Theme.kind == 0 ? (root.height - 32px) / 2 : 20px;
+            padding-bottom: self.padding-top;
 
             HorizontalLayout {
                 spacing: 0px;
@@ -372,7 +377,7 @@ export component PlayerBar inherits GlassPanel {
                                 transform-rotation: Theme.kind != 0 && AppState.sleep-active && Motion.ambient && !Theme.lite ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
                             }
                         }
-                        if (!root.narrow || Theme.kind == 0) && AppState.sleep-text != "": Text {
+                        if (!root.narrow || (Theme.kind == 0 && !root.short)) && AppState.sleep-text != "": Text {
                             text: AppState.sleep-text;
                             font-family: Theme.font-text;
                             font-size: Theme.fs-12;

@@ -2,7 +2,7 @@ import { PillButton, IconButton } from "../components/buttons.slint";
 import { LayoutSlots, Theme, Motion, Animations, Settings } from "../theme.slint";
 import { NowState, AppState, Page, SettingsState, Pages } from "../state.slint";
 import { EmptyState, SkeletonBar, StarRating } from "../components/page_parts.slint";
-import { NowWave } from "../themes/klasik/now_wave.slint";
+import { NowLayout } from "../themes/klasik/now_wave.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { SongCover, SongIdentity } from "../components/song_motion.slint";
@@ -10,7 +10,9 @@ import { SongCover, SongIdentity } from "../components/song_motion.slint";
 // Şimdi Çalıyor: büyük kapak (pencere zemini zaten kapaktan bulanık; ek blur yok) ve sözler.
 export component NowPlayingPage inherits Rectangle {
     property <image> empty-cover;
-    property <length> cover: min(Theme.kind == 0 ? 384px : 400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
+    property <length> cover: Theme.kind == 0 ? NowLayout.cover(root.width, root.height) : min(400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
+    property <color> board-text: Theme.text.mix(Theme.board, 0.82);
+    property <bool> on-board: Theme.kind == 0 && SettingsState.cover-bg == 1;
 
     if LayoutSlots.bos-durum == 0 && (!AppState.now.has-track): EmptyState {
         icon: @image-url("../brand/flowy-mark-small.svg");
@@ -21,13 +23,7 @@ export component NowPlayingPage inherits Rectangle {
 
     // Kapak + sözler yatayda ortalı bir blok: geniş pencerede söz sütunu sağa yayılıp
     // boşluk bırakmasın diye en çok 600 px.
-    if Theme.kind == 0 && AppState.now.has-track && SettingsState.cover-bg != 2: NowWave {
-        vertical: true;
-        x: 0px;
-        y: 0px;
-        width: NowState.lyrics-visible ? root.cover + 116px : root.width;
-        height: root.height;
-    }
+    // Klasik'in kapak panosu `app.slint` içinde çizilir: başlık düğmelerinin arkasına da uzanır.
     if AppState.now.has-track: HorizontalLayout {
         padding: Theme.sp-32;
         spacing: Theme.kind == 0 ? 116px : 48px;
@@ -64,21 +60,31 @@ export component NowPlayingPage inherits Rectangle {
                         large: true;
                         horizontal-stretch: 1;
                         title-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                        secondary-color: root.on-board ? root.board-text : self.colors.secondary;
+                        album: Theme.kind == 0 ? NowState.album : "";
+                        album-id: NowState.album-id;
                     }
-                    if Theme.kind == 0 && !AppState.now.recommended: IconButton {
-                        icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                        label: AppState.now.liked ? @tr("Beğenilenlerden kaldır") : @tr("Beğenilenlere ekle");
-                        clicked => { AppState.toggle-like(); }
-                    }
-                    if Theme.kind == 0: IconButton {
-                        icon: @image-url("../icons/share-2.svg");
-                        label: @tr("Paylaş");
-                        clicked => { NowState.share-now(); }
-                    }
-                    if Theme.kind == 0: IconButton {
-                        icon: @image-url("../icons/ellipsis.svg");
-                        label: @tr("Şarkı seçenekleri");
-                        clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    // Düğmeler başlık satırının orta çizgisinde.
+                    if Theme.kind == 0: HorizontalLayout {
+                        padding-top: 10px * Settings.text-scale;
+                        padding-bottom: 0px;
+                        spacing: Theme.sp-4;
+                        alignment: start;
+                        if !AppState.now.recommended: IconButton {
+                            icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                            label: AppState.now.liked ? @tr("Beğenilenlerden kaldır") : @tr("Beğenilenlere ekle");
+                            clicked => { AppState.toggle-like(); }
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/share-2.svg");
+                            label: @tr("Paylaş");
+                            clicked => { NowState.share-now(); }
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/ellipsis.svg");
+                            label: @tr("Şarkı seçenekleri");
+                            clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                        }
                     }
                 }
                 // Sabit yükseklikli satır: sayılar sonradan gelse de yerleşim kaymaz.
@@ -100,7 +106,7 @@ export component NowPlayingPage inherits Rectangle {
                         height: 100%;
                         text: NowState.stats-line;
                         font-size: Theme.fs-12;
-                        color: Theme.kind == 0 && SettingsState.cover-bg == 1 ? Theme.board.mix(Theme.text, 0.82) : Theme.text-2;
+                        color: root.on-board ? root.board-text : Theme.text-2;
                         vertical-alignment: center;
                         overflow: elide;
                         opacity: !NowState.stats-loading && NowState.stats-line != "" ? 1 : 0;
@@ -108,7 +114,7 @@ export component NowPlayingPage inherits Rectangle {
                         animate opacity { duration: Motion.base; easing: Motion.ease; }
                     }
                 }
-                if NowState.album != "": Text {
+                if Theme.kind != 0 && NowState.album != "": Text {
                     text: NowState.album;
                     font-size: Theme.fs-13;
                     color: album-ta.has-hover ? Theme.text : Theme.text-3;

@@ -1,5 +1,6 @@
 import { ControlColors, Theme, Motion, Animations, Phone, Settings } from "../theme.slint";
-import { AppState, NowPlayingView } from "../state.slint";
+import { AppState, NowPlayingView, Page } from "../state.slint";
+import { KeyFocus } from "focus.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { SmartBadge } from "buttons.slint";
 import { Marquee } from "marquee.slint";
@@ -78,6 +79,11 @@ export component SongIdentity inherits Rectangle {
     in property <length> title-size: root.large ? (Theme.kind == 0 ? 34px * Settings.text-scale : Theme.fs-28) : Theme.fs-15;
     in property <int> title-weight: Theme.w-strong;
     in property <length> artist-size: root.large ? Theme.fs-15 : Theme.fs-13;
+    // Kapak panosu üstünde sanatçı satırı düz gri yerine panoya göre karışmış yazı rengi alır.
+    in property <color> secondary-color: root.colors.secondary;
+    // Verilirse sanatçının yanında virgülle albüm adı yazılır; kimliği varsa albüme götürür.
+    in property <string> album;
+    in property <string> album-id;
     in property <string> empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
     property <string> key: AppState.now.track-key;
     property <NowPlayingView> a;
@@ -141,7 +147,7 @@ export component SongIdentity inherits Rectangle {
                 font-family: root.large ? Theme.font-display : Theme.font-text;
                 font-size: root.title-size;
                 font-weight: root.title-weight;
-                text-color: layer.data.has-track ? (Theme.kind == 0 && !root.large && AppState.now.playing ? Theme.accent : root.colors.normal) : root.colors.secondary;
+                text-color: layer.data.has-track ? root.colors.normal : root.colors.secondary;
                 playing: layer.current && AppState.now.playing;
                 suspended: AppState.window-minimized;
             }
@@ -156,19 +162,49 @@ export component SongIdentity inherits Rectangle {
                     icon-only: true;
                     tip: @tr("Akıllı karıştırma önerisi");
                 }
-                if layer.current: ArtistLinks {
-                    base-color: root.colors.secondary;
+                if layer.current && root.album == "": ArtistLinks {
+                    base-color: root.secondary-color;
                     hover-color: root.colors.normal;
                     artists: AppState.now.artists;
                     fallback: AppState.now.has-track ? AppState.now.artist : root.empty-hint;
                     font-family: Theme.font-text;
                     font-size: root.artist-size;
                 }
+                if layer.current && root.album != "": HorizontalLayout {
+                    spacing: 0px;
+                    alignment: start;
+                    ArtistLinks {
+                        base-color: root.secondary-color;
+                        hover-color: root.colors.normal;
+                        artists: AppState.now.artists;
+                        fallback: AppState.now.has-track ? AppState.now.artist : root.empty-hint;
+                        font-family: Theme.font-text;
+                        font-size: root.artist-size;
+                    }
+                    Text {
+                        text: ", " + root.album;
+                        font-family: Theme.font-text;
+                        font-size: root.artist-size;
+                        color: album-ta.has-hover ? root.colors.normal : root.secondary-color;
+                        overflow: elide;
+                        accessible-label: root.album;
+                        album-ta := TouchArea {
+                            enabled: root.album-id != "";
+                            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => { AppState.navigate(Page.album, root.album-id); }
+                        }
+                        KeyFocus {
+                            enabled: album-ta.enabled;
+                            radius: 4px;
+                            activate => { AppState.navigate(Page.album, root.album-id); }
+                        }
+                    }
+                }
                 if !layer.current: Text {
                     text: layer.data.artist;
                     font-family: Theme.font-text;
                     font-size: root.artist-size;
-                    color: root.colors.secondary;
+                    color: root.secondary-color;
                     overflow: elide;
                     accessible-role: none;
                 }
