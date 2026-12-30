@@ -9616,3 +9616,11 @@ msgstr "Les rapports de plantage et de blocage incluent la version, le message d
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr "Enregistrer ou charger les préférences dans un fichier JSON."
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
+msgstr "Nouvelle version disponible"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Sürüm sayfasını aç"
+msgstr "Ouvrir la page de la version"

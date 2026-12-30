@@ -9532,3 +9532,11 @@ msgstr "クラッシュやフリーズの報告にはバージョン、エラー
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr "設定を JSON ファイルに保存または読み込む。"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
+msgstr "新しいバージョンがあります"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Sürüm sayfasını aç"
+msgstr "リリースページを開く"

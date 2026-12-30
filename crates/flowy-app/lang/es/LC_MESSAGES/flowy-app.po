@@ -9616,3 +9616,11 @@ msgstr "Los informes de fallos y bloqueos incluyen la versión, el error y las �
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr "Guardar o cargar preferencias con un archivo JSON."
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
+msgstr "Hay una nueva versión"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Sürüm sayfasını aç"
+msgstr "Abrir la página de la versión"

@@ -22,7 +22,6 @@ use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
 use flowy_app::pages::settings::{
     CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs,
 };
-#[cfg(not(target_os = "linux"))]
 use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
@@ -59,6 +58,7 @@ fn resolve_dirs() -> DataDirs {
 
 /// Güncelleme klasörü (`%LOCALAPPDATA%\Flowy` ya da `FLOWY_DATA_DIR`); yardımcı ve
 /// güncelleyici aynı klasörü kullanmalı.
+#[cfg(not(target_os = "linux"))]
 fn resolve_update_dir() -> PathBuf {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -1084,7 +1084,11 @@ fn main() {
     flowy_app::diag::capture_stderr();
     flowy_app::diag::install_panic_hook(None);
     // `--apply-update` ile başlatıldıysa güncellemeyi uygular ve çıkar; yoksa hemen döner.
+    #[cfg(target_os = "linux")]
+    let update_dir = PathBuf::new();
+    #[cfg(not(target_os = "linux"))]
     let update_dir = resolve_update_dir();
+    #[cfg(not(target_os = "linux"))]
     flowy_update::apply_pending_update_and_exit(
         std::env::args_os(),
         env!("CARGO_PKG_VERSION"),

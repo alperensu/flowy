@@ -9532,3 +9532,11 @@ msgstr "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük sat
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr "Tercihlerini JSON dosyasına kaydet veya yükle."
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
+msgstr "Yeni sürüm var"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Sürüm sayfasını aç"
+msgstr "Sürüm sayfasını aç"

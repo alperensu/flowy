@@ -2425,11 +2425,11 @@ export component SettingsPage inherits Rectangle {
                         spacing: Theme.sp-8;
                         alignment: start;
                         PillButton {
-                            text: @tr("Şimdi kur ve yeniden başlat");
+                            text: UpdateState.appimage ? @tr("Sürüm sayfasını aç") : @tr("Şimdi kur ve yeniden başlat");
                             primary: true;
-                            clicked => { UpdateState.install-now(); }
+                            clicked => { if UpdateState.appimage { UpdateState.open-release(); } else { UpdateState.install-now(); } }
                         }
-                        if !UpdateState.on-exit: PillButton {
+                        if !UpdateState.on-exit && !UpdateState.appimage: PillButton {
                             text: @tr("Kapatınca kur");
                             clicked => { UpdateState.install-on-exit(); }
                         }

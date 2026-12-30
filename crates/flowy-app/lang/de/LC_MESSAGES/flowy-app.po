@@ -9616,3 +9616,11 @@ msgstr "Absturz- und Fehlerberichte enthalten Version, Fehlermeldung und letzte 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr "Einstellungen in einer JSON-Datei speichern oder daraus laden."
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
+msgstr "Neue Version verfügbar"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Sürüm sayfasını aç"
+msgstr "Release-Seite öffnen"

@@ -9700,3 +9700,11 @@ msgstr "Отчёты о сбоях и зависаниях содержат ве
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr "Сохранить настройки в файл JSON или загрузить их из него."
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
+msgstr "Доступна новая версия"
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Sürüm sayfasını aç"
+msgstr "Открыть страницу выпуска"

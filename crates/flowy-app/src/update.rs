@@ -16,9 +16,11 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use flowy_store::Store;
 use flowy_update::policy::{SETTING_CACHE, SETTING_CHECK_FAILURES, SETTING_LAST_CHECK};
 use flowy_update::{
-    CancelToken, CheckOutcome, DownloadEvent, InstallKind, InstallerUi, LaunchedInstaller,
-    UpdateError, UpdateInfo, UpdatePolicy, Updater, VerifiedInstaller,
+    CancelToken, CheckOutcome, InstallerUi, LaunchedInstaller, UpdateError, UpdatePolicy, Updater,
+    VerifiedInstaller,
 };
+#[cfg(not(target_os = "linux"))]
+use flowy_update::{DownloadEvent, InstallKind, UpdateInfo};
 use slint::ComponentHandle;
 
 use crate::i18n::{t, tf};
@@ -285,15 +287,20 @@ fn publish(status: Status, banner: Option<bool>) {
     let mode = *lock(&sh.mode);
     let demo_ready = sh.demo && matches!(status, Status::Ready(_));
     let has_pending = demo_ready || lock(&sh.pending).is_some();
-    let v = view(
+    let mut v = view(
         &status,
         mode,
         has_pending,
         sh.on_exit.load(Ordering::SeqCst),
     );
+    let appimage = cfg!(target_os = "linux") && mode == Mode::Portable;
+    if appimage {
+        v.ready = matches!(status, Status::PortableNewer(_));
+    }
     let notes = lock(&sh.notes).clone();
     let banner_version = match &status {
         Status::Ready(v) => Some(v.clone()),
+        Status::PortableNewer(v) if appimage => Some(v.clone()),
         _ => None,
     };
     let _ = slint::invoke_from_event_loop(move || {
@@ -307,6 +314,7 @@ fn publish(status: Status, banner: Option<bool>) {
         s.set_ready(v.ready);
         s.set_on_exit(v.on_exit);
         s.set_portable(mode == Mode::Portable);
+        s.set_appimage(appimage);
         s.set_configured(mode != Mode::NotConfigured);
         s.set_notes(notes.into());
         if let Some(b) = banner {
@@ -403,6 +411,17 @@ fn wire(ui: &AppWindow, store: Store) {
         let _ = sh.tx.send(Cmd::CheckNow);
     });
     s.on_install_now(install_now);
+    #[cfg(target_os = "linux")]
+    s.on_open_release(|| {
+        let _ = std::thread::Builder::new()
+            .name("flowy-release-page".into())
+            .spawn(|| {
+                if !crate::pages::account_library::launch_browser(flowy_update::RELEASE_PAGE_PREFIX)
+                {
+                    crate::bridge::post(|sh| sh.show_toast(t("Bağlantı açılamadı.")));
+                }
+            });
+    });
     s.on_install_on_exit(|| {
         let Some(sh) = SHARED.get() else { return };
         if sh.demo {
@@ -504,6 +523,7 @@ pub fn finish_shutdown() {
 
 // --- İşçi ---
 
+#[cfg(not(target_os = "linux"))]
 fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool, mut waiting: bool) {
     let Some(sh) = SHARED.get() else { return };
     if !flowy_update::signing_key_configured() {
@@ -576,7 +596,51 @@ fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool, mut wa
     }
 }
 
+#[cfg(target_os = "linux")]
+fn worker(_: Store, _: PathBuf, rx: Receiver<Cmd>, auto: bool, mut waiting: bool) {
+    let Some(sh) = SHARED.get() else { return };
+    *lock(&sh.mode) = Mode::Portable;
+    publish(Status::Idle, None);
+    let mut policy = UpdatePolicy {
+        auto_check: auto,
+        auto_download: false,
+        ..UpdatePolicy::default()
+    };
+    let mut startup = true;
+    let mut manual = false;
+    loop {
+        if sh.cancel.is_cancelled() {
+            return;
+        }
+        if manual || (!waiting && policy.should_check(now_unix(), startup)) {
+            manual = false;
+            startup = false;
+            publish(Status::Checking, None);
+            let result = Updater::appimage(env!("CARGO_PKG_VERSION"))
+                .and_then(|updater| updater.check_appimage());
+            policy.record_check(now_unix(), result.is_ok());
+            let status = match result {
+                Ok(CheckOutcome::NotYetAvailable { version }) => {
+                    Status::PortableNewer(version.to_string())
+                }
+                Ok(CheckOutcome::UpToDate { latest: None }) => Status::NoRelease,
+                Ok(_) => Status::UpToDate,
+                Err(e) => Status::Failed(error_text(&e)),
+            };
+            publish(status, Some(true));
+        }
+        match rx.recv_timeout(TICK) {
+            Ok(Cmd::SetupFinished) => waiting = false,
+            Ok(Cmd::CheckNow) => manual = true,
+            Ok(Cmd::SetAuto(on)) => policy.auto_check = on,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
 /// Güncelleyici kullanılamıyorsa "Şimdi denetle"ye aynı durumu gösterir (ayarı arayüz kaydeder).
+#[cfg(not(target_os = "linux"))]
 fn idle(rx: &Receiver<Cmd>, status: Status) {
     while let Ok(cmd) = rx.recv() {
         if let Cmd::CheckNow = cmd {
@@ -587,6 +651,7 @@ fn idle(rx: &Receiver<Cmd>, status: Status) {
 
 /// Kurulum başlatıldı ya da başlatılıyor: yeni denetim ve indirme yapılmaz. Yalnız indirilmiş
 /// (bekleyen) bir kurulum denetimi engellemez; daha yeni sürüm çıkarsa o indirilir.
+#[cfg(not(target_os = "linux"))]
 fn installing() -> bool {
     SHARED.get().is_some_and(|sh| {
         lock(&sh.launched).is_some() || matches!(*lock(&sh.status), Status::Launching(_))
@@ -616,6 +681,7 @@ pub fn pending_action(
 }
 
 /// Bekleyen kurulum varsa onun durumu ("hazır" ya da "kapanınca kurulacak").
+#[cfg(not(target_os = "linux"))]
 fn pending_status() -> Option<Status> {
     let sh = SHARED.get()?;
     let v = lock(&sh.pending).as_ref()?.version().to_string();
@@ -626,6 +692,7 @@ fn pending_status() -> Option<Status> {
     })
 }
 
+#[cfg(not(target_os = "linux"))]
 fn run_check(
     updater: &Updater,
     store: &Store,
@@ -701,6 +768,7 @@ fn run_check(
     publish(status, None);
 }
 
+#[cfg(not(target_os = "linux"))]
 fn download(updater: &Updater, info: &UpdateInfo) {
     let Some(sh) = SHARED.get() else { return };
     let version = info.version.to_string();
