@@ -327,4 +327,3 @@ fn liquid_pill_stays_short_and_shrinks_away_between_rows() {
     assert!(!ui.get_moving());
     assert_eq!(ui.get_pill_y(), 0.0);
 }
-
