@@ -3837,7 +3837,7 @@ msgstr "シャッフルモードを切替（オフ、シャッフル、スマー
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "参加リクエストがタイムアウトしました。もう一度「参加」を押してください。"
 
-#: crates/flowy-app/ui/setup/options.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint
 msgid "Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır."
 msgstr "参加するとアーティストIDと、取得できる場合は曲IDを送信します。アカウント情報は送信しません。IPアドレスは通信回数の制限に使い、集計用データベースには保存しません。参加を選ばない限り集計はオフです。"
 
@@ -6822,10 +6822,6 @@ msgstr "「{a}」にだけある曲"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yalnız “{b}” içinde olanlar"
 msgstr "「{b}」にだけある曲"
-
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz."
-msgstr "アーティスト ID と曲 ID のみを送信します。アカウント情報や曲名は送信されず、IP アドレスも保存されません。"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."

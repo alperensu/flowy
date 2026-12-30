@@ -88,7 +88,7 @@ export component PairPage inherits VerticalLayout {
                     clicked => { SetupState.pair(); }
                 }
                 if root.code: SetupNote {
-                    text: @tr("Telefon bekleniyor") + " · " + DevicesState.pair-left;
+                    text: @tr("Telefon bekleniyor") + ", " + DevicesState.pair-left;
                     font-weight: 600;
                     color: Theme.text;
                     narrow: root.narrow;
@@ -134,15 +134,18 @@ export component PerformancePage inherits VerticalLayout {
                 padding-right: 8px;
                 Rectangle {
                     width: 22px;
-                    height: 22px;
-                    border-radius: 11px;
-                    border-width: 2px;
-                    border-color: Theme.text;
-                    if SetupState.preset == i: Rectangle {
-                        width: 10px;
-                        height: 10px;
-                        border-radius: 5px;
-                        background: Theme.text;
+                    radio-mark := Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        border-width: 2px;
+                        border-color: Theme.text;
+                        if SetupState.preset == i: Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: Theme.text;
+                        }
                     }
                 }
                 VerticalLayout {
@@ -287,11 +290,14 @@ export component SummaryPage inherits VerticalLayout {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            Image {
+            Rectangle {
                 width: 17px;
-                height: 17px;
-                colorize: Theme.text-2;
-                source: @image-url("../icons/pencil.svg");
+                pencil := Image {
+                    width: 17px;
+                    height: 17px;
+                    colorize: Theme.text-2;
+                    source: @image-url("../icons/pencil.svg");
+                }
             }
         }
     }

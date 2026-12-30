@@ -5,10 +5,12 @@ use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
+use flowy_app::cards::color::contrast;
 use flowy_app::{
     AppWindow, DevicesState, HomeState, LocalFilesState, LocalRootRow, Phone, SeedChip, Settings,
     SettingsState, SetupState, Theme,
 };
+use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
 use slint::platform::{
     Platform, PlatformError, Renderer, WindowAdapter, WindowEvent, update_timers_and_animations,
@@ -53,6 +55,144 @@ impl Platform for Zemin {
     }
 }
 
+fn elements(ui: &AppWindow, id: &str) -> Vec<ElementHandle> {
+    // Derleyicinin iç katmanları aynı öğeyi birkaç kez döndürebilir; yer ve boyut ayırt eder.
+    let mut found: Vec<ElementHandle> = Vec::new();
+    for e in ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_id(id)
+        .find_all()
+    {
+        let same = |f: &ElementHandle| {
+            f.absolute_position() == e.absolute_position() && f.size() == e.size()
+        };
+        if !found.iter().any(same) {
+            found.push(e);
+        }
+    }
+    found
+}
+
+fn element(ui: &AppWindow, id: &str) -> ElementHandle {
+    elements(ui, id)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("Öğe bulunamadı: {id}"))
+}
+
+fn bottom(e: &ElementHandle) -> f32 {
+    e.absolute_position().y + e.size().height
+}
+
+fn center_y(e: &ElementHandle) -> f32 {
+    e.absolute_position().y + e.size().height / 2.
+}
+
+/// Yerleşim kusurlarını biriktirir: ilk kusurda durmaz, bütün kareler çizilir, sonda hepsi yazılır.
+static KUSURLAR: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+macro_rules! denetle {
+    ($ok:expr, $($yazi:tt)+) => {
+        if !$ok {
+            KUSURLAR.lock().unwrap().push(format!($($yazi)+));
+        }
+    };
+}
+
+fn check_rows(ui: &AppWindow, page: usize, name: &str) {
+    let (row_id, icon_id) = match page {
+        3 => ("SourceRow::detail", "SourceRow::action-box"),
+        6 => ("PerformancePage::row", "PerformancePage::radio-mark"),
+        7 => ("SummaryPage::row", "SummaryPage::pencil"),
+        _ => return,
+    };
+    let rows = elements(ui, row_id);
+    let icons = elements(ui, icon_id);
+    denetle!(
+        !rows.is_empty() && rows.len() == icons.len(),
+        "{name} {page}: satır veya simge eksik"
+    );
+    for (row, icon) in rows.iter().zip(&icons) {
+        denetle!(
+            (center_y(row) - center_y(icon)).abs() <= 1.,
+            "{name} {page}: {icon_id} y={}, satır y={}",
+            center_y(icon),
+            center_y(row)
+        );
+    }
+}
+
+fn check_languages(ui: &AppWindow, frame: &image::RgbaImage, name: &str, limit: f32) {
+    let rows = elements(ui, "SetupLanguages::language");
+    // Sığmayan satırlar kaydırılınca görünür; liste yine de boş olamaz.
+    denetle!(rows.len() >= 4, "{name}: dil listesi {}", rows.len());
+    let selected = ui.global::<SetupState>().get_language() as usize;
+    for (i, row) in rows.iter().enumerate() {
+        let pos = row.absolute_position();
+        let size = row.size();
+        // Yazı ve onay simgesinden uzak, satırın iki kenarında zemini örnekle.
+        let ink = if i == selected {
+            [255, 217, 176]
+        } else {
+            [42, 10, 22]
+        };
+        for x in [pos.x + 8., pos.x + size.width - 8.] {
+            for y in [pos.y + 6., center_y(row), bottom(row) - 6.] {
+                if y >= limit {
+                    continue;
+                }
+                let pixel = frame.get_pixel(x as u32, y as u32).0;
+                let ratio = contrast(ink, [pixel[0], pixel[1], pixel[2]]);
+                denetle!(
+                    ratio >= 4.5,
+                    "{name}: dil {i} ({x}, {y}) {pixel:?}, karşıtlık {ratio:.2}"
+                );
+            }
+        }
+    }
+}
+
+fn check_layout(ui: &AppWindow, frame: &image::RgbaImage, page: usize, name: &str) {
+    let view = element(ui, "SetupFrame::view");
+    let next = element(ui, "SetupFrame::next");
+    let body = element(
+        ui,
+        if page == 1 {
+            "SetupFrame::languages"
+        } else {
+            "SetupFrame::body"
+        },
+    );
+    let top = view.absolute_position().y;
+    denetle!(
+        (body.absolute_position().y - top).abs() <= 0.5,
+        "{name} {page}: içerik baştan açılmadı"
+    );
+    if view.absolute_position().x < next.absolute_position().x + next.size().width {
+        denetle!(
+            bottom(&view) <= next.absolute_position().y + 0.5,
+            "{name} {page}: düğme içeriği örtüyor"
+        );
+    }
+    // Görünen alanı aşan yazılar kaydırılabilir içeriğin içinde kalmalı.
+    for text in body.query_descendants().match_inherits("Text").find_all() {
+        if text.size().height == 0. || text.computed_opacity() == 0. {
+            continue;
+        }
+        denetle!(
+            bottom(&text) <= bottom(&body) + 1.,
+            "{name} {page}: {:?} y={} içerik sonu {}",
+            text.id(),
+            bottom(&text),
+            bottom(&body)
+        );
+    }
+    if page == 1 {
+        check_languages(ui, frame, name, bottom(&view));
+    }
+    check_rows(ui, page, name);
+}
+
 fn examples(ui: &AppWindow) {
     let files = ui.global::<LocalFilesState>();
     files.set_roots(ModelRc::new(VecModel::from(vec![LocalRootRow {
@@ -72,6 +212,8 @@ fn examples(ui: &AppWindow) {
             .map(|(i, name)| SeedChip {
                 id: format!("ornek{i}").into(),
                 name: (*name).into(),
+                initials: ["D", "MV", "ŞF", "BM"][i].into(),
+                ..Default::default()
             })
             .collect::<Vec<_>>(),
     )));
@@ -142,35 +284,54 @@ fn setup_shots() {
                     pixels.as_slice().iter().any(|p| *p != first),
                     "{name} {title}"
                 );
+                let frame = image::RgbaImage::from_raw(w, h, pixels.as_bytes().to_vec()).unwrap();
                 if let Some(d) = &dir {
-                    image::RgbaImage::from_raw(w, h, pixels.as_bytes().to_vec())
-                        .unwrap()
+                    frame
                         .save(d.join(format!("{name}-{}-{title}.png", i + 1)))
                         .unwrap();
                 }
+                check_layout(&ui, &frame, i + 1, name);
                 count += 1;
             }
         };
     draw("bos", 1280, 800, false, "tr", 1.0, false);
     examples(&ui);
-    for (name, w, h, phone) in [
+    let sizes = [
         ("masa", 1280, 800, false),
         ("masa-900", 900, 700, false),
         ("masa-640", 640, 600, false),
         ("tel", 390, 844, true),
         ("tel-360", 360, 780, true),
         ("yatay", 844, 390, true),
-    ] {
-        draw(name, w, h, phone, "tr", 1.0, false);
+    ];
+    for tag in ["tr", "de", "ru", "ja", "en", "es", "pt-BR", "fr"] {
+        for (size, w, h, phone) in sizes {
+            let name = match (size, tag) {
+                (_, "tr") => size.to_string(),
+                ("tel-360", _) => format!("tel-{tag}"),
+                _ => format!("{size}-{tag}"),
+            };
+            draw(&name, w, h, phone, tag, 1.0, false);
+            if matches!(size, "tel-360" | "masa") {
+                let prefix = if size == "tel-360" { "tel" } else { size };
+                let name = if tag == "tr" {
+                    format!("{prefix}-120")
+                } else {
+                    format!("{prefix}-{tag}-120")
+                };
+                draw(&name, w, h, phone, tag, 1.2, false);
+            }
+        }
     }
-    for tag in ["de", "ru", "ja"] {
-        draw(&format!("masa-{tag}"), 1280, 800, false, tag, 1.0, false);
-        draw(&format!("tel-{tag}"), 360, 780, true, tag, 1.0, false);
-    }
-    draw("masa-120", 1280, 800, false, "tr", 1.2, false);
-    draw("tel-120", 360, 780, true, "tr", 1.2, false);
     draw("masa-klasik", 1280, 800, false, "tr", 1.0, true);
     draw("tel-klasik", 390, 844, true, "tr", 1.0, true);
-    assert_eq!(count, 119);
+    assert_eq!(count, 469);
     println!("{count} kurulum görüntüsü");
+    let kusurlar = KUSURLAR.lock().unwrap();
+    assert!(
+        kusurlar.is_empty(),
+        "{} yerleşim kusuru:\n{}",
+        kusurlar.len(),
+        kusurlar.join("\n")
+    );
 }

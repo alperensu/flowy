@@ -1,5 +1,5 @@
 import { Settings, Theme, Phone, Motion, Animations } from "../theme.slint";
-import { Pages, HomeState } from "../state.slint";
+import { Pages, HomeState, SeedChip, SettingsState } from "../state.slint";
 import { AccountState } from "../pages/account_library.slint";
 import { LocalFilesState } from "../pages/local_files.slint";
 import { ImportState } from "../pages/import.slint";
@@ -24,6 +24,8 @@ component SourceRow inherits SetupButton {
     radius: root.record ? 3px : 0px;
     height: max(root.narrow ? 86px : 88px, detail.preferred-height + 28px);
     enabled: !root.busy && !root.added;
+    opacity: root.added ? 1 : root.enabled ? 1 : 0.7;
+    ring: root.ink;
     if !root.record: Rectangle {
         height: 1px;
         y: root.height - 1px;
@@ -55,19 +57,22 @@ component SourceRow inherits SetupButton {
         }
         Rectangle {
             width: root.narrow ? 22px : min(root.width * 0.38, caption.preferred-width + 32px);
-            height: max(40px, caption.preferred-height + 12px);
-            border-width: root.narrow || root.added || root.busy ? 0px : 1px;
-            border-color: root.ink;
-            border-radius: 8px;
-            caption := Text {
-                text: root.added ? (root.narrow ? "✓" : "✓ " + @tr("Eklendi"))
-                    : root.busy ? "…" : root.narrow ? "›" : root.action;
-                color: root.ink;
-                font-size: root.narrow ? Theme.fs-20 : Theme.fs-15;
-                font-weight: 600;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            min-height: action-box.height;
+            action-box := Rectangle {
+                height: max(40px, caption.preferred-height + 12px);
+                border-width: root.narrow || root.added || root.busy ? 0px : 1px;
+                border-color: root.ink;
+                border-radius: 8px;
+                caption := Text {
+                    text: root.added ? (root.narrow ? "✓" : "✓ " + @tr("Eklendi"))
+                        : root.busy ? "…" : root.narrow ? "›" : root.action;
+                    color: root.ink;
+                    font-size: root.narrow ? Theme.fs-20 : Theme.fs-15;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
         }
     }
@@ -162,27 +167,44 @@ export component MusicPage inherits VerticalLayout {
 }
 
 component ArtistChoice inherits SetupButton {
-    in property <string> name;
+    in property <SeedChip> artist;
+    in property <int> index;
     in property <bool> chosen;
     in property <bool> narrow;
     height: max(106px, photo.height + artist-name.preferred-height + 10px);
     label: "";
-    description: root.name;
+    description: root.artist.name;
     selected: root.chosen;
     check: false;
     checkbox: true;
     quiet: true;
     paper: transparent;
+    function request-photo() {
+        if root.artist.art-url != "" && root.artist.art.width == 0 {
+            Pages.want-art(root.artist.art-url, Phone.enabled ? 512 : 160);
+        }
+    }
+    init => { root.request-photo(); }
+    changed artist => { root.request-photo(); }
     photo := Rectangle {
         y: 0;
         width: min(root.width - 8px, root.narrow ? 72px : 84px);
         height: self.width;
-        background: Theme.surface;
+        background: SettingsState.accent-palette.length > 0
+            ? SettingsState.accent-palette[mod(root.index, SettingsState.accent-palette.length)] : Theme.accent;
         border-radius: self.width / 2;
-        Text {
-            text: root.name;
-            color: Theme.text;
-            font-size: Theme.fs-15;
+        Rectangle {
+            border-radius: parent.border-radius;
+            clip: true;
+            if root.artist.art.width > 0: Image {
+                source: root.artist.art;
+                image-fit: cover;
+            }
+        }
+        if root.artist.art.width == 0: Text {
+            text: root.artist.initials;
+            color: #241820;
+            font-size: min(Theme.fs-24, parent.width * 0.36);
             font-weight: 700;
             width: parent.width - 12px;
             horizontal-alignment: center;
@@ -206,7 +228,7 @@ component ArtistChoice inherits SetupButton {
     artist-name := Text {
         y: photo.height + 6px;
         width: root.width;
-        text: root.name;
+        text: root.artist.name;
         font-size: Theme.fs-13;
         wrap: word-wrap;
         horizontal-alignment: center;
@@ -274,13 +296,13 @@ export component TastePage inherits VerticalLayout {
     for row in ceil(HomeState.seed-results.length / root.artist-columns): HorizontalLayout {
         spacing: 8px;
         for col in root.artist-columns: ArtistChoice {
-            property <int> index: row * root.artist-columns + col;
-            visible: index < HomeState.seed-results.length;
-            name: self.visible ? HomeState.seed-results[index].name : "";
+            index: row * root.artist-columns + col;
+            visible: self.index < HomeState.seed-results.length;
+            artist: self.visible ? HomeState.seed-results[self.index] : {};
             narrow: root.narrow;
             horizontal-stretch: 1;
             clicked => {
-                HomeState.pick-seed(HomeState.seed-results[index].id);
+                HomeState.pick-seed(HomeState.seed-results[self.index].id);
                 SetupState.changed-taste();
             }
         }
@@ -288,14 +310,14 @@ export component TastePage inherits VerticalLayout {
     for row in ceil(HomeState.seed-picked.length / root.artist-columns): HorizontalLayout {
         spacing: 8px;
         for col in root.artist-columns: ArtistChoice {
-            property <int> index: row * root.artist-columns + col;
-            visible: index < HomeState.seed-picked.length;
-            name: self.visible ? HomeState.seed-picked[index].name : "";
+            index: row * root.artist-columns + col;
+            visible: self.index < HomeState.seed-picked.length;
+            artist: self.visible ? HomeState.seed-picked[self.index] : {};
             narrow: root.narrow;
             chosen: true;
             horizontal-stretch: 1;
             clicked => {
-                HomeState.unpick-seed(HomeState.seed-picked[index].id);
+                HomeState.unpick-seed(HomeState.seed-picked[self.index].id);
                 SetupState.changed-taste();
             }
         }

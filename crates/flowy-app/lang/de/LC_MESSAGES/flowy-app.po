@@ -3849,7 +3849,7 @@ msgstr "Shuffle-Modus umschalten (Aus, Shuffle, Smart)"
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "Die Beitrittsanfrage ist abgelaufen. Tippe erneut auf Beitreten."
 
-#: crates/flowy-app/ui/setup/options.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/options.slint
 msgid "Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır."
 msgstr "Bei Teilnahme sendet Flowy die Künstler-ID und, falls vorhanden, die Titel-ID. Dein Konto bleibt privat. Die IP-Adresse dient der Ratenbegrenzung und wird nicht in der Zählerdatenbank gespeichert. Ohne Zustimmung bleibt der Zähler aus."
 
@@ -6840,10 +6840,6 @@ msgstr "Nur in „{a}“"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yalnız “{b}” içinde olanlar"
 msgstr "Nur in „{b}“"
-
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz."
-msgstr "Es werden nur Künstler- und Titel-IDs gesendet; dein Konto und Titelnamen werden nicht übermittelt, deine IP-Adresse wird nicht gespeichert."
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."

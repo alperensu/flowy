@@ -12,6 +12,8 @@ export component SetupButton inherits Rectangle {
     in property <bool> quiet;
     in property <bool> start;
     in property <bool> align-left;
+    in property <bool> font-brand;
+    in property <bool> scrollable: true;
     in property <bool> check: selected;
     in property <color> ink: primary || selected ? (Theme.kind == 1 ? Theme.on-accent : Theme.bg) : Theme.text;
     in property <brush> paper: primary || selected ? (Theme.kind == 1 ? Theme.accent : Theme.text) : transparent;
@@ -26,13 +28,12 @@ export component SetupButton inherits Rectangle {
     out property <bool> pressed: touch.pressed;
     callback clicked();
     callback arrow(int);
-    callback reveal();
     public function take-focus() { keys.focus(); }
 
     min-width: 0px;
-    preferred-width: label-text.preferred-width + root.pad * 2 + (root.check ? 22px : 0px);
+    preferred-width: measure.preferred-width + root.pad * 2 + (root.check ? 22px : 0px);
     height: max(root.row-height, label-text.preferred-height + 14px);
-    opacity: root.enabled ? 1 : 0.5;
+    opacity: root.enabled ? 1 : 0.7;
     if root.radio: Rectangle {
         accessible-role: radio-button;
         accessible-label: root.label == "" ? root.description : root.label;
@@ -77,11 +78,19 @@ export component SetupButton inherits Rectangle {
             width: root.width - root.pad - root.right-pad - (root.check ? 22px : 0px);
             text: root.label;
             color: root.ink;
-            font-size: root.size;
+            font-size: measure.preferred-width > self.width ? root.size * 0.85 : root.size;
+            font-family: measure.font-family;
             font-weight: root.primary || root.selected || root.quiet ? 700 : 500;
             wrap: word-wrap;
             horizontal-alignment: root.align-left ? left : center;
             vertical-alignment: center;
+        }
+        measure := Text {
+            visible: false;
+            text: root.label;
+            font-size: root.size;
+            font-family: root.font-brand && !Settings.japanese-font ? "Segoe UI Variable Text" : Theme.font-text;
+            font-weight: label-text.font-weight;
         }
         if root.check: Image {
             x: root.width - root.pad - 18px;
@@ -95,7 +104,7 @@ export component SetupButton inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => { SetupState.keyboard = false; root.clicked(); }
     }
     keys := FocusScope {
         enabled: root.enabled && (!root.radio || root.selected);
@@ -103,7 +112,13 @@ export component SetupButton inherits Rectangle {
         property <int> tick: SetupState.focus-tick;
         init => { if root.start && self.enabled { self.focus(); } }
         changed tick => { if root.start && self.enabled { self.focus(); } }
-        changed has-focus => { if self.has-focus { root.reveal(); } }
+        changed has-focus => {
+            if self.has-focus && root.scrollable && SetupState.keyboard {
+                SetupState.focus-y = root.absolute-position.y;
+                SetupState.focus-height = root.height;
+                SetupState.reveal-tick += 1;
+            }
+        }
         key-pressed(e) => {
             if e.text == " " && !e.repeat { root.clicked(); return accept; }
             if root.radio && !e.modifiers.alt {
@@ -113,18 +128,15 @@ export component SetupButton inherits Rectangle {
             return reject;
         }
     }
-    if keys.has-focus: Rectangle {
-        x: -5px;
-        y: -5px;
-        width: root.width + 10px;
-        height: root.height + 10px;
-        border-radius: root.radius + 5px;
+    if keys.has-focus && SetupState.keyboard: Rectangle {
+        border-radius: root.radius;
         border-width: 3px;
-        border-color: root.ring;
+        border-color: root.selected || root.primary ? root.ink : root.ring;
     }
 }
 
 export component SetupTitle inherits Text {
+    vertical-stretch: 0;
     in property <bool> narrow;
     in property <bool> final-step: SetupState.step == 7;
     font-family: Theme.font-heading;
@@ -138,6 +150,7 @@ export component SetupTitle inherits Text {
 }
 
 export component SetupNote inherits Text {
+    vertical-stretch: 0;
     in property <bool> narrow;
     color: Theme.text-2;
     font-size: root.narrow ? Theme.fs-15 : Theme.fs-17;

@@ -1,5 +1,6 @@
 import { Settings, Theme, Phone, Motion, Animations } from "../theme.slint";
 import { AppState } from "../state.slint";
+import { BarButton } from "../shell/titlebar.slint";
 import { SetupState } from "state.slint";
 import { SetupMark } from "mark.slint";
 import { SetupButton, SetupTitle, SetupNote } from "controls.slint";
@@ -24,7 +25,8 @@ export component SetupFrame inherits Rectangle {
     property <length> area: root.narrow ? min(root.width - 32px, 560px) : min(root.width - 80px, 1208px);
     property <length> left: (root.width - root.area) / 2;
     property <length> bar: root.narrow ? 82px : Settings.text-scale > 1.1 ? 96px : 84px;
-    property <length> top: root.narrow ? max(root.top-inset, 24px) + (root.done ? 0px : 60px) :
+    property <length> nav-top: max(root.top-inset, !Phone.active && Settings.titlebar ? Settings.tb-h : 24px);
+    property <length> top: root.narrow ? root.nav-top + (root.done ? 0px : 60px) :
         root.brand ? 80px : root.page == 2 ? 48px : root.done ? 112px : 84px;
     property <length> disk: root.middle ? 300px : 500px;
     property <length> content-x: root.landscape ? root.width * 0.4 + 10px
@@ -43,7 +45,14 @@ export component SetupFrame inherits Rectangle {
         root.page == 3 ? 690px : root.page == 4 ? 620px : root.page == 5 ? 560px : root.page == 6 ? 500px : 580px;
     property <length> spread: root.narrow ? (root.page == 3 ? 12px : root.page == 4 ? 5px : root.page == 5 ? 4px : 1px) :
         root.page == 3 ? 104px : root.page == 4 ? 72px : root.page == 5 ? 40px : 16px;
-    property <length> brand-size: root.narrow ? max(3000px, root.width * 5.6) : max(root.width * 1.65, root.height * 2.64);
+    // 512 birimlik işaretin mercan yarısında kalan görünür alanı ölç.
+    // Dar ekranda dalganın en yüksek yeri solda, genişte başlığın altında.
+    property <length> header-end: view.y + min(view.height, languages.header-bottom) + 16px;
+    property <length> list-end: view.y + min(view.height, languages.list-bottom) + 16px;
+    property <length> brand-size: root.narrow
+        ? max(3000px, root.width * 5.6, root.list-end / 0.19)
+        : max(root.width * 1.65, root.height * 2.64, (root.left + languages.list-right) / 0.42,
+            root.header-end / 0.17, root.list-end / 0.21);
     property <color> ground: root.brand ? #1e0a1c : Theme.kind == 0 && !Theme.light ? #17111a : Theme.bg;
     property <int> kind: Theme.kind;
     property <color> previous: root.ground;
@@ -64,7 +73,10 @@ export component SetupFrame inherits Rectangle {
     if root.brand && !root.landscape: SetupMark {
         size: root.brand-size;
         x: root.narrow ? -self.width * 0.252 : -self.width * 0.186;
-        y: root.narrow ? max(-self.width * 0.193, root.top + body.preferred-height + 16px - self.width * 0.39) : -self.width * 0.206;
+        // Geniş düzende dil listesinin sol kenarı dalganın inen bölümünde.
+        property <length> rise: max(0px, root.left + languages.list-left - self.width * 0.17) * 0.5;
+        y: root.narrow ? root.list-end - self.width * 0.39 :
+            max(-self.width * 0.206, root.header-end - self.width * 0.38, root.list-end - self.width * 0.38 - self.rise);
         gap: 0px;
     }
     if root.brand && root.landscape: Rectangle { background: #ff6d79; }
@@ -77,7 +89,7 @@ export component SetupFrame inherits Rectangle {
         SetupMark {
             size: root.done ? min(root.logo-size, parent.width) : root.logo-size;
             x: (root.done ? parent.width / 2 : root.middle ? 80px : root.left + 138px) - self.width / 2;
-            y: parent.height / 2 - self.height / 2 + 20px;
+            y: parent.height / 2 - self.height / 2;
             gap: root.done ? 0px : root.spread;
         }
     }
@@ -93,6 +105,7 @@ export component SetupFrame inherits Rectangle {
     keys := FocusScope {
         capture-key-pressed(e) => {
             if root.blocked { return reject; }
+            SetupState.keyboard = true;
             if (e.text == Key.LeftArrow && e.modifiers.alt) || e.text == Key.Escape {
                 if !root.brand { SetupState.back(); }
                 return accept;
@@ -119,20 +132,42 @@ export component SetupFrame inherits Rectangle {
             width: root.width * 0.4 - 24px;
             narrow: true;
             text: root.heading;
-            color: root.ink;
+            color: root.brand ? #2a0a16 : Theme.text;
+        }
+        // Yalnız klavyeyle gezinirken odaklanan satırı görünür alana getir.
+        property <int> reveal-tick: SetupState.reveal-tick;
+        changed reveal-tick => {
+            let top = SetupState.focus-y - view.absolute-position.y;
+            let h = SetupState.focus-height;
+            if top < 0px { view.content-y = min(0px, view.content-y - top); }
+            else if top + h > view.height - 12px {
+                view.content-y = max(view.height - view.content-height, view.content-y - (top + h + 12px - view.height));
+            }
         }
         view := Flickable {
             x: root.content-x;
             y: root.landscape ? max(root.top-inset, 12px) : root.top;
             width: root.content-w;
-            height: max(0px, root.height - self.y - root.bar - root.bottom-inset);
-            content-height: max(self.height, body.preferred-height + 12px);
+            height: max(0px, root.height - self.y - (root.landscape ? 0px : root.bar) - root.bottom-inset);
+            content-height: max(self.height, (root.brand ? languages.height : body.height) + 16px);
             content-width: self.width;
             property <int> step: root.page;
             changed step => { self.content-y = 0px; }
+            languages := LanguagePage {
+                visible: root.brand;
+                x: 0;
+                y: 0;
+                width: view.width;
+                narrow: root.narrow;
+                landscape: root.landscape;
+            }
             body := VerticalLayout {
+                x: 0;
+                y: 0;
+                visible: !root.brand;
                 width: view.width;
                 height: self.preferred-height;
+                alignment: start;
                 spacing: root.narrow ? 8px : 10px;
                 if root.narrow && !root.landscape && root.band > 0px: Rectangle {
                     height: root.band;
@@ -141,14 +176,11 @@ export component SetupFrame inherits Rectangle {
                         gap: root.done ? 0px : root.spread;
                     }
                 }
-                if root.brand: LanguagePage {
-                    narrow: root.narrow;
-                    landscape: root.landscape;
-                }
                 if root.page == 2: ThemePicker {
                     narrow: root.narrow;
                     compact: root.middle;
                     landscape: root.landscape;
+                    available: view.height - 16px;
                 }
                 if root.page > 2 && !root.landscape: SetupTitle {
                     text: root.heading;
@@ -162,7 +194,14 @@ export component SetupFrame inherits Rectangle {
                 if SetupState.failed: SetupNote { text: @tr("Seçimler kaydedilemedi"); }
             }
         }
-        Rectangle {
+        if !root.brand && view.content-height + view.content-y > view.height: Rectangle {
+            x: view.x;
+            y: view.y + view.height - self.height;
+            width: view.width;
+            height: 18px;
+            background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg 100%);
+        }
+        if !root.landscape: Rectangle {
             x: 0;
             y: root.height - root.bar - root.bottom-inset;
             width: root.width;
@@ -171,9 +210,10 @@ export component SetupFrame inherits Rectangle {
                 root.narrow || root.brand ? transparent : Theme.kind == 0 && !Theme.light ? #241b29 : Theme.surface;
         }
         next := SetupButton {
-            x: root.narrow ? root.left : root.width - root.left - self.width;
+            scrollable: false;
+            x: root.landscape ? 16px : root.narrow ? root.left : root.width - root.left - self.width;
             y: root.height - root.bottom-inset - root.bar + (root.narrow ? 0px : (root.bar - self.height) / 2);
-            width: root.narrow ? root.area : max(root.done ? 190px : 150px, self.preferred-width);
+            width: root.landscape ? root.width * 0.4 - 32px : root.narrow ? root.area : max(root.done ? 190px : 150px, self.preferred-width);
             row-height: root.narrow ? 54px : 46px;
             label: root.done ? @tr("Flowy’yi aç") : root.page == 6 ? @tr("Kurulumu bitir") : root.narrow && root.page == 2 ?
                 @tr("{0} ile devam et", Theme.kind == 1 ? @tr("Plakçı") : @tr("Klasik")) : @tr("Devam");
@@ -187,9 +227,10 @@ export component SetupFrame inherits Rectangle {
             edge: root.brand ? 0px : Theme.edge-h;
             clicked => { SetupState.advance(false); }
         }
-        property <length> nav-y: root.narrow ? max(root.top-inset, 24px) + 8px : root.height - root.bar / 2 - 22px;
+        property <length> nav-y: root.narrow ? root.nav-top + 8px : root.height - root.bottom-inset - root.bar / 2 - 22px;
         property <length> nav-right: root.landscape ? root.width * 0.4 - 8px : root.width - root.left;
         skip := SetupButton {
+            scrollable: false;
             visible: !root.done;
             enabled: self.visible;
             x: root.narrow ? keys.nav-right - self.width : next.x - self.width - 15px;
@@ -197,17 +238,20 @@ export component SetupFrame inherits Rectangle {
             label: @tr("Geç");
             width: max(58px, self.preferred-width);
             quiet: true;
+            paper: root.brand && !root.narrow ? root.ground : transparent;
             ink: root.brand && !root.narrow ? #ffe9d2 : root.ink;
             ring: self.ink;
             clicked => { SetupState.advance(true); }
         }
         back := SetupButton {
+            scrollable: false;
             x: root.landscape ? 8px : root.left - 8px;
             y: keys.nav-y;
             label: "‹  " + @tr("Geri");
             width: max(74px, self.preferred-width);
             enabled: !root.brand;
             quiet: true;
+            paper: root.brand && !root.narrow ? root.ground : transparent;
             ink: root.brand && !root.narrow ? #ffe9d2 : root.ink;
             ring: self.ink;
             clicked => { SetupState.back(); }
@@ -217,7 +261,7 @@ export component SetupFrame inherits Rectangle {
             y: keys.nav-y;
             width: root.wood ? 126px : 72px;
             height: 44px;
-            background: root.wood ? #33200d : transparent;
+            background: root.wood ? #33200d : root.brand && !root.narrow ? #ffd9b0 : transparent;
             border-radius: 6px;
             if !root.narrow && !root.brand: SetupMark {
                 x: 10px;
@@ -237,17 +281,18 @@ export component SetupFrame inherits Rectangle {
             }
         }
         if !Phone.active && Settings.titlebar: HorizontalLayout {
-            x: root.width - 132px;
-            y: 0;
-            width: 132px;
-            height: 40px;
-            for icon[i] in ["−", Settings.maximized ? "❐" : "□", "×"]: SetupButton {
-                label: icon;
-                description: i == 0 ? @tr("Küçült") : i == 1 ? (Settings.maximized ? @tr("Önceki boyut") : @tr("Büyüt")) : @tr("Kapat");
-                quiet: true;
-                row-height: 40px;
-                size: Theme.fs-17;
-                ink: root.brand ? #ffe9d2 : Theme.text;
+            x: root.width - Settings.tb-margin - self.width;
+            y: (Settings.tb-h - self.height) / 2;
+            width: 3 * Settings.tb-btn-w + 2 * Settings.tb-gap;
+            height: Settings.tb-btn-h;
+            spacing: Settings.tb-gap;
+            for i in 3: BarButton {
+                kind: i;
+                label: i == 0 ? @tr("Küçült") : i == 1 ? (Settings.maximized ? @tr("Önceki boyut") : @tr("Büyüt")) : @tr("Kapat");
+                idle-ink: root.brand ? (root.narrow ? #2a0a16 : #ffe9d2) : Theme.text-2;
+                hover-ink: root.brand ? self.idle-ink : Theme.text;
+                native-hover: i == 1 && Settings.max-hover;
+                native-pressed: i == 1 && Settings.max-pressed;
                 clicked => {
                     if i == 0 { AppState.window-minimize(); }
                     else if i == 1 { AppState.window-toggle-maximize(); }

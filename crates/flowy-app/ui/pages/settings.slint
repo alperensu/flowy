@@ -2239,7 +2239,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "counter";
                         eyebrow: root.eyebrow(6);
                         label: @tr("Flowy dinlenme sayacına katkıda bulun");
-                        hint: @tr("Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz.");
+                        hint: @tr("Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır.");
                         Toggle {
                             label: @tr("Flowy dinlenme sayacına katkıda bulun");
                             on: SettingsState.counter;

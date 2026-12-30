@@ -1818,6 +1818,10 @@ impl PagesCtl {
         // isteyen modellere gider (hafif modda satır sonucu kare kırpılmış ve küçüktür).
         if px == card_art_px() {
             self.artist_card_art(&ui, url, img);
+            let home = ui.global::<HomeState>();
+            for seeds in [home.get_seed_results(), home.get_seed_picked()] {
+                fill(&seeds, url, img, |s| &s.art_url, |s, i| s.art = i);
+            }
             let s = ui.global::<SearchState>();
             cards(s.get_artists());
             cards(s.get_albums());
@@ -2617,20 +2621,54 @@ impl PagesCtl {
     fn sync_seed_models(&self) {
         let Some(ui) = self.ui() else { return };
         let h = ui.global::<HomeState>();
-        let chip = |id: &str, name: &str| SeedChip {
+        // Seçim sırasında arama sonuçları yenilenir. Görseli kimliğe göre
+        // yeni satıra taşı, kayıtlı zevk seçimlerine URL ekleme.
+        let previous: HashMap<_, _> = h
+            .get_seed_results()
+            .iter()
+            .chain(h.get_seed_picked().iter())
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        let chip = |id: &str, name: &str, art_url: SharedString| SeedChip {
             id: id.into(),
             name: super::ui_text(name),
+            initials: name
+                .split_whitespace()
+                .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+                .take(2)
+                .flat_map(char::to_uppercase)
+                .take(2)
+                .collect::<String>()
+                .into(),
+            art: previous
+                .get(id)
+                .filter(|a| a.art_url == art_url)
+                .map(|a| a.art.clone())
+                .unwrap_or_default(),
+            art_url,
         };
         h.set_seed_results(vec_model(
             self.seed_results
                 .iter()
-                .map(|a| chip(&a.id, &a.name))
+                .map(|a| {
+                    chip(
+                        &a.id,
+                        &a.name,
+                        super::thumb_url(&a.thumbnails, card_art_px()),
+                    )
+                })
                 .collect(),
         ));
         h.set_seed_picked(vec_model(
             self.seed_picked
                 .iter()
-                .map(|a| chip(&a.id, &a.name))
+                .map(|a| {
+                    let url = previous
+                        .get(a.id.as_str())
+                        .map(|s| s.art_url.clone())
+                        .unwrap_or_default();
+                    chip(&a.id, &a.name, url)
+                })
                 .collect(),
         ));
     }
