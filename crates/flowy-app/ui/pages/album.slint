@@ -33,7 +33,7 @@ export component DetailHeader inherits Rectangle {
     property <length> w-radio: Theme.kind != 0 && DetailState.can-radio ? Flow.labelled(probe-radio.preferred-width) : 0px;
     property <length> w-pin: DetailState.can-pin ? 36px : 0px;
     // ⋯ düğmesi: yerel listede liste menüsü, sanatçı sayfasında sanatçı menüsü.
-    property <bool> has-more: (Theme.kind == 0 && DetailState.kind != "artist") || DetailState.local || DetailState.account-edit || (DetailState.kind == "artist" && DetailState.artist-id != "");
+    property <bool> has-more: (Theme.kind == 0 && DetailState.kind != "artist") || DetailState.local || DetailState.account-edit || DetailState.kind == "automatic" || (DetailState.kind == "artist" && DetailState.artist-id != "");
     // Çalma listesi dışa aktarma düğmesi: yalnız çalma listesi sayfasında.
     property <bool> has-export: AppState.page == Page.playlist && DetailState.kind != "locallib" && DetailState.kind != "lanhost" && !Phone.enabled;
     property <length> w-exp: root.has-export ? 36px : 0px;
@@ -144,6 +144,12 @@ export component DetailHeader inherits Rectangle {
                 font-size: Theme.fs-13;
                 color: root.gradient ? Theme.text : Theme.text-2;
                 overflow: elide;
+            }
+            if DetailState.automatic-status != "": Text {
+                text: DetailState.automatic-status;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                wrap: word-wrap;
             }
             // "Bu liste zevkimi etkilemesin" açıkken: dinlemeler geçmişe yazılır, zevk profiline yazılmaz.
             if DetailState.taste-off: HorizontalLayout {
@@ -282,7 +288,7 @@ export component DetailHeader inherits Rectangle {
                         MenuState.keyboard = self.via-key;
                         if Theme.kind == 0 && DetailState.kind != "artist" {
                             PhoneList.more(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
-                        } else if DetailState.local || DetailState.account-edit {
+                        } else if DetailState.local || DetailState.account-edit || DetailState.kind == "automatic" {
                             DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         } else {
                             root.artist-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.via-key);

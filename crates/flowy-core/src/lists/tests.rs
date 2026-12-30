@@ -1247,6 +1247,68 @@ async fn releases_of_artists_no_longer_listened_to_are_forgotten() {
 
 /// Security report: undoing a snooze in a private session leaves lasting ones alone.
 #[test]
+fn private_reads_do_not_generate_and_undo_restores_every_exclusion() {
+    let w = World::filled();
+    assert!(
+        w.engine
+            .cached_lists()
+            .unwrap()
+            .iter()
+            .all(|v| v.state == ListState::NotGenerated)
+    );
+    assert!(w.store.latest_generated_lists().unwrap().is_empty());
+    let song = known(0, 0);
+    let key = crate::track_key(&song);
+    w.engine.snooze(&song, true).unwrap();
+    assert!(
+        w.engine
+            .recommendation_exclusions()
+            .unwrap()
+            .keys
+            .contains(&key)
+    );
+    assert!(
+        !w.store
+            .excluded_from_recommendations()
+            .unwrap()
+            .keys
+            .contains(&key)
+    );
+    w.engine.unsnooze(&song, true).unwrap();
+    assert!(
+        !w.engine
+            .recommendation_exclusions()
+            .unwrap()
+            .keys
+            .contains(&key)
+    );
+    w.engine.snooze(&song, false).unwrap();
+    assert!(
+        w.engine
+            .recommendation_exclusions()
+            .unwrap()
+            .keys
+            .contains(&key)
+    );
+    w.engine.unsnooze(&song, false).unwrap();
+    assert!(
+        !w.engine
+            .recommendation_exclusions()
+            .unwrap()
+            .keys
+            .contains(&key)
+    );
+    w.store.block_recommendation_track(&song).unwrap();
+    assert!(
+        w.engine
+            .recommendation_exclusions()
+            .unwrap()
+            .keys
+            .contains(&key)
+    );
+}
+
+#[test]
 fn a_private_unsnooze_keeps_the_lasting_snooze() {
     let w = World::filled();
     let song = known(0, 0);

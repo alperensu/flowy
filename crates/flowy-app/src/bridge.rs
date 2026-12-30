@@ -1780,6 +1780,29 @@ pub fn load_sidebar_with_folders(
                 .into_iter()
                 .filter_map(|(kind, key)| match kind {
                     PinKind::Liked => None,
+                    PinKind::Automatic => {
+                        if !store.get(flowy_core::LISTS_ENABLED_KEY).unwrap_or(true)
+                            || !store.stats_enabled()
+                        {
+                            return None;
+                        }
+                        let route = crate::pages::automatic::Route::parse(&key)?;
+                        let meta = store
+                            .cache_get_scoped(PIN_META_SCOPE, &pin_meta_key(kind, &key))
+                            .and_then(|j| serde_json::from_str::<PinMeta>(&j).ok());
+                        Some(SidebarEntry {
+                            kind: "automatic".into(),
+                            art_url: meta.as_ref().map(|m| m.art_url.clone()).unwrap_or_default(),
+                            title: meta.map(|m| m.title).unwrap_or_else(|| {
+                                crate::pages::automatic::title(route.id, "").to_string()
+                            }),
+                            subtitle: t("Otomatik liste").into(),
+                            id: key.clone(),
+                            menu_id: key,
+                            pinned: true,
+                            ..Default::default()
+                        })
+                    }
                     PinKind::Playlist => {
                         playlists.iter().find(|p| p.id.to_string() == key).map(item)
                     }
@@ -1953,6 +1976,7 @@ impl SidebarDownloads {
             "liked" => self.0.iter().any(|(k, _)| *k == K::Liked),
             "album" => self.0.contains(&(K::Album, id.to_owned())),
             "playlist" | "rplaylist" => self.0.contains(&(K::Playlist, id.to_owned())),
+            "automatic" => self.0.contains(&(K::Automatic, id.to_owned())),
             _ => false,
         }
     }

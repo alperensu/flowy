@@ -432,6 +432,11 @@ impl PagesCtl {
                     }
                 });
             }),
+            "automatic" => {
+                if let Some(view) = self.automatic_view(&id) {
+                    self.apply_add(add, view.content.tracks.clone());
+                }
+            }
             "smart" => {
                 let Some(PlaylistRoute::Smart(playlist)) = PlaylistRoute::parse(&id) else {
                     return;
@@ -801,6 +806,7 @@ fn sidebar_pin_key(it: &crate::SidebarItem) -> Option<(PinKind, String)> {
     }
     let kind = match it.kind.as_str() {
         "playlist" => PinKind::Playlist,
+        "automatic" => PinKind::Automatic,
         "album" => PinKind::Album,
         "artist" => PinKind::Artist,
         _ => return None,

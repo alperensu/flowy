@@ -415,6 +415,7 @@ export struct HiddenArtistRow {
 }
 
 export global HomeState {
+    in-out property <string> automatic-hint;
     in-out property <[Shelf]> shelves;
     // 0 yükleniyor, 1 raflar, 2 hata, 3 boş, 4 ilk açılış seçicisi
     in-out property <int> status: 0;
@@ -545,6 +546,7 @@ export global DownloadsState {
 }
 
 export global DetailState {
+    in-out property <string> automatic-status;
     in-out property <bool> filter-open;
     in-out property <string> filter-query;
     // Aramaya uyan şarkı sayısı (`sidebar-matches` kuralıyla); ikinci değer listenin boyudur:
@@ -1122,6 +1124,7 @@ export global SettingsState {
     in-out property <bool> sidebar-artists: true;
     // Akıllı listeler kitaplıkta gösterilsin mi.
     in-out property <bool> show-smart-playlists: false;
+    in-out property <bool> automatic-lists: true;
     // Sanatçı sayfasında Spotify aylık dinleyici sayısı aransın mı.
     in-out property <bool> spotify-listeners: true;
     // Şarkı puanları satırlarda ve çalan şarkıda gösterilsin mi (puan vermek her zaman menüden olur).
@@ -1185,6 +1188,7 @@ export global SettingsState {
     callback set-playlist-resume(bool);
     callback set-sidebar-artists(bool);
     callback set-show-smart-playlists(bool);
+    callback set-automatic-lists(bool);
     callback set-spotify-listeners(bool);
     callback set-ratings(bool);
     callback rename-tag(int);

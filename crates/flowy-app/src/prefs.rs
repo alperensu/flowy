@@ -637,6 +637,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "akıllı listeler kitaplık ana sayfa playlist çalma listesi",
     ),
     e(
+        "automatic-lists",
+        0,
+        "Otomatik listeler",
+        "senin için haftalık keşif günün karışımı öneri geçmiş",
+    ),
+    e(
         "text-scale",
         0,
         "Yazı boyutu",

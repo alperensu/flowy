@@ -288,13 +288,18 @@ impl ListEngine {
         ))
     }
 
-    /// The same gate as generation's, plus a private session's snoozes.
-    fn visibility(&self) -> anyhow::Result<Visibility> {
+    /// The same exclusions for all recommendation surfaces, including temporary snoozes.
+    pub fn recommendation_exclusions(&self) -> anyhow::Result<Excluded> {
         let mut excluded = self.store().excluded_from_recommendations()?;
         for track in self.private().iter() {
             excluded.keys.insert(track_key(track));
             excluded.tracks.push(track.clone());
         }
+        Ok(excluded)
+    }
+
+    fn visibility(&self) -> anyhow::Result<Visibility> {
+        let excluded = self.recommendation_exclusions()?;
         let (shortage, generation) = match self.shortage()? {
             Ok(generation) => (None, generation),
             Err(state) => (Some(state), 0),
@@ -480,9 +485,21 @@ impl ListEngine {
 
     /// Every list with its current songs, in display order. Brings the local ones up to date.
     pub fn lists(&self) -> anyhow::Result<Vec<ListView>> {
+        self.list_views(true)
+    }
+
+    /// Read without generating new snapshots during a private session.
+    pub fn cached_lists(&self) -> anyhow::Result<Vec<ListView>> {
+        self.list_views(false)
+    }
+
+    fn list_views(&self, generate: bool) -> anyhow::Result<Vec<ListView>> {
         let visible = self.visibility()?;
         let mut stored = self.latest()?;
-        if visible.shortage.is_none() && self.make_due_local(&stored, visible.generation)? {
+        if generate
+            && visible.shortage.is_none()
+            && self.make_due_local(&stored, visible.generation)?
+        {
             stored = self.latest()?;
         }
         let mut ids = vec![ListId::Moment, ListId::OnRepeat];

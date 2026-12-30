@@ -61,6 +61,7 @@ pub fn pin_meta_key(kind: PinKind, id: &str) -> String {
         PinKind::Album => "album",
         PinKind::Artist => "artist",
         PinKind::Playlist => "playlist",
+        PinKind::Automatic => "automatic",
         PinKind::Liked => "liked",
     };
     format!("{k}:{id}")

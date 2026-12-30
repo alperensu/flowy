@@ -8,6 +8,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
+pub(crate) mod automatic;
+pub use automatic::Automatic;
+
 use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult};
 use flowy_ytmusic::YtMusic;
 
@@ -15,6 +18,7 @@ use flowy_ytmusic::YtMusic;
 pub struct Meta {
     handle: tokio::runtime::Handle,
     pub yt: Arc<YtMusic>,
+    pub lists: Option<Automatic>,
 }
 
 impl Meta {
@@ -37,14 +41,22 @@ impl Meta {
                 rt.block_on(std::future::pending::<()>());
             })?;
         let handle = rx.recv()??;
-        Ok(Meta { handle, yt })
+        Ok(Meta {
+            handle,
+            yt,
+            lists: None,
+        })
     }
 
     /// Verilen çalışma zamanıyla. Sürülmeyen bir çalışma zamanında işler sırada bekler, ağa
     /// çıkılmaz.
     #[cfg(test)]
     pub fn on(handle: tokio::runtime::Handle, yt: Arc<YtMusic>) -> Meta {
-        Meta { handle, yt }
+        Meta {
+            handle,
+            yt,
+            lists: None,
+        }
     }
 
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {

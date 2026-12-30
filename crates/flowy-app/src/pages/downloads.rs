@@ -373,6 +373,7 @@ impl LibEntry {
         match &self.kind {
             LibKind::Collection(CollectionKind::Album) => "album",
             LibKind::Collection(CollectionKind::Playlist) => "playlist",
+            LibKind::Collection(CollectionKind::Automatic) => "automatic",
             LibKind::Collection(CollectionKind::Liked) => "liked",
             LibKind::Track => "track",
         }
@@ -382,6 +383,7 @@ impl LibEntry {
         match &self.kind {
             LibKind::Collection(CollectionKind::Album) => t("Albüm"),
             LibKind::Collection(CollectionKind::Playlist) => t("Liste"),
+            LibKind::Collection(CollectionKind::Automatic) => t("Otomatik liste"),
             LibKind::Collection(CollectionKind::Liked) => t("Beğenilenler"),
             LibKind::Track => t("Şarkı"),
         }

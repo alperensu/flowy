@@ -118,7 +118,8 @@ export component Sandik inherits Rectangle {
     property <int> n: root.items.length;
     property <int> sec: clamp(Plakci.sira, 0, max(0, root.n - 1));
     property <CardItem> on: root.items[root.sec];
-    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist";
+    property <string> ucus-anahtari: root.on.kind + ":" + root.on.id;
+    property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist" || root.on.kind == "automatic";
     property <bool> bu-caliyor: AppState.now.playing && root.on.kind != "" && Pages.playing-card-kind == root.on.kind && (root.on.kind == "liked" || Pages.playing-card-id == root.on.id);
 
     // Ölçüler taslaktaki 712×468 alandan orantılanır.
@@ -146,8 +147,9 @@ export component Sandik inherits Rectangle {
     }
     function ac() {
         if root.n == 0 { return; }
-        if root.on.kind == "album" || root.on.kind == "playlist" || root.on.kind == "local" {
-            Flight.begin(root.on.kind + root.on.id, root.on.art, onde.absolute-position.x, onde.absolute-position.y, root.kapak, Theme.r-cover-s);
+        if root.on.kind == "album" || root.on.kind == "playlist" || root.on.kind == "local" || root.on.kind == "automatic" {
+            Flight.begin(root.ucus-anahtari, root.on.art, onde.absolute-position.x, onde.absolute-position.y, root.kapak, Theme.r-cover-s);
+            Flight.from-crate = true;
         }
         Pages.open-card(root.on);
     }
@@ -217,6 +219,18 @@ export component Sandik inherits Rectangle {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => { root.git(yuva.i); }
                 scroll-event(e) => { teker.cevir(e.delta-y, e.delta-x) }
+            }
+        }
+    }
+
+    Timer {
+        interval: Motion.frame;
+        running: Flight.from-crate && Flight.phase >= 3 && AppState.page == Page.home;
+        triggered => {
+            if root.n == 0 || root.ucus-anahtari != Flight.key || Plakci.hepsi {
+                Flight.finish();
+            } else {
+                Flight.card(onde.absolute-position.x, onde.absolute-position.y, root.kapak);
             }
         }
     }
@@ -346,7 +360,7 @@ export component Sandik inherits Rectangle {
                         accessible-role: AccessibleRole.none;
                     }
                     Text {
-                        text: root.n == 1 ? root.on.subtitle : (root.on.subtitle != "" ? root.on.subtitle + ". " : "") + @tr("Bu bölmede {} plak, sıra {}", root.n, root.sec + 1);
+                        text: root.n == 1 ? root.on.subtitle : (root.on.subtitle != "" ? root.on.subtitle + (root.on.kind == "automatic" ? " " : ". ") : "") + @tr("Bu bölmede {} plak, sıra {}", root.n, root.sec + 1);
                         font-size: Theme.fs-15;
                         color: Malzeme.ahsap-yazi;
                         overflow: elide;

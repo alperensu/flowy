@@ -105,6 +105,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::COMPACT, Rule::Bool),
     (keys::COVER_ROUND, Rule::Int(0, 2)),
     (keys::SHOW_SMART_PLAYLISTS, Rule::Bool),
+    (flowy_core::LISTS_ENABLED_KEY, Rule::Bool),
     (keys::LOCAL_WATCH, Rule::Bool),
     (keys::SPOTIFY_LISTENERS, Rule::Bool),
     (keys::TRACK_RATINGS, Rule::Bool),

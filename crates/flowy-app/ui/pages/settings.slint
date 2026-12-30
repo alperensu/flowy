@@ -1236,6 +1236,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-show-smart-playlists(v); }
                         }
                     }
+                    if SettingsState.shown("automatic-lists", 0): Row {
+                        sid: "automatic-lists";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Otomatik listeler");
+                        hint: @tr("Radyoda olduğu gibi YouTube Music’e başlangıç şarkıları ve sanatçılar gönderilir, dinleme geçmişin gönderilmez.");
+                        Toggle {
+                            label: @tr("Otomatik listeler");
+                            on: SettingsState.automatic-lists;
+                            toggled(v) => { SettingsState.set-automatic-lists(v); }
+                        }
+                    }
                     if SettingsState.shown("text-scale", 0): Row {
                         sid: "text-scale";
                         eyebrow: root.eyebrow(0);

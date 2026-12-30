@@ -151,6 +151,10 @@ export component AppWindow inherits Window {
     property <bool> pikapta: root.plakci && ((router.page == Page.home && LayoutSlots.ana-govde == 1 && root.width - (root.panel-shown ? root.panel-w : 0px) >= 900px)
         || (router.page == Page.now-playing && LayoutSlots.calan-govde == 1));
     changed pikapta => { Plakci.araclar-acik = false; }
+    property <bool> plakci-calan: router.page == Page.now-playing && LayoutSlots.calan-govde == 1;
+    changed plakci-calan => { if !self.plakci-calan { Plakci.sekme = 0; } }
+    property <int> zarf-sekmesi: root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
+    changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
     property <length> inset: root.phone || root.plakci || Theme.kind == 0 ? 0px : Theme.sp-12;

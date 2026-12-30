@@ -168,6 +168,7 @@ pub struct UiPrefs {
     pub smart_shuffle: bool,
     pub playlist_resume: bool,
     pub show_smart_playlists: bool,
+    pub automatic_lists: bool,
     pub spotify_listeners: bool,
     pub track_ratings: bool,
     pub waveform: bool,
@@ -249,6 +250,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         smart_shuffle: st.get(keys::SMART_SHUFFLE).unwrap_or(true),
         playlist_resume: st.get(keys::PLAYLIST_RESUME).unwrap_or(true),
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
+        automatic_lists: st.get(flowy_core::LISTS_ENABLED_KEY).unwrap_or(true),
         spotify_listeners: st.get(keys::SPOTIFY_LISTENERS).unwrap_or(true),
         track_ratings: st.get(keys::TRACK_RATINGS).unwrap_or(false),
         waveform: st.get(keys::WAVEFORM).unwrap_or(false),
@@ -306,6 +308,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_smart_shuffle(p.smart_shuffle);
     s.set_playlist_resume(p.playlist_resume);
     s.set_show_smart_playlists(p.show_smart_playlists);
+    s.set_automatic_lists(p.automatic_lists);
     s.set_spotify_listeners(p.spotify_listeners);
     s.set_ratings(p.track_ratings);
     s.set_waveform(p.waveform);
@@ -367,6 +370,7 @@ pub fn play_all_action(
         Some(
             QueueSource::Album(_)
                 | QueueSource::Playlist(_)
+                | QueueSource::Automatic(_)
                 | QueueSource::Artist(_)
                 | QueueSource::Liked
         )
@@ -384,6 +388,7 @@ pub fn source_to_string(s: &QueueSource) -> String {
     match s {
         QueueSource::Album(id) => format!("album:{id}"),
         QueueSource::Playlist(id) => format!("playlist:{id}"),
+        QueueSource::Automatic(id) => id.clone(),
         QueueSource::Artist(id) => format!("artist:{id}"),
         QueueSource::Liked => "liked".into(),
         QueueSource::History => "history".into(),
@@ -396,7 +401,12 @@ pub fn source_to_string(s: &QueueSource) -> String {
 pub fn source_from_string(s: &str) -> QueueSource {
     match s.split_once(':') {
         Some(("album", id)) => QueueSource::Album(id.into()),
-        Some(("playlist", id)) => QueueSource::Playlist(id.into()),
+        Some(("playlist", id)) if !id.starts_with(super::automatic::PREFIX) => {
+            QueueSource::Playlist(id.into())
+        }
+        Some(("automatic", _)) if super::automatic::Route::parse(s).is_some() => {
+            QueueSource::Automatic(s.into())
+        }
         Some(("artist", id)) => QueueSource::Artist(id.into()),
         _ => match s {
             "liked" => QueueSource::Liked,
@@ -480,6 +490,9 @@ mod tests {
         assert_eq!(stored_backdrop(&st), "none");
         assert!(p.follow_system && p.restore_queue && !p.pause_on_mute);
         assert!(!p.chords_panel && p.chords_instrument == 0);
+        assert!(p.automatic_lists);
+        st.set(flowy_core::LISTS_ENABLED_KEY, &false).unwrap();
+        assert!(!load_ui_prefs(&st).automatic_lists);
         assert_eq!(
             (p.text_scale, p.volume_step, p.accent.as_str()),
             (100, 5, "cover")
@@ -664,6 +677,7 @@ mod tests {
         for s in [
             QueueSource::Album("x:y".into()),
             QueueSource::Playlist("local:4".into()),
+            QueueSource::Automatic("automatic:weekly_discovery".into()),
             QueueSource::Artist("UC1".into()),
             QueueSource::Liked,
             QueueSource::History,

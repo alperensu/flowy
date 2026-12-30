@@ -7,6 +7,7 @@
 
 mod add_ctl;
 mod artist_ctl;
+mod automatic_ctl;
 mod cards_ctl;
 mod crash_ctl;
 mod dl_ctl;
@@ -399,6 +400,7 @@ struct SongLinkToken {
 pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
+    automatic: automatic_ctl::State,
     panel: panel_ctl::PanelState,
     reading: reading_ctl::ReadingState,
     pending_song_link: Option<String>,
@@ -1105,6 +1107,7 @@ impl PagesCtl {
         Self {
             ui,
             meta: None,
+            automatic: Default::default(),
             panel: Default::default(),
             reading: Default::default(),
             pending_song_link: None,
@@ -1479,6 +1482,7 @@ impl PagesCtl {
             }
         }
         self.meta = Some(meta);
+        self.sync_automatic();
         // Takip edilen başka kaynaklı listeler (YouTube Music, bağlı bilgisayar) ağ hazır
         // olunca bir kez okunur; sonrası zamanlayıcı ve değişiklik olaylarıyla.
         self.sync_followed_lists(dl_ctl::FollowSync::All);
@@ -1820,7 +1824,7 @@ impl PagesCtl {
         };
         // Aynı adres hem satırda (72) hem kartta (160) olabilir; sonuç yalnız kendi boyutunu
         // isteyen modellere gider (hafif modda satır sonucu kare kırpılmış ve küçüktür).
-        if px == card_art_px() {
+        if px == card_art_px() || px == 512 {
             self.artist_card_art(&ui, url, img);
             let home = ui.global::<HomeState>();
             for seeds in [home.get_seed_results(), home.get_seed_picked()] {
@@ -2178,6 +2182,8 @@ impl PagesCtl {
         }) {
             return;
         }
+        self.load_automatic();
+        self.load_exclusions();
         // Oyun modu: yüklü ana sayfa yeniden çekilmez (kullanıcı "Yeniden dene" demedikçe).
         let held = !force && crate::game::background_held() && self.home_loaded.is_some();
         let fresh = held
@@ -2389,13 +2395,31 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         let h = ui.global::<HomeState>();
         let hidden = ArtistSet::from_hidden(&self.home_hidden);
-        let recent = visible_recent(&recent, &hidden);
-        let remote = self
+        let mut recent = visible_recent(&recent, &hidden);
+        recent.retain(|track| self.recommendable(track));
+        let mut remote = self
             .home_raw
             .as_ref()
             .map(|r| compose_remote(r, &hidden, self.home_show_generic))
             .unwrap_or_default();
-        let shelves = home_shelves(&recent, &remote, &self.home_smart);
+        for shelf in &mut remote {
+            shelf.items.retain(|item| match item {
+                flowy_plugin_api::MediaItem::Track(track) => self.recommendable(track),
+                _ => true,
+            });
+        }
+        let mut shelves = home_shelves(&recent, &remote, &self.home_smart);
+        let automatic = self.automatic_shelf();
+        h.set_automatic_hint(
+            automatic
+                .as_ref()
+                .map_or("", |(_, hint)| hint.as_str())
+                .into(),
+        );
+        if let Some((shelf, _)) = automatic {
+            // "Son çalınanlar" varsa hep en üstte kalır, otomatik listeler hemen ardından gelir.
+            shelves.insert(usize::from(!recent.is_empty()), shelf);
+        }
         // Akıllı liste rafı her zaman vardır; boş/hata durumu yalnız onu sayarak gizlenmesin.
         let nothing = shelves
             .iter()
@@ -2570,6 +2594,7 @@ impl PagesCtl {
         let clean = super::home::clean_popular(&tracks, &ArtistSet::default());
         let tracks: Vec<Track> = visible_recent(&clean, &hidden)
             .into_iter()
+            .filter(|track| self.recommendable(track))
             .take(super::home::SHELF_LIMIT)
             .collect();
         if tracks.is_empty() {
@@ -3460,6 +3485,9 @@ impl PagesCtl {
                     lan: &lan,
                 });
                 let l = ui.global::<LibraryState>();
+                if folder.is_none() && matches!(filter, LibraryFilter::All | LibraryFilter::Lists) {
+                    cards.extend(p.automatic_cards(&pins));
+                }
                 l.set_in_folder(folder.is_some());
                 if !ui.global::<crate::Phone>().get_active() {
                     let query = l.get_query().trim().to_lowercase();
@@ -3587,6 +3615,7 @@ impl PagesCtl {
                 PlaylistRoute::Local(n) => Some(("local", n.to_string())),
                 PlaylistRoute::Liked => Some(("liked", id.clone())),
                 PlaylistRoute::Smart(_) => Some(("smart", id.clone())),
+                PlaylistRoute::Automatic(_) => Some(("automatic", id.clone())),
                 PlaylistRoute::Remote(rid) => Some(("playlist", rid)),
                 PlaylistRoute::LocalLibrary | PlaylistRoute::Lan { .. } => None,
             },
@@ -3901,8 +3930,10 @@ impl PagesCtl {
         }
         let key = (page, id.to_string());
         let seq = self.route_gen;
-        if !matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_)))
-            && let Some(vm) = self.cached_detail(&key)
+        if !matches!(
+            PlaylistRoute::parse(id),
+            Some(PlaylistRoute::Smart(_) | PlaylistRoute::Automatic(_))
+        ) && let Some(vm) = self.cached_detail(&key)
         {
             self.show_detail(page, id, vm);
             return;
@@ -3926,10 +3957,15 @@ impl PagesCtl {
                 "locallib"
             }
             _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => "smart",
+            _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Automatic(_))) => {
+                "automatic"
+            }
             _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Lan { .. })) => "lanhost",
             _ => "playlist",
         };
         d.set_kind(kind.into());
+        d.set_message(SharedString::new());
+        d.set_automatic_status(SharedString::new());
         d.set_account_edit(false);
         d.set_filter_open(false);
         d.set_filter_query(SharedString::new());
@@ -3992,6 +4028,13 @@ impl PagesCtl {
                             Err(e) => p.detail_failed(seq, &format!("{e:#}")),
                         });
                     });
+                    return;
+                }
+                Some(PlaylistRoute::Automatic(_)) => {
+                    self.load_automatic();
+                    if self.automatic_view(id).is_some() {
+                        self.show_automatic();
+                    }
                     return;
                 }
                 Some(PlaylistRoute::Smart(playlist)) => {
@@ -4352,6 +4395,9 @@ impl PagesCtl {
         let pin_kind = match (page, &route) {
             (Page::Album, _) => Some((PinKind::Album, id.to_string())),
             (Page::Artist, _) => Some((PinKind::Artist, id.to_string())),
+            (Page::Playlist, Some(PlaylistRoute::Automatic(r))) if r.period.is_none() => {
+                Some((PinKind::Automatic, id.to_string()))
+            }
             (Page::Playlist, Some(PlaylistRoute::Local(n))) => {
                 Some((PinKind::Playlist, n.to_string()))
             }
@@ -4365,13 +4411,16 @@ impl PagesCtl {
             } else {
                 vm.subtitle.clone()
             },
-            art_url: vm
-                .tracks
-                .first()
-                .and_then(|t| t.best_thumbnail(super::card_art_px()))
-                .map(|t| t.url.clone())
-                .filter(|_| page != Page::Artist)
-                .unwrap_or_default(),
+            art_url: if matches!(route, Some(PlaylistRoute::Automatic(_))) {
+                vm.art_url.clone()
+            } else {
+                vm.tracks
+                    .first()
+                    .and_then(|t| t.best_thumbnail(super::card_art_px()))
+                    .map(|t| t.url.clone())
+                    .filter(|_| page != Page::Artist)
+                    .unwrap_or_default()
+            },
         };
         self.detail_pin = pin_kind.map(|(k, key)| (k, key, meta.clone()));
         self.detail_meta = Some(meta);
@@ -4401,7 +4450,11 @@ impl PagesCtl {
             (page == Page::Album || page == Page::Playlist)
                 && !matches!(
                     &route,
-                    Some(PlaylistRoute::Smart(_) | PlaylistRoute::LocalLibrary)
+                    Some(
+                        PlaylistRoute::Smart(_)
+                            | PlaylistRoute::Automatic(_)
+                            | PlaylistRoute::LocalLibrary
+                    )
                 ),
         );
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
@@ -4833,7 +4886,7 @@ impl PagesCtl {
             match st.set_pinned(kind, &key, want) {
                 Ok(()) => {
                     if want
-                        && matches!(kind, PinKind::Album | PinKind::Artist)
+                        && matches!(kind, PinKind::Album | PinKind::Artist | PinKind::Automatic)
                         && let Ok(j) = serde_json::to_string(&meta)
                     {
                         // ~100 yıl: önbellek temizlenene kadar kalır.
@@ -5554,6 +5607,13 @@ impl PagesCtl {
                 let Some(a) = MenuAction::from_index(action) else {
                     return;
                 };
+                if a == MenuAction::Snooze {
+                    self.snooze_automatic(track, false);
+                    return;
+                }
+                if a == MenuAction::RejectRecommendation && self.automatic.private {
+                    self.snooze_automatic(track.clone(), false);
+                }
                 match menu_effect(a, &track) {
                     Some(MenuEffect::Command(cmd)) => {
                         if self.pc_only_like_blocked(&cmd) {
@@ -7217,6 +7277,7 @@ impl PagesCtl {
                     ui.global::<crate::Pages>()
                         .set_playing_key(key.as_str().into());
                 }
+                self.sync_automatic();
                 self.now_source = np.track.as_ref().and(np.source.clone());
                 if let Some(ui) = self.ui() {
                     let pg = ui.global::<crate::Pages>();
@@ -7226,6 +7287,7 @@ impl PagesCtl {
                             ("local", &id[6..])
                         }
                         Some(QueueSource::Playlist(id)) => ("playlist", id.as_str()),
+                        Some(QueueSource::Automatic(id)) => ("automatic", id.as_str()),
                         Some(QueueSource::Liked) => ("liked", ""),
                         _ => ("", ""),
                     };
@@ -7310,8 +7372,10 @@ impl PagesCtl {
             CoreEvent::QueueChanged { tracks, .. } => {
                 self.lists.insert("queue", tracks.clone());
                 self.publish_queue_likes();
+                self.load_exclusions();
             }
             CoreEvent::LikedChanged { key, liked } => {
+                self.load_automatic();
                 if *liked {
                     self.liked.insert(key.clone());
                 } else {
@@ -7426,6 +7490,7 @@ impl PagesCtl {
                     post_pages(move |p| {
                         let Some(ui) = p.ui() else { return };
                         apply_ui_prefs(&ui, &prefs);
+                        p.sync_automatic();
                         p.art.set_limit(prefs.perf.image_cache.ui_bytes());
                         with_shell(|sh| {
                             sh.set_image_disk_limit(prefs.perf.image_cache.disk_bytes());
@@ -7678,6 +7743,7 @@ impl PagesCtl {
                 p.show_game_config(&shown);
                 p.set_crash_pref(crate::reports::CrashPref::Ask, false);
                 apply_ui_prefs(&ui, &prefs);
+                p.sync_automatic();
                 // Kenar çubuğu sanatçıları ayarı varsayılana (açık) döndü.
                 p.reload_library_and_sidebar();
                 // Akor paneli varsayılana (kapalı) döndü: çekirdekteki çözümleme durur, panel
@@ -7741,6 +7807,7 @@ impl PagesCtl {
                                 }
                                 post_pages(|p| {
                                     p.reload_library_and_sidebar();
+                                    p.automatic_changed();
                                     if p.is_smart_playlist_route() {
                                         p.reload_detail();
                                     }
@@ -8587,6 +8654,7 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_private_session(on);
                 p.update_counter_access(ui.global::<SettingsState>().get_counter());
             }
+            p.sync_automatic();
             p.send(AppCommand::SetPrivateSession(on));
             toast(if on {
                 t("Gizli oturum açık: dinlediklerin geçmişe yazılmaz")
@@ -8776,6 +8844,7 @@ fn wire(ui: &AppWindow) {
             p.waveform_changed(on);
         })
     });
+    st.on_set_automatic_lists(|on| with_pages(|p| p.set_automatic_enabled(on)));
     st.on_set_show_smart_playlists(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
@@ -8859,6 +8928,7 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_stats(on);
             }
             p.persist(flowy_store::STATS_ENABLED_KEY, on);
+            p.automatic_changed();
         })
     });
     st.on_set_counter(|on| with_pages(|p| p.answer_counter_consent(on)));
