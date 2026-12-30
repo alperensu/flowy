@@ -147,7 +147,7 @@ struct Sahne {
     ui: AppWindow,
     yuzey: Rc<Yuzey>,
     dizin: Option<PathBuf>,
-    adet: usize,
+    adet: Cell<usize>,
 }
 
 impl Sahne {
@@ -328,10 +328,10 @@ impl Sahne {
         self.otur();
     }
 
-    fn cek(&mut self, ad: &str, w: u32, h: u32) {
+    fn cek(&self, ad: &str, w: u32, h: u32) {
         self.boyut(w, h);
         self.otur();
-        self.adet += 1;
+        self.adet.set(self.adet.get() + 1);
         let px = self.ui.window().take_snapshot().expect("görüntü");
         assert_eq!((px.width(), px.height()), (w, h), "{ad}");
         let ilk = px.as_slice()[0];
@@ -373,11 +373,11 @@ fn sinema_shots() {
         )
         .expect("etiket");
     }
-    let mut s = Sahne {
+    let s = Sahne {
         yuzey: yuzey.get().expect("yüzey").clone(),
         ui,
         dizin,
-        adet: 0,
+        adet: Cell::new(0),
     };
     let ev = s.ui.global::<HomeState>();
     ev.set_status(1);
@@ -508,5 +508,5 @@ fn sinema_shots() {
         s.sayfa(Page::Playlist);
         s.cek(&format!("tel-liste-{w}"), w, h);
     }
-    println!("{} örnek görüntü", s.adet);
+    println!("{} örnek görüntü", s.adet.get());
 }
