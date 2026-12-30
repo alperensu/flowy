@@ -2,6 +2,7 @@ import { Theme, Motion, Settings, Animations } from "../../theme.slint";
 import { AppState, Pages } from "../../state.slint";
 import { SongIdentity } from "../../components/song_motion.slint";
 import { KeyFocus } from "../../components/focus.slint";
+import { Drag } from "../../components/drag.slint";
 import { Plak, Tuslar, Konum, SarkiIslem, Araclar, BaglantiEtiketi } from "parcalar.slint";
 
 // İç sayfalardaki emaye alt çubuk: pikabın 84 px'lik hali.
@@ -47,7 +48,10 @@ export component AltCubuk inherits Rectangle {
                 TouchArea {
                     enabled: root.has;
                     mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => { AppState.toggle-panel(); }
+                    clicked => { if !Drag.blocks-click { AppState.toggle-panel(); } }
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+                    }
                 }
                 KeyFocus {
                     enabled: root.has;
@@ -60,6 +64,7 @@ export component AltCubuk inherits Rectangle {
             alignment: center;
             SongIdentity {
                 width: root.kimlik-w;
+                draggable: true;
                 colors: Theme.bar-controls;
             }
         }

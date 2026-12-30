@@ -401,6 +401,12 @@ impl PagesCtl {
     pub(super) fn resolve_card(&mut self, card: CardItem, add: Add) {
         let id = card.id.to_string();
         match card.kind.as_str() {
+            // Alt çubuktan sürüklenen çalan şarkı.
+            "now" => {
+                if let Some(t) = self.now_track.clone() {
+                    self.apply_add(add, vec![t]);
+                }
+            }
             "track" => {
                 if let Some((tracks, i)) = self.card_tracks.get(&id)
                     && let Some(t) = tracks.get(*i)

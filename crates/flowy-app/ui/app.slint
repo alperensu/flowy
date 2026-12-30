@@ -1191,7 +1191,7 @@ export component AppWindow inherits Window {
             width: root.width - 2 * root.inset;
             height: root.plakci ? root.bar-h : Theme.common-bar-h;
             radius: root.plakci ? 0px : Theme.r-panel;
-            enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+            enabled: Drag.kind != "queue" && Drag.kind != "sidebar" && !Drag.moving-now();
             owner: "player";
             target: "player";
         }

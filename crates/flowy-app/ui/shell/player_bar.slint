@@ -103,7 +103,10 @@ export component PlayerBar inherits GlassPanel {
                 cover-ta := TouchArea {
                     enabled: root.has;
                     mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => { AppState.toggle-panel(); }
+                    clicked => { if !Drag.blocks-click { AppState.toggle-panel(); } }
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+                    }
                 }
                 cover-kf := KeyFocus {
                     enabled: root.has;
@@ -118,6 +121,7 @@ export component PlayerBar inherits GlassPanel {
             // Metin kadar geniş (en çok boş alan kadar): beğen düğmesi şarkı adının hemen yanında durur.
             identity := SongIdentity {
                 colors: Theme.bar-controls;
+                draggable: true;
                 width: min(self.text-width, max(40px, parent.width - 56px - identity-action.width - (Theme.kind == 0 && !root.short ? 44px : 0px) - (root.short ? 2 * 4px : 2 * Theme.sp-12)));
                 height: Theme.kind == 0 ? 56px : 42px;
             }

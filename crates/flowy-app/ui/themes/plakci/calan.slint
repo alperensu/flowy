@@ -267,7 +267,7 @@ export component PlakciCalan inherits Rectangle {
             width: 100%;
             height: 100%;
             radius: Theme.r-panel;
-            enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+            enabled: Drag.kind != "queue" && Drag.kind != "sidebar" && !Drag.moving-now();
             owner: "player";
             target: "player";
         }
