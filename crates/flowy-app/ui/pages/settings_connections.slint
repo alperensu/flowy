@@ -1,5 +1,5 @@
 import { Theme, Motion, Phone } from "../theme.slint";
-import { SettingsState, AppState, Page } from "../state.slint";
+import { Pages, SettingsState, AppState, Page } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle, Row } from "settings_parts.slint";
 
@@ -111,6 +111,7 @@ component SecretField inherits Rectangle {
         visible: input.text == "";
     }
     input := TextInput {
+        changed has-focus => { Pages.text-focus = self.has-focus; }
         x: 14px;
         width: root.width - 28px;
         height: 100%;
@@ -429,6 +430,7 @@ export component ConnectionsSection inherits VerticalLayout {
         border-width: Theme.border-w;
         border-color: Theme.text.with-alpha(0.051);
         mcp-snippet := TextInput {
+            changed has-focus => { Pages.text-focus = self.has-focus; }
             x: 16px;
             y: 12px;
             width: parent.width - 32px;

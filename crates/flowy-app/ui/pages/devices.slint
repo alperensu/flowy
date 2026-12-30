@@ -1,5 +1,5 @@
 import { Theme, Motion, Phone, Animations } from "../theme.slint";
-import { SettingsState } from "../state.slint";
+import { Pages, SettingsState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { JellyPopup } from "../components/jelly_popup.slint";
@@ -1191,6 +1191,7 @@ export component DevicesSection inherits VerticalLayout {
                     visible: pair-input.text == "";
                 }
                 pair-input := TextInput {
+                    changed has-focus => { Pages.text-focus = self.has-focus; }
                     x: 12px;
                     width: parent.width - 24px;
                     height: parent.height;

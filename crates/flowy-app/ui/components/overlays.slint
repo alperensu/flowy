@@ -950,6 +950,7 @@ component FeedbackTextArea inherits FocusScope {
         }
 
         input := TextInput {
+            changed has-focus => { Pages.text-focus = self.has-focus; }
             x: 4px;
             width: scroll.width - 24px;
             // Görünür alanın tamamı metin alanıdır: boş kutunun alt kısmına tıklamak da imleç koyar.

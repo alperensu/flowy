@@ -211,6 +211,7 @@ component ListTextBox inherits Rectangle {
         content-width: self.visible-width;
         content-height: max(self.visible-height, input.preferred-height);
         input := TextInput {
+            changed has-focus => { Pages.text-focus = self.has-focus; }
             x: 4px;
             width: scroll.visible-width - 8px;
             height: max(self.preferred-height, scroll.visible-height);

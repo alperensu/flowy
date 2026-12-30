@@ -356,6 +356,8 @@ export global AppState {
 
 // Yükleme durumu kodları: 0 yükleniyor, 1 hazır, 2 hata, 3 boş.
 export global Pages {
+    // Bir metin kutusu odakta: düz Ctrl kısayolları o sırada çalışmaz.
+    in-out property <bool> text-focus;
     // Çalan şarkının anahtarı (satır vurgusu).
     in-out property <string> playing-key;
     // Klavyeyle satır gezinme: satır ok tuşuyla komşusunu ister; listeyi barındıran sayfa o

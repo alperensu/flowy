@@ -1682,6 +1682,7 @@ export component TextField inherits Rectangle {
     }
 
     input := TextInput {
+        changed has-focus => { Pages.text-focus = self.has-focus; }
         x: root.icon.width > 0 ? 44px : 18px;
         width: root.width - self.x - 18px;
         height: 100%;
