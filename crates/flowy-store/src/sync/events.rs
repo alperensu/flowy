@@ -9,6 +9,8 @@
 //!   [`BRAKE_LIMIT`]'e kadar sorulmaz.
 //! - Eşten gelen olay yalnız tablolara yazılır: scrobble kuyruğuna ve dinlenme sayacına girmez.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,7 +45,14 @@ const MAX_EVENT_BYTES: usize = 8 * 1024;
 const MAX_SCAN: usize = 20_000;
 /// Alıcı, gönderenin sınırının iki katına kadar kabul eder: saat farkının küçük oynamaları akışı durdurmaz.
 const MAX_EVENT_AHEAD: i64 = 2 * MAX_AHEAD_SECS;
+/// Ortak saatten bu kadar ilerideki bir kayıt anı ya da çizgi olağandır (saatler 2 sn'ye kadar
+/// oynayabilir); daha ilerisi şimdiye çekilir.
+const AHEAD_SLACK: i64 = 5;
 const ERASE_WINDOW_SECS: i64 = 86_400;
+/// `sync_stream.seen`: bilgisayar vermediğini söyledi.
+const SEEN_OFF: i64 = -1;
+/// `sync_stream.seen`: bu turda henüz izin alınmadı.
+const SEEN_UNKNOWN: i64 = -2;
 /// `sync_pending.reason`: onay bekleyen tek tek silmeler (`key`: olayın özeti, `seq`: zamanı).
 const PEND_ERASE: &str = "erase";
 
@@ -124,6 +133,11 @@ fn uid_of(stream: &str, key: &str, at: i64) -> String {
     let mut h = Sha256::new();
     h.update(format!("{stream}|{key}|{at}"));
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+pub(super) fn uid_for_test(key: &str, at: i64) -> String {
+    uid_of(PLAYS, key, at)
 }
 
 // ----- değer -----
@@ -259,6 +273,11 @@ fn read_live(
         };
         Some((key, at, value))
     }))
+}
+
+/// Şimdiden ileride duran bir an şimdiye çekilir.
+fn settled(at: i64, now: i64) -> i64 {
+    if at > now + AHEAD_SLACK { now } else { at }
 }
 
 fn secs(stream: &str, at: i64) -> i64 {
@@ -459,9 +478,10 @@ pub(crate) fn note_clear_in(tx: &Transaction<'_>, listens: bool) -> anyhow::Resu
 }
 
 /// Saat geri çekildiyse ileride kalmış çizgi ve kayıt anları düzeltilir; yoksa yeni olaylar o zamana
-/// kadar hiçbir eşe gidemez, sonraki bir temizleme de eskileri kapsamazdı. Kayıt anı olayın kendi
-/// zamanına iner (her cihazda aynı sonuç), o da ilerideyse "bilinmiyor" (en eski) sayılır. Burada duran
-/// satır buradaki çizgiden sonradır.
+/// kadar hiçbir eşe gidemez, sonraki bir temizleme de eskileri kapsamazdı. Bilgisayarın kabul edeceği
+/// kadar ileride olan şimdiye çekilir (bilgisayar da alırken öyle yapar); daha ilerisi olayın kendi
+/// zamanına iner, o da ilerideyse "bilinmiyor" (en eski) sayılır. Burada duran satır buradaki çizgiden
+/// sonradır.
 ///
 /// Yalnız ortak saatle çağrılır (bilgisayarda ya da bilgisayarın yanıtından sonra): saati geri kalmış bir
 /// telefon her kaydı "ileride" görür, çizgisini indirir ve bilgisayarın çizgisi ona yeniden sorulurdu.
@@ -469,7 +489,7 @@ fn settle_ahead(tx: &Transaction<'_>, now: i64) -> anyhow::Result<()> {
     if now < MIN_SERVER_MS / 1000 {
         return Ok(());
     }
-    let limit = now + MAX_EVENT_AHEAD;
+    let limit = now + AHEAD_SLACK;
     let mut marks = [0; 2];
     for (stream, mark) in STREAMS.into_iter().zip(&mut marks) {
         let mut c = clear_in(tx, stream)?;
@@ -480,27 +500,35 @@ fn settle_ahead(tx: &Transaction<'_>, now: i64) -> anyhow::Result<()> {
         }
         *mark = c.mark;
     }
-    let rows: Vec<(i64, Option<String>, bool, i64)> = tx
+    let rows: Vec<(i64, Option<String>, bool, i64, i64)> = tx
         .prepare_cached(
             "SELECT e.seq, e.stream, coalesce(e.deleted, 0) != 0,
                     coalesce(CASE e.stream
                         WHEN 'plays' THEN (SELECT at FROM plays WHERE seq = e.local_id)
                         ELSE (SELECT started_at / 1000 FROM listen_events WHERE id = e.local_id)
-                    END, 0)
+                    END, 0), e.added
              FROM sync_event e WHERE e.added > ?1",
         )?
         .query_map([limit], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<Result<_, _>>()?;
-    for (seq, stream, deleted, at) in rows {
+    for (seq, stream, deleted, at, was) in rows {
         let mark = STREAMS
             .into_iter()
             .zip(marks)
             .find(|(s, _)| Some(*s) == stream.as_deref())
             .filter(|_| !deleted);
         let added = match mark {
-            Some((_, mark)) => (if at <= now { at } else { 1 }).max(mark + 1),
+            Some((_, mark)) => {
+                let near = was <= now + MAX_EVENT_AHEAD;
+                (if near {
+                    now
+                } else {
+                    Some(at).filter(|a| *a <= now).unwrap_or(1)
+                })
+                .max(mark + 1)
+            }
             None => now,
         };
         tx.prepare_cached("UPDATE sync_event SET added = ?2 WHERE seq = ?1")?
@@ -518,7 +546,15 @@ fn take_mark(
     mark: i64,
 ) -> anyhow::Result<bool> {
     let c = clear_in(tx, stream)?;
-    if mark <= c.mark.max(c.declined).max(c.asked) || mark > ctx.now + MAX_EVENT_AHEAD {
+    if mark > ctx.now + MAX_EVENT_AHEAD {
+        return Ok(false);
+    }
+    // İleride bir çizgi, o zamana kadar öbür telefonların olaylarını da yutardı.
+    let mark = match ctx.role {
+        Role::Hub { .. } => settled(mark, ctx.now),
+        Role::Client { .. } => mark,
+    };
+    if mark <= c.mark.max(c.declined).max(c.asked) {
         return Ok(false);
     }
     let deletes: bool = tx.query_row(
@@ -613,17 +649,33 @@ fn put_tombstone(
     Ok(())
 }
 
-/// Özeti bu olan çalınma satırları (zaman dizinle bulunur, özet ona göre hesaplanır).
-fn plays_with_uid(conn: &Connection, who: &Who, uid: &str, at: i64) -> anyhow::Result<Vec<i64>> {
-    let rows: Vec<(i64, String, String)> = conn
-        .prepare_cached("SELECT seq, provider, id FROM plays WHERE at = ?1")?
-        .query_map([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<Result<_, _>>()?;
-    Ok(rows
-        .into_iter()
-        .filter(|(_, p, id)| to_wire(who, p, id).is_some_and(|k| uid_of(PLAYS, &k, at) == uid))
-        .map(|(seq, ..)| seq)
-        .collect())
+/// Özetleri verilen çalınma satırları. Satırlar zamanlarıyla (dizinle) bulunur; aynı saniyenin satırları
+/// kaç silme isterse istesin bir kez okunur ve özetlenir.
+fn plays_with_uids(
+    conn: &Connection,
+    who: &Who,
+    wanted: &[(String, i64)],
+) -> anyhow::Result<HashMap<String, Vec<i64>>> {
+    let mut by_time: BTreeMap<i64, HashSet<&str>> = BTreeMap::new();
+    for (uid, at) in wanted {
+        by_time.entry(*at).or_default().insert(uid);
+    }
+    let mut found: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut stmt = conn.prepare_cached("SELECT seq, provider, id FROM plays WHERE at = ?1")?;
+    for (at, uids) in by_time {
+        let mut rows = stmt.query([at])?;
+        while let Some(r) = rows.next()? {
+            let (provider, id): (String, String) = (r.get(1)?, r.get(2)?);
+            let Some(key) = to_wire(who, &provider, &id) else {
+                continue;
+            };
+            let uid = uid_of(PLAYS, &key, at);
+            if uids.contains(uid.as_str()) {
+                found.entry(uid).or_default().push(r.get(0)?);
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn remove_plays(tx: &Transaction<'_>, rows: &[i64]) -> anyhow::Result<()> {
@@ -806,13 +858,17 @@ fn decode(ctx: &Ctx<'_>, who: &Who, stream: &str, raw: &Value) -> Option<Decoded
     if secs(stream, e.at).max(e.added) > ctx.now + MAX_EVENT_AHEAD {
         return Some(Decoded::Ahead);
     }
+    let mut value = value.limited();
+    if value.title.is_empty() {
+        value.title = text(&id);
+    }
     Some(Decoded::Live(Item {
         provider,
         id,
         key: e.key,
         at: e.at,
         added: e.added,
-        value: value.limited(),
+        value,
     }))
 }
 
@@ -838,11 +894,7 @@ fn track_of(conn: &Connection, ctx: &Ctx<'_>, i: &Item) -> anyhow::Result<Track>
     Ok(Track {
         provider: i.provider.clone(),
         id: i.id.clone(),
-        title: if v.title.is_empty() {
-            i.id.clone()
-        } else {
-            v.title.clone()
-        },
+        title: v.title.clone(),
         artists: v
             .artists
             .iter()
@@ -952,7 +1004,9 @@ fn add_play(
     Ok(true)
 }
 
-/// Bir sayfayı uygular. `erased`: bu eşin son bir günde sorulmadan sildikleri.
+/// Bir sayfayı uygular. `erased`: bu eşin son bir günde sorulmadan sildikleri. `peer_mark`: eşin
+/// aynı iletideki temizleme çizgisi.
+#[allow(clippy::too_many_arguments)]
 fn apply(
     tx: &Transaction<'_>,
     ctx: &Ctx<'_>,
@@ -961,6 +1015,7 @@ fn apply(
     stream: &str,
     raw: &[Value],
     erased: i64,
+    peer_mark: i64,
 ) -> anyhow::Result<Applied> {
     let mut out = Applied::default();
     let mut live = Vec::new();
@@ -975,7 +1030,18 @@ fn apply(
                 out.skewed = true;
                 return Ok(out);
             }
-            Decoded::Live(i) => live.push(i),
+            Decoded::Live(mut i) => {
+                if matches!(ctx.role, Role::Hub { .. }) && settled(i.added, ctx.now) != i.added {
+                    // Eşin çizgisi de aynı şekilde geri çekilir; ondan sonraki olay sonrası kalır.
+                    let after = i.added > peer_mark;
+                    i.added = if after {
+                        ctx.now.max(settled(peer_mark, ctx.now) + 1)
+                    } else {
+                        ctx.now
+                    };
+                }
+                live.push(i);
+            }
             Decoded::Removed { uid, at } => removed.push((uid, at)),
         }
     }
@@ -1043,11 +1109,8 @@ fn take_removed(
     if removed.is_empty() {
         return Ok(());
     }
-    let mut hits = Vec::new();
-    for (uid, at) in removed {
-        hits.push(plays_with_uid(tx, who, uid, *at)?);
-    }
-    let would = hits.iter().filter(|h| !h.is_empty()).count();
+    let mut hits = plays_with_uids(tx, who, removed)?;
+    let would = hits.len();
     let ask = erased + i64::try_from(would)? > i64::try_from(BRAKE_LIMIT)?;
     let batch = if ask && would > 0 { take_batch(tx)? } else { 0 };
     let mut room = MAX_PLAYS
@@ -1056,7 +1119,8 @@ fn take_removed(
             [peer],
             |r| r.get::<_, i64>(0),
         )?;
-    for ((uid, at), rows) in removed.iter().zip(hits) {
+    for (uid, at) in removed {
+        let rows = hits.remove(uid).unwrap_or_default();
         if ask && !rows.is_empty() {
             let new = tx
                 .prepare_cached(
@@ -1193,6 +1257,7 @@ pub(super) fn hub_answer(
             name,
             &ask.events,
             erased_lately(&s, ctx.now),
+            ask.mark,
         )?;
         answer.skewed = applied.skewed;
         if !applied.skewed {
@@ -1226,14 +1291,22 @@ pub(super) fn hub_answer(
     Ok((answers, done))
 }
 
-/// Telefonun isteğinin olay kısmı. İzin (bu telefonda) işlemin içinde okunur.
+/// Bir akışın isteği ve istek kurulurken `sync_stream`'in durumu.
+pub(super) struct Asked {
+    pub ask: StreamAsk,
+    pushed: i64,
+    seen: i64,
+}
+
+/// Telefonun isteğinin olay kısmı. İzin (bu telefonda) işlemin içinde okunur. Bilgisayar bu turda "evet"
+/// demeden hiçbir olay ve temizleme çizgisi konmaz: bilinmeyen izin kapalı sayılır.
 pub(super) fn client_ask(
     tx: &Transaction<'_>,
     ctx: &Ctx<'_>,
     me: &SelfRow,
     host: &str,
     mut budget: usize,
-) -> anyhow::Result<Vec<(StreamAsk, i64)>> {
+) -> anyhow::Result<Vec<Asked>> {
     if !host_allows(tx, host)? {
         return Ok(Vec::new());
     }
@@ -1244,7 +1317,11 @@ pub(super) fn client_ask(
         let s = match stream_in(tx, host, name)? {
             Some(s) => s,
             None => {
-                let s = StreamRow::restarted(None, last_event(tx)?);
+                let s = StreamRow {
+                    refused: true,
+                    seen: SEEN_UNKNOWN,
+                    ..StreamRow::restarted(None, last_event(tx)?)
+                };
                 put_stream(tx, host, name, &s)?;
                 s
             }
@@ -1254,11 +1331,11 @@ pub(super) fn client_ask(
             since: s.pulled,
             pushed: s.acked,
             upto: s.pushed.max(s.acked),
-            mark: clear_in(tx, name)?.mark,
+            mark: 0,
             events: Vec::new(),
         };
-        // Bilgisayar bu akışı vermiyorsa yalnız sorulur, hiçbir olay gönderilmez.
         if !s.refused {
+            ask.mark = clear_in(tx, name)?.mark;
             let page = collect(
                 tx,
                 &who,
@@ -1271,7 +1348,11 @@ pub(super) fn client_ask(
             ask.upto = page.next.max(s.acked);
             ask.events = page.events;
         }
-        out.push((ask, s.pushed));
+        out.push(Asked {
+            ask,
+            pushed: s.pushed,
+            seen: s.seen,
+        });
     }
     Ok(out)
 }
@@ -1295,42 +1376,50 @@ pub(super) fn client_take(
     ctx: &Ctx<'_>,
     me: &SelfRow,
     host: &str,
-    asked: &[(StreamAsk, i64)],
+    asked: &[Asked],
     answers: &[StreamAnswer],
-    clock_moved: bool,
+    (clock_moved, server_now): (bool, i64),
 ) -> anyhow::Result<Done> {
     let mut done = Done::default();
     if asked.is_empty() || !host_allows(tx, host)? {
         return Ok(done);
     }
-    // Saat bu yanıtla düzelmiş olabilir.
-    settle_ahead(tx, ctx.now)?;
+    // Saat bu yanıtla düzelmiş olabilir. Bilgisayarın bu istekte kullandığı an: o da kendi tarafında
+    // aynı ana çekti.
+    settle_ahead(tx, server_now)?;
     let who = who_in(tx, me)?;
     let active = active_in(tx)?;
-    for (ask, from) in asked {
+    for Asked { ask, pushed, seen } in asked {
         let Some(name) = active.iter().copied().find(|s| *s == ask.name) else {
             continue;
         };
         let Some(mut s) = stream_in(tx, host, name)?
-            .filter(|s| s.pushed == *from && s.pulled == ask.since && s.acked == ask.pushed)
+            .filter(|s| s.pushed == *pushed && s.pulled == ask.since && s.acked == ask.pushed)
         else {
             continue;
         };
+        if s.seen == SEEN_OFF && *seen != SEEN_OFF {
+            // İzin istek yoldayken geri alındı: bu eski "evet" yeni bir gönderim başlatmaz.
+            continue;
+        }
         let Some(a) = answers.iter().find(|a| a.name == name && !a.off) else {
             // Bilgisayar yeniden izin verince sırası bundan farklı görünür ve yeniden sorulur.
             s.refused = true;
             s.seen = answers
                 .iter()
                 .find(|a| a.name == name)
-                .map_or(-1, |a| a.last);
+                .map_or(SEEN_OFF, |a| a.last);
             put_stream(tx, host, name, &s)?;
             continue;
         };
-        let was_refused = std::mem::take(&mut s.refused);
+        s.refused = false;
         if a.reset {
             // Baştan isteyen bir telefona yeniden "baştan" denmez.
             if ask.since != 0 || ask.pushed != 0 {
-                let s = StreamRow::restarted(Some(&s), last_event(tx)?);
+                let s = StreamRow {
+                    seen: SEEN_UNKNOWN,
+                    ..StreamRow::restarted(Some(&s), last_event(tx)?)
+                };
                 put_stream(tx, host, name, &s)?;
                 done.again = true;
             }
@@ -1354,6 +1443,7 @@ pub(super) fn client_take(
             name,
             &a.events,
             erased_lately(&s, ctx.now),
+            a.mark,
         )?;
         count_erased(&mut s, applied.erased, ctx.now);
         done.changed |= applied.changed;
@@ -1375,7 +1465,6 @@ pub(super) fn client_take(
                 s.pushed = last_event(tx)?;
             }
         }
-        done.again |= was_refused;
         put_stream(tx, host, name, &s)?;
     }
     Ok(done)
@@ -1420,12 +1509,19 @@ pub(super) fn install_in(tx: &Transaction<'_>, now: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Silme bildirimleri eş başına (ve bu cihazınkiler) en çok geçmişin boyu kadar tutulur.
+/// Silme bildirimleri eş başına (ve bu cihazınkiler) en çok geçmişin boyu kadar tutulur; artık eşleşmemiş
+/// cihazlarınkiler birlikte sınırlıdır.
 pub(super) fn tidy_in(conn: &Connection) -> anyhow::Result<()> {
     conn.execute(
         "DELETE FROM sync_event WHERE seq IN
            (SELECT seq FROM (SELECT seq, row_number() OVER
-                                (PARTITION BY from_peer ORDER BY seq DESC) AS n
+                                (PARTITION BY CASE
+                                    WHEN from_peer IS NULL
+                                      OR from_peer IN (SELECT host_id FROM lan_hosts)
+                                      OR from_peer IN (SELECT device_id FROM lan_devices
+                                                       WHERE state = 'active')
+                                    THEN from_peer ELSE '' END
+                                 ORDER BY seq DESC) AS n
                              FROM sync_event WHERE uid IS NOT NULL)
             WHERE n > ?1)",
         [MAX_PLAYS],
@@ -1467,7 +1563,7 @@ pub(super) fn status_in(conn: &Connection, peer: &str) -> anyhow::Result<EventSt
     if host_allows(conn, peer)? {
         for name in active_in(conn)? {
             let s = stream_in(conn, peer, name)?.unwrap_or_default();
-            if s.refused {
+            if s.refused && s.seen != SEEN_UNKNOWN {
                 st.refused |= name == PLAYS;
                 continue;
             }
@@ -1531,6 +1627,35 @@ impl Store {
         behind().unwrap_or(false)
     }
 
+    /// Yeni bir tur başlıyor: bilgisayarın geçen turdaki "evet"i bu arada geri alınmış olabilir, bu yüzden
+    /// ilk istek olaysız gider.
+    pub fn sync_events_unsure(&self, host: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "UPDATE sync_stream SET refused = 1, seen = ?2 WHERE peer = ?1",
+            params![host, SEEN_UNKNOWN],
+        )?;
+        Ok(())
+    }
+
+    /// Bilgisayar geçmişini bu telefonla paylaşmadığını bildirdi (olay sırası gelmedi): süren tur da başka
+    /// olay göndermez. Yeniden açılınca kaldığı yerden sürer.
+    pub fn sync_events_off(&self, host: &str) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let news: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sync_stream
+                            WHERE peer = ?1 AND (refused IS NOT 1 OR seen IS NOT ?2))",
+            params![host, SEEN_OFF],
+            |r| r.get(0),
+        )?;
+        if news {
+            conn.execute(
+                "UPDATE sync_stream SET refused = 1, seen = ?2 WHERE peer = ?1",
+                params![host, SEEN_OFF],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Bu telefonda gönderilmemiş bir olay ya da temizleme var mı. Ağ gerektirmez.
     pub fn sync_events_dirty(&self, host: &str) -> bool {
         let conn = self.conn();
@@ -1540,6 +1665,7 @@ impl Store {
             }
             for name in active_in(&conn)? {
                 match stream_in(&conn, host, name)? {
+                    Some(s) if s.seen == SEEN_UNKNOWN => return Ok(true),
                     Some(s) if s.refused || !waits(&conn, host, name, &s)? => {}
                     _ => return Ok(true),
                 }
@@ -1615,9 +1741,14 @@ impl Store {
             })?
             .collect::<Result<_, _>>()?;
         let who = who_in(&tx, &me)?;
+        let hits = if apply {
+            plays_with_uids(&tx, &who, &rows)?
+        } else {
+            HashMap::new()
+        };
         for (uid, at) in &rows {
             if apply {
-                remove_plays(&tx, &plays_with_uid(&tx, &who, uid, *at)?)?;
+                remove_plays(&tx, hits.get(uid).map_or(&[], Vec::as_slice))?;
                 put_tombstone(&tx, uid, *at, me.now(), Some(peer))?;
             }
             tx.execute(

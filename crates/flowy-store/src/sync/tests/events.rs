@@ -175,9 +175,18 @@ fn nothing_moves_without_both_permissions() {
     heard(&hub, 1, now() - 50);
     let p = pair(&hub, 1);
     heard(&p.s, 2, now() - 60);
+    p.s.clear_listen_events().unwrap();
+    heard(&p.s, 7, now() - 40);
+    p.s.conn()
+        .execute("DELETE FROM plays WHERE id != ?1", [song(7).id])
+        .unwrap();
     for (on_hub, on_phone) in [(false, false), (true, false), (false, true)] {
         hub.lan_set_device_sync(&p.dev, on_hub).unwrap();
         p.s.lan_set_host_sync(HOST, on_phone).unwrap();
+        // Daha hiç yanıt yokken de tele hiçbir dinleme yazılmaz.
+        let first = p.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
+        assert!(no_history(&first.body));
+        assert_eq!(first.body.streams.is_empty(), !on_phone);
         round(&p, &hub);
         let req = p.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
         if on_phone {
@@ -203,6 +212,128 @@ fn nothing_moves_without_both_permissions() {
     round(&p, &hub);
     same(&hub, &[&p], "izin açıldı");
     quiet(&hub, &[&p]);
+}
+
+/// "Evet" yalnız o tur için geçerlidir; kapanınca hiçbir yeni parti gitmez, açılınca eksiksiz sürer.
+#[test]
+fn a_yes_of_the_computer_is_asked_anew_every_round() {
+    let hub = computer();
+    let p = sharing(&hub, 1);
+    // Telefon uzaktayken bilgisayar kapattı: kimse haber vermedi.
+    hub.lan_set_device_sync(&p.dev, false).unwrap();
+    heard(&p.s, 1, now() - 5);
+    p.s.sync_events_unsure(HOST).unwrap();
+    assert!(no_history(
+        &p.s.sync_client_request(HOST, &ENV).unwrap().unwrap().body
+    ));
+    assert!(
+        p.s.sync_events_dirty(HOST),
+        "yarıda kalan tur yeniden denenir"
+    );
+    round(&p, &hub);
+    assert_eq!(plays(&hub).len(), 0);
+    hub.lan_set_device_sync(&p.dev, true).unwrap();
+    assert!(p.s.sync_events_behind(HOST, hub_seq(&hub, &p)));
+    round(&p, &hub);
+    same(&hub, &[&p], "yeniden açıldı");
+    // İstek yoldayken "kapandı" haberi geldi: eski yanıt yeni bir gönderim başlatmaz.
+    heard(&p.s, 2, now() - 4);
+    let req = p.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
+    assert!(!no_history(&req.body));
+    let out = ask(&p, &hub, &req).unwrap();
+    hub.lan_set_device_sync(&p.dev, false).unwrap();
+    p.s.sync_events_off(HOST).unwrap();
+    heard(&p.s, 3, now() - 3);
+    let step =
+        p.s.sync_client_response(HOST, &req, &wire(&out.response), &ENV)
+            .unwrap();
+    assert!(!step.again);
+    let next = p.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
+    assert!(no_history(&next.body));
+    assert!(p.s.sync_status(HOST).events.refused);
+    assert!(!p.s.sync_events_dirty(HOST));
+    hub.lan_set_device_sync(&p.dev, true).unwrap();
+    round(&p, &hub);
+    assert_eq!(plays(&hub).len(), 3);
+    same(&hub, &[&p], "kaldığı yerden");
+    quiet(&hub, &[&p]);
+}
+
+#[test]
+fn a_new_pairing_with_the_same_computer_asks_again() {
+    let hub = computer();
+    let p = sharing(&hub, 1);
+    assert_eq!(p.s.lan_host_history(HOST).unwrap(), (true, true));
+    let mut host = p.s.lan_host(HOST).unwrap().unwrap();
+    // Aynı eşleşmenin yeniden yazılması izne dokunmaz.
+    p.s.lan_host_put(&host).unwrap();
+    assert_eq!(p.s.lan_host_history(HOST).unwrap(), (true, true));
+    host.device_id = "yeni-esleşme".into();
+    p.s.lan_host_put(&host).unwrap();
+    assert_eq!(p.s.lan_host_history(HOST).unwrap(), (false, false));
+}
+
+/// 1000 silme, hepsi 10.000 satırın paylaştığı tek saniyede: satırlar bir kez özetlenir.
+#[test]
+fn many_removals_of_one_second_stay_cheap() {
+    let hub = computer();
+    let p = sharing(&hub, 1);
+    let t = now() - 100;
+    hub.conn()
+        .execute(
+            "INSERT INTO plays (provider, id, json, at)
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+             SELECT 'ytmusic', printf('song%07d', i), '{}', ?1 FROM n",
+            [t],
+        )
+        .unwrap();
+    let notice = |uid: String| json!({"uid": uid, "at": t, "added": t});
+    let real = super::events::uid_for_test(&format!("yt:{}", song(5).id), t);
+    let mut all: Vec<Value> = (0..MAX_SYNC_EVENTS - 2)
+        .map(|n| notice(format!("{n:064x}")))
+        .collect();
+    all.extend([notice(real.clone()), notice(real)]);
+    let at = std::time::Instant::now();
+    post(&hub, &p, "plays", 0, all);
+    // Satır başına bir özet milisaniyelerdir; bildirim başına özet dakikalar sürerdi.
+    assert!(at.elapsed().as_secs() < 10, "{:?}", at.elapsed());
+    assert_eq!(plays(&hub).len(), 9_999);
+}
+
+/// İleride bir çizgi başka telefonun yeni dinlemesini yutmaz.
+#[test]
+fn a_clear_line_ahead_of_time_is_pulled_back() {
+    let hub = computer();
+    let (a, b) = (sharing(&hub, 1), sharing(&hub, 2));
+    let t = now();
+    post(&hub, &a, "plays", t + 1_000, Vec::new());
+    let mark = number(&hub, "SELECT mark FROM sync_clear WHERE stream = 'plays'");
+    assert!((t..=now()).contains(&mark), "{}", mark - t);
+    super::regress::later(&hub, &[&a, &b], 5);
+    b.s.record_play(&song(1), t).unwrap();
+    round(&b, &hub);
+    assert_eq!(plays(&hub).len(), 1);
+}
+
+#[test]
+fn an_id_shown_as_a_title_is_cleaned() {
+    let hub = computer();
+    let p = sharing(&hub, 1);
+    let t = now();
+    let event = |at: i64| {
+        json!({"key": "x:spotify:ab\u{202e}cd", "at": at, "added": t,
+               "value": {"title": "", "listened_ms": 60_000}})
+    };
+    post(&hub, &p, "plays", 0, vec![event(t)]);
+    post(&hub, &p, "listens", 0, vec![event(t * 1000)]);
+    assert_eq!(hub.recent_plays(1).unwrap()[0].0.title, "abcd");
+    assert_eq!(
+        number(
+            &hub,
+            "SELECT COUNT(*) FROM listen_events WHERE title = 'abcd'"
+        ),
+        1
+    );
 }
 
 #[test]

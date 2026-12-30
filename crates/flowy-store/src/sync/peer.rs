@@ -59,8 +59,7 @@ pub struct ClientRequest {
     /// bekliyor. Tur yarıda kalsa da geçerlidir.
     pub changed: bool,
     pub held: usize,
-    /// Olay akışları ve istek kurulurken `sync_stream.pushed`.
-    streams: Vec<(StreamAsk, i64)>,
+    streams: Vec<events::Asked>,
 }
 
 struct Sent {
@@ -502,12 +501,14 @@ impl Store {
             return Ok(Err(SyncRefused::Off));
         }
         let me = self_in(&tx)?.context("eşitleme durumu yok")?;
+        // Yanıttaki saat bu işlemin kullandığı andır: telefon ileride kalmış kayıtlarını aynı ana çeker.
+        let at_ms = wall_ms().saturating_add(me.offset_ms).max(0);
         let ctx = Ctx::new(
             Role::Hub {
                 host: own_host_id.to_string(),
             },
             env,
-            me.now(),
+            at_ms / 1000,
         );
         let scope = allowed.iter().map(|k| k.name).collect::<Vec<_>>().join(",");
         let known = peer_in(&tx, device_id)?;
@@ -535,7 +536,7 @@ impl Store {
             clear_full(&tx, device_id)?;
             tx.commit()?;
             response.reset = true;
-            response.server_now_ms = wall_ms().saturating_add(me.offset_ms);
+            response.server_now_ms = at_ms;
             return Ok(Ok(HubOutcome {
                 response,
                 ..Default::default()
@@ -622,7 +623,7 @@ impl Store {
         response.next = page.next;
         response.more = page.more;
         response.records = page.records;
-        response.server_now_ms = wall_ms().saturating_add(me.offset_ms);
+        response.server_now_ms = at_ms;
         tx.commit()?;
         drop(conn);
         if changed > 0 || done.changed {
@@ -1001,7 +1002,7 @@ impl Store {
             sent = page.sent;
             let left = events::budget_left(&body.records);
             streams = events::client_ask(&tx, &ctx, &me, host, left)?;
-            body.streams = streams.iter().map(|(ask, _)| ask.clone()).collect();
+            body.streams = streams.iter().map(|s| s.ask.clone()).collect();
         }
         tx.commit()?;
         drop(conn);
@@ -1212,7 +1213,7 @@ impl Store {
             host,
             &req.streams,
             &resp.streams,
-            clock_moved,
+            (clock_moved, resp.server_now_ms / 1000),
         )?;
         step.only_events = !step.again && done.again;
         step.again |= done.again;

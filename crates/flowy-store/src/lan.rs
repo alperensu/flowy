@@ -1103,6 +1103,12 @@ impl Store {
             .optional()?;
         if before.is_some_and(|id| id != h.device_id) {
             crate::sync::leave_in(&tx, &h.host_id)?;
+            // A new pairing: sharing the listening history is asked again.
+            crate::sync::drop_questions_in(&tx, &h.host_id)?;
+            tx.execute(
+                "UPDATE lan_hosts SET allow_sync = 0, sync_asked = 0 WHERE host_id = ?1",
+                [&h.host_id],
+            )?;
         }
         tx.execute(
             "INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)
