@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::eq::{EQ_BANDS, EQ_PRESETS, EqParams, EqSettings};
+use crate::parametric::ParametricParams;
 
 /// Kullanıcının saklayabileceği en çok ayar.
 pub const MAX_USER_PRESETS: usize = 30;
@@ -216,16 +217,19 @@ pub struct DeviceEqs {
     pub owner: Option<String>,
     /// En eski kayıttan yeniye aygıt sırası (sınırı aşınca baştan atılır).
     order: Vec<String>,
+    /// Çıkış aygıtına göre kulaklık düzeltme profili (çevrimdışı çalışma için bantlar birlikte
+    /// saklanır). Eski sürümler bu alanı yoksayar.
+    #[serde(default, skip_serializing_if = "DeviceHeadphoneEqs::is_empty")]
+    pub headphones: DeviceHeadphoneEqs,
 }
 
 impl DeviceEqs {
     pub fn sanitized(mut self) -> DeviceEqs {
-        let clip = |k: &str| -> String { k.chars().take(256).collect() };
-        self.owner = self.owner.take().map(|o| clip(&o));
+        self.owner = self.owner.take().map(|o| clip_device_key(&o));
         // The owner always survives the cap (the rest keeps alphabetical order).
         let mut kept: BTreeMap<String, EqSettings> = BTreeMap::new();
         if let Some(o) = &self.owner
-            && let Some(v) = self.devices.iter().find(|(k, _)| clip(k) == *o)
+            && let Some(v) = self.devices.iter().find(|(k, _)| clip_device_key(k) == *o)
         {
             kept.insert(o.clone(), v.1.clone().sanitized());
         }
@@ -233,7 +237,8 @@ impl DeviceEqs {
             if kept.len() >= MAX_DEVICE_EQS {
                 break;
             }
-            kept.entry(clip(k)).or_insert_with(|| v.clone().sanitized());
+            kept.entry(clip_device_key(k))
+                .or_insert_with(|| v.clone().sanitized());
         }
         self.devices = kept;
         self.order.retain(|k| self.devices.contains_key(k));
@@ -242,6 +247,7 @@ impl DeviceEqs {
                 self.order.push(k.clone());
             }
         }
+        self.headphones = self.headphones.sanitized();
         self
     }
 
@@ -291,6 +297,237 @@ impl DeviceEqs {
         if !self.devices.contains_key(key) {
             self.remember(current);
         }
+    }
+}
+
+/// Denetim ve görünmez çift yönlü karakterleri temizler, uzunluğu `max` ile sınırlar.
+fn clean_profile_text(s: &str, max: usize) -> String {
+    let cleaned: String = s
+        .chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{00AD}'
+                        | '\u{061C}'
+                        | '\u{180E}'
+                        | '\u{200B}'
+                        | '\u{200E}'
+                        | '\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'..='\u{2064}'
+                        | '\u{2066}'..='\u{206F}'
+                        | '\u{FEFF}'
+                        | '\u{FFF9}'..='\u{FFFB}'
+                )
+        })
+        .take(max.saturating_mul(2))
+        .collect();
+    cleaned
+        .trim()
+        .chars()
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Yalnız geçerli `https://` bağlantılarını kabul eder (gösterim içindir, indirilmez).
+fn clean_https_link(link: Option<String>) -> Option<String> {
+    let raw = link?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn clip_device_key(key: &str) -> String {
+    key.chars().take(256).collect()
+}
+
+fn headphone_device_key(key: &str) -> String {
+    if key.is_empty() {
+        DEFAULT_DEVICE_KEY.to_string()
+    } else {
+        clip_device_key(key)
+    }
+}
+
+/// Çıkış aygıtıyla birlikte saklanan kulaklık düzeltme profili (çevrimdışı çalışma için
+/// ön yükseltme ve tüm parametrik bantlar seçimin içinde tutulur).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeadphoneProfile {
+    pub id: String,
+    pub vendor: String,
+    pub product: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub details: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    pub params: ParametricParams,
+}
+
+impl HeadphoneProfile {
+    /// Geçersiz bant/sayı içeren ya da adsız profiller `None` döner (kullanılmaz).
+    pub fn sanitized(self) -> Option<HeadphoneProfile> {
+        let params = self.params.validated()?;
+        let id = clean_profile_text(&self.id, 160);
+        let vendor = clean_profile_text(&self.vendor, 120);
+        let product = clean_profile_text(&self.product, 160);
+        if product.is_empty() && id.is_empty() {
+            return None;
+        }
+        Some(HeadphoneProfile {
+            id,
+            vendor,
+            product,
+            details: clean_profile_text(&self.details, 200),
+            author: clean_profile_text(&self.author, 80),
+            link: clean_https_link(self.link),
+            params,
+        })
+    }
+}
+
+/// Bir çıkış aygıtının kulaklık profili ayarı: kapatıp açmak seçili profili silmez.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeadphoneEqSettings {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<HeadphoneProfile>,
+}
+
+impl HeadphoneEqSettings {
+    /// Ses motoruna gönderilecek etkin parametreler; kapalıysa ya da profil yoksa `None`.
+    pub fn active_params(&self) -> Option<&ParametricParams> {
+        if self.enabled {
+            self.profile.as_ref().map(|p| &p.params)
+        } else {
+            None
+        }
+    }
+
+    /// Geçersiz profili düşürür; geçerli profil kapalıyken de korunur.
+    pub fn sanitized(self) -> HeadphoneEqSettings {
+        let profile = self.profile.and_then(HeadphoneProfile::sanitized);
+        let enabled = self.enabled && profile.is_some();
+        HeadphoneEqSettings { enabled, profile }
+    }
+}
+
+/// Aygıta göre kulaklık profilleri (en çok [`MAX_DEVICE_EQS`] aygıt, en az kullanılan atılır).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceHeadphoneEqs {
+    pub devices: BTreeMap<String, HeadphoneEqSettings>,
+    order: Vec<String>,
+}
+
+impl DeviceHeadphoneEqs {
+    pub fn is_empty(&self) -> bool {
+        self.devices.is_empty()
+    }
+
+    pub fn sanitized(self) -> DeviceHeadphoneEqs {
+        let mut clean: BTreeMap<String, HeadphoneEqSettings> = BTreeMap::new();
+        for (k, v) in self.devices {
+            let v = v.sanitized();
+            if v.profile.is_some() {
+                clean.entry(headphone_device_key(&k)).or_insert(v);
+            }
+        }
+        // Sırayı temizle ve yinelemeleri tekilleştir (son kullanım kazanır).
+        let mut order: Vec<String> = Vec::new();
+        for raw in self.order {
+            let k = headphone_device_key(&raw);
+            if clean.contains_key(&k) {
+                order.retain(|x| x != &k);
+                order.push(k);
+            }
+        }
+        for k in clean.keys() {
+            if !order.contains(k) {
+                order.push(k.clone());
+            }
+        }
+        while clean.len() > MAX_DEVICE_EQS && !order.is_empty() {
+            let oldest = order.remove(0);
+            clean.remove(&oldest);
+        }
+        DeviceHeadphoneEqs {
+            devices: clean,
+            order,
+        }
+    }
+
+    pub fn get(&self, device_key: &str) -> Option<&HeadphoneEqSettings> {
+        self.devices.get(&headphone_device_key(device_key))
+    }
+
+    /// `device_key` aygıtı için etkin parametrik eğri (kapalı ya da seçimsizse `None`).
+    pub fn active_params(&self, device_key: &str) -> Option<&ParametricParams> {
+        self.get(device_key)
+            .and_then(HeadphoneEqSettings::active_params)
+    }
+
+    /// `device_key` aygıtına profil seçer ve etkinleştirir. Geçersiz profil reddedilir (`false`).
+    pub fn select(&mut self, device_key: &str, profile: HeadphoneProfile) -> bool {
+        let Some(profile) = profile.sanitized() else {
+            return false;
+        };
+        let key = headphone_device_key(device_key);
+        self.devices.insert(
+            key.clone(),
+            HeadphoneEqSettings {
+                enabled: true,
+                profile: Some(profile),
+            },
+        );
+        self.touch(&key);
+        while self.devices.len() > MAX_DEVICE_EQS && !self.order.is_empty() {
+            let oldest = self.order.remove(0);
+            self.devices.remove(&oldest);
+        }
+        true
+    }
+
+    /// Seçili profili kaybetmeden aygıt için kulaklık düzeltmesini açar/kapatır.
+    pub fn set_enabled(&mut self, device_key: &str, enabled: bool) -> bool {
+        let key = headphone_device_key(device_key);
+        let Some(entry) = self.devices.get_mut(&key) else {
+            return false;
+        };
+        if entry.profile.is_none() {
+            return false;
+        }
+        entry.enabled = enabled;
+        self.touch(&key);
+        true
+    }
+
+    /// Aygıtın kayıtlı kulaklık profilini siler.
+    pub fn clear(&mut self, device_key: &str) -> bool {
+        let key = headphone_device_key(device_key);
+        self.order.retain(|k| k != &key);
+        self.devices.remove(&key).is_some()
+    }
+
+    fn touch(&mut self, key: &str) {
+        self.order.retain(|k| k != key);
+        self.order.push(key.to_string());
     }
 }
 
@@ -467,5 +704,148 @@ mod tests {
         book.devices.insert("bt".into(), eq);
         book.forget_preset("user:u3");
         assert_eq!(book.devices["bt"].preset, crate::eq::CUSTOM_PRESET_ID);
+    }
+
+    fn sample_profile(id: &str, product: &str) -> HeadphoneProfile {
+        HeadphoneProfile {
+            id: id.into(),
+            vendor: "Sennheiser".into(),
+            product: product.into(),
+            details: "Harman Target".into(),
+            author: "oratory1990".into(),
+            link: Some("https://www.dropbox.com/example".into()),
+            params: ParametricParams {
+                preamp_db: -5.5,
+                bands: vec![crate::parametric::ParametricBand {
+                    kind: crate::parametric::FilterKind::LowShelf,
+                    frequency_hz: 105.0,
+                    gain_db: 5.5,
+                    q: 0.71,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn headphone_profiles_are_per_device_offline_and_toggle_without_losing_choice() {
+        let mut book = DeviceEqs::default();
+        let hd650 = sample_profile("senn:hd650", "HD 650");
+        let hd600 = sample_profile("senn:hd600", "HD 600");
+
+        assert!(book.headphones.select("usb-dac", hd650.clone()));
+        assert!(book.headphones.select("bt-cans", hd600.clone()));
+        assert_eq!(
+            book.headphones.active_params("usb-dac"),
+            Some(&hd650.params)
+        );
+        assert_eq!(
+            book.headphones.active_params("bt-cans"),
+            Some(&hd600.params)
+        );
+        assert_eq!(book.headphones.active_params("speakers"), None);
+
+        // Kapatıp açmak saklanan profili ve bantlarını korur.
+        assert!(book.headphones.set_enabled("usb-dac", false));
+        assert_eq!(book.headphones.active_params("usb-dac"), None);
+        assert_eq!(
+            book.headphones
+                .get("usb-dac")
+                .and_then(|s| s.profile.as_ref()),
+            Some(&hd650)
+        );
+        assert!(book.headphones.set_enabled("usb-dac", true));
+        assert_eq!(
+            book.headphones.active_params("usb-dac"),
+            Some(&hd650.params)
+        );
+
+        // Geçersiz profil (NaN / aralık dışı) reddedilir, eski seçim bozulmaz.
+        let mut broken = hd650.clone();
+        broken.params.preamp_db = f32::NAN;
+        assert!(!book.headphones.select("usb-dac", broken));
+        assert_eq!(
+            book.headphones.active_params("usb-dac"),
+            Some(&hd650.params)
+        );
+
+        // http:// bağlantı temizlenir, profilin geri kalanı kalır.
+        let mut http_link = hd650.clone();
+        http_link.link = Some("http://insecure.example/x".into());
+        assert!(book.headphones.select("default", http_link));
+        assert_eq!(
+            book.headphones
+                .get(DEFAULT_DEVICE_KEY)
+                .and_then(|s| s.profile.as_ref())
+                .and_then(|p| p.link.as_deref()),
+            None
+        );
+
+        assert!(book.headphones.clear("bt-cans"));
+        assert_eq!(book.headphones.get("bt-cans"), None);
+    }
+
+    #[test]
+    fn old_device_eqs_load_unchanged_and_older_versions_ignore_headphones_field() {
+        // Eski sürümün yazdığı JSON (headphones alanı yok).
+        let mut legacy_book = DeviceEqs::default();
+        let rock = EqSettings::from_preset("rock").unwrap();
+        legacy_book.adopt(&rock, "hoparlor");
+        let legacy_json = serde_json::to_string(&legacy_book).unwrap();
+        assert!(
+            !legacy_json.contains("headphones"),
+            "boşken eski biçimle bire bir aynı olmalı"
+        );
+        let loaded: DeviceEqs = serde_json::from_str(&legacy_json).unwrap();
+        assert!(loaded.headphones.is_empty());
+        assert_eq!(loaded.sanitized(), legacy_book);
+
+        // Yeni sürümün yazdığı JSON'ı eski sürümün şeması (headphones alanı yok) okuyabilir.
+        #[derive(Debug, PartialEq, Default, Deserialize)]
+        #[serde(default)]
+        struct OldDeviceEqs {
+            devices: BTreeMap<String, EqSettings>,
+            owner: Option<String>,
+            order: Vec<String>,
+        }
+
+        let mut modern = legacy_book.clone();
+        modern
+            .headphones
+            .select("kulaklik", sample_profile("senn:hd650", "HD 650"));
+        let modern_json = serde_json::to_string(&modern).unwrap();
+        assert!(modern_json.contains("headphones"));
+
+        let old_view: OldDeviceEqs = serde_json::from_str(&modern_json).unwrap();
+        assert_eq!(old_view.devices, legacy_book.devices);
+        assert_eq!(old_view.owner, legacy_book.owner);
+        assert_eq!(old_view.order, legacy_book.order);
+
+        let round_trip: DeviceEqs = serde_json::from_str(&modern_json).unwrap();
+        assert_eq!(round_trip.sanitized(), modern);
+    }
+
+    #[test]
+    fn headphone_device_keys_preserve_whitespace() {
+        let mut book = DeviceHeadphoneEqs::default();
+        assert!(book.select(" dac", sample_profile("a", "A")));
+        assert!(book.select("dac", sample_profile("b", "B")));
+        let book = book.sanitized();
+        assert_eq!(book.get(" dac").unwrap().profile.as_ref().unwrap().id, "a");
+        assert_eq!(book.get("dac").unwrap().profile.as_ref().unwrap().id, "b");
+    }
+
+    #[test]
+    fn headphone_device_book_enforces_lru_cap() {
+        let mut h = DeviceHeadphoneEqs::default();
+        let p = sample_profile("p1", "Model");
+        for i in 0..(MAX_DEVICE_EQS + 5) {
+            assert!(h.select(&format!("dev-{i}"), p.clone()));
+        }
+        assert_eq!(h.devices.len(), MAX_DEVICE_EQS);
+        assert!(!h.devices.contains_key("dev-0"));
+        assert!(
+            h.devices
+                .contains_key(&format!("dev-{}", MAX_DEVICE_EQS + 4))
+        );
     }
 }

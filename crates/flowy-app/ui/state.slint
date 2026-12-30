@@ -630,6 +630,15 @@ export global DetailState {
     callback resume();
 }
 
+// Yalnız çalan satırın etkin kelimesi. İki kelime arasında başlangıç ve bitiş eşit.
+export struct LyricBeat {
+    first: int, last: int, start-ms: int, end-ms: int,
+}
+
+export struct LyricGap {
+    start-ms: int, end-ms: int, shrink-ms: int, empty: bool,
+}
+
 export global NowState {
     in-out property <bool> lyrics-visible: true;
     // 0 yükleniyor, 1 senkron, 2 düz, 3 bulunamadı
@@ -639,6 +648,11 @@ export global NowState {
     // Satır başlangıçları (ms): satıra tıklayınca oraya atlanır.
     in-out property <[int]> line-times;
     in-out property <int> current: -1;
+    in-out property <bool> word-timed;
+    in-out property <LyricBeat> beat;
+    in-out property <LyricGap> gap;
+    pure callback lyric-slice(string, int, int) -> string;
+    pure callback lyric-prefix(string, int) -> string;
     in-out property <string> offset-text: @tr("0,0 sn");
     in-out property <bool> offset-ready;
     in-out property <bool> fullscreen;

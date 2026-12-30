@@ -247,13 +247,15 @@ impl Store {
         {
             return false;
         }
-        self.conn()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM liked) OR EXISTS(SELECT 1 FROM playlists)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(false)
+        let conn = self.conn();
+        // Likes need no move where record sync carries them.
+        let by_records = crate::sync::home_like_records_in(&conn).unwrap_or(false);
+        conn.query_row(
+            "SELECT (NOT ?1 AND EXISTS(SELECT 1 FROM liked)) OR EXISTS(SELECT 1 FROM playlists)",
+            [by_records],
+            |r| r.get(0),
+        )
+        .unwrap_or(false)
     }
 
     /// Like [`Store::lan_migration_due`], but a host the user answered "not now" for stays quiet
@@ -303,7 +305,12 @@ impl Store {
             host_id: host_id.to_string(),
             ..Default::default()
         };
-        let likes = self.liked()?;
+        // Record sync carries the likes of this home: the move is about lists only.
+        let likes = if self.sync_likes_by_records(host_id) {
+            Vec::new()
+        } else {
+            self.liked()?
+        };
         out.likes_total = likes.len();
         out.likes_transferable = likes
             .iter()
@@ -630,8 +637,9 @@ impl Store {
         let run = job.created_at;
         let plan: Vec<PlanList> = serde_json::from_str(&job.plan_json)?;
 
-        // 1. Likes, oldest first, in chunks of 50.
-        if job.include_likes && job.likes_cursor >= 0 {
+        // 1. Likes, oldest first, in chunks of 50 (not where record sync carries them).
+        if job.include_likes && job.likes_cursor >= 0 && !crate::sync::like_records_in(&tx, &host)?
+        {
             let rows: Vec<(i64, String)> = {
                 let mut stmt = tx.prepare(
                     "SELECT seq, json FROM liked WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
@@ -848,6 +856,19 @@ impl Store {
         tx.commit()?;
         Ok(Step::Queued)
     }
+}
+
+/// Whether the library move ever ran for this computer: likes of this phone may have gone there
+/// (also with a later run that left the likes out, so this only ever leads to a question).
+pub(crate) fn likes_were_moved_in(
+    conn: &rusqlite::Connection,
+    host_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lan_migration_jobs WHERE host_id = ?1)",
+        [host_id],
+        |r| r.get(0),
+    )?)
 }
 
 enum Step {

@@ -13,13 +13,26 @@ export component DetailCover inherits Rectangle {
     border-radius: DetailState.kind == "artist" ? root.size / 2 : Theme.r-cover-l;
     clip: true;
     background: Theme.text.with-alpha(0.051);
-    // Kart kapağı uçarken asıl kapak gizlenir; uçuş bitince yerine oturur.
-    opacity: Flight.phase == 2 && DetailState.kind != "artist" ? 0 : 1;
+    // Kart kapağı uçarken asıl kapak gizlenir; uçuş bitince yerine oturur. Geri uçuşta yalnız
+    // terk edilen sayfanın kapağı (dönüş başlarken var olan) gizlenir.
+    property <int> flight-phase: Flight.phase;
+    property <bool> departing;
+    changed flight-phase => {
+        if self.flight-phase == 3 {
+            self.departing = true;
+        } else if self.flight-phase == 1 && self.departing {
+            // Sönmeden yeniden açılan sayfa (hızlı geri-ileri): başlık yine hedeftir.
+            self.departing = false;
+            self.report();
+        }
+    }
+    opacity: (Flight.phase == 2 && DetailState.kind != "artist") || (Flight.phase == 4 && root.departing) ? 0 : 1;
     // Uçuş hedefi: konum sayfa kayarken de değişir, her değişimde bildirilir.
     property <length> ax: self.absolute-position.x;
     property <length> ay: self.absolute-position.y;
     function report() {
-        if Flight.phase != 0 && DetailState.kind != "artist" {
+        // Geri dönüş başladıktan sonra terk edilen sayfa başlığı artık bildirmez.
+        if !root.departing && DetailState.kind != "artist" {
             Flight.arrived(self.absolute-position.x, self.absolute-position.y, self.width, Theme.r-cover-l);
         }
     }

@@ -24,8 +24,9 @@ pub(crate) enum HostBody {
     Guarded {
         bytes: Option<Bytes>,
         cancel: Arc<AtomicBool>,
-        /// The publish scope the bytes were checked against: (live epoch, checked epoch).
-        scope: (Arc<AtomicU64>, u64),
+        /// What the bytes were checked against (publish scope, permissions): each (live epoch,
+        /// checked epoch).
+        scopes: Vec<(Arc<AtomicU64>, u64)>,
     },
     Stream {
         rx: mpsc::Receiver<io::Result<Bytes>>,
@@ -68,9 +69,11 @@ impl Body for HostBody {
             HostBody::Guarded {
                 bytes,
                 cancel,
-                scope,
+                scopes,
             } => {
-                if cancel.load(Ordering::SeqCst) || scope.0.load(Ordering::SeqCst) != scope.1 {
+                let moved =
+                    |(live, seen): &(Arc<AtomicU64>, u64)| live.load(Ordering::SeqCst) != *seen;
+                if cancel.load(Ordering::SeqCst) || scopes.iter().any(moved) {
                     *bytes = None;
                     return Poll::Ready(Some(Err(io::Error::other("revoked"))));
                 }

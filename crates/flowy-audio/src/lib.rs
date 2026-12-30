@@ -14,6 +14,7 @@ pub mod local;
 pub mod mixer;
 pub mod output;
 pub use output::{output_devices, read_level};
+pub mod parametric;
 pub mod pcm;
 pub mod range_reader;
 pub mod realtime;
@@ -36,10 +37,18 @@ pub use eq::{
     PREAMP_MAX_DB, PREAMP_MIN_DB, find_preset,
 };
 pub use eq_book::{
-    DEFAULT_DEVICE_KEY, DeviceEqs, MAX_PRESET_NAME_CHARS, MAX_USER_PRESETS, PresetError,
-    USER_PRESET_PREFIX, UserEqPreset, UserPresets,
+    DEFAULT_DEVICE_KEY, DeviceEqs, DeviceHeadphoneEqs, HeadphoneEqSettings, HeadphoneProfile,
+    MAX_PRESET_NAME_CHARS, MAX_USER_PRESETS, PresetError, USER_PRESET_PREFIX, UserEqPreset,
+    UserPresets,
 };
 pub use flowy_plugin_api::{NoRewrite, UrlRewriter};
+pub use parametric::{
+    FilterKind, FixedProfile, MAX_PARAMETRIC_BANDS, MAX_PARAMETRIC_TXT_BYTES,
+    MAX_PARAMETRIC_TXT_LINES, PARAMETRIC_FREQ_MAX_HZ, PARAMETRIC_FREQ_MIN_HZ,
+    PARAMETRIC_GAIN_MAX_DB, PARAMETRIC_GAIN_MIN_DB, PARAMETRIC_PREAMP_MAX_DB,
+    PARAMETRIC_PREAMP_MIN_DB, PARAMETRIC_Q_MAX, PARAMETRIC_Q_MIN, ParametricBand, ParametricEq,
+    ParametricParams, ParametricParseError, parse_parametric_eq_txt,
+};
 pub use range_reader::{RangeError, RangeReader, shared_client};
 pub use spectrum::{BARS as SPECTRUM_BARS, SpectrumShared};
 pub use stretch::{

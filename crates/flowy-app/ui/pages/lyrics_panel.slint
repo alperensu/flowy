@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { Theme, Motion, Settings, Animations } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { NowState, AppState } from "../state.slint";
@@ -219,7 +220,13 @@ export component LyricsPanel inherits Rectangle {
                 // süreyi doğrusal doldurur).
                 property <bool> ka: self.on && !root.picking && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
                 property <color> hi: Theme.lyric-hi;
-                property <float> kf: self.ka
+                on-screen: fl.visible && root.visible && !AppState.window-minimized
+                    && self.y + fl.content-y < fl.height && self.y + fl.content-y + self.height > 0px;
+                timed: self.ka && NowState.word-timed;
+                dots: i == max(0, NowState.current) && !root.picking
+                    && NowState.gap.end-ms > 0 && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
+                gap-space: Theme.sp-16;
+                property <float> kf: self.ka && !NowState.word-timed && !self.replace-ellipsis
                     ? Karaoke.fraction(i, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, line.character-count) : 0;
                 animate kf { duration: Motion.short-4; easing: linear; }
                 fill: self.kf;
@@ -318,14 +325,21 @@ export component LyricsPanel inherits Rectangle {
         width: root.width;
         height: 36px;
         spacing: Theme.sp-8;
-        if NowState.chords-enabled: HorizontalLayout {
+        if NowState.chords-enabled: Rectangle {
             horizontal-stretch: 1;
-            spacing: Theme.sp-4;
-            for t[i] in [@tr("Sözler"), @tr("Enstrüman")]: Chip {
-                text: t;
-                horizontal-stretch: 1;
-                selected: NowState.panel-tab == i;
-                clicked => { NowState.panel-tab = i; }
+            tabs-pill := LiquidPill { clip: true; }
+            HorizontalLayout {
+                spacing: Theme.sp-4;
+                for t[i] in [@tr("Sözler"), @tr("Enstrüman")]: Chip {
+                    text: t;
+                    horizontal-stretch: 1;
+                    selected: NowState.panel-tab == i;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
+                    clicked => { NowState.panel-tab = i; }
+                }
             }
         }
         if !NowState.chords-enabled: Rectangle { horizontal-stretch: 1; }

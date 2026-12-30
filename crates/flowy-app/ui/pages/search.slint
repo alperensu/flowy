@@ -1,3 +1,4 @@
+import { LiquidPill } from "../components/liquid.slint";
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { SearchState, Pages, CardItem } from "../state.slint";
@@ -363,6 +364,7 @@ export component SearchPage inherits Rectangle {
                 background: Theme.control-fill;
                 animate x, width { duration: Motion.pages; easing: Motion.spring; }
               }
+              tabs-pill := LiquidPill { }
               HorizontalLayout {
                 y: 0;
                 height: 32px;
@@ -371,26 +373,46 @@ export component SearchPage inherits Rectangle {
                 if !Phone.active: Chip {
                     text: @tr("Tümü");
                     selected: SearchState.tab == 5;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 5; }
                 }
                 t0 := Chip {
                     text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 0; }
                 }
                 t1 := Chip {
                     text: @tr("Sanatçılar") + " " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 1; }
                 }
                 t2 := Chip {
                     text: @tr("Albümler") + " " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 2; }
                 }
                 t3 := Chip {
                     text: @tr("Listeler") + " " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 3; }
                 }
                 // Yerel kitaplıkta eşleşen şarkı varken görünür.
@@ -400,6 +422,10 @@ export component SearchPage inherits Rectangle {
                     max-width: SearchState.local-count > 0 ? 400px : 0px;
                     text: @tr("Yerel") + " " + SearchState.local-count;
                     selected: SearchState.tab == 4;
+                    liquid: true;
+                    glide: tabs-pill.stage;
+                    lens: tabs-pill.lens;
+                    place(s, x, y, w, h) => { tabs-pill.place(s, x, y, w, h); }
                     clicked => { SearchState.tab = 4; }
                 }
               }

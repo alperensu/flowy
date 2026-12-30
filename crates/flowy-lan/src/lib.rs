@@ -29,7 +29,8 @@ pub use pairing::{
 };
 pub use receiver::{
     DEFAULT_OFFLINE_QUOTA, FlushReport, HelloOutcome, LanReceiver, MAX_OFFLINE_TRACK_BYTES,
-    PairCancel, ReceiverConfig, RefreshReport, mirror_entries_to_tracks, ref_thumbnails,
+    PairCancel, ReceiverConfig, RefreshReport, SyncReport, mirror_entries_to_tracks,
+    ref_thumbnails,
 };
 pub use remote::{CoreCheck, RemoteExec, RemoteHandler, execute_at_core};
 pub use server::{

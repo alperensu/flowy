@@ -1,4 +1,5 @@
-import { Theme, Animations } from "../theme.slint";
+import { Theme, Animations, Motion } from "../theme.slint";
+import { AppState, AudioState, NowState } from "../state.slint";
 
 // Karaoke zamanlaması: sağlayıcılar yalnız satır başlangıcı verir; çalan satırın dolgusu
 // satırın tahmini söylenme süresine yayılır (sonraki satıra kadar, en çok harf sayısına göre
@@ -19,6 +20,149 @@ export global Karaoke {
     }
 }
 
+// Sarılmış satır sınırları, ekranda kullanılan yazı tipinin gerçek ölçülerinden
+// bulunur. Bir satır en çok 1000 kod noktası: ikili aramada on adım yeterli.
+struct LyricStyle {
+    text: string, family: string, size: length, weight: int, spacing: length, wrap-width: length,
+}
+struct Bounds { lo: int, hi: int }
+
+component LyricMeasure inherits Text {
+    in property <LyricStyle> style;
+    font-family: root.style.family;
+    font-size: root.style.size;
+    font-weight: root.style.weight;
+    letter-spacing: root.style.spacing;
+    // Slint boş metni bir boşluk genişliğinde ölçer.
+    out property <length> w: root.text == "" ? 0px : root.preferred-width;
+    visible: false;
+    x: 0px; y: 0px; width: 0px; height: 0px;
+}
+
+component WrapStep inherits LyricMeasure {
+    in property <int> line-no;
+    in property <length> line-h;
+    in property <Bounds> bounds;
+    property <int> mid: floor((root.bounds.lo + root.bounds.hi) / 2);
+    text: NowState.lyric-prefix(root.style.text, root.mid + 1);
+    width: root.style.wrap-width;
+    wrap: word-wrap;
+    property <bool> fits: root.preferred-height < (root.line-no + 0.5) * root.line-h;
+    out property <Bounds> next: root.bounds.lo >= root.bounds.hi ? root.bounds :
+        root.fits ? { lo: root.mid + 1, hi: root.bounds.hi } : { lo: root.bounds.lo, hi: root.mid };
+}
+
+component RowBoundary inherits Rectangle {
+    in property <LyricStyle> style;
+    in property <int> line-no;
+    in property <length> line-h;
+    out property <int> index: b9.next.lo;
+    visible: false;
+    b0 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: { lo: 0, hi: root.style.text.character-count }; }
+    b1 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b0.next; }
+    b2 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b1.next; }
+    b3 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b2.next; }
+    b4 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b3.next; }
+    b5 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b4.next; }
+    b6 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b5.next; }
+    b7 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b6.next; }
+    b8 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b7.next; }
+    b9 := WrapStep { style: root.style; line-no: root.line-no; line-h: root.line-h; bounds: b8.next; }
+}
+
+// Her parça aynı tam metni aynı koordinatlarda çizer. Sadece etkin kelimenin
+// iki parçası (dolu ve boş) birlikte yukarı çıkar, komşular yerinde kalır.
+component LyricPart inherits Rectangle {
+    in property <LyricStyle> style;
+    in property <TextHorizontalAlignment> alignment;
+    in property <brush> ink;
+    in property <length> top;
+    in property <length> text-height;
+    clip: true;
+    Text {
+        x: -root.x;
+        y: -root.top;
+        width: root.style.wrap-width;
+        height: root.text-height;
+        text: root.style.text;
+        font-family: root.style.family;
+        font-size: root.style.size;
+        font-weight: root.style.weight;
+        letter-spacing: root.style.spacing;
+        horizontal-alignment: root.alignment;
+        color: root.ink;
+        wrap: word-wrap;
+    }
+}
+
+component TimedRow inherits Rectangle {
+    in property <LyricStyle> style;
+    in property <TextHorizontalAlignment> alignment;
+    in property <brush> base-color;
+    in property <brush> fill-color;
+    in property <int> line-no;
+    in property <int> rows;
+    in property <float> cursor;
+    in property <length> rise;
+    property <int> first: root.line-no == 0 ? 0 : start.index;
+    property <int> last: root.line-no + 1 == root.rows ? root.style.text.character-count : end.index;
+    property <int> a: clamp(NowState.beat.first, root.first, root.last);
+    property <int> b: clamp(NowState.beat.last, root.first, root.last);
+    property <int> c: clamp(floor(root.cursor), root.a, root.b);
+    property <length> natural: min(root.width, whole.w);
+    property <length> left: root.alignment == TextHorizontalAlignment.center ? (root.width - root.natural) / 2
+        : root.alignment == TextHorizontalAlignment.right ? root.width - root.natural : 0px;
+    property <length> right: root.left + root.natural;
+    property <length> x1: root.left + min(root.natural, before.w);
+    property <length> x2: root.left + min(root.natural, after.w);
+    property <length> edge: clamp(root.left + prefix.w
+        + (next.w - prefix.w) * (root.cursor - root.c), root.x1, root.x2);
+    property <length> top: root.line-no * root.height;
+    start := RowBoundary { style: root.style; line-no: root.line-no; line-h: root.height; }
+    end := RowBoundary { style: root.style; line-no: root.line-no + 1; line-h: root.height; }
+    whole := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.last); }
+    before := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.a); }
+    after := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.b); }
+    prefix := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, root.c); }
+    next := LyricMeasure { style: root.style; text: NowState.lyric-slice(root.style.text, root.first, min(root.c + 1, root.b)); }
+    sung := LyricPart {
+        style: root.style;
+        alignment: root.alignment;
+        top: root.top;
+        text-height: root.height * root.rows;
+        ink: root.fill-color;
+        x: root.left;
+        y: 0px;
+        width: root.x1 - root.left;
+        height: root.height;
+        visible: self.width > 0px;
+    }
+    for i in [2, 3]: LyricPart {
+        style: root.style;
+        alignment: root.alignment;
+        top: root.top;
+        text-height: root.height * root.rows;
+        ink: root.base-color;
+        x: i == 2 ? root.edge : root.x2;
+        y: i == 2 ? -root.rise : 0px;
+        width: (i == 2 ? root.x2 : root.right) - self.x;
+        height: root.height;
+        visible: self.width > 0px;
+    }
+    filled := LyricPart {
+        style: root.style;
+        alignment: root.alignment;
+        top: root.top;
+        text-height: root.height * root.rows;
+        ink: root.fill-color;
+        x: root.x1;
+        y: -root.rise;
+        width: root.edge - root.x1;
+        height: root.height;
+        visible: self.width > 0px;
+    }
+}
+
 // Senkron söz satırı: `fill` 0..1 arasında soldan sağa ilerleyen vurgu dolgusu. Satır
 // sarılıp birden çok satıra bölünürse dolgu görsel satırları sırayla doldurur (her satıra
 // eşit pay). `fill` <= 0 ise dolgu çizilmez; çağıran, hareket kapalıyken 0 verir.
@@ -31,6 +175,35 @@ export component KaraokeText inherits Rectangle {
     in property <brush> base-color;
     in property <brush> fill-color;
     in property <float> fill: 0;
+    in property <bool> timed;
+    in property <bool> dots;
+    // Yalnız çizimi ve saati durdurur; yerleşim buna bağlanırsa döngü oluşur.
+    in property <bool> on-screen: true;
+    in property <length> gap-space;
+    out property <bool> replace-ellipsis: root.dots && NowState.gap.empty;
+    property <bool> running: root.on-screen && (root.timed || root.dots);
+    // Son konum ve geldiği an: aradaki süre çalma hızıyla eklenir. Konum en geç ~350 ms'de bir
+    // gelir; gelmezse (arabellek) saat 500 ms sonra durur. Atlama ve yeni satır anında yerleşir.
+    property <int> pos: root.running ? AppState.position-ms : -1;
+    property <int> anchor-pos: -1;
+    property <duration> anchor;
+    changed pos => { root.sync-clock(); }
+    init => { root.sync-clock(); }
+    function sync-clock() {
+        root.anchor-pos = root.pos;
+        root.anchor = animation-tick();
+    }
+    property <float> clock: root.running && root.anchor-pos >= 0
+        ? root.anchor-pos + clamp((animation-tick() - root.anchor) / 1ms, 0, 2 * Motion.lyric-step / 1ms) * AudioState.speed : 0;
+    property <float> dot-fill: root.dots ? clamp(3 * (root.clock - NowState.gap.start-ms)
+        / max(1, NowState.gap.end-ms - NowState.gap.start-ms), 0, 3) : 0;
+    property <float> dot-size: root.dots ? clamp((NowState.gap.end-ms - root.clock)
+        / max(1, NowState.gap.end-ms - NowState.gap.shrink-ms), 0, 1) : 0;
+    property <float> progress: root.timed && NowState.beat.end-ms > NowState.beat.start-ms
+        ? clamp((root.clock - NowState.beat.start-ms) / (NowState.beat.end-ms - NowState.beat.start-ms), 0, 1) : 0;
+    property <float> cursor: root.timed ? NowState.beat.first + (NowState.beat.last - NowState.beat.first) * root.progress : 0;
+    property <length> rise: root.timed && NowState.beat.last > NowState.beat.first
+        ? root.font-size * 0.06 * sin(180deg * root.progress) : 0px;
     in property <TextHorizontalAlignment> alignment: TextHorizontalAlignment.left;
     // Yazının altındaki zemin (söz kartında seçili satır); yazının iki yanına ve altına üstüne taşar.
     in property <color> backdrop: transparent;
@@ -39,8 +212,8 @@ export component KaraokeText inherits Rectangle {
     in property <brush> sub-color;
 
     // Görsel satır sayısı: sarılmış yükseklik / tek satır yüksekliği.
-    property <length> line-h: root.fill > 0 ? probe.preferred-height : base.preferred-height;
-    property <int> lines: root.fill > 0 ? max(1, round(base.preferred-height / max(1px, root.line-h))) : 1;
+    property <length> line-h: root.fill > 0 || root.timed ? probe.preferred-height : base.preferred-height;
+    property <int> lines: root.fill > 0 || root.timed ? max(1, round(base.preferred-height / max(1px, root.line-h))) : 1;
     // Tek satırdaki doğal genişlik (sarılmamış); dolgu genişliği buna göre ölçeklenir.
     property <length> natural: root.fill > 0 ? single.preferred-width : root.width;
     property <length> line-w: root.lines == 1 ? min(root.width, root.natural) : root.width;
@@ -60,7 +233,7 @@ export component KaraokeText inherits Rectangle {
     probe := Text {
         visible: false;
         x: 0px; y: 0px; width: 0px; height: 0px;
-        text: root.fill > 0 ? "Ag" : "";
+        text: root.fill > 0 || root.timed ? "Ag" : "";
         font-family: root.font-family;
         font-size: root.font-size;
         font-weight: root.font-weight;
@@ -83,7 +256,7 @@ export component KaraokeText inherits Rectangle {
         font-size: root.font-size;
         font-weight: root.font-weight;
         letter-spacing: root.letter-spacing;
-        color: root.base-color;
+        color: root.timed || root.replace-ellipsis ? transparent : root.base-color;
         wrap: word-wrap;
         horizontal-alignment: root.alignment;
     }
@@ -99,6 +272,48 @@ export component KaraokeText inherits Rectangle {
         horizontal-alignment: root.alignment;
     }
 
+    // Aralıkta ya da boş satırın yerinde çizilir. Yerleşimde yeni satır açılmaz.
+    if root.dots && root.on-screen: Rectangle {
+        property <length> diameter: min(Theme.sp-8, root.gap-space * 0.75);
+        width: self.diameter * 5;
+        height: self.diameter;
+        x: root.alignment == TextHorizontalAlignment.right ? root.width - self.width
+            : root.alignment == TextHorizontalAlignment.center ? (root.width - self.width) / 2 : 0px;
+        y: (root.replace-ellipsis ? base.y + base.height / 2
+            : NowState.current < 0 ? -root.gap-space / 2 : root.height + root.gap-space / 2) - self.height / 2;
+        for i in 3: dot := Rectangle {
+            property <length> size: parent.diameter * root.dot-size;
+            x: i * 2 * parent.diameter + (parent.diameter - self.size) / 2;
+            y: (parent.height - self.size) / 2;
+            width: self.size;
+            height: self.size;
+            border-radius: Theme.chip-radius(self.size);
+            background: Theme.screen-text-2;
+            clip: true;
+            dot-ink := Rectangle {
+                x: 0px;
+                width: parent.width * clamp(root.dot-fill - i, 0, 1);
+                background: root.fill-color;
+            }
+        }
+    }
+    if root.timed && root.on-screen: Rectangle {
+        for k in root.lines: TimedRow {
+            style: { text: root.text, family: root.font-family, size: root.font-size,
+                weight: root.font-weight, spacing: root.letter-spacing, wrap-width: root.width };
+            alignment: root.alignment;
+            base-color: root.base-color;
+            fill-color: root.fill-color;
+            line-no: k;
+            rows: root.lines;
+            cursor: root.cursor;
+            rise: root.rise;
+            x: 0px;
+            y: base.y + k * root.line-h;
+            width: root.width;
+            height: root.line-h;
+        }
+    }
     if root.fill > 0: Rectangle {
         for k in root.lines: Rectangle {
             property <float> part: max(0, min(1, root.fill * root.lines - k));

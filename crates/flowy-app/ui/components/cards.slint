@@ -39,6 +39,18 @@ export component Card inherits Rectangle {
     in property <int> order: -1;
     // Albüm ve liste kartları: basınca kapak sayfa başlığına uçar (Flight).
     in property <bool> flight: false;
+    // Geri uçuşun kartı tanıması için ("tür:kimlik").
+    in property <string> flight-key;
+    // Geri uçuş bu kartı bekliyorsa konum her karede bildirilir (yalnız o kısa sürede).
+    property <bool> awaited: root.flight && Flight.phase >= 3 && Flight.key == root.flight-key;
+    // Aynı albüm iki rafta olabilir: yalnız uçuşun indiği kart gizlenir.
+    property <bool> landing: root.awaited && Flight.phase == 4
+        && abs(art.absolute-position.x - Flight.dst-x) < 3px && abs(art.absolute-position.y - Flight.dst-y) < 3px;
+    Timer {
+        interval: Motion.frame;
+        running: root.awaited;
+        triggered => { Flight.card(art.absolute-position.x, art.absolute-position.y, art.width); }
+    }
     property <bool> entered: root.order < 0 || root.order >= 8 || Animations.list-ms == 0;
     Timer {
         interval: 16ms;
@@ -79,6 +91,7 @@ export component Card inherits Rectangle {
         animate transform-rotation { duration: Motion.cards; easing: Motion.spring; }
         width: root.width - 16px;
         height: self.width;
+        opacity: root.landing ? 0 : 1;
         border-radius: root.round-cover ? self.width / 2 : Theme.r-cover-s;
         // Hafif modda kapak köşeleri görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
         clip: !Theme.lite || root.round-cover;
@@ -195,7 +208,7 @@ export component Card inherits Rectangle {
             }
             if !Drag.blocks-click {
                 if root.flight {
-                    Flight.begin(root.cover, art.absolute-position.x, art.absolute-position.y, art.width, Theme.r-cover-s);
+                    Flight.begin(root.flight-key, root.cover, art.absolute-position.x, art.absolute-position.y, art.width, Theme.r-cover-s);
                 }
                 root.clicked();
             }

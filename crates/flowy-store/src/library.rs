@@ -347,9 +347,11 @@ impl Store {
         Ok(usize::try_from(n).unwrap_or(0))
     }
 
+    /// Newest like first. By time, not by row: a like that came from another device sits where it
+    /// was made, so every synced device shows the same order.
     pub fn liked(&self) -> anyhow::Result<Vec<Track>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT json FROM liked ORDER BY seq DESC")?;
+        let mut stmt = conn.prepare("SELECT json FROM liked ORDER BY liked_at DESC, seq DESC")?;
         let rows = stmt.query_map([], |r| track_from_json(r.get(0)?))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1067,10 +1069,16 @@ pub(crate) fn like_in(
     track: &Track,
     now: i64,
 ) -> anyhow::Result<bool> {
-    let n = tx.execute(
-        "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
-        params![track.provider, track.id, serde_json::to_string(track)?, now],
-    )?;
+    let n = tx
+        .prepare_cached(
+            "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute(params![
+            track.provider,
+            track.id,
+            serde_json::to_string(track)?,
+            now
+        ])?;
     Ok(n == 1)
 }
 
@@ -1080,10 +1088,9 @@ pub(crate) fn unlike_in(
     provider: &str,
     id: &str,
 ) -> anyhow::Result<bool> {
-    let n = tx.execute(
-        "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
-        params![provider, id],
-    )?;
+    let n = tx
+        .prepare_cached("DELETE FROM liked WHERE provider = ?1 AND id = ?2")?
+        .execute(params![provider, id])?;
     Ok(n > 0)
 }
 

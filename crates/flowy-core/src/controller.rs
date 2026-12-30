@@ -911,7 +911,11 @@ impl Controller {
             fill_failed: None,
         };
         let mut core = core;
+        core.ax.output_device = core.store.get(flowy_store::keys::AUDIO_OUTPUT_DEVICE);
         core.restore_audio_settings();
+        if core.headphone_params().is_some() {
+            core.send_headphone_eq();
+        }
         core.restore_shuffle_mode();
         (
             Wiring {
@@ -1920,14 +1924,53 @@ impl Controller {
                 self.set_custom_curve(curve);
             }
             AppCommand::SetOutputDevice(device) => {
+                let previous = self.ax.device_key();
                 self.ax.output_device.clone_from(&device);
                 self.sink.send(PlayerCommand::SetOutputDevice(device));
-                if self.ax.eq_per_device {
-                    let key = self.ax.device_key();
-                    if let Some(next) = self.ax.devices.switch(&self.eq, &key) {
-                        self.eq = next;
-                        self.apply_eq();
+                let key = self.ax.device_key();
+                self.send_headphone_eq();
+                if self.ax.eq_per_device
+                    && let Some(next) = self.ax.devices.switch(&self.eq, &key)
+                {
+                    self.eq = next;
+                    self.apply_eq();
+                } else if previous != key {
+                    self.emit_audio_settings();
+                }
+            }
+            AppCommand::SelectHeadphoneProfile(profile) => self.select_headphone_profile(profile),
+            AppCommand::ImportHeadphoneEq { device, text } => {
+                if device != self.ax.device_key() {
+                    self.toast("Ses çıkışı değişti. Dosyayı yeniden seç.");
+                } else {
+                    match flowy_audio::parse_parametric_eq_txt(&text) {
+                        Ok(params) => {
+                            self.select_headphone_profile(flowy_audio::HeadphoneProfile {
+                                id: "ParametricEQ.txt".into(),
+                                product: "ParametricEQ.txt".into(),
+                                params,
+                                ..Default::default()
+                            })
+                        }
+                        Err(_) => {
+                            self.toast("Dosyada geçerli bir ParametricEQ.txt profili bulunamadı.")
+                        }
                     }
+                }
+            }
+            AppCommand::SetHeadphoneEqEnabled(on) => {
+                if self
+                    .ax
+                    .devices
+                    .headphones
+                    .set_enabled(&self.ax.device_key(), on)
+                {
+                    self.apply_headphone_eq();
+                }
+            }
+            AppCommand::RemoveHeadphoneProfile => {
+                if self.ax.devices.headphones.clear(&self.ax.device_key()) {
+                    self.apply_headphone_eq();
                 }
             }
             AppCommand::ReloadAudioSettings => {
@@ -1946,6 +1989,7 @@ impl Controller {
                     ..AudioExtras::default()
                 };
                 self.restore_audio_settings();
+                self.send_headphone_eq();
                 // An import may have replaced the songs' own values too.
                 self.refresh_session_tune();
                 // The engine always gets the full state: a flat curve and "off" are values too.
@@ -3217,8 +3261,17 @@ impl Controller {
     }
 
     fn audio_settings(&self) -> AudioSettings {
+        let headphone_device = self.ax.device_key();
         AudioSettings {
             eq: self.eq.clone(),
+            headphone: self
+                .ax
+                .devices
+                .headphones
+                .get(&headphone_device)
+                .cloned()
+                .unwrap_or_default(),
+            headphone_device,
             skip_silence: self.skip_silence,
             sleep_fade_secs: self.sleep_fade_secs,
             eq_per_device: self.ax.eq_per_device,
@@ -3236,6 +3289,39 @@ impl Controller {
 
     fn emit_audio_settings(&self) {
         self.emit(CoreEvent::AudioSettings(self.audio_settings()));
+    }
+
+    fn headphone_params(&self) -> Option<&flowy_audio::ParametricParams> {
+        self.ax
+            .devices
+            .headphones
+            .active_params(&self.ax.device_key())
+    }
+
+    fn send_headphone_eq(&self) {
+        let profile = self
+            .headphone_params()
+            .and_then(flowy_audio::FixedProfile::from_params);
+        self.sink.send(PlayerCommand::SetHeadphoneEq(profile));
+    }
+
+    fn select_headphone_profile(&mut self, profile: flowy_audio::HeadphoneProfile) {
+        if self
+            .ax
+            .devices
+            .headphones
+            .select(&self.ax.device_key(), profile)
+        {
+            self.apply_headphone_eq();
+        } else {
+            self.toast("Bu kulaklık profili uygulanamadı.");
+        }
+    }
+
+    fn apply_headphone_eq(&self) {
+        self.persist_device_eqs();
+        self.send_headphone_eq();
+        self.emit_audio_settings();
     }
 
     /// A manual tweak: the curve becomes the user's own ("Özel") and is enabled.

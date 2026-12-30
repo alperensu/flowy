@@ -7,6 +7,7 @@ mod auto_lists;
 mod cache;
 mod chords;
 mod downloads;
+mod headphone_index;
 mod history;
 mod home;
 mod images;
@@ -32,6 +33,7 @@ mod settings;
 mod smart;
 mod smart_playlists;
 mod stats;
+mod sync;
 mod taste;
 mod text;
 mod track_tune;
@@ -50,6 +52,13 @@ pub use auto_lists::{Excluded, ListenBatch, ListenNote, SNOOZE_SECS, SongHistory
 pub use downloads::{
     Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
     LOCAL_COLLECTION_PREFIX,
+};
+pub use headphone_index::{
+    FetchCondition, FetchOutcome, HttpOpraFetcher, OPRA_AUTHOR, OPRA_CONNECT_TIMEOUT, OPRA_HOST,
+    OPRA_INDEX_FILE, OPRA_INDEX_VERSION, OPRA_MAX_BANDS, OPRA_MAX_UNPACKED_BYTES,
+    OPRA_REFRESH_INTERVAL_SECS, OPRA_TIMEOUT, OPRA_URL, OpraBand, OpraCache, OpraFetcher,
+    OpraFilterKind, OpraIndex, OpraProfile, RefreshOutcome, opra_index_path, parse_opra_jsonl,
+    parse_opra_jsonl_capped,
 };
 pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, artist_match_name,
@@ -119,6 +128,11 @@ pub use stats::{
     FirstListen, ListeningStats, LocalDate, MonthSummary, PersonalityDetail, PersonalityKind,
     PersonalityLabel, RangeAlign, RepeatDay, StatsPreset, StatsRange, Streak, TrackStat,
     YearSummary, format_local, month_name_tr, weekday_name_tr,
+};
+pub use sync::{
+    BRAKE_LIMIT, ClientRequest, ClientStep, HubOutcome, MAX_AHEAD_SECS, MAX_SYNC_BODY,
+    MAX_SYNC_RECORDS, SyncRecord, SyncRefused, SyncRejected, SyncRequest, SyncResponse, SyncSince,
+    SyncStatus,
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};
