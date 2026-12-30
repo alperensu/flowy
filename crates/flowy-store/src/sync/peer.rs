@@ -13,9 +13,9 @@ use super::{
     CHAIN_AHEAD, Ctx, HELD_PRIVATE, KINDS, Kind, MAX_AHEAD_SECS, MAX_CLOCK_BYTES,
     MAX_CLOCK_WAITING, MAX_STAMP, MAX_SYNC_RECORDS, MIN_SERVER_MS, Needs, PEND_BRAKE, PEND_CLOCK,
     PEND_GHOST, PEND_GONE, PEND_LATE, PEND_SEEN, RECORDS_BUDGET, Read, Role, Row, SelfRow,
-    StreamAsk, SyncRecord, SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus,
-    applying, events, kind, last_seq, like, like_records_in, merge, put_row, row_in, self_in,
-    take_batch, take_seq, touch, wall_ms,
+    SyncRecord, SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus, applying, events,
+    kind, last_seq, like, like_records_in, merge, put_row, row_in, self_in, take_batch, take_seq,
+    touch, wall_ms,
 };
 use crate::Store;
 use crate::lan::{is_uuid_like, lan_track_id};

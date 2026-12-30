@@ -288,7 +288,7 @@ fn many_removals_of_one_second_stay_cheap() {
         )
         .unwrap();
     let notice = |uid: String| json!({"uid": uid, "at": t, "added": t});
-    let real = super::events::uid_for_test(&format!("yt:{}", song(5).id), t);
+    let real = super::super::events::uid_for_test(&format!("yt:{}", song(5).id), t);
     let mut all: Vec<Value> = (0..MAX_SYNC_EVENTS - 2)
         .map(|n| notice(format!("{n:064x}")))
         .collect();
