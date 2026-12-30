@@ -1159,7 +1159,7 @@ msgstr "Öffne Flowy auf deinem Computer."
 
 #: crates/flowy-app/ui/setup/options.slint
 msgid "Bilgisayarda izin istenir. Şimdi olmazsa Ayarlar’dan bağlarsın."
-msgstr ""
+msgstr "Bestätige die Verbindung am Computer. Du kannst sie später in den Einstellungen herstellen."
 
 #: crates/flowy-app/src/lan_live.rs
 msgid "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla"
@@ -1549,7 +1549,7 @@ msgstr "Diesen Ordner aus der Mediathek entfernen? Deine Dateien bleiben erhalte
 
 #: crates/flowy-app/ui/setup/options.slint
 msgid "Bu kodu okut, sonra burada izin ver."
-msgstr ""
+msgstr "Scanne den Code und bestätige die Anfrage hier."
 
 #: crates/flowy-core/src/controller.rs
 msgid "Bu kulaklık profili uygulanamadı."
@@ -1801,7 +1801,7 @@ msgstr "Nicht gefunden: auf YouTube Music nicht verfügbar"
 
 #: crates/flowy-app/ui/setup/options.slint
 msgid "Buna uygun"
-msgstr ""
+msgstr "Empfohlen"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada da kaldır"
@@ -6653,7 +6653,7 @@ msgstr "Öffne Flowy auf deinem Telefon."
 
 #: crates/flowy-app/ui/setup/frame.slint
 msgid "Telefonunda nasıl çalışsın?"
-msgstr ""
+msgstr "Wie soll Flowy auf deinem Telefon laufen?"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Telefonundaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu telefonda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
