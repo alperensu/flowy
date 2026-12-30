@@ -100,7 +100,7 @@ export component HomeFeature inherits Rectangle {
     property <int> selected;
     property <bool> expanded;
     property <CardItem> first: root.shelf.items[0];
-    property <bool> playable: root.first.kind == "track" || root.first.kind == "album" || root.first.kind == "playlist" || root.first.kind == "local" || root.first.kind == "liked";
+    property <bool> playable: root.first.kind == "track" || root.first.kind == "album" || root.first.kind == "playlist" || root.first.kind == "local" || root.first.kind == "liked" || root.first.kind == "automatic";
     property <bool> playing: AppState.now.playing && (root.first.kind == "track" ? root.first.id == Pages.playing-key :
         Pages.playing-card-kind == root.first.kind && (root.first.kind == "liked" || Pages.playing-card-id == root.first.id));
     height: root.head + root.body-h + root.quick-height + (root.stacked && root.count > 0 ? 16px + root.count * 52px : 0px)
