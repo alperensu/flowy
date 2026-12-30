@@ -43,7 +43,7 @@ component SourceRow inherits SetupButton {
                 text: root.title;
                 color: root.ink;
                 font-size: root.narrow ? Theme.fs-17 : Theme.fs-20;
-                font-weight: 700;
+                font-weight: 600;
                 wrap: word-wrap;
                 min-width: 0px;
             }
@@ -56,16 +56,25 @@ component SourceRow inherits SetupButton {
             }
         }
         Rectangle {
-            width: root.narrow ? 22px : min(root.width * 0.38, caption.preferred-width + 32px);
+            width: root.narrow ? 22px : min(root.width * 0.38, caption.preferred-width + (root.added ? 30px : 32px));
             min-height: action-box.height;
             action-box := Rectangle {
                 height: max(40px, caption.preferred-height + 12px);
                 border-width: root.narrow || root.added || root.busy ? 0px : 1px;
                 border-color: root.ink;
                 border-radius: 8px;
+                if !root.busy && (root.narrow || root.added): Image {
+                    x: root.narrow ? 1px : 0px;
+                    width: 20px;
+                    height: 20px;
+                    source: root.added ? @image-url("../icons/circle-check.svg") : @image-url("../icons/chevron-right.svg");
+                    colorize: root.ink;
+                }
                 caption := Text {
-                    text: root.added ? (root.narrow ? "✓" : "✓ " + @tr("Eklendi"))
-                        : root.busy ? "…" : root.narrow ? "›" : root.action;
+                    x: root.added && !root.narrow ? 26px : 0px;
+                    width: parent.width - self.x;
+                    text: root.busy ? "…" : root.added ? @tr("Eklendi") : root.action;
+                    visible: !root.narrow || root.busy;
                     color: root.ink;
                     font-size: root.narrow ? Theme.fs-20 : Theme.fs-15;
                     font-weight: 600;
@@ -243,7 +252,7 @@ export component TastePage inherits VerticalLayout {
         @tr("Anadolu rock"), @tr("Elektronik"), @tr("Yabancı pop"), @tr("Yabancı rap"),
         @tr("Lo-fi"), @tr("Caz"), @tr("Klasik"), @tr("Metal")
     ];
-    property <int> columns: !root.narrow ? 4 : root.width < 320px * Settings.text-scale ? 2 : 3;
+    property <int> columns: root.narrow ? 3 : 4;
     property <int> artist-columns: !root.narrow ? 7 : root.width < 350px ? 3 : 4;
     spacing: 12px;
     SetupNote {
@@ -263,7 +272,7 @@ export component TastePage inherits VerticalLayout {
             start: index == 0;
             pad: 6px;
             size: root.narrow ? Theme.fs-15 : Theme.fs-17;
-            horizontal-stretch: 1;
+            width: (root.width - (root.columns - 1) * 8px) / root.columns;
             clicked => {
                 HomeState.toggle-genre(index);
                 SetupState.changed-taste();
@@ -281,7 +290,8 @@ export component TastePage inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         TextField {
-            preferred-width: root.narrow ? root.width : 300px;
+            width: root.narrow ? root.width : 300px;
+            border-radius: Theme.kind == 1 ? 4px : 8px;
             icon: @image-url("../icons/search.svg");
             placeholder: @tr("Sanatçı ara");
             edited(t) => { HomeState.seed-search(t); }

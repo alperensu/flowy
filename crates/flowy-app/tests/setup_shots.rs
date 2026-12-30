@@ -99,18 +99,24 @@ macro_rules! denetle {
     };
 }
 
-fn check_rows(ui: &AppWindow, page: usize, name: &str) {
+fn check_rows(ui: &AppWindow, view: &ElementHandle, page: usize, name: &str) {
     let (row_id, icon_id) = match page {
         3 => ("SourceRow::detail", "SourceRow::action-box"),
         6 => ("PerformancePage::row", "PerformancePage::radio-mark"),
         7 => ("SummaryPage::row", "SummaryPage::pencil"),
         _ => return,
     };
-    let rows = elements(ui, row_id);
-    let icons = elements(ui, icon_id);
+    // Slint, görünür alanın dışındaki simgeyi sorgudan çıkarır. Kısmen görünen
+    // satırı da ancak simgesinin merkezi görünür alandaysa karşılaştır.
+    let visible =
+        |e: &ElementHandle| center_y(e) >= view.absolute_position().y && center_y(e) < bottom(view);
+    let rows: Vec<_> = elements(ui, row_id).into_iter().filter(visible).collect();
+    let icons: Vec<_> = elements(ui, icon_id).into_iter().filter(visible).collect();
     denetle!(
         !rows.is_empty() && rows.len() == icons.len(),
-        "{name} {page}: satır veya simge eksik"
+        "{name} {page}: {} satır, {} simge",
+        rows.len(),
+        icons.len()
     );
     for (row, icon) in rows.iter().zip(&icons) {
         denetle!(
@@ -166,7 +172,8 @@ fn check_layout(ui: &AppWindow, frame: &image::RgbaImage, page: usize, name: &st
     let top = view.absolute_position().y;
     denetle!(
         (body.absolute_position().y - top).abs() <= 0.5,
-        "{name} {page}: içerik baştan açılmadı"
+        "{name} {page}: içerik baştan açılmadı, y={} yerine {top}",
+        body.absolute_position().y
     );
     if view.absolute_position().x < next.absolute_position().x + next.size().width {
         denetle!(
@@ -190,7 +197,7 @@ fn check_layout(ui: &AppWindow, frame: &image::RgbaImage, page: usize, name: &st
     if page == 1 {
         check_languages(ui, frame, name, bottom(&view));
     }
-    check_rows(ui, page, name);
+    check_rows(ui, &view, page, name);
 }
 
 fn examples(ui: &AppWindow) {
@@ -308,7 +315,6 @@ fn setup_shots() {
         for (size, w, h, phone) in sizes {
             let name = match (size, tag) {
                 (_, "tr") => size.to_string(),
-                ("tel-360", _) => format!("tel-{tag}"),
                 _ => format!("{size}-{tag}"),
             };
             draw(&name, w, h, phone, tag, 1.0, false);

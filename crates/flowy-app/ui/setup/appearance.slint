@@ -14,6 +14,7 @@ export component SetupLanguages inherits VerticalLayout {
         quiet: true;
         align-left: true;
         font-brand: true;
+        radius: 6px;
         size: 23px * Settings.text-scale;
         row-height: 44px;
         ink: self.selected ? #ffd9b0 : #2a0a16;
@@ -169,6 +170,15 @@ export component ThemePicker inherits Rectangle {
         width: root.preview-w;
         height: root.preview-h;
     }
+    Rectangle {
+        x: root.wide ? root.width - root.preview-w : 0px;
+        y: root.preview-top;
+        width: root.preview-w;
+        height: root.preview-h;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        border-radius: 6px;
+    }
     info := VerticalLayout {
         x: root.info-x;
         y: root.preview-top;
@@ -223,7 +233,8 @@ export component ThemePicker inherits Rectangle {
         tiles := HorizontalLayout {
             x: 0;
             y: 0;
-            padding: 5px;
+            padding-top: 5px;
+            padding-bottom: 5px;
             spacing: root.mobile ? 10px : 16px;
             alignment: start;
             for item[i] in SetupState.themes: SetupButton {
@@ -244,6 +255,7 @@ export component ThemePicker inherits Rectangle {
                 clicked => { SetupState.choose-theme(item.kind); }
                 arrow(d) => { SetupState.choose-theme(SetupState.themes[mod(i + d + SetupState.themes.length, SetupState.themes.length)].kind); }
                 Preview {
+                    x: 0;
                     y: 3px;
                     item: item;
                     mobile: root.mobile;
@@ -252,6 +264,7 @@ export component ThemePicker inherits Rectangle {
                     height: parent.thumb-h;
                 }
                 if self.selected: Rectangle {
+                    x: 0;
                     y: 3px;
                     width: parent.thumb-w;
                     height: parent.thumb-h;
@@ -260,12 +273,13 @@ export component ThemePicker inherits Rectangle {
                     border-color: parent.ring;
                 }
                 caption := Text {
+                    x: 0;
                     y: parent.thumb-h + 9px;
                     text: item.name + (parent.selected ? " ✓" : "");
                     font-size: root.mobile ? Theme.fs-13 : Theme.fs-15;
-                    font-weight: parent.selected ? 700 : 400;
+                    font-weight: parent.selected ? 600 : 400;
                     color: Theme.text;
-                    horizontal-alignment: center;
+                    horizontal-alignment: left;
                 }
             }
         }

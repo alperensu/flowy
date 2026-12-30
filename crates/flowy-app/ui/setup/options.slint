@@ -47,6 +47,9 @@ export component PairPage inherits VerticalLayout {
         SetupButton {
             start: true;
             label: DevicesState.connect-state == 1 ? @tr("İptal") : @tr("QR kodu okut");
+            icon: DevicesState.connect-state == 1 ? @image-url("") : @image-url("../icons/monitor-smartphone.svg");
+            outline: Theme.text;
+            radius: 8px;
             row-height: 52px;
             clicked => {
                 if DevicesState.connect-state == 1 { DevicesState.cancel-connect(); }
@@ -126,6 +129,19 @@ export component PerformancePage inherits VerticalLayout {
             paper: self.selected ? Theme.text.with-alpha(0.12) : transparent;
             check: false;
             height: max(root.narrow ? 62px : 62px, row.preferred-height + 16px);
+            property <bool> below: root.narrow && name-width.preferred-width + badge-width.preferred-width + 66px > root.width;
+            name-width := Text {
+                visible: false;
+                text: name;
+                font-size: 18px * Settings.text-scale;
+                font-weight: 800;
+            }
+            badge-width := Text {
+                visible: false;
+                text: root.narrow ? @tr("Buna uygun") : @tr("Bu bilgisayara uygun");
+                font-size: 14px * Settings.text-scale;
+                font-weight: 600;
+            }
             clicked => { SetupState.choose-preset(i); }
             arrow(d) => { SetupState.choose-preset(mod(i + d + 3, 3)); }
             row := HorizontalLayout {
@@ -159,19 +175,26 @@ export component PerformancePage inherits VerticalLayout {
                         wrap: word-wrap;
                     }
                     if root.narrow: SetupNote { text: root.details[i]; narrow: true; }
+                    if SetupState.recommended == i && below: Text {
+                        text: badge-width.text;
+                        color: Theme.text;
+                        font-size: badge-width.font-size;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
                 }
                 if !root.narrow: SetupNote {
                     text: root.details[i];
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                if SetupState.recommended == i: Text {
-                    text: root.narrow ? @tr("Buna uygun") : @tr("Bu bilgisayara uygun");
+                if SetupState.recommended == i && !below: Text {
+                    text: badge-width.text;
                     color: Theme.text;
-                    font-size: 14px * Settings.text-scale;
-                    font-weight: 700;
+                    font-size: badge-width.font-size;
+                    font-weight: 600;
                     wrap: word-wrap;
-                    max-width: root.width * 0.32;
+                    max-width: root.width * 0.38;
                     vertical-alignment: center;
                 }
             }
@@ -232,6 +255,8 @@ export component PerformancePage inherits VerticalLayout {
         alignment: start;
         for answer[i] in [@tr("Evet, katıl"), @tr("Hayır")]: SetupButton {
             label: answer;
+            outline: Theme.text;
+            radius: 8px;
             selected: SetupState.consent == 1 - i;
             width: root.narrow ? (root.width - 10px) / 2 : max(120px, root.width * 0.26);
             row-height: root.narrow ? 48px : 40px;

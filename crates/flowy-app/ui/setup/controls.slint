@@ -13,6 +13,8 @@ export component SetupButton inherits Rectangle {
     in property <bool> start;
     in property <bool> align-left;
     in property <bool> font-brand;
+    in property <image> icon;
+    in property <color> outline: Theme.glass-border;
     in property <bool> scrollable: true;
     in property <bool> check: selected;
     in property <color> ink: primary || selected ? (Theme.kind == 1 ? Theme.on-accent : Theme.bg) : Theme.text;
@@ -31,7 +33,8 @@ export component SetupButton inherits Rectangle {
     public function take-focus() { keys.focus(); }
 
     min-width: 0px;
-    preferred-width: measure.preferred-width + root.pad * 2 + (root.check ? 22px : 0px);
+    property <length> icon-space: root.icon.width > 0 ? 26px : 0px;
+    preferred-width: measure.preferred-width + root.pad * 2 + root.icon-space + (root.check ? 22px : 0px);
     height: max(root.row-height, label-text.preferred-height + 14px);
     opacity: root.enabled ? 1 : 0.7;
     if root.radio: Rectangle {
@@ -68,19 +71,26 @@ export component SetupButton inherits Rectangle {
         border-radius: root.radius;
         background: root.paper;
         border-width: root.quiet || root.primary || root.selected ? 0px : 1px;
-        border-color: Theme.glass-border;
+        border-color: root.outline;
         Rectangle {
             border-radius: root.radius;
             background: touch.has-hover && root.enabled ? root.ink.with-alpha(0.08) : transparent;
         }
+        if root.icon.width > 0: Image {
+            x: label-text.x + (label-text.width - label-text.preferred-width) / 2 - root.icon-space;
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: root.ink;
+        }
         label-text := Text {
-            x: root.pad;
-            width: root.width - root.pad - root.right-pad - (root.check ? 22px : 0px);
+            x: root.pad + root.icon-space;
+            width: root.width - self.x - root.right-pad - (root.check ? 22px : 0px);
             text: root.label;
             color: root.ink;
             font-size: measure.preferred-width > self.width ? root.size * 0.85 : root.size;
             font-family: measure.font-family;
-            font-weight: root.primary || root.selected || root.quiet ? 700 : 500;
+            font-weight: root.primary || root.selected || root.quiet ? 600 : Theme.w-text;
             wrap: word-wrap;
             horizontal-alignment: root.align-left ? left : center;
             vertical-alignment: center;
@@ -109,8 +119,7 @@ export component SetupButton inherits Rectangle {
     keys := FocusScope {
         enabled: root.enabled && (!root.radio || root.selected);
         focus-on-click: false;
-        property <int> tick: SetupState.focus-tick;
-        init => { if root.start && self.enabled { self.focus(); } }
+        property <int> tick: SetupState.tab-tick;
         changed tick => { if root.start && self.enabled { self.focus(); } }
         changed has-focus => {
             if self.has-focus && root.scrollable && SetupState.keyboard {

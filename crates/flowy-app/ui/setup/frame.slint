@@ -40,15 +40,15 @@ export component SetupFrame inherits Rectangle {
         : root.page == 5 ? (Phone.active ? @tr("Bilgisayarı bağlayalım mı?") : @tr("Telefonunu bağlayalım mı?"))
         : root.page == 6 ? (Phone.active ? @tr("Telefonunda nasıl çalışsın?") : @tr("Bilgisayarında nasıl çalışsın?"))
         : root.done ? @tr("Hazırsın, sıra müzikte") : root.brand ? @tr("Merhaba, hangi dilde devam edelim?") : @tr("Flowy nasıl görünsün?");
-    property <length> band: root.page == 3 ? 140px : root.page == 4 ? 86px : root.page == 5 ? 120px : root.page == 6 ? 72px : root.done ? 284px : 0px;
-    property <length> logo-size: root.narrow ? (root.page == 3 ? 172px : root.page == 4 ? 112px : root.page == 5 ? 160px : root.page == 6 ? 98px : 300px) :
+    property <length> band: root.page == 3 ? 140px : root.page == 4 ? 86px : root.page == 5 ? 120px : root.page == 6 ? 72px : root.done ? min(232px, max(128px, root.height - 460px)) : 0px;
+    property <length> logo-size: root.narrow ? (root.page == 3 ? 172px : root.page == 4 ? 112px : root.page == 5 ? 160px : root.page == 6 ? 98px : root.band + 8px) :
         root.page == 3 ? 690px : root.page == 4 ? 620px : root.page == 5 ? 560px : root.page == 6 ? 500px : 580px;
     property <length> spread: root.narrow ? (root.page == 3 ? 12px : root.page == 4 ? 5px : root.page == 5 ? 4px : 1px) :
         root.page == 3 ? 104px : root.page == 4 ? 72px : root.page == 5 ? 40px : 16px;
     // 512 birimlik işaretin mercan yarısında kalan görünür alanı ölç.
     // Dar ekranda dalganın en yüksek yeri solda, genişte başlığın altında.
     property <length> header-end: view.y + min(view.height, languages.header-bottom) + 16px;
-    property <length> list-end: view.y + min(view.height, languages.list-bottom) + 16px;
+    property <length> list-end: view.y + min(view.height, languages.list-bottom + 16px);
     property <length> brand-size: root.narrow
         ? max(3000px, root.width * 5.6, root.list-end / 0.19)
         : max(root.width * 1.65, root.height * 2.64, (root.left + languages.list-right) / 0.42,
@@ -74,8 +74,8 @@ export component SetupFrame inherits Rectangle {
         size: root.brand-size;
         x: root.narrow ? -self.width * 0.252 : -self.width * 0.186;
         // Geniş düzende dil listesinin sol kenarı dalganın inen bölümünde.
-        property <length> rise: max(0px, root.left + languages.list-left - self.width * 0.17) * 0.5;
-        y: root.narrow ? root.list-end - self.width * 0.39 :
+        property <length> rise: max(0px, root.left + languages.list-left - self.width * 0.135) * 0.5;
+        y: root.narrow ? root.list-end - self.width * 0.38 :
             max(-self.width * 0.206, root.header-end - self.width * 0.38, root.list-end - self.width * 0.38 - self.rise);
         gap: 0px;
     }
@@ -103,6 +103,11 @@ export component SetupFrame inherits Rectangle {
         triggered => { fade.opacity = 0; self.stop(); }
     }
     keys := FocusScope {
+        // Slint odaklanan öğeyi kendiliğinden kaydırır. Adım açılırken odağı
+        // içerik dışındaki kapsayıcıda tut, ilk Tab ile seçili satıra geç.
+        property <int> entry: SetupState.focus-tick;
+        init => { self.focus(); }
+        changed entry => { self.focus(); }
         capture-key-pressed(e) => {
             if root.blocked { return reject; }
             SetupState.keyboard = true;
@@ -115,8 +120,8 @@ export component SetupFrame inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Tab || e.text == Key.Backtab {
-                if (back.focused && e.text == Key.Tab) || (root.brand && skip.focused && e.text == Key.Tab) {
-                    SetupState.focus-tick += 1;
+                if e.text == Key.Tab && (self.has-focus || back.focused || (root.brand && skip.focused)) {
+                    SetupState.tab-tick += 1;
                     return accept;
                 }
                 if next.focused && e.text == Key.Backtab && root.done {
@@ -148,7 +153,8 @@ export component SetupFrame inherits Rectangle {
             x: root.content-x;
             y: root.landscape ? max(root.top-inset, 12px) : root.top;
             width: root.content-w;
-            height: max(0px, root.height - self.y - (root.landscape ? 0px : root.bar) - root.bottom-inset);
+            height: max(0px, root.height - self.y - (root.landscape ? 0px : root.bar) - root.bottom-inset
+                - (root.brand && root.narrow && !root.landscape ? 12px : 0px));
             content-height: max(self.height, (root.brand ? languages.height : body.height) + 16px);
             content-width: self.width;
             property <int> step: root.page;
@@ -238,7 +244,6 @@ export component SetupFrame inherits Rectangle {
             label: @tr("Geç");
             width: max(58px, self.preferred-width);
             quiet: true;
-            paper: root.brand && !root.narrow ? root.ground : transparent;
             ink: root.brand && !root.narrow ? #ffe9d2 : root.ink;
             ring: self.ink;
             clicked => { SetupState.advance(true); }
@@ -247,11 +252,11 @@ export component SetupFrame inherits Rectangle {
             scrollable: false;
             x: root.landscape ? 8px : root.left - 8px;
             y: keys.nav-y;
-            label: "‹  " + @tr("Geri");
+            label: @tr("Geri");
+            icon: @image-url("../icons/chevron-left.svg");
             width: max(74px, self.preferred-width);
             enabled: !root.brand;
             quiet: true;
-            paper: root.brand && !root.narrow ? root.ground : transparent;
             ink: root.brand && !root.narrow ? #ffe9d2 : root.ink;
             ring: self.ink;
             clicked => { SetupState.back(); }
@@ -261,7 +266,7 @@ export component SetupFrame inherits Rectangle {
             y: keys.nav-y;
             width: root.wood ? 126px : 72px;
             height: 44px;
-            background: root.wood ? #33200d : root.brand && !root.narrow ? #ffd9b0 : transparent;
+            background: root.wood ? #33200d : transparent;
             border-radius: 6px;
             if !root.narrow && !root.brand: SetupMark {
                 x: 10px;
@@ -273,7 +278,7 @@ export component SetupFrame inherits Rectangle {
                 x: !root.narrow && !root.brand ? 42px : 0px;
                 width: parent.width - self.x;
                 text: root.page + " / 6";
-                font-weight: 700;
+                font-weight: 600;
                 color: root.wood ? #ffe2b0 : root.ink;
                 font-size: Theme.fs-15;
                 horizontal-alignment: center;
