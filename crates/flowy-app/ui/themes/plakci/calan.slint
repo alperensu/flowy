@@ -71,7 +71,7 @@ export component PlakciCalan inherits Rectangle {
     property <bool> zarf-var: NowState.lyrics-visible || AppState.queue-open;
     property <length> kasa-w: !root.zarf-var ? min(760px, root.genis) : root.width < 900px ? 300px : (root.genis - root.ara) * 0.565;
     // 0 söz, 1 sanatçı, 2 benzer; sıra `AppState.queue-open`dır (çekmece zarfın içinde açılır).
-    property <int> sekme: 0;
+    property <int> sekme <=> Plakci.sekme;
     property <bool> iki: root.kasa-w < 600px;
     property <length> taban: root.iki ? 44px : 0px;
     // Ad ve sanatçı satırı yazı ölçeğiyle büyür.

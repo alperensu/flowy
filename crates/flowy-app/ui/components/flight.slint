@@ -23,6 +23,7 @@ export global Flight {
     out property <duration> total: Motion.pages * 1.35;
     // Geri uçuşun beklediği kart.
     out property <string> key;
+    in-out property <bool> from-crate;
 
     // Dönüş kaydı: hangi kart, nerede, hangi rotadan hangi rotaya.
     property <image> back-art;
@@ -43,6 +44,7 @@ export global Flight {
 
     // Hareket kapalıyken ("Pil dostu" dahil) uçuş hiç başlamaz.
     public function begin(key: string, art: image, x: length, y: length, w: length, r: length) {
+        self.from-crate = false;
         self.recorded = false;
         if Animations.pages-ms == 0 || art.width == 0 || w <= 0px {
             return;

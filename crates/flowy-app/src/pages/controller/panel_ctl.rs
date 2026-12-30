@@ -35,6 +35,8 @@ struct About {
 pub(super) struct PanelState {
     /// Panel şu an açık mı (Slint `AppState.panel-open` yansıması).
     open: bool,
+    tab: i32,
+    wanted: (bool, bool),
     about_gen: u64,
     about_cache: HashMap<String, About>,
     about_order: VecDeque<String>,
@@ -48,6 +50,36 @@ pub(super) struct PanelState {
     peaks_key: String,
     /// Söz kartının dalgasını beklediği şarkı (seçim ya da kart sayfası açıkken).
     card_track: Option<Track>,
+}
+
+impl PanelState {
+    fn requests(&mut self, phone: bool, changed: bool) -> (bool, bool) {
+        let both = self.open || phone;
+        let wanted = (both || self.tab == 1, both || self.tab == 2);
+        let old = std::mem::replace(&mut self.wanted, wanted);
+        (
+            wanted.0 && (changed || !old.0),
+            wanted.1 && (changed || !old.1),
+        )
+    }
+}
+
+#[test]
+fn plakci_tabs_request_only_visible_data_on_open_and_track_change() {
+    let mut panel = PanelState::default();
+    assert_eq!(panel.requests(false, true), (false, false));
+    panel.tab = 1;
+    assert_eq!(panel.requests(false, false), (true, false));
+    assert_eq!(panel.requests(false, true), (true, false));
+    panel.tab = 2;
+    assert_eq!(panel.requests(false, false), (false, true));
+    assert_eq!(panel.requests(false, true), (false, true));
+    panel.tab = 0;
+    assert_eq!(panel.requests(false, true), (false, false));
+    assert_eq!(panel.requests(true, false), (true, true));
+    panel.open = true;
+    assert_eq!(panel.requests(false, false), (false, false));
+    assert_eq!(panel.requests(false, true), (true, true));
 }
 
 fn remember<V>(map: &mut HashMap<String, V>, order: &mut VecDeque<String>, key: String, v: V) {
@@ -90,21 +122,27 @@ impl PagesCtl {
         }
         self.panel.related_gen += 1;
         self.panel.about_gen += 1;
-        // Telefonda tam ekran Şimdi çalıyor da kartları (sanatçı, benzer) bu verilerle doldurur.
-        let open = self.ui().is_some_and(|ui| {
-            ui.global::<AppState>().get_panel_open() || ui.global::<crate::Phone>().get_now_open()
-        });
-        self.panel.open = open;
-        if open {
-            self.load_about();
-            self.load_related();
-        } else if let Some(ui) = self.ui() {
-            // Kapalı panel eski sanatçıyı göstermesin: açılınca yeniden yüklenir.
+        if let Some(ui) = self.ui() {
+            self.panel.open = ui.global::<AppState>().get_panel_open();
             let n = ui.global::<NowState>();
             n.set_about_id(SharedString::new());
             n.set_about_loading(false);
         }
+        self.load_visible_panel_data(true);
         self.request_peaks();
+    }
+
+    fn load_visible_panel_data(&mut self, changed: bool) {
+        let (about, related) = self.panel.requests(self.phone_now_open(), changed);
+        if self.now_track.is_none() {
+            return;
+        }
+        if about {
+            self.load_about();
+        }
+        if related {
+            self.load_related();
+        }
     }
 
     /// Panel açıldı ya da kapandı (Slint `changed`): kalıcı yazılır, açılınca tembel yüklenir.
@@ -114,27 +152,13 @@ impl PagesCtl {
         }
         self.panel.open = open;
         self.persist(keys::NOW_PANEL_OPEN, open);
-        if open && self.now_track.is_some() {
-            self.load_about();
-            self.load_related();
-        }
+        self.load_visible_panel_data(false);
     }
 
     /// Telefon: tam ekran Şimdi çalıyor açıldı ya da kapandı (kalıcı ayara yazılmaz). Sanatçı ve
     /// benzer şarkılar yalnız açıkken yüklenir.
-    pub(super) fn panel_phone_now(&mut self, open: bool) {
-        let panel_pref = self
-            .ui()
-            .is_some_and(|ui| ui.global::<AppState>().get_panel_open());
-        let want = open || panel_pref;
-        if self.panel.open == want {
-            return;
-        }
-        self.panel.open = want;
-        if want && self.now_track.is_some() {
-            self.load_about();
-            self.load_related();
-        }
+    pub(super) fn panel_phone_now(&mut self, _open: bool) {
+        self.load_visible_panel_data(false);
     }
 
     pub(super) fn panel_width_committed(&mut self, w: f32) {
@@ -649,6 +673,12 @@ pub(super) fn wire(ui: &crate::AppWindow) {
     });
     st.on_queue_play(|i| with_pages(|p| p.queue_play(i)));
     st.on_panel_toggled(|open| with_pages(|p| p.panel_toggled(open)));
+    ui.global::<crate::Plakci>().on_sekme_degisti(|tab| {
+        with_pages(|p| {
+            p.panel.tab = tab;
+            p.load_visible_panel_data(false);
+        })
+    });
     st.on_panel_width_committed(|w| with_pages(|p| p.panel_width_committed(w)));
     st.on_queue_clear_manual(|| with_pages(|p| p.send(AppCommand::ClearManual)));
     st.on_sidebar_width_committed(|w| {

@@ -559,6 +559,32 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
         .on_open_card(move |card| *kayit.borrow_mut() = card.id.to_string());
     s.tikla("THE BOOK, YOASOBI", false);
     assert_eq!(*acilan_plak.borrow(), "ornek11");
+    let ayar = s.ui.global::<Settings>();
+    ayar.set_motion_level(2);
+    s.otur();
+    let flight = s.ui.global::<flowy_app::Flight>();
+    let open = || {
+        s.tikla("THE BOOK, YOASOBI", false);
+        assert_eq!(flight.get_key(), "album:ornek11");
+        flight.invoke_route(Page::Home, "".into(), Page::Album, "ornek11".into(), false);
+        flight.invoke_arrived(220., 60., 250., 12.);
+        flight.invoke_finish();
+    };
+    let back = || {
+        flight.invoke_route(Page::Album, "ornek11".into(), Page::Home, "".into(), true);
+        s.otur();
+    };
+    open();
+    back();
+    assert_eq!(flight.get_phase(), 4);
+    flight.invoke_finish();
+    open();
+    s.ui.global::<Plakci>().set_sira(12);
+    back();
+    assert_eq!(flight.get_phase(), 0);
+    s.ui.global::<Plakci>().set_sira(11);
+    ayar.set_motion_level(0);
+    s.otur();
     acilan_plak.borrow_mut().clear();
     s.bas("THE BOOK, YOASOBI");
     assert_eq!(*acilan_plak.borrow(), "ornek11");
@@ -670,6 +696,17 @@ fn masaustu(s: &mut Sahne, raflar: &dyn Fn(bool) -> ModelRc<Shelf>) {
     s.liste("Gece yolu");
 
     s.cek("masa-calan", 1280, 800);
+    let tabs = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = tabs.clone();
+    s.ui.global::<Plakci>()
+        .on_sekme_degisti(move |i| seen.borrow_mut().push(i));
+    s.ui.global::<AppState>().set_panel_open(false);
+    s.ui.global::<NowState>().set_lyrics_visible(true);
+    s.otur();
+    s.bas("Sanatçı");
+    s.bas("Benzer");
+    s.bas("Sözler");
+    assert_eq!(*tabs.borrow(), [1, 2, 0]);
     for ad in [
         "Sözler",
         "Sıradakiler",
