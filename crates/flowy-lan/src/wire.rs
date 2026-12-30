@@ -635,6 +635,8 @@ pub struct EventsResponseRaw {
     pub edits: bool,
     #[serde(default)]
     pub sync_seq: Option<i64>,
+    #[serde(default)]
+    pub sync_events_seq: Option<i64>,
 }
 
 impl EventsResponseRaw {
@@ -652,6 +654,7 @@ impl EventsResponseRaw {
             control: self.control,
             edits: self.edits,
             sync_seq: self.sync_seq,
+            sync_events_seq: self.sync_events_seq,
         }
     }
 }
@@ -678,6 +681,9 @@ pub struct EventsResponse {
     /// and on older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_seq: Option<i64>,
+    /// The same for its listening history; absent unless this device may share it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_events_seq: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -694,9 +700,11 @@ pub const CAP_LIBRARY_OPS: &str = "library_ops_v1";
 pub const CAP_LIBRARY_PLAYLISTS: &str = "library_playlists_v1";
 /// Slice 3: `likes_import`.
 pub const CAP_LIBRARY_LIKES_IMPORT: &str = "library_likes_import_v1";
-/// Record sync (`POST /v2/sync`): likes, later more kinds. See `flowy_store`'s `sync`.
+/// Record sync (`POST /v2/sync`): likes and listening events, later more kinds. See `flowy_store`'s `sync`.
 pub const CAP_SYNC_RECORDS: &str = "sync_records_v1";
-pub use flowy_store::{MAX_SYNC_BODY, MAX_SYNC_RECORDS, SyncRequest, SyncResponse};
+pub use flowy_store::{
+    MAX_SYNC_BODY, MAX_SYNC_EVENTS, MAX_SYNC_RECORDS, SyncRequest, SyncResponse,
+};
 /// Header a phone sends its identity in on `hello`.
 pub const CLIENT_ID_HEADER: &str = "x-flowy-client-id";
 /// Playlists one account catalog holds at most.

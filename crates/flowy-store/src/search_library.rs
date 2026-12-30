@@ -1822,25 +1822,24 @@ mod tests {
     #[test]
     fn trimming_the_oldest_plays_is_not_a_change() {
         let s = Store::open_in_memory().unwrap();
+        // The oldest play has the newest row number (it was merged from another device).
         s.conn()
             .execute(
-                "INSERT INTO plays (seq, provider, id, json, at) VALUES (1, 'p', 'old', '{}', 1)",
-                [],
-            )
-            .unwrap();
-        s.conn()
-            .execute(
-                "INSERT INTO plays (seq, provider, id, json, at) VALUES (?1, 'p', 'x', '{}', 1)",
+                "INSERT INTO plays (seq, provider, id, json, at)
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                 SELECT i, 'p', 'x' || i, '{}', ?1 + 1 - i FROM n",
                 [crate::history::MAX_PLAYS],
             )
             .unwrap();
         let before = s.library_state().unwrap().0;
         s.record_play(&track("a", "Lodos", "Mira"), NOW).unwrap();
-        let left: i64 = s
+        let (left, oldest): (i64, i64) = s
             .conn()
-            .query_row("SELECT COUNT(*) FROM plays", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*), MIN(at) FROM plays", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .unwrap();
-        assert_eq!(left, 2, "the oldest row was trimmed");
+        assert_eq!((left, oldest), (crate::history::MAX_PLAYS, 2));
         assert_eq!(s.library_state().unwrap().0, before);
         s.remove_play(crate::history::MAX_PLAYS + 1).unwrap();
         assert_ne!(s.library_state().unwrap().0, before);

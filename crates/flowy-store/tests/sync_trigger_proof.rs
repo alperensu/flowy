@@ -19,11 +19,7 @@ const HOST: &str = "11111111-1111-4111-8111-111111111111";
 /// Yayımlanan SQL'in kendisi: kopya değil, aynı dosya.
 const TABLES: &str = include_str!("../src/sync/tables.sql");
 const LIKES: &str = include_str!("../src/sync/like_triggers.sql");
-/// Dinleme olayları (sonraki dilim): kendi sırası olan ayrı tablo; tetikleyici `uid` yazmaz.
-const EVENTS: &str = "
-CREATE TABLE sync_event(seq INTEGER PRIMARY KEY AUTOINCREMENT, stream TEXT, local_id INTEGER,
-    uid TEXT UNIQUE, at_ms INTEGER, deleted INTEGER);
-";
+const EVENTS: &str = include_str!("../src/sync/event_triggers.sql");
 const GUARD: &str = "EXISTS (SELECT 1 FROM sync_self WHERE id = 1 AND coalesce(applying, 0) = 0)";
 const KEY: &str = "NEW.provider||':'||NEW.id";
 
@@ -87,25 +83,12 @@ fn later_triggers() -> String {
             ));
         }
     }
-    for (table, stream, id, at) in [
-        ("plays", "plays", "NEW.seq", "NEW.at*1000"),
-        ("listen_events", "listens", "NEW.id", "NEW.started_at"),
-    ] {
-        sql.push_str(&format!(
-            "
-CREATE TRIGGER sync1_{stream}_insert AFTER INSERT ON {table}
-WHEN {GUARD}
-BEGIN
-    INSERT INTO sync_event(stream,local_id,uid,at_ms,deleted) VALUES('{stream}',{id},NULL,{at},0);
-END;"
-        ));
-    }
     sql
 }
 
 fn install(db: &Connection) {
     db.execute_batch(&format!(
-        "BEGIN IMMEDIATE; {TABLES} {EVENTS} {LIKES} {}
+        "BEGIN IMMEDIATE; {TABLES} {LIKES} {EVENTS} {}
          INSERT OR REPLACE INTO sync_self(id,device_uid,next_seq,clock_offset_ms,applying) VALUES(1,'test-device',1,0,0); COMMIT;",
         later_triggers()
     ))
@@ -305,7 +288,7 @@ fn startup_rollback_and_backup() {
     db.execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
         .unwrap();
     install(&db);
-    println!("{TABLES}{EVENTS}{LIKES}{}", later_triggers());
+    println!("{TABLES}{LIKES}{EVENTS}{}", later_triggers());
     db.execute_batch("DROP TRIGGER playlists_public_id_ai_v1;")
         .unwrap();
     drop(s);
@@ -389,7 +372,8 @@ fn old_edits_survive_reopen_but_deletes_leave_gaps() {
         ),
         1
     );
-    assert_eq!(number(&db, "SELECT count(*) FROM sync_event"), 6);
+    // Silinen satırların kaydı da gider; eski sürümün silmesi eşlere bildirilmez.
+    assert_eq!(number(&db, "SELECT count(*) FROM sync_event"), 2);
     assert_eq!(
         number(
             &db,
@@ -419,20 +403,6 @@ fn old_edits_survive_reopen_but_deletes_leave_gaps() {
         ),
         1
     );
-    assert_eq!(
-        number(
-            &db,
-            "SELECT count(*) FROM sync_event WHERE at_ms=1800000000000"
-        ),
-        1
-    );
-    assert_eq!(
-        number(
-            &db,
-            "SELECT count(*) FROM sync_event WHERE at_ms=1799999999997"
-        ),
-        1
-    );
     assert_eq!(number(&db, "SELECT next_seq FROM sync_self"), 4);
     // Beğen → kaldır → beğen: dıştaki INSERT OR IGNORE silinmiş kaydı da geri açar.
     s.like(&a).unwrap();
@@ -450,21 +420,20 @@ fn old_edits_survive_reopen_but_deletes_leave_gaps() {
 fn pruning_and_import_are_not_deletions() {
     let (_dir, db, s) = fixture();
     let a = track("a");
+    // En eski çalınma en son eklenendir (başka cihazdan gelmiş gibi).
     db.execute(
-        "INSERT INTO plays(provider,id,json,at) VALUES('p','old','{}',?1)",
+        "INSERT INTO plays(provider,id,json,at)
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)
+         SELECT 'p','x'||i,'{}',?1-i FROM n",
         [NOW],
     )
     .unwrap();
-    db.execute(
-        "INSERT INTO plays(seq,provider,id,json,at) VALUES(10000,'p','new','{}',?1)",
-        [NOW - 1],
-    )
-    .unwrap();
-    s.record_play(&a, NOW - 200).unwrap();
-    assert_eq!(number(&db, "SELECT max(at) FROM plays"), NOW - 1);
+    s.record_play(&a, NOW).unwrap();
+    assert_eq!(number(&db, "SELECT count(*) FROM plays"), 10000);
+    assert_eq!(number(&db, "SELECT min(at) FROM plays"), NOW - 9999);
     assert_eq!(
         number(&db, "SELECT count(*) FROM sync_event WHERE stream='plays'"),
-        3
+        10000
     );
     let mut past = listen(0);
     past.started_at_ms -= RETENTION_MS + 1;
@@ -481,7 +450,7 @@ fn pruning_and_import_are_not_deletions() {
             &db,
             "SELECT count(*) FROM sync_event WHERE stream='listens'"
         ),
-        5
+        4
     );
     assert_eq!(
         number(&db, "SELECT count(*) FROM sync_event WHERE deleted<>0"),
@@ -501,7 +470,7 @@ fn pruning_and_import_are_not_deletions() {
             &db,
             "SELECT count(*) FROM sync_event WHERE stream='listens'"
         ),
-        6
+        5
     );
     s.set(flowy_store::STATS_ENABLED_KEY, &false).unwrap();
     assert!(!s.record_listen(listen(10)).unwrap());
@@ -514,7 +483,7 @@ fn pruning_and_import_are_not_deletions() {
             &db,
             "SELECT count(*) FROM sync_event WHERE stream='listens'"
         ),
-        6
+        5
     );
 }
 
@@ -893,8 +862,8 @@ fn bulk_cost_and_backfill() {
                     row_number() OVER (ORDER BY seq), 0
                 FROM liked CROSS JOIN sync_self;
                 UPDATE sync_self SET next_seq=(SELECT count(*)+1 FROM sync_record);
-                INSERT INTO sync_event(stream,local_id,at_ms,deleted)
-                SELECT 'listens',id,started_at,0 FROM listen_events ORDER BY id;
+                INSERT INTO sync_event(stream,local_id,added,deleted)
+                SELECT 'listens',id,started_at/1000,0 FROM listen_events ORDER BY id;
                 COMMIT;",
             )
             .unwrap();
@@ -908,12 +877,12 @@ fn bulk_cost_and_backfill() {
         assert_eq!(
             number(
                 &db,
-                "SELECT count(*) FROM sync_event e JOIN listen_events l ON e.local_id=l.id AND e.at_ms=l.started_at"
+                "SELECT count(*) FROM sync_event e JOIN listen_events l ON e.local_id=l.id"
             ),
             50000
         );
         if enabled == 0 {
-            for sql in format!("{LIKES}{}", later_triggers())
+            for sql in format!("{LIKES}{EVENTS}{}", later_triggers())
                 .replace("IF NOT EXISTS ", "")
                 .split("CREATE TRIGGER ")
                 .skip(1)
@@ -960,10 +929,7 @@ fn lost_payload_after_old_clear_and_backup_residue() {
         .unwrap();
     s.clear_listen_events().unwrap();
     assert_eq!(s.listen_event_count().unwrap(), 0);
-    assert_eq!(
-        number(&db, "SELECT count(*) FROM sync_event WHERE uid IS NULL"),
-        1
-    );
+    assert_eq!(number(&db, "SELECT count(*) FROM sync_event"), 0);
     assert_eq!(
         number(
             &db,

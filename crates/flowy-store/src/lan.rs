@@ -90,6 +90,8 @@ pub struct LanDevice {
     pub allow_edit: bool,
     /// The device may sync the records that need more than `allow_edit` (`sync`).
     pub allow_sync: bool,
+    /// The owner answered whether this device shares the listening history too.
+    pub sync_asked: bool,
     /// The phone identity once the device has proved one (`None` until then).
     pub client_id: Option<String>,
 }
@@ -843,10 +845,47 @@ impl Store {
 
     /// Turns "may sync history, notes and blocks" on or off for an active device.
     pub fn lan_set_device_sync(&self, device_id: &str, allow: bool) -> anyhow::Result<bool> {
-        Ok(self.conn().execute(
-            "UPDATE lan_devices SET allow_sync = ?1 WHERE device_id = ?2 AND state = 'active'",
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let done = tx.execute(
+            "UPDATE lan_devices SET allow_sync = ?1, sync_asked = 1
+             WHERE device_id = ?2 AND state = 'active'",
             params![i64::from(allow), device_id],
-        )? > 0)
+        )? > 0;
+        if done && !allow {
+            crate::sync::drop_questions_in(&tx, device_id)?;
+        }
+        tx.commit()?;
+        Ok(done)
+    }
+
+    /// Phone: whether this computer shares the listening history with this phone, and whether the
+    /// user answered that question. Off until they said yes.
+    pub fn lan_host_history(&self, host_id: &str) -> anyhow::Result<(bool, bool)> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT allow_sync != 0, sync_asked != 0 FROM lan_hosts WHERE host_id = ?1",
+                [host_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Phone: turns sharing the listening history with this computer on or off.
+    pub fn lan_set_host_sync(&self, host_id: &str, allow: bool) -> anyhow::Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let done = tx.execute(
+            "UPDATE lan_hosts SET allow_sync = ?1, sync_asked = 1 WHERE host_id = ?2",
+            params![i64::from(allow), host_id],
+        )? > 0;
+        if done && !allow {
+            crate::sync::drop_questions_in(&tx, host_id)?;
+        }
+        tx.commit()?;
+        Ok(done)
     }
 
     /// Permissions and identity of a token holder; `None` when the device is unknown.
@@ -936,7 +975,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT device_id, label, state, created_at, last_seen_at, revoked_at, allow_control,
-                    allow_edit, client_id, allow_sync
+                    allow_edit, client_id, allow_sync, sync_asked
              FROM lan_devices ORDER BY created_at, device_id",
         )?;
         Ok(stmt
@@ -952,6 +991,7 @@ impl Store {
                     allow_edit: r.get::<_, i64>(7)? != 0,
                     client_id: r.get(8)?,
                     allow_sync: r.get::<_, i64>(9)? != 0,
+                    sync_asked: r.get::<_, i64>(10)? != 0,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -1063,6 +1103,12 @@ impl Store {
             .optional()?;
         if before.is_some_and(|id| id != h.device_id) {
             crate::sync::leave_in(&tx, &h.host_id)?;
+            // A new pairing: sharing the listening history is asked again.
+            crate::sync::drop_questions_in(&tx, &h.host_id)?;
+            tx.execute(
+                "UPDATE lan_hosts SET allow_sync = 0, sync_asked = 0 WHERE host_id = ?1",
+                [&h.host_id],
+            )?;
         }
         tx.execute(
             "INSERT INTO lan_hosts (host_id, label, address, port, fingerprint, device_id, paired_at)

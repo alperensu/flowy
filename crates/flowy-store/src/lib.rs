@@ -130,9 +130,9 @@ pub use stats::{
     YearSummary, format_local, month_name_tr, weekday_name_tr,
 };
 pub use sync::{
-    BRAKE_LIMIT, ClientRequest, ClientStep, HubOutcome, MAX_AHEAD_SECS, MAX_SYNC_BODY,
-    MAX_SYNC_RECORDS, SyncRecord, SyncRefused, SyncRejected, SyncRequest, SyncResponse, SyncSince,
-    SyncStatus,
+    BRAKE_LIMIT, ClientRequest, ClientStep, EventStatus, HubOutcome, MAX_AHEAD_SECS, MAX_SYNC_BODY,
+    MAX_SYNC_EVENTS, MAX_SYNC_RECORDS, StreamAnswer, StreamAsk, SyncEvent, SyncRecord, SyncRefused,
+    SyncRejected, SyncRequest, SyncResponse, SyncSince, SyncStatus,
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};

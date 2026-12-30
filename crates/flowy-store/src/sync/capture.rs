@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::{
     KEEP_BACKUP_SECS, KEEP_OVERWRITTEN_SECS, KINDS, Kind, MAX_TOMBSTONES, MAX_UNDO, TIDY_EVERY_SECS,
 };
-use super::{last_seq, put_row, row_in, self_in, take_seq, wall_ms};
+use super::{events, last_seq, put_row, row_in, self_in, take_seq, wall_ms};
 use crate::Store;
 
 const BACKUP_SUFFIX: &str = ".esitleme-oncesi";
@@ -83,7 +83,8 @@ fn triggers_ready(conn: &Connection) -> anyhow::Result<bool> {
     let wanted = KINDS
         .iter()
         .map(|k| k.triggers.matches("CREATE TRIGGER").count())
-        .sum::<usize>();
+        .sum::<usize>()
+        + events::TRIGGERS.matches("CREATE TRIGGER").count();
     let have: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'sync1_*'",
         [],
@@ -191,7 +192,8 @@ impl Store {
             // Sorular ve geri almalar eski sıra numaralarına bağlıdır, onlar da biter.
             tx.execute_batch(
                 "DELETE FROM sync_record; DELETE FROM sync_peer; DELETE FROM sync_self;
-                 DELETE FROM sync_pending; DELETE FROM sync_overwritten;",
+                 DELETE FROM sync_pending; DELETE FROM sync_overwritten;
+                 DELETE FROM sync_event; DELETE FROM sync_stream; DELETE FROM sync_clear;",
             )?;
             let uid = crate::lan_outbox::uuid_in(&tx)?;
             tx.execute(
@@ -206,6 +208,7 @@ impl Store {
             tx.execute_batch(k.triggers)?;
             heal_in(&tx, k, &me.uid, me.now())?;
         }
+        events::install_in(&tx, me.now())?;
         tx.commit()?;
         drop(conn);
         self.sync_release_private()?;
@@ -335,9 +338,9 @@ impl Store {
         self.sync_tidy()
     }
 
-    /// Süresi dolanları siler: yedek, geri alma kayıtları, sınırı aşan mezar taşları. Mezar taşlarında
-    /// önce burada hiç olmamış şarkılarınkiler gider: bir eş kendi yolladıklarıyla gerçek silmeleri
-    /// unutturamaz.
+    /// Süresi dolanları siler: yedek, geri alma kayıtları, sınırı aşan mezar taşları. Burada hiç
+    /// olmamış şarkılarınkiler eş başına ayrıca sınırlıdır (`MAX_FOREIGN`) ve bu sınıra sayılmaz: bir eş
+    /// ne gerçek silmeleri ne de başka bir eşin kayıtlarını unutturabilir.
     pub(super) fn sync_tidy(&self) -> anyhow::Result<()> {
         let now = wall_ms() / 1000;
         {
@@ -347,18 +350,29 @@ impl Store {
                 [now - KEEP_OVERWRITTEN_SECS],
             )?;
             let dead: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM sync_record WHERE deleted = 1",
+                "SELECT COUNT(*) FROM sync_record WHERE deleted = 1 AND by_peer IS NULL",
                 [],
                 |r| r.get(0),
             )?;
             if dead > MAX_TOMBSTONES {
                 conn.execute(
                     "DELETE FROM sync_record WHERE (kind, key) IN
-                       (SELECT kind, key FROM sync_record WHERE deleted = 1
-                        ORDER BY by_peer IS NULL, stamp LIMIT ?1)",
+                       (SELECT kind, key FROM sync_record WHERE deleted = 1 AND by_peer IS NULL
+                        ORDER BY stamp LIMIT ?1)",
                     [dead - MAX_TOMBSTONES],
                 )?;
             }
+            // Artık eşleşmemiş cihazlarınkiler birlikte sınırlıdır.
+            conn.execute(
+                "DELETE FROM sync_record WHERE (kind, key) IN
+                   (SELECT kind, key FROM sync_record
+                    WHERE by_peer IS NOT NULL
+                      AND by_peer NOT IN (SELECT host_id FROM lan_hosts)
+                      AND by_peer NOT IN (SELECT device_id FROM lan_devices WHERE state = 'active')
+                    ORDER BY stamp DESC LIMIT -1 OFFSET ?1)",
+                [MAX_TOMBSTONES],
+            )?;
+            events::tidy_in(&conn)?;
             conn.execute(
                 "DELETE FROM sync_overwritten WHERE id IN
                    (SELECT id FROM (SELECT id, row_number() OVER

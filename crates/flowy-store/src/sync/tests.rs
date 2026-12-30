@@ -7,6 +7,7 @@ use flowy_plugin_api::Track;
 use super::*;
 use crate::{LanHostRecord, LibraryOp, LocalTrackRecord, OpEnv, OpTrack, OpsRequest, RawOp, Store};
 
+mod events;
 mod regress;
 
 const HOST: &str = "11111111-1111-4111-8111-111111111111";
@@ -110,22 +111,36 @@ struct Carried {
 
 fn round(p: &Phone, hub: &Store) -> Carried {
     let mut c = Carried::default();
+    p.s.sync_events_unsure(HOST).unwrap();
     loop {
         c.steps += 1;
         assert!(c.steps < 200, "tur bitmiyor");
         let req = p.s.sync_client_request(HOST, &ENV).unwrap().unwrap();
+        if hub.sync_events_seq_for(&p.dev).is_none() {
+            assert!(no_history(&req.body), "izinsiz gitti");
+        }
         let out = ask(p, hub, &req).unwrap();
         c.up += req.body.records.len();
         c.down += out.response.records.len();
-        c.held += out.summary.deletions_held;
+        c.held += out.summary.deletions_held + out.summary.history_held;
         let step =
             p.s.sync_client_response(HOST, &req, &wire(&out.response), &ENV)
                 .unwrap();
-        c.held += step.held;
+        c.held += step.held + step.history_held;
         if !step.again {
             return c;
         }
     }
+}
+
+/// Tele yazılan istekte hiçbir dinleme ve temizleme çizgisi yok.
+fn no_history(body: &SyncRequest) -> bool {
+    let body = serde_json::to_value(body).unwrap();
+    body["streams"].as_array().is_none_or(|all| {
+        all.iter().all(|s| {
+            s["events"].as_array().is_none_or(Vec::is_empty) && s["mark"].as_i64().unwrap_or(0) == 0
+        })
+    })
 }
 
 fn likes(s: &Store) -> BTreeMap<String, i64> {
