@@ -643,8 +643,6 @@ export global NowState {
     in-out property <bool> word-timed;
     in-out property <LyricBeat> beat;
     in-out property <LyricGap> gap;
-    // Atlamada eski konumdan geçiş yapılmaz.
-    in-out property <int> lyric-jump: -1;
     pure callback lyric-slice(string, int, int) -> string;
     pure callback lyric-prefix(string, int) -> string;
     in-out property <string> offset-text: @tr("0,0 sn");

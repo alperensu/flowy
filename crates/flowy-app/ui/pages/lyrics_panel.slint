@@ -219,10 +219,10 @@ export component LyricsPanel inherits Rectangle {
                 // süreyi doğrusal doldurur).
                 property <bool> ka: self.on && !root.picking && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
                 property <color> hi: Theme.lyric-hi;
-                property <bool> on-screen: fl.visible && root.visible && !AppState.window-minimized
-                    && self.y + fl.viewport-y < fl.height && self.y + fl.viewport-y + self.height > 0px;
-                timed: self.ka && NowState.word-timed && self.on-screen;
-                dots: i == max(0, NowState.current) && !root.picking && self.on-screen
+                on-screen: fl.visible && root.visible && !AppState.window-minimized
+                    && self.y + fl.content-y < fl.height && self.y + fl.content-y + self.height > 0px;
+                timed: self.ka && NowState.word-timed;
+                dots: i == max(0, NowState.current) && !root.picking
                     && NowState.gap.end-ms > 0 && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
                 gap-space: Theme.sp-16;
                 property <float> kf: self.ka && !NowState.word-timed && !self.replace-ellipsis

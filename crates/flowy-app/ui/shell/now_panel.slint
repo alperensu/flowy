@@ -263,11 +263,11 @@ export component NowPanel inherits GlassPanel {
                             property <int> idx: root.cur + k;
                             property <bool> live: k == 0;
                             property <bool> ka: self.live && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
-                            property <bool> on-screen: root.visible && !AppState.window-minimized
-                                && lyric-card.y + fl.viewport-y < fl.height
-                                && lyric-card.y + fl.viewport-y + lyric-card.height > 0px;
-                            timed: self.ka && NowState.current >= 0 && NowState.word-timed && self.on-screen;
-                            dots: self.ka && !LyricCard.selecting && self.on-screen && NowState.gap.end-ms > 0;
+                            on-screen: root.visible && !AppState.window-minimized
+                                && lyric-card.y + fl.content-y < fl.height
+                                && lyric-card.y + fl.content-y + lyric-card.height > 0px;
+                            timed: self.ka && NowState.current >= 0 && NowState.word-timed;
+                            dots: self.ka && !LyricCard.selecting && NowState.gap.end-ms > 0;
                             gap-space: 6px;
                             property <float> kf: self.ka && !NowState.word-timed && !self.replace-ellipsis
                                 ? Karaoke.fraction(self.idx, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, self.text.character-count) : 0;

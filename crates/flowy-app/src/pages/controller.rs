@@ -6844,7 +6844,6 @@ impl PagesCtl {
             let n = ui.global::<NowState>();
             n.set_offset_text(offset_label(self.lyric_offset).into());
             n.set_offset_ready(self.lyric_offset_ready);
-            n.set_lyric_jump(lyric_seek_position(self.lyric_position, 0));
             n.set_line_times(vec_model(
                 self.lyric_lines
                     .iter()
@@ -6892,10 +6891,6 @@ impl PagesCtl {
 
     pub(crate) fn seek_lyrics(&mut self, ms: u64) {
         self.lyric_position = ms;
-        if let Some(ui) = self.ui() {
-            ui.global::<NowState>()
-                .set_lyric_jump(lyric_seek_position(ms, 0));
-        }
         if !self.game_quiet {
             self.sync_lyric_position();
         }

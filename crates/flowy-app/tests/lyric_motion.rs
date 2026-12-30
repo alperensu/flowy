@@ -30,8 +30,9 @@ impl Rig {
         let size = self.window.size();
         let mut buf = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
         self.window.request_redraw();
-        self.window
-            .draw_if_needed(|r| r.render(&mut buf, size.width as usize));
+        self.window.draw_if_needed(|r| {
+            r.render(&mut buf, size.width as usize);
+        });
         if let Some(dir) = std::env::var_os("FLOWY_SOZ_DIR").filter(|_| !name.is_empty()) {
             let dir = std::path::PathBuf::from(dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -55,26 +56,32 @@ impl Rig {
     }
 
     fn seek(&self, ms: i32) {
-        self.ui.global::<NowState>().set_lyric_jump(ms);
         self.ui.global::<AppState>().set_position_ms(ms);
         self.frame(0, "");
     }
 
     fn dot_width(&self, id: &str) -> f32 {
-        ElementHandle::find_by_element_id(&self.ui, id)
+        ElementHandle::find_by_element_id(&self.ui, &format!("KaraokeText::{id}"))
             .map(|h| h.size().width)
             .sum()
     }
 
-    // Dört kırpma bölgesinden ikincisi kelimenin dolu kısmı, üçüncüsü boş kısmı.
+    // Kelimenin dolu kısmının genişliği ve satırına göre yükselişi. Genişliği sıfır olan
+    // parça gizlidir, arama onu bulmaz.
     fn word(&self) -> (f32, f32) {
-        let parts: Vec<_> =
-            ElementHandle::find_by_element_type_name(&self.ui, "LyricPart").collect();
+        let rows: Vec<f32> = ElementHandle::find_by_element_type_name(&self.ui, "TimedRow")
+            .map(|h| h.absolute_position().y)
+            .collect();
         let mut filled = 0.0;
         let mut lift: f32 = 0.0;
-        for row in parts.chunks_exact(4) {
-            filled += row[1].size().width;
-            lift = lift.max(row[0].absolute_position().y - row[1].absolute_position().y);
+        for part in ElementHandle::find_by_element_id(&self.ui, "TimedRow::filled") {
+            filled += part.size().width;
+            let y = part.absolute_position().y;
+            lift = rows
+                .iter()
+                .map(|row| row - y)
+                .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .map_or(lift, |rise| lift.max(rise));
         }
         (filled, lift)
     }
@@ -180,6 +187,19 @@ fn lyric_motion() {
             rig.seek(1000);
             assert_eq!(rig.word(), (0.0, 0.0));
             rig.frame(0, &format!("{label}-{language}-00"));
+            // Etkin kelimenin altındaki son satır henüz söylenmedi: hiçbir harfi boyanmaz.
+            if language == "tr" {
+                let rows = ElementHandle::find_by_element_type_name(&rig.ui, "TimedRow")
+                    .map(|h| h.absolute_position().y);
+                let last = rows.fold(0.0, f32::max);
+                let sung: Vec<f32> = ElementHandle::find_by_element_id(&rig.ui, "TimedRow::sung")
+                    .map(|h| h.absolute_position().y)
+                    .collect();
+                assert!(
+                    !sung.is_empty() && sung.iter().all(|y| *y < last),
+                    "{label}"
+                );
+            }
             rig.seek(1500);
             let (middle, rise) = rig.word();
             assert!(middle > 0.0 && rise > 0.0);
