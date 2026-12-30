@@ -101,6 +101,36 @@ fn rig(n: usize) -> Rig {
 }
 
 #[test]
+fn android_back_closes_setup_overlays_before_moving_to_the_previous_step() {
+    let r = rig(1);
+    let setup = r.ui.global::<crate::SetupState>();
+    setup.set_active(true);
+    setup.set_step(2);
+    let weak = r.ui.as_weak();
+    setup.on_back(move || {
+        let ui = weak.unwrap();
+        let setup = ui.global::<crate::SetupState>();
+        setup.set_step(setup.get_step() - 1);
+    });
+    let back = || {
+        event(&r, WindowEvent::KeyPressed { text: slint::platform::Key::Back.into() });
+        event(&r, WindowEvent::KeyReleased { text: slint::platform::Key::Back.into() });
+        r.settle();
+    };
+    let picker = r.ui.global::<crate::PlaylistPicker>();
+    picker.set_open(true);
+    r.settle();
+    back();
+    assert!(!picker.get_open());
+    assert_eq!(setup.get_step(), 2);
+    back();
+    assert_eq!(setup.get_step(), 1);
+    back();
+    assert!(setup.get_active());
+    assert_eq!(setup.get_step(), 1);
+}
+
+#[test]
 fn a_short_pull_springs_back_and_a_long_one_opens_the_search() {
     pull_opens(200);
 }

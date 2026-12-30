@@ -337,7 +337,15 @@ export component AppWindow inherits Window {
                 }
                 return reject;
             }
+            if SetupState.active && e.text == Key.Back && root.kb-open > 0px {
+                root.restore-focus();
+                return accept;
+            }
             if SetupState.active && !root.any-modal {
+                if e.text == Key.Back && SetupState.step > 1 {
+                    if !e.repeat { SetupState.back(); }
+                    return accept;
+                }
                 return reject;
             }
             // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
