@@ -351,7 +351,7 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     );
     let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
     assert!(groups.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı");
-    assert_eq!(&groups[11..], [3, 3, 3, 3, 3, 4, 4]);
+    assert_eq!(&groups[11..], [3, 3, 3, 4, 4, 4, 4]);
     // Yalnız Puan ver ve Etiketler alt menü açar; eylem numaraları ana menüyle çakışmaz.
     assert!(items[11].submenu && !items[12].submenu && items[13].submenu);
     assert_eq!(subs[11][0].action, RATE_BASE + 1);
