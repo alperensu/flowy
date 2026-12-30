@@ -170,6 +170,10 @@ pub struct SyncReport {
     pub broke_off: bool,
     /// The round was cut because it got too long; it goes on at once with the next one.
     pub more: bool,
+    /// With `more`: the last steps moved nothing in either direction. The next round waits.
+    pub stalled: bool,
+    /// Listening events that were put into requests.
+    pub events_sent: usize,
 }
 
 /// Steps of one round at most: the host lock is free again after that ([`SyncReport::more`]).
@@ -177,6 +181,8 @@ const MAX_SYNC_STEPS: usize = 2000;
 /// The likes are done and only listening events are left: a first transfer of years of history
 /// takes several rounds, so a refresh of the catalog or an edit never waits for all of it.
 const MAX_EVENT_STEPS: usize = 25;
+/// Steps in a row that carry nothing. A computer that keeps promising more is asked again later.
+const MAX_IDLE_STEPS: usize = 20;
 
 /// Written into the capabilities of a computer that has no `/v2` at all (updated back to an old
 /// version): not empty, so it is told apart from "never asked".
@@ -1255,7 +1261,8 @@ impl LanReceiver {
         };
         let client = self.client(host_id)?;
         let mut left = false;
-        let mut event_steps = 0;
+        let (mut event_steps, mut idle) = (0, 0);
+        self.store.sync_events_unsure(host_id).map_err(other)?;
         for _ in 0..MAX_SYNC_STEPS {
             let Some(req) = self
                 .store
@@ -1266,6 +1273,8 @@ impl LanReceiver {
             };
             report.changed |= req.changed;
             report.held += req.held;
+            let events: usize = req.body.streams.iter().map(|s| s.events.len()).sum();
+            report.events_sent += events;
             let resp = match client.post_sync(&req.body) {
                 Ok(r) => r,
                 Err(LanError::NotFound) => {
@@ -1295,6 +1304,13 @@ impl LanReceiver {
             report.history_held += step.history_held;
             if !step.again {
                 return Ok(());
+            }
+            let moved = events + req.body.records.len() + resp.records.len() > 0
+                || resp.streams.iter().any(|s| !s.events.is_empty());
+            idle = if moved { 0 } else { idle + 1 };
+            if idle >= MAX_IDLE_STEPS {
+                report.stalled = true;
+                break;
             }
             if step.only_events {
                 event_steps += 1;

@@ -6290,6 +6290,27 @@ mod record_sync {
         }
     }
 
+    /// The computer said no while nobody told the phone: nothing is put on the wire.
+    #[test]
+    fn no_listening_event_is_sent_before_the_yes_of_the_computer() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        let t = unix_now();
+        fx.recv_store.record_play(&song(1), t - 10).unwrap();
+        assert!(fx.recv_store.lan_set_host_sync(hid, true).unwrap());
+        assert_eq!(fx.receiver.sync_round(hid).unwrap().events_sent, 0);
+        fx.host.set_device_sync(&rec.device_id, true).unwrap();
+        assert_eq!(fx.receiver.sync_round(hid).unwrap().events_sent, 1);
+        fx.host.set_device_sync(&rec.device_id, false).unwrap();
+        fx.recv_store.record_play(&song(2), t - 5).unwrap();
+        assert_eq!(fx.receiver.sync_round(hid).unwrap().events_sent, 0);
+        fx.host.set_device_sync(&rec.device_id, true).unwrap();
+        assert_eq!(fx.receiver.sync_round(hid).unwrap().events_sent, 1);
+        assert_eq!(plays(&fx.host_store), 2);
+    }
+
     /// The narrower permission (likes) stays: only the history stops, and the answer that was on
     /// its way with it never arrives.
     #[test]

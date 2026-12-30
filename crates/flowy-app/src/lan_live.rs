@@ -802,7 +802,7 @@ fn sync_tick(
             if rep.broke_off || rep.more {
                 // Yapılanlar aşağıda gösterilir; kalanı sonra (yarıda kaldıysa) ya da hemen sürer.
                 SYNC_WANTED.store(true, Ordering::SeqCst);
-                if rep.broke_off {
+                if rep.broke_off || rep.stalled {
                     *retry_at = Some(Instant::now() + SYNC_RETRY);
                 } else {
                     kick();
@@ -1223,6 +1223,11 @@ fn poll_until_broken(
                 .sync_events_behind(&ctx.host_id, seq)
         }) {
             want_sync();
+        }
+        if resp.sync_events_seq.is_none()
+            && let Err(e) = ctx.service.receiver().store().sync_events_off(&ctx.host_id)
+        {
+            crate::warn(format!("geçmiş izni yazılamadı: {e:#}"));
         }
         if resp.edits != edits || stuck {
             edits = resp.edits;
