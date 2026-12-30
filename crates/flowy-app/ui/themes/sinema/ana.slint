@@ -110,7 +110,10 @@ export component Ad inherits Rectangle {
     olcu := Olcu { text: root.text; font-size: root.font; }
     Text {
         x: 0;
+        y: 0;
         width: 100%;
+        height: 100%;
+        vertical-alignment: top;
         text: root.text;
         color: Theme.text;
         font-family: Theme.font-display;
