@@ -751,6 +751,9 @@ pub fn run(paths: AndroidPaths) {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
+    if !store_error {
+        crate::setup::install(&ui, &store, &store_tx);
+    }
     if let Some(dir) = dirs.db.parent() {
         with_pages(|p| p.set_data_dir(dir.to_path_buf()));
     }

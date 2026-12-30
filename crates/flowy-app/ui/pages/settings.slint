@@ -1,3 +1,4 @@
+import { SetupState } from "../setup/state.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
@@ -1011,11 +1012,21 @@ export component SettingsPage inherits Rectangle {
                         sid: "theme-kind";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema düzeni");
-                        hint: @tr("Önizleme: yerleşim, renkler ve yazı tipi birlikte değişir.");
-                        for item[i] in [@tr("Klasik"), @tr("Plakçı"), @tr("Sinema"), @tr("Hi-Fi"), @tr("Afiş"), @tr("Jöle")]: Chip {
-                            text: item;
-                            selected: Theme.kind == i;
-                            clicked => { SettingsState.select-theme(i); }
+                        hint: @tr("Yerleşim, renkler ve yazı tipi birlikte değişir.");
+                        for item in SetupState.themes: Chip {
+                            text: item.name;
+                            selected: Theme.kind == item.kind;
+                            clicked => { SettingsState.select-theme(item.kind); }
+                        }
+                    }
+                    if SettingsState.theme-picker && SettingsState.shown("setup", 0): Row {
+                        sid: "setup";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("İlk kurulum");
+                        PillButton {
+                            text: @tr("Kurulumu yeniden aç");
+                            enabled: !SetupState.waiting;
+                            clicked => { SetupState.reopen(); }
                         }
                     }
                     if SettingsState.shown("theme-mode", 0): Row {
@@ -2292,7 +2303,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "counter";
                         eyebrow: root.eyebrow(6);
                         label: @tr("Flowy dinlenme sayacına katkıda bulun");
-                        hint: @tr("Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz.");
+                        hint: @tr("Katılırsan sanatçı ve varsa şarkı kimliği gönderilir. Hesabın gönderilmez. IP adresin hız sınırı için kullanılır, sayaç veritabanına yazılmaz. Yanıt vermezsen kapalı kalır.");
                         Toggle {
                             label: @tr("Flowy dinlenme sayacına katkıda bulun");
                             on: SettingsState.counter;

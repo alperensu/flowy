@@ -34,7 +34,7 @@ component BarTip inherits Rectangle {
     ]
 }
 
-component BarButton inherits Rectangle {
+export component BarButton inherits Rectangle {
     // 0 küçült, 1 büyüt/geri al, 2 kapat, 3 geri, 4 ileri.
     in property <int> kind;
     // Kapalıyken soluk çizilir, yer tutar ama tıklanmaz.
@@ -67,7 +67,9 @@ component BarButton inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
-    property <color> ink: root.kind == 2 && root.hot ? #ffffff : (root.hot ? Theme.text : Theme.text-2);
+    in property <color> idle-ink: Theme.text-2;
+    in property <color> hover-ink: Theme.text;
+    property <color> ink: root.kind == 2 && root.hot ? #ffffff : (root.hot ? root.hover-ink : root.idle-ink);
     property <length> stroke: 1.1px;
 
     // Küçült: yatay çizgi.

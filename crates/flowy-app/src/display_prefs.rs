@@ -76,7 +76,7 @@ impl ThemeChoices {
     }
 
     fn active_kind(self) -> i32 {
-        if cfg!(feature = "theme-preview") {
+        if self.kind == 1 || cfg!(feature = "theme-preview") {
             self.kind
         } else {
             0
@@ -390,7 +390,6 @@ impl DisplayPrefs {
         refresh_light(ui);
     }
 
-    #[cfg(feature = "theme-preview")]
     pub(crate) fn switch(ui: &AppWindow, kind: i32) -> Self {
         let mut prefs = Self::from_ui(ui);
         prefs.choices.kind = kind;

@@ -1,0 +1,173 @@
+import { Theme, Motion, Settings, Animations } from "../theme.slint";
+import { SetupState } from "state.slint";
+
+export component SetupButton inherits Rectangle {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> selected;
+    in property <bool> radio;
+    in property <bool> checkbox;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> quiet;
+    in property <bool> start;
+    in property <bool> align-left;
+    in property <bool> font-brand;
+    in property <image> icon;
+    in property <color> outline: Theme.glass-border;
+    in property <bool> scrollable: true;
+    in property <bool> check: selected;
+    in property <color> ink: primary || selected ? (Theme.kind == 1 ? Theme.on-accent : Theme.bg) : Theme.text;
+    in property <brush> paper: primary || selected ? (Theme.kind == 1 ? Theme.accent : Theme.text) : transparent;
+    in property <color> ring: Theme.kind == 1 && !Theme.light ? Theme.accent : Theme.text;
+    in property <length> radius: Theme.kind == 1 && !primary ? 4px : 8px;
+    in property <length> size: Theme.fs-15;
+    in property <length> pad: 12px;
+    in property <length> right-pad: root.pad;
+    in property <length> edge: primary ? Theme.edge-h : 0px;
+    in property <length> row-height: 44px;
+    out property <bool> focused: keys.has-focus;
+    out property <bool> pressed: touch.pressed;
+    callback clicked();
+    callback arrow(int);
+    public function take-focus() { keys.focus(); }
+
+    min-width: 0px;
+    property <length> icon-space: root.icon.width > 0 ? 26px : 0px;
+    preferred-width: measure.preferred-width + root.pad * 2 + root.icon-space + (root.check ? 22px : 0px);
+    height: max(root.row-height, label-text.preferred-height + 14px);
+    opacity: root.enabled ? 1 : 0.7;
+    if root.radio: Rectangle {
+        accessible-role: radio-button;
+        accessible-label: root.label == "" ? root.description : root.label;
+        accessible-description: root.label == "" ? "" : root.description;
+        accessible-enabled: root.enabled;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        accessible-action-default => { if root.enabled { root.clicked(); } }
+    }
+    if root.checkbox: Rectangle {
+        accessible-role: AccessibleRole.checkbox;
+        accessible-label: root.label == "" ? root.description : root.label;
+        accessible-description: root.label == "" ? "" : root.description;
+        accessible-enabled: root.enabled;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        accessible-action-default => { if root.enabled { root.clicked(); } }
+    }
+    if !root.radio && !root.checkbox: Rectangle {
+        accessible-role: button;
+        accessible-label: root.label == "" ? root.description : root.label;
+        accessible-description: root.label == "" ? "" : root.description;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { if root.enabled { root.clicked(); } }
+    }
+    background: root.edge > 0px ? (root.ink == #33200d ? #8a5f0c : #160c03) : transparent;
+    border-radius: root.radius;
+
+    Rectangle {
+        y: touch.pressed ? root.edge : 0px;
+        height: root.height - root.edge;
+        border-radius: root.radius;
+        background: root.paper;
+        border-width: root.quiet || root.primary || root.selected ? 0px : 1px;
+        border-color: root.outline;
+        Rectangle {
+            border-radius: root.radius;
+            background: touch.has-hover && root.enabled ? root.ink.with-alpha(0.08) : transparent;
+        }
+        if root.icon.width > 0: Image {
+            x: label-text.x + (label-text.width - label-text.preferred-width) / 2 - root.icon-space;
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: root.ink;
+        }
+        label-text := Text {
+            x: root.pad + root.icon-space;
+            width: root.width - self.x - root.right-pad - (root.check ? 22px : 0px);
+            text: root.label;
+            color: root.ink;
+            font-size: measure.preferred-width > self.width ? root.size * 0.85 : root.size;
+            font-family: measure.font-family;
+            font-weight: root.primary || root.selected || root.quiet ? 600 : Theme.w-text;
+            wrap: word-wrap;
+            horizontal-alignment: root.align-left ? left : center;
+            vertical-alignment: center;
+        }
+        measure := Text {
+            visible: false;
+            text: root.label;
+            font-size: root.size;
+            font-family: root.font-brand && !Settings.japanese-font ? "Segoe UI Variable Text" : Theme.font-text;
+            font-weight: label-text.font-weight;
+        }
+        if root.check: Image {
+            x: root.width - root.pad - 18px;
+            width: 18px;
+            height: 18px;
+            source: @image-url("../icons/check.svg");
+            colorize: root.ink;
+        }
+    }
+    @children
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { SetupState.keyboard = false; root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled && (!root.radio || root.selected);
+        focus-on-click: false;
+        property <int> tick: SetupState.tab-tick;
+        changed tick => { if root.start && self.enabled { self.focus(); } }
+        changed has-focus => {
+            if self.has-focus && root.scrollable && SetupState.keyboard {
+                SetupState.focus-y = root.absolute-position.y;
+                SetupState.focus-height = root.height;
+                SetupState.reveal-tick += 1;
+            }
+        }
+        key-pressed(e) => {
+            if e.text == " " && !e.repeat { root.clicked(); return accept; }
+            if root.radio && !e.modifiers.alt {
+                if e.text == Key.UpArrow || e.text == Key.LeftArrow { root.arrow(-1); return accept; }
+                if e.text == Key.DownArrow || e.text == Key.RightArrow { root.arrow(1); return accept; }
+            }
+            return reject;
+        }
+    }
+    if keys.has-focus && SetupState.keyboard: Rectangle {
+        border-radius: root.radius;
+        border-width: 3px;
+        border-color: root.selected || root.primary ? root.ink : root.ring;
+    }
+}
+
+export component SetupTitle inherits Text {
+    vertical-stretch: 0;
+    in property <bool> narrow;
+    in property <bool> final-step: SetupState.step == 7;
+    font-family: Theme.font-heading;
+    font-weight: Theme.w-display;
+    color: Theme.text;
+    font-size: (root.narrow ? (root.final-step ? 32px : 28px) : root.final-step ? 50px : 40px) * Settings.text-scale;
+    wrap: word-wrap;
+    min-width: 0px;
+    accessible-role: text;
+    accessible-label: root.final-step ? root.text : @tr("Adım {0} / 6, {1}", SetupState.step, root.text);
+}
+
+export component SetupNote inherits Text {
+    vertical-stretch: 0;
+    in property <bool> narrow;
+    color: Theme.text-2;
+    font-size: root.narrow ? Theme.fs-15 : Theme.fs-17;
+    wrap: word-wrap;
+    min-width: 0px;
+}
+
+export component SetupLine inherits Rectangle {
+    height: 1px;
+    background: Theme.glass-border;
+}
