@@ -9,7 +9,14 @@ use windows::Win32::System::Registry::{
 use windows::core::w;
 
 const RUN: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: windows::core::PCWSTR = w!("Flowy");
+/// Deneme derlemesi kurulu Flowy'nin başlangıç girdisini okumaz, yazmaz, silmez.
+const TRIAL: bool = option_env!("FLOWY_DENEME").is_some();
+const NAME: windows::core::PCWSTR = if TRIAL {
+    w!("Flowy Deneme")
+} else {
+    w!("Flowy")
+};
+const EXE: &str = if TRIAL { "flowy-deneme.exe" } else { "flowy.exe" };
 
 fn command() -> std::io::Result<Vec<u16>> {
     let path = std::env::current_exe()?;
