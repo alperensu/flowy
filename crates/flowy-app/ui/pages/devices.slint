@@ -25,6 +25,24 @@ export struct PublishRow {
     on: bool,
 }
 
+// Beğeni eşitlemesi: durum satırı, yanıt bekleyen sorular (boşsa gösterilmez), şarkıları.
+export struct SyncRow {
+    peer: string,
+    line: string,
+    warn: bool,
+    ghosts: string,
+    // Gösterilen kümelerin kimlikleri: yanıtla geri verilir.
+    ghosts-id: string,
+    ghost-songs: string,
+    ghost-open: bool,
+    brake: string,
+    brake-id: string,
+    brake-songs: string,
+    brake-open: bool,
+    undo: string,
+    undo-id: string,
+}
+
 // Eşleşmiş cihaz (bu bilgisayarı kullanabilen).
 export struct DeviceRow {
     id: string,
@@ -42,6 +60,7 @@ export struct DeviceRow {
     playing: bool,
     // Bu cihaza komut gönderilebilir (bağlı, çalıyor ve cihaz kabul ediyor).
     can-send: bool,
+    sync: SyncRow,
 }
 
 // Telefon düzenleme geçmişi ve silinen liste yedekleri (id: yedek kimliği, 0 = yedeksiz satır).
@@ -86,6 +105,7 @@ export struct HostRow {
     // ("3 değişiklik … için bekliyor"); yoksa boş. `discard-confirm`: silme onayı açık.
     stranded: string,
     discard-confirm: bool,
+    sync: SyncRow,
 }
 
 export global DevicesState {
@@ -197,6 +217,9 @@ export global DevicesState {
     // Telefonda kamerayla eşleşme karekodunu okutur (Android).
     callback scan-qr();
     callback refresh-host(int);
+    // 0 bilgisayara ekle, 1 telefondan kaldır, 2 listeyi aç/kapat, 3 silmeleri uygula,
+    // 4 beğenileri koru, 5 son silinenleri geri al.
+    callback sync-act(string, int, string);
     callback ask-discard(int);
     callback confirm-discard(int);
     callback cancel-discard();
@@ -584,6 +607,107 @@ component RemoteBar inherits VerticalLayout {
     }
 }
 
+// Bir eşitleme sorusunun şarkıları: "Listeyi gör" düğmesi ve açılan liste.
+component SyncSongs inherits VerticalLayout {
+    in property <string> songs;
+    in property <bool> open;
+    callback toggle();
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: start;
+        PillButton {
+            text: root.open ? @tr("Listeyi gizle") : @tr("Listeyi gör");
+            clicked => { root.toggle(); }
+        }
+    }
+    if root.open: Flickable {
+        height: min(list.preferred-height, 220px);
+        content-height: list.preferred-height;
+        list := Text {
+            width: parent.width;
+            text: root.songs;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Beğeni eşitlemesinin bir eşle durumu ve yanıt bekleyen soruları.
+component SyncPanel inherits VerticalLayout {
+    in property <SyncRow> s;
+    spacing: 6px;
+    if root.s.line != "": Text {
+        text: root.s.line;
+        font-size: Theme.fs-12;
+        color: root.s.warn ? #e6b980 : Theme.text-2;
+        wrap: word-wrap;
+    }
+    if root.s.ghosts != "": Text {
+        text: root.s.ghosts;
+        font-size: Theme.fs-12;
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if root.s.ghosts != "": HorizontalLayout {
+        alignment: start;
+        // Alt alta: telefonda iki uzun düğme yan yana sığmaz.
+        VerticalLayout {
+            spacing: 6px;
+            PillButton {
+                text: @tr("Bilgisayara ekle");
+                primary: true;
+                clicked => { DevicesState.sync-act(root.s.peer, 0, root.s.ghosts-id); }
+            }
+            PillButton {
+                text: @tr("Telefondan kaldır");
+                clicked => { DevicesState.sync-act(root.s.peer, 1, root.s.ghosts-id); }
+            }
+        }
+    }
+    if root.s.ghost-songs != "": SyncSongs {
+        songs: root.s.ghost-songs;
+        open: root.s.ghost-open;
+        toggle => { DevicesState.sync-act(root.s.peer, 2, ""); }
+    }
+    if root.s.brake != "": Text {
+        text: root.s.brake;
+        font-size: Theme.fs-12;
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if root.s.brake != "": HorizontalLayout {
+        alignment: start;
+        // Alt alta: telefonda iki uzun düğme yan yana sığmaz.
+        VerticalLayout {
+            spacing: 6px;
+            PillButton {
+                text: @tr("Burada da kaldır");
+                clicked => { DevicesState.sync-act(root.s.peer, 3, root.s.brake-id); }
+            }
+            PillButton {
+                text: @tr("Beğenileri koru");
+                primary: true;
+                clicked => { DevicesState.sync-act(root.s.peer, 4, root.s.brake-id); }
+            }
+        }
+    }
+    if root.s.brake-songs != "": SyncSongs {
+        songs: root.s.brake-songs;
+        open: root.s.brake-open;
+        toggle => { DevicesState.sync-act(root.s.peer, 6, ""); }
+    }
+    if root.s.undo != "": HorizontalLayout {
+        alignment: start;
+        PillButton {
+            text: root.s.undo;
+            clicked => { DevicesState.sync-act(root.s.peer, 5, root.s.undo-id); }
+        }
+    }
+}
+
 // Eşleşmiş cihaz satırı.
 component DeviceCard inherits Rectangle {
     in property <DeviceRow> d;
@@ -632,6 +756,7 @@ component DeviceCard inherits Rectangle {
             controls: root.d.can-send;
             op(o) => { DevicesState.device-op(root.index, o); }
         }
+        SyncPanel { s: root.d.sync; }
         if !root.d.confirm: HorizontalLayout {
             spacing: Theme.sp-12;
             Text {
@@ -750,6 +875,7 @@ component HostCard inherits Rectangle {
             controls: root.h.can-control;
             op(o) => { DevicesState.host-op(root.index, o); }
         }
+        SyncPanel { s: root.h.sync; }
         if root.h.confirm: Text {
             text: @tr("Bu bilgisayarla bağlantı kaldırılsın mı? Aynadaki liste ve bu bilgisayara indirdiğin çevrimdışı kopyalar silinir.");
             font-size: Theme.fs-12;

@@ -261,6 +261,15 @@ pub enum AppCommand {
     /// read them again, apply them to the engine and tell the UI.
     ReloadAudioSettings,
     SetOutputDevice(Option<String>),
+    /// A correction belongs to the current output, independently of the ten-band EQ.
+    SelectHeadphoneProfile(flowy_audio::HeadphoneProfile),
+    /// A file picker can finish after the output changes. Apply only to the original output.
+    ImportHeadphoneEq {
+        device: String,
+        text: String,
+    },
+    SetHeadphoneEqEnabled(bool),
+    RemoveHeadphoneProfile,
     /// Asks for a `CoreEvent::AudioSettings` with the current values (send once at startup).
     RequestAudioSettings,
     /// Sets the shuffle mode (off, shuffle, smart shuffle). Smart shuffle works in any queue
@@ -566,6 +575,8 @@ pub enum ChordsState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioSettings {
     pub eq: EqSettings,
+    pub headphone: flowy_audio::HeadphoneEqSettings,
+    pub headphone_device: String,
     pub skip_silence: bool,
     pub sleep_fade_secs: u32,
     pub eq_per_device: bool,
@@ -586,6 +597,8 @@ impl Default for AudioSettings {
     fn default() -> Self {
         AudioSettings {
             eq: EqSettings::default(),
+            headphone: flowy_audio::HeadphoneEqSettings::default(),
+            headphone_device: crate::device_key(None),
             skip_silence: false,
             sleep_fade_secs: crate::sleep::SLEEP_FADE_DEFAULT_SECS,
             eq_per_device: false,

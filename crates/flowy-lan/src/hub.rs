@@ -32,6 +32,9 @@ pub(crate) const POLLS_PER_MIN: usize = 300;
 pub(crate) const PRESENCE_PER_MIN: usize = 120;
 pub(crate) const OPS_BATCHES_PER_MIN: usize = 30;
 pub(crate) const OPS_PER_MIN: usize = 300;
+/// Record sync steps: a first merge of a full library (50,000 likes) with long names is some
+/// hundreds of them, one right after the other.
+pub(crate) const SYNCS_PER_MIN: usize = 1200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RateKind {
@@ -42,6 +45,8 @@ pub(crate) enum RateKind {
     LibraryOpsBatch,
     /// Ops inside those requests (weight = op count).
     LibraryOpsCount,
+    /// `POST /v2/sync` requests.
+    Sync,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -922,6 +927,7 @@ impl LiveHub {
         let (limit, span) = match kind {
             RateKind::LibraryOpsBatch => (OPS_BATCHES_PER_MIN, Duration::from_secs(60)),
             RateKind::LibraryOpsCount => (OPS_PER_MIN, Duration::from_secs(60)),
+            RateKind::Sync => (SYNCS_PER_MIN, Duration::from_secs(60)),
             RateKind::Command => (COMMANDS_PER_SEC, Duration::from_secs(1)),
             RateKind::Poll => (POLLS_PER_MIN, Duration::from_secs(60)),
             RateKind::Presence => (PRESENCE_PER_MIN, Duration::from_secs(60)),

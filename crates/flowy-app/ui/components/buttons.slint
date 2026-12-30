@@ -428,6 +428,7 @@ export component PlayButton inherits Rectangle {
 // Metinli hap düğme (ayarlar, iletişim kutuları).
 export component PillButton inherits Rectangle {
     in property <string> text;
+    in property <bool> multiline: false;
     in property <bool> primary: false;
     in property <bool> enabled: true;
     // Telefon onay sayfasında yıkıcı eylem (kırmızı zemin); masaüstü hep false.
@@ -435,8 +436,8 @@ export component PillButton inherits Rectangle {
     out property <bool> pressed: ta.pressed;
     callback clicked;
 
-    height: Phone.active ? 44px : 32px;
-    min-width: label.preferred-width + 32px;
+    height: max(Phone.active ? 44px : 32px, root.multiline ? label.preferred-height + Theme.sp-16 : 0px);
+    min-width: root.multiline ? 0px : label.preferred-width + 32px;
     border-radius: Theme.button-radius(self.height);
     background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.button-pressed : (ta.has-hover ? Theme.button-hover : Theme.button-idle));
     border-width: root.primary ? 0px : Theme.border-w;
@@ -459,6 +460,9 @@ export component PillButton inherits Rectangle {
 
     label := Text {
         text: root.text;
+        width: root.multiline ? root.width - 2 * Theme.sp-16 : self.preferred-width;
+        wrap: root.multiline ? word-wrap : no-wrap;
+        horizontal-alignment: root.multiline ? center : left;
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
         font-weight: Theme.w-strong;
@@ -472,11 +476,12 @@ export component PillButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    KeyFocus {
+    key := KeyFocus {
         enabled: root.enabled;
         radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
+    public function take-focus() { key.focus(); }
 }
 
 // Akıllı karıştırma etiketi: parıltı simgesi (yazı tipine bağlı bir glif değil) ve metin.

@@ -16,6 +16,7 @@ use crate::eq::{EqParams, Equalizer};
 use crate::fade::VolumeFade;
 use crate::mixer::{MixResult, Mixer, SourceFailure};
 use crate::output::{Output, Taps};
+use crate::parametric::{FixedProfile, ParametricEq};
 use crate::range_reader::{RangeReader, shared_client};
 use crate::spectrum::SpectrumShared;
 use crate::stretch::Tune;
@@ -143,6 +144,9 @@ pub enum PlayerCommand {
     SetSpectrum(bool),
     /// Equalizer curve; flat means bypass. Changes are smoothed.
     SetEqualizer(EqParams),
+    /// Headphone parametric equalizer stage before the 10-band equalizer; `None` bypasses.
+    /// Changes crossfade smoothly without disturbing the 10-band setting.
+    SetHeadphoneEq(Option<FixedProfile>),
     /// "Şarkı başındaki sessizliği atla": cuts the silence at the very start of a track
     /// (≥1.5 s, at most 10 s; peak ≤ −70 dBFS and RMS ≤ −80 dBFS). Nothing after the first
     /// audible moment is touched, so durations and track ends stay as reported.
@@ -458,6 +462,7 @@ struct Engine {
     normalize: bool,
     skip_silence: bool,
     eq: Equalizer,
+    headphone: ParametricEq,
     crossfeed: Crossfeed,
     effects: Effects,
     /// Speed and pitch of the current track (each source stretches for itself, see [`Tuned`]).
@@ -531,6 +536,7 @@ impl Engine {
         let (prime_tx, prime_rx) = unbounded();
         let mixer = Mixer::new(rate, ch);
         let eq = Equalizer::new(rate, ch);
+        let headphone = ParametricEq::new(rate, ch);
         let crossfeed = Crossfeed::new(rate, ch);
         let effects = Effects::new(rate, ch);
         Engine {
@@ -563,6 +569,7 @@ impl Engine {
             normalize: false,
             skip_silence: false,
             eq,
+            headphone,
             crossfeed,
             effects,
             tune: Tune::default(),
@@ -748,6 +755,7 @@ impl Engine {
             o.flush();
         }
         self.eq.reset();
+        self.headphone.reset();
         self.crossfeed.reset();
         self.effects.reset();
         // The stretcher leaves the path at a flush when nothing asks for it any more.
@@ -1079,6 +1087,7 @@ impl Engine {
                 self.store_volume();
             }
             PlayerCommand::SetEqualizer(p) => self.eq.set_params(p),
+            PlayerCommand::SetHeadphoneEq(p) => self.headphone.set_profile(p),
             PlayerCommand::SetTune {
                 speed,
                 pitch_semitones,
@@ -1395,6 +1404,7 @@ impl Engine {
                 self.buf = Vec::with_capacity(MIX_FRAMES * ch);
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
+                self.headphone.set_format(rate, ch);
                 self.crossfeed.set_format(rate, ch);
                 self.effects.set_format(rate, ch);
                 self.loop_wraps.clear();
@@ -1555,6 +1565,7 @@ impl Engine {
         let data = &mut self.buf[..res.samples];
         self.crossfeed.process(data);
         self.effects.process(data);
+        self.headphone.process(data);
         self.eq.process(data);
         // A controller-side Load can follow TrackEnded even with no mixer successor.
         // Fade within the final frames, keeping the end boundary and sleep timer intact.
@@ -1793,6 +1804,12 @@ mod test_common;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn headphone_command_payload_is_copy() {
+        fn assert_copy<T: Copy>(_: fn(T) -> PlayerCommand) {}
+        assert_copy(PlayerCommand::SetHeadphoneEq);
+    }
+
     #[test]
     fn a_missing_preferred_device_is_adopted_when_it_appears() {
         // Started on the default because "bt" was unplugged: the stream plays on `None`.

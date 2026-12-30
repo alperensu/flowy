@@ -12,8 +12,8 @@ use crate::wire::{
     CAP_HANDOFF, CAPS_HEADER, CLIENT_ID_HEADER, CatalogPage, ErrorBody, EventsResponse,
     EventsResponseRaw, HandoffRequestOut, HelloResponse, MAX_CATALOG_BYTES, MAX_COVER_BYTES,
     MAX_EVENTS_BYTES, MAX_HANDOFF_BODY, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES,
-    MAX_REMOTE_BODY, OpsRequestBody, OpsResponseBody, PairRequest, PairResponse, PresenceReport,
-    RemoteReply, RemoteRequestOut,
+    MAX_REMOTE_BODY, MAX_SYNC_BODY, OpsRequestBody, OpsResponseBody, PairRequest, PairResponse,
+    PresenceReport, RemoteReply, RemoteRequestOut, SyncRequest, SyncResponse,
 };
 
 /// Reads at most `limit` bytes of a response body (a longer one is refused before parsing).
@@ -260,10 +260,27 @@ impl LanClient {
         limit: usize,
         inc: Option<&str>,
     ) -> Result<CatalogPage, LanError> {
+        self.catalog_account_with(since, gen_known, cursor, limit, inc, true)
+    }
+
+    /// [`LanClient::catalog_account_inc`]; `likes` false leaves the likes out (record sync carries
+    /// them). An older host sends them anyway.
+    pub fn catalog_account_with(
+        &self,
+        since: Option<i64>,
+        gen_known: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+        inc: Option<&str>,
+        likes: bool,
+    ) -> Result<CatalogPage, LanError> {
         let mut query = vec![
             ("scope", "account".to_string()),
             ("limit", limit.to_string()),
         ];
+        if !likes {
+            query.push(("likes", "0".to_string()));
+        }
         if let Some(i) = inc {
             query.push(("mode", "incremental".to_string()));
             query.push(("inc", i.to_string()));
@@ -312,6 +329,25 @@ impl LanClient {
         // The computer answered success (it acted): an unreadable answer proves nothing.
         let body = read_limited(resp, 256 * 1024).map_err(|e| LanError::NoAnswer(e.to_string()))?;
         serde_json::from_slice(&body).map_err(|e| LanError::NoAnswer(e.to_string()))
+    }
+
+    /// `POST /v2/sync`: one step of a record sync round.
+    pub fn post_sync(&self, body: &SyncRequest) -> Result<SyncResponse, LanError> {
+        let bytes = serde_json::to_vec(body).map_err(|e| LanError::Other(e.to_string()))?;
+        if bytes.len() > MAX_SYNC_BODY {
+            return Err(LanError::Protocol("eşitleme paketi çok büyük".into()));
+        }
+        let resp = self
+            .authed(self.http.post(format!("{}/v2/sync", self.base)))
+            .header("Content-Type", "application/json")
+            .body(bytes)
+            .send()
+            .map_err(LanError::from_reqwest_sent)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, MAX_SYNC_BODY)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
     }
 
     /// [`LanClient::hello`] that also tells the host this phone's identity (it binds on first
@@ -718,6 +754,7 @@ const KNOWN_ERROR_CODES: &[&str] = &[
     "stale",
     "stale_cursor",
     "stopped",
+    "sync_off",
     "timeout",
     "too_large",
     "too_many_streams",

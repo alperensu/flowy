@@ -98,6 +98,33 @@ fn host(label: &str, level: i32, status: &str, busy: bool, confirm: bool) -> Hos
         unsent: "".into(),
         stranded: "".into(),
         discard_confirm: false,
+        sync: SyncRow::default(),
+    }
+}
+
+/// Beğeni eşitlemesinin soruları (`Bilgisayara ekle / Telefondan kaldır`, silme onayı).
+fn sync_row(ghosts: &str, brake: &str, open: bool) -> SyncRow {
+    let songs = |on: bool| -> slint::SharedString {
+        if !on {
+            return "".into();
+        }
+        (1..=30)
+            .map(|n| format!("Örnek şarkı {n} — Örnek sanatçı"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into()
+    };
+    SyncRow {
+        peer: "d1".into(),
+        line: "Beğeniler ortak · Son eşitleme: 2026-12-19 08:40".into(),
+        ghosts: ghosts.into(),
+        ghost_songs: songs(!ghosts.is_empty()),
+        ghost_open: open && !ghosts.is_empty(),
+        brake: brake.into(),
+        brake_songs: songs(!brake.is_empty()),
+        brake_open: open && !brake.is_empty(),
+        undo: "Son kaldırılan 3 beğeniyi geri al".into(),
+        ..Default::default()
     }
 }
 
@@ -118,6 +145,11 @@ fn sample_devices() -> ModelRc<DeviceRow> {
             now: "Pixel üzerinde çalıyor: Şarkı — Sanatçı".into(),
             playing: true,
             can_send: true,
+            sync: sync_row(
+                "",
+                "“Pixel” 64 beğeniyi kaldırdı. Burada da kaldırılsın mı?",
+                true,
+            ),
         },
         DeviceRow {
             id: "d2".into(),
@@ -129,6 +161,7 @@ fn sample_devices() -> ModelRc<DeviceRow> {
             now: "".into(),
             playing: false,
             can_send: false,
+            sync: SyncRow::default(),
         },
     ])
 }
@@ -181,7 +214,14 @@ fn devices_settings_render() {
     d.set_pair_left("1:47".into());
     d.set_devices(sample_devices());
     d.set_hosts(model(vec![
-        host("Ofis-PC", 2, "Güncel", false, false),
+        HostRow {
+            sync: sync_row(
+                "Telefonda beğenili 30 şarkı bilgisayarda beğenili değil",
+                "",
+                true,
+            ),
+            ..host("Ofis-PC", 2, "Güncel", false, false)
+        },
         host(
             "Eski-Laptop",
             3,
@@ -190,7 +230,8 @@ fn devices_settings_render() {
             false,
         ),
     ]));
-    for w in [1280, 640] {
+    // 400: telefon genişliği (eşitleme soruları).
+    for w in [1280, 640, 400] {
         render(&window, w, 2300, &format!("cihazlar-acik-eslesme-{w}"));
     }
 

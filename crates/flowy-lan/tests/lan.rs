@@ -5856,3 +5856,516 @@ mod account {
         );
     }
 }
+
+/// Record sync (`POST /v2/sync`) between two devices over the real transport.
+mod record_sync {
+    use super::*;
+    use std::time::Instant;
+
+    use flowy_lan::SyncReport;
+    use flowy_lan::wire::{CAP_SYNC_RECORDS, MAX_SYNC_RECORDS, SyncRequest};
+    use flowy_store::{LanHostRecord, LibraryOp, OpTrack, SyncSince};
+
+    fn song(n: u32) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: format!("abcdefg{n:04}"),
+            title: format!("Şarkı {n}"),
+            artists: vec![],
+            album: None,
+            duration_ms: Some(1000),
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn songs(range: std::ops::Range<u32>) -> Vec<Track> {
+        range.map(song).collect()
+    }
+
+    fn ids(store: &Store) -> Vec<String> {
+        let mut v: Vec<String> = store.liked().unwrap().into_iter().map(|t| t.id).collect();
+        v.sort();
+        v
+    }
+
+    fn cfg(admit_ms: u64) -> HostConfig {
+        HostConfig {
+            allow_loopback: true,
+            revision_recheck: Duration::ZERO,
+            pair_window: Duration::from_secs(60),
+            approve_timeout: Duration::from_secs(5),
+            stall_timeout: Duration::from_secs(5),
+            admit_delay: Duration::from_millis(admit_ms),
+        }
+    }
+
+    /// Both databases are files, as in the product.
+    fn fixture(admit_ms: u64) -> Fixture {
+        let fx = Fixture::with_db(cfg(admit_ms), Arc::new(FixedApprover(true)), &[1000], true);
+        fx.start();
+        fx
+    }
+
+    /// Pairs, allows edits and says hello, as the application does.
+    fn join(fx: &Fixture, receiver: &LanReceiver) -> LanHostRecord {
+        let (_offer, s) = fx.host.open_pairing().unwrap();
+        let rec = receiver.pair(&s, "Telefon").unwrap();
+        fx.host.set_device_edit(&rec.device_id, true).unwrap();
+        let (hello, _) = receiver.hello(&rec.host_id).unwrap();
+        assert!(hello.caps.iter().any(|c| c == CAP_SYNC_RECORDS));
+        rec
+    }
+
+    fn second_phone(fx: &Fixture) -> (Store, LanReceiver) {
+        let store = Store::open(&fx._dir.path().join("recv2.db")).unwrap();
+        let receiver = LanReceiver::new(
+            store.clone(),
+            Arc::new(MemoryTokenStore::default()),
+            fx._dir.path().join("offline2"),
+            ReceiverConfig {
+                allow_loopback: true,
+                ..ReceiverConfig::default()
+            },
+        );
+        (store, receiver)
+    }
+
+    #[test]
+    fn two_devices_end_with_the_same_likes_both_ways() {
+        let fx = fixture(0);
+        fx.host_store.like_new(&songs(0..700)).unwrap();
+        fx.recv_store.like_new(&songs(690..705)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.refresh(hid).unwrap();
+        let first = fx.receiver.sync_round(hid).unwrap();
+        assert!(first.merged_now && first.changed);
+        assert_eq!(ids(&fx.host_store).len(), 705);
+        assert_eq!(ids(&fx.recv_store), ids(&fx.host_store));
+        assert_eq!(fx.receiver.liked_tracks(hid).unwrap().len(), 705);
+        // Phone to computer, computer to phone.
+        fx.recv_store.unlike("ytmusic", &song(1).id).unwrap();
+        fx.host_store.unlike("ytmusic", &song(2).id).unwrap();
+        fx.host_store.like(&song(900)).unwrap();
+        assert!(fx.receiver.sync_round(hid).unwrap().changed);
+        assert!(!fx.host_store.is_liked("ytmusic", &song(1).id).unwrap());
+        assert!(!fx.recv_store.is_liked("ytmusic", &song(2).id).unwrap());
+        assert!(fx.recv_store.is_liked("ytmusic", &song(900).id).unwrap());
+        assert_eq!(ids(&fx.recv_store), ids(&fx.host_store));
+        // Nothing left to say.
+        assert_eq!(fx.receiver.sync_round(hid).unwrap(), SyncReport::default());
+        // The catalog no longer brings likes, and what is shown stays the same.
+        fx.host_store.create_playlist("Liste", None).unwrap();
+        fx.receiver.refresh(hid).unwrap();
+        assert_eq!(fx.recv_store.lan_mirror_likes(hid).unwrap().len(), 0);
+        assert_eq!(fx.receiver.liked_tracks(hid).unwrap().len(), 704);
+    }
+
+    #[test]
+    fn events_tell_how_far_the_records_go() {
+        let fx = fixture(0);
+        fx.host_store.like(&song(1)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        let client = fx.receiver.client(hid).unwrap();
+        let seq = client.poll_events(0, 1).unwrap().sync_seq.unwrap();
+        assert!(!fx.recv_store.sync_client_behind(hid, seq));
+        fx.host_store.like(&song(2)).unwrap();
+        let seq = client.poll_events(0, 1).unwrap().sync_seq.unwrap();
+        assert!(fx.recv_store.sync_client_behind(hid, seq));
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(!fx.recv_store.sync_client_behind(hid, seq));
+        // Without a permission the counter is not told.
+        fx.host.set_device_edit(&rec.device_id, false).unwrap();
+        assert_eq!(client.poll_events(0, 1).unwrap().sync_seq, None);
+    }
+
+    #[test]
+    fn without_the_permission_nothing_is_given_or_taken_and_the_phone_goes_back() {
+        let fx = fixture(0);
+        fx.host_store.like_new(&songs(0..3)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(fx.recv_store.sync_likes_by_records(hid));
+        let client = fx.receiver.client(hid).unwrap();
+        fx.host.set_device_edit(&rec.device_id, false).unwrap();
+        fx.recv_store.unlike("ytmusic", &song(0).id).unwrap();
+        fx.host_store.like(&song(50)).unwrap();
+        let body = SyncRequest {
+            client_id: fx.recv_store.lan_client_id(hid).unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.post_sync(&body).unwrap_err(),
+            LanError::Refused("sync_off".into())
+        );
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        assert!(fx.host_store.is_liked("ytmusic", &song(0).id).unwrap());
+        assert!(!fx.recv_store.is_liked("ytmusic", &song(50).id).unwrap());
+        // The phone keeps its own likes.
+        assert_eq!(ids(&fx.recv_store).len(), 2);
+        // The wider permission carries the likes too, and is taken back the same way.
+        fx.host.set_device_sync(&rec.device_id, true).unwrap();
+        assert!(!client.post_sync(&body).unwrap().records.is_empty());
+        fx.host.set_device_sync(&rec.device_id, false).unwrap();
+        assert_eq!(
+            client.post_sync(&body).unwrap_err(),
+            LanError::Refused("sync_off".into())
+        );
+        // A removed device is refused outright.
+        fx.host.revoke_device(&rec.device_id).unwrap();
+        assert_eq!(client.post_sync(&body).unwrap_err(), LanError::Unauthorized);
+    }
+
+    #[test]
+    fn a_permission_taken_back_during_a_round_cuts_the_answer() {
+        let fx = Arc::new(fixture(600));
+        fx.host_store.like_new(&songs(0..5)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || fx.receiver.sync_round(&hid))
+        };
+        std::thread::sleep(Duration::from_millis(250));
+        fx.host.revoke_device(&rec.device_id).unwrap();
+        assert!(running.join().unwrap().is_err());
+        assert_eq!(ids(&fx.recv_store).len(), 0, "yanıt kesilmedi");
+        assert_eq!(ids(&fx.host_store).len(), 5);
+    }
+
+    #[test]
+    fn an_older_computer_keeps_the_old_way() {
+        let fx = fixture(0);
+        fx.host_store.like_new(&songs(0..3)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        let old: Vec<String> = fx
+            .recv_store
+            .lan_host_caps(hid)
+            .into_iter()
+            .filter(|c| c != CAP_SYNC_RECORDS)
+            .collect();
+        fx.recv_store.lan_host_caps_put(hid, &old);
+        fx.receiver.refresh(hid).unwrap();
+        assert_eq!(fx.receiver.sync_round(hid).unwrap(), SyncReport::default());
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        // The likes come with the mirror and a phone edit goes as an operation.
+        assert_eq!(fx.receiver.liked_tracks(hid).unwrap().len(), 3);
+        // The computer is updated: records take over.
+        fx.receiver.hello(hid).unwrap();
+        assert!(fx.receiver.sync_round(hid).unwrap().merged_now);
+        assert_eq!(fx.receiver.liked_tracks(hid).unwrap().len(), 3);
+        // And put back to the older version: the mirror is shown again, no like is lost.
+        fx.recv_store.lan_host_caps_put(hid, &old);
+        assert!(fx.receiver.sync_round(hid).unwrap().changed);
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        assert_eq!(fx.receiver.liked_tracks(hid).unwrap().len(), 3);
+        assert_eq!(ids(&fx.host_store).len(), 3);
+    }
+
+    /// Clearing what a finished step did because a later one failed would leave the screen stale.
+    #[test]
+    fn a_round_that_breaks_off_reports_what_it_did() {
+        let fx = Arc::new(fixture(400));
+        fx.host_store.like_new(&songs(0..700)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || fx.receiver.sync_round(&hid))
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        while ids(&fx.recv_store).is_empty() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fx.host.revoke_device(&rec.device_id).unwrap();
+        let report = running.join().unwrap().unwrap();
+        assert!(report.changed && report.broke_off, "{report:?}");
+        assert!(!report.merged_now);
+    }
+
+    #[test]
+    fn a_folder_taken_back_during_a_round_cuts_the_answer() {
+        let fx = Arc::new(fixture(600));
+        let file = fx.published[0].0.clone();
+        let track = fx.host_store.local_track(&file).unwrap().unwrap();
+        fx.host_store.like(&track.to_track()).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.clone();
+        let running = {
+            let (fx, hid) = (fx.clone(), hid.clone());
+            std::thread::spawn(move || fx.receiver.sync_round(&hid))
+        };
+        std::thread::sleep(Duration::from_millis(250));
+        fx.host.set_root_published(&fx.pub_root_id, false).unwrap();
+        assert!(running.join().unwrap().is_err(), "yanıt kesilmedi");
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 0);
+    }
+
+    /// The like of a file that comes back (a drive, a scan) goes out without an edit.
+    #[test]
+    fn a_file_that_is_available_again_tells_the_phones() {
+        let fx = fixture(0);
+        let file = fx.published[0].0.clone();
+        let track = fx.host_store.local_track(&file).unwrap().unwrap();
+        fx.host_store.like(&track.to_track()).unwrap();
+        let scan = fx.host_store.local_begin_scan(&fx.pub_root_id).unwrap();
+        fx.host_store
+            .local_commit_scan(
+                &fx.pub_root_id,
+                scan,
+                &[],
+                &[],
+                std::slice::from_ref(&file),
+                &|| false,
+            )
+            .unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 0);
+        let client = fx.receiver.client(hid).unwrap();
+        let first = client.poll_events(0, 1).unwrap();
+        fx.host_store.local_upsert_tracks(&[track]).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut since = first.seq;
+        loop {
+            let r = client.poll_events(since, 2).unwrap();
+            since = r.seq;
+            if fx.recv_store.sync_client_behind(hid, r.sync_seq.unwrap()) {
+                break;
+            }
+            assert!(Instant::now() < end, "telefon haber almadı");
+        }
+        fx.receiver.sync_round(hid).unwrap();
+        assert_eq!(fx.recv_store.liked().unwrap().len(), 1);
+    }
+
+    /// A computer that went back to a version without `/v2/sync`: the phone stops asking and
+    /// takes the likes from the catalog again.
+    #[test]
+    fn a_computer_without_the_records_is_remembered_as_such() {
+        let fx = fixture(0);
+        fx.host_store.like_new(&songs(0..3)).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(fx.recv_store.sync_likes_by_records(hid));
+        fx.host.refuse_v2_for_tests(true);
+        assert_eq!(fx.receiver.hello(hid).unwrap_err(), LanError::NotFound);
+        let caps = fx.recv_store.lan_host_caps(hid);
+        assert!(!caps.is_empty() && !caps.iter().any(|c| c == CAP_SYNC_RECORDS));
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        fx.host.refuse_v2_for_tests(false);
+        fx.receiver.hello(hid).unwrap();
+        assert!(fx.receiver.sync_round(hid).unwrap().merged_now);
+        // Only the sync route is gone.
+        fx.host.refuse_v2_for_tests(true);
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(
+            !fx.recv_store
+                .lan_host_caps(hid)
+                .iter()
+                .any(|c| c == CAP_SYNC_RECORDS)
+        );
+        assert!(!fx.recv_store.sync_likes_by_records(hid));
+        assert_eq!(ids(&fx.recv_store).len(), 3);
+    }
+
+    struct Told(std::sync::atomic::AtomicUsize);
+
+    impl flowy_lan::LibraryEditHandler for Told {
+        fn on_library_edit(&self, _: &flowy_store::LibraryEditSummary) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The server stops while the news of a round still waits: neither that news nor any later
+    /// one of the same phone is lost.
+    #[test]
+    fn a_restarted_server_still_tells_about_new_likes() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        fx.receiver.sync_round(hid).unwrap();
+        let told = Arc::new(Told(Default::default()));
+        fx.host.set_library_edit_handler(told.clone());
+        let count = || told.0.load(std::sync::atomic::Ordering::SeqCst);
+        let wait_for = |n: usize, what: &str| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while count() < n {
+                assert!(Instant::now() < end, "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        fx.recv_store.like(&song(1)).unwrap();
+        fx.receiver.sync_round(hid).unwrap();
+        fx.host.stop().unwrap();
+        fx.host.start(LOCALHOST, None).unwrap();
+        wait_for(1, "durdurulurken bekleyen haber kayboldu");
+        fx.recv_store.like(&song(2)).unwrap();
+        fx.receiver.sync_round(hid).unwrap();
+        assert!(fx.host_store.is_liked("ytmusic", &song(2).id).unwrap());
+        wait_for(2, "yeniden başlayan sunucu haber vermiyor");
+    }
+
+    /// The whole allowance over the real HTTP path: one phone brings 50,000 likes, a second one
+    /// takes them, each in one round. Prints the times (`--nocapture`).
+    #[test]
+    #[ignore = "uzun: 50.000 beğeni iki kez taşınır"]
+    fn fifty_thousand_likes_in_one_go() {
+        const ALL: u32 = 50_000;
+        let fx = fixture(0);
+        fx.host.set_publish_likes(true).unwrap();
+        let told = Arc::new(Told(Default::default()));
+        fx.host.set_library_edit_handler(told.clone());
+        let named = |text: &str| flowy_plugin_api::ArtistRef {
+            id: None,
+            name: text.into(),
+        };
+        let all: Vec<Track> = (0..ALL)
+            .map(|n| Track {
+                id: format!("abcde{n:06}"),
+                title: format!("Örnek Şarkı Adı {n} (Canlı Kayıt, Uzun Sürüm)"),
+                artists: vec![named("Örnek Sanatçı"), named("Konuk Örnek Sanatçı")],
+                ..song(0)
+            })
+            .collect();
+        fx.recv_store.like_new(&all).unwrap();
+        let rec = join(&fx, &fx.receiver);
+        let at = Instant::now();
+        let first = fx.receiver.sync_round(&rec.host_id).unwrap();
+        let up = at.elapsed();
+        assert!(
+            first.merged_now && !first.broke_off && !first.more,
+            "{first:?}"
+        );
+        assert_eq!(fx.host_store.liked_count().unwrap(), ALL as usize);
+        let (store, second) = second_phone(&fx);
+        let rec = join(&fx, &second);
+        let at = Instant::now();
+        let r = second.sync_round(&rec.host_id).unwrap();
+        let down = at.elapsed();
+        assert!(r.merged_now && !r.broke_off && !r.more, "{r:?}");
+        assert_eq!(ids(&store), ids(&fx.host_store));
+        assert_eq!(
+            fx.receiver.sync_round(&rec.host_id).unwrap(),
+            SyncReport::default()
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        let told = told.0.load(std::sync::atomic::Ordering::SeqCst);
+        println!("50.000 beğeni: gönderme {up:?}, alma {down:?}, bildirim {told}");
+        assert!(told as u64 <= up.as_secs() / 4 + 3, "{told} bildirim");
+    }
+
+    #[test]
+    fn an_older_phone_and_a_new_one_see_the_same_likes() {
+        let fx = fixture(0);
+        fx.host_store.like_new(&songs(0..3)).unwrap();
+        let new = join(&fx, &fx.receiver);
+        fx.receiver.sync_round(&new.host_id).unwrap();
+        // This one never calls `/v2/sync`: catalog and operations only.
+        let (old_store, old) = second_phone(&fx);
+        let old_rec = join(&fx, &old);
+        let hid = old_rec.host_id.as_str();
+        old.refresh(hid).unwrap();
+        let old_likes = || {
+            let mut v: Vec<String> = old
+                .liked_tracks(hid)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.id)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(old_likes().len(), 3);
+        old_store
+            .lan_outbox_enqueue(
+                hid,
+                vec![LibraryOp::LikeSet {
+                    track: OpTrack::Ytmusic {
+                        id: song(7).id,
+                        title: "Şarkı 7".into(),
+                        artists: vec![],
+                        album: None,
+                        duration_ms: None,
+                    },
+                }],
+            )
+            .unwrap()
+            .unwrap();
+        old.flush_outbox(hid).unwrap();
+        fx.recv_store.unlike("ytmusic", &song(0).id).unwrap();
+        fx.receiver.sync_round(&new.host_id).unwrap();
+        old.refresh(hid).unwrap();
+        assert_eq!(ids(&fx.recv_store), ids(&fx.host_store));
+        assert_eq!(old_likes(), ids(&fx.host_store));
+        assert!(old_likes().contains(&song(7).id) && !old_likes().contains(&song(0).id));
+    }
+
+    #[test]
+    fn requests_out_of_bounds_are_refused_as_a_whole() {
+        let fx = fixture(0);
+        let rec = join(&fx, &fx.receiver);
+        let hid = rec.host_id.as_str();
+        let client = fx.receiver.client(hid).unwrap();
+        let good = SyncRequest {
+            client_id: fx.recv_store.lan_client_id(hid).unwrap(),
+            ..Default::default()
+        };
+        let bad = [
+            SyncRequest {
+                client_id: "x".into(),
+                ..good.clone()
+            },
+            SyncRequest {
+                generation: "x".into(),
+                ..good.clone()
+            },
+            SyncRequest {
+                since: SyncSince { state: -1 },
+                ..good.clone()
+            },
+            SyncRequest {
+                pushed: 5,
+                upto: 4,
+                ..good.clone()
+            },
+            SyncRequest {
+                records: vec![serde_json::json!({}); MAX_SYNC_RECORDS + 1],
+                ..good.clone()
+            },
+        ];
+        for b in &bad {
+            assert_eq!(
+                client.post_sync(b).unwrap_err(),
+                LanError::Refused("bad_request".into())
+            );
+        }
+        // Too many bytes are stopped before they leave.
+        let fat = SyncRequest {
+            records: vec![serde_json::json!({"pad": "x".repeat(300 * 1024)})],
+            ..good.clone()
+        };
+        assert!(matches!(client.post_sync(&fat), Err(LanError::Protocol(_))));
+        // Another identity on the same device is refused.
+        client.post_sync(&good).unwrap();
+        let other = SyncRequest {
+            client_id: uuid(),
+            ..good
+        };
+        assert!(matches!(
+            client.post_sync(&other),
+            Err(LanError::Refused(_))
+        ));
+        assert_eq!(ids(&fx.host_store).len(), 0);
+    }
+}

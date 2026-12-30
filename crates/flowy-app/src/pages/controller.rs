@@ -7630,6 +7630,7 @@ impl PagesCtl {
                         // sanatçıları geçmişle birlikte sıfırlanır.
                         post_pages(|p| {
                             p.store(|st| {
+                                crate::lan_live::note_undeleted_backup(st);
                                 if let Err(e) =
                                     st.remove_settings(&[crate::pages::sidebar_artists::VISITS_KEY])
                                 {
@@ -8795,6 +8796,7 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             p.store(|st| match st.clear_history() {
                 Ok(()) => {
+                    crate::lan_live::note_undeleted_backup(st);
                     toast(t("Dinleme geçmişi temizlendi"));
                     // "Son çalınanlar" rafı bir sonraki ziyarette yenilensin.
                     post_pages(|p| {

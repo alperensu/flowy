@@ -693,6 +693,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "uyku zamanlayıcı fade sönümleme kısma ses azalt",
     ),
     e(
+        "headphones",
+        3,
+        "Kulaklık düzeltmesi",
+        "kulaklık profil ölçüm düzeltme opra oratory1990 parametricEQ",
+    ),
+    e(
         "eq-enabled",
         3,
         "Ekolayzer",
@@ -1456,6 +1462,7 @@ mod tests {
     fn audio_controls_are_searchable() {
         let ids = |q: &str| search(q).iter().map(|e| e.id).collect::<Vec<_>>();
         for id in [
+            "headphones",
             "eq-enabled",
             "eq-preset",
             "eq-bands",
@@ -1467,6 +1474,8 @@ mod tests {
             assert_eq!(entry.category, 3, "{id} Ses kategorisinde olmalı");
         }
         assert!(ids("ekolayzer").contains(&"eq-bands"));
+        assert_eq!(ids("kulaklik duzeltmesi"), ["headphones"]);
+        assert_eq!(ids("OPRA"), ["headphones"]);
         assert!(ids("EQ").contains(&"eq-enabled"));
         assert!(ids("bas güçlendirme").contains(&"eq-preset"));
         assert!(ids("desibel").contains(&"eq-preamp"));

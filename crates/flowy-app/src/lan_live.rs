@@ -687,6 +687,18 @@ impl flowy_lan::LibraryEditHandler for EditHandler {
                 });
             });
         }
+        if s.deletions_held > 0 {
+            let msg = crate::i18n::tf(
+                "“{who}” çok sayıda beğeniyi kaldırmak istiyor; Cihazlar sayfasında onayla",
+                &[("who", &who)],
+            );
+            crate::bridge::post(move |sh| sh.show_toast(&msg));
+            crate::pages::devices::live_changed();
+            if s.likes_changed {
+                crate::likes::lan_changed();
+            }
+            return;
+        }
         let msg = if s.backup_quota_full {
             crate::i18n::tf(
                 "“{who}” bir listeyi silemedi: silinen liste yedeği kotası dolu — Cihazlar sayfasından eski yedekleri temizleyin",
@@ -736,6 +748,83 @@ pub fn kick() {
     c.notify_all();
 }
 
+/// Kayıt eşitlemesi istendi: bağlantı kuruldu, bilgisayarda yeni kayıt var ya da izin değişti.
+static SYNC_WANTED: AtomicBool = AtomicBool::new(false);
+/// Yarıda kalan tur bu kadar sonra yeniden denenir.
+const SYNC_RETRY: Duration = Duration::from_secs(15);
+
+/// Beğeniler bilgisayarla eşitlensin (gönderici iş parçacığında, bağlantı varsa hemen).
+pub(crate) fn want_sync() {
+    SYNC_WANTED.store(true, Ordering::SeqCst);
+    kick();
+}
+
+/// Kayıt eşitlemesinin bir bakışı. Bağlantı yoksa ya da gidecek bir şey yoksa ağa çıkmaz; istek
+/// bağlantı gelene kadar bekler.
+fn sync_tick(service: &LanService, host: &str, retry_at: &mut Option<Instant>) {
+    if host_epoch(host).is_none() || retry_at.is_some_and(|at| Instant::now() < at) {
+        return;
+    }
+    let store = service.receiver().store();
+    if !SYNC_WANTED.swap(false, Ordering::SeqCst) && !store.sync_client_dirty(host) {
+        return;
+    }
+    match service.receiver().sync_round(host) {
+        Ok(rep) => {
+            *retry_at = None;
+            if rep.broke_off || rep.more {
+                // Yapılanlar aşağıda gösterilir; kalanı sonra (yarıda kaldıysa) ya da hemen sürer.
+                SYNC_WANTED.store(true, Ordering::SeqCst);
+                if rep.broke_off {
+                    *retry_at = Some(Instant::now() + SYNC_RETRY);
+                } else {
+                    kick();
+                }
+            }
+            if rep.changed {
+                if let Some(h) = handle() {
+                    h.send(AppCommand::RefreshLiked);
+                }
+                crate::likes::lan_changed();
+            }
+            let msg = if rep.held > 0 {
+                Some(crate::i18n::t(
+                    "Bilgisayarda çok sayıda beğeni kaldırılmış; Cihazlar sayfasında onayla",
+                ))
+            } else if rep.merged_now && store.sync_status(host).ghosts > 0 {
+                Some(crate::i18n::t(
+                    "Bazı beğenilerin bilgisayarda yok; ne yapılacağını Cihazlar sayfasında seç",
+                ))
+            } else {
+                None
+            };
+            if let Some(msg) = msg {
+                crate::bridge::post(move |sh| sh.show_toast(msg));
+            }
+        }
+        Err(_) => {
+            SYNC_WANTED.store(true, Ordering::SeqCst);
+            *retry_at = Some(Instant::now() + SYNC_RETRY);
+        }
+    }
+    crate::pages::devices::live_changed();
+}
+
+/// Eşitleme bakımı (süresi dolan yedek ve geri alma kayıtları); eşleşme gerekmez, kendi aralığı vardır.
+fn sync_upkeep(store: &flowy_store::Store) {
+    if let Err(e) = store.sync_upkeep() {
+        crate::warn(format!("eşitleme bakımı yapılamadı: {e:#}"));
+    }
+}
+
+/// Geçmiş temizlendi ama ilk eşitlemeden önceki yedek silinemedi (dosya başka bir programda açık):
+/// silme bakımda yeniden denenir.
+pub(crate) fn note_undeleted_backup(store: &flowy_store::Store) {
+    if store.sync_backup_undeleted() {
+        crate::warn("eşitleme öncesi yedek silinemedi; yeniden denenecek");
+    }
+}
+
 /// Bekleyen işlemleri ortak hesap bilgisayarına yollar. Uygulama kapanırken yarıda kalanlar
 /// (`sending`) açılışta yeniden `pending` olur; ana bilgisayar işlem kimliğiyle tekrarı eler.
 fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
@@ -744,6 +833,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
     let mut swept: Option<(String, Option<i64>)> = None;
     let mut sweep_in = 0u32;
     let mut revived: Option<Instant> = None;
+    let mut sync_retry: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         {
             let (m, c) = &*KICK;
@@ -753,6 +843,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
                 .unwrap_or_else(|e| e.into_inner());
             *g = false;
         }
+        sync_upkeep(&store);
         let Some(host) = crate::account_edit::home_host(&store) else {
             continue;
         };
@@ -787,6 +878,7 @@ fn outbox_sender(service: Arc<LanService>, stop: Arc<AtomicBool>) {
                 crate::likes::lan_changed();
             }
         }
+        sync_tick(&service, &host, &mut sync_retry);
         if !store.lan_outbox_has_active(&host) {
             continue;
         }
@@ -995,6 +1087,7 @@ fn events_loop(ctx: LoopCtx, v1_only: Arc<AtomicBool>) {
                     }
                 });
                 LINK_EPOCH.fetch_add(1, Ordering::SeqCst);
+                want_sync();
                 // İlk yoklama: host bilinmeyen `since` için anlık görüntü (resync) yollar.
                 let mut since = u64::MAX;
                 crate::pages::devices::request_refresh(&ctx.host_id);
@@ -1080,6 +1173,17 @@ fn poll_until_broken(
                 .ok()
                 .flatten()
                 .is_some_and(|r| matches!(r.as_str(), "edits_off" | "revoked"));
+        if resp.edits != edits {
+            want_sync();
+        }
+        if resp.sync_seq.is_some_and(|seq| {
+            ctx.service
+                .receiver()
+                .store()
+                .sync_client_behind(&ctx.host_id, seq)
+        }) {
+            want_sync();
+        }
         if resp.edits != edits || stuck {
             edits = resp.edits;
             if let Ok(outcome) = ctx
@@ -1167,6 +1271,19 @@ pub fn start(service: Arc<LanService>) {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
+    {
+        // Eşleşme varsa kayıt eşitlemesi hazırlanır (ilk seferde veritabanının yedeği alınır).
+        let store = service.receiver().store().clone();
+        std::thread::Builder::new()
+            .name("flowy-sync-prepare".into())
+            .spawn(move || {
+                if let Err(e) = store.sync_prepare() {
+                    crate::warn(format!("beğeni eşitlemesi hazırlanamadı: {e:#}"));
+                }
+                note_undeleted_backup(&store);
+            })
+            .ok();
+    }
     service
         .host()
         .set_remote_handler(Arc::new(AppHandler::new(service.store().clone())));

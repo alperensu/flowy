@@ -19,8 +19,8 @@ use flowy_store::{
 use crate::client::{Endpoint, LanClient, LanError};
 use crate::token::TokenStore;
 use crate::wire::{
-    CatalogRow, HelloResponse, MAX_OPS_PER_BATCH, MAX_PACK_BYTES, MAX_PAGE, OpsRequestBody,
-    PairingString, is_private_lan_ipv4,
+    CAP_SYNC_RECORDS, CatalogRow, HelloResponse, MAX_OPS_PER_BATCH, MAX_PACK_BYTES, MAX_PAGE,
+    OpsRequestBody, PairingString, is_private_lan_ipv4,
 };
 
 /// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
@@ -97,6 +97,15 @@ fn now_secs() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
+/// What a snapshot is staged from.
+#[derive(Clone, Copy)]
+struct StageScope {
+    /// The account scope (else the published one).
+    account: bool,
+    /// Like rows are kept (false: record sync carries them).
+    likes: bool,
+}
+
 /// What staging a snapshot found.
 struct StageStats {
     tracks: u64,
@@ -142,6 +151,29 @@ pub struct FlushReport {
     /// The account mirror was refreshed at the end of the cycle.
     pub refreshed: bool,
 }
+
+/// What one [`LanReceiver::sync_round`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SyncReport {
+    /// The likes shown on this phone changed.
+    pub changed: bool,
+    /// The first merge finished: from now on the likes come by records.
+    pub merged_now: bool,
+    /// Deletions of the computer that wait for the user's answer.
+    pub held: usize,
+    /// The round broke off (network, refused) after it had already changed something: what is
+    /// above still counts, the rest is tried again later.
+    pub broke_off: bool,
+    /// The round was cut because it got too long; it goes on at once with the next one.
+    pub more: bool,
+}
+
+/// Steps of one round at most: the host lock is free again after that ([`SyncReport::more`]).
+const MAX_SYNC_STEPS: usize = 2000;
+
+/// Written into the capabilities of a computer that has no `/v2` at all (updated back to an old
+/// version): not empty, so it is told apart from "never asked".
+const CAP_NONE: &str = "v1";
 
 /// Offline downloads in flight, by (host, track), with their "removed" flags.
 type DownloadMap = Arc<Mutex<HashMap<(String, String), Arc<AtomicBool>>>>;
@@ -532,7 +564,9 @@ impl LanReceiver {
         let host_id = host.host_id.as_str();
         let since = host.active_snapshot.map(|_| host.catalog_revision);
         let gen_known = (!sync.library_gen.is_empty()).then_some(sync.library_gen.as_str());
-        let mut page = client.catalog_account_inc(since, gen_known, None, MAX_PAGE, inc)?;
+        // Record sync carries the likes of this home: they are not asked for.
+        let likes = !self.store.sync_likes_by_records(host_id);
+        let mut page = client.catalog_account_with(since, gen_known, None, MAX_PAGE, inc, likes)?;
         if page.host_id != host_id {
             return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
         }
@@ -558,7 +592,7 @@ impl LanReceiver {
                 });
             }
             // The generation moved under an `unchanged` answer: take a full copy.
-            page = client.catalog_account(None, None, None, MAX_PAGE)?;
+            page = client.catalog_account_with(None, None, None, MAX_PAGE, None, likes)?;
         }
         // Whether the answer is still an incremental one (a reset page above is a full copy).
         let inc = inc.filter(|_| page.scan.is_some() && gen_known == page.library_gen.as_deref());
@@ -576,7 +610,11 @@ impl LanReceiver {
                 generation: generation.clone(),
             })
         });
-        match self.stage(client, host_id, snapshot, &mut page, true, ctx.as_ref()) {
+        let scope = StageScope {
+            account: true,
+            likes,
+        };
+        match self.stage(client, host_id, snapshot, &mut page, scope, ctx.as_ref()) {
             Ok(stats) => {
                 self.store
                     .lan_account_activate(
@@ -638,7 +676,11 @@ impl LanReceiver {
         }
         let snapshot = self.store.lan_mirror_begin(host_id).map_err(other)?;
         let revision = page.revision;
-        let staged = self.stage(client, host_id, snapshot, &mut page, false, None);
+        let scope = StageScope {
+            account: false,
+            likes: !self.store.sync_likes_by_records(host_id),
+        };
+        let staged = self.stage(client, host_id, snapshot, &mut page, scope, None);
         match staged {
             Ok(stats) => {
                 self.store
@@ -666,9 +708,10 @@ impl LanReceiver {
         host_id: &str,
         snapshot: i64,
         first: &mut crate::wire::CatalogPage,
-        account: bool,
+        scope: StageScope,
         inc: Option<&IncCtx>,
     ) -> Result<StageStats, LanError> {
+        let StageScope { account, likes } = scope;
         let revision = first.revision;
         let (mut tracks, mut playlists, mut rows_total) = (0u64, 0u64, 0u64);
         let mut copied = 0u64;
@@ -835,7 +878,8 @@ impl LanReceiver {
                     }
                     CatalogRow::Like { pos: _, entry } => {
                         // Fazla beğeni satırları sessizce atılır (anlık görüntü yine geçerli).
-                        if like_has_room(like_pos)
+                        if likes
+                            && like_has_room(like_pos)
                             && let Some(json) = entry_json(&entry, &staged_tracks)?
                         {
                             self.store
@@ -853,15 +897,16 @@ impl LanReceiver {
                 break;
             };
             current = if let Some(ic) = inc {
-                client.catalog_account_inc(
+                client.catalog_account_with(
                     None,
                     Some(&ic.generation),
                     Some(&next),
                     MAX_PAGE,
                     Some(&ic.token),
+                    likes,
                 )?
             } else if account {
-                client.catalog_account(None, None, Some(&next), MAX_PAGE)?
+                client.catalog_account_with(None, None, Some(&next), MAX_PAGE, None, likes)?
             } else {
                 client.catalog(None, Some(&next), MAX_PAGE)?
             };
@@ -882,7 +927,17 @@ impl LanReceiver {
     pub fn hello(&self, host_id: &str) -> Result<(HelloResponse, HelloOutcome), LanError> {
         let client = self.client(host_id)?;
         let client_id = self.store.lan_client_id(host_id).map_err(other)?;
-        let hello = client.hello_as(&client_id)?;
+        let hello = match client.hello_as(&client_id) {
+            Err(LanError::NotFound) => {
+                // The computer went back to a version without `/v2`: what it could do before no
+                // longer holds, and the likes come from its catalog again.
+                self.store
+                    .lan_host_caps_put(host_id, &[CAP_NONE.to_string()]);
+                self.store.sync_client_off(host_id).map_err(other)?;
+                return Err(LanError::NotFound);
+            }
+            r => r?,
+        };
         if hello.host_id != host_id {
             return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
         }
@@ -1157,6 +1212,100 @@ impl LanReceiver {
         Ok(report)
     }
 
+    // ----- record sync -----
+
+    /// One record sync round with the account home: both sides end with the same likes. Runs under
+    /// the host lock, so no catalog refresh sees a half finished first merge. A round that breaks
+    /// off is harmless; the next one goes on where it stopped.
+    pub fn sync_round(&self, host_id: &str) -> Result<SyncReport, LanError> {
+        let lock = self.host_lock(host_id);
+        let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let caps = self.store.lan_host_caps(host_id);
+        if !caps.iter().any(|c| c == CAP_SYNC_RECORDS) {
+            return if caps.is_empty() {
+                Ok(SyncReport::default())
+            } else {
+                self.sync_left(host_id)
+            };
+        }
+        let mut report = SyncReport::default();
+        match self.sync_steps(host_id, &mut report) {
+            Ok(()) => Ok(report),
+            // What the finished steps did is committed: the caller must hear of it.
+            Err(_) if report != SyncReport::default() => {
+                report.broke_off = true;
+                Ok(report)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn sync_steps(&self, host_id: &str, report: &mut SyncReport) -> Result<(), LanError> {
+        let env = flowy_store::OpEnv {
+            valid_video_id: flowy_ytmusic::is_valid_video_id,
+            video_thumbnails: flowy_ytmusic::video_thumbnails,
+        };
+        let client = self.client(host_id)?;
+        let mut left = false;
+        for _ in 0..MAX_SYNC_STEPS {
+            let Some(req) = self
+                .store
+                .sync_client_request(host_id, &env)
+                .map_err(other)?
+            else {
+                return Ok(());
+            };
+            report.changed |= req.changed;
+            report.held += req.held;
+            let resp = match client.post_sync(&req.body) {
+                Ok(r) => r,
+                Err(LanError::NotFound) => {
+                    let mut caps = self.store.lan_host_caps(host_id);
+                    caps.retain(|c| c != CAP_SYNC_RECORDS);
+                    if caps.is_empty() {
+                        caps.push(CAP_NONE.to_string());
+                    }
+                    self.store.lan_host_caps_put(host_id, &caps);
+                    left = true;
+                    break;
+                }
+                Err(LanError::Refused(code)) if code == "sync_off" => {
+                    left = true;
+                    break;
+                }
+                Err(e) => return Err(e),
+            };
+            let step = self
+                .store
+                .sync_client_response(host_id, &req, &resp, &env)
+                .map_err(|e| LanError::Protocol(e.to_string()))?;
+            report.changed |= step.changed || step.merged_now;
+            report.merged_now |= step.merged_now;
+            report.held += step.held;
+            if !step.again {
+                return Ok(());
+            }
+        }
+        if left {
+            report.changed |= self.sync_left(host_id)?.changed;
+        } else {
+            report.more = true;
+        }
+        Ok(())
+    }
+
+    /// The computer does not sync records (any more): its likes are shown from the mirror again.
+    fn sync_left(&self, host_id: &str) -> Result<SyncReport, LanError> {
+        let left = self.store.sync_client_off(host_id).map_err(other)?;
+        if left {
+            let _ = self.refresh_locked(host_id);
+        }
+        Ok(SyncReport {
+            changed: left,
+            ..Default::default()
+        })
+    }
+
     // ----- reading the mirror -----
 
     pub fn tracks(
@@ -1210,6 +1359,10 @@ impl LanReceiver {
 
     /// At most `MAX_MIRROR_LIKES` entries (the store bounds the read itself).
     pub fn liked_tracks(&self, host_id: &str) -> anyhow::Result<Vec<Track>> {
+        if self.store.sync_likes_by_records(host_id) {
+            // One set of likes on both devices (`sync`).
+            return self.store.liked();
+        }
         let jsons = self.store.lan_mirror_likes(host_id)?;
         self.entries_to_tracks(host_id, jsons)
     }
