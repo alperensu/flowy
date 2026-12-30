@@ -181,10 +181,27 @@ pub struct UiPrefs {
     pub lyric_reading: bool,
 }
 
-/// Kayıt yoksa Klasik düz zeminle başlar.
+/// Kayıt yoksa Klasik düz zeminle başlar. Eski "Dengeli" düğmesi Mica zemin
+/// değişmediği için anahtarı yazmıyordu; onun izi varsa Mica korunur.
 pub fn stored_backdrop(st: &Store) -> String {
-    st.get::<String>(keys::BACKDROP)
-        .unwrap_or_else(|| backdrop_value(PerfSettings::default().backdrop).to_string())
+    st.get::<String>(keys::BACKDROP).unwrap_or_else(|| {
+        if picked_old_balanced(st) {
+            "mica".to_string()
+        } else {
+            backdrop_value(PerfSettings::default().backdrop).to_string()
+        }
+    })
+}
+
+/// Hazır ayar düğmesi beş alt ayarı birlikte yazar; saydamlık ve bulanık
+/// kapakla zeminsiz bir kayıt yalnız eski "Dengeli" seçiminden kalır.
+fn picked_old_balanced(st: &Store) -> bool {
+    let has = |key| st.get::<serde_json::Value>(key).is_some();
+    st.get::<bool>(keys::TRANSPARENCY) == Some(true)
+        && st.get::<bool>(keys::COVER_BACKGROUND) == Some(true)
+        && has(keys::MOTION_LEVEL)
+        && has(keys::IMAGE_CACHE)
+        && has(keys::PRELOAD)
 }
 
 pub fn load_ui_prefs(st: &Store) -> UiPrefs {
@@ -506,6 +523,21 @@ mod tests {
             assert!(perf.transparency);
             assert_eq!(perf.backdrop, 1);
         }
+    }
+
+    #[test]
+    fn old_balanced_pick_keeps_its_mica_backdrop() {
+        let st = Store::open_in_memory().unwrap();
+        st.set(keys::TRANSPARENCY, &true).unwrap();
+        st.set(keys::COVER_BACKGROUND, &true).unwrap();
+        // Tek tek açılan anahtarlar zemini seçmiş sayılmaz.
+        assert_eq!(stored_backdrop(&st), "none");
+        st.set(keys::MOTION_LEVEL, &2u8).unwrap();
+        st.set(keys::IMAGE_CACHE, &"medium").unwrap();
+        st.set(keys::PRELOAD, &"on").unwrap();
+        assert_eq!(load_ui_prefs(&st).perf.backdrop, 1);
+        st.set(keys::BACKDROP, &"none").unwrap();
+        assert_eq!(load_ui_prefs(&st).perf.backdrop, 0);
     }
 
     #[test]
