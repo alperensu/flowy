@@ -32,11 +32,11 @@ pub mod lan_live;
 pub mod lan_service;
 pub mod launch;
 pub mod likes;
-pub mod listen_together;
 #[cfg(target_os = "linux")]
 pub mod linux_desktop;
 #[cfg(target_os = "linux")]
 pub mod linux_secrets;
+pub mod listen_together;
 pub mod lyric_card;
 pub mod mcp;
 pub mod meta;
