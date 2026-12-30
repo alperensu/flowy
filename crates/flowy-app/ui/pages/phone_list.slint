@@ -1,7 +1,7 @@
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState, TrackRow } from "../state.slint";
-import { EmptyState, TrackTableRow, SkeletonBar, TextField, ActionButton } from "../components/page_parts.slint";
+import { EmptyState, TrackTableRow, SkeletonBar, TextField, ActionButton, SortButton } from "../components/page_parts.slint";
 import { PlayButton, IconButton } from "../components/buttons.slint";
 import { ProgressRing } from "../components/download.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -22,6 +22,8 @@ export global PhoneList {
     // Satırların kapağıyla aynı kenar boşluğu.
     out property <length> edge: Theme.kind == 0 ? 16px : 20px;
     out property <length> chips-h: 44px;
+    // Düzenleme satırı şarkı satırıyla aynı boydadır: kip değişince liste yerinde kalır.
+    out property <length> edit-row-h: Theme.kind == 0 ? Theme.row-h : 68px;
 
     out property <bool> can-sort: DetailState.tracks.length > 0
         && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib" || DetailState.kind == "lanhost");
@@ -206,12 +208,17 @@ component ChipStrip inherits Rectangle {
     height: PhoneList.chips-h;
     clip: true;
     if Theme.kind == 0: HorizontalLayout {
-        padding-left: PhoneList.edge;
-        padding-right: PhoneList.edge;
-        if PhoneList.can-sort: ActionButton {
-            icon: @image-url("../icons/chevron-down.svg");
-            text: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
-            clicked => { PhoneList.sort-sheet(); }
+        // Düğmenin iç boşluğu düşülür: yazı kapağın sol kenarında durur.
+        padding-left: PhoneList.edge - Theme.sp-8;
+        padding-right: PhoneList.edge - 10px;
+        if PhoneList.can-sort: VerticalLayout {
+            alignment: center;
+            SortButton {
+                height: 44px;
+                text: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
+                label: @tr("Sırala") + ": " + self.text + (DetailState.sort-descending ? " ↓" : " ↑");
+                clicked => { PhoneList.sort-sheet(); }
+            }
         }
         Rectangle { horizontal-stretch: 1; }
         if DetailState.tracks.length > 0: IconButton {
@@ -314,7 +321,7 @@ component EditRow inherits Rectangle {
     callback remove();
     // Erişilebilirlik: bir yukarı (-1) ya da aşağı (1).
     callback step(int);
-    height: 68px;
+    height: PhoneList.edit-row-h;
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist;
     init => {
@@ -336,8 +343,8 @@ component EditRow inherits Rectangle {
         }
         Rectangle {
             x: 60px;
-            width: 50px;
-            height: 50px;
+            width: Theme.kind == 0 ? 44px : 50px;
+            height: self.width;
             border-radius: Theme.corner(6px);
             clip: true;
             background: Theme.text.with-alpha(0.06);
@@ -561,6 +568,7 @@ component ListHeader inherits Rectangle {
             x: 0px;
             y: 4px;
             width: parent.width - 108px;
+            height: 48px;
             primary: true;
             active: PhoneList.playing;
             icon: PhoneList.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
@@ -983,8 +991,8 @@ export component PhoneTrackList inherits Rectangle {
                     lifted: root.drag-from == i;
                     sliding: root.drag-from >= 0;
                     shift: root.drag-from < 0 ? 0px
-                        : i > root.drag-from && i < root.drag-gap ? -68px
-                        : i < root.drag-from && i >= root.drag-gap ? 68px : 0px;
+                        : i > root.drag-from && i < root.drag-gap ? -PhoneList.edit-row-h
+                        : i < root.drag-from && i >= root.drag-gap ? PhoneList.edit-row-h : 0px;
                     remove => {
                         // Çift dokunuş, parmağın altına kayan sonraki şarkıyı da çıkarmasın.
                         if !root.just-removed {
@@ -1063,7 +1071,7 @@ export component PhoneTrackList inherits Rectangle {
         x: 0px;
         y: clamp(root.finger-in - root.drag-grab, 0px, root.height - self.height);
         width: root.width;
-        height: 68px;
+        height: PhoneList.edit-row-h;
         background: Theme.popup;
         drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(16px);
         drop-shadow-color: Theme.shadow-80;

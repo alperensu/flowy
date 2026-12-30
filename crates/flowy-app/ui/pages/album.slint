@@ -2,56 +2,13 @@ import { LiquidPill } from "../components/liquid.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, LibraryState, OptionSheet } from "../state.slint";
-import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos, TextField } from "../components/page_parts.slint";
+import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, SortButton, DetailSkeleton, Chip, Flow, FlowPos, TextField } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { DetailCover } from "../components/detail_cover.slint";
 import { PhoneTrackList, PhoneList } from "phone_list.slint";
 import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 import { PlakciBaslik } from "../themes/plakci/liste_basligi.slint";
-
-// Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
-// Klasik eylem satırının sağındaki sıralama: kutusuz ad ve aşağı ok.
-component SortButton inherits Rectangle {
-    in property <string> text;
-    callback clicked;
-    width: row.preferred-width;
-    height: 40px;
-    border-radius: Theme.button-radius(self.height);
-    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    row := HorizontalLayout {
-        padding-left: Theme.sp-8;
-        padding-right: Theme.sp-8;
-        spacing: Theme.sp-4;
-        Text {
-            text: root.text;
-            font-size: Theme.fs-13;
-            font-weight: Theme.w-strong;
-            color: Theme.text;
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            Image {
-                width: 16px;
-                height: 16px;
-                source: @image-url("../icons/chevron-down.svg");
-                colorize: Theme.text-2;
-            }
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-    KeyFocus {
-        radius: 8px;
-        activate => { root.clicked(); }
-    }
-}
 
 export component DetailHeader inherits Rectangle {
     in property <bool> compact;
@@ -347,6 +304,7 @@ export component DetailHeader inherits Rectangle {
                     }
                     if root.has-tools && DetailState.selected-count == 0 && PhoneList.can-sort: SortButton {
                         text: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
+                        label: @tr("Sırala") + ": " + self.text + (DetailState.sort-descending ? " ↓" : " ↑");
                         clicked => { PhoneList.sort-sheet(); }
                     }
                     if root.has-tools && DetailState.selected-count > 0: Text {
