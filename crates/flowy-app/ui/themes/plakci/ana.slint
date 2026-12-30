@@ -134,12 +134,14 @@ export component PlakciAna inherits Rectangle {
         width: root.alan-w + 14px;
         height: root.alan-h;
     }
-    property <bool> az-gecmis: HomeState.automatic-hint != "" && root.bolme == 0;
+    property <bool> az-gecmis: HomeState.status == 1 && HomeState.automatic-hint != "" && root.bolme == HomeState.automatic-index;
     if !root.secici && root.az-gecmis: Text {
         x: root.yan;
         y: 70px;
         width: root.alan-w;
         text: HomeState.automatic-hint;
+        accessible-role: text;
+        accessible-label: self.text;
         font-size: Theme.fs-15;
         color: Theme.text-2;
         wrap: word-wrap;

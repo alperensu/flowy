@@ -2410,6 +2410,8 @@ impl PagesCtl {
         }
         let mut shelves = home_shelves(&recent, &remote, &self.home_smart);
         let automatic = self.automatic_shelf();
+        let index = usize::from(!recent.is_empty());
+        h.set_automatic_index(if automatic.is_some() { index as i32 } else { -1 });
         h.set_automatic_hint(
             automatic
                 .as_ref()
@@ -2418,7 +2420,7 @@ impl PagesCtl {
         );
         if let Some((shelf, _)) = automatic {
             // "Son çalınanlar" varsa hep en üstte kalır, otomatik listeler hemen ardından gelir.
-            shelves.insert(usize::from(!recent.is_empty()), shelf);
+            shelves.insert(index, shelf);
         }
         // Akıllı liste rafı her zaman vardır; boş/hata durumu yalnız onu sayarak gizlenmesin.
         let nothing = shelves
@@ -9392,6 +9394,48 @@ mod home_refetch_tests {
             explicit: false,
             view_count: None,
         }
+    }
+
+    #[test]
+    fn short_history_belongs_to_the_automatic_bay_after_recent_tracks() {
+        use i_slint_backend_testing::{ElementQuery, mock_elapsed_time};
+        i_slint_backend_testing::init_no_event_loop();
+        slint::select_bundled_translation("tr").unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.window().set_size(slint::LogicalSize::new(1280., 800.));
+        ui.global::<crate::Theme>().set_kind(1);
+        ui.global::<AppState>().set_page(Page::Home);
+        ui.show().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
+        let id = flowy_core::ListId::WeeklyDiscovery;
+        p.automatic.views.push(flowy_core::ListView {
+            id,
+            state: flowy_core::ListState::NeedMoreHistory { counted: 1, needed: 10 },
+            title_key: id.title_key(),
+            content: Default::default(),
+            period: 0,
+            refreshed_at_ms: None,
+            refresh_failed: false,
+        });
+        let h = ui.global::<HomeState>();
+        let shows_hint = |bay| {
+            ui.global::<crate::Plakci>().set_bolme(bay);
+            mock_elapsed_time(Duration::from_millis(500));
+            ElementQuery::from_root(&ui)
+                .match_descendants()
+                .match_accessible_label(h.get_automatic_hint().as_str())
+                .find_first()
+                .is_some()
+        };
+        p.render_home(vec![private_track()], false);
+        assert!(!h.get_automatic_hint().is_empty());
+        assert!(!shows_hint(0));
+        assert!(shows_hint(1));
+        assert!(!shows_hint(2));
+        p.render_home(Vec::new(), false);
+        assert!(shows_hint(0));
+        assert!(!shows_hint(1));
     }
 
     #[test]

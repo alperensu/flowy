@@ -15,7 +15,7 @@ pub(super) struct State {
     pub(super) private: bool,
     enabled: bool,
     revision: u64,
-    views: Vec<ListView>,
+    pub(super) views: Vec<ListView>,
     pub earlier: Vec<ListView>,
     refreshing: Option<ListId>,
     refresh: Option<tokio::task::AbortHandle>,
