@@ -6,17 +6,32 @@ on:
 
 jobs:
   check:
+    permissions:
+      contents: read
     runs-on: ubuntu-22.04
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libpulse-dev libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libssl-dev libgl-dev libegl-dev clang libclang-dev ninja-build
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libpulse-dev libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libssl-dev libgl-dev libegl-dev clang libclang-dev ninja-build xvfb xauth fonts-dejavu-core libgl1-mesa-dri desktop-file-utils squashfs-tools
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100"
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked --workspace --exclude flowy-android --keep-going
-        env:
-          CARGO_BUILD_JOBS: 2
-          CARGO_PROFILE_DEV_DEBUG: 0
+      - name: Linux tests
+        run: xvfb-run -a cargo test --locked --workspace --exclude flowy-android --lib --bins --no-fail-fast
+      - name: Build x86_64 AppImage
+        run: bash scripts/release/build-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flowy-linux-x86_64
+          path: |
+            dist/Flowy-*-x86_64.AppImage
+            dist/Flowy-*-x86_64.AppImage.sha256
+          if-no-files-found: error
+          compression-level: 0
