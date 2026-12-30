@@ -2,7 +2,7 @@ import { Theme, Settings, Motion } from "../../theme.slint";
 import { AppState, NowState, Pages, Page, SettingsState, QueueItem } from "../../state.slint";
 import { LyricsPanel } from "../../pages/lyrics_panel.slint";
 import { LyricCard } from "../../components/lyric_card.slint";
-import { ActionButton, EmptyState } from "../../components/page_parts.slint";
+import { ActionButton, EmptyState, StarRating } from "../../components/page_parts.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { Simge } from "dok.slint";
 import { Kimlik } from "ana.slint";
@@ -100,10 +100,16 @@ export component Calan inherits Rectangle {
                 text: @tr("Tam ekran sözler");
                 clicked => { NowState.set-fullscreen(true); }
             }
-            if root.soz && NowState.panel-tab == 0: ActionButton {
+            if (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2) && NowState.panel-tab == 0: ActionButton {
                 icon: @image-url("../../icons/share-2.svg");
                 text: @tr("Söz kartı");
                 clicked => { LyricCard.begin(); }
+            }
+            if SettingsState.ratings: StarRating {
+                interactive: true;
+                star: 18px;
+                rating: NowState.rating;
+                rate(n) => { NowState.rate(n); }
             }
             Simge {
                 icon: @image-url("../../icons/share-2.svg");

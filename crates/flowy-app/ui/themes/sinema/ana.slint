@@ -138,7 +138,7 @@ export component Ad inherits Rectangle {
 export component Kimlik inherits Rectangle {
     in property <length> boy: 66px;
     property <string> sanatci: AppState.now.artist-id != "" ? AppState.now.artist-id : NowState.about-id;
-    property <bool> islem: root.sanatci != "" && root.height >= 140px && root.width >= 360px;
+    property <bool> islem: root.sanatci != "" && root.height >= 140px;
     VerticalLayout {
         alignment: center;
         spacing: root.height < 210px ? 6px : 12px;
@@ -268,27 +268,28 @@ export component Film inherits Rectangle {
 
 export component Bos inherits Rectangle {
     property <bool> ilk: HomeState.status == 4;
+    property <bool> sikisik: root.height < 220px;
     VerticalLayout {
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
         alignment: center;
-        spacing: 14px;
+        spacing: root.sikisik ? 4px : 14px;
         Text {
             text: HomeState.status == 0 ? @tr("Yükleniyor") : @tr("Sahne senin");
             color: Theme.text;
-            font-size: min(60px * Settings.text-scale, root.height * 0.23);
+            font-size: min(60px * Settings.text-scale, root.height * (root.sikisik ? 0.2 : 0.23));
             font-weight: 800;
             overflow: elide;
         }
-        Text {
+        if !root.sikisik: Text {
             text: root.ilk ? @tr("Bir şarkı çaldığında kapağı bu ekranı doldurur, sözleri burada akar. Başlamak için birkaç tür ya da sanatçı seç.") : HomeState.message;
             color: Theme.text-2;
             font-size: Theme.fs-20;
             wrap: word-wrap;
         }
-        if HomeState.status != 0 && root.width >= 500px: HorizontalLayout {
+        if HomeState.status != 0 && HomeState.status != 2 && !root.sikisik && root.width >= 500px: HorizontalLayout {
             alignment: start;
             spacing: 12px;
             ActionButton {
@@ -311,7 +312,7 @@ export component Bos inherits Rectangle {
                 clicked => { ImportState.show(""); }
             }
         }
-        if HomeState.status != 0 && root.width < 500px: VerticalLayout {
+        if HomeState.status != 0 && HomeState.status != 2 && !root.sikisik && root.width < 500px: VerticalLayout {
             spacing: 8px;
             ActionButton {
                 primary: true;
@@ -323,6 +324,12 @@ export component Bos inherits Rectangle {
                 clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
             }
             ActionButton { text: @tr("Liste aktar"); clicked => { ImportState.show(""); } }
+        }
+        if HomeState.status != 0 && HomeState.status != 2 && root.sikisik: ActionButton {
+            primary: true;
+            height: 40px;
+            text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+            clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
         }
     }
 }
@@ -337,9 +344,19 @@ export component Ana inherits Rectangle {
     property <bool> sozlu: (NowState.lyrics-kind == 1 && NowState.lines.length > 0) || (NowState.lyrics-kind == 2 && NowState.plain-lines.length > 0);
     property <bool> secici: HomeState.status == 4 && Sinema.secici;
     changed secici => { if !self.secici { Sinema.secici = false; } }
-    if root.secici: AutoScrollView {
+    if root.secici: Rectangle {
         x: root.kenar;
+        y: 0px;
         width: root.width - 2 * root.kenar;
+        height: root.height;
+        background: Theme.glass-fill;
+        border-radius: Theme.r-panel;
+    }
+    if root.secici: AutoScrollView {
+        x: root.kenar + 8px;
+        y: 8px;
+        width: root.width - 2 * root.kenar - 16px;
+        height: root.height - 16px;
         VerticalLayout {
             spacing: 8px;
             Simge { icon: @image-url("../../icons/x.svg"); label: @tr("Kapat"); clicked => { Sinema.secici = false; } }
@@ -361,7 +378,13 @@ export component Ana inherits Rectangle {
             }
             if !root.sozlu: Kimlik { boy: root.width < 900px ? 42px : 66px; }
         }
-        if !AppState.now.has-track: Bos {
+        if HomeState.status == 4 && AppState.now.has-track: ActionButton {
+            x: root.metin-w + 24px;
+            y: 8px;
+            text: @tr("Tür ve sanatçı seç");
+            clicked => { Sinema.secici = true; }
+        }
+        if !AppState.now.has-track && HomeState.status != 2: Bos {
             x: 0;
             y: 0;
             width: min(690px, parent.width - root.kenar);

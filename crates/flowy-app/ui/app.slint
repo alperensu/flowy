@@ -184,7 +184,7 @@ export component AppWindow inherits Window {
     changed sinema => {
         if !self.sinema {
             Sinema.kapat();
-            Plakci.ust-alan(0px, 0px, 0px, 0px, 0px);
+            if !root.plakci { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
         }
     }
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
@@ -195,8 +195,20 @@ export component AppWindow inherits Window {
             Plakci.araclar-acik = false;
         }
     }
-    property <bool> plakci-temasi: Theme.kind == 1;
+    property <bool> plakci-temasi: Theme.kind == 1 || Theme.kind == 2;
     changed plakci-temasi => { if !self.plakci-temasi { Plakci.seritleri-temizle(); } }
+    property <bool> sinema-theme: Theme.kind == 2;
+    changed sinema-theme => {
+        if !self.sinema-theme {
+            Sinema.kapat();
+            Sinema.perde = @image-url("");
+            Sinema.onceki = @image-url("");
+            Sinema.bekliyor = false;
+            Sinema.gecis = false;
+            Sinema.detay = false;
+            Sinema.temizle();
+        }
+    }
     property <bool> logo-var: root.plakci && !NowState.fullscreen && StoryState.slide < 0;
     changed logo-var => { if !self.logo-var { Plakci.logo-acik = false; } }
     // Pikap ana sayfaya sığınca ve şimdi çalan sayfasında alt çubuk yoktur: denetimler oradadır.
@@ -294,7 +306,10 @@ export component AppWindow inherits Window {
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
     property <bool> palette-open: PaletteState.open;
-    changed palette-open => { if !self.palette-open { root.restore-focus(); } }
+    changed palette-open => {
+        if self.palette-open && Theme.kind == 2 { Sinema.kapat(); }
+        if !self.palette-open { root.restore-focus(); }
+    }
     // Telefonda Geri tuşu kök odakta yakalanır; masaüstünde odak açan düğmeye döner.
     property <bool> headphone-open: HeadphoneState.open;
     changed headphone-open => { if root.phone { root.restore-focus(); } }
@@ -364,12 +379,14 @@ export component AppWindow inherits Window {
     // Ara sayfası açılışta kendi kutusunu odaklar; rota değişiminde ona dokunulmaz.
     property <Page> page: AppState.page;
     changed page => {
+        if Theme.kind == 2 { Sinema.kapat(); }
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
+        if Theme.kind == 2 { Sinema.kapat(); }
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
@@ -484,7 +501,10 @@ export component AppWindow inherits Window {
                 if DialogState.open || FeedbackState.open || ImportState.open || AccountLibraryState.open {
                     return reject;
                 }
-                if CardSheet.open {
+                if Theme.kind == 2 && Sinema.secici {
+                    Sinema.secici = false;
+                    root.restore-focus();
+                } else if CardSheet.open {
                     CardSheet.close();
                 } else if MenuState.open {
                     // Telefon: alt menü açıksa Geri önce ana menüye döner.
@@ -565,7 +585,7 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
-                if root.sinema && Sinema.kapat() { return accept; }
+                if Theme.kind == 2 && Sinema.kapat() { root.restore-focus(); return accept; }
                 if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }
                 if !root.phone && DetailState.filter-open {

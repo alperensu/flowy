@@ -1514,6 +1514,9 @@ impl Shell {
         if self.quiet {
             // Oyun modu: görsel uygulanmaz, yalnız en son kapak tutulur (çıkışta `flush_pending`).
             self.cover_pending = Some((key, img, accent));
+            if let Some(ui) = self.ui.upgrade() {
+                ui.global::<crate::Sinema>().set_bekliyor(false);
+            }
             return;
         }
         let fade = self.ui.upgrade().map_or(Duration::ZERO, |ui| {

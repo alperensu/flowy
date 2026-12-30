@@ -109,8 +109,26 @@ export component TelAna inherits AutoScrollView {
                 }
                 if !root.sozlu: Kimlik { boy: 34px; }
             }
-            if !AppState.now.has-track && HomeState.shelves.length == 0: Bos {
+            if HomeState.status == 4 && (AppState.now.has-track || HomeState.shelves.length > 0): ActionButton {
+                primary: true;
+                text: @tr("Tür ve sanatçı seç");
+                clicked => { Sinema.secici = true; }
+            }
+            if !AppState.now.has-track && HomeState.shelves.length == 0 && HomeState.status != 2: Bos {
                 height: 380px;
+            }
+            if HomeState.status == 2: HorizontalLayout {
+                height: 48px;
+                spacing: 8px;
+                Text {
+                    text: HomeState.message != "" ? HomeState.message : @tr("Öneriler yüklenemedi");
+                    color: Theme.text;
+                    font-size: Theme.fs-13;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                ActionButton { text: @tr("Yeniden dene"); clicked => { HomeState.retry(); } }
             }
             if root.n > 0: Rectangle {
                 property <int> sutun: root.yatay ? 3 : 2;
@@ -132,7 +150,8 @@ export component TelAna inherits AutoScrollView {
 }
 
 component TelAraclar inherits HorizontalLayout {
-    height: 48px;
+    in property <length> boy: 48px;
+    height: root.boy;
     alignment: space-between;
     property <int> secim: OptionSheet.pick-seq;
     changed secim => {
@@ -154,9 +173,9 @@ component TelKontrol inherits VerticalLayout {
     spacing: root.yatay ? 4px : 12px;
     alignment: center;
     HorizontalLayout {
-        height: 58px;
+        height: 58px * Settings.text-scale;
         SongIdentity {
-            height: 56px;
+            height: 56px * Settings.text-scale;
             horizontal-stretch: 1;
             title-size: Theme.fs-24;
             artist-size: Theme.fs-15;
@@ -180,12 +199,16 @@ component TelKontrol inherits VerticalLayout {
         }
     }
     Konum { }
-    Calma { height: root.yatay ? 58px : 76px; boy: root.yatay ? 56px : 74px; alignment: space-between; }
-    TelAraclar { }
+    Calma {
+        height: root.yatay && root.height < 260px ? 44px : root.yatay ? 58px : 76px;
+        boy: root.yatay && root.height < 260px ? 40px : root.yatay ? 56px : 74px;
+        alignment: space-between;
+    }
+    TelAraclar { boy: root.yatay && root.height < 260px ? 40px : 48px; }
     ActionButton {
         text: @tr("Tüm sözler ve sanatçı");
         bare: true;
-        height: 44px;
+        height: root.yatay && root.height < 260px ? 34px : 44px;
         icon: @image-url("../../icons/chevron-up.svg");
         clicked => { Sinema.detay = true; }
     }
@@ -299,9 +322,11 @@ export component TelBaslik inherits Rectangle {
     in property <bool> playing;
     in property <bool> can-play;
     in property <length> chips-h;
-    property <length> ust: root.page-w > root.page-h ? 44px : clamp(root.page-h * 0.24, 88px, 170px);
+    property <length> ust: root.page-w > root.page-h ? 56px : clamp(root.page-h * 0.24, 88px, 170px);
     out property <length> title-end: root.ust + baslik.height;
-    out property <length> play-end: root.title-end + 34px + (root.has-actions ? 62px : 0px);
+    property <length> bilgi-y: root.title-end + 4px;
+    property <length> bilgi-end: bilgi.y + bilgi.preferred-height;
+    out property <length> play-end: max(root.title-end + 34px, root.bilgi-end + 10px) + (root.has-actions ? 68px : 0px);
     out property <length> chips-y: root.play-end + 12px;
     width: root.page-w;
     height: root.chips-y + (root.has-chips ? root.chips-h + 8px : 0px);
@@ -313,20 +338,60 @@ export component TelBaslik inherits Rectangle {
         boy: 40px;
         sinir: 100px;
     }
-    Text {
+    bilgi := VerticalLayout {
         x: 18px;
-        y: root.title-end + 6px;
+        y: root.bilgi-y;
         width: root.page-w - 36px;
-        height: 24px;
-        vertical-alignment: center;
-        text: DetailState.meta;
-        font-size: Theme.fs-15;
-        color: Theme.text-2;
-        overflow: elide;
+        spacing: 4px;
+        if DetailState.subtitle != "": Text {
+            property <bool> link: DetailState.kind == "album" && DetailState.artist-id != "";
+            text: DetailState.subtitle;
+            font-size: Theme.fs-15;
+            font-weight: Theme.w-strong;
+            color: self.link ? Theme.text : Theme.text-2;
+            overflow: elide;
+            TouchArea {
+                enabled: parent.link;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
+            KeyFocus {
+                enabled: parent.link;
+                activate => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
+        }
+        if DetailState.eyebrow != "" || DetailState.meta != "": Text {
+            text: DetailState.eyebrow + (DetailState.eyebrow != "" && DetailState.meta != "" ? " · " : "") + DetailState.meta;
+            font-size: Theme.fs-15;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+        if DetailState.automatic-status != "": Text {
+            text: DetailState.automatic-status;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if DetailState.taste-off: HorizontalLayout {
+            spacing: 6px;
+            Image {
+                width: 13px;
+                height: 13px;
+                source: @image-url("../../icons/ban.svg");
+                colorize: Theme.text-2;
+            }
+            Text {
+                text: @tr("Zevkimi etkilemiyor");
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                accessible-role: AccessibleRole.text;
+                accessible-label: @tr("Bu liste zevkini etkilemiyor");
+            }
+        }
     }
     if root.has-actions: HorizontalLayout {
         x: 16px;
-        y: root.title-end + 34px;
+        y: root.bilgi-end + 10px;
         width: root.page-w - 32px;
         height: 58px;
         spacing: 4px;

@@ -26,7 +26,7 @@ export component Ray inherits Rectangle {
         Simge {
             icon: @image-url("../../icons/panel-right.svg");
             label: @tr("Kitaplığı aç");
-            clicked => { Sinema.ray = true; }
+            clicked => { Sinema.ray = true; AppState.restore-focus(); }
         }
         lv := ListView {
             vertical-stretch: 1;
@@ -38,7 +38,7 @@ export component Ray inherits Rectangle {
                     label: s.ad;
                     background: Theme.button-bg;
                     border-radius: Theme.r-row;
-                    clicked => { Sinema.ray = true; Plakci.klasor-degistir(s.klasor); }
+                    clicked => { Sinema.ray = true; Plakci.klasor-degistir(s.klasor); AppState.restore-focus(); }
                 }
                 if s.tur != 1 && s.index >= 0 && s.index < AppState.library.length: LibraryRow {
                     item: AppState.library[s.index];
@@ -71,7 +71,7 @@ export component Ray inherits Rectangle {
             y: 4px;
             icon: @image-url("../../icons/x.svg");
             label: @tr("Kitaplığı kapat");
-            clicked => { Sinema.ray = false; }
+            clicked => { Sinema.ray = false; AppState.restore-focus(); }
         }
     }
 }
@@ -124,10 +124,22 @@ export component Kunye inherits Rectangle {
             color: Theme.text-2;
             wrap: word-wrap;
         }
-        if DetailState.artist-id != "" && DetailState.kind == "album": ActionButton {
+        if DetailState.subtitle != "": Text {
+            property <bool> link: DetailState.artist-id != "" && DetailState.kind == "album";
             text: DetailState.subtitle;
-            icon: @image-url("../../icons/user-round.svg");
-            clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            font-size: Theme.fs-15;
+            font-weight: Theme.w-strong;
+            color: self.link ? Theme.text : Theme.text-2;
+            overflow: elide;
+            TouchArea {
+                enabled: parent.link;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
+            KeyFocus {
+                enabled: parent.link;
+                activate => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
         }
         if DetailState.automatic-status != "": Text { text: DetailState.automatic-status; color: Theme.text-2; font-size: Theme.fs-13; wrap: word-wrap; }
         if DetailState.resume-label != "": ActionButton { text: DetailState.resume-label; clicked => { DetailState.resume(); } }

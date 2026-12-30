@@ -17,6 +17,7 @@ export global Sinema {
     in-out property <int> raf;
     callback radyo(string, string);
     callback hazirla(string, image, float, int, bool);
+    callback temizle();
     public function kapat() -> bool {
         if self.logo || self.araclar || self.ses || self.ray || self.secici {
             self.logo = false;
@@ -33,7 +34,9 @@ export global Sinema {
 export component Perde inherits Rectangle {
     in property <bool> yatay;
     // 0 masaüstü, 1 dikey ana sayfa, 2 dikey çalan. İç sayfalarda bütün yüzey koyu.
-    property <int> kip: Phone.enabled && !root.yatay ? (Phone.now-open && !Sinema.detay ? 2 : 1)
+    property <int> kip: Phone.enabled && root.yatay && Phone.now-open ? 3
+        : Phone.enabled && !root.yatay && AppState.page != Page.home && !Phone.now-open ? 3
+        : Phone.enabled && !root.yatay ? (Phone.now-open && !Sinema.detay ? 2 : 1)
         : AppState.page == Page.home ? 0 : 3;
     property <float> oran: root.width / max(1px, root.height);
     property <float> son-oran: 0;
@@ -46,16 +49,25 @@ export component Perde inherits Rectangle {
     property <bool> gecis: Motion.cards > 0ms && Motion.ambient && !Theme.lite && !AppState.window-minimized && AppState.now.playing;
 
     function yenile() {
+        // Yeni kapak yoldayken ara renk yanıp sönmesin; kapak ya da yokluğu belli olunca çizilir.
         if root.bekle { return; }
+        root.ciz();
+    }
+    function ciz() {
         root.son-oran = root.oran;
         Sinema.hazirla(root.anahtar, root.kapak, root.oran, root.kip, root.gecis);
     }
-    init => { root.yenile(); }
-    changed gecis => { if !self.gecis { Sinema.gecis = false; } }
+    init => { root.ciz(); }
+    changed gecis => {
+        if !self.gecis {
+            Sinema.gecis = false;
+            Sinema.onceki = @image-url("");
+        }
+    }
     changed kapak => { root.yenile(); }
     changed anahtar => { root.yenile(); }
     changed bekle => { root.yenile(); }
-    changed kip => { root.yenile(); }
+    changed kip => { root.ciz(); }
     changed oran => {
         root.boyutlandi = root.oran > root.son-oran * 1.15 || root.oran < root.son-oran * 0.85;
         if root.boyutlandi { root.son-tik = animation-tick() / 1ms; }
@@ -68,6 +80,14 @@ export component Perde inherits Rectangle {
                 root.boyutlandi = false;
                 root.yenile();
             }
+        }
+    }
+    Timer {
+        running: Sinema.gecis;
+        interval: 600ms;
+        triggered => {
+            Sinema.gecis = false;
+            Sinema.onceki = @image-url("");
         }
     }
 

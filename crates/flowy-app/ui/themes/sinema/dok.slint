@@ -321,6 +321,7 @@ export component Dok inherits Rectangle {
                 art: AppState.has-cover ? AppState.cover : @image-url("");
                 placeholder: true;
                 accessible-role: button;
+                accessible-enabled: root.var;
                 accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
                 accessible-action-default => { if root.var { AppState.toggle-panel(); } }
                 TouchArea { enabled: root.var; mouse-cursor: pointer; clicked => { AppState.toggle-panel(); } }

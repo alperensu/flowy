@@ -1,7 +1,7 @@
 //! Sinema perdesi. Bir işçi, bir bekleyen istek. Sonuçlar yalnız ilgili pencereye gider.
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use image::{Rgba, RgbaImage, imageops};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
@@ -40,7 +40,7 @@ struct Work {
 }
 
 fn submit(work: &Arc<Mutex<Work>>, job: Job) {
-    let mut state = work.lock().unwrap();
+    let mut state = work_guard(work);
     state.next = Some(job);
     if state.running {
         return;
@@ -49,11 +49,16 @@ fn submit(work: &Arc<Mutex<Work>>, job: Job) {
     drop(state);
     let work = work.clone();
     std::thread::spawn(move || {
+        let mut running = RunningReset {
+            work: &work,
+            armed: true,
+        };
         loop {
             let job = {
-                let mut state = work.lock().unwrap();
+                let mut state = work_guard(&work);
                 let Some(job) = state.next.take() else {
                     state.running = false;
+                    running.armed = false;
                     break;
                 };
                 job
@@ -62,6 +67,31 @@ fn submit(work: &Arc<Mutex<Work>>, job: Job) {
             (job.publish)(pixels);
         }
     });
+}
+
+fn work_guard(work: &Mutex<Work>) -> MutexGuard<'_, Work> {
+    work.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+struct RunningReset<'a> {
+    work: &'a Mutex<Work>,
+    armed: bool,
+}
+
+impl Drop for RunningReset<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            work_guard(self.work).running = false;
+        }
+    }
+}
+
+fn normalized_ratio(ratio: f32) -> f32 {
+    if ratio.is_finite() {
+        ratio.clamp(0.35, 3.0)
+    } else {
+        1.6
+    }
 }
 
 #[derive(Default)]
@@ -96,13 +126,27 @@ fn connect(ui: &AppWindow, synchronous: bool) {
             apply(&ui, &ready, id, image, fade);
         }
     });
+    let cleared = cache.clone();
+    let window = weak.clone();
+    ui.global::<Sinema>().on_temizle(move || {
+        let mut c = cleared.borrow_mut();
+        c.id += 1;
+        c.requested = None;
+        c.shown = None;
+        c.previous = None;
+        let id = c.id as i32;
+        drop(c);
+        if let Some(ui) = window.upgrade() {
+            ui.global::<Sinema>().set_istek(id);
+        }
+    });
     ui.global::<Sinema>()
         .on_hazirla(move |track, cover, ratio, mode, fade| {
             let Some(ui) = weak.upgrade() else { return };
             let g = ui.global::<Sinema>();
             let key = Key {
                 track: track.to_string(),
-                ratio: ratio.clamp(0.35, 3.0),
+                ratio: normalized_ratio(ratio),
                 mode,
                 cover: cover.to_rgba8().filter(|p| p.width() > 0 && p.height() > 0),
             };
@@ -116,7 +160,8 @@ fn connect(ui: &AppWindow, synchronous: bool) {
             if c.shown.as_ref() == Some(&key) {
                 return;
             }
-            if c.previous.as_ref() == Some(&key) {
+            // Solma bitince önceki perde arayüzden silinir; o zaman yeniden çizilir.
+            if c.previous.as_ref() == Some(&key) && g.get_onceki().size().width > 0 {
                 let image = g.get_onceki();
                 c.previous = c.shown.take();
                 c.shown = Some(key);
@@ -170,19 +215,21 @@ fn smooth(x: f32) -> f32 {
 }
 
 fn draw(key: &Key) -> Pixels {
-    let (w, h) = if key.ratio > 1.6 {
-        (1280, (1280.0 / key.ratio).round() as u32)
+    let ratio = normalized_ratio(key.ratio);
+    let (w, h) = if ratio > 1.6 {
+        (1280, (1280.0 / ratio).round() as u32)
     } else {
-        ((800.0 * key.ratio).round() as u32, 800)
+        ((800.0 * ratio).round() as u32, 800)
     };
+    let (w, h) = (w.max(1), h.max(1));
     let mut output = Pixels::new(w, h);
     // Küçük kopyada bulanıklaştırıp büyütmek tam perdeyi birkaç kez dolaşmayı önler.
     let cover = key.cover.as_ref().map(|px| {
         let src = RgbaImage::from_raw(px.width(), px.height(), px.as_bytes().to_vec()).unwrap();
         let small = imageops::thumbnail(&src, w / 5, h / 5);
         let (sw, sh) = small.dimensions();
-        let cw = sw.min((sh as f32 * key.ratio).round() as u32).max(1);
-        let ch = sh.min((sw as f32 / key.ratio).round() as u32).max(1);
+        let cw = sw.min((sh as f32 * ratio).round() as u32).max(1);
+        let ch = sh.min((sw as f32 / ratio).round() as u32).max(1);
         let crop = imageops::crop_imm(&small, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image();
         let blur = imageops::blur(&crop, 1.8);
         imageops::resize(&blur, w, h, imageops::FilterType::Triangle)
@@ -216,7 +263,7 @@ fn draw(key: &Key) -> Pixels {
         let light = match key.mode {
             0 => smooth((x - 0.58) / 0.23) * smooth((0.52 - y) / 0.34),
             1 => 0.09 * smooth((0.23 - y) / 0.18),
-            2 => smooth((0.42 - y) / 0.25),
+            2 => smooth((0.28 - y) / 0.25),
             _ => 0.0,
         };
         let limit = 0.085 + 0.66 * light;
@@ -277,7 +324,7 @@ mod tests {
                         assert!(lum <= 0.15);
                         continue;
                     }
-                    if mode == 0 && x > 0.58 && y < 0.52 || mode == 2 && y < 0.42 {
+                    if mode == 0 && x > 0.58 && y < 0.52 || mode == 2 && y < 0.28 {
                         continue;
                     }
                     assert!(lum <= 0.09, "{rgb:?}, kip {mode}, {x} {y}: {lum}");
@@ -287,5 +334,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn non_finite_ratio_uses_safe_dimensions() {
+        let pixels = draw(&Key {
+            track: "örnek".into(),
+            ratio: f32::NAN,
+            mode: 3,
+            cover: None,
+        });
+        assert!(pixels.width() >= 1);
+        assert!(pixels.height() >= 1);
+        assert_eq!(normalized_ratio(f32::NAN), 1.6);
     }
 }
