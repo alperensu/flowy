@@ -656,18 +656,20 @@ impl PagesCtl {
                 }
             }
             Add::Playlist(id, name) => {
-                self.store(move |st| match st.append_to_playlist(id, &tracks) {
-                    Ok(added) => post_pages(move |p| {
-                        p.refresh_playlist_after_edit(id);
-                        let text = added_text(n, &name);
-                        with_shell(|sh| {
-                            sh.show_undo_toast(&text, move || {
-                                post_pages(move |p| p.undo_append(id, added));
-                            })
+                // Listede zaten olan şarkı varsa seçicideki soru sorulur.
+                self.store(move |st| match st.playlist_tracks(id) {
+                    Ok(existing) => {
+                        let fresh = super::save_ctl::new_tracks(&existing, &tracks).len();
+                        post_pages(move |p| {
+                            if fresh < tracks.len() {
+                                p.ask_duplicate_drop(id, name, tracks, fresh > 0);
+                            } else {
+                                p.append_dropped(id, name, tracks, false);
+                            }
                         });
-                    }),
+                    }
                     Err(e) => {
-                        warn(format!("listeye eklenemedi: {e:#}"));
+                        warn(format!("liste okunamadı: {e:#}"));
                         toast(t("Listeye eklenemedi"));
                     }
                 });
@@ -716,6 +718,42 @@ impl PagesCtl {
                 });
             }
         }
+    }
+
+    /// Bırakılan şarkıları listenin sonuna ekler; `only_new` listede olanları atlar.
+    /// Geri al yalnız bu işlemin eklediği satırları siler.
+    pub(super) fn append_dropped(
+        &mut self,
+        id: i64,
+        name: String,
+        tracks: Vec<Track>,
+        only_new: bool,
+    ) {
+        self.store(move |st| {
+            let result = (|| {
+                let tracks = if only_new {
+                    super::save_ctl::new_tracks(&st.playlist_tracks(id)?, &tracks)
+                } else {
+                    tracks
+                };
+                st.append_to_playlist(id, &tracks)
+            })();
+            match result {
+                Ok(added) => post_pages(move |p| {
+                    p.refresh_playlist_after_edit(id);
+                    let text = added_text(added.len(), &name);
+                    with_shell(|sh| {
+                        sh.show_undo_toast(&text, move || {
+                            post_pages(move |p| p.undo_append(id, added));
+                        })
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("listeye eklenemedi: {e:#}"));
+                    toast(t("Listeye eklenemedi"));
+                }
+            }
+        });
     }
 
     /// Koleksiyonu çalar: "Karıştır" rastgele şarkıdan başlar, "Oynat" baştan.

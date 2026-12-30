@@ -33,6 +33,8 @@ pub(super) struct SaveState {
     desktop_lists: Vec<(i64, crate::PickerRow)>,
     query: String,
     pending: Option<i64>,
+    // Sürükleyip bırakmada bekleyen yinelenen şarkı sorusu: liste, adı, şarkılar.
+    drop_ask: Option<(i64, String, Vec<Track>)>,
     desktop_epoch: u64,
     toggle_existing: bool,
     history: EditHistory,
@@ -512,7 +514,7 @@ impl EditHistory {
     }
 }
 
-fn new_tracks(existing: &[Track], tracks: &[Track]) -> Vec<Track> {
+pub(super) fn new_tracks(existing: &[Track], tracks: &[Track]) -> Vec<Track> {
     let keys: std::collections::HashSet<_> = existing.iter().map(track_key).collect();
     tracks
         .iter()
@@ -545,6 +547,7 @@ impl PagesCtl {
         self.save.desktop_epoch += 1;
         self.save.toggle_existing = toggle_existing;
         self.save.pending = None;
+        self.save.drop_ask = None;
         self.save.query.clear();
         self.save.desktop_lists.clear();
         let Some(ui) = self.ui() else { return };
@@ -632,7 +635,40 @@ impl PagesCtl {
         let remove = self.save.toggle_existing && row.contains;
         self.picker_apply(id, if remove { 3 } else { 4 });
     }
+    /// Bırakılanlar arasında listede zaten olan var: seçicinin aynı sorusu, listesiz.
+    pub(super) fn ask_duplicate_drop(
+        &mut self,
+        id: i64,
+        name: String,
+        tracks: Vec<Track>,
+        has_new: bool,
+    ) {
+        let Some(ui) = self.ui() else { return };
+        self.save.desktop_epoch += 1;
+        self.save.pending = None;
+        self.save.drop_ask = Some((id, name, tracks));
+        let drag = ui.global::<crate::Drag>();
+        let picker = ui.global::<crate::PlaylistPicker>();
+        picker.set_x(drag.get_x());
+        picker.set_y(drag.get_y());
+        picker.set_busy(false);
+        picker.set_rows(super::vec_model(Vec::new()));
+        picker.set_has_new(has_new);
+        picker.set_duplicate(true);
+        picker.set_open(true);
+    }
     pub(super) fn picker_decide(&mut self, decision: i32) {
+        if let Some((id, name, tracks)) = self.save.drop_ask.take() {
+            if let Some(ui) = self.ui() {
+                let picker = ui.global::<crate::PlaylistPicker>();
+                picker.set_duplicate(false);
+                picker.set_open(false);
+            }
+            if decision != 0 {
+                self.append_dropped(id, name, tracks, decision == 2);
+            }
+            return;
+        }
         let Some(id) = self.save.pending.take() else {
             return;
         };
