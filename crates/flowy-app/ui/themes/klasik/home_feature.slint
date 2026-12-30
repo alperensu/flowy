@@ -90,7 +90,10 @@ export component HomeFeature inherits Rectangle {
     property <length> body-w: root.stacked || root.phone || root.count == 0 ? root.width : root.width - root.row-w - 24px;
     property <length> text-w: root.body-w - root.side - (root.phone ? 16px : 28px);
     // Ad en çok iki satır: satır sayısı tek satırlık doğal genişlikten, boy gerçek satır boyundan.
-    property <length> title-size: root.phone ? Theme.fs-24 : root.text-w < 270px ? 32px * Settings.text-scale : Theme.fs-40;
+    property <length> title-base: root.text-w < 270px ? 32px * Settings.text-scale : Theme.fs-40;
+    // Uzun ad iki satıra sığmayacaksa bir boy küçülür, ancak ondan sonra kısaltılır.
+    property <length> title-size: root.phone ? Theme.fs-24
+        : wide-probe.preferred-width * (root.title-base / Theme.fs-40) > root.text-w * 1.42 ? root.title-base * 0.72 : root.title-base;
     property <length> title-height: (title-probe.preferred-width > root.text-w ? 2 : 1) * title-probe.preferred-height;
     property <length> button-height: root.phone ? 48px : 40px;
     property <length> body-h: max(root.side, info.preferred-height);
@@ -178,6 +181,15 @@ export component HomeFeature inherits Rectangle {
         plain: true;
         cover-only: true;
         shelf-keyboard: true;
+    }
+    wide-probe := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.first.title;
+        font-weight: 700;
+        font-size: Theme.fs-40;
+        wrap: no-wrap;
+        accessible-role: none;
     }
     title-probe := Text {
         visible: false;

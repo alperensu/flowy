@@ -7466,8 +7466,9 @@ impl PagesCtl {
         self.persist(keys::TRANSPARENCY, v.transparency);
         if old.backdrop != v.backdrop {
             self.set_backdrop_live(&ui, v.backdrop);
-            self.persist(keys::BACKDROP, backdrop_value(v.backdrop).to_string());
         }
+        // Hep yazılır: kayıtsız zemin eski "Dengeli" seçimi sanılıp Mica'ya dönmesin.
+        self.persist(keys::BACKDROP, backdrop_value(v.backdrop).to_string());
         self.set_cover_bg(v.cover_background);
         self.set_image_cache(v.image_cache);
         self.set_preload(v.preload);

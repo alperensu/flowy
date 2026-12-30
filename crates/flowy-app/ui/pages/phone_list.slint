@@ -422,7 +422,7 @@ component ListHeader inherits Rectangle {
     property <bool> wide: root.page-w > root.page-h;
     // Klasik dik ekran: kapak geri, sabitle, paylaş ve ⋯ satırının altında başlar.
     property <length> top: Theme.kind == 0 && !root.wide ? PhoneList.bar-h + 2px : 12px;
-    property <length> art: root.wide ? clamp(root.page-h * 0.6, 96px, 220px) : Theme.kind == 0 ? min(136px, root.page-w * 0.36) : max(140px, min(root.page-w * 0.65, root.page-h * 0.42, 420px));
+    property <length> art: root.wide ? clamp(root.page-h * (Theme.kind == 0 ? 0.42 : 0.6), 96px, 220px) : Theme.kind == 0 ? min(136px, root.page-w * 0.36) : max(140px, min(root.page-w * 0.65, root.page-h * 0.42, 420px));
     property <length> text-x: root.wide ? 64px + root.art + 24px : Theme.kind == 0 ? PhoneList.edge + root.art + 16px : PhoneList.edge;
     property <length> text-w: root.page-w - root.text-x - (root.wide ? 64px : PhoneList.edge);
     property <length> info-y: root.wide ? 12px : Theme.kind == 0 ? max(root.top, root.top + root.art - info.height) : 12px + root.art + 20px;
@@ -521,7 +521,7 @@ component ListHeader inherits Rectangle {
         // Simgenin sol kenarı metinle hizalı (düğme 48, simge 24).
         x: Theme.kind == 0 ? (root.wide ? root.text-x : PhoneList.edge) : root.text-x - 12px;
         y: root.actions-y;
-        width: Theme.kind == 0 ? (root.wide ? root.text-w : root.page-w - 2 * PhoneList.edge) : root.text-w + 12px;
+        width: Theme.kind == 0 ? (root.wide ? min(root.text-w, 308px) : root.page-w - 2 * PhoneList.edge) : root.text-w + 12px;
         height: 56px;
         HorizontalLayout {
             y: 4px;
