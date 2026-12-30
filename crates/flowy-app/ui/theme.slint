@@ -537,6 +537,27 @@ export global Motion {
         return span * 0.38;
     }
 
+    // Tek karelik giriş adımı (açılır menü girişi, yeni kelime kalkışı).
+    out property <duration> frame: Animations.level == 0 ? 0ms : 16ms;
+    // Akışkan seçim hapı: ön kenar hızlı, arka kenar daha yavaş izler.
+    public pure function liquid-lead(span: duration) -> duration {
+        return span * 0.65;
+    }
+    public pure function liquid-trail(span: duration) -> duration {
+        return span * 1.15;
+    }
+    public pure function liquid-settle(span: duration) -> duration {
+        return span == 0ms ? 0ms : span * 1.2 + 20ms;
+    }
+    // Söz karaoke adımı: konum 250 ms'de bir gelir; hareket ya da söz vurgusu kapalıyken anında.
+    out property <duration> lyric-step: Animations.lyric-ms == 0 || !Animations.live ? 0ms : 250ms;
+    // Etkin kelimenin yükselip yerine oturma süresi.
+    out property <duration> word-lift: Animations.lyric-ms == 0 || !Animations.live ? 0ms : self.short-3;
+    // Enstrümantal noktaların yumuşak görünüm adımı.
+    out property <duration> dot-step: Animations.lyric-ms == 0 || !Animations.live ? 0ms : self.short-2;
+    // Kapak geri uçuşunda kaynak kartı bekleme ve bitiş payı.
+    out property <duration> flight-wait: Animations.pages-ms == 0 ? 0ms : 120ms;
+    out property <duration> flight-settle: Animations.pages-ms == 0 ? 0ms : 60ms;
 
 }
 

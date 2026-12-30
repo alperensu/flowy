@@ -112,8 +112,10 @@ use super::library::{
     liked_playlist_name, pin_meta_key, sort_from_index,
 };
 use super::lyrics::{
-    MAX_OFFSET_MS, adjusted_active_line, lyric_seek_position, offset_label, step_offset,
+    MAX_OFFSET_MS, adjusted_active_line, instrumental_gap, lyric_seek_position, offset_label,
+    step_offset, word_beat,
 };
+pub use super::lyrics::{lyric_prefix, lyric_slice};
 use super::playlist::{
     PlaylistSort, SortField, lan_sort_setting, sort_setting, sorted_entries, sorted_order,
 };
@@ -1068,6 +1070,8 @@ impl PagesCtl {
         let ctl = Self::new(ui.as_weak(), store_tx.clone(), images_dir, art_cache_bytes);
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
+        ui.global::<NowState>().on_lyric_slice(lyric_slice);
+        ui.global::<NowState>().on_lyric_prefix(lyric_prefix);
         super::import::install(ui);
         if let Some(data) = &images_dir_parent {
             super::local_music::install(ui, &store_tx, data);
@@ -6886,13 +6890,43 @@ impl PagesCtl {
         }
     }
 
+    pub(crate) fn seek_lyrics(&mut self, ms: u64) {
+        self.lyric_position = ms;
+        if !self.game_quiet {
+            self.sync_lyric_position();
+        }
+    }
+
     fn sync_lyric_position(&mut self) {
         let index = adjusted_active_line(&self.lyric_lines, self.lyric_position, self.lyric_offset);
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
         if index != self.lyric_index {
             self.lyric_index = index;
-            if let Some(ui) = self.ui() {
-                ui.global::<NowState>().set_current(index);
-            }
+            n.set_current(index);
+        }
+        let beat = self
+            .lyric_lines
+            .get(index as usize)
+            .and_then(|line| word_beat(line, self.lyric_position, self.lyric_offset));
+        if n.get_word_timed() != beat.is_some() {
+            n.set_word_timed(beat.is_some());
+        }
+        let beat = beat.unwrap_or_default();
+        if n.get_beat() != beat {
+            n.set_beat(beat);
+        }
+        let duration = ui.global::<AppState>().get_now().duration_ms.max(0) as u64;
+        let gap = instrumental_gap(
+            &self.lyric_lines,
+            index,
+            self.lyric_position,
+            self.lyric_offset,
+            duration,
+        )
+        .unwrap_or_default();
+        if n.get_gap() != gap {
+            n.set_gap(gap);
         }
     }
 
@@ -7155,6 +7189,9 @@ impl PagesCtl {
                 }
             }
             CoreEvent::Position { ms, .. } => {
+                if *ms < self.lyric_position || *ms - self.lyric_position > 500 {
+                    self.seek_lyrics(*ms);
+                }
                 self.lyric_position = *ms;
                 #[cfg(not(target_os = "android"))]
                 self.mini_lyric();

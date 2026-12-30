@@ -1,0 +1,104 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+
+// Tek seçimli gruplar için akışkan seçim zemini: seçim değişince ön kenar önce hareket eder,
+// arka kenar daha yavaş izler ve hedefe oturur. İlk açılışta ya da yerleşim değişimlerinde
+// (pencere boyu, dil, kaydırma, yazı ölçeği) hareket etmez, anında yerine oturur.
+export component LiquidPill inherits Rectangle {
+    // Etkin seçimin anahtarı (-1: seçili öğe yok, hap gizlenir).
+    in property <int> selected: -1;
+    // Dikey grup (kenar çubuğu, ayarlar menüsü, yatay telefon rayı) için true.
+    in property <bool> vertical: false;
+    // Grubun kendi hareket süresi (0ms ise tüm geçişler anında).
+    in property <duration> span: Motion.pages;
+    // Köşe yarıçapı ve dolgu rengi (çağıran temadan verir).
+    in property <length> radius: Theme.chip-radius(self.height);
+    in property <color> fill: Theme.text;
+    // Hareket kapalıyken de görünür olsun mu (telefon alt gezinme gibi normalde zeminsiz gruplar
+    // için false verilebilir).
+    in property <bool> show-when-static: true;
+
+    // Seçili öğe en az bir kez geçerli boyut bildirdiyse true (öğeler kendi zeminini buna göre gizler).
+    out property <bool> ready: root.has-rect && root.selected >= 0 && (root.show-when-static || root.span > 0ms);
+    out property <bool> animating: root.moving;
+    out property <length> target-x: root.tx;
+    out property <length> target-y: root.ty;
+    out property <length> target-w: root.tw;
+    out property <length> target-h: root.th;
+
+    property <bool> has-rect: false;
+    property <int> shown-idx: -1;
+    property <bool> moving: false;
+    // true: ileri (x ya da y artıyor) → uzak kenar önde gider, yakın kenar izler.
+    property <bool> forward: true;
+    property <length> last-axis: 0px;
+    property <length> tx: 0px;
+    property <length> ty: 0px;
+    property <length> tw: 0px;
+    property <length> th: 0px;
+
+    // Ön kenar kısa sürede yaylanarak gider; arka kenar taşmadan izler (hap hiç ters dönmez).
+    property <length> edge-start: root.vertical ? root.ty : root.tx;
+    property <length> edge-end: root.vertical ? root.ty + root.th : root.tx + root.tw;
+    animate edge-start {
+        duration: !root.moving || root.span == 0ms || Animations.level == 0 ? 0ms
+            : root.forward ? Motion.liquid-trail(root.span) : Motion.liquid-lead(root.span);
+        easing: root.forward ? Motion.ease : Motion.spring;
+    }
+    animate edge-end {
+        duration: !root.moving || root.span == 0ms || Animations.level == 0 ? 0ms
+            : root.forward ? Motion.liquid-lead(root.span) : Motion.liquid-trail(root.span);
+        easing: root.forward ? Motion.spring : Motion.ease;
+    }
+
+    // Seçim değişiminde öğe kendi ebeveyn koordinatını bildirir.
+    public function report(idx: int, gx: length, gy: length, gw: length, gh: length) {
+        if idx != root.selected || gw <= 0px || gh <= 0px {
+            return;
+        }
+        let axis = root.vertical ? gy : gx;
+        let selection-changed = root.has-rect && root.shown-idx >= 0 && root.shown-idx != idx;
+        if selection-changed && root.span > 0ms && Animations.level > 0 {
+            root.forward = axis >= root.last-axis;
+            root.moving = true;
+            settle.restart();
+        } else if !selection-changed && !root.moving {
+            // İlk çizim veya yerleşim değişimi: anında otur.
+            root.moving = false;
+        }
+        root.shown-idx = idx;
+        root.last-axis = axis;
+        root.has-rect = true;
+        root.tx = gx;
+        root.ty = gy;
+        root.tw = gw;
+        root.th = gh;
+    }
+
+    changed selected => {
+        if root.selected < 0 {
+            root.moving = false;
+            root.shown-idx = -1;
+            root.has-rect = false;
+        }
+    }
+    changed vertical => {
+        // Yön değişiminde (telefon döndürme) kayma oynatılmaz.
+        root.moving = false;
+        root.has-rect = false;
+    }
+
+    settle := Timer {
+        interval: max(Motion.frame, Motion.liquid-settle(root.span));
+        running: root.moving && root.span > 0ms && Animations.level > 0;
+        triggered => { root.moving = false; }
+    }
+
+    x: root.vertical ? root.tx : min(root.edge-start, root.edge-end);
+    y: root.vertical ? min(root.edge-start, root.edge-end) : root.ty;
+    width: root.vertical ? root.tw : max(0px, root.edge-end - root.edge-start);
+    height: root.vertical ? max(0px, root.edge-end - root.edge-start) : root.th;
+    border-radius: root.radius;
+    background: root.fill;
+    visible: root.ready && self.width > 0px && self.height > 0px;
+    accessible-role: none;
+}
