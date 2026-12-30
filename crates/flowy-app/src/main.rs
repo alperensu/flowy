@@ -1,12 +1,12 @@
 // Windows'ta konsol penceresi açılmasın (release).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(feature = "perf-probe")]
 mod perf_probe;
 #[cfg(windows)]
 mod system;
-#[cfg(target_os = "linux")]
-mod linux;
 
 use flowy_app::i18n::t;
 use std::path::PathBuf;
@@ -25,8 +25,7 @@ use flowy_app::pages::settings::{
 use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
-    AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, data_dirs, keys,
-    warn,
+    AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, keys, warn,
 };
 use flowy_audio::{AudioEngine, EngineConfig};
 use flowy_core::{AppCommand, Controller, ControllerHandle, MediaCache, MediaOptions, QueueSource};
@@ -36,13 +35,19 @@ use flowy_store::Store;
 use flowy_ytmusic::YtMusic;
 use slint::{ComponentHandle, SharedString};
 
+#[cfg(target_os = "linux")]
+fn resolve_dirs() -> DataDirs {
+    flowy_app::linux_desktop::data_dirs().expect("XDG_DATA_HOME, XDG_CACHE_HOME veya HOME gerekli")
+}
+
+#[cfg(not(target_os = "linux"))]
 fn resolve_dirs() -> DataDirs {
     let env = |v: &str| {
         std::env::var_os(v)
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
     };
-    data_dirs(
+    flowy_app::data_dirs(
         std::env::var_os("FLOWY_DATA_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from),
@@ -1020,6 +1025,11 @@ fn use_trial_dir() {
     if option_env!("FLOWY_DENEME").is_none() || given {
         return;
     }
+    #[cfg(target_os = "linux")]
+    let dir = flowy_app::linux_desktop::xdg("XDG_DATA_HOME", ".local/share")
+        .expect("HOME")
+        .join("flowy-trial");
+    #[cfg(not(target_os = "linux"))]
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -1174,6 +1184,8 @@ fn main() {
     // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
     settings.set_backdrop_active(!light && !switched);
     apply_ui_prefs(&ui, &prefs);
+    #[cfg(target_os = "linux")]
+    flowy_app::linux_desktop::watch_settings();
     let _display_watch = flowy_app::display_prefs::watch(&ui);
     ui.global::<AppState>().set_volume(volume);
 

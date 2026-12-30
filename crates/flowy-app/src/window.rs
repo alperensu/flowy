@@ -296,7 +296,12 @@ fn open_folder_impl(dir: &std::path::Path) -> bool {
     r as isize > 32
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+fn open_folder_impl(path: &std::path::Path) -> bool {
+    crate::linux_desktop::open(path)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn open_folder_impl(_dir: &std::path::Path) -> bool {
     false
 }
@@ -476,7 +481,22 @@ pub fn pick_file(
             ))),
         })
     }
-    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (window, label, pattern);
+        let title = title.to_string();
+        std::thread::Builder::new()
+            .name("flowy-file-dialog".into())
+            .spawn(move || {
+                done(
+                    crate::linux_desktop::choose(&title, false, None)
+                        .ok()
+                        .flatten(),
+                )
+            })
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "linux")))]
     {
         let _ = (window, title, label, pattern, done);
         false
@@ -508,7 +528,22 @@ pub fn pick_folder(
             p.pick_folder(Box::new(move |uri| done(uri.map(std::path::PathBuf::from))))
         })
     }
-    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = window;
+        let title = title.to_string();
+        std::thread::Builder::new()
+            .name("flowy-folder-dialog".into())
+            .spawn(move || {
+                done(
+                    crate::linux_desktop::choose(&title, true, None)
+                        .ok()
+                        .flatten(),
+                )
+            })
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "linux")))]
     {
         let _ = (window, title, done);
         false
@@ -596,7 +631,22 @@ pub fn save_png_as(
             })
             .is_ok()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = window;
+        let (title, name) = (title.to_string(), name.to_string());
+        std::thread::Builder::new()
+            .name("flowy-png-dialog".into())
+            .spawn(move || {
+                done(
+                    crate::linux_desktop::choose(&title, false, Some(&name))
+                        .ok()
+                        .flatten(),
+                )
+            })
+            .is_ok()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (window, title, name, done);
         false

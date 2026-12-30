@@ -487,7 +487,13 @@ fn local_day() -> (u16, u16) {
     (t.wMonth, t.wDay)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn local_day() -> (u16, u16) {
+    let (day, month, _) = crate::pages::controller::today();
+    (month as u16, day as u16)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn local_day() -> (u16, u16) {
     (0, 0)
 }
@@ -513,7 +519,12 @@ fn windows_light_theme() -> bool {
     status.is_ok() && value != 0
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn windows_light_theme() -> bool {
+    crate::linux_desktop::light_theme()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn windows_light_theme() -> bool {
     false
 }

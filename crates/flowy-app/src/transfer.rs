@@ -645,7 +645,12 @@ fn pick(write: bool, _ext: &str, _suggestion: &str) -> anyhow::Result<Option<Pat
     }
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "linux")]
+fn pick(write: bool, _: &str, suggestion: &str) -> anyhow::Result<Option<PathBuf>> {
+    crate::linux_desktop::choose("Flowy", false, write.then_some(suggestion))
+}
+
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 fn pick(_: bool, _: &str, _: &str) -> anyhow::Result<Option<PathBuf>> {
     bail!("Yerel dosya seçimi Windows gerektirir")
 }

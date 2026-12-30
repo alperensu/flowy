@@ -1753,6 +1753,7 @@ name = "flowy-app"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "async-trait",
  "crossbeam-channel",
  "flowy-audio",

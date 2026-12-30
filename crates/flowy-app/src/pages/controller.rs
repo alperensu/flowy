@@ -1039,7 +1039,21 @@ pub async fn build_home_raw(
 }
 
 /// Bugünün tarihi (gün, ay, yıl). Windows dışında saat dilimi bilgisi olmadan UTC kullanılır.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) fn today() -> (u32, u32, i32) {
+    // SAFETY: localtime_r yalnız bu çağrının yerel zaman ve tm alanlarını kullanır.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut result = std::mem::MaybeUninit::uninit();
+        if libc::localtime_r(&now, result.as_mut_ptr()).is_null() {
+            return (1, 1, 1970);
+        }
+        let tm = result.assume_init();
+        (tm.tm_mday as u32, (tm.tm_mon + 1) as u32, tm.tm_year + 1900)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) fn today() -> (u32, u32, i32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

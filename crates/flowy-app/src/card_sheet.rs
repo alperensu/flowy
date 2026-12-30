@@ -482,7 +482,12 @@ fn copy_dib(bytes: &[u8]) -> bool {
     crate::pages::share::copy_dib(bytes)
 }
 
-#[cfg(all(not(windows), not(target_os = "android")))]
+#[cfg(target_os = "linux")]
+fn copy_dib(bytes: &[u8]) -> bool {
+    crate::linux_desktop::copy_dib(bytes)
+}
+
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 fn copy_dib(_bytes: &[u8]) -> bool {
     false
 }

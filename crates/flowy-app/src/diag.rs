@@ -77,7 +77,13 @@ pub fn init(dir: &Path, version: &str) {
     let _ = INFO.set(Info {
         version: version.to_string(),
         os: os_build(),
-        profile: std::env::var("USERPROFILE").ok().filter(|p| p.len() > 3),
+        profile: std::env::var(if cfg!(target_os = "linux") {
+            "HOME"
+        } else {
+            "USERPROFILE"
+        })
+        .ok()
+        .filter(|p| p.len() > 3),
     });
     if std::fs::create_dir_all(dir).is_err() {
         return;
@@ -105,7 +111,13 @@ fn info() -> Info {
     INFO.get_or_init(|| Info {
         version: env!("CARGO_PKG_VERSION").to_string(),
         os: os_build(),
-        profile: std::env::var("USERPROFILE").ok().filter(|p| p.len() > 3),
+        profile: std::env::var(if cfg!(target_os = "linux") {
+            "HOME"
+        } else {
+            "USERPROFILE"
+        })
+        .ok()
+        .filter(|p| p.len() > 3),
     })
     .clone()
 }

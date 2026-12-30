@@ -129,7 +129,12 @@ pub fn copy_text(text: &str) -> bool {
     crate::android_platform::copy_text(text)
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "linux")]
+pub fn copy_text(text: &str) -> bool {
+    crate::linux_desktop::copy_text(text)
+}
+
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 pub fn copy_text(_text: &str) -> bool {
     false
 }

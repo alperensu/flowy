@@ -102,7 +102,22 @@ fn windows_ui_locales() -> Vec<String> {
     }
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "linux")]
+fn windows_ui_locales() -> Vec<String> {
+    let mut locales = std::env::var("LANGUAGE")
+        .unwrap_or_default()
+        .split(':')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    locales.extend(
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .filter_map(|key| std::env::var(key).ok()),
+    );
+    locales
+}
+
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 fn windows_ui_locales() -> Vec<String> {
     Vec::new()
 }

@@ -10,10 +10,7 @@ fn entry() -> Option<(PathBuf, String)> {
     if std::env::var_os("FLOWY_DATA_DIR").is_some() || option_env!("FLOWY_DENEME").is_some() {
         return None;
     }
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
+    let config = flowy_app::linux_desktop::xdg("XDG_CONFIG_HOME", ".config")?;
     let exe = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok())?;
