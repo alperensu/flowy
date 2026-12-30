@@ -89,6 +89,8 @@ export struct TrackRow {
     artist: string,
     artists: [ArtistLink],
     album: string,
+    // Albüm sayfasının kimliği; boşsa satırdaki albüm adı düz yazıdır.
+    album-id: string,
     duration: string,
     // Herkese açık dinlenme sayısı (kompakt, ör. "1,2 Mn"); bilinmiyorsa boş.
     plays: string,

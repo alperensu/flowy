@@ -7,7 +7,7 @@ import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "save_button.slint";
 import { KeyFocus } from "focus.slint";
-import { ArtistLinks } from "artist_links.slint";
+import { ArtistLinks, AlbumLink } from "artist_links.slint";
 import { ProgressRing } from "download.slint";
 import { Drag, DragGap, DropZone, DropLine } from "drag.slint";
 
@@ -1266,7 +1266,7 @@ component TrackRowBody inherits Rectangle {
             min-width: 0px;
             max-width: 320px;
             preferred-width: 0px;
-            Text {
+            if root.track.album-id == "" || Phone.active: Text {
                 width: 100%;
                 text: root.track.album;
                 font-size: Theme.fs-13;
@@ -1274,6 +1274,23 @@ component TrackRowBody inherits Rectangle {
                 horizontal-alignment: left;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if root.track.album-id != "" && !Phone.active: AlbumLink {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: min(self.preferred-width, parent.width);
+                height: 20px;
+                id: root.track.album-id;
+                text: root.track.album;
+                font-size: Theme.fs-13;
+                base-color: root.colors.secondary;
+                hover-color: root.colors.normal;
+                vertical-alignment: center;
+                pressed => { root.note-press(); }
+                context-menu(x, y) => {
+                    MenuState.keyboard = false;
+                    Pages.row-menu(root.list, root.index, root.track.key, x, y);
+                }
             }
         }
 

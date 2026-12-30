@@ -103,3 +103,39 @@ export component ArtistLinks inherits HorizontalLayout {
         }
     }
 }
+
+// Satırdaki albüm adı: sanatçı adı gibi davranan bağlantı; yalnız yazının üstü tıklanır.
+export component AlbumLink inherits Text {
+    in property <string> id;
+    in property <color> base-color;
+    in property <color> hover-color;
+    callback context-menu(length, length);
+    callback pressed();
+
+    color: al-ta.has-hover ? root.hover-color : root.base-color;
+    overflow: elide;
+    accessible-role: button;
+    accessible-label: @tr("Albüme git") + ": " + root.text;
+    accessible-action-default => { al-ta.clicked(); }
+
+    al-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { AppState.navigate(Page.album, root.id); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.pressed(); }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    if al-ta.has-hover: Rectangle {
+        y: parent.height - 2px;
+        height: 1px;
+        width: parent.width;
+        background: root.hover-color;
+    }
+    KeyFocus {
+        radius: 4px;
+        activate => { AppState.navigate(Page.album, root.id); }
+    }
+}
