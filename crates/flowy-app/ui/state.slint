@@ -317,6 +317,8 @@ export global AppState {
     in-out property <bool> core-ready;
 
     callback toggle-play();
+    // Yalnız çalmayı başlatır (çalarken bir şey yapmaz): duraklatılmışken söz satırına basma.
+    callback start-playing();
     callback next();
     callback prev();
     callback seek(int);
