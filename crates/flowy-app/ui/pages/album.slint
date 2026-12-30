@@ -11,12 +11,59 @@ import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 import { PlakciBaslik } from "../themes/plakci/liste_basligi.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
+// Klasik eylem satırının sağındaki sıralama: kutusuz ad ve aşağı ok.
+component SortButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: row.preferred-width;
+    height: 40px;
+    border-radius: Theme.button-radius(self.height);
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-8;
+        spacing: Theme.sp-4;
+        Text {
+            text: root.text;
+            font-size: Theme.fs-13;
+            font-weight: Theme.w-strong;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: @image-url("../icons/chevron-down.svg");
+                colorize: Theme.text-2;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 8px;
+        activate => { root.clicked(); }
+    }
+}
+
 export component DetailHeader inherits Rectangle {
     in property <bool> compact;
+    // Klasik: satırlar başlıktan biraz dışarı taşar; başlık bu kadar içeriden başlar.
+    in property <length> inset;
+    // Klasik geniş ekran: arama ve sıralama eylem satırının sağında durur.
+    property <bool> has-tools: Theme.kind == 0 && !Phone.active && DetailState.kind != "artist" && DetailState.tracks.length > 0;
+    property <length> tools-width: root.has-tools ? tools.preferred-width : 0px;
     out property <length> play-edge: play.absolute-position.y + play.height;
     property <length> art: root.compact ? 140px : Theme.kind == 0 ? 184px : 192px;
     // Eylem düğmelerine ayrılan genişlik (kapağın yanındaki sütun).
-    property <length> avail: max(0px, root.width - root.art - Theme.sp-24);
+    property <length> avail: max(0px, root.width - 2 * root.inset - root.art - Theme.sp-24);
     property <length> gap: Theme.sp-8;
     // Öğe genişliğini mevcut genişliğe kıs (dar pencerede taşmasın; metin kırpılır).
     pure function fit(w: length) -> length {
@@ -46,7 +93,9 @@ export component DetailHeader inherits Rectangle {
     property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, exp.width, root.avail, root.gap);
     property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, more.width, root.avail, root.gap);
     property <length> row-h: Theme.kind == 0 ? 40px : 36px;
-    property <length> actions-h: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap;
+    property <length> flow-h: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap;
+    property <bool> tools-wrap: root.has-tools && (root.p7.row > 0 || root.p7.end + Theme.sp-16 + root.tools-width > root.avail);
+    property <length> actions-h: root.flow-h + (root.tools-wrap ? root.row-h + root.gap : 0px);
     // Eylem satırı sarılırsa başlık da onunla büyür.
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
     property <bool> gradient: !Phone.active && DetailState.kind != "artist" && (Theme.kind != 0 || Theme.cover-tint);
@@ -81,6 +130,8 @@ export component DetailHeader inherits Rectangle {
     }
 
     HorizontalLayout {
+        padding-left: root.inset;
+        padding-right: root.inset;
         padding-top: Theme.sp-24;
         padding-bottom: Theme.sp-24;
         spacing: Theme.sp-24;
@@ -195,6 +246,7 @@ export component DetailHeader inherits Rectangle {
                     text: root.tight || Theme.kind == 0 ? "" : @tr("Karıştır");
                     accessible-label: @tr("Karıştırarak çal");
                     enabled: DetailState.tracks.length > 1;
+                    bare: Theme.kind == 0;
                     clicked => { DetailState.shuffle-all(); }
                 }
                 dl := ActionButton {
@@ -212,6 +264,7 @@ export component DetailHeader inherits Rectangle {
                     text: (root.tight || Theme.kind == 0) && (DetailState.dl-state == 0 || DetailState.dl-state == 2) ? "" : DetailState.dl-label;
                     accessible-label: DetailState.dl-visible ? (DetailState.dl-label) : "";
                     active: DetailState.dl-state == 2;
+                    bare: Theme.kind == 0;
                     clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
                 radio := ActionButton {
@@ -231,6 +284,7 @@ export component DetailHeader inherits Rectangle {
                     y: root.p5.row * (root.row-h + root.gap);
                     width: DetailState.can-pin ? root.fit(self.natural) : 0px;
                     enabled: DetailState.can-pin;
+                    bare: Theme.kind == 0;
                     icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
                     text: "";
                     active: DetailState.pinned;
@@ -244,6 +298,7 @@ export component DetailHeader inherits Rectangle {
                     y: root.p6.row * (root.row-h + root.gap);
                     width: root.has-export ? root.fit(self.natural) : 0px;
                     enabled: root.has-export;
+                    bare: Theme.kind == 0;
                     icon: @image-url("../icons/share-2.svg");
                     accessible-label: root.has-export ? (Theme.kind == 0 ? @tr("Paylaş") : @tr("Çalma listesini dışa aktar")) : "";
                     clicked => {
@@ -262,6 +317,7 @@ export component DetailHeader inherits Rectangle {
                     y: root.p7.row * (root.row-h + root.gap);
                     width: root.has-more ? root.fit(self.natural) : 0px;
                     enabled: root.has-more;
+                    bare: Theme.kind == 0;
                     icon: @image-url("../icons/ellipsis.svg");
                     text: "";
                     accessible-label: root.has-more ? @tr("Diğer seçenekler") : "";
@@ -274,6 +330,36 @@ export component DetailHeader inherits Rectangle {
                         } else {
                             root.artist-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.via-key);
                         }
+                    }
+                }
+                tools := HorizontalLayout {
+                    x: root.tools-wrap ? 0px : root.avail - self.width;
+                    y: root.tools-wrap ? root.flow-h + root.gap : 0px;
+                    width: self.preferred-width;
+                    height: root.row-h;
+                    spacing: Theme.sp-4;
+                    if root.has-tools && DetailState.selected-count == 0: ActionButton {
+                        height: root.row-h;
+                        bare: true;
+                        icon: @image-url("../icons/search.svg");
+                        accessible-label: @tr("Listede ara");
+                        clicked => { DetailState.filter-open = !DetailState.filter-open; if !DetailState.filter-open { DetailState.filter-query = ""; } }
+                    }
+                    if root.has-tools && DetailState.selected-count == 0 && PhoneList.can-sort: SortButton {
+                        text: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
+                        clicked => { PhoneList.sort-sheet(); }
+                    }
+                    if root.has-tools && DetailState.selected-count > 0: Text {
+                        text: @tr("{n} şarkı seçili" | "{n} şarkı seçili" % DetailState.selected-count);
+                        color: Theme.text;
+                        font-size: Theme.fs-13;
+                        vertical-alignment: center;
+                    }
+                    if root.has-tools && DetailState.selected-count > 0: ActionButton {
+                        height: root.row-h;
+                        bare: true;
+                        text: @tr("Vazgeç");
+                        clicked => { DetailState.clear-selection(); }
                     }
                 }
             }
@@ -593,7 +679,7 @@ export component TrackListPage inherits Rectangle {
     }
 
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
-        x: Theme.sp-16;
+        x: Theme.kind == 0 ? 0px : Theme.sp-16;
         changed content-y => { root.scroll-offset = self.content-y; }
         property <int> open-seq: DetailState.open-seq;
         changed open-seq => { self.content-y = 0px; }
@@ -607,9 +693,10 @@ export component TrackListPage inherits Rectangle {
         }
         width: root.width - self.x;
         for t[i] in DetailState.tracks: VerticalLayout {
-            padding-left: Theme.sp-16;
-            padding-right: Theme.sp-16;
+            padding-left: Theme.kind == 0 ? 20px : Theme.sp-16;
+            padding-right: Theme.kind == 0 ? 20px : Theme.sp-16;
             if i == 0 && LayoutSlots.liste-basligi == 0: DetailHeader {
+                inset: Theme.kind == 0 ? 12px : 0px;
                 compact: root.compact;
                 changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }
@@ -620,32 +707,13 @@ export component TrackListPage inherits Rectangle {
             if i == 0 && Theme.kind != 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "lanhost"): LocalPlaylistActions {}
             if i == 0 && Theme.kind != 0 && DetailState.kind == "locallib": LocalLibActions {}
             if i == 0 && DetailState.local && EnrichState.status != 0: EnrichPanel {}
-            if i == 0 && Theme.kind == 0: HorizontalLayout {
-                height: 44px;
-                spacing: 8px;
-                if DetailState.resume-label != "": ActionButton {
+            if i == 0 && Theme.kind == 0 && DetailState.resume-label != "": HorizontalLayout {
+                padding-left: 12px;
+                padding-bottom: Theme.sp-8;
+                alignment: start;
+                ActionButton {
                     text: DetailState.resume-label;
                     clicked => { DetailState.resume(); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if DetailState.selected-count == 0: ActionButton {
-                    icon: @image-url("../icons/search.svg");
-                    accessible-label: @tr("Listede ara");
-                    clicked => { DetailState.filter-open = !DetailState.filter-open; if !DetailState.filter-open { DetailState.filter-query = ""; } }
-                }
-                if DetailState.selected-count == 0 && PhoneList.can-sort: ActionButton {
-                    icon: @image-url("../icons/chevron-down.svg");
-                    text: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
-                    clicked => { PhoneList.sort-sheet(); }
-                }
-                if DetailState.selected-count > 0: Text {
-                    text: @tr("{n} şarkı seçili" | "{n} şarkı seçili" % DetailState.selected-count);
-                    color: Theme.text;
-                    vertical-alignment: center;
-                }
-                if DetailState.selected-count > 0: ActionButton {
-                    text: @tr("Vazgeç");
-                    clicked => { DetailState.clear-selection(); }
                 }
             }
             if i == 0 && DetailState.filter-open: TextField {

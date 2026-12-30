@@ -76,6 +76,8 @@ export component ActionButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> enabled: true;
     in property <bool> active: false;
+    // Kutusuz: zemin yalnız üstüne gelince belirir.
+    in property <bool> bare: false;
     // >= 0: simge yerine ilerleme halkası (0 = belirsiz dönüş). İndir düğmesi kullanır.
     in property <float> ring: -1;
     // Son tetikleme klavyeden (Enter) mi geldi? Açılan menü odağı klavyeyle sürdürsün diye.
@@ -87,7 +89,7 @@ export component ActionButton inherits Rectangle {
     height: 36px;
     min-width: row.preferred-width;
     border-radius: Theme.button-radius(self.height);
-    background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
+    background: !root.enabled ? (root.bare ? transparent : Theme.text.with-alpha(0.031)) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : root.bare ? transparent : Theme.text.with-alpha(0.039)));
     border-width: root.primary || Theme.kind == 0 ? 0px : Theme.border-w;
     border-color: Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
@@ -919,6 +921,9 @@ component TrackRowBody inherits Rectangle {
     in property <bool> selected;
     property <bool> phone-detail: Phone.active && root.list == "detail";
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
+    // Klasik telefon listesi: süre ve ekleme sütunu çizilmez; tek işaret (çalan ya da beğenilen) ve ⋯.
+    property <bool> lean: root.phone-detail && Theme.kind == 0;
+    property <bool> wide-klasik: !Phone.active && Theme.kind == 0;
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
     function take-focus() {
@@ -1076,7 +1081,7 @@ component TrackRowBody inherits Rectangle {
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         y: root.entry-offset;
-        padding-left: Phone.active ? Theme.sp-12 : Theme.sp-8;
+        padding-left: Phone.active || Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
         padding-right: Phone.active ? Theme.sp-4 : Theme.sp-12;
         spacing: Phone.active ? Theme.sp-8 : Theme.sp-12;
 
@@ -1120,8 +1125,8 @@ component TrackRowBody inherits Rectangle {
         }
 
         if root.show-art: Rectangle {
-            width: root.phone-detail ? 54px : 36px;
-            height: root.phone-detail ? 54px : 36px;
+            width: root.lean ? 44px : root.phone-detail ? 54px : root.wide-klasik ? 40px : 36px;
+            height: self.width;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.corner(6px);
             clip: !Theme.lite;
@@ -1158,8 +1163,8 @@ component TrackRowBody inherits Rectangle {
                 spacing: Theme.sp-4;
                 Text {
                     text: root.track.title;
-                    font-size: root.phone-detail ? Theme.fs-15 : Theme.fs-13;
-                    font-weight: root.playing ? Theme.w-strong : Theme.w-text;
+                    font-size: root.phone-detail || root.wide-klasik ? Theme.fs-15 : Theme.fs-13;
+                    font-weight: root.lean || root.wide-klasik ? 600 : root.playing ? Theme.w-strong : Theme.w-text;
                     color: root.playing ? Theme.row-active-text : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
@@ -1337,8 +1342,16 @@ component TrackRowBody inherits Rectangle {
             }
         }
 
+        if root.lean && root.playing: VerticalLayout {
+            alignment: center;
+            EqBars {
+                tint: Theme.accent;
+                active: AppState.now.playing;
+            }
+        }
         heart-slot := Rectangle {
-            width: root.phone-detail ? 48px : 32px;
+            width: root.lean ? (root.track.liked && !root.playing ? 32px : 0px) : root.phone-detail ? 48px : 32px;
+            visible: !root.lean || (root.track.liked && !root.playing);
             property <bool> popping: false;
             property <float> p: 0;
             transform-scale: Animations.jelly ? 1 + 0.30 * sin(self.p * 180deg) : 1.0;
@@ -1367,8 +1380,9 @@ component TrackRowBody inherits Rectangle {
                 // çalma listesi" sayfasını açar, onay işaretine dokunmak sayfayı yeniden açar.
                 if Phone.active: SaveButton {
                     colors: root.colors;
-                    size: root.phone-detail ? 48px : 44px;
-                    icon-size: 24px;
+                    heart: root.lean;
+                    size: root.lean ? 32px : root.phone-detail ? 48px : 44px;
+                    icon-size: root.lean ? 18px : 24px;
                     saved: root.track.liked;
                     changed pressed => { if self.pressed { root.note-press(); } }
                     clicked => {
@@ -1380,6 +1394,7 @@ component TrackRowBody inherits Rectangle {
                 }
                 if !Phone.active: SaveButton {
                     colors: root.colors;
+                    heart: Theme.kind == 0;
                     size: 32px;
                     icon-size: 20px;
                     saved: root.track.liked;
@@ -1398,7 +1413,7 @@ component TrackRowBody inherits Rectangle {
             }
         }
 
-        Text {
+        if !root.lean: Text {
             width: Phone.active ? 40px : 44px;
             text: root.track.duration;
             font-size: Theme.fs-12;
