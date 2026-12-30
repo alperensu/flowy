@@ -6066,7 +6066,7 @@ msgstr "削除をパソコンに送信しました。復元するには、パソ
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "削除が完了しました。プレイリストは復元できません"
 
-#: crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "シネマ"
 

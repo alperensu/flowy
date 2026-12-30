@@ -6083,7 +6083,7 @@ msgstr "The deletion was sent to the computer. To restore it, open the Devices p
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "The deletion is done; the list can no longer be brought back"
 
-#: crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Cinema"
 

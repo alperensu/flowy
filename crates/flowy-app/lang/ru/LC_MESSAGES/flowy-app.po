@@ -6100,7 +6100,7 @@ msgstr "Удаление отправлено на компьютер. Чтоб�
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Удаление завершено; плейлист уже нельзя восстановить"
 
-#: crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Кино"
 

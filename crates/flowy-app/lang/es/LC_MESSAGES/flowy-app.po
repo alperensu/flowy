@@ -6083,7 +6083,7 @@ msgstr "El borrado se envió al ordenador. Para restaurar la lista, abre la pág
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Se completó el borrado; la lista ya no se puede restaurar"
 
-#: crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Cine"
 

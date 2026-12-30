@@ -6083,7 +6083,7 @@ msgstr "A exclusão foi enviada ao computador. Para restaurar, abra a página Di
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Exclusão concluída; a lista não pode mais ser restaurada"
 
-#: crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Cinema"
 

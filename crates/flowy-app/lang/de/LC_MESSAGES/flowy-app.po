@@ -6083,7 +6083,7 @@ msgstr "Löschvorgang an den Computer gesendet. Zum Wiederherstellen öffne in F
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Löschung abgeschlossen; die Playlist kann nicht wiederhergestellt werden"
 
-#: crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Kino"
 
