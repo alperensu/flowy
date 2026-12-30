@@ -92,11 +92,11 @@ component Modes inherits VerticalLayout {
     in property <bool> stacked;
     alignment: start;
     spacing: 16px;
-    if root.stacked: VerticalLayout {
+    if root.stacked && Theme.kind != 2: VerticalLayout {
         spacing: 6px;
         for i in 2: ModeButton { index: i; }
     }
-    if !root.stacked: HorizontalLayout {
+    if !root.stacked && Theme.kind != 2: HorizontalLayout {
         spacing: 8px;
         alignment: start;
         for i in 2: ModeButton { index: i; }
@@ -136,7 +136,7 @@ export component ThemePicker inherits Rectangle {
     in property <bool> compact;
     in property <bool> landscape;
     in property <length> available;
-    property <int> selected: Theme.kind == 1 ? 0 : 1;
+    property <int> selected: Theme.kind == 1 ? 0 : Theme.kind == 2 ? 2 : 1;
     property <SetupTheme> item: SetupState.themes[root.selected];
     property <bool> mobile: Phone.active;
     property <bool> wide: !root.narrow && !root.compact;

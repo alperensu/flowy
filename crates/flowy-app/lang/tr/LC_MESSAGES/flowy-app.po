@@ -6066,7 +6066,7 @@ msgstr "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Silme tamamlandı; liste artık geri getirilemiyor"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Sinema"
 
@@ -6394,6 +6394,10 @@ msgstr "Sözler LRCLib ve YouTube Music'te arandı; bu şarkı için kayıt yok.
 #: crates/flowy-app/ui/shell/now_panel.slint
 msgid "Sözler aranıyor…"
 msgstr "Sözler aranıyor…"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Sözler ekranı doldurur, ışığı kapak verir. Hep koyu."
+msgstr "Sözler ekranı doldurur, ışığı kapak verir. Hep koyu."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir."

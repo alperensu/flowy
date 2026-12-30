@@ -534,13 +534,13 @@ export component LyricsPanel inherits Rectangle {
             vertical-alignment: center;
         }
         Rectangle { horizontal-stretch: 1; }
-        if NowState.lyrics-kind == 1 && Theme.kind != 1: ActionButton {
+        if NowState.lyrics-kind == 1 && Theme.kind != 1 && Theme.kind != 2: ActionButton {
             text: "−";
             accessible-label: @tr("Sözleri 0,1 saniye öne al");
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(-1); }
         }
-        if NowState.lyrics-kind == 1 && Theme.kind == 1: PillButton {
+        if NowState.lyrics-kind == 1 && (Theme.kind == 1 || Theme.kind == 2): PillButton {
             horizontal-stretch: 0;
             text: "−";
             accessible-label: @tr("Sözleri 0,1 saniye öne al");
@@ -555,13 +555,13 @@ export component LyricsPanel inherits Rectangle {
             horizontal-alignment: center;
             width: max(54px, self.preferred-width);
         }
-        if NowState.lyrics-kind == 1 && Theme.kind != 1: ActionButton {
+        if NowState.lyrics-kind == 1 && Theme.kind != 1 && Theme.kind != 2: ActionButton {
             text: "+";
             accessible-label: @tr("Sözleri 0,1 saniye geciktir");
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(1); }
         }
-        if NowState.lyrics-kind == 1 && Theme.kind == 1: PillButton {
+        if NowState.lyrics-kind == 1 && (Theme.kind == 1 || Theme.kind == 2): PillButton {
             horizontal-stretch: 0;
             text: "+";
             accessible-label: @tr("Sözleri 0,1 saniye geciktir");

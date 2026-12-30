@@ -6083,7 +6083,7 @@ msgstr ""
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Kino"
 
@@ -6412,6 +6412,10 @@ msgstr "Liedtexte wurden über LRCLIB und YouTube Music gesucht; für diesen Tit
 #: crates/flowy-app/ui/shell/now_panel.slint
 msgid "Sözler aranıyor…"
 msgstr "Songtexte werden gesucht …"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Sözler ekranı doldurur, ışığı kapak verir. Hep koyu."
+msgstr "Songtexte füllen den Bildschirm, das Cover gibt das Licht. Immer dunkel."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir."

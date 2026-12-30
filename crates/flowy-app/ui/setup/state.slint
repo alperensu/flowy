@@ -21,6 +21,11 @@ export global SetupState {
             desktop: @image-url("klasik-masa.webp"), mobile: @image-url("klasik-tel.webp"),
             desktop-light: @image-url("klasik-masa-acik.webp"), mobile-light: @image-url("klasik-tel-acik.webp"),
         },
+        {
+            kind: 2, name: @tr("Sinema"), detail: @tr("Sözler ekranı doldurur, ışığı kapak verir. Hep koyu."),
+            desktop: @image-url("sinema-masa.webp"), mobile: @image-url("sinema-tel.webp"),
+            desktop-light: @image-url("sinema-masa.webp"), mobile-light: @image-url("sinema-tel.webp"),
+        },
     ];
     out property <[string]> languages: ["Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
     in-out property <bool> active;

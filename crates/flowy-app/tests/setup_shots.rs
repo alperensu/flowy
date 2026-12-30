@@ -275,50 +275,49 @@ fn setup_shots() {
         .unwrap();
     }
     let mut count = 0;
-    let mut draw =
-        |name: &str, w: u32, h: u32, phone: bool, tag: &str, scale: f32, classic: bool| {
-            slint::select_bundled_translation(tag).unwrap();
-            settings.set_japanese_font(tag == "ja");
-            settings.set_text_scale(scale);
-            ui.global::<Theme>().set_kind(if classic { 0 } else { 1 });
-            ui.global::<Phone>().set_enabled(phone);
-            ui.global::<Phone>().set_active(phone);
-            ui.global::<Phone>().set_landscape(phone && w > h);
-            yuzey
-                .get()
-                .unwrap()
-                .set_size(WindowSize::Physical(PhysicalSize::new(w, h)));
-            setup.set_language(flowy_app::i18n::option_index(tag) - 1);
-            for (i, title) in [
-                "dil", "gorunum", "muzik", "zevk", "telefon", "ayar", "bitis",
-            ]
-            .iter()
-            .enumerate()
-            {
-                setup.set_step(i as i32 + 1);
-                setup.set_focus_tick(setup.get_focus_tick() + 1);
-                for _ in 0..3 {
-                    update_timers_and_animations();
-                    let _ = ui.window().take_snapshot();
-                }
-                let pixels = ui.window().take_snapshot().expect("görüntü");
-                assert_eq!((pixels.width(), pixels.height()), (w, h));
-                let first = pixels.as_slice()[0];
-                assert!(
-                    pixels.as_slice().iter().any(|p| *p != first),
-                    "{name} {title}"
-                );
-                let frame = image::RgbaImage::from_raw(w, h, pixels.as_bytes().to_vec()).unwrap();
-                if let Some(d) = &dir {
-                    frame
-                        .save(d.join(format!("{name}-{}-{title}.png", i + 1)))
-                        .unwrap();
-                }
-                check_layout(&ui, &frame, i + 1, name);
-                count += 1;
+    let mut draw = |name: &str, w: u32, h: u32, phone: bool, tag: &str, scale: f32, kind: i32| {
+        slint::select_bundled_translation(tag).unwrap();
+        settings.set_japanese_font(tag == "ja");
+        settings.set_text_scale(scale);
+        ui.global::<Theme>().set_kind(kind);
+        ui.global::<Phone>().set_enabled(phone);
+        ui.global::<Phone>().set_active(phone);
+        ui.global::<Phone>().set_landscape(phone && w > h);
+        yuzey
+            .get()
+            .unwrap()
+            .set_size(WindowSize::Physical(PhysicalSize::new(w, h)));
+        setup.set_language(flowy_app::i18n::option_index(tag) - 1);
+        for (i, title) in [
+            "dil", "gorunum", "muzik", "zevk", "telefon", "ayar", "bitis",
+        ]
+        .iter()
+        .enumerate()
+        {
+            setup.set_step(i as i32 + 1);
+            setup.set_focus_tick(setup.get_focus_tick() + 1);
+            for _ in 0..3 {
+                update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
             }
-        };
-    draw("bos", 1280, 800, false, "tr", 1.0, false);
+            let pixels = ui.window().take_snapshot().expect("görüntü");
+            assert_eq!((pixels.width(), pixels.height()), (w, h));
+            let first = pixels.as_slice()[0];
+            assert!(
+                pixels.as_slice().iter().any(|p| *p != first),
+                "{name} {title}"
+            );
+            let frame = image::RgbaImage::from_raw(w, h, pixels.as_bytes().to_vec()).unwrap();
+            if let Some(d) = &dir {
+                frame
+                    .save(d.join(format!("{name}-{}-{title}.png", i + 1)))
+                    .unwrap();
+            }
+            check_layout(&ui, &frame, i + 1, name);
+            count += 1;
+        }
+    };
+    draw("bos", 1280, 800, false, "tr", 1.0, 1);
     examples(&ui);
     let sizes = [
         ("masa", 1280, 800, false),
@@ -334,7 +333,7 @@ fn setup_shots() {
                 (_, "tr") => size.to_string(),
                 _ => format!("{size}-{tag}"),
             };
-            draw(&name, w, h, phone, tag, 1.0, false);
+            draw(&name, w, h, phone, tag, 1.0, 1);
             if matches!(size, "tel-360" | "masa") {
                 let prefix = if size == "tel-360" { "tel" } else { size };
                 let name = if tag == "tr" {
@@ -342,15 +341,18 @@ fn setup_shots() {
                 } else {
                     format!("{prefix}-{tag}-120")
                 };
-                draw(&name, w, h, phone, tag, 1.2, false);
+                draw(&name, w, h, phone, tag, 1.2, 1);
             }
         }
     }
     // Yaygın telefon boyu: müzik kaynaklarının üçü de ekranda, kendi boyunda ve eşit.
-    draw("tel-412", 412, 915, true, "tr", 1.0, false);
-    draw("masa-klasik", 1280, 800, false, "tr", 1.0, true);
-    draw("tel-klasik", 390, 844, true, "tr", 1.0, true);
-    assert_eq!(count, 476);
+    draw("tel-412", 412, 915, true, "tr", 1.0, 1);
+    draw("masa-klasik", 1280, 800, false, "tr", 1.0, 0);
+    draw("tel-klasik", 390, 844, true, "tr", 1.0, 0);
+    flowy_app::sinema::onizle(&ui);
+    draw("masa-sinema", 1280, 800, false, "tr", 1.0, 2);
+    draw("tel-sinema", 390, 844, true, "tr", 1.0, 2);
+    assert_eq!(count, 490);
     println!("{count} kurulum görüntüsü");
     let kusurlar = KUSURLAR.lock().unwrap();
     assert!(

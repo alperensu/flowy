@@ -6081,7 +6081,7 @@ msgstr ""
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr ""
 
@@ -6409,6 +6409,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/shell/now_panel.slint
 msgid "Sözler aranıyor…"
+msgstr ""
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Sözler ekranı doldurur, ışığı kapak verir. Hep koyu."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint

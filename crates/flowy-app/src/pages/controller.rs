@@ -8748,12 +8748,11 @@ fn wire(ui: &AppWindow) {
     st.on_select_theme(|kind| {
         with_pages(|p| {
             if let Some(ui) = p.ui()
-                && (kind == 2
-                    || ui
-                        .global::<crate::SetupState>()
-                        .get_themes()
-                        .iter()
-                        .any(|item| item.kind == kind))
+                && ui
+                    .global::<crate::SetupState>()
+                    .get_themes()
+                    .iter()
+                    .any(|item| item.kind == kind)
             {
                 let prefs = crate::display_prefs::DisplayPrefs::switch(&ui, kind);
                 p.search_settings(ui.global::<SettingsState>().get_query().as_str());

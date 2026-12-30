@@ -276,7 +276,10 @@ component Araclar inherits HorizontalLayout {
             else { AppState.toggle-mute(); }
         }
     }
-    if !root.dar: Ses { }
+    if !root.dar: VerticalLayout {
+        alignment: center;
+        Ses { }
+    }
 }
 
 component Ayirac inherits Rectangle {

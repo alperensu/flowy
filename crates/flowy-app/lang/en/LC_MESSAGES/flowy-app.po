@@ -6083,7 +6083,7 @@ msgstr "The deletion was sent to the computer. To restore it, open the Devices p
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "The deletion is done; the list can no longer be brought back"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Cinema"
 
@@ -6412,6 +6412,10 @@ msgstr "Lyrics were searched on LRCLib and YouTube Music; none found for this so
 #: crates/flowy-app/ui/shell/now_panel.slint
 msgid "Sözler aranıyor…"
 msgstr "Looking for lyrics…"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Sözler ekranı doldurur, ışığı kapak verir. Hep koyu."
+msgstr "Lyrics fill the screen, lit by the cover. Always dark."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir."
