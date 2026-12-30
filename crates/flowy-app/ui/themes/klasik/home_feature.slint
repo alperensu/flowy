@@ -1,7 +1,7 @@
 import { Drag } from "../../components/drag.slint";
 import { Theme, Phone, Settings } from "../../theme.slint";
 import { AppState, CardItem, Pages, Page, Shelf } from "../../state.slint";
-import { ArtCard, ActionButton, SectionTitle, ShelfView } from "../../components/page_parts.slint";
+import { ArtCard, ActionButton, SectionTitle, ShelfView, EqBars } from "../../components/page_parts.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { IconButton } from "../../components/buttons.slint";
 
@@ -22,6 +22,7 @@ component FeatureRow inherits Rectangle {
         if root.item.art.width == 0 && root.item.art-url != "" { Pages.want-art(root.item.art-url, 160); }
     }
     HorizontalLayout {
+        padding-right: 8px;
         spacing: 12px;
         Rectangle {
             width: 48px;
@@ -57,10 +58,9 @@ component FeatureRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        if root.playing: Image {
-            source: @image-url("../../icons/music-2.svg");
-            width: 18px; height: 18px;
-            colorize: Theme.accent;
+        if root.playing: VerticalLayout {
+            alignment: center;
+            EqBars { tint: Theme.accent; active: true; }
         }
     }
     ta := TouchArea {
@@ -89,6 +89,10 @@ export component HomeFeature inherits Rectangle {
     property <length> row-w: root.stacked || root.phone ? root.width : root.width * 0.39;
     property <length> body-w: root.stacked || root.phone || root.count == 0 ? root.width : root.width - root.row-w - 24px;
     property <length> text-w: root.body-w - root.side - (root.phone ? 16px : 28px);
+    // Ad en çok iki satır: satır sayısı tek satırlık doğal genişlikten, boy gerçek satır boyundan.
+    property <length> title-size: root.phone ? Theme.fs-24 : root.text-w < 300px ? 32px * Settings.text-scale : Theme.fs-40;
+    property <length> title-height: (title-probe.preferred-width > root.text-w ? 2 : 1) * title-probe.preferred-height;
+    property <length> button-height: root.phone ? 48px : 40px;
     property <length> body-h: max(root.side, info.preferred-height);
     property <int> selected;
     property <bool> expanded;
@@ -118,12 +122,43 @@ export component HomeFeature inherits Rectangle {
         label: @tr("İstatistikler");
         clicked => { AppState.navigate(Page.statistics, ""); }
     }
-    if root.phone: IconButton {
-        x: root.width - 96px; y: -6px;
-        size: 48px;
-        icon: @image-url("../../icons/ellipsis.svg");
-        label: root.shelf.title;
-        clicked => { root.expanded = !root.expanded; }
+    // Telefon: ilk rafın kalanı "Tekrar dinle" başlığından açılır.
+    if root.phone && root.shelf.items.length > 1: more-link := Rectangle {
+        x: root.width - 52px - self.width; y: -6px;
+        width: min(root.width - 160px, more-text.preferred-width + 32px);
+        height: 48px;
+        border-radius: Theme.r-row;
+        background: more-ta.pressed ? Theme.pressed : transparent;
+        accessible-role: button;
+        accessible-label: root.shelf.title;
+        accessible-checkable: true;
+        accessible-checked: root.expanded;
+        accessible-action-default => { root.expanded = !root.expanded; }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 2px;
+            more-text := Text {
+                text: root.shelf.title;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: Theme.text-2;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 16px; height: 16px;
+                    source: @image-url("../../icons/chevron-right.svg");
+                    colorize: Theme.text-2;
+                    transform-rotation: root.expanded ? 90deg : 0deg;
+                }
+            }
+        }
+        more-ta := TouchArea { clicked => { root.expanded = !root.expanded; } }
     }
     if !root.phone: SectionTitle {
         x: 0px; y: 0px; width: root.width;
@@ -144,20 +179,29 @@ export component HomeFeature inherits Rectangle {
         cover-only: true;
         shelf-keyboard: true;
     }
+    title-probe := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.first.title;
+        font-weight: 700;
+        font-size: root.title-size;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
     info := VerticalLayout {
         x: root.side + (root.phone ? 16px : 28px);
         y: root.head + root.body-h - self.preferred-height;
         width: max(0px, root.text-w);
         height: self.preferred-height;
-        spacing: 6px;
+        spacing: 4px;
         Text {
             text: root.first.title;
             font-weight: 700;
-            font-size: root.phone ? Theme.fs-24 : root.text-w < 300px ? 32px * Settings.text-scale : Theme.fs-40;
+            font-size: root.title-size;
             color: Theme.text;
             wrap: word-wrap;
             overflow: elide;
-            height: min(self.preferred-height, self.font-size * 2.4);
+            height: root.title-height;
         }
         Text {
             text: root.first.subtitle;
@@ -166,14 +210,19 @@ export component HomeFeature inherits Rectangle {
             overflow: elide;
         }
         HorizontalLayout {
+            padding-top: root.phone ? 6px : 12px;
             spacing: 4px;
-            if root.playable: ActionButton {
-                primary: true;
-                active: root.playing;
-                height: root.phone ? 48px : 40px;
-                icon: root.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
-                text: root.playing ? @tr("Duraklat") : @tr("Çal");
-                clicked => { Pages.play-card(root.first); }
+            alignment: start;
+            if root.playable: VerticalLayout {
+                alignment: center;
+                ActionButton {
+                    primary: true;
+                    active: root.playing;
+                    height: 40px;
+                    icon: root.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                    text: root.playing ? @tr("Duraklat") : @tr("Çal");
+                    clicked => { Pages.play-card(root.first); }
+                }
             }
             if root.playable: IconButton {
                 size: root.phone ? 48px : 36px;
@@ -226,6 +275,10 @@ export component HomeFeature inherits Rectangle {
                 overflow: elide;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+            }
+            if shortcut.playing: VerticalLayout {
+                alignment: center;
+                EqBars { tint: Theme.accent; active: true; }
             }
         }
         TouchArea { clicked => { parent.open(); } }

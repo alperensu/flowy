@@ -89,7 +89,8 @@ export component Card inherits Rectangle {
         animate entry-offset { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.spring; }
         property <length> hover-offset: self.lift ? 4px : 8px;
         animate hover-offset { duration: Motion.cards; easing: Motion.spring; }
-        y: self.hover-offset + self.entry-offset;
+        // Yalnız kapak (öne çıkan blok): yanındaki listeyle aynı çizgiden başlar.
+        y: (root.cover-only ? 0px : self.hover-offset) + self.entry-offset;
         transform-rotation: self.lift && Animations.jelly ? (ta.mouse-x < root.width / 2 ? -2deg : 2deg) : 0deg;
         animate transform-rotation { duration: Motion.cards; easing: Motion.spring; }
         width: root.width - (root.plain ? 0px : 16px);

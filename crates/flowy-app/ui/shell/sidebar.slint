@@ -10,7 +10,7 @@ import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
 import { Drag, DropZone, DropLine } from "../components/drag.slint";
 import { LibraryState } from "../state.slint";
-import { TextField } from "../components/page_parts.slint";
+import { TextField, EqBars } from "../components/page_parts.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -144,7 +144,8 @@ component LibraryRowBody inherits Rectangle {
 
     art := Rectangle {
         // Dar rayda kapak sağa yaslanır: soldaki etkin çubuğa yer kalır.
-        x: root.compact ? (Theme.kind == 0 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : 6px;
+        // Klasik: kapaklar gezinme simgeleriyle aynı sol çizgide (kenardan 24 px).
+        x: root.compact ? (Theme.kind == 0 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : (Theme.kind == 0 ? 12px : 6px);
         animate x { duration: Motion.sidebar; easing: Motion.spring; }
         width: root.thumb;
         height: root.thumb;
@@ -164,12 +165,13 @@ component LibraryRowBody inherits Rectangle {
             border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.corner(4px);
             // Hafif modda köşeler görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
             clip: !Theme.lite || root.item.kind == "artist";
-            background: Theme.separator;
+            // Kapaksız liste: kapakla aynı boyda dolu kare, sütun hizada kalır.
+            background: Theme.kind == 0 ? Theme.hover : Theme.separator;
             if root.item.art.width == 0: Image {
                 width: 45%;
                 height: 45%;
                 source: root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/music-2.svg");
-                colorize: Theme.text-3;
+                colorize: Theme.kind == 0 ? Theme.text-2 : Theme.text-3;
             }
             Image {
                 width: 100%;
@@ -188,12 +190,18 @@ component LibraryRowBody inherits Rectangle {
         }
     }
 
-    if Theme.kind == 0 && !root.compact && (root.item.pinned || root.playing): Image {
+    if Theme.kind == 0 && !root.compact && root.playing: EqBars {
+        x: root.width - 24px;
+        y: (root.height - self.height) / 2;
+        tint: Theme.accent;
+        active: true;
+    }
+    if Theme.kind == 0 && !root.compact && root.item.pinned && !root.playing: Image {
         x: root.width - 24px;
         width: 16px;
         height: 16px;
-        source: root.playing ? @image-url("../icons/music-2.svg") : @image-url("../icons/pin.svg");
-        colorize: root.playing ? Theme.accent : Theme.text-3;
+        source: @image-url("../icons/pin.svg");
+        colorize: Theme.text-3;
     }
     if !root.compact: VerticalLayout {
         x: art.x + root.thumb + 12px;
@@ -402,7 +410,7 @@ export component Sidebar inherits GlassPanel {
 
     VerticalLayout {
         padding: Theme.sp-12;
-        spacing: Theme.sp-4;
+        spacing: Theme.kind == 0 ? Theme.sp-2 : Theme.sp-4;
 
         // Marka: geniş kenar çubuğunda işaret + kelime kilidi (vurgu + metin rengi),
         // dar rayda yalnız küçük boyut işareti. Kilit iki katmanlı SVG: aynı viewBox,
@@ -466,7 +474,7 @@ export component Sidebar inherits GlassPanel {
             }
         }
 
-        Rectangle { height: Theme.sp-8; }
+        Rectangle { height: Theme.kind == 0 ? Theme.sp-4 : Theme.sp-8; }
 
         NavItem {
             icon: @image-url("../icons/house.svg");
@@ -510,8 +518,12 @@ export component Sidebar inherits GlassPanel {
 
         // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.
         if !root.compact: HorizontalLayout {
+            padding-left: Theme.kind == 0 ? Theme.sp-12 : 0px;
             SectionLabel {
                 text: @tr("Kitaplığın");
+                font-size: Theme.kind == 0 ? Theme.fs-13 : Theme.fs-12;
+                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                color: Theme.kind == 0 ? Theme.text : Theme.text-3;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }
@@ -561,7 +573,10 @@ export component Sidebar inherits GlassPanel {
         }
         side-list := ListView {
             vertical-stretch: 1;
+            // Klasik: kaydırma çubuğu raptiye ve nota simgelerinin üstüne binmesin.
+            vertical-scrollbar-policy: Theme.kind == 0 && root.compact ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
             for item[i] in AppState.library: VerticalLayout {
+              padding-right: Theme.kind == 0 && !root.compact ? 10px : 0px;
               if AppState.sidebar-query == "" || LibraryState.sidebar-matches(item.title, item.subtitle, AppState.sidebar-query): LibraryRow {
                 item: item;
                 compact: root.compact;
@@ -613,16 +628,22 @@ export component Sidebar inherits GlassPanel {
             place(s, x, y, w, h) => { side-pill.place(s, x, y, w, h); }
             clicked => { AppState.navigate(Page.settings, ""); }
         }
-        if Theme.kind == 0 && !root.compact: IconButton {
-            icon: @image-url("../icons/history.svg");
-            label: @tr("İstatistikler");
-            active: AppState.page == Page.statistics;
-            clicked => { AppState.navigate(Page.statistics, ""); }
+        if Theme.kind == 0 && !root.compact: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("../icons/history.svg");
+                label: @tr("İstatistikler");
+                active: AppState.page == Page.statistics;
+                clicked => { AppState.navigate(Page.statistics, ""); }
+            }
         }
-        if Theme.kind == 0 && !root.compact: IconButton {
-            icon: @image-url("../icons/pencil.svg");
-            label: @tr("Geri bildirim gönder");
-            clicked => { FeedbackState.request(); }
+        if Theme.kind == 0 && !root.compact: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("../icons/pencil.svg");
+                label: @tr("Geri bildirim gönder");
+                clicked => { FeedbackState.request(); }
+            }
         }
         }
     }

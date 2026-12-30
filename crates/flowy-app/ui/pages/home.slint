@@ -163,9 +163,12 @@ export component Onboarding inherits VerticalLayout {
 
 // Ana sayfa: raflar (dikeyde sanal liste, her raf yatay kaydırmalı).
 export component HomePage inherits Rectangle {
+    // Klasik geniş ekran: liste pencerenin kenarına uzanır (kaydırma çubuğu orada durur), sağ boşluk
+    // soldakiyle aynı olmak üzere her öğenin içindedir.
+    property <bool> inner-margin: Theme.kind == 0 && !Phone.active;
     VerticalLayout {
         padding-left: Theme.kind == 0 ? (Phone.active ? 16px : 32px) : Theme.sp-32;
-        padding-right: Theme.kind == 0 && !Phone.active ? 32px : Theme.sp-16;
+        padding-right: root.inner-margin ? 0px : Theme.sp-16;
         padding-top: Theme.kind == 0 ? 12px : Theme.sp-32;
         spacing: Theme.sp-24;
 
@@ -216,6 +219,7 @@ export component HomePage inherits Rectangle {
             vertical-stretch: 1;
             VerticalLayout {
                 padding-bottom: Theme.sp-24;
+                padding-right: root.inner-margin ? 32px : 0px;
                 spacing: Theme.sp-32;
                 Onboarding { }
                 // Seçim beklerken ülkede popüler şarkılar.
@@ -228,8 +232,10 @@ export component HomePage inherits Rectangle {
 
         if HomeState.status == 1: ListView {
             vertical-stretch: 1;
+            vertical-scrollbar-policy: Theme.kind == 0 && Phone.active ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
             for shelf[i] in HomeState.shelves: VerticalLayout {
-                max-width: Theme.kind == 0 ? 1440px : 10000px;
+                max-width: Theme.kind == 0 ? (root.inner-margin ? 1472px : 1440px) : 10000px;
+                padding-right: root.inner-margin ? 32px : 0px;
                 if Theme.kind == 0 && i == 0 && shelf.items.length > 0: HomeFeature {
                     shelf: shelf;
                 }
