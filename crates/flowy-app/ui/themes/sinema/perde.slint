@@ -33,7 +33,7 @@ export component Perde inherits Rectangle {
     in property <bool> yatay;
     // 0 masaüstü, 1 dikey ana sayfa, 2 dikey çalan. İç sayfalarda bütün yüzey koyu.
     property <int> kip: Phone.enabled && !root.yatay ? (Phone.now-open ? 2 : 1)
-        : AppState.page == Page.home || AppState.page == Page.now-playing ? 0 : 3;
+        : AppState.page == Page.home ? 0 : 3;
     property <float> oran: root.width / max(1px, root.height);
     property <float> son-oran: 0;
     property <bool> boyutlandi;

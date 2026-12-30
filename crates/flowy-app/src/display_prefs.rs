@@ -972,6 +972,8 @@ pub(crate) mod tests {
             );
             assert_eq!(slots.get_zemin(), if kind == 2 { 2 } else { 0 });
             for slot in [
+                slots.get_liste_basligi(),
+                slots.get_calan_govde(),
                 slots.get_gezinme(),
                 slots.get_oynatici(),
                 slots.get_kitaplik_sutunu(),
@@ -979,8 +981,6 @@ pub(crate) mod tests {
                 assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
             }
             for slot in [
-                slots.get_calan_govde(),
-                slots.get_liste_basligi(),
                 slots.get_tel_gezinme(),
                 slots.get_tel_mini(),
                 slots.get_tel_ana(),

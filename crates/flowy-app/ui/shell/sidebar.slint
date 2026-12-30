@@ -292,7 +292,7 @@ component LibraryRowBody inherits Rectangle {
 }
 
 // Kitaplık satırı; `gap` sabitlenenlerden sonraki ilk satırın üstüne ince ayırıcı koyar.
-component LibraryRow inherits Rectangle {
+export component LibraryRow inherits Rectangle {
     in property <SidebarItem> item;
     in property <bool> active;
     in property <bool> compact;
