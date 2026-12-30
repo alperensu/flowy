@@ -330,6 +330,7 @@ fn complete(store: &Store, session: &Session) -> anyhow::Result<()> {
             serde_json::json!(choices.consent == Some(true)),
         ),
         (flowy_store::COUNTER_ASKED_KEY, serde_json::json!(true)),
+        (keys::HOME_ONBOARDING_DONE, serde_json::json!(true)),
     ];
     if !choices.genres.is_empty()
         || !choices.artists.is_empty()
@@ -346,7 +347,6 @@ fn complete(store: &Store, session: &Session) -> anyhow::Result<()> {
                 keys::HOME_SEED_ARTISTS,
                 serde_json::to_value(&choices.artists)?,
             ),
-            (keys::HOME_ONBOARDING_DONE, serde_json::json!(true)),
         ]);
     }
     store.set_settings(&settings)
@@ -769,6 +769,19 @@ mod tests {
         let store = Store::open(&path).unwrap();
         prepare(&store).unwrap();
         assert_eq!(store.get::<Progress>(KEY), Some(Progress::Active(Box::new(s))));
+    }
+
+    #[test]
+    fn skipping_setup_disables_the_old_home_picker() {
+        let store = Store::open_in_memory().unwrap();
+        let mut s = session();
+        for _ in Step::ALL {
+            s.transition(SKIP);
+        }
+        complete(&store, &s).unwrap();
+        assert_eq!(store.get::<bool>(keys::HOME_ONBOARDING_DONE), Some(true));
+        assert!(store.setting_len(keys::HOME_SEED_ARTISTS).is_none());
+        assert!(store.setting_len(keys::HOME_SEED_GENRES).is_none());
     }
 
     #[test]
