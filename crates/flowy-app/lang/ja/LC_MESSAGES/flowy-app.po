@@ -9492,3 +9492,43 @@ msgstr "自動起動の設定を変更できませんでした"
 #: crates/flowy-app/src/linux_secrets.rs
 msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
 msgstr "安全なキー保管庫にアクセスできません。Flowy を終了するとログアウトします。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr "ログイン、システムトレイ、メディア操作。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Koyu, açık veya sistem temasını izle."
+msgstr "ダーク、ライト、またはシステムテーマに合わせる。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr "ログイン時に起動"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr "メディア操作"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
+msgstr "システムのメディアパネルに Flowy を表示する。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr "システムのアニメーション設定に合わせる"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+msgstr "システムのアニメーションがオフのとき、Flowy の動きも止まります。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr "選択した機器が使えない場合は既定の出力に切り替えます。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr "クラッシュやフリーズの報告にはバージョン、エラー、直近のログが含まれます。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
+msgstr "設定を JSON ファイルに保存または読み込む。"

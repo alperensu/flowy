@@ -9492,3 +9492,43 @@ msgstr "Başlangıç ayarı değiştirilemedi"
 #: crates/flowy-app/src/linux_secrets.rs
 msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
 msgstr "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr "Oturum açılışı, tepsi ve medya denetimleri."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Koyu, açık veya sistem temasını izle."
+msgstr "Koyu, açık veya sistem temasını izle."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr "Oturum açılınca başlat"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr "Medya denetimleri"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
+msgstr "Flowy’yi sistemin medya panelinde göster."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr "Sistem animasyon ayarını izle"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+msgstr "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
+msgstr "Tercihlerini JSON dosyasına kaydet veya yükle."

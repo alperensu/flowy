@@ -7897,6 +7897,9 @@ impl PagesCtl {
 
     /// Pencere zemini çalışırken değişir (yeniden başlatma yok).
     fn set_backdrop_live(&mut self, ui: &AppWindow, index: i32) {
+        if cfg!(target_os = "linux") {
+            return;
+        }
         ui.global::<SettingsState>().set_backdrop(index);
         let kind = Backdrop::parse(backdrop_value(index));
         let light = ui.global::<Settings>().get_light_mode()
@@ -7922,6 +7925,9 @@ impl PagesCtl {
 
     /// Üst bar stili çalışırken değişir: 0 Flowy, 1 Windows başlık çubuğu, 2 Minimal, 3 macOS tarzı.
     fn set_titlebar_live(&mut self, ui: &AppWindow, index: i32) {
+        if cfg!(target_os = "linux") {
+            return;
+        }
         ui.global::<SettingsState>().set_titlebar(index);
         crate::titlebar::apply_live(ui, crate::titlebar::BarStyle::from_index(index));
     }

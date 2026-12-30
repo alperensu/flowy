@@ -9576,3 +9576,43 @@ msgstr "Não foi possível alterar a inicialização automática"
 #: crates/flowy-app/src/linux_secrets.rs
 msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
 msgstr "O armazenamento seguro de chaves está indisponível. Sua sessão terminará ao fechar o Flowy."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr "Login, bandeja e controles de mídia."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Koyu, açık veya sistem temasını izle."
+msgstr "Escuro, claro ou seguir o tema do sistema."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr "Iniciar ao entrar"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr "Controles de mídia"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
+msgstr "Mostrar o Flowy no painel de mídia do sistema."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr "Seguir a configuração de animações do sistema"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+msgstr "Quando as animações do sistema estão desativadas, o Flowy também as interrompe."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr "Se o dispositivo escolhido estiver indisponível, a saída padrão será usada."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr "Relatórios de falhas e travamentos incluem a versão, a mensagem de erro e as últimas linhas do log."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
+msgstr "Salvar ou carregar preferências em um arquivo JSON."

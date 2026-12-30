@@ -9576,3 +9576,43 @@ msgstr "Could not change the startup setting"
 #: crates/flowy-app/src/linux_secrets.rs
 msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
 msgstr "The secure key store is unavailable. You’ll be signed out when you close Flowy."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr "Login, system tray and media controls."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Koyu, açık veya sistem temasını izle."
+msgstr "Dark, light or follow the system theme."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr "Start at login"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr "Media controls"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
+msgstr "Show Flowy in the system media panel."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr "Follow system animation settings"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+msgstr "When system animations are off, Flowy stops animations too."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr "Switches to the default output when the selected device is unavailable."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr "Crash and freeze reports include the version, error message and recent log lines."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
+msgstr "Save or load preferences using a JSON file."

@@ -112,7 +112,13 @@ pub fn install(ui: &AppWindow, store: &Store, images: PathBuf) {
                 if let Some(tray) = &mut tray {
                     tray.update(&bus);
                     if std::time::Instant::now() >= next_probe {
-                        HOST.store(tray.register(&bus), Ordering::Release);
+                        let registered = tray.register(&bus);
+                        if HOST.swap(registered, Ordering::AcqRel) != registered {
+                            let _ = weak.upgrade_in_event_loop(move |ui| {
+                                ui.global::<flowy_app::Settings>()
+                                    .set_tray_ready(registered);
+                            });
+                        }
                         next_probe = std::time::Instant::now() + Duration::from_secs(3);
                     }
                 }

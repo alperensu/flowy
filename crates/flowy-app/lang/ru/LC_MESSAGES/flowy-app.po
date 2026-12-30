@@ -9660,3 +9660,43 @@ msgstr "Не удалось изменить настройку автозапу
 #: crates/flowy-app/src/linux_secrets.rs
 msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
 msgstr "Защищённое хранилище ключей недоступно. При закрытии Flowy сеанс завершится."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr "Вход в систему, трей и управление воспроизведением."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Koyu, açık veya sistem temasını izle."
+msgstr "Тёмная, светлая или системная тема."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr "Запускать при входе"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr "Управление воспроизведением"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
+msgstr "Показывать Flowy на панели мультимедиа системы."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr "Учитывать настройки анимации системы"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+msgstr "Если анимация системы отключена, Flowy тоже отключает анимацию."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr "Если выбранное устройство недоступно, используется выход по умолчанию."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr "Отчёты о сбоях и зависаниях содержат версию, сообщение об ошибке и последние строки журнала."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
+msgstr "Сохранить настройки в файл JSON или загрузить их из него."

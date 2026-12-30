@@ -44,6 +44,8 @@ export global Settings {
     // Ses kaydırıcısında ok tuşu adımı (0..1).
     in-out property <float> volume-step: 0.05;
     // Flowy üst barı (Rust yazar; ayardan hemen değişir).
+    in-out property <bool> linux: false;
+    in-out property <bool> tray-ready: false;
     in-out property <bool> titlebar: false;
     // Üst bar stili (titlebar açıkken): 0 Flowy, 1 Minimal (yalnız üzerine gelince), 2 macOS tarzı (solda renkli noktalar).
     in-out property <int> tb-style: 0;
@@ -126,7 +128,10 @@ export global Theme {
     // Rust: 0 Klasik, 1 Plakçı, 2 Sinema, 3 Hi-Fi, 4 Afiş, 5 Jöle.
     in-out property <int> kind: 0;
     public pure function setting-visible(id: string) -> bool {
-        return id == "theme-mode" ? kind != 2
+        return Settings.linux && (id == "titlebar" || id == "backdrop" || id == "global-hotkeys"
+            || id == "conn-mcp" || id == "conn-mcp-config" || id == "game-mode" || id == "game-downloads"
+            || id == "game-list" || id == "game-exclude" || (id == "close-to-tray" && !Settings.tray-ready)) ? false
+            : id == "theme-mode" ? kind != 2
             : id == "accent" ? kind == 0 || kind == 2 || kind == 4
             : id == "cover-bg" || id == "cover-round" ? kind == 0 || kind == 2
             : id == "transparency" || id == "backdrop" || id == "animations-background" ? kind == 0

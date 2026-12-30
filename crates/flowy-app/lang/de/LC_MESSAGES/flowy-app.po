@@ -9576,3 +9576,43 @@ msgstr "Die Autostart-Einstellung konnte nicht geändert werden"
 #: crates/flowy-app/src/linux_secrets.rs
 msgid "Güvenli anahtar deposuna erişilemiyor. Flowy’yi kapatınca oturumun sona erecek."
 msgstr "Der sichere Schlüsselspeicher ist nicht verfügbar. Beim Schließen von Flowy wirst du abgemeldet."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr "Anmeldung, Systembereich und Mediensteuerung."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Koyu, açık veya sistem temasını izle."
+msgstr "Dunkel, hell oder Systemdesign übernehmen."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr "Bei der Anmeldung starten"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr "Mediensteuerung"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
+msgstr "Flowy in der Mediensteuerung des Systems anzeigen."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr "Systemeinstellung für Animationen übernehmen"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
+msgstr "Sind Systemanimationen deaktiviert, stoppt Flowy seine Animationen ebenfalls."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr "Ist das gewählte Gerät nicht verfügbar, wird die Standardausgabe verwendet."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr "Absturz- und Fehlerberichte enthalten Version, Fehlermeldung und letzte Protokollzeilen."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
+msgstr "Einstellungen in einer JSON-Datei speichern oder daraus laden."

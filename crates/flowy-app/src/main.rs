@@ -20,8 +20,9 @@ use flowy_app::images::ImageLoader;
 use flowy_app::meta::Meta;
 use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
 use flowy_app::pages::settings::{
-    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs, stored_backdrop,
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs,
 };
+#[cfg(not(target_os = "linux"))]
 use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
@@ -1134,11 +1135,14 @@ fn main() {
     let light = light_pref || gl_failed || fallback_run;
     let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
     let language_index = flowy_app::i18n::option_index(&language);
+    #[cfg(target_os = "linux")]
+    let backdrop = Backdrop::None;
+    #[cfg(not(target_os = "linux"))]
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
         Backdrop::None
     } else {
-        Backdrop::parse(&stored_backdrop(&store))
+        Backdrop::parse(&flowy_app::pages::settings::stored_backdrop(&store))
     };
     let volume: f32 = store
         .get::<f32>(keys::VOLUME)
@@ -1184,7 +1188,9 @@ fn main() {
     settings.set_light_mode(light);
     // Pencere (hafif mod dışında) saydam oluşturulur: Mica/Acrylic sonradan, yeniden
     // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
-    settings.set_backdrop_active(!light && !switched);
+    #[cfg(target_os = "linux")]
+    settings.set_linux(true);
+    settings.set_backdrop_active(!cfg!(target_os = "linux") && !light && !switched);
     apply_ui_prefs(&ui, &prefs);
     #[cfg(target_os = "linux")]
     flowy_app::linux_desktop::watch_settings();
@@ -1267,6 +1273,7 @@ fn main() {
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();
         // Yapay zekâ ajanları için isteğe bağlı yerel bağlantı (varsayılan kapalı).
+        #[cfg(not(target_os = "linux"))]
         flowy_app::mcp::install(&ui, &store, &store_tx, dir.clone());
         with_pages(|p| p.set_data_dir(dir));
     }
@@ -1295,8 +1302,11 @@ fn main() {
                 }
             });
     }
-    flowy_app::game::init_config(flowy_app::game::Config::load(&store));
-    with_pages(|p| p.show_game_config(&flowy_app::game::config()));
+    #[cfg(not(target_os = "linux"))]
+    {
+        flowy_app::game::init_config(flowy_app::game::Config::load(&store));
+        with_pages(|p| p.show_game_config(&flowy_app::game::config()));
+    }
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
     #[cfg(target_os = "linux")]
@@ -1397,10 +1407,13 @@ fn main() {
         }
     });
 
+    #[cfg(not(target_os = "linux"))]
     let bar_style =
         titlebar::BarStyle::from_setting(store.get::<String>(keys::TITLEBAR).as_deref());
+    #[cfg(not(target_os = "linux"))]
     ui.global::<flowy_app::SettingsState>()
         .set_titlebar(titlebar::BarStyle::index_of(bar_style));
+    #[cfg(not(target_os = "linux"))]
     if let Some(style) = bar_style {
         ui.global::<Settings>().set_tb_style(style.slint_index());
         ui.global::<Settings>().set_titlebar(true);
