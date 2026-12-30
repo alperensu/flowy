@@ -302,7 +302,7 @@ component TelSandik inherits Rectangle {
     property <bool> calinir: root.on.kind == "track" || root.on.kind == "album" || root.on.kind == "local" || root.on.kind == "liked" || root.on.kind == "playlist" || root.on.kind == "automatic";
     property <bool> bu-caliyor: AppState.now.playing && root.on.kind != "" && Pages.playing-card-kind == root.on.kind && (root.on.kind == "liked" || Pages.playing-card-id == root.on.id);
     property <float> konum: root.sec;
-    animate konum { duration: !Motion.ambient || Theme.lite ? 0ms : Motion.cards; easing: Motion.ease; }
+    animate konum { duration: !Motion.ambient ? 0ms : Motion.cards; easing: Motion.ease; }
     property <int> taban: floor(root.konum + 0.0001);
     // Öndeki kapağın sağından kaç kapak görünür: geniş ekranda daha çok.
     property <int> adet: root.width >= 600px ? 5 : 3;
@@ -384,7 +384,7 @@ component TelSandik inherits Rectangle {
                     height: 100%;
                     item: root.items[yuva.i];
                     karart: yuva.ara(root.los);
-                    transform-rotation: Theme.lite ? 0deg : yuva.d < 0 ? yuva.d * 10deg : yuva.ara(root.egim) * 1deg;
+                    transform-rotation: Settings.motion-capped ? 0deg : yuva.d < 0 ? yuva.d * 10deg : yuva.ara(root.egim) * 1deg;
                 }
                 TouchArea {
                     enabled: yuva.var;

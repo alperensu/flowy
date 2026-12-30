@@ -402,7 +402,7 @@ export component Raf inherits Rectangle {
             property <bool> sirali: s.sira >= 0 && s.tur != 1;
             property <bool> tasinan: self.sirali && Drag.moving("sidebar", s.sira, false);
             property <bool> uzeri: ta.has-hover && !Drag.active;
-            property <length> kalk: (self.uzeri || kf.has-focus) && !Theme.lite ? 8px : 0px;
+            property <length> kalk: (self.uzeri || kf.has-focus) && !Settings.motion-capped ? 8px : 0px;
             animate kalk { duration: Motion.hover-in; easing: Motion.ease; }
             property <length> asil: self.caliyor ? min(s.boy + 14px, root.alan-h - 8px) : s.boy;
             x: s.sol + 4px;

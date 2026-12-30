@@ -266,9 +266,9 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Motion.ambient && Animations.background-ms > 0 && !Theme.light)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
-        || (root.plak-gorunur && Motion.ambient && !Theme.lite));
+        || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
     // Spektrum yalnız görünürken (kip Spektrum, çalıyor, pencere açık, ritim nabzı açık) çözümlenir.
     property <bool> spectrum-wanted: SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;

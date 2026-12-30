@@ -572,7 +572,7 @@ export component FullscreenLyrics inherits Rectangle {
     property <bool> entered: Animations.panels-ms == 0;
     init => { self.entered = true; }
     opacity: self.entered ? 1 : 0;
-    transform-scale: !Theme.lite && Animations.jelly && !self.entered ? 0.97 : 1.0;
+    transform-scale: Animations.jelly && !self.entered ? 0.97 : 1.0;
     animate opacity { duration: Motion.panels; easing: Motion.enter; }
     animate transform-scale { duration: Motion.panels; easing: Motion.spring; }
     background: Theme.bg;

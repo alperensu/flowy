@@ -1,5 +1,6 @@
 package app.flowy
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
@@ -36,6 +37,10 @@ object PlatformBridge {
     private const val STORAGE_WAIT_SECONDS = 120L
 
     private fun ctx(): Context? = MediaBridge.context()
+
+    /** "Animasyonları kaldır" (erişilebilirlik / geliştirici ölçeği 0) açık değilse `true`. */
+    @JvmStatic
+    fun animatorsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
 
     /**
      * Metni panoya yazar. `sensitive` ise (eşleşme kodu, MCP anahtarı gibi gizli metin) Android 13+

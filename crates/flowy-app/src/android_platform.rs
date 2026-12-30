@@ -43,6 +43,10 @@ pub trait Platform: Send + Sync {
     fn share_text(&self, text: &str) -> bool;
     /// Dokunsal geri bildirim (hata verirse sessizce geçer).
     fn haptic(&self, kind: HapticKind);
+    /// Sistemde animasyonlar açık mı ("animasyonları kaldır" kapalıysa `true`).
+    fn animators_enabled(&self) -> bool {
+        true
+    }
     /// Belge seçiciyi açar; sonuç tam bir kez `done` ile gelir. Açılamazsa `false` döner ve
     /// `done` çağrılmaz.
     fn pick_document(&self, done: Box<dyn FnOnce(DocPick) + Send>) -> bool;
@@ -98,6 +102,37 @@ pub fn set_platform(p: Arc<dyn Platform>) {
 /// Kurulu köprü (masaüstünde yok).
 pub fn platform() -> Option<Arc<dyn Platform>> {
     PLATFORM.get().cloned()
+}
+
+/// Etkinliğin yaşam döngüsü (`flowy-android` olay dinleyicisi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifecycle {
+    /// Ön planda (`onResume`).
+    Resumed,
+    /// Duraklatıldı ya da durduruldu (arka plan, ekran kapalı).
+    Paused,
+    /// Pencere odağı geri geldi (hızlı ayarlar kapandı).
+    Focused,
+}
+
+/// Arayüz iş parçacığından: arka plandayken sürekli hareket durur (masaüstündeki "küçültülmüş"
+/// ile aynı yol), geri dönünce sistemin animasyon ayarı yeniden okunur.
+pub fn lifecycle(state: Lifecycle) {
+    match state {
+        Lifecycle::Resumed => {
+            refresh_system_animations();
+            crate::bridge::with_shell(|sh| sh.set_minimized(false));
+        }
+        Lifecycle::Paused => crate::bridge::with_shell(|sh| sh.set_minimized(true)),
+        Lifecycle::Focused => refresh_system_animations(),
+    }
+}
+
+/// Sistemin animasyon ayarını köprüden okur; arayüz bunu saniyelik denetimde uygular.
+pub fn refresh_system_animations() {
+    if let Some(p) = platform() {
+        crate::motion::set_system_animations(p.animators_enabled());
+    }
 }
 
 /// Adres tarayıcıda açılabilir mi. Kotlin `UrlRules.isSafeHttpUrl` ile BİREBİR aynı kural:
