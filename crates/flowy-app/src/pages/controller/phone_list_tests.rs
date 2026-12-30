@@ -228,6 +228,8 @@ fn an_ordinary_scroll_and_a_mid_list_pull_do_not_open_the_search() {
     assert_eq!(r.first(), seen);
 }
 
+type Case<'a> = (&'a str, bool, bool, bool, &'a str, &'a [&'a str]);
+
 /// Klasik'te çip şeridinden kalkan her işlev sıralamanın yanında ya da "⋯" menüsündedir.
 #[test]
 fn klasik_keeps_every_removed_chip_in_the_icons_or_the_menu() {
@@ -235,7 +237,8 @@ fn klasik_keeps_every_removed_chip_in_the_icons_or_the_menu() {
     let d = r.ui.global::<DetailState>();
     let sheet = r.ui.global::<crate::OptionSheet>();
     d.set_status(1);
-    let cases: [(&str, bool, bool, bool, &str, &[&str]); 4] = [
+    // tür, yerel, düzenlenebilir, radyo, seçim sayfasının sahibi, beklenen satırlar
+    let cases: [Case; 4] = [
         (
             "locallib",
             false,
