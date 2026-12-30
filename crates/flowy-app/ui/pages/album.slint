@@ -666,8 +666,8 @@ export component TrackListPage inherits Rectangle {
 
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
-        y: root.sinema ? 12px : 0px;
-        height: root.sinema ? root.height - 32px : root.height;
+        y: root.sinema ? 20px : 0px;
+        height: root.sinema ? root.height - 40px : root.height;
         changed content-y => { root.scroll-offset = self.content-y; }
         property <int> open-seq: DetailState.open-seq;
         changed open-seq => { self.content-y = 0px; }

@@ -167,21 +167,28 @@ export component Konum inherits HorizontalLayout {
 export component Calma inherits HorizontalLayout {
     in property <length> boy: 56px;
     property <bool> var: AppState.now.has-track;
+    // Küçük düğmeler büyük çal düğmesinin ortasına hizalansın diye kendi kutularında durur.
     alignment: center;
     spacing: 2px;
-    ShuffleButton {
-        colors: Theme.bar-controls;
+    Rectangle {
         width: 38px;
-        height: 38px;
-        glyph-size: 20px;
-        mode: AppState.now.shuffle-mode;
-        enabled: root.var;
-        tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
-            : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
-            : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
-        clicked => { AppState.toggle-shuffle(); }
+        ShuffleButton {
+            colors: Theme.bar-controls;
+            width: 38px;
+            height: 38px;
+            glyph-size: 20px;
+            mode: AppState.now.shuffle-mode;
+            enabled: root.var;
+            tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
+                : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
+                : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
+            clicked => { AppState.toggle-shuffle(); }
+        }
     }
-    Simge { icon: @image-url("../../icons/skip-back-fill.svg"); enabled: root.var; label: @tr("Önceki"); clicked => { AppState.prev(); } }
+    Rectangle {
+        width: 38px;
+        Simge { icon: @image-url("../../icons/skip-back-fill.svg"); enabled: root.var; label: @tr("Önceki"); clicked => { AppState.prev(); } }
+    }
     PlayButton {
         width: root.boy;
         height: root.boy;
@@ -197,18 +204,24 @@ export component Calma inherits HorizontalLayout {
             progress: 0.25;
         }
     }
-    Simge { icon: @image-url("../../icons/skip-forward-fill.svg"); enabled: root.var; label: @tr("Sonraki"); clicked => { AppState.next(); } }
-    ModeButton {
-        colors: Theme.bar-controls;
+    Rectangle {
         width: 38px;
-        height: 38px;
-        glyph-size: 20px;
-        kind: "repeat";
-        state: AppState.now.repeat;
-        badge: AppState.now.repeat == 2 ? "1" : "";
-        enabled: root.var;
-        label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
-        clicked => { AppState.cycle-repeat(); }
+        Simge { icon: @image-url("../../icons/skip-forward-fill.svg"); enabled: root.var; label: @tr("Sonraki"); clicked => { AppState.next(); } }
+    }
+    Rectangle {
+        width: 38px;
+        ModeButton {
+            colors: Theme.bar-controls;
+            width: 38px;
+            height: 38px;
+            glyph-size: 20px;
+            kind: "repeat";
+            state: AppState.now.repeat;
+            badge: AppState.now.repeat == 2 ? "1" : "";
+            enabled: root.var;
+            label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
+            clicked => { AppState.cycle-repeat(); }
+        }
     }
 }
 
