@@ -614,7 +614,7 @@ component RemoteBar inherits VerticalLayout {
     in property <bool> controls;
     callback op(int);
     property <bool> narrow: root.width < 480px;
-    property <bool> tight: root.width < 290px;
+    property <bool> tight: root.width < 272px;
     spacing: 4px;
     if root.now != "": Text {
         text: root.now;

@@ -252,7 +252,8 @@ fn devices_settings_render() {
     ]));
     // 400 ve 360: telefon genişliği (eşitleme soruları, uzaktan kumanda düğmeleri).
     for w in [1280, 640, 400, 360] {
-        render(&window, w, 2300, &format!("cihazlar-acik-eslesme-{w}"));
+        let h = if w < 640 { 3900 } else { 2300 };
+        render(&window, w, h, &format!("cihazlar-acik-eslesme-{w}"));
     }
 
     // Süresi dolan kod.
