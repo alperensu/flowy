@@ -281,7 +281,10 @@ mod tests {
         // Bir saat önce ama yerel saatle dün.
         assert_eq!(added(now - 3_600, now, 180), "Dün");
         assert_eq!((ago(3), ago(6)), ("3 gün önce".into(), "6 gün önce".into()));
-        assert_eq!((ago(7), ago(27)), ("1 hafta önce".into(), "3 hafta önce".into()));
+        assert_eq!(
+            (ago(7), ago(27)),
+            ("1 hafta önce".into(), "3 hafta önce".into())
+        );
         assert_eq!(ago(28), "4 Ara 2026");
         assert_eq!(ago(366), "31 Ara 2025");
         assert_eq!(civil(0), (1970, 0, 1));

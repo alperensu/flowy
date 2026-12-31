@@ -97,6 +97,8 @@ import { Ust as FlowfyUst } from "themes/flowfy/ust.slint";
 import { FlowfyAna } from "themes/flowfy/ana.slint";
 import { Kitaplik, KitaplikTutamak } from "themes/flowfy/kitaplik.slint";
 import { Cubuk as FlowfyCubuk } from "themes/flowfy/cubuk.slint";
+import { SagPanel } from "themes/flowfy/panel.slint";
+import { FlowfySoz, FlowfyTamSoz } from "themes/flowfy/soz.slint";
 export { Hifi, Flowfy }
 export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
@@ -312,7 +314,7 @@ export component AppWindow inherits Window {
     property <bool> shortcuts-help-open: false;
     // Sağdaki "Şimdi çalan" paneli: açık, şarkı var, tam sayfa Şimdi Çalıyor ya da tam ekran
     // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
-    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi);
+    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi || root.flowfy);
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
     // Flowfy: kayıtlı varsayılan genişlik (360) taslaktaki 300 px olarak çizilir.
@@ -1043,6 +1045,10 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                 }
+                if slot-now.visible && LayoutSlots.calan-govde == 7: FlowfySoz {
+                    width: 100%;
+                    height: 100%;
+                }
                 if slot-now.visible && LayoutSlots.calan-govde == 3: HifiCalan {
                     width: 100%;
                     height: 100%;
@@ -1160,7 +1166,14 @@ export component AppWindow inherits Window {
             width: root.panel-w;
             height: root.top-h - (root.edge - root.inset);
             opacity: root.panel-t;
-            visible: !NowState.fullscreen && self.opacity > 0.001;
+            visible: !root.flowfy && !NowState.fullscreen && self.opacity > 0.001;
+        }
+        if root.flowfy && !NowState.fullscreen && root.panel-t > 0.001: SagPanel {
+            x: now-panel.x;
+            y: now-panel.y;
+            width: now-panel.width;
+            height: now-panel.height;
+            opacity: root.panel-t;
         }
 
         // Telefon: kuyruk tam ekran, arkası opak (Şimdi çalıyor sayfası görünmesin).
@@ -1195,7 +1208,7 @@ export component AppWindow inherits Window {
             opacity: AppState.devices-open ? 1 : 0;
             visible: self.opacity > 0.001 && !NowState.fullscreen;
             elevated: true;
-            background: Theme.popup;
+            background: root.flowfy ? Theme.surface : Theme.popup;
             animate y, opacity { duration: AppState.devices-open ? Motion.short-3 : Motion.medium; easing: Motion.ease; }
             VerticalLayout {
                 padding: 16px;
@@ -1515,7 +1528,15 @@ export component AppWindow inherits Window {
             target: "player";
         }
 
-        if NowState.fullscreen: FullscreenLyrics {
+        if NowState.fullscreen && root.flowfy: FlowfyTamSoz {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            ust-pay: root.safe-top;
+            alt-pay: root.safe-bottom;
+        }
+        if NowState.fullscreen && !root.flowfy: FullscreenLyrics {
             x: 0;
             y: 0;
             width: root.width;

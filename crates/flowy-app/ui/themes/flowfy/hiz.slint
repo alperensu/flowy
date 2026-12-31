@@ -1,0 +1,364 @@
+import { Theme, Phone } from "../../theme.slint";
+import { AppState, AudioState, Page, SettingsState, OptionSheet, NowState } from "../../state.slint";
+import { Slider } from "../../components/slider.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Toggle } from "../../pages/settings_parts.slint";
+import { Flowfy, Cip } from "parcalar.slint";
+
+component Surgu inherits VerticalLayout {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <string> deger;
+    in property <float> value;
+    in property <float> key-step;
+    in property <length> punto: 14px;
+    callback moved(float);
+    padding: 8px;
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 3px;
+    HorizontalLayout {
+        Text { horizontal-stretch: 1; text: root.text; font-size: Flowfy.yazi(root.punto); color: Theme.text; }
+        Text { text: root.deger; font-size: Flowfy.yazi(root.punto); font-weight: 700; color: Theme.text; }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Slider {
+            height: 16px;
+            fill: Theme.accent;
+            rail-color: Theme.track;
+            value: root.value;
+            label: root.label;
+            always-knob: true;
+            key-step: root.key-step;
+            moved(v) => { root.moved(v); }
+            released(v) => { root.moved(v); }
+        }
+    }
+}
+
+// Kutu satırı; telefonda alt sayfanın 52 px'lik satırı.
+component Satir inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <string> deger;
+    in property <bool> acilir;
+    in property <bool> acik;
+    in property <bool> ok;
+    in property <bool> tel;
+    callback clicked;
+    height: Flowfy.boy(root.tel ? 52px : 36px);
+    border-radius: 2px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.deger;
+    accessible-expandable: root.acilir;
+    accessible-expanded: root.acik;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: root.tel ? 20px : 12px;
+        padding-right: self.padding-left;
+        spacing: root.tel ? 18px : 12px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: root.tel ? 22px : 16px;
+                height: self.width;
+                source: root.icon;
+                colorize: root.tel ? Theme.text-2 : Theme.text;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Flowfy.yazi(root.tel ? 16px : 14px);
+            color: #ffffffe6;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.deger;
+            font-size: Flowfy.yazi(root.tel ? 16px : 14px);
+            color: Theme.text-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.ok || root.acilir || root.tel: VerticalLayout {
+            alignment: center;
+            Image {
+                width: root.tel ? 18px : 16px;
+                height: self.width;
+                source: root.acik ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-right.svg");
+                colorize: root.tel ? Theme.text-2 : Theme.text;
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    KeyFocus { radius: 2px; activate => { root.clicked(); } }
+}
+
+component Anahtar inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> on;
+    callback toggled(bool);
+    spacing: 12px;
+    Text {
+        horizontal-stretch: 1;
+        text: root.label;
+        font-size: Flowfy.yazi(14px);
+        color: Theme.text;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        alignment: center;
+        Toggle { label: root.label; on: root.on; toggled(v) => { root.toggled(v); } }
+    }
+}
+
+component Aciklama inherits Text {
+    font-size: Flowfy.yazi(12px);
+    color: Theme.text-2;
+    wrap: word-wrap;
+}
+
+component Etki inherits Cip {
+    in property <int> index;
+    sol: 10px;
+    zemin: #ffffff1a;
+    selected: AudioState.effect == root.index;
+    clicked => { AudioState.set-effect(root.index); }
+}
+
+component Cizgi inherits VerticalLayout {
+    padding-top: 8px;
+    padding-bottom: 4px;
+    Rectangle { height: 1px; background: #ffffff1a; }
+}
+
+// "Hız ve ton" kutusunun içeriği (bilgisayarda kutu, telefonda alt sayfa).
+export component Hiz inherits VerticalLayout {
+    in property <bool> tel;
+    property <length> kenar: root.tel ? 20px : 12px;
+    // Açık bölüm: 0 yok, 1 döngü, 2 efekt, 3 seçenekler.
+    property <int> bolum;
+    function ac(n: int) { root.bolum = root.bolum == n ? 0 : n; }
+    property <[string]> etkiler: [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi"), @tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")];
+    alignment: start;
+    padding-top: root.tel ? 0px : 8px;
+    padding-bottom: root.tel ? 16px : 8px;
+    padding-left: root.tel ? 0px : 4px;
+    padding-right: self.padding-left;
+
+    // Odak kutunun içine alınır; halka yalnız Tab ile görünür.
+    FocusScope {
+        height: 0px;
+        focus-on-click: false;
+        init => { if !Phone.active { self.focus(); } }
+    }
+    HorizontalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        padding-top: root.tel ? 14px : 4px;
+        padding-bottom: root.tel ? 14px : 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Hız ve ton");
+            font-size: Flowfy.yazi(root.tel ? 20px : 16px);
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: sifirla.preferred-width;
+            opacity: AudioState.tuned ? 1 : 0.5;
+            accessible-role: button;
+            accessible-label: @tr("Hız ve tonu sıfırla");
+            accessible-enabled: AudioState.tuned;
+            accessible-action-default => { AudioState.reset-tune(); }
+            sifirla := Text {
+                width: 100%;
+                height: 100%;
+                text: @tr("Sıfırla");
+                font-size: Flowfy.yazi(root.tel ? 14px : 12px);
+                font-weight: 700;
+                color: sifirla-ta.has-hover && AudioState.tuned ? Theme.text : Theme.text-2;
+                vertical-alignment: center;
+            }
+            sifirla-ta := TouchArea {
+                y: root.tel ? -10px : 0px;
+                height: parent.height - 2 * self.y;
+                enabled: AudioState.tuned;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { AudioState.reset-tune(); }
+            }
+            KeyFocus { enabled: AudioState.tuned; radius: 4px; activate => { AudioState.reset-tune(); } }
+        }
+    }
+    VerticalLayout {
+        padding-left: root.tel ? 8px : 0px;
+        padding-right: self.padding-left;
+        Surgu {
+            text: @tr("Hız");
+            label: @tr("Çalma hızı");
+            punto: root.tel ? 16px : 14px;
+            deger: AudioState.speed-text;
+            value: (AudioState.speed - 0.5) / 1.5;
+            key-step: 0.05 / 1.5;
+            moved(v) => { AudioState.set-speed(0.5 + v * 1.5); }
+        }
+        Surgu {
+            text: @tr("Ton");
+            label: @tr("Ton (yarım ton)");
+            punto: root.tel ? 16px : 14px;
+            deger: AudioState.pitch-text;
+            value: (AudioState.pitch + 6) / 12;
+            key-step: 1 / 12;
+            moved(v) => { AudioState.set-pitch(-6 + v * 12); }
+        }
+    }
+    Cizgi { }
+    Satir {
+        tel: root.tel;
+        icon: @image-url("../../icons/repeat.svg");
+        text: @tr("A-B döngüsü");
+        deger: AudioState.loop-text != "" ? AudioState.loop-text : @tr("Kapalı");
+        acilir: true;
+        acik: root.bolum == 1;
+        clicked => { root.ac(1); }
+    }
+    if root.bolum == 1: VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        padding-top: 4px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            Cip { text: @tr("A noktası"); secilir: false; zemin: #ffffff1a; clicked => { if AppState.now.has-track { AudioState.set-loop-a(); } } }
+            Cip { text: @tr("B noktası"); secilir: false; zemin: #ffffff1a; clicked => { if AppState.now.has-track { AudioState.set-loop-b(); } } }
+        }
+        if AudioState.loop-text != "": HorizontalLayout {
+            alignment: start;
+            Cip { text: @tr("Döngüyü kapat"); secilir: false; zemin: #ffffff1a; clicked => { AudioState.clear-loop(); } }
+        }
+        if !root.tel: Aciklama { text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır."); }
+    }
+    Satir {
+        tel: root.tel;
+        icon: @image-url("../../icons/moon.svg");
+        text: @tr("Uyku zamanlayıcısı");
+        deger: AppState.sleep-active ? AppState.sleep-text : @tr("Kapalı");
+        clicked => { AudioState.tune-open = false; OptionSheet.show-sleep(); }
+    }
+    Satir {
+        tel: root.tel;
+        icon: @image-url("../../icons/grafik.svg");
+        text: @tr("Ekolayzer");
+        label: @tr("Ekolayzer ayarları");
+        ok: true;
+        deger: AudioState.eq-enabled && AudioState.preset-index >= 0 && AudioState.preset-index < AudioState.presets.length
+            ? AudioState.presets[AudioState.preset-index] : root.tel ? @tr("Kapalı") : "";
+        clicked => {
+            AudioState.tune-open = false;
+            SettingsState.query = "";
+            SettingsState.search("");
+            SettingsState.category = 3;
+            AppState.navigate(Page.settings, "");
+        }
+    }
+    if root.tel && NowState.chords-enabled && AppState.now.has-track: Satir {
+        tel: true;
+        icon: @image-url("../../icons/akor.svg");
+        text: @tr("Akorlar");
+        deger: NowState.chord-name;
+        clicked => { AudioState.tune-open = false; NowState.panel-tab = 1; NowState.set-fullscreen(true); }
+    }
+    Satir {
+        tel: root.tel;
+        icon: @image-url("../../icons/audio-lines.svg");
+        text: @tr("Ses efekti");
+        deger: root.etkiler[clamp(AudioState.effect, 0, 6)];
+        acilir: true;
+        acik: root.bolum == 2;
+        clicked => { root.ac(2); }
+    }
+    if root.bolum == 2: VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        padding-top: 4px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            for k in 3: Etki { index: k; text: root.etkiler[k]; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            for k in 4: Etki { index: k + 3; text: root.etkiler[k + 3]; }
+        }
+    }
+    if root.bolum == 2 && AudioState.effect != 0: Surgu {
+        text: @tr("Efekt gücü");
+        deger: AudioState.effect-text;
+        value: AudioState.effect-amount;
+        key-step: 0.05;
+        moved(v) => { AudioState.set-effect-amount(v); }
+    }
+    Satir {
+        tel: root.tel;
+        icon: @image-url("../../icons/settings.svg");
+        text: @tr("Seçenekler");
+        acilir: true;
+        acik: root.bolum == 3;
+        clicked => { root.ac(3); }
+    }
+    if root.bolum == 3: VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        padding-top: 4px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            for ad[i] in [@tr("Yavaş + reverb"), @tr("Hızlı")]: Cip {
+                text: ad;
+                zemin: #ffffff1a;
+                selected: AudioState.tune-preset == i + 1;
+                clicked => {
+                    if self.selected { AudioState.reset-tune(); } else { AudioState.apply-tune-preset(i + 1); }
+                }
+            }
+        }
+        Anahtar {
+            label: @tr("Ton korunsun");
+            on: AudioState.preserve-pitch;
+            toggled(v) => { AudioState.set-preserve-pitch(v); }
+        }
+        if AudioState.song-tune-offered && AppState.now.has-track: VerticalLayout {
+            spacing: 2px;
+            Anahtar {
+                label: @tr("Bu şarkıda hatırla");
+                on: AudioState.song-tune;
+                toggled(v) => { AudioState.set-song-tune(v); }
+            }
+            Aciklama {
+                text: AudioState.song-tune ? @tr("Bu şarkı hep bu hız ve tonla çalar; kapatınca unutulur.")
+                    : @tr("Hız ve ton yalnız bu şarkı için saklanır.");
+            }
+        }
+        Anahtar {
+            label: @tr("Hızı ve efekti hatırla");
+            on: AudioState.remember-tune;
+            toggled(v) => { AudioState.set-remember-tune(v); }
+        }
+    }
+}

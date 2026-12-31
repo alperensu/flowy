@@ -121,6 +121,7 @@ export component Cip inherits Rectangle {
     in property <bool> has-menu;
     in property <color> zemin: Flowfy.el2;
     in property <color> murekkep: Theme.text;
+    in property <color> secili-zemin: Phone.active ? Theme.accent : #ffffff;
     in property <length> sol: root.text == "" ? 8px : 12px;
     in property <length> sag: self.sol;
     out property <length> dogal: ic.preferred-width;
@@ -129,7 +130,7 @@ export component Cip inherits Rectangle {
     width: self.dogal;
     horizontal-stretch: 0;
     border-radius: self.height / 2;
-    background: root.selected ? (Phone.active ? Theme.accent : #ffffff) : root.zemin;
+    background: root.selected ? root.secili-zemin : root.zemin;
     accessible-role: button;
     accessible-label: root.label;
     accessible-checkable: root.secilir;

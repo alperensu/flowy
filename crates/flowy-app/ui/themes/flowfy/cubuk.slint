@@ -300,14 +300,14 @@ export component Cubuk inherits Rectangle {
         }
         Simge {
             icon: @image-url("../../icons/mic-vocal.svg");
-            active: AppState.page == Page.now-playing && NowState.lyrics-visible;
+            active: AppState.page == Page.now-playing;
             enabled: root.var;
             label: @tr("Sözler");
             clicked => {
-                if AppState.page == Page.now-playing && NowState.lyrics-visible { AppState.go-back(); }
+                if AppState.page == Page.now-playing { AppState.go-back(); }
                 else {
-                    if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
                     NowState.lyrics-visible = true;
+                    AppState.navigate(Page.now-playing, "");
                 }
             }
         }
