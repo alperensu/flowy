@@ -130,7 +130,7 @@ fn raflar() -> ModelRc<Shelf> {
                             let (t, a) = albums[j];
                             CardItem {
                                 kind: if j == 6 { "local" } else { "album" }.into(),
-                                id: j.to_string().into(),
+                                id: (if j == 6 { 1 } else { j + 10 }).to_string().into(),
                                 title: t.into(),
                                 subtitle: a.into(),
                                 art: kapak(j + 1),
@@ -421,7 +421,7 @@ fn hifi_shots() {
     now.on_lyric_slice(flowy_app::pages::controller::lyric_slice);
     let pages = s.ui.global::<Pages>();
     pages.set_playing_card_kind("local".into());
-    pages.set_playing_card_id("6".into());
+    pages.set_playing_card_id("1".into());
     s.calan();
     s.liste();
     s.sayfa(Page::Home);
@@ -437,6 +437,7 @@ fn hifi_shots() {
         assert!(s.var(label), "denetim yok: {label}");
     }
     s.cubuk();
+    s.ui.global::<AppState>().set_volume(0.64);
     s.bas("Sana özel");
     assert_eq!(s.ui.global::<Hifi>().get_raf(), 1);
     s.bas("Tekrar dinle");

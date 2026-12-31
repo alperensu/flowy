@@ -4,7 +4,7 @@ import { NavButtons } from "../../shell/titlebar.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { Plakci } from "../plakci/durum.slint";
 import { SarkiIslem, HizDugme, UykuDugme, PanelDugme, CihazDugme, MiniDugme } from "../plakci/parcalar.slint";
-import { Hifi, Unite, Tus, Simge } from "parcalar.slint";
+import { Hifi, Unite, Tus, Simge, Yuz } from "parcalar.slint";
 import { Ekran } from "ekran.slint";
 import { Ses } from "ses.slint";
 
@@ -130,17 +130,42 @@ component Araclar inherits HorizontalLayout {
         active: AppState.page == Page.now-playing && NowState.lyrics-visible;
         clicked => { NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
     }
-    if !root.dar: HizDugme { size: Hifi.tus; }
-    if !root.ufak: UykuDugme { size: Hifi.tus; }
-    if !root.dar: CihazDugme { size: Hifi.tus; }
+    if !root.dar: Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: hizdugme.active || hizdugme.pressed; uzerinde: hizdugme.hovered; }
+        hizdugme := HizDugme { size: Hifi.tus; cizgi: false; }
+    }
+    if !root.ufak: Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: uykudugme.active || uykudugme.pressed; uzerinde: uykudugme.hovered; }
+        uykudugme := UykuDugme { size: Hifi.tus; cizgi: false; }
+    }
+    if !root.dar: Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: cihazdugme.active || cihazdugme.pressed; uzerinde: cihazdugme.hovered; }
+        cihazdugme := CihazDugme { size: Hifi.tus; cizgi: false; }
+    }
     if !root.ufak: Simge {
         icon: @image-url("../../icons/list-music.svg");
         label: @tr("Sıradakiler");
         active: AppState.queue-open;
         clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
     }
-    if !root.dar: PanelDugme { size: Hifi.tus; }
-    if !root.dar: MiniDugme { size: Hifi.tus; }
+    if !root.dar: Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: paneldugme.active || paneldugme.pressed; uzerinde: paneldugme.hovered; }
+        paneldugme := PanelDugme { size: Hifi.tus; cizgi: false; }
+    }
+    if !root.dar: Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: minidugme.active || minidugme.pressed; uzerinde: minidugme.hovered; }
+        minidugme := MiniDugme { size: Hifi.tus; cizgi: false; }
+    }
     if root.dar: Simge {
         icon: @image-url("../../icons/ellipsis.svg");
         active: Hifi.araclar;
@@ -156,7 +181,7 @@ export component Kabin inherits Rectangle {
     property <bool> dar: root.width < 1084px;
     property <bool> ufak: root.width < 850px;
     property <length> sag: root.ufak ? 94px : 196px;
-    property <bool> simge: root.dar || (root.width < 1230px && Settings.text-scale >= 1.2);
+    property <bool> simge: root.dar || root.width < 1220px || Settings.text-scale >= 1.2;
     changed dar => { if !self.dar { Hifi.araclar = false; } }
     accessible-role: groupbox;
     accessible-label: @tr("Çalar");
@@ -184,6 +209,8 @@ export component Kabin inherits Rectangle {
         y: root.ust-h + 10px;
         height: root.height - self.y;
         HorizontalLayout {
+            y: (parent.height - Hifi.tus) / 2;
+            height: Hifi.tus;
             padding-left: root.ufak ? 7px : 16px;
             padding-right: self.padding-left;
             spacing: root.ufak ? 4px : 12px;
@@ -191,7 +218,15 @@ export component Kabin inherits Rectangle {
             Gezinme { dar: root.simge; horizontal-stretch: 0; }
             Rectangle { horizontal-stretch: 1; }
             Calma { horizontal-stretch: 0; cal-w: root.ufak ? 48px : 64px; }
-            SarkiIslem { }
+            Rectangle {
+                width: islem.preferred-width;
+                height: Hifi.tus;
+                for i in (AppState.now.recommended ? 3 : 2): Yuz {
+                    x: i * 40px;
+                    width: 36px;
+                }
+                islem := SarkiIslem { }
+            }
             Araclar { dar: root.dar; ufak: root.ufak; horizontal-stretch: 0; }
         }
     }
@@ -231,11 +266,36 @@ export component Katman inherits Rectangle {
                 label: @tr("Sıradakiler");
                 clicked => { Hifi.kapat(); AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
             }
-            HizDugme { size: Hifi.tus; }
-            UykuDugme { size: Hifi.tus; }
-            CihazDugme { size: Hifi.tus; }
-            PanelDugme { size: Hifi.tus; }
-            MiniDugme { size: Hifi.tus; }
+            Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: hizdugme.active || hizdugme.pressed; uzerinde: hizdugme.hovered; }
+        hizdugme := HizDugme { size: Hifi.tus; cizgi: false; }
+    }
+            Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: uykudugme.active || uykudugme.pressed; uzerinde: uykudugme.hovered; }
+        uykudugme := UykuDugme { size: Hifi.tus; cizgi: false; }
+    }
+            Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: cihazdugme.active || cihazdugme.pressed; uzerinde: cihazdugme.hovered; }
+        cihazdugme := CihazDugme { size: Hifi.tus; cizgi: false; }
+    }
+            Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: paneldugme.active || paneldugme.pressed; uzerinde: paneldugme.hovered; }
+        paneldugme := PanelDugme { size: Hifi.tus; cizgi: false; }
+    }
+            Rectangle {
+        width: Hifi.tus;
+        height: Hifi.tus;
+        Yuz { basili: minidugme.active || minidugme.pressed; uzerinde: minidugme.hovered; }
+        minidugme := MiniDugme { size: Hifi.tus; cizgi: false; }
+    }
         }
     }
 }

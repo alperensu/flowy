@@ -324,11 +324,12 @@ export component LyricsPanel inherits Rectangle {
                 text: line;
                 sub: root.reading(i);
                 sub-color: self.on && !root.picking ? Theme.screen-text : Theme.screen-text-2;
-                font-family: Theme.font-display;
+                font-family: Theme.kind == 3 ? Theme.font-text : Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
-                font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
+                font-size: Theme.kind == 3 && !root.large ? (self.on ? 29px : 23px) * Settings.text-scale * Settings.lyric-scale
+                    : (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
                 animate font-size { duration: Motion.lyric; easing: Motion.spring; }
-                font-weight: Theme.kind == 0 ? (self.on ? 700 : 600) : Theme.w-display;
+                font-weight: Theme.kind == 3 ? (self.on ? 700 : 500) : Theme.kind == 0 ? (self.on ? 700 : 600) : Theme.w-display;
                 letter-spacing: -0.3px;
                 // Koyu tema: gelecek satırlar Theme.lyrics-muted, geçmişler 0,55 saydamlık (eski değerler).
                 // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.screen-text-2 / text-3 ile sağlanır.
@@ -535,13 +536,13 @@ export component LyricsPanel inherits Rectangle {
             vertical-alignment: center;
         }
         Rectangle { horizontal-stretch: 1; }
-        if NowState.lyrics-kind == 1 && Theme.kind != 1 && Theme.kind != 2: ActionButton {
+        if NowState.lyrics-kind == 1 && Theme.kind != 1 && Theme.kind != 2 && Theme.kind != 3: ActionButton {
             text: "−";
             accessible-label: @tr("Sözleri 0,1 saniye öne al");
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(-1); }
         }
-        if NowState.lyrics-kind == 1 && (Theme.kind == 1 || Theme.kind == 2): PillButton {
+        if NowState.lyrics-kind == 1 && (Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3): PillButton {
             horizontal-stretch: 0;
             text: "−";
             accessible-label: @tr("Sözleri 0,1 saniye öne al");
@@ -556,13 +557,13 @@ export component LyricsPanel inherits Rectangle {
             horizontal-alignment: center;
             width: max(54px, self.preferred-width);
         }
-        if NowState.lyrics-kind == 1 && Theme.kind != 1 && Theme.kind != 2: ActionButton {
+        if NowState.lyrics-kind == 1 && Theme.kind != 1 && Theme.kind != 2 && Theme.kind != 3: ActionButton {
             text: "+";
             accessible-label: @tr("Sözleri 0,1 saniye geciktir");
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(1); }
         }
-        if NowState.lyrics-kind == 1 && (Theme.kind == 1 || Theme.kind == 2): PillButton {
+        if NowState.lyrics-kind == 1 && (Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3): PillButton {
             horizontal-stretch: 0;
             text: "+";
             accessible-label: @tr("Sözleri 0,1 saniye geciktir");

@@ -7,7 +7,7 @@ import { AppState, AudioState, NowState } from "../state.slint";
 export global Karaoke {
     // Dolgu açık mı: hareket kapalıyken ("Pil dostu") ve "Söz vurgusu" kapalıyken yok.
     pure public function enabled(playing: bool, kind: int) -> bool {
-        return Animations.live && (Theme.kind != 2 || (Motion.ambient && !Theme.lite)) && Animations.lyric-ms > 0 && playing && kind == 1;
+        return Animations.live && Theme.kind != 3 && (Theme.kind != 2 || (Motion.ambient && !Theme.lite)) && Animations.lyric-ms > 0 && playing && kind == 1;
     }
     pure public function fraction(i: int, pos: int, times: [int], duration: int, chars: int) -> float {
         if i < 0 || i >= times.length {

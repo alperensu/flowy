@@ -43,7 +43,7 @@ export component Konum inherits Rectangle {
     property <bool> kalan: SettingsState.time-remaining(true);
     property <int> adet: Phone.active ? 48 : 110;
     property <int> dolu: floor(surgu.shown * root.adet);
-    property <length> boy: Phone.active ? 25px : root.kisa ? 26px : 48px;
+    property <length> boy: Phone.active ? 25px : root.kisa ? 26px : 50px;
     out property <length> zaman-h: root.zaman ? root.boy * Settings.text-scale : 0px;
     height: root.zaman-h + 24px;
     if root.zaman: HorizontalLayout {
@@ -147,9 +147,9 @@ export component Ekran inherits Cam {
         colors: { normal: Theme.screen-text, secondary: Theme.screen-text-2, muted: Theme.screen-text-2, active: Hifi.lamba, hover: Theme.track, pressed: Theme.track };
     }
     if !root.kisa: Spektrum {
-        x: root.tel ? root.kenar : root.kenar + root.ic * 0.51;
+        x: root.tel ? root.kenar : root.kenar + root.ic * 0.48;
         y: root.tel ? root.boy + Theme.fs-20 + 27px : 18px;
-        width: root.tel ? root.ic : root.ic * 0.49;
+        width: root.tel ? root.ic : root.ic * 0.52;
         height: max(12px, konum.y - self.y - 5px + (root.tel ? 0px : konum.zaman-h));
         adet: root.tel ? 26 : root.dar ? 24 : 40;
     }

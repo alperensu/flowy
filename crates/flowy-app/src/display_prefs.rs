@@ -959,7 +959,7 @@ pub(crate) mod tests {
             }
             let slots = ui.global::<crate::LayoutSlots>();
             for slot in [
-                slots.get_satir(),
+
                 slots.get_bos_durum(),
                 slots.get_altin_gorsel(),
             ] {
@@ -974,14 +974,20 @@ pub(crate) mod tests {
                 slots.get_tel_ana(),
                 slots.get_tel_calan(),
                 slots.get_tel_liste_basligi(),
-                slots.get_liste_basligi(),
-                slots.get_calan_govde(),
+
 
 
             ] {
                 assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
             }
-            for slot in [slots.get_gezinme(), slots.get_oynatici(), slots.get_kitaplik_sutunu()] {
+            assert_eq!(slots.get_satir(), if kind == 3 { 3 } else { 0 });
+            for slot in [
+                slots.get_gezinme(),
+                slots.get_oynatici(),
+                slots.get_kitaplik_sutunu(),
+                slots.get_liste_basligi(),
+                slots.get_calan_govde(),
+            ] {
                 assert_eq!(slot, if matches!(kind, 1..=3) { kind } else { 0 });
             }
             for slot in [slots.get_tel_gezinme(), slots.get_tel_mini()] {

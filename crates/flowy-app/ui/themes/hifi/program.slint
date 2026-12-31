@@ -198,10 +198,10 @@ export component Program inherits Unite {
         }
     }
     if !root.secici && root.hazir: HorizontalLayout {
-        x: root.kenar;
+        x: cam.x;
         y: 10px;
         height: root.baslik-h;
-        width: parent.width - 2 * root.kenar;
+        width: cam.width;
         spacing: 5px;
         Flickable {
             min-width: 0px;
@@ -245,9 +245,9 @@ export component Program inherits Unite {
     }
     cam := Cam {
         visible: !root.secici;
-        x: root.kenar;
+        x: (parent.width - self.width) / 2;
         y: root.hazir ? root.baslik-h + 18px : 14px;
-        width: parent.width - 2 * root.kenar;
+        width: min(1500px, parent.width - 2 * root.kenar);
         height: parent.height - self.y - 14px;
         if !root.hazir: Baslangic { }
         if root.hazir && root.kartlar.length == 0: Text {
