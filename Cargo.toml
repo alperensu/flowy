@@ -41,6 +41,8 @@ uuid = { version = "1", features = ["v4"] }
 # Yanıt gövdesi sınırı. Bkz. vendor/rustypipe/FLOWY.md
 rustypipe = { path = "vendor/rustypipe" }
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
+# Android: müzik uzun tamponlu çıkıştan çalar. Bkz. vendor/cpal/FLOWY.md
+cpal = { path = "vendor/cpal" }
 # Windows: Skia'nın çok örnekli (MSAA) yol atlası bazı ekran kartı sürücülerinde boş kalıyor; simgeler
 # ve dönen kapaklar çizilmiyor. Bkz. vendor/i-slint-renderer-skia/FLOWY.md
 i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }

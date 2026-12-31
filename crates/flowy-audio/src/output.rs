@@ -28,6 +28,8 @@ pub const STANDARD_CHANNELS: usize = 8;
 /// Hard cap of the ring in samples (32 MiB of `f32`), whatever the device reports.
 const MAX_RING_SAMPLES: u64 = 8 * 1024 * 1024;
 /// `Output::flush` waits this long for the callback to acknowledge.
+/// How long a paused output keeps its device stream running (Android).
+const REST_AFTER: Duration = Duration::from_secs(3);
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 /// At most this many fallback configs are tried per open.
 const MAX_FALLBACK_CANDIDATES: usize = 12;
@@ -194,7 +196,11 @@ impl Taps {
 }
 
 pub struct Output {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
+    /// Since when nothing plays; `None` while playing.
+    idle_since: Option<Instant>,
+    /// The device stream is stopped (see [`Output::rest`]).
+    asleep: bool,
     pub producer: rtrb::Producer<f32>,
     pub shared: Arc<OutputShared>,
     pub rate: u32,
@@ -736,7 +742,9 @@ impl Output {
             built.sample_format, built.rate, built.channels, built.buffer
         );
         Ok(Output {
-            _stream: built.stream,
+            stream: built.stream,
+            idle_since: None,
+            asleep: false,
             producer: built.producer,
             shared: built.shared,
             rate: built.rate,
@@ -746,6 +754,34 @@ impl Output {
             device_id: None,
             level: taps.level,
         })
+    }
+
+    /// Android: stops the device stream once nothing has played for [`REST_AFTER`]. A stream
+    /// that keeps sending silence holds the audio hardware awake and drains the battery.
+    pub fn rest(&mut self, playing: bool) {
+        if playing {
+            self.idle_since = None;
+            return;
+        }
+        let idle = self.idle_since.get_or_insert_with(Instant::now).elapsed();
+        if cfg!(target_os = "android") && !self.asleep && idle >= REST_AFTER {
+            // Asked once per pause: a stream that cannot stop simply keeps running.
+            self.asleep = true;
+            if let Err(error) = self.stream.pause() {
+                eprintln!("[uyarı] flowy-audio: çıkış uykuya alınamadı: {error:#}");
+            }
+        }
+    }
+
+    /// Starts a stopped stream again; one that cannot start is reopened by the engine.
+    pub fn wake(&mut self) {
+        self.idle_since = None;
+        if std::mem::take(&mut self.asleep)
+            && let Err(error) = self.stream.play()
+        {
+            eprintln!("[uyarı] flowy-audio: çıkış uyandırılamadı, yeniden açılıyor: {error:#}");
+            self.shared.failed.store(true, Ordering::Release);
+        }
     }
 
     /// Samples currently queued (written but not yet played).
@@ -774,6 +810,8 @@ impl Output {
 
     /// Discards everything queued; returns once the audio callback has acknowledged (or after 250 ms).
     pub fn flush(&mut self) {
+        // Only a running callback can acknowledge.
+        self.wake();
         self.gen_sent = self.gen_sent.wrapping_add(1);
         self.shared.track_ended.store(false, Ordering::Release);
         self.shared

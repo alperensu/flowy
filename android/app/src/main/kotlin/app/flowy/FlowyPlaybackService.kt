@@ -377,7 +377,8 @@ class FlowyPlaybackService : MediaLibraryService() {
                     .build()
             )
             .setOnAudioFocusChangeListener(focusListener, main)
-            .setWillPauseWhenDucked(false)
+            // Kısmayı uygulama yapar (Rust, DUCK_FACTOR): sistemin kısması müziği neredeyse susturur.
+            .setWillPauseWhenDucked(true)
             .build()
         val ok = audio.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (ok) focus = req

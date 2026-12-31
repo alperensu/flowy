@@ -685,6 +685,9 @@ impl Engine {
                 }
             }
             self.check_device();
+            if let Some(o) = &mut self.out {
+                o.rest(self.state == PlaybackState::Playing);
+            }
             self.prepare_next();
             if self.produce() > 0 {
                 idle = false;
@@ -715,7 +718,10 @@ impl Engine {
     }
 
     fn set_state(&mut self, s: PlaybackState) {
-        if let Some(o) = &self.out {
+        if let Some(o) = &mut self.out {
+            if s == PlaybackState::Playing {
+                o.wake();
+            }
             o.shared
                 .playing
                 .store(s == PlaybackState::Playing, Ordering::Relaxed);

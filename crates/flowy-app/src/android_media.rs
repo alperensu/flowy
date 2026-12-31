@@ -55,7 +55,8 @@ pub enum MediaCommand {
 pub type Sink = Box<dyn Fn(&MediaSnapshot) + Send + Sync>;
 
 /// Kısılmış ses düzeyi: asıl düzeyin bu oranı.
-const DUCK_FACTOR: f32 = 0.25;
+/// Bildirimde müzik duyulur kalır (yaklaşık -6 dB); Android'in kendi kısması bunun çok altına iner.
+const DUCK_FACTOR: f32 = 0.5;
 /// Konum bu kadar ms'den fazla saparsa (atlama/arama) hemen bildirilir.
 const SEEK_JUMP_MS: i64 = 2_000;
 /// Sapma olmasa da konum en geç bu aralıkla yeniden bildirilir (saat kayması düzeltmesi).
