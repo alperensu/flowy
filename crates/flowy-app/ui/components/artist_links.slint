@@ -1,6 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Page, ArtistLink } from "../state.slint";
 import { KeyFocus } from "focus.slint";
+import { Drag } from "drag.slint";
 
 // Tıklanabilir sanatçı parçası (kimliği olan). Tıklanır (alt çizgi + işaretçi imleci), Enter/Space ile
 // de açılır; kimliği olmayan parçalar ArtistLinks içinde düz metin kalır. Kendi TouchArea'sı tıklamayı yuttuğu için satırın
@@ -18,11 +19,12 @@ component ArtistSegment inherits Text {
     overflow: elide;
     accessible-role: button;
     accessible-label: @tr("Sanatçıya git: ") + root.text;
-    accessible-action-default => { seg-ta.clicked(); }
+    accessible-action-default => { AppState.navigate(Page.artist, root.id); }
 
     seg-ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { AppState.navigate(Page.artist, root.id); }
+        // Vazgeçilen sürüklemenin bırakışı tıklama sayılmaz.
+        clicked => { if !Drag.blocks-click { AppState.navigate(Page.artist, root.id); } }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down { root.pressed(); }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
