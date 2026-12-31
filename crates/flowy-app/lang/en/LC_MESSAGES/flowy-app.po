@@ -4061,6 +4061,10 @@ msgstr "Couldn’t save shuffle mode"
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "Cycle shuffle mode (Off, Shuffle, Smart shuffle)"
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr "No cassette inserted"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "The join request timed out. Press Join again."

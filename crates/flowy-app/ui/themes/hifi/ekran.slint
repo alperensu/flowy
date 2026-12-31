@@ -172,6 +172,6 @@ export component Ekran inherits Cam {
         if !root.dar || AudioState.tuned: Lamba { text: AudioState.speed-text; yanar: AudioState.tuned; }
         if !root.dar || AudioState.loop-active: Lamba { text: "A-B"; yanar: AudioState.loop-active; }
         Rectangle { horizontal-stretch: 1; }
-        if Pages.offline: Lamba { text: @tr("Çevrimdışı"); yanar: true; }
+        if !root.dar || Pages.offline: Lamba { text: @tr("Çevrimdışı"); yanar: Pages.offline; }
     }
 }

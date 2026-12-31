@@ -128,7 +128,7 @@ component Araclar inherits HorizontalLayout {
         label: @tr("Sözler");
         enabled: AppState.now.has-track;
         active: AppState.page == Page.now-playing && NowState.lyrics-visible;
-        clicked => { NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
+        clicked => { Hifi.sekme = 0; NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
     }
     if !root.dar: Rectangle {
         width: Hifi.tus;
@@ -259,7 +259,7 @@ export component Katman inherits Rectangle {
                 icon: @image-url("../../icons/mic-vocal.svg");
                 label: @tr("Sözler");
                 enabled: AppState.now.has-track;
-                clicked => { Hifi.kapat(); NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
+                clicked => { Hifi.kapat(); Hifi.sekme = 0; NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
             }
             if root.ufak: Simge {
                 icon: @image-url("../../icons/list-music.svg");

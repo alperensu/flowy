@@ -4061,6 +4061,10 @@ msgstr "No se pudo guardar el modo aleatorio"
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "Cambiar modo aleatorio (Desactivado, Aleatorio, Aleatorio inteligente)"
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr "No hay casete"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "La solicitud para unirte caducó. Pulsa Unirse de nuevo."

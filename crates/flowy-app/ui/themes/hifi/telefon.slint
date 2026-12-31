@@ -176,7 +176,7 @@ component TelTuslar inherits VerticalLayout {
         spacing: 8px;
         alignment: center;
         SarkiIslem { secenek: false; }
-        Tus { text: @tr("Sözler"); clicked => { Hifi.detay = true; } }
+        Tus { text: @tr("Sözler"); clicked => { Hifi.sekme = 0; Hifi.detay = true; } }
     }
 }
 

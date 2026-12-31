@@ -4047,6 +4047,10 @@ msgstr "シャッフルモードを保存できませんでした"
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "シャッフルモードを切替（オフ、シャッフル、スマート）"
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr "カセットが入っていません"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "参加リクエストがタイムアウトしました。もう一度「参加」を押してください。"

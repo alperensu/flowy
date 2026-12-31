@@ -4059,6 +4059,10 @@ msgstr ""
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr ""
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr ""
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr ""

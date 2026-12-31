@@ -119,7 +119,7 @@ component Baslangic inherits AutoScrollView {
         spacing: 16px;
         alignment: start;
         Text {
-            text: root.durum == 0 ? @tr("Yükleniyor") : root.durum == 2 ? @tr("Öneriler yüklenemedi") : @tr("Henüz öneri yok");
+            text: root.durum == 0 ? @tr("Yükleniyor") : root.durum == 2 ? @tr("Öneriler yüklenemedi") : root.durum == 4 ? @tr("Kaset takılı değil") : @tr("Henüz öneri yok");
             color: root.durum == 2 ? Hifi.lamba : Theme.screen-text;
             font-family: Theme.font-display;
             font-size: (root.dar ? 36px : 54px) * Settings.text-scale;

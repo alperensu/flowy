@@ -4047,6 +4047,10 @@ msgstr "Karıştırma kipi kaydedilemedi"
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr "Kaset takılı değil"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."

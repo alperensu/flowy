@@ -4061,6 +4061,10 @@ msgstr "Shuffle-Modus konnte nicht gespeichert werden"
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "Shuffle-Modus umschalten (Aus, Shuffle, Smart)"
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr "Keine Kassette eingelegt"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "Die Beitrittsanfrage ist abgelaufen. Tippe erneut auf Beitreten."

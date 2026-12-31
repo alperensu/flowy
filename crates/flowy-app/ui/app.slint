@@ -244,7 +244,7 @@ export component AppWindow inherits Window {
     changed pikapta => { Plakci.araclar-acik = false; }
     property <bool> plakci-calan: router.page == Page.now-playing && LayoutSlots.calan-govde == 1;
     changed plakci-calan => { if !self.plakci-calan { Plakci.sekme = 0; } }
-    property <int> zarf-sekmesi: root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
+    property <int> zarf-sekmesi: root.hifi && router.page == Page.now-playing ? max(0, Hifi.sekme - 1) : root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
     changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
@@ -331,7 +331,7 @@ export component AppWindow inherits Window {
     property <bool> ph-now-visible: root.phone && Phone.now-open;
     changed ph-fs => { if root.phone { root.restore-focus(); } }
     changed ph-queue => { if root.phone { root.restore-focus(); } }
-    changed ph-now => { if root.phone { root.restore-focus(); } }
+    changed ph-now => { if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; } if root.phone { root.restore-focus(); } }
     changed ph-now-visible => { Phone.now-visibility(self.ph-now-visible); }
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
@@ -394,6 +394,7 @@ export component AppWindow inherits Window {
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => {
+        if root.hifi-tema && self.drawer-open { Hifi.kapat(); }
         AutoScroll.cancel-session();
         if root.phone || !self.drawer-open { Drag.cancel(); }
         if root.phone && self.drawer-open { AppState.panel-open = false; }
@@ -402,6 +403,7 @@ export component AppWindow inherits Window {
     }
     property <bool> panel-open: AppState.panel-open;
     changed panel-open => {
+        if root.hifi-tema && self.panel-open { Hifi.kapat(); }
         AutoScroll.cancel-session();
         if root.phone || !Drag.active { Drag.cancel(); }
         if root.phone && self.panel-open { AppState.queue-open = false; }
@@ -417,7 +419,7 @@ export component AppWindow inherits Window {
     // Ara sayfası açılışta kendi kutusunu odaklar; rota değişiminde ona dokunulmaz.
     property <Page> page: AppState.page;
     changed page => {
-        if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; }
+        if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; Hifi.detay = false; }
         if Theme.kind == 2 { Sinema.kapat(); }
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
@@ -425,7 +427,7 @@ export component AppWindow inherits Window {
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
-        if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; }
+        if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; Hifi.detay = false; }
         if Theme.kind == 2 { Sinema.kapat(); }
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
@@ -630,6 +632,7 @@ export component AppWindow inherits Window {
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
                 if root.hifi-tema && Hifi.kapat() { root.restore-focus(); return accept; }
+                if root.hifi-tema && Hifi.kapak { Hifi.kapak = false; root.restore-focus(); return accept; }
                 if Theme.kind == 2 && Sinema.kapat() { root.restore-focus(); return accept; }
                 if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }

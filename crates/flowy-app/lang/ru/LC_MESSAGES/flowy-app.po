@@ -4075,6 +4075,10 @@ msgstr "Не удалось сохранить режим перемешиван
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "Переключить режим перемешивания (Выкл., Перемешать, Умное)"
 
+#: crates/flowy-app/ui/themes/hifi/program.slint
+msgid "Kaset takılı değil"
+msgstr "Кассета не вставлена"
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr "Время запроса на присоединение истекло. Нажмите «Присоединиться» ещё раз."
