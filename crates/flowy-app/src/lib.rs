@@ -26,6 +26,7 @@ pub mod drag;
 pub mod game;
 pub mod handoff;
 pub mod headphones;
+pub mod hifi;
 pub mod i18n;
 pub mod images;
 pub mod lan_live;

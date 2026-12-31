@@ -970,8 +970,12 @@ component TrackRowBody inherits Rectangle {
     property <length> note-x;
     changed note-hot => { if !root.note-hot { root.note-tip-on = false; } }
     property <bool> active-row: root.playing && Theme.kind != 0;
-    property <ControlColors> colors: root.active-row ? Theme.active-controls : Theme.controls;
+    property <ControlColors> colors: root.active-row ? Theme.active-controls : Theme.kind == 3 ? {
+        normal: Theme.screen-text, secondary: Theme.screen-text-2, muted: Theme.screen-text-2,
+        active: Theme.screen-text, hover: Theme.tones.row-hover, pressed: Theme.tones.row-pressed
+    } : Theme.controls;
     background: root.active-row ? Theme.row-active-bg
+        : Theme.kind == 3 ? (root.selected || root.hot ? Theme.tones.row-hover : mod(root.index, 2) == 0 ? Theme.screen-bg : Theme.tones.row-alt)
         : root.selected ? Theme.row-selected-bg
         : Drag.active ? transparent : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
     animate background { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
@@ -1179,9 +1183,9 @@ component TrackRowBody inherits Rectangle {
                 spacing: Theme.sp-4;
                 Text {
                     text: root.track.title;
-                    font-size: root.phone-detail || root.wide-klasik ? Theme.fs-15 : Theme.fs-13;
+                    font-size: Theme.kind == 3 ? Theme.fs-17 : root.phone-detail || root.wide-klasik ? Theme.fs-15 : Theme.fs-13;
                     font-weight: root.lean || root.wide-klasik ? 600 : root.playing ? Theme.w-strong : Theme.w-text;
-                    color: root.playing ? Theme.row-active-text : Theme.text;
+                    color: root.playing ? Theme.row-active-text : Theme.kind == 3 ? Theme.screen-text : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
                     min-width: 0px;
@@ -1427,7 +1431,7 @@ component TrackRowBody inherits Rectangle {
                 }
                 if !Phone.active: SaveButton {
                     colors: root.colors;
-                    heart: Theme.kind == 0;
+                    heart: Theme.kind == 0 || Theme.kind == 3;
                     size: 32px;
                     icon-size: 20px;
                     saved: root.track.liked;

@@ -512,6 +512,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Tema düzeni",
         "Yerleşim, renkler ve yazı tipi birlikte değişir. plakçı klasik",
     ),
+    e(
+        "screen-light",
+        0,
+        "Ekran ışığı",
+        "Hi-Fi ekranının ve listelerin rengi. yeşil kehribar buz mavisi kırmızı",
+    ),
     e("setup", 0, "Kurulumu yeniden aç", "ilk kurulum başlangıç"),
     e(
         "theme-mode",

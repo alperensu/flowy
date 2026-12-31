@@ -1,0 +1,223 @@
+import { Theme } from "../../theme.slint";
+import { AppState, NowState, Page, SettingsState } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { StarRating, EmptyState } from "../../components/page_parts.slint";
+import { AutoScrollView } from "../../components/autoscroll.slint";
+import { LyricsPanel } from "../../pages/lyrics_panel.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { ZarfSatir } from "../plakci/calan.slint";
+import { Hifi, Cam, Unite, Simge, Tus } from "parcalar.slint";
+
+export component Kaset inherits Rectangle {
+    in property <string> album;
+    in property <string> sanatci;
+    in property <color> renk;
+    property <length> birim: min(root.height / 280, root.width / 430);
+    background: #272c2d;
+    border-radius: 10 * root.birim;
+    Rectangle {
+        x: 22 * root.birim;
+        y: 20 * root.birim;
+        width: parent.width - 44 * root.birim;
+        height: 182 * root.birim;
+        border-radius: 5 * root.birim;
+        background: #f1f2ed;
+        Text {
+            x: 14 * root.birim;
+            width: parent.width - 28 * root.birim;
+            y: 0;
+            height: 46 * root.birim;
+            text: root.album;
+            font-size: min(Theme.fs-20, 27 * root.birim);
+            color: #202426;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            y: 46 * root.birim;
+            height: 102 * root.birim;
+            background: root.renk;
+            Rectangle {
+                width: 220 * root.birim;
+                height: 66 * root.birim;
+                border-radius: self.height / 2;
+                background: #0b1413;
+                for i in 2: Rectangle {
+                    x: (12 + i * 154) * root.birim;
+                    width: 42 * root.birim;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: #f1f2ed;
+                    for k in 3: Rectangle {
+                        width: 5 * root.birim;
+                        background: #0b1413;
+                        transform-rotation: k * 60deg;
+                    }
+                    Rectangle {
+                        width: 26 * root.birim;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: #0b1413;
+                    }
+                }
+            }
+        }
+        Text {
+            x: 14 * root.birim;
+            width: parent.width - 28 * root.birim;
+            y: 148 * root.birim;
+            height: 34 * root.birim;
+            text: root.sanatci;
+            font-size: min(Theme.fs-15, 20 * root.birim);
+            color: #202426;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        y: 228 * root.birim;
+        height: 52 * root.birim;
+        width: parent.width * 0.6;
+        border-radius: 6 * root.birim;
+        background: #1b1f20;
+    }
+}
+
+export component Kapak inherits Rectangle {
+    property <image> resim: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : @image-url("");
+    property <bool> var: root.resim.width > 0;
+    property <bool> acik: root.var && Hifi.kapak;
+    accessible-role: button;
+    accessible-enabled: root.var;
+    accessible-label: root.acik ? @tr("Kapat") : @tr("Kapak");
+    accessible-action-default => { if root.var { Hifi.kapak = !root.acik; } }
+    if root.acik: Image { width: 100%; height: 100%; image-fit: contain; source: root.resim; }
+    if !root.acik: Kaset {
+        width: min(root.width, root.height * 430 / 280);
+        height: self.width * 280 / 430;
+        album: NowState.album != "" ? NowState.album : AppState.now.title;
+        sanatci: AppState.now.artist;
+        renk: root.var ? Theme.cover-color : Plakci.karton-rengi(AppState.now.track-key).zemin;
+    }
+    TouchArea { enabled: root.var; mouse-cursor: pointer; clicked => { Hifi.kapak = !root.acik; } }
+    KeyFocus { enabled: root.var; activate => { Hifi.kapak = !root.acik; } }
+}
+
+export component Bilgi inherits Cam {
+    property <length> baslik: 50px;
+    Flickable {
+        x: 12px;
+        y: 6px;
+        width: parent.width - 24px;
+        height: root.baslik - 10px;
+        content-width: max(self.width, menu.preferred-width);
+        content-height: self.height;
+        menu := HorizontalLayout {
+            x: 0;
+            width: self.preferred-width;
+            spacing: 5px;
+            alignment: start;
+            for ad[i] in [@tr("Sözler"), @tr("Sıradakiler"), @tr("Sanatçı"), @tr("Benzer")]: Tus {
+                text: ad;
+                boy: 38px;
+                selected: i == 1 ? AppState.queue-open : !AppState.queue-open && i == Hifi.sekme;
+                clicked => {
+                    AppState.devices-open = false;
+                    AppState.queue-open = i == 1;
+                    if i != 1 { Hifi.sekme = i; NowState.lyrics-visible = i == 0; }
+                }
+            }
+        }
+    }
+    if Hifi.sekme == 0: LyricsPanel {
+        x: 18px;
+        y: root.baslik;
+        width: root.width - 36px;
+        height: root.height - self.y - 6px;
+    }
+    if Hifi.sekme == 2: AutoScrollView {
+        x: 16px;
+        y: root.baslik;
+        width: root.width - 32px;
+        height: root.height - self.y - 8px;
+        VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Text {
+                text: NowState.about-name != "" ? NowState.about-name : AppState.now.artist;
+                font-size: Theme.fs-24;
+                font-weight: Theme.w-strong;
+                color: Theme.screen-text;
+                wrap: word-wrap;
+            }
+            if NowState.about-line != "": Text {
+                text: NowState.about-line;
+                font-size: Theme.fs-15;
+                color: Theme.screen-text-2;
+                wrap: word-wrap;
+            }
+            if NowState.about-can-follow: Tus {
+                text: NowState.about-following ? @tr("Takipten çık") : @tr("Takip et");
+                clicked => { NowState.toggle-about-follow(); }
+            }
+            if NowState.about-id != "" || AppState.now.artist-id != "": Tus {
+                text: @tr("Sanatçıya git");
+                clicked => { AppState.navigate(Page.artist, NowState.about-id != "" ? NowState.about-id : AppState.now.artist-id); }
+            }
+        }
+    }
+    if Hifi.sekme == 3: AutoScrollView {
+        x: 16px;
+        y: root.baslik;
+        width: root.width - 32px;
+        height: root.height - self.y - 8px;
+        VerticalLayout {
+            alignment: start;
+            if NowState.related.length == 0: Text {
+                text: NowState.related-loading ? @tr("Yükleniyor") : @tr("Bu şarkı için benzer öneri yok");
+                color: Theme.screen-text;
+                font-size: Theme.fs-15;
+                wrap: word-wrap;
+            }
+            for item[i] in NowState.related: ZarfSatir { item: item; clicked => { NowState.play-related(i); } }
+        }
+    }
+}
+
+export component Calan inherits Unite {
+    property <bool> dar: root.width < 770px;
+    property <length> sol: root.dar ? min(220px, root.width * 0.34) : min(460px, root.width * 0.38);
+    if !AppState.now.has-track: EmptyState {
+        icon: @image-url("../../brand/flowy-mark-small.svg");
+        brand: true;
+        title: @tr("Şu an bir şey çalmıyor");
+        body: @tr("Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.");
+    }
+    if AppState.now.has-track: HorizontalLayout {
+        padding: 16px;
+        spacing: 18px;
+        VerticalLayout {
+            width: root.sol;
+            spacing: 8px;
+            Kapak { vertical-stretch: 1; }
+            if NowState.stats-line != "": Text {
+                text: NowState.stats-line;
+                color: Theme.text-2;
+                font-size: Theme.fs-13;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                if SettingsState.ratings: StarRating { rating: NowState.rating; interactive: true; star: 18px; rate(n) => { NowState.rate(n); } }
+                Simge {
+                    icon: @image-url("../../icons/share-2.svg");
+                    label: @tr("Paylaş");
+                    clicked => { NowState.share-now(); }
+                }
+            }
+        }
+        Bilgi { horizontal-stretch: 1; }
+    }
+}

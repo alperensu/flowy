@@ -1,0 +1,126 @@
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { Slider } from "../../components/slider.slint";
+
+export component Ses inherits Rectangle {
+    in property <bool> dar;
+    property <float> ses: clamp(AppState.volume, 0, 1);
+    property <float> baslangic;
+    property <bool> degisti;
+    function ayarla(v: float) {
+        let deger = clamp(v, 0, 1);
+        AppState.volume = deger;
+        AppState.set-volume(deger);
+    }
+    function adim(v: float) {
+        root.ayarla(root.ses + v);
+        AppState.commit-volume(root.ses);
+    }
+
+    dugme := Rectangle {
+        y: 0;
+        width: min(root.width, root.height - 34px, root.dar ? 72px : 132px);
+        height: self.width;
+        accessible-role: slider;
+        accessible-label: @tr("Ses");
+        accessible-value: round(root.ses * 100) + "%";
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 100;
+        accessible-action-increment => { root.adim(0.01); }
+        accessible-action-decrement => { root.adim(-0.01); }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: Theme.light ? @image-url("dugme.png") : @image-url("dugme-koyu.png");
+        }
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            transform-rotation: (root.ses * 270 - 135) * 1deg;
+            Rectangle {
+                y: parent.height * 0.1;
+                width: 5px;
+                height: parent.height * 0.2;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            scroll-event(e) => {
+                if e.delta-y == 0 { return reject; }
+                root.adim(e.delta-y > 0px ? 0.05 : -0.05);
+                accept
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.baslangic = root.ses;
+                    root.degisti = false;
+                }
+                if root.degisti && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    root.degisti = false;
+                    AppState.commit-volume(root.ses);
+                }
+            }
+            moved => {
+                if self.pressed && abs(self.pressed-y - self.mouse-y) >= 1px {
+                    root.degisti = true;
+                    root.ayarla(root.baslangic + (self.pressed-y - self.mouse-y) / 160px);
+                }
+            }
+        }
+        KeyFocus {
+            radius: parent.width / 2;
+            activate => { AppState.toggle-mute(); }
+            other(e) => {
+                if e.modifiers.control || e.modifiers.alt { return reject; }
+                if e.text == Key.UpArrow || e.text == Key.RightArrow { root.adim(0.01); }
+                else if e.text == Key.DownArrow || e.text == Key.LeftArrow { root.adim(-0.01); }
+                else if e.text == Key.PageUp { root.adim(0.1); }
+                else if e.text == Key.PageDown { root.adim(-0.1); }
+                else if e.text == Key.Home { root.adim(-1); }
+                else if e.text == Key.End { root.adim(1); }
+                else { return reject; }
+                accept
+            }
+        }
+    }
+    HorizontalLayout {
+        y: dugme.height;
+        height: 34px;
+        alignment: center;
+        IconButton {
+            size: 32px;
+            icon-size: 20px;
+            icon: root.ses == 0 ? @image-url("../../icons/volume-x.svg") : root.ses < 0.5 ? @image-url("../../icons/volume-1.svg") : @image-url("../../icons/volume-2.svg");
+            label: root.ses == 0 ? @tr("Sesi aç") : @tr("Sesi kapat");
+            tip: self.label;
+            wheel: true;
+            clicked => { AppState.toggle-mute(); }
+        }
+        Text {
+            text: (root.dar ? "" : @tr("Ses") + " ") + round(root.ses * 100);
+            color: Theme.text;
+            font-weight: Theme.w-strong;
+            font-size: Theme.fs-15;
+            vertical-alignment: center;
+        }
+    }
+    if root.height >= dugme.height + 62px: Slider {
+        y: root.height - 22px;
+        width: root.width - 14px;
+        height: 22px;
+        thickness: 5px;
+        fill: Theme.accent;
+        rail-color: Theme.text.with-alpha(0.3);
+        always-knob: true;
+        label: @tr("Ses");
+        value: root.ses;
+        key-step: 0.01;
+        wheel: true;
+        moved(v) => { root.ayarla(v); }
+        released(v) => { AppState.commit-volume(v); }
+    }
+}

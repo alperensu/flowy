@@ -136,7 +136,7 @@ export component ThemePicker inherits Rectangle {
     in property <bool> compact;
     in property <bool> landscape;
     in property <length> available;
-    property <int> selected: Theme.kind == 1 ? 0 : Theme.kind == 2 ? 2 : 1;
+    property <int> selected: SetupState.theme-index(Theme.kind);
     property <SetupTheme> item: SetupState.themes[root.selected];
     property <bool> mobile: Phone.active;
     property <bool> wide: !root.narrow && !root.compact;

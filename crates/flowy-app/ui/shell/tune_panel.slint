@@ -207,7 +207,7 @@ component TuneContent inherits VerticalLayout {
         clicked => { AudioState.clear-loop(); }
     }
     // Plakçı pikabında ekolayzere ayrı düğme yoktur: yol buradan geçer.
-    if !Phone.active && (Theme.kind == 1 || Theme.kind == 2): HorizontalLayout {
+    if !Phone.active && (Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3): HorizontalLayout {
         alignment: start;
         PillButton {
             text: @tr("Ekolayzer ayarları");

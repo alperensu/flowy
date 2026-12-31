@@ -26,7 +26,19 @@ export global SetupState {
             desktop: @image-url("sinema-masa.webp"), mobile: @image-url("sinema-tel.webp"),
             desktop-light: @image-url("sinema-masa.webp"), mobile-light: @image-url("sinema-tel.webp"),
         },
+        {
+            kind: 3, name: "Hi-Fi", detail: @tr("Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."),
+            desktop: @image-url("hifi-masa.webp"), mobile: @image-url("hifi-tel.webp"),
+            desktop-light: @image-url("hifi-masa-acik.webp"), mobile-light: @image-url("hifi-tel-acik.webp"),
+        },
     ];
+    // Theme.kind için `themes` sırası ve adı.
+    public pure function theme-index(kind: int) -> int {
+        return kind == 1 ? 0 : kind == 2 ? 2 : kind == 3 ? 3 : 1;
+    }
+    public pure function theme-name(kind: int) -> string {
+        return self.themes[self.theme-index(kind)].name;
+    }
     out property <[string]> languages: ["Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
     in-out property <bool> active;
     in-out property <bool> waiting;

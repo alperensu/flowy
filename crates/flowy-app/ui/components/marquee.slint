@@ -18,7 +18,7 @@ export component Marquee inherits Rectangle {
 
     // Kayacak mesafe; 0 ise metin sığıyordur.
     property <length> spill: max(0px, measure.preferred-width - root.width);
-    property <bool> can-run: Animations.live && (Theme.kind != 2 || (Motion.ambient && !Theme.lite && root.playing)) && !root.suspended && root.spill > 1px;
+    property <bool> can-run: Theme.kind != 3 && Animations.live && (Theme.kind != 2 || (Motion.ambient && !Theme.lite && root.playing)) && !root.suspended && root.spill > 1px;
     property <bool> hover-held: false;
     property <bool> running: root.can-run && (root.playing || root.hover-held);
     // Ölçüler (ms): uçlarda bekleme ve kayma süresi (50 px/sn).

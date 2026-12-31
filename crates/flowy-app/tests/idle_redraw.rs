@@ -6,7 +6,7 @@ use std::time::Duration;
 use flowy_app::{AppState, AppWindow, HomeState, Page, Settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
-use slint::{ComponentHandle, PhysicalSize, Rgb8Pixel};
+use slint::{ComponentHandle, Model, PhysicalSize, Rgb8Pixel};
 
 struct TestPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -255,6 +255,58 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     g.set_light_mode(false);
     g.set_motion_capped(false);
     stopped("Sinema telefon durağan perde");
+
+    // Hi-Fi: gerçek veri yoksa saat yalnızca ses kaynağında çalışır, pencere çizilmez.
+    phone.set_now_open(false);
+    phone.set_enabled(false);
+    window.set_size(PhysicalSize::new(1280, 800));
+    let wanted = Rc::new(std::cell::Cell::new(false));
+    let flag = wanted.clone();
+    ui.global::<flowy_app::AudioState>()
+        .on_spectrum_wanted(move |on| flag.set(on));
+    theme.set_kind(3);
+    let mut track = a.get_now();
+    track.has_track = true;
+    track.playing = true;
+    track.title = "Uzun şarkı adı ".repeat(12).into();
+    a.set_now(track.clone());
+    stopped("Hi-Fi, ses verisi yok");
+    assert!(wanted.get());
+    ui.global::<flowy_app::Hifi>()
+        .set_bantlar(slint::ModelRc::new(slint::VecModel::from(vec![0.7; 40])));
+    assert!(frame(&window));
+    track.playing = false;
+    a.set_now(track.clone());
+    stopped("Hi-Fi duraklatılmış");
+    assert!(!wanted.get());
+    assert_eq!(ui.global::<flowy_app::Hifi>().get_bantlar().row_count(), 0);
+    track.playing = true;
+    a.set_now(track);
+    a.set_window_minimized(true);
+    stopped("Hi-Fi arka planda");
+    assert!(!wanted.get());
+    a.set_window_minimized(false);
+    g.set_motion_level(0);
+    stopped("Hi-Fi hareket kapalı veya oyun modu");
+    assert!(!wanted.get());
+    g.set_motion_level(1);
+    stopped("Hi-Fi sade hareket");
+    assert!(!wanted.get());
+    g.set_motion_level(2);
+    g.set_light_mode(true);
+    stopped("Hi-Fi hafif mod");
+    assert!(!wanted.get());
+    g.set_light_mode(false);
+    phone.set_enabled(true);
+    window.set_size(PhysicalSize::new(360, 780));
+    stopped("Hi-Fi mini çalar");
+    assert!(!wanted.get());
+    phone.set_now_open(true);
+    stopped("Hi-Fi telefon, ses verisi yok");
+    assert!(wanted.get());
+    phone.set_now_open(false);
+    stopped("Hi-Fi telefon, çalan ekranı kapalı");
+    assert!(!wanted.get());
 }
 
 #[test]

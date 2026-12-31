@@ -352,7 +352,15 @@ fn setup_shots() {
     flowy_app::sinema::onizle(&ui);
     draw("masa-sinema", 1280, 800, false, "tr", 1.0, 2);
     draw("tel-sinema", 390, 844, true, "tr", 1.0, 2);
-    assert_eq!(count, 490);
+    flowy_app::hifi::onizle(&ui);
+    for (kind, ad) in [(0, "Klasik"), (1, "Plakçı"), (2, "Sinema"), (3, "Hi-Fi")] {
+        assert_eq!(setup.invoke_theme_name(kind), ad);
+    }
+    draw("masa-hifi", 1280, 800, false, "tr", 1.0, 3);
+    draw("masa-640-hifi", 640, 600, false, "tr", 1.0, 3);
+    draw("tel-hifi", 390, 844, true, "tr", 1.0, 3);
+    draw("tel-360-hifi", 360, 780, true, "de", 1.2, 3);
+    assert_eq!(count, 518);
     println!("{count} kurulum görüntüsü");
     let kusurlar = KUSURLAR.lock().unwrap();
     assert!(
