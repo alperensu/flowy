@@ -3,7 +3,7 @@ import { Theme, Motion, Animations, Phone, Keyboard } from "../theme.slint";
 import { BottomSheet, KeyboardScroll } from "sheet.slint";
 import { MenuState, DialogState, DialogRow, FeedbackState, Pages, MenuEntry, SaveSheet } from "../state.slint";
 import { ListView } from "autoscroll.slint";
-import { KeyFocus } from "focus.slint";
+import { TypingGuard, KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
 import { TextField } from "page_parts.slint";
 import { ScrollView } from "std-widgets.slint";
@@ -949,38 +949,39 @@ component FeedbackTextArea inherits FocusScope {
             root.clamp-scroll();
         }
 
-        input := TextInput {
-            changed has-focus => { Pages.text-focus = self.has-focus; }
-            x: 4px;
-            width: scroll.width - 24px;
-            // Görünür alanın tamamı metin alanıdır: boş kutunun alt kısmına tıklamak da imleç koyar.
-            height: max(self.preferred-height, scroll.visible-height);
-            text <=> root.text;
-            font-size: Theme.fs-15;
-            color: Theme.text;
-            selection-background-color: Theme.input-selection;
-            selection-foreground-color: Theme.text;
-            wrap: word-wrap;
-            single-line: false;
-            accessible-role: AccessibleRole.text-input;
-            accessible-label: root.placeholder;
-            accessible-description: @tr("En fazla {0} karakter. Ctrl+Enter gönderir.", root.max-chars);
-            edited => {
-                let r = FeedbackState.fit-points(self.text, self.cursor-position-byte-offset, root.max-chars);
-                if r.changed {
-                    self.text = r.text;
-                    self.set-selection-offsets(r.caret, r.caret);
+        TypingGuard {
+            input := TextInput {
+                x: 4px;
+                width: scroll.width - 24px;
+                // Görünür alanın tamamı metin alanıdır: boş kutunun alt kısmına tıklamak da imleç koyar.
+                height: max(self.preferred-height, scroll.visible-height);
+                text <=> root.text;
+                font-size: Theme.fs-15;
+                color: Theme.text;
+                selection-background-color: Theme.input-selection;
+                selection-foreground-color: Theme.text;
+                wrap: word-wrap;
+                single-line: false;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: root.placeholder;
+                accessible-description: @tr("En fazla {0} karakter. Ctrl+Enter gönderir.", root.max-chars);
+                edited => {
+                    let r = FeedbackState.fit-points(self.text, self.cursor-position-byte-offset, root.max-chars);
+                    if r.changed {
+                        self.text = r.text;
+                        self.set-selection-offsets(r.caret, r.caret);
+                    }
                 }
-            }
-            cursor-position-changed(cpos) => {
-                // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler; satır yüksekliği yazı
-                // tipinden gelir.
-                if cpos.y + scroll.content-y < 0px {
-                    scroll.content-y = -cpos.y;
-                } else if cpos.y + scroll.content-y > scroll.visible-height - root.line-h {
-                    scroll.content-y = scroll.visible-height - cpos.y - root.line-h;
+                cursor-position-changed(cpos) => {
+                    // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler; satır yüksekliği yazı
+                    // tipinden gelir.
+                    if cpos.y + scroll.content-y < 0px {
+                        scroll.content-y = -cpos.y;
+                    } else if cpos.y + scroll.content-y > scroll.visible-height - root.line-h {
+                        scroll.content-y = scroll.visible-height - cpos.y - root.line-h;
+                    }
+                    root.clamp-scroll();
                 }
-                root.clamp-scroll();
             }
         }
     }

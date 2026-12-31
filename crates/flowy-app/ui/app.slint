@@ -363,8 +363,6 @@ export component AppWindow inherits Window {
     }
 
     shortcuts := FocusScope {
-        // Odaktaki metin kutusu yok olduysa işaret geride kalmasın.
-        changed has-focus => { if self.has-focus { Pages.text-focus = false; } }
         x: 0;
         y: 0;
         width: root.width;
@@ -605,8 +603,8 @@ export component AppWindow inherits Window {
                 root.shortcuts-help-open = true;
                 return accept;
             }
-            // Tekrar, beğen, ana sayfa, beğenilenler, yeni liste. Metin kutusu odaktayken kapalı.
-            if !root.phone && !root.any-modal && !root.shortcuts-help-open && !Pages.text-focus && !NowState.fullscreen {
+            // Tekrar, beğen, ana sayfa, beğenilenler, yeni liste. Metin kutusundayken `TypingGuard` tuşu burada görünmeden yutar.
+            if !root.phone && !root.any-modal && !root.shortcuts-help-open && !NowState.fullscreen {
                 if e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift && e.text == Key.Home {
                     AppState.navigate(Page.home, "");
                     return accept;

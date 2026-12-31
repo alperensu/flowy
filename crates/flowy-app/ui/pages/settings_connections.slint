@@ -1,3 +1,4 @@
+import { TypingGuard } from "../components/focus.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
 import { Pages, SettingsState, AppState, Page } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -110,21 +111,22 @@ component SecretField inherits Rectangle {
         overflow: elide;
         visible: input.text == "";
     }
-    input := TextInput {
-        changed has-focus => { Pages.text-focus = self.has-focus; }
-        x: 14px;
-        width: root.width - 28px;
-        height: 100%;
-        font-size: Theme.fs-13;
-        color: Theme.text;
-        selection-background-color: Theme.accent.with-alpha(0.40);
-        selection-foreground-color: Theme.text;
-        vertical-alignment: center;
-        single-line: true;
-        input-type: root.secret ? InputType.password : InputType.text;
-        accessible-role: AccessibleRole.text-input;
-        accessible-label: root.label != "" ? root.label : root.placeholder;
-        accepted => { root.accepted(self.text); }
+    TypingGuard {
+        input := TextInput {
+            x: 14px;
+            width: root.width - 28px;
+            height: 100%;
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            selection-background-color: Theme.accent.with-alpha(0.40);
+            selection-foreground-color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.secret ? InputType.password : InputType.text;
+            accessible-role: AccessibleRole.text-input;
+            accessible-label: root.label != "" ? root.label : root.placeholder;
+            accepted => { root.accepted(self.text); }
+        }
     }
 }
 
@@ -429,22 +431,23 @@ export component ConnectionsSection inherits VerticalLayout {
         background: Theme.text.with-alpha(0.031);
         border-width: Theme.border-w;
         border-color: Theme.text.with-alpha(0.051);
-        mcp-snippet := TextInput {
-            changed has-focus => { Pages.text-focus = self.has-focus; }
-            x: 16px;
-            y: 12px;
-            width: parent.width - 32px;
-            height: self.preferred-height;
-            read-only: true;
-            wrap: char-wrap;
-            text: ConnectionsState.mcp-config;
-            font-family: "Consolas";
-            font-size: Theme.fs-12;
-            color: Theme.text-2;
-            selection-background-color: Theme.accent.with-alpha(0.40);
-            selection-foreground-color: Theme.text;
-            accessible-role: AccessibleRole.text-input;
-            accessible-label: @tr("Ajan yapılandırması");
+        TypingGuard {
+            mcp-snippet := TextInput {
+                x: 16px;
+                y: 12px;
+                width: parent.width - 32px;
+                height: self.preferred-height;
+                read-only: true;
+                wrap: char-wrap;
+                text: ConnectionsState.mcp-config;
+                font-family: "Consolas";
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                selection-background-color: Theme.accent.with-alpha(0.40);
+                selection-foreground-color: Theme.text;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: @tr("Ajan yapılandırması");
+            }
         }
     }
 

@@ -6,7 +6,7 @@ import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "save_button.slint";
-import { KeyFocus } from "focus.slint";
+import { TypingGuard, KeyFocus } from "focus.slint";
 import { ArtistLinks, AlbumLink } from "artist_links.slint";
 import { ProgressRing } from "download.slint";
 import { Drag, DragGap, DropZone, DropLine } from "drag.slint";
@@ -1697,21 +1697,22 @@ export component TextField inherits Rectangle {
         overflow: elide;
     }
 
-    input := TextInput {
-        changed has-focus => { Pages.text-focus = self.has-focus; }
-        x: root.icon.width > 0 ? 44px : 18px;
-        width: root.width - self.x - 18px;
-        height: 100%;
-        font-size: Theme.fs-15;
-        color: Theme.text;
-        selection-background-color: Theme.accent.with-alpha(0.40);
-        selection-foreground-color: Theme.text;
-        vertical-alignment: center;
-        single-line: true;
-        accessible-role: AccessibleRole.text-input;
-        accessible-label: root.placeholder;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+    TypingGuard {
+        input := TextInput {
+            x: root.icon.width > 0 ? 44px : 18px;
+            width: root.width - self.x - 18px;
+            height: 100%;
+            font-size: Theme.fs-15;
+            color: Theme.text;
+            selection-background-color: Theme.accent.with-alpha(0.40);
+            selection-foreground-color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            accessible-role: AccessibleRole.text-input;
+            accessible-label: root.placeholder;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
     }
 }
 
