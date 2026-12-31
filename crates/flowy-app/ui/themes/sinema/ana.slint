@@ -268,6 +268,8 @@ export component Film inherits Rectangle {
 
 export component Bos inherits Rectangle {
     property <bool> ilk: HomeState.status == 4;
+    // Raflar yüklü, yalnız çalan şarkı yok: denenecek bir hata da yoktur, öne arama geçer.
+    property <bool> hazir: HomeState.status == 1;
     property <bool> sikisik: root.height < 220px;
     VerticalLayout {
         x: 0;
@@ -283,7 +285,7 @@ export component Bos inherits Rectangle {
             font-weight: 800;
             overflow: elide;
         }
-        if !root.sikisik: Text {
+        if !root.sikisik && (root.ilk || HomeState.message != ""): Text {
             text: root.ilk ? @tr("Bir şarkı çaldığında kapağı bu ekranı doldurur, sözleri burada akar. Başlamak için birkaç tür ya da sanatçı seç.") : HomeState.message;
             color: Theme.text-2;
             font-size: Theme.fs-20;
@@ -292,7 +294,7 @@ export component Bos inherits Rectangle {
         if HomeState.status != 0 && HomeState.status != 2 && !root.sikisik && root.width >= 500px: HorizontalLayout {
             alignment: start;
             spacing: 12px;
-            ActionButton {
+            if !root.hazir: ActionButton {
                 primary: true;
                 background: Theme.accent;
                 height: 46px;
@@ -300,6 +302,7 @@ export component Bos inherits Rectangle {
                 clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
             }
             ActionButton {
+                primary: root.hazir;
                 icon: @image-url("../../icons/search.svg");
                 text: @tr("Şarkı ara");
                 height: 46px;
@@ -314,18 +317,19 @@ export component Bos inherits Rectangle {
         }
         if HomeState.status != 0 && HomeState.status != 2 && !root.sikisik && root.width < 500px: VerticalLayout {
             spacing: 8px;
-            ActionButton {
+            if !root.hazir: ActionButton {
                 primary: true;
                 text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
                 clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
             }
             ActionButton {
+                primary: root.hazir;
                 text: @tr("Şarkı ara");
                 clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
             }
             ActionButton { text: @tr("Liste aktar"); clicked => { ImportState.show(""); } }
         }
-        if HomeState.status != 0 && HomeState.status != 2 && root.sikisik: ActionButton {
+        if HomeState.status != 0 && HomeState.status != 2 && root.sikisik && !root.hazir: ActionButton {
             primary: true;
             height: 40px;
             text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");

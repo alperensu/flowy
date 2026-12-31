@@ -453,9 +453,13 @@ fn sinema_shots() {
     app.set_now(NowPlayingView::default());
     ev.set_status(4);
     s.cek("masa-bos", 1280, 800);
-    s.calan();
+    // Raflar yüklü ama çalan şarkı yok: hata olmadığı için yeniden deneme önerilmez.
     ev.set_status(1);
     ev.set_shelves(raflar());
+    s.cek("masa-duran", 1280, 800);
+    assert!(!s.var("Yeniden dene"));
+    assert!(s.var("Şarkı ara"));
+    s.calan();
     app.set_queue(model(
         (0..3)
             .map(|i| QueueItem {
