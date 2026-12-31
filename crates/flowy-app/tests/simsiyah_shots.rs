@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use flowy_app::{
-    AppState, AppWindow, DetailState, NowPlayingView, Page, Phone, SettingsState, Settings, Theme,
+    AppState, AppWindow, DetailState, NowPlayingView, Page, Phone, Settings, SettingsState, Theme,
     TrackRow,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};

@@ -404,8 +404,7 @@ impl DisplayPrefs {
             .set_screen_light(self.choices.screen_light);
         let siyah = kind == SIMSIYAH;
         ui.global::<Theme>().set_siyah(siyah);
-        ui.global::<Theme>()
-            .set_kind(if siyah { 0 } else { kind });
+        ui.global::<Theme>().set_kind(if siyah { 0 } else { kind });
         refresh_light(ui);
     }
 
